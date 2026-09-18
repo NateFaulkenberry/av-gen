@@ -9,8 +9,8 @@
    "kind": "composition",
    "path": {
     "path": "glowmere-valley-3.scene.json",
-    "sha256": "aac462e230ee5eb869ac2a7c1b11f24fde9f7dbecb891b39faf7cbde65a6f499",
-    "size": 140191
+    "sha256": "1c4b18f084ca9fa2174f00aee5cfb64653b76d091e225df5ed4259a2f8d855a1",
+    "size": 140603
    }
   }
  },
@@ -22,13 +22,13 @@
  },
  "render": {
   "backend": "gpu",
-  "path": "renders/glowmere-valley-3",
-  "pattern": "frame_%05d.png",
+  "path": "../../renders/glowmere-valley-3",
+  "pattern": "frame_{:05d}.png",
   "width": 1600,
   "height": 900,
   "fps": 30.0,
   "start": 0.0,
-  "end": 210.0,
+  "end": 230.0,
   "supersample": 1,
   "quality": 1
  },

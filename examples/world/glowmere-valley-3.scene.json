@@ -7813,6 +7813,24 @@
     ],
     "fov": 44.0,
     "autoDirector": false
+   },
+   {
+    "id": 6,
+    "name": "The West Wall",
+    "slug": "thewestwall",
+    "placement": "free",
+    "position": [
+     -20.0,
+     16.0,
+     -60.0
+    ],
+    "target": [
+     -170.0,
+     44.0,
+     -30.0
+    ],
+    "fov": 46.0,
+    "autoDirector": false
    }
   ],
   "shots": [
@@ -7849,15 +7867,23 @@
     "label": "the ford"
    },
    {
-    "camera": 1,
+    "camera": 6,
     "start": 175.0,
-    "end": 210.0,
+    "end": 195.0,
+    "transition": "cut",
+    "locked": true,
+    "label": "the wooded west wall"
+   },
+   {
+    "camera": 1,
+    "start": 195.0,
+    "end": 230.0,
     "transition": "cut",
     "locked": true,
     "label": "the director, on whatever it finds"
    }
   ],
   "default": 5,
-  "nextId": 6
+  "nextId": 7
  }
 }
