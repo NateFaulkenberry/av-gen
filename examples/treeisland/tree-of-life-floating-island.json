@@ -13,7 +13,7 @@
       "kind": "composition",
       "path": {
         "path": "tree-of-life-floating-island.scene.json",
-        "sha256": "b07f75ea45949b7e8d8fe3fd05ed268aea1eec8626bcc6b7ca9e6675e833ef65",
+        "sha256": "3d686aac62f953b8381ee86a4d7e2df034d433a126f7f3223601bff517bfeb30",
         "size": 9156
       }
     }
@@ -546,7 +546,7 @@
       80.0
     ],
     "nodes/island-surface/visible": true,
-    "nodes/tree-foliage/emissiveBoost": 2.200000047683716,
+    "nodes/tree-foliage/emissiveBoost": 0.5,
     "nodes/tree-foliage/lightColor": [
       1.0,
       1.0,
