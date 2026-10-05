@@ -1106,13 +1106,28 @@
    "kind": "procedural",
    "procedural": {
     "source": {
-     "kind": "box",
-     "size": [
-      1.0,
-      0.05,
-      0.05
+     "kind": "cylinder",
+     "radius": 0.028,
+     "height": 1.0,
+     "radialSegments": 5,
+     "caps": false
+    },
+    "sourceTransform": {
+     "position": [
+      0,
+      0,
+      0
      ],
-     "subdivisions": 1
+     "rotation": [
+      0,
+      0,
+      90
+     ],
+     "scale": [
+      1,
+      1,
+      1
+     ]
     },
     "variation": {
      "seed": 40
@@ -17449,9 +17464,9 @@
       "blend": "add",
       "strength": 4.0,
       "scaleAxis": [
-       0.15,
-       0.6,
-       0.6
+       0.08,
+       0.3,
+       0.3
       ]
      },
      {
@@ -17494,13 +17509,28 @@
    "kind": "procedural",
    "procedural": {
     "source": {
-     "kind": "box",
-     "size": [
-      1.0,
-      0.05,
-      0.05
+     "kind": "cylinder",
+     "radius": 0.028,
+     "height": 1.0,
+     "radialSegments": 5,
+     "caps": false
+    },
+    "sourceTransform": {
+     "position": [
+      0,
+      0,
+      0
      ],
-     "subdivisions": 1
+     "rotation": [
+      0,
+      0,
+      90
+     ],
+     "scale": [
+      1,
+      1,
+      1
+     ]
     },
     "variation": {
      "seed": 41
@@ -33837,9 +33867,9 @@
       "blend": "add",
       "strength": 4.0,
       "scaleAxis": [
-       0.15,
-       0.6,
-       0.6
+       0.08,
+       0.3,
+       0.3
       ]
      },
      {
@@ -33882,13 +33912,28 @@
    "kind": "procedural",
    "procedural": {
     "source": {
-     "kind": "box",
-     "size": [
-      1.0,
-      0.05,
-      0.05
+     "kind": "cylinder",
+     "radius": 0.028,
+     "height": 1.0,
+     "radialSegments": 5,
+     "caps": false
+    },
+    "sourceTransform": {
+     "position": [
+      0,
+      0,
+      0
      ],
-     "subdivisions": 1
+     "rotation": [
+      0,
+      0,
+      90
+     ],
+     "scale": [
+      1,
+      1,
+      1
+     ]
     },
     "variation": {
      "seed": 42
@@ -50225,9 +50270,9 @@
       "blend": "add",
       "strength": 4.0,
       "scaleAxis": [
-       0.15,
-       0.6,
-       0.6
+       0.08,
+       0.3,
+       0.3
       ]
      },
      {
