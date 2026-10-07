@@ -7,7 +7,7 @@
   "position": [
    0,
    0,
-   42
+   44
   ],
   "target": [
    0,
@@ -32,7 +32,7 @@
     0.94,
     0.86
    ],
-   "intensity": 3.2,
+   "intensity": 6.0,
    "castsShadow": true,
    "shadowStrength": 0.92,
    "softness": 1.2
@@ -51,7 +51,7 @@
     0.7,
     1.0
    ],
-   "intensity": 2.2,
+   "intensity": 4.0,
    "castsShadow": false,
    "shadowStrength": 0.0,
    "softness": 2.0
@@ -157,46 +157,46 @@
    "name": "eyeL",
    "kind": "field",
    "position": [
-    -4.2,
-    3.0,
+    -4.6,
+    2.5,
     0
    ],
    "field": {
     "kind": "vortex",
     "falloff": {
      "kind": "smoothstep",
-     "inner": 1.5,
-     "outer": 5.5
+     "inner": 1.2,
+     "outer": 6.0
     },
     "axis": [
      0,
      0,
-     1
+     -1.0
     ],
-    "strength": 2.4
+    "strength": 2.6
    }
   },
   {
    "name": "eyeR",
    "kind": "field",
    "position": [
-    4.2,
-    3.0,
+    4.6,
+    2.5,
     0
    ],
    "field": {
     "kind": "vortex",
     "falloff": {
      "kind": "smoothstep",
-     "inner": 1.5,
-     "outer": 5.5
+     "inner": 1.2,
+     "outer": 6.0
     },
     "axis": [
      0,
      0,
-     -1
+     1.0
     ],
-    "strength": 2.4
+    "strength": 2.6
    }
   },
   {
@@ -204,17 +204,35 @@
    "kind": "field",
    "position": [
     0,
-    -16,
+    -18,
     0
    ],
    "field": {
     "kind": "attractor",
     "falloff": {
      "kind": "smoothstep",
-     "inner": 4,
-     "outer": 22
+     "inner": 6,
+     "outer": 26
     },
-    "strength": 0.7
+    "strength": 0.8
+   }
+  },
+  {
+   "name": "curl",
+   "kind": "field",
+   "position": [
+    0,
+    0,
+    0
+   ],
+   "field": {
+    "kind": "curlNoise",
+    "falloff": {
+     "kind": "none"
+    },
+    "frequency": 0.11,
+    "strength": 0.25,
+    "seed": 21
    }
   },
   {
@@ -240,6 +258,32 @@
    }
   },
   {
+   "name": "crown",
+   "kind": "field",
+   "position": [
+    0,
+    17,
+    0
+   ],
+   "field": {
+    "kind": "sphere",
+    "falloff": {
+     "kind": "noiseModulated",
+     "inner": 6,
+     "outer": 18,
+     "noiseAmount": 2.5,
+     "noiseScale": 0.25
+    },
+    "radius": 12.0,
+    "softness": 6.0,
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
    "name": "fibers",
    "kind": "procedural",
    "position": [
@@ -250,8 +294,8 @@
    "procedural": {
     "source": {
      "kind": "fiber",
-     "fiberLength": 30.0,
-     "fiberWidth": 0.01,
+     "fiberLength": 36.0,
+     "fiberWidth": 0.008,
      "fiberTaper": 0.3,
      "fiberSegments": 32,
      "fiberMinPixels": 0.7
@@ -259,33 +303,45 @@
     "variation": {
      "seed": 11,
      "position": [
-      0.1,
-      0.4,
-      0.15
+      0.06818181818181818,
+      0.6,
+      0.12
      ],
      "rotation": [
       0.05,
       3.14,
       0.05
      ],
-     "uniformScale": 0.15
+     "uniformScale": 0.2
     },
     "distribution": {
      "kind": "grid",
      "gridCount": [
-      150,
+      220,
       1,
-      18
+      24
      ],
      "gridSpacing": [
-      0.2,
+      0.13636363636363635,
       1,
-      0.3
-     ],
-     "center": [
+      0.25
+     ]
+    },
+    "distributionTransform": {
+     "position": [
       0,
-      14,
+      17,
       0
+     ],
+     "rotation": [
+      0,
+      0,
+      180
+     ],
+     "scale": [
+      1,
+      1,
+      1
      ]
     },
     "deformers": [
@@ -295,9 +351,28 @@
       "field": "flow",
       "amount": 6.0,
       "falloff": 0.0
+     },
+     {
+      "kind": "streamline",
+      "space": "world",
+      "field": "curl",
+      "amount": 6.0,
+      "falloff": 0.0
      }
     ],
-    "effectors": [],
+    "effectors": [
+     {
+      "field": "crown",
+      "op": "scale",
+      "blend": "multiply",
+      "strength": 1.0,
+      "scaleAxis": [
+       1,
+       1,
+       1
+      ]
+     }
+    ],
     "lod": {
      "cull": true,
      "maxDistance": 0.0,
