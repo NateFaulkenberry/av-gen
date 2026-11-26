@@ -3,6 +3,7 @@
 // In-memory GLB fixtures for scene tests (ADR-009): small, deterministic files written to the
 // temp directory so tests need no binary assets in the repository.
 
+#include "assets/image.hpp"
 #include "support/temp_dir.hpp"
 
 #include <glm/glm.hpp>
@@ -13,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -72,6 +74,20 @@ inline std::filesystem::path writeTriangleGlb(const std::string& name) {
     return path;
 }
 
+// An embedded PNG texture of a fixture mesh (ADR-2177), with the texture-info fields that pick its UVs.
+struct GlbTexture {
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::vector<std::uint8_t> rgba; // width * height * 4; empty = no texture
+    int texCoord = 0;               // textureInfo.texCoord
+    bool transform = false;         // write a KHR_texture_transform
+    glm::vec2 offset{0.0f};
+    float rotation = 0.0f;
+    glm::vec2 scale{1.0f};
+    bool nearest = false;           // NEAREST mag and min filters (pixel-exact sampling)
+    [[nodiscard]] bool present() const { return !rgba.empty(); }
+};
+
 // One mesh of a multi-mesh GLB fixture: its own node and its own named material. `skinned` gives it a one-joint skin
 // (every vertex fully on that joint, the identity bind), which is what makes the loader produce a rigged entity.
 struct GlbMesh {
@@ -85,6 +101,13 @@ struct GlbMesh {
     bool skinned = false;
     float alpha = 1.0f;   // the base colour's alpha
     bool blend = false;   // alphaMode BLEND (otherwise OPAQUE)
+    // ADR-2177. All optional: a mesh that sets none of them writes the same file as before they existed.
+    std::vector<glm::vec2> uvs;  // TEXCOORD_0, written when it has one per position and the mesh has a texture
+    std::vector<glm::vec2> uvs1; // TEXCOORD_1, likewise
+    glm::vec3 emissive{0.0f};    // emissiveFactor (written when non-zero or with an emissive texture)
+    float emissiveStrength = 1.0f; // KHR_materials_emissive_strength (written when not 1)
+    GlbTexture emissiveTexture;
+    GlbTexture baseColorTexture;
 };
 
 // An axis-aligned box, 24 vertices (each face its own, so the normals are the face's), outward and counter-clockwise.
@@ -114,6 +137,10 @@ inline void appendPlane(GlbMesh& mesh, glm::vec2 lo, glm::vec2 hi, float y) {
         mesh.positions.push_back(p);
         mesh.normals.emplace_back(0.0f, 1.0f, 0.0f);
     }
+    // u along +x, v along -z (the texture's top row at the far edge); written only with a texture
+    for (const glm::vec2 uv : {glm::vec2(0.0f, 1.0f), glm::vec2(1.0f, 1.0f), glm::vec2(1.0f, 0.0f), glm::vec2(0.0f, 0.0f)}) {
+        mesh.uvs.push_back(uv);
+    }
     for (const std::uint32_t k : {0u, 1u, 2u, 0u, 2u, 3u}) {
         mesh.indices.push_back(base + k);
     }
@@ -139,6 +166,33 @@ inline std::filesystem::path writeMeshesGlb(const std::string& name, std::span<c
     nlohmann::json materials = nlohmann::json::array();
     nlohmann::json skins = nlohmann::json::array();
     nlohmann::json roots = nlohmann::json::array();
+    nlohmann::json images = nlohmann::json::array();
+    nlohmann::json textures = nlohmann::json::array();
+    nlohmann::json samplers = nlohmann::json::array();
+    bool transformUsed = false;
+    bool strengthUsed = false;
+    // An embedded PNG texture and its sampler; returns the textureInfo that names it.
+    const auto addTexture = [&](const GlbTexture& t) {
+        const auto png = assets::encodePng(t.width, t.height, t.rgba);
+        if (!png) {
+            throw std::runtime_error("gltf fixture: " + png.error().message);
+        }
+        images.push_back({{"bufferView", append(png->data(), png->size())}, {"mimeType", "image/png"}});
+        samplers.push_back(t.nearest ? nlohmann::json{{"magFilter", 9728}, {"minFilter", 9728}}
+                                     : nlohmann::json{{"magFilter", 9729}, {"minFilter", 9987}});
+        textures.push_back({{"source", images.size() - 1}, {"sampler", samplers.size() - 1}});
+        nlohmann::json info{{"index", textures.size() - 1}};
+        if (t.texCoord != 0) {
+            info["texCoord"] = t.texCoord;
+        }
+        if (t.transform) {
+            transformUsed = true;
+            info["extensions"]["KHR_texture_transform"] = {{"offset", {t.offset.x, t.offset.y}},
+                                                           {"rotation", t.rotation},
+                                                           {"scale", {t.scale.x, t.scale.y}}};
+        }
+        return info;
+    };
     for (const GlbMesh& m : meshes) {
         glm::vec3 lo(1e30f);
         glm::vec3 hi(-1e30f);
@@ -158,6 +212,17 @@ inline std::filesystem::path writeMeshesGlb(const std::string& name, std::span<c
                              {"componentType", 5125}, {"count", m.indices.size()}, {"type", "SCALAR"}});
         const auto indexAccessor = accessors.size() - 1;
         nlohmann::json attributes{{"POSITION", posAccessor}, {"NORMAL", normalAccessor}};
+        const bool textured = m.emissiveTexture.present() || m.baseColorTexture.present();
+        if (textured && m.uvs.size() == count) {
+            accessors.push_back({{"bufferView", append(m.uvs.data(), count * sizeof(glm::vec2))},
+                                 {"componentType", 5126}, {"count", count}, {"type", "VEC2"}});
+            attributes["TEXCOORD_0"] = accessors.size() - 1;
+        }
+        if (textured && m.uvs1.size() == count) {
+            accessors.push_back({{"bufferView", append(m.uvs1.data(), count * sizeof(glm::vec2))},
+                                 {"componentType", 5126}, {"count", count}, {"type", "VEC2"}});
+            attributes["TEXCOORD_1"] = accessors.size() - 1;
+        }
         if (m.skinned) {
             const std::vector<std::uint8_t> joints(count * 4, 0);
             std::vector<float> weights(count * 4, 0.0f);
@@ -180,6 +245,19 @@ inline std::filesystem::path writeMeshesGlb(const std::string& name, std::span<c
             materials.back()["alphaMode"] = "BLEND";
             materials.back()["doubleSided"] = true;
         }
+        if (m.emissive != glm::vec3(0.0f) || m.emissiveTexture.present()) {
+            materials.back()["emissiveFactor"] = {m.emissive.r, m.emissive.g, m.emissive.b};
+        }
+        if (m.emissiveStrength != 1.0f) {
+            strengthUsed = true;
+            materials.back()["extensions"]["KHR_materials_emissive_strength"] = {{"emissiveStrength", m.emissiveStrength}};
+        }
+        if (m.emissiveTexture.present()) {
+            materials.back()["emissiveTexture"] = addTexture(m.emissiveTexture);
+        }
+        if (m.baseColorTexture.present()) {
+            materials.back()["pbrMetallicRoughness"]["baseColorTexture"] = addTexture(m.baseColorTexture);
+        }
         gltfMeshes.push_back({{"primitives", {{{"attributes", attributes}, {"indices", indexAccessor},
                                                 {"material", materials.size() - 1}}}}});
         nlohmann::json node{{"name", m.node}, {"mesh", gltfMeshes.size() - 1}};
@@ -198,6 +276,17 @@ inline std::filesystem::path writeMeshesGlb(const std::string& name, std::span<c
                        {"accessors", accessors}};
     if (!skins.empty()) {
         doc["skins"] = skins;
+    }
+    if (!images.empty()) {
+        doc["images"] = images;
+        doc["textures"] = textures;
+        doc["samplers"] = samplers;
+    }
+    nlohmann::json used = nlohmann::json::array();
+    if (strengthUsed) used.push_back("KHR_materials_emissive_strength");
+    if (transformUsed) used.push_back("KHR_texture_transform");
+    if (!used.empty()) {
+        doc["extensionsUsed"] = used;
     }
     std::string json = doc.dump();
     while (json.size() % 4 != 0) {

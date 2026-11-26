@@ -163,7 +163,7 @@ enum class WrapMode : std::uint8_t { Repeat, Clamp, Mirror };
 
 struct TextureRef {
     TextureId texture = kInvalidTexture;
-    std::uint32_t uvSet = 0; // only set 0 is used in 0.2
+    std::uint32_t uvSet = 0; // always 0: the vertex's one UV (the glTF loader reads the material's set into it, ADR-2177)
     WrapMode wrapU = WrapMode::Repeat;
     WrapMode wrapV = WrapMode::Repeat;
     bool linearFilter = true;
