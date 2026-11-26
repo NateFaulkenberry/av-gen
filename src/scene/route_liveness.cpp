@@ -317,7 +317,8 @@ bool inRange(int reg) {
 }
 
 // Whether a surface with this material and style puts any light out: its program writes emission,
-// or (no program emission) its own emissive is non-zero and not black, or it is drawn unlit.
+// or (no program emission) its own emissive is non-zero and not black (an emissive texture only
+// multiplies that), or it is drawn unlit.
 bool surfaceEmits(const Scene& scene, const Material& m, MeshStyle style) {
     if (style != MeshStyle::Lit || m.unlit) {
         return true; // an unlit surface is all emission; this rule does not second-guess it
@@ -334,7 +335,9 @@ bool surfaceEmits(const Scene& scene, const Material& m, MeshStyle style) {
             }
         }
     }
-    return m.emissiveIntensity > 0.0f && (!colourIsBlack(m.emissiveColor) || m.emissiveTexture.valid());
+    // ADR-2177: glTF's emission is texture x factor x strength, so the texture localises and colours a
+    // non-zero factor and never stands in for one: a black factor emits nothing whatever the texture holds.
+    return m.emissiveIntensity > 0.0f && !colourIsBlack(m.emissiveColor);
 }
 
 } // namespace

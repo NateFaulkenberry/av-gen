@@ -11,13 +11,14 @@ Decision: ADR-005. Research: `docs/research/assets.md`.
   `writeHdr` (stb_image_write) serve captures and test fixtures.
 - `assets::loadGltf` (fastgltf 0.9): `.gltf`/`.glb` with external buffers and images resolved
   relative to the file. Imports every triangle primitive as a `MeshData` (positions, normals or
-  generated smooth normals, `TEXCOORD_0`, 32-bit indices), one `Entity` per primitive with a
+  generated smooth normals, one UV set, 32-bit indices), one `Entity` per primitive with a
   flattened world transform, metallic-roughness materials with all five texture slots
-  (`KHR_materials_emissive_strength`, `KHR_texture_transform` parsed and warned), samplers → wrap
+  (`KHR_materials_emissive_strength`; the UV set and `KHR_texture_transform` the material's textures
+  agree on are read into the vertex UV and baked there, ADR-2177), samplers → wrap
   and filter modes, `KHR_lights_punctual` (directional/point/spot with world position and
   direction), perspective cameras. Everything is built into a local scene and merged on success,
   so a failing file never disturbs the current scene. Unsupported features (animations, skins,
-  morph targets, Draco, KTX2/WebP, non-triangle topologies, orthographic cameras, extra UV sets)
+  morph targets, Draco, KTX2/WebP, non-triangle topologies, orthographic cameras, a second UV set)
   are reported as warnings, not errors.
 
 `scene::GltfScene` (a `SceneController`) wraps a loaded file: frames it with an orbit camera from

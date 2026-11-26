@@ -584,11 +584,22 @@ private:
             warn(fmt::format("{}: NORMAL attribute malformed; normals regenerated", where));
         }
 
-        if (const auto* uvs = accessorFor(primitive, "TEXCOORD_0", fastgltf::AccessorType::Vec2);
-            uvs != nullptr && uvs->count == positions->count) {
+        // ADR-2177: the UV set the material's textures name, through their KHR_texture_transform.
+        const UvChannel channel =
+            primitive.materialIndex.has_value() ? uvChannelFor(*primitive.materialIndex) : UvChannel{};
+        const std::string uvName = fmt::format("TEXCOORD_{}", channel.set);
+        const auto* uvs = accessorFor(primitive, uvName, fastgltf::AccessorType::Vec2);
+        if ((uvs == nullptr || uvs->count != positions->count) && channel.set != 0) {
+            warn(fmt::format("{}: its material's textures use {}, which the primitive does not have; TEXCOORD_0 used",
+                             where, uvName));
+            uvs = accessorFor(primitive, "TEXCOORD_0", fastgltf::AccessorType::Vec2);
+        }
+        if (uvs != nullptr && uvs->count == positions->count) {
             fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec2>(
-                asset_, *uvs,
-                [&](fastgltf::math::fvec2 uv, std::size_t i) { data.vertices[i].uv = {uv.x(), uv.y()}; });
+                asset_, *uvs, [&](fastgltf::math::fvec2 uv, std::size_t i) {
+                    const glm::vec2 raw(uv.x(), uv.y());
+                    data.vertices[i].uv = channel.transformed ? glm::vec2(channel.transform * glm::vec3(raw, 1.0f)) : raw;
+                });
         }
 
         // Options::GenerateMeshIndices guarantees an index accessor for triangle lists.
@@ -797,15 +808,10 @@ private:
                              materialLabel, slot));
             return ref;
         }
-        if (info.texCoordIndex != 0) {
-            warn(fmt::format("material '{}': {} texture uses TEXCOORD_{}; only set 0 is supported",
-                             materialLabel, slot, info.texCoordIndex));
-        }
-        if (info.transform) {
-            warn(fmt::format("material '{}': {} texture KHR_texture_transform ignored", materialLabel, slot));
-        }
+        // The set and the transform are not per texture here: the primitive's one UV channel carries them
+        // (uvChannelFor, ADR-2177), which reads this texture's own set when its material's textures agree.
         ref.texture = textureFor(*texture.imageIndex, srgb);
-        ref.uvSet = 0;
+        ref.uvSet = 0; // the vertex's one UV, which uvChannelFor filled from the set this texture names
         if (texture.samplerIndex.has_value() && *texture.samplerIndex < asset_.samplers.size()) {
             const auto& sampler = asset_.samplers[*texture.samplerIndex];
             ref.wrapU = toWrap(sampler.wrapS);
@@ -814,6 +820,87 @@ private:
                 !(sampler.magFilter.has_value() && sampler.magFilter.value() == fastgltf::Filter::Nearest);
         }
         return ref;
+    }
+
+    // ---- ADR-2177: the UV channel ----------------------------------------------------------------
+    //
+    // A vertex carries one UV. glTF lets each texture of a material name its own TEXCOORD set and its
+    // own KHR_texture_transform; when every texture of a material names the same set and the same
+    // transform -- every real export we have, and the case an emissive-only material always is -- that
+    // set is read into the vertex UV and the transform baked into it here, once, for all of the
+    // material's textures alike, so the shader pays nothing and samples every slot through `uv`.
+    // Textures that disagree cannot share one channel: TEXCOORD_0 untransformed is used for all of
+    // them (the behaviour before ADR-2177), with a warning naming the slots.
+    struct UvChannel {
+        std::size_t set = 0;
+        glm::mat3 transform{1.0f}; // uv' = transform * (u, v, 1)
+        bool transformed = false;
+    };
+
+    static std::size_t uvSetOf(const fastgltf::TextureInfo& info) {
+        // KHR_texture_transform's own texCoord overrides the textureInfo's.
+        if (info.transform && info.transform->texCoordIndex.has_value()) {
+            return *info.transform->texCoordIndex;
+        }
+        return info.texCoordIndex;
+    }
+
+    // KHR_texture_transform: T * R * S, as the extension's specification writes it (column-major).
+    static UvChannel channelOf(const fastgltf::TextureInfo& info) {
+        UvChannel c;
+        c.set = uvSetOf(info);
+        if (info.transform) {
+            const auto& t = *info.transform;
+            const float cs = std::cos(static_cast<float>(t.rotation));
+            const float sn = std::sin(static_cast<float>(t.rotation));
+            const glm::mat3 translation(glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f),
+                                        glm::vec3(static_cast<float>(t.uvOffset.x()), static_cast<float>(t.uvOffset.y()), 1.0f));
+            const glm::mat3 rotation(glm::vec3(cs, -sn, 0.0f), glm::vec3(sn, cs, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+            const glm::mat3 scale(glm::vec3(static_cast<float>(t.uvScale.x()), 0.0f, 0.0f),
+                                  glm::vec3(0.0f, static_cast<float>(t.uvScale.y()), 0.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+            c.transform = translation * rotation * scale;
+            c.transformed = c.transform != glm::mat3(1.0f);
+        }
+        return c;
+    }
+
+    UvChannel uvChannelFor(std::size_t materialIndex) {
+        if (const auto it = uvChannels_.find(materialIndex); it != uvChannels_.end()) {
+            return it->second;
+        }
+        UvChannel chosen;
+        if (materialIndex < asset_.materials.size()) {
+            const auto& m = asset_.materials[materialIndex];
+            std::vector<std::pair<const char*, const fastgltf::TextureInfo*>> slots;
+            if (m.pbrData.baseColorTexture) slots.emplace_back("baseColor", &*m.pbrData.baseColorTexture);
+            if (m.pbrData.metallicRoughnessTexture)
+                slots.emplace_back("metallicRoughness", &*m.pbrData.metallicRoughnessTexture);
+            if (m.normalTexture) slots.emplace_back("normal", &*m.normalTexture);
+            if (m.occlusionTexture) slots.emplace_back("occlusion", &*m.occlusionTexture);
+            if (m.emissiveTexture) slots.emplace_back("emissive", &*m.emissiveTexture);
+            bool agree = true;
+            std::string described;
+            for (std::size_t i = 0; i < slots.size(); ++i) {
+                const UvChannel c = channelOf(*slots[i].second);
+                if (i == 0) {
+                    chosen = c;
+                } else if (c.set != chosen.set || c.transform != chosen.transform) {
+                    agree = false;
+                }
+                described += fmt::format("{}{} TEXCOORD_{}{}", i == 0 ? "" : ", ", slots[i].first, c.set,
+                                         c.transformed ? " transformed" : "");
+            }
+            if (!agree) {
+                const std::string label =
+                    m.name.empty() ? fmt::format("material{}", materialIndex) : toStd(m.name);
+                warn(fmt::format("material '{}': its textures use different UV sets or transforms ({}); one UV "
+                                 "channel per material is supported, so all of them use TEXCOORD_0 untransformed",
+                                 label, described));
+                chosen = UvChannel{};
+            }
+        }
+        uvChannels_.emplace(materialIndex, chosen);
+        return chosen;
     }
 
     scene::TextureId textureFor(std::size_t imageIndex, bool srgb) {
@@ -957,6 +1044,7 @@ private:
     std::map<std::pair<std::size_t, std::size_t>, scene::MeshId> meshCache_;
     std::map<std::pair<std::size_t, bool>, scene::TextureId> textureCache_;
     std::set<std::size_t> materialsUsed_;
+    std::map<std::size_t, UvChannel> uvChannels_; // ADR-2177, by material index
     // ADR-086: skin index -> rig index in `local_`, and per skin, node index -> joint index.
     std::vector<int> rigForSkin_;
     std::vector<std::vector<int>> nodeToJoint_;

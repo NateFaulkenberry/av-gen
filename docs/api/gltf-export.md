@@ -33,16 +33,28 @@ right when `import.warnings` is empty and the counts are what you made.**
 
 | Feature | What the engine does |
 |---|---|
-| Meshes | Triangle lists only (`mode` 4). `POSITION` (required), `NORMAL` (generated, smooth, when absent or malformed), `TEXCOORD_0`, indices (generated when absent). Other attributes (`TANGENT`, `COLOR_n`, `TEXCOORD_1+`) are not read. A primitive with another topology, no positions or out-of-range indices is skipped with a warning. |
-| PBR metallic-roughness | `baseColorFactor` (alpha is opacity), `metallicFactor`, `roughnessFactor`, and the base colour, metallic-roughness, normal (with `scale`), occlusion (with `strength`) and emissive textures. Texture sampler wrap modes are kept; a `NEAREST` mag filter is kept. Textures must use `TEXCOORD_0`. |
+| Meshes | Triangle lists only (`mode` 4). `POSITION` (required), `NORMAL` (generated, smooth, when absent or malformed), one UV set (`TEXCOORD_0`, or the set the material's textures name: see **UV sets and texture transforms** below), indices (generated when absent). Other attributes (`TANGENT`, `COLOR_n`, a second UV set) are not read. A primitive with another topology, no positions or out-of-range indices is skipped with a warning. |
+| PBR metallic-roughness | `baseColorFactor` (alpha is opacity), `metallicFactor`, `roughnessFactor`, and the base colour, metallic-roughness, normal (with `scale`), occlusion (with `strength`) and emissive textures. Every texture multiplies its factor. Colour spaces are glTF's: the base colour and emissive textures are **sRGB** (decoded to linear before they multiply), metallic-roughness (G = roughness, B = metallic), normal and occlusion (R) are linear. Sampler wrap modes are kept, and a `NEAREST` mag filter is kept (it makes the texture nearest-sampled throughout). A material has **one sampler**, which every texture of it uses: its base colour texture's, or, when it has no base colour texture, its emissive texture's (so an emitter whose light lives only in its emissive map is sampled as that map asks). Give all of a material's textures one sampler. |
 | Alpha | `alphaMode` OPAQUE, MASK (with `alphaCutoff`) and BLEND; `doubleSided`. |
-| Emission | `emissiveFactor` and the emissive texture, scaled by `KHR_materials_emissive_strength`. A material with a zero emissive factor and no emissive texture emits nothing whatever its strength. |
+| Winding | Front faces are counter-clockwise, as glTF defines them, and a material that is not `doubleSided` is back-face culled. **A single-sided mesh wound inside out draws nothing at all** (not its far side, as a strict glTF viewer would show): the depth prepass (which runs whenever ambient occlusion or another pass reads depth) is not culled, so the surface nearest the camera hides everything behind it and is then culled itself (measured on a clean-room export, ADR-2177). Recalculate normals outside in the art tool, or mark the material `doubleSided`. |
+| Emission | Emitted radiance = `emissiveTexture.rgb` × `emissiveFactor` × `KHR_materials_emissive_strength`, as glTF defines it. The emissive texture is sRGB (decoded to linear); its alpha is not read. It is sampled through the material's UV channel (below), so its `texCoord` and `KHR_texture_transform` are honoured. **The factor is required**: glTF's default `emissiveFactor` is zero, and a zero factor emits nothing whatever the texture holds, so a textured emitter sets the factor (Blender writes (1, 1, 1) with an emission texture). A node's `emissiveBoost` multiplies the result, textured or not, and the route audit counts a surface as emitting when its factor and strength are non-zero. |
 | Glass | `KHR_materials_transmission` (factor; the transmission texture is ignored with a warning), `KHR_materials_ior`, `KHR_materials_volume` (thickness, attenuation colour and distance). |
 | Skins | One rig per skin, up to 256 joints. **Four influences per vertex**: `JOINTS_0` and `WEIGHTS_0` (weights are renormalised); `JOINTS_1`/`WEIGHTS_1` and beyond are dropped with a warning. `inverseBindMatrices` are read (identity, with a warning, when malformed). The rig includes the joints' ancestors, so an armature node above the skeleton can carry root motion. |
 | Animation | **Skinned animation only**: translation, rotation and scale channels whose target is a joint of a skin (or an ancestor of one), with STEP, LINEAR and CUBICSPLINE interpolation. Each glTF animation becomes a clip on every rig it drives (`clipDetail` names them). |
 | Lights | `KHR_lights_punctual` point, spot and directional lights become scene lights named `<node>/<light>`, placed with the node. Intensity, colour, range and cone angles are copied as the file states them; the loader converts no photometric units. |
 | Cameras | Perspective cameras are read and counted; orthographic cameras are ignored with a warning. Use `camera.set` to frame a shot. |
-| Other extensions | `KHR_texture_transform` is accepted but ignored (warning per texture). `KHR_mesh_quantization` is accepted by the parser. |
+| Other extensions | `KHR_texture_transform` (offset, rotation, scale and its `texCoord` override) is honoured through the material's UV channel (below). `KHR_mesh_quantization` is accepted by the parser. |
+
+### UV sets and texture transforms
+
+A vertex carries one UV, and every texture of a material is sampled through it. The loader fills it per
+primitive from the **material's UV channel**: the `TEXCOORD_n` set and the `KHR_texture_transform` its textures
+name, the transform applied as the extension specifies (T × R × S, rotation in radians counter-clockwise). When
+every texture of the material names the same set and the same transform (or none), that is the channel, and an
+emissive-only material always qualifies. When they disagree (for example a base colour on `TEXCOORD_0` and an
+emissive map on `TEXCOORD_1`), all of them use `TEXCOORD_0` untransformed and `import.warnings` names the
+material and each texture's set. A material whose textures name a set the primitive lacks falls back to
+`TEXCOORD_0` with a warning.
 
 ## Dropped
 
@@ -71,9 +83,12 @@ right when `import.warnings` is empty and the counts are what you made.**
 ## Checklist for an exporter
 
 1. Triangulated meshes with normals and one UV set; no Draco; PNG or JPEG textures.
-2. Y-up, metres, transforms applied or in the hierarchy (either works). A skinned mesh node's own transform is
+2. Faces wound counter-clockwise seen from outside (normals pointing out), or the material `doubleSided`.
+   Y-up, metres, transforms applied or in the hierarchy (either works). A skinned mesh node's own transform is
    ignored, as glTF specifies: place a character through its joints' hierarchy.
-3. Named materials, named nodes.
-4. Emission through `emissiveFactor` (non-zero) and `KHR_materials_emissive_strength` for values above 1.
+3. Named materials, named nodes; one sampler per material.
+4. Emission through `emissiveFactor` (non-zero) and `KHR_materials_emissive_strength` for values above 1. An
+   emissive texture (sRGB) localises and colours it; keep the factor non-zero (white when the colour lives in
+   the texture), and give all of a material's textures one UV set and one transform.
 5. Characters: one skin, at most 256 joints, at most four weights per vertex; animation on the armature only.
 6. Import it with `asset.import` and read `import.warnings`: empty means the engine took everything you exported.

@@ -55,6 +55,14 @@ const char* auxDebugViewName(AuxDebugView view) {
 
 namespace {
 
+// ADR-2177: the texture whose wrap and filter make a material's one sampler (binding 0, which every slot samples
+// through). The base colour texture's, as always; a material without one takes its emissive texture's, so an emitter
+// whose light lives only in its emissive map is sampled the way that map asks (glTF gives every texture its own
+// sampler, and an emissive-only material has exactly one). Without either, the default (repeat, trilinear).
+const scene::TextureRef& materialSamplerRef(const scene::Material& m) {
+    return !m.baseColorTexture.valid() && m.emissiveTexture.valid() ? m.emissiveTexture : m.baseColorTexture;
+}
+
 // Hash of the material inputs that select a bind group (textures + sampler settings).
 std::uint64_t materialKey(const scene::Material& m) {
     std::uint64_t h = 1469598103934665603ull;
@@ -65,8 +73,9 @@ std::uint64_t materialKey(const scene::Material& m) {
                             &m.occlusionTexture}) {
         mix(ref->texture);
     }
-    mix(static_cast<std::uint64_t>(m.baseColorTexture.wrapU) | (static_cast<std::uint64_t>(m.baseColorTexture.wrapV) << 4) |
-        (m.baseColorTexture.linearFilter ? 1ull << 8 : 0ull));
+    const scene::TextureRef& sampler = materialSamplerRef(m); // ADR-2177
+    mix(static_cast<std::uint64_t>(sampler.wrapU) | (static_cast<std::uint64_t>(sampler.wrapV) << 4) |
+        (sampler.linearFilter ? 1ull << 8 : 0ull));
     return h;
 }
 
@@ -3043,7 +3052,7 @@ const wgpu::BindGroup& SceneRenderer::materialBindGroup(const scene::Material& m
     }
     std::array<wgpu::BindGroupEntry, 12> entries{};
     entries[0].binding = 0;
-    entries[0].sampler = samplers_->get(material.baseColorTexture);
+    entries[0].sampler = samplers_->get(materialSamplerRef(material));
     entries[1].binding = 1;
     entries[1].textureView = textureOrDefault(material.baseColorTexture, whiteSrgb_).view;
     entries[2].binding = 2;
