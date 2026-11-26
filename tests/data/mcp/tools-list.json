@@ -75,7 +75,7 @@
               "null"
             ]
           },
-          "result": {},
+          "result": "<any>",
           "success": {
             "type": "boolean"
           },

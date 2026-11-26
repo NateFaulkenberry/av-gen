@@ -55,7 +55,14 @@ struct JobRecord {
     std::uint64_t framesDone = 0; // frames of the range rendered
     std::uint64_t framesTotal = 0;
     nlohmann::json request = nlohmann::json::object(); // the normalised arguments
-    std::string snapshot;                               // the project copy it renders
+    std::string snapshot;                               // the project copy it renders (reported in provenance)
+    // ADR-2177: what it renders, fixed at submit: engine, session, project revisions, transaction, document hashes,
+    // snapshot, effective tier. `transaction.state` follows the transaction (open, committed, rolled-back).
+    nlohmann::json provenance = nlohmann::json::object();
+    // ADR-2178: waiting for another process's machine GPU lock. job.wait does not count this time against its
+    // timeout: the lock wait has its own limit (AVGEN_GPU_LOCK_TIMEOUT), after which the job fails BUSY.
+    bool waitingForLock = false;
+    std::string lockHolder; // who holds it, as the lock says, while waitingForLock
     nlohmann::json outputs = nlohmann::json::array();   // [{path, frame?, sha256, bytes}], partial ones too
     nlohmann::json result = nullptr;                    // on success: hashes, timing, lock, warnings
     std::optional<ai::ToolError> error;
@@ -87,11 +94,16 @@ public:
     void discard(const std::string& id);
     // Blocks the CALLING thread until the job finishes, `timeout` passes or `cancel` fires. The record as it is
     // then; nothing for an unknown id.
+    // ADR-2178: with `exemptLockWait` (job.wait's), time the job spends waiting for another process's GPU lock does
+    // not use up `timeout`; without it (a host thread's short nap between its own steps) the timeout is wall time.
     [[nodiscard]] std::optional<JobRecord> wait(const std::string& id, std::chrono::milliseconds timeout,
-                                                const ai::CancelToken* cancel = nullptr) const;
+                                                const ai::CancelToken* cancel = nullptr,
+                                                bool exemptLockWait = true) const;
     // Jobs not yet finished.
     [[nodiscard]] std::size_t unfinished() const;
     void setListener(Listener listener);
+    // ADR-2176: ids are "<prefix>job-N"; the session sets its uid as the prefix so ids are unique beyond it.
+    void setIdPrefix(std::string prefix);
 
 private:
     mutable std::mutex mutex_;
@@ -100,6 +112,7 @@ private:
     std::vector<std::string> order_;
     std::map<std::string, std::chrono::steady_clock::time_point> lastProgressEvent_;
     std::uint64_t next_ = 1;
+    std::string prefix_;
     std::shared_ptr<Listener> listener_;
 };
 
@@ -182,6 +195,14 @@ public:
 };
 
 using RenderBackendFactory = std::function<std::unique_ptr<RenderBackend>()>;
+
+// ADR-2177: the render manifest beside every output.
+inline constexpr const char* kRenderManifestFormat = "avgen-render";
+inline constexpr int kRenderManifestVersion = 1;
+inline constexpr const char* kSequenceManifestName = "avgen-render.json";
+inline constexpr const char* kFileManifestSuffix = ".avgen-render.json";
+[[nodiscard]] std::filesystem::path renderManifestPath(bool singleFile, const std::filesystem::path& file,
+                                                       const std::filesystem::path& folder);
 
 // "%016x", the form the logs and every result use for a 64-bit frame hash (a JSON number would lose bits).
 [[nodiscard]] std::string hashHex(std::uint64_t hash);

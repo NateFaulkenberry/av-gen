@@ -312,6 +312,18 @@ public:
     [[nodiscard]] ChangeLog& changes() { return changes_; }
     [[nodiscard]] const ChangeLog& changes() const { return changes_; }
 
+    // ADR-2179: a warning about a call that SUCCEEDED (a route that binds and does nothing), carried in the call
+    // envelope's `warnings` beside the result, so a client need not watch the log for it.
+    struct CallWarning {
+        std::string code;
+        std::string message;
+        std::string pointer;
+    };
+    void warn(std::string code, std::string message, std::string pointer = {}) {
+        warnings_.push_back(CallWarning{std::move(code), std::move(message), std::move(pointer)});
+    }
+    [[nodiscard]] const std::vector<CallWarning>& warnings() const { return warnings_; }
+
     // Progress for a long tool (addendum §17). Optional: a tool that cannot measure itself simply
     // never calls it, exactly as `app::JobContext` does, rather than inventing a fraction.
     std::function<void(float fraction, const std::string& note)> onProgress;
@@ -328,6 +340,7 @@ private:
     api::Session* session_ = nullptr;
     SnapshotStore* snapshots_ = nullptr;
     std::vector<FileEvent> files_;
+    std::vector<CallWarning> warnings_;
     PerformanceSource performance_;
     RecordingHook recordingHook_;
     std::shared_ptr<RecordingHandle> deferred_;

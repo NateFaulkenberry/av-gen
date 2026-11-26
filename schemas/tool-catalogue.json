@@ -69,6 +69,27 @@
       },
       "mcpName": "capability_list_tools",
       "name": "capability.list_tools",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "count": {
+            "description": "Tools listed",
+            "type": "integer"
+          },
+          "tools": {
+            "description": "Tools",
+            "items": {
+              "description": "{name, description, ...}"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "count",
+          "tools"
+        ],
+        "type": "object"
+      },
       "since": 1,
       "title": "List tools"
     },
@@ -101,6 +122,49 @@
       },
       "mcpName": "project_get_state",
       "name": "project.get_state",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "hasAudio": {
+            "description": "The project has audio",
+            "type": "boolean"
+          },
+          "modulationRoutes": {
+            "description": "Routes",
+            "type": "integer"
+          },
+          "parameterCount": {
+            "description": "Parameters",
+            "type": "integer"
+          },
+          "projectFile": {
+            "description": "The project file's name, or null when never saved"
+          },
+          "revisions": {
+            "description": "{project, scene, savedAt, dirty}"
+          },
+          "sceneKind": {
+            "description": "composition, gltf or orb",
+            "type": "string"
+          },
+          "timePolicy": {
+            "description": "The world clock's policy",
+            "type": "string"
+          },
+          "timelineTracks": {
+            "description": "Tracks",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sceneKind",
+          "parameterCount",
+          "modulationRoutes",
+          "hasAudio",
+          "revisions"
+        ],
+        "type": "object"
+      },
       "since": 1,
       "title": "Project state"
     },
@@ -583,6 +647,63 @@
       },
       "mcpName": "project_open",
       "name": "project.open",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "file": {
+            "description": "The project file, absolute",
+            "type": "string"
+          },
+          "hasAudio": {
+            "description": "Audio resolved",
+            "type": "boolean"
+          },
+          "hasComposition": {
+            "description": "A composition scene resolved",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "The project's name",
+            "type": "string"
+          },
+          "parameters": {
+            "description": "Parameters registered",
+            "type": "integer"
+          },
+          "routes": {
+            "description": "Modulation routes",
+            "type": "integer"
+          },
+          "timelineTracks": {
+            "description": "Timeline tracks",
+            "type": "integer"
+          },
+          "unresolved": {
+            "description": "Each reference that did not resolve",
+            "items": {
+              "description": "{kind, pointer, path, reason}"
+            },
+            "type": "array"
+          },
+          "warnings": {
+            "description": "Assets that did not resolve, in words",
+            "items": {
+              "description": "warning",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "file",
+          "parameters",
+          "routes",
+          "hasAudio",
+          "hasComposition"
+        ],
+        "type": "object"
+      },
       "since": 2,
       "title": "Open a project"
     },
@@ -767,6 +888,64 @@
       },
       "mcpName": "asset_list",
       "name": "asset.list",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "assets": {
+            "description": "Matches",
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "id": {
+                  "description": "asset://project/... or a path",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "File stem",
+                  "type": "string"
+                },
+                "path": {
+                  "description": "Absolute path",
+                  "type": "string"
+                },
+                "source": {
+                  "description": "project, builtin or external",
+                  "type": "string"
+                },
+                "tags": {
+                  "description": "Tags",
+                  "items": {
+                    "description": "tag",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": {
+                  "description": "model, environment, texture, audio, scene",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "type",
+                "source",
+                "path"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "totalVisible": {
+            "description": "asset.list: every asset visible",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "assets"
+        ],
+        "type": "object"
+      },
       "since": 1,
       "title": "List available assets"
     },
@@ -812,6 +991,64 @@
       },
       "mcpName": "asset_search",
       "name": "asset.search",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "assets": {
+            "description": "Matches",
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "id": {
+                  "description": "asset://project/... or a path",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "File stem",
+                  "type": "string"
+                },
+                "path": {
+                  "description": "Absolute path",
+                  "type": "string"
+                },
+                "source": {
+                  "description": "project, builtin or external",
+                  "type": "string"
+                },
+                "tags": {
+                  "description": "Tags",
+                  "items": {
+                    "description": "tag",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": {
+                  "description": "model, environment, texture, audio, scene",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "type",
+                "source",
+                "path"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "totalVisible": {
+            "description": "asset.list: every asset visible",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "assets"
+        ],
+        "type": "object"
+      },
       "since": 1,
       "title": "Search available assets"
     },
@@ -1089,6 +1326,31 @@
       },
       "mcpName": "asset_list_importable",
       "name": "asset.list_importable",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "files": {
+            "description": "Reachable files",
+            "items": {
+              "description": "{file, kind, ...}"
+            },
+            "type": "array"
+          },
+          "searched": {
+            "description": "Where it looked",
+            "items": {
+              "description": "folder",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "files",
+          "searched"
+        ],
+        "type": "object"
+      },
       "since": 1,
       "title": "List importable media"
     },
@@ -1129,6 +1391,50 @@
       },
       "mcpName": "asset_import_audio",
       "name": "asset.import_audio",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "analyzed": {
+            "description": "The analysis track was built",
+            "type": "boolean"
+          },
+          "beatCount": {
+            "description": "Beats detected",
+            "type": "integer"
+          },
+          "channels": {
+            "description": "Channels",
+            "type": "integer"
+          },
+          "durationSeconds": {
+            "description": "Length",
+            "type": "number"
+          },
+          "file": {
+            "description": "The copy in the project",
+            "type": "string"
+          },
+          "frames": {
+            "description": "Sample frames",
+            "type": "integer"
+          },
+          "sampleRate": {
+            "description": "Hz",
+            "type": "integer"
+          },
+          "source": {
+            "description": "The file it came from",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "source",
+          "durationSeconds",
+          "analyzed"
+        ],
+        "type": "object"
+      },
       "since": 1,
       "title": "Import audio"
     },
@@ -1310,6 +1616,22 @@
       },
       "mcpName": "entity_list",
       "name": "entity.list",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "entities": {
+            "description": "The scene's entities",
+            "items": {
+              "description": "An entity"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "entities"
+        ],
+        "type": "object"
+      },
       "since": 1,
       "title": "List entities"
     },
@@ -1344,6 +1666,31 @@
       },
       "mcpName": "field_list",
       "name": "field.list",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "fields": {
+            "description": "The scene's fields",
+            "items": {
+              "description": "A field"
+            },
+            "type": "array"
+          },
+          "resolution": {
+            "description": "What each resolved to",
+            "items": {
+              "description": "line",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "fields",
+          "resolution"
+        ],
+        "type": "object"
+      },
       "since": 1,
       "title": "List music influence fields"
     },
@@ -1444,7 +1791,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "What the camera can currently see, as numbers: which nodes fall inside the frustum, where each sits in the frame, and how much of the height it fills. Use it to check a shot frames its subject before trusting that it does -- a camera pointed at nothing reports nothing rather than looking fine. Without `time` or `frame` it reads the camera the last frame used, the same as camera.get, so after moving the camera let a frame happen before asking what it sees. With `time` (or `frame` at `fps`) it evaluates the session's project as it is now -- unsaved edits included -- on a fresh offline engine at that time, exactly as a render's frame there is evaluated (history seek), so the rectangle is the one render.capture will draw: use it on a host that runs no frames (avgen serve). With `width` and `height` each rectangle is also given in pixels.",
+      "description": "What the camera can currently see, as numbers: which nodes fall inside the frustum, where each sits in the frame, and how much of the height it fills. Each rectangle is the screen extent of the node's own geometry (its meshes' vertices projected; `rectangleFrom: geometry`), or of its bounding box for a node with no meshes of its own (`bounds`); `radius` is the bounding sphere's. Use it to check a shot frames its subject before trusting that it does -- a camera pointed at nothing reports nothing rather than looking fine. Without `time` or `frame` it reads the camera the last frame used, the same as camera.get, so after moving the camera let a frame happen before asking what it sees. With `time` (or `frame` at `fps`) it evaluates the session's project as it is now -- unsaved edits included -- on a fresh offline engine at that time, exactly as a render's frame there is evaluated (history seek), so the rectangle is the one render.capture will draw: use it on a host that runs no frames (avgen serve). With `width` and `height` each rectangle is also given in pixels.",
       "domain": "render",
       "inputSchema": {
         "additionalProperties": false,
@@ -1495,6 +1842,31 @@
       },
       "mcpName": "render_probe",
       "name": "render.probe",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "camera": {
+            "description": "{position, target, fovYDegrees, aspect}"
+          },
+          "evaluatedAt": {
+            "description": "The time evaluated (seconds), or null: the camera now"
+          },
+          "node": {
+            "description": "With `node`: {node, onScreen, frame {left, right, top, bottom} (0..1 from the top-left), pixels?, rectangleFrom, heightFraction, distance, radius, ...}"
+          },
+          "visible": {
+            "description": "Without `node`: what is visible",
+            "items": {
+              "description": "As `node`"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "camera"
+        ],
+        "type": "object"
+      },
       "since": 1,
       "title": "Look at the frame"
     },
@@ -1769,6 +2141,42 @@
       },
       "mcpName": "parameter_list_groups",
       "name": "parameter.list_groups",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "groups": {
+            "description": "Largest first",
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "group": {
+                  "description": "Name",
+                  "type": "string"
+                },
+                "parameters": {
+                  "description": "Count",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "group",
+                "parameters"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "description": "Parameters in all",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "groups",
+          "total"
+        ],
+        "type": "object"
+      },
       "since": 1,
       "title": "Parameter groups"
     },
@@ -1825,6 +2233,100 @@
       },
       "mcpName": "parameter_search",
       "name": "parameter.search",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "matched": {
+            "description": "All matches",
+            "type": "integer"
+          },
+          "nextOffset": {
+            "description": "Pass as offset for the next page",
+            "type": "integer"
+          },
+          "parameters": {
+            "description": "Matches (without ranges: parameter.get has them)",
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "automated": {
+                  "description": "A timeline track drives it",
+                  "type": "boolean"
+                },
+                "components": {
+                  "description": "Its component count",
+                  "type": "integer"
+                },
+                "default": {
+                  "description": "A number, a boolean, or an array of numbers (one per component)"
+                },
+                "group": {
+                  "description": "Its group",
+                  "type": "string"
+                },
+                "hardMax": {
+                  "description": "Hard maximum (component 0)",
+                  "type": "number"
+                },
+                "hardMin": {
+                  "description": "Hard minimum (component 0)",
+                  "type": "number"
+                },
+                "kind": {
+                  "description": "float, int, bool, vec2, vec3, vec4, color, enum",
+                  "type": "string"
+                },
+                "label": {
+                  "description": "What it is",
+                  "type": "string"
+                },
+                "modulatable": {
+                  "description": "A modulation route may target it",
+                  "type": "boolean"
+                },
+                "modulatedValue": {
+                  "description": "The value in effect this frame, when a route or track moves it"
+                },
+                "overridden": {
+                  "description": "What overwrites it every frame (routes, tracks)"
+                },
+                "path": {
+                  "description": "Canonical parameter path",
+                  "type": "string"
+                },
+                "softMax": {
+                  "description": "Soft maximum (component 0)",
+                  "type": "number"
+                },
+                "softMin": {
+                  "description": "Soft minimum (component 0)",
+                  "type": "number"
+                },
+                "value": {
+                  "description": "A number, a boolean, or an array of numbers (one per component)"
+                }
+              },
+              "required": [
+                "path",
+                "kind",
+                "value"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "returned": {
+            "description": "Returned here",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "parameters",
+          "matched",
+          "returned"
+        ],
+        "type": "object"
+      },
       "since": 1,
       "title": "Search parameters"
     },
@@ -1871,6 +2373,94 @@
       },
       "mcpName": "parameter_get",
       "name": "parameter.get",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "notFound": {
+            "description": "Paths that do not exist",
+            "items": {
+              "description": "path",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "parameters": {
+            "description": "The parameters found",
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "automated": {
+                  "description": "A timeline track drives it",
+                  "type": "boolean"
+                },
+                "components": {
+                  "description": "Its component count",
+                  "type": "integer"
+                },
+                "default": {
+                  "description": "A number, a boolean, or an array of numbers (one per component)"
+                },
+                "group": {
+                  "description": "Its group",
+                  "type": "string"
+                },
+                "hardMax": {
+                  "description": "Hard maximum (component 0)",
+                  "type": "number"
+                },
+                "hardMin": {
+                  "description": "Hard minimum (component 0)",
+                  "type": "number"
+                },
+                "kind": {
+                  "description": "float, int, bool, vec2, vec3, vec4, color, enum",
+                  "type": "string"
+                },
+                "label": {
+                  "description": "What it is",
+                  "type": "string"
+                },
+                "modulatable": {
+                  "description": "A modulation route may target it",
+                  "type": "boolean"
+                },
+                "modulatedValue": {
+                  "description": "The value in effect this frame, when a route or track moves it"
+                },
+                "overridden": {
+                  "description": "What overwrites it every frame (routes, tracks)"
+                },
+                "path": {
+                  "description": "Canonical parameter path",
+                  "type": "string"
+                },
+                "softMax": {
+                  "description": "Soft maximum (component 0)",
+                  "type": "number"
+                },
+                "softMin": {
+                  "description": "Soft minimum (component 0)",
+                  "type": "number"
+                },
+                "value": {
+                  "description": "A number, a boolean, or an array of numbers (one per component)"
+                }
+              },
+              "required": [
+                "path",
+                "kind",
+                "value"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "parameters"
+        ],
+        "type": "object"
+      },
       "since": 1,
       "title": "Get parameters"
     },
@@ -1921,6 +2511,34 @@
       },
       "mcpName": "parameter_set",
       "name": "parameter.set",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "clamped": {
+            "description": "The value was clamped to the hard range",
+            "type": "boolean"
+          },
+          "overridden": {
+            "description": "Routes or tracks that overwrite it every frame"
+          },
+          "path": {
+            "description": "Canonical parameter path",
+            "type": "string"
+          },
+          "previous": {
+            "description": "A number, a boolean, or an array of numbers (one per component)"
+          },
+          "value": {
+            "description": "A number, a boolean, or an array of numbers (one per component)"
+          }
+        },
+        "required": [
+          "path",
+          "previous",
+          "value"
+        ],
+        "type": "object"
+      },
       "since": 1,
       "title": "Set a parameter"
     },
@@ -1961,6 +2579,34 @@
       },
       "mcpName": "parameter_reset",
       "name": "parameter.reset",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "clamped": {
+            "description": "The value was clamped to the hard range",
+            "type": "boolean"
+          },
+          "overridden": {
+            "description": "Routes or tracks that overwrite it every frame"
+          },
+          "path": {
+            "description": "Canonical parameter path",
+            "type": "string"
+          },
+          "previous": {
+            "description": "A number, a boolean, or an array of numbers (one per component)"
+          },
+          "value": {
+            "description": "A number, a boolean, or an array of numbers (one per component)"
+          }
+        },
+        "required": [
+          "path",
+          "previous",
+          "value"
+        ],
+        "type": "object"
+      },
       "since": 1,
       "title": "Reset a parameter"
     },
@@ -1993,6 +2639,84 @@
       },
       "mcpName": "scene_get_summary",
       "name": "scene.get_summary",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "bounds": {
+            "description": "{min, max}: the scene's world bounds"
+          },
+          "camera": {
+            "additionalProperties": true,
+            "properties": {
+              "fovDegrees": {
+                "description": "Vertical",
+                "type": "number"
+              },
+              "position": {
+                "description": "x, y, z",
+                "items": {
+                  "description": "metres",
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
+              "target": {
+                "description": "x, y, z",
+                "items": {
+                  "description": "metres",
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              }
+            },
+            "required": [
+              "position",
+              "target"
+            ],
+            "type": "object"
+          },
+          "counts": {
+            "description": "{meshes, entities, lights, particleSystems, procedurals, sdfs, splines, rigs}"
+          },
+          "environmentMapLoaded": {
+            "description": "An HDR environment is loaded",
+            "type": "boolean"
+          },
+          "nodes": {
+            "description": "The composition's nodes",
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "kind": {
+                  "description": "Node kind",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Canonical node name",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "kind"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "nodes",
+          "counts",
+          "bounds",
+          "camera"
+        ],
+        "type": "object"
+      },
       "since": 1,
       "title": "Scene summary"
     },
@@ -2054,6 +2778,42 @@
       },
       "mcpName": "scene_find_nodes",
       "name": "scene.find_nodes",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "matched": {
+            "description": "All matches",
+            "type": "integer"
+          },
+          "nodes": {
+            "description": "Matches",
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "kind": {
+                  "description": "Node kind",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Canonical node name",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "kind"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "nodes",
+          "matched"
+        ],
+        "type": "object"
+      },
       "since": 1,
       "title": "Find nodes"
     },
@@ -2094,6 +2854,33 @@
       },
       "mcpName": "scene_get_node",
       "name": "scene.get_node",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "kind": {
+            "description": "Node kind",
+            "type": "string"
+          },
+          "name": {
+            "description": "Canonical node name",
+            "type": "string"
+          },
+          "parameters": {
+            "description": "The parameters that drive it",
+            "items": {
+              "description": "path",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "parameters"
+        ],
+        "type": "object"
+      },
       "since": 1,
       "title": "Get a node"
     },
@@ -2164,6 +2951,103 @@
       },
       "mcpName": "scene_set_node_transform",
       "name": "scene.set_node_transform",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "The node",
+            "type": "string"
+          },
+          "position": {
+            "additionalProperties": true,
+            "properties": {
+              "clamped": {
+                "description": "The value was clamped to the hard range",
+                "type": "boolean"
+              },
+              "overridden": {
+                "description": "Routes or tracks that overwrite it every frame"
+              },
+              "path": {
+                "description": "Canonical parameter path",
+                "type": "string"
+              },
+              "previous": {
+                "description": "A number, a boolean, or an array of numbers (one per component)"
+              },
+              "value": {
+                "description": "A number, a boolean, or an array of numbers (one per component)"
+              }
+            },
+            "required": [
+              "path",
+              "previous",
+              "value"
+            ],
+            "type": "object"
+          },
+          "rotation": {
+            "additionalProperties": true,
+            "properties": {
+              "clamped": {
+                "description": "The value was clamped to the hard range",
+                "type": "boolean"
+              },
+              "overridden": {
+                "description": "Routes or tracks that overwrite it every frame"
+              },
+              "path": {
+                "description": "Canonical parameter path",
+                "type": "string"
+              },
+              "previous": {
+                "description": "A number, a boolean, or an array of numbers (one per component)"
+              },
+              "value": {
+                "description": "A number, a boolean, or an array of numbers (one per component)"
+              }
+            },
+            "required": [
+              "path",
+              "previous",
+              "value"
+            ],
+            "type": "object"
+          },
+          "scale": {
+            "additionalProperties": true,
+            "properties": {
+              "clamped": {
+                "description": "The value was clamped to the hard range",
+                "type": "boolean"
+              },
+              "overridden": {
+                "description": "Routes or tracks that overwrite it every frame"
+              },
+              "path": {
+                "description": "Canonical parameter path",
+                "type": "string"
+              },
+              "previous": {
+                "description": "A number, a boolean, or an array of numbers (one per component)"
+              },
+              "value": {
+                "description": "A number, a boolean, or an array of numbers (one per component)"
+              }
+            },
+            "required": [
+              "path",
+              "previous",
+              "value"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "since": 1,
       "title": "Move a node"
     },
@@ -2209,6 +3093,24 @@
       },
       "mcpName": "scene_set_node_visible",
       "name": "scene.set_node_visible",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "The node",
+            "type": "string"
+          },
+          "visible": {
+            "description": "Drawn",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "visible"
+        ],
+        "type": "object"
+      },
       "since": 1,
       "title": "Show or hide a node"
     },
@@ -2241,6 +3143,73 @@
       },
       "mcpName": "camera_get",
       "name": "camera.get",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "effective": {
+            "additionalProperties": true,
+            "properties": {
+              "fovDegrees": {
+                "description": "Vertical",
+                "type": "number"
+              },
+              "position": {
+                "description": "x, y, z",
+                "items": {
+                  "description": "metres",
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
+              "target": {
+                "description": "x, y, z",
+                "items": {
+                  "description": "metres",
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              }
+            },
+            "required": [
+              "position",
+              "target"
+            ],
+            "type": "object"
+          },
+          "exposure": {
+            "description": "{mode, aperture, shutterSeconds, iso, compensationEv}"
+          },
+          "focusDistance": {
+            "description": "The tracked focus distance",
+            "type": "number"
+          },
+          "fovDegrees": {
+            "description": "A number, a boolean, or an array of numbers (one per component)"
+          },
+          "lens": {
+            "description": "{focalLengthMm, sensorHeightMm, aperture, focusDistance, shutterAngle, useExplicitFov}"
+          },
+          "mode": {
+            "description": "A number, a boolean, or an array of numbers (one per component)"
+          },
+          "position": {
+            "description": "A number, a boolean, or an array of numbers (one per component)"
+          },
+          "target": {
+            "description": "A number, a boolean, or an array of numbers (one per component)"
+          }
+        },
+        "required": [
+          "effective",
+          "lens",
+          "exposure"
+        ],
+        "type": "object"
+      },
       "since": 1,
       "title": "Camera state"
     },
@@ -2309,6 +3278,104 @@
       },
       "mcpName": "camera_set",
       "name": "camera.set",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "fovDegrees": {
+            "additionalProperties": true,
+            "properties": {
+              "clamped": {
+                "description": "The value was clamped to the hard range",
+                "type": "boolean"
+              },
+              "overridden": {
+                "description": "Routes or tracks that overwrite it every frame"
+              },
+              "path": {
+                "description": "Canonical parameter path",
+                "type": "string"
+              },
+              "previous": {
+                "description": "A number, a boolean, or an array of numbers (one per component)"
+              },
+              "value": {
+                "description": "A number, a boolean, or an array of numbers (one per component)"
+              }
+            },
+            "required": [
+              "path",
+              "previous",
+              "value"
+            ],
+            "type": "object"
+          },
+          "mode": {
+            "description": "The mode it was set to",
+            "type": "string"
+          },
+          "modeChangedTo": {
+            "description": "free, when the camera was switched there",
+            "type": "string"
+          },
+          "position": {
+            "additionalProperties": true,
+            "properties": {
+              "clamped": {
+                "description": "The value was clamped to the hard range",
+                "type": "boolean"
+              },
+              "overridden": {
+                "description": "Routes or tracks that overwrite it every frame"
+              },
+              "path": {
+                "description": "Canonical parameter path",
+                "type": "string"
+              },
+              "previous": {
+                "description": "A number, a boolean, or an array of numbers (one per component)"
+              },
+              "value": {
+                "description": "A number, a boolean, or an array of numbers (one per component)"
+              }
+            },
+            "required": [
+              "path",
+              "previous",
+              "value"
+            ],
+            "type": "object"
+          },
+          "target": {
+            "additionalProperties": true,
+            "properties": {
+              "clamped": {
+                "description": "The value was clamped to the hard range",
+                "type": "boolean"
+              },
+              "overridden": {
+                "description": "Routes or tracks that overwrite it every frame"
+              },
+              "path": {
+                "description": "Canonical parameter path",
+                "type": "string"
+              },
+              "previous": {
+                "description": "A number, a boolean, or an array of numbers (one per component)"
+              },
+              "value": {
+                "description": "A number, a boolean, or an array of numbers (one per component)"
+              }
+            },
+            "required": [
+              "path",
+              "previous",
+              "value"
+            ],
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
       "since": 1,
       "title": "Move the camera"
     },
@@ -2399,6 +3466,28 @@
       },
       "mcpName": "environment_get",
       "name": "environment.get",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "environmentMap": {
+            "description": "The HDR environment's file, or null"
+          },
+          "exposureCompensationEv": {
+            "description": "Exposure compensation, EV",
+            "type": "number"
+          },
+          "notInThisScene": {
+            "description": "Environment parameters this scene does not register"
+          },
+          "parameters": {
+            "description": "The environment parameters this scene has, path -> value"
+          }
+        },
+        "required": [
+          "parameters"
+        ],
+        "type": "object"
+      },
       "since": 1,
       "title": "Environment state"
     },
@@ -2439,6 +3528,26 @@
       },
       "mcpName": "environment_set",
       "name": "environment.set",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "applied": {
+            "description": "path -> {previous, value, clamped?}"
+          },
+          "notFound": {
+            "description": "Paths that do not exist",
+            "items": {
+              "description": "path",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "applied"
+        ],
+        "type": "object"
+      },
       "since": 1,
       "title": "Set environment values"
     },
@@ -2471,6 +3580,22 @@
       },
       "mcpName": "lighting_list",
       "name": "lighting.list",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "lights": {
+            "description": "The lights the scene draws",
+            "items": {
+              "description": "{name, type, intensity, color, temperatureK, position, direction, range, castsShadow, parameters?}"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "lights"
+        ],
+        "type": "object"
+      },
       "since": 1,
       "title": "List lights"
     },
@@ -2514,6 +3639,27 @@
       },
       "mcpName": "material_list",
       "name": "material.list",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "matched": {
+            "description": "All matches",
+            "type": "integer"
+          },
+          "materials": {
+            "description": "Matches",
+            "items": {
+              "description": "A material control"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "materials",
+          "matched"
+        ],
+        "type": "object"
+      },
       "since": 1,
       "title": "List material controls"
     },
@@ -2546,6 +3692,27 @@
       },
       "mcpName": "sequencer_get_state",
       "name": "sequencer.get_state",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "enabled": {
+            "description": "The timeline plays",
+            "type": "boolean"
+          },
+          "tracks": {
+            "description": "Its tracks",
+            "items": {
+              "description": "{index, target, component, timeBase, mode, enabled, keys, bound}"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "enabled",
+          "tracks"
+        ],
+        "type": "object"
+      },
       "since": 1,
       "title": "Timeline state"
     },
@@ -2717,6 +3884,23 @@
       },
       "mcpName": "sequencer_set_playhead",
       "name": "sequencer.set_playhead",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "beats": {
+            "description": "In beats",
+            "type": "number"
+          },
+          "seconds": {
+            "description": "Where the playhead is",
+            "type": "number"
+          }
+        },
+        "required": [
+          "seconds"
+        ],
+        "type": "object"
+      },
       "since": 1,
       "title": "Move the playhead"
     },
@@ -2764,6 +3948,26 @@
       },
       "mcpName": "sequence_get_state",
       "name": "sequence.get_state",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "audio": {
+            "description": "{hasAudio, file?, durationSeconds?, beatCount?, tempoBpm, tempoSource, ...}"
+          },
+          "durationSeconds": {
+            "description": "Its length",
+            "type": "number"
+          },
+          "name": {
+            "description": "The piece",
+            "type": "string"
+          }
+        },
+        "required": [
+          "audio"
+        ],
+        "type": "object"
+      },
       "since": 1,
       "title": "Cinematic sequence"
     },
@@ -2796,6 +4000,40 @@
       },
       "mcpName": "audio_get_analysis",
       "name": "audio.get_analysis",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "bands": {
+            "description": "bass, lowMid, mid, highMid, treble",
+            "items": {
+              "description": "0..1",
+              "type": "number"
+            },
+            "type": "array"
+          },
+          "hasAudio": {
+            "description": "The project has audio",
+            "type": "boolean"
+          },
+          "hasFrame": {
+            "description": "An analysis frame has been published",
+            "type": "boolean"
+          },
+          "tempoBpm": {
+            "description": "The analysis frame's tempo",
+            "type": "number"
+          },
+          "timeSeconds": {
+            "description": "The frame's time",
+            "type": "number"
+          }
+        },
+        "required": [
+          "hasAudio",
+          "hasFrame"
+        ],
+        "type": "object"
+      },
       "since": 1,
       "title": "Audio analysis"
     },
@@ -2843,6 +4081,63 @@
       },
       "mcpName": "signal_list",
       "name": "signal.list",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "matched": {
+            "description": "All matches",
+            "type": "integer"
+          },
+          "signals": {
+            "description": "Matches",
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "fired": {
+                  "description": "An event that fired in the last evaluated frame",
+                  "type": "boolean"
+                },
+                "isEvent": {
+                  "description": "A momentary event",
+                  "type": "boolean"
+                },
+                "label": {
+                  "description": "What it is",
+                  "type": "string"
+                },
+                "max": {
+                  "description": "Declared maximum",
+                  "type": "number"
+                },
+                "min": {
+                  "description": "Declared minimum",
+                  "type": "number"
+                },
+                "name": {
+                  "description": "Signal name",
+                  "type": "string"
+                },
+                "value": {
+                  "description": "Its value",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "name",
+                "value",
+                "isEvent"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "signals",
+          "matched"
+        ],
+        "type": "object"
+      },
       "since": 1,
       "title": "List signals"
     },
@@ -3072,6 +4367,10 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "fired": {
+                  "description": "An event: it fired in the last evaluated frame (then `value` is the strength it carried in that frame)",
+                  "type": "boolean"
+                },
                 "isEvent": {
                   "description": "A momentary event rather than a level",
                   "type": "boolean"
@@ -3420,6 +4719,93 @@
       },
       "mcpName": "modulation_list",
       "name": "modulation.list",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "masterGain": {
+            "description": "Multiplies every route's amount",
+            "type": "number"
+          },
+          "routes": {
+            "description": "The routes, by index",
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "amount": {
+                  "description": "Depth (-8..8)",
+                  "type": "number"
+                },
+                "bound": {
+                  "description": "Both ends resolved",
+                  "type": "boolean"
+                },
+                "chain": {
+                  "description": "Its processor chain, in the project document's keys"
+                },
+                "component": {
+                  "description": "-1: all components",
+                  "type": "integer"
+                },
+                "enabled": {
+                  "description": "On",
+                  "type": "boolean"
+                },
+                "index": {
+                  "description": "Its index (modulation.set_depth and modulation.remove take it)",
+                  "type": "integer"
+                },
+                "lastOutput": {
+                  "description": "What it wrote in the last frame",
+                  "type": "number"
+                },
+                "liveness": {
+                  "description": "The route audit's verdict: {verdict: live | dead | hazard, findings [{rule, verdict, reason}]}"
+                },
+                "op": {
+                  "description": "add, multiply, replace, min or max",
+                  "type": "string"
+                },
+                "owner": {
+                  "description": "A subsystem that made it (procedural graph, entity reaction)",
+                  "type": "string"
+                },
+                "polarity": {
+                  "description": "unipolar or bipolar",
+                  "type": "string"
+                },
+                "source": {
+                  "description": "Signal",
+                  "type": "string"
+                },
+                "target": {
+                  "description": "Parameter path",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "index",
+                "source",
+                "target",
+                "amount",
+                "op",
+                "bound",
+                "chain"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "description": "Routes in all",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "routes",
+          "total"
+        ],
+        "type": "object"
+      },
       "since": 1,
       "title": "List modulation routes"
     },
@@ -3654,6 +5040,71 @@
       },
       "mcpName": "modulation_create",
       "name": "modulation.create",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "amount": {
+            "description": "Depth (-8..8)",
+            "type": "number"
+          },
+          "bound": {
+            "description": "Both ends resolved",
+            "type": "boolean"
+          },
+          "chain": {
+            "description": "Its processor chain, in the project document's keys"
+          },
+          "component": {
+            "description": "-1: all components",
+            "type": "integer"
+          },
+          "enabled": {
+            "description": "On",
+            "type": "boolean"
+          },
+          "index": {
+            "description": "Its index (modulation.set_depth and modulation.remove take it)",
+            "type": "integer"
+          },
+          "lastOutput": {
+            "description": "What it wrote in the last frame",
+            "type": "number"
+          },
+          "liveness": {
+            "description": "The route audit's verdict: {verdict: live | dead | hazard, findings [{rule, verdict, reason}]}"
+          },
+          "op": {
+            "description": "add, multiply, replace, min or max",
+            "type": "string"
+          },
+          "owner": {
+            "description": "A subsystem that made it (procedural graph, entity reaction)",
+            "type": "string"
+          },
+          "polarity": {
+            "description": "unipolar or bipolar",
+            "type": "string"
+          },
+          "source": {
+            "description": "Signal",
+            "type": "string"
+          },
+          "target": {
+            "description": "Parameter path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "source",
+          "target",
+          "amount",
+          "op",
+          "bound",
+          "chain"
+        ],
+        "type": "object"
+      },
       "since": 1,
       "title": "Create a modulation route"
     },
@@ -3705,6 +5156,71 @@
       },
       "mcpName": "modulation_set_depth",
       "name": "modulation.set_depth",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "amount": {
+            "description": "Depth (-8..8)",
+            "type": "number"
+          },
+          "bound": {
+            "description": "Both ends resolved",
+            "type": "boolean"
+          },
+          "chain": {
+            "description": "Its processor chain, in the project document's keys"
+          },
+          "component": {
+            "description": "-1: all components",
+            "type": "integer"
+          },
+          "enabled": {
+            "description": "On",
+            "type": "boolean"
+          },
+          "index": {
+            "description": "Its index (modulation.set_depth and modulation.remove take it)",
+            "type": "integer"
+          },
+          "lastOutput": {
+            "description": "What it wrote in the last frame",
+            "type": "number"
+          },
+          "liveness": {
+            "description": "The route audit's verdict: {verdict: live | dead | hazard, findings [{rule, verdict, reason}]}"
+          },
+          "op": {
+            "description": "add, multiply, replace, min or max",
+            "type": "string"
+          },
+          "owner": {
+            "description": "A subsystem that made it (procedural graph, entity reaction)",
+            "type": "string"
+          },
+          "polarity": {
+            "description": "unipolar or bipolar",
+            "type": "string"
+          },
+          "source": {
+            "description": "Signal",
+            "type": "string"
+          },
+          "target": {
+            "description": "Parameter path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "source",
+          "target",
+          "amount",
+          "op",
+          "bound",
+          "chain"
+        ],
+        "type": "object"
+      },
       "since": 1,
       "title": "Change a route's depth"
     },
@@ -3746,6 +5262,23 @@
       },
       "mcpName": "modulation_remove",
       "name": "modulation.remove",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "remaining": {
+            "description": "Routes left",
+            "type": "integer"
+          },
+          "removed": {
+            "description": "{source, target}"
+          }
+        },
+        "required": [
+          "removed",
+          "remaining"
+        ],
+        "type": "object"
+      },
       "since": 1,
       "title": "Remove a modulation route"
     },
@@ -4947,7 +6480,7 @@
         "additionalProperties": true,
         "properties": {
           "affected": {
-            "description": "commit and rollback (ADR-2174): what changed, per resource -- {domains, parameters {changed, added, removed}, routes {added, removed, changed} [{source, target, component}], nodes {added, removed, changed}, scene {hashBefore, hashAfter}, files {created, replaced, overwritten, deleted}, jobs}. A rollback's is what it changed back"
+            "description": "commit and rollback: what changed, per resource -- {domains, parameters {changed, added, removed}, routes {added, removed, changed} [{source, target, component}], nodes {added, removed, changed}, scene {hashBefore, hashAfter}, files {created, replaced, overwritten, deleted}, jobs}. A rollback's is what it changed back"
           },
           "backedBy": {
             "description": "What backs it: project snapshot, or undo history",
@@ -5086,7 +6619,7 @@
         "additionalProperties": true,
         "properties": {
           "affected": {
-            "description": "commit and rollback (ADR-2174): what changed, per resource -- {domains, parameters {changed, added, removed}, routes {added, removed, changed} [{source, target, component}], nodes {added, removed, changed}, scene {hashBefore, hashAfter}, files {created, replaced, overwritten, deleted}, jobs}. A rollback's is what it changed back"
+            "description": "commit and rollback: what changed, per resource -- {domains, parameters {changed, added, removed}, routes {added, removed, changed} [{source, target, component}], nodes {added, removed, changed}, scene {hashBefore, hashAfter}, files {created, replaced, overwritten, deleted}, jobs}. A rollback's is what it changed back"
           },
           "backedBy": {
             "description": "What backs it: project snapshot, or undo history",
@@ -5225,7 +6758,7 @@
         "additionalProperties": true,
         "properties": {
           "affected": {
-            "description": "commit and rollback (ADR-2174): what changed, per resource -- {domains, parameters {changed, added, removed}, routes {added, removed, changed} [{source, target, component}], nodes {added, removed, changed}, scene {hashBefore, hashAfter}, files {created, replaced, overwritten, deleted}, jobs}. A rollback's is what it changed back"
+            "description": "commit and rollback: what changed, per resource -- {domains, parameters {changed, added, removed}, routes {added, removed, changed} [{source, target, component}], nodes {added, removed, changed}, scene {hashBefore, hashAfter}, files {created, replaced, overwritten, deleted}, jobs}. A rollback's is what it changed back"
           },
           "backedBy": {
             "description": "What backs it: project snapshot, or undo history",
@@ -5361,7 +6894,7 @@
         "additionalProperties": true,
         "properties": {
           "affected": {
-            "description": "commit and rollback (ADR-2174): what changed, per resource -- {domains, parameters {changed, added, removed}, routes {added, removed, changed} [{source, target, component}], nodes {added, removed, changed}, scene {hashBefore, hashAfter}, files {created, replaced, overwritten, deleted}, jobs}. A rollback's is what it changed back"
+            "description": "commit and rollback: what changed, per resource -- {domains, parameters {changed, added, removed}, routes {added, removed, changed} [{source, target, component}], nodes {added, removed, changed}, scene {hashBefore, hashAfter}, files {created, replaced, overwritten, deleted}, jobs}. A rollback's is what it changed back"
           },
           "backedBy": {
             "description": "What backs it: project snapshot, or undo history",
@@ -6010,9 +7543,39 @@
             "description": "Where the output goes (absolute)",
             "type": "string"
           },
-          "snapshot": {
-            "description": "The project copy the job renders",
-            "type": "string"
+          "provenance": {
+            "additionalProperties": true,
+            "properties": {
+              "documents": {
+                "description": "{scene, project}: the content hashes document.get reports, at submit"
+              },
+              "engine": {
+                "description": "api::version(): {engine, revision, branch, buildType, dirty, api, projectFormat, sceneFormat}"
+              },
+              "project": {
+                "description": "{file (null when never saved), revision, sceneRevision, dirty} at submit"
+              },
+              "render": {
+                "description": "{tier (the effective one), tierSource: project | request, history}"
+              },
+              "session": {
+                "description": "{uid, client {kind, name, version}}"
+              },
+              "snapshot": {
+                "description": "{path, sha256, bytes}: the project copy the job loaded (the path lives with the session)"
+              },
+              "transaction": {
+                "description": "{id, label, state: open | committed | rolled-back} when submitted inside an explicit transaction, else null"
+              }
+            },
+            "required": [
+              "engine",
+              "session",
+              "project",
+              "documents",
+              "render"
+            ],
+            "type": "object"
           },
           "start": {
             "description": "Range start, seconds",
@@ -6035,7 +7598,8 @@
           "state",
           "kind",
           "frames",
-          "path"
+          "path",
+          "provenance"
         ],
         "type": "object"
       },
@@ -6190,9 +7754,39 @@
             "description": "Where the output goes (absolute)",
             "type": "string"
           },
-          "snapshot": {
-            "description": "The project copy the job renders",
-            "type": "string"
+          "provenance": {
+            "additionalProperties": true,
+            "properties": {
+              "documents": {
+                "description": "{scene, project}: the content hashes document.get reports, at submit"
+              },
+              "engine": {
+                "description": "api::version(): {engine, revision, branch, buildType, dirty, api, projectFormat, sceneFormat}"
+              },
+              "project": {
+                "description": "{file (null when never saved), revision, sceneRevision, dirty} at submit"
+              },
+              "render": {
+                "description": "{tier (the effective one), tierSource: project | request, history}"
+              },
+              "session": {
+                "description": "{uid, client {kind, name, version}}"
+              },
+              "snapshot": {
+                "description": "{path, sha256, bytes}: the project copy the job loaded (the path lives with the session)"
+              },
+              "transaction": {
+                "description": "{id, label, state: open | committed | rolled-back} when submitted inside an explicit transaction, else null"
+              }
+            },
+            "required": [
+              "engine",
+              "session",
+              "project",
+              "documents",
+              "render"
+            ],
+            "type": "object"
           },
           "start": {
             "description": "Range start, seconds",
@@ -6215,7 +7809,8 @@
           "state",
           "kind",
           "frames",
-          "path"
+          "path",
+          "provenance"
         ],
         "type": "object"
       },
@@ -6296,6 +7891,9 @@
             ],
             "type": "string"
           },
+          "lockHolder": {
+            "description": "Who holds the lock while waitingForLock, as the lock says; else null"
+          },
           "outputs": {
             "description": "The files written, partial ones too when it failed or was cancelled",
             "items": {
@@ -6313,15 +7911,45 @@
             "minimum": 0.0,
             "type": "number"
           },
+          "provenance": {
+            "additionalProperties": true,
+            "properties": {
+              "documents": {
+                "description": "{scene, project}: the content hashes document.get reports, at submit"
+              },
+              "engine": {
+                "description": "api::version(): {engine, revision, branch, buildType, dirty, api, projectFormat, sceneFormat}"
+              },
+              "project": {
+                "description": "{file (null when never saved), revision, sceneRevision, dirty} at submit"
+              },
+              "render": {
+                "description": "{tier (the effective one), tierSource: project | request, history}"
+              },
+              "session": {
+                "description": "{uid, client {kind, name, version}}"
+              },
+              "snapshot": {
+                "description": "{path, sha256, bytes}: the project copy the job loaded (the path lives with the session)"
+              },
+              "transaction": {
+                "description": "{id, label, state: open | committed | rolled-back} when submitted inside an explicit transaction, else null"
+              }
+            },
+            "required": [
+              "engine",
+              "session",
+              "project",
+              "documents",
+              "render"
+            ],
+            "type": "object"
+          },
           "request": {
             "description": "The normalised request: time range, size, fps, format, history, output path"
           },
           "result": {
             "description": "When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, gpuErrors; null before"
-          },
-          "snapshot": {
-            "description": "The project copy it renders (in the session's scratch directory)",
-            "type": "string"
           },
           "state": {
             "description": "Where it is in its life",
@@ -6338,6 +7966,10 @@
           "tool": {
             "description": "The tool that started it",
             "type": "string"
+          },
+          "waitingForLock": {
+            "description": "It waits for another process's machine GPU lock (phase \"waiting for the GPU lock\"); job.wait does not count that time against its timeout",
+            "type": "boolean"
           }
         },
         "required": [
@@ -6376,7 +8008,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "Block until the job ends or `timeoutMs` passes (default 30000), then return its record, with `timedOut` true when it is still running. It blocks only this caller: the session keeps answering other clients' calls and the job keeps rendering. A failed or cancelled job is a successful wait whose record says so.",
+      "description": "Block until the job ends or `timeoutMs` passes (default 30000), then return its record, with `timedOut` true when it is still running. Time the job spends waiting for another process's machine GPU lock (phase \"waiting for the GPU lock\", `waitingForLock` true) does not count against `timeoutMs`: that wait has its own limit, AVGEN_GPU_LOCK_TIMEOUT, after which the job fails BUSY. It blocks only this caller: the session keeps answering other clients' calls and the job keeps rendering. A failed or cancelled job is a successful wait whose record says so.",
       "domain": "job",
       "inputSchema": {
         "additionalProperties": false,
@@ -6435,6 +8067,9 @@
             ],
             "type": "string"
           },
+          "lockHolder": {
+            "description": "Who holds the lock while waitingForLock, as the lock says; else null"
+          },
           "outputs": {
             "description": "The files written, partial ones too when it failed or was cancelled",
             "items": {
@@ -6452,15 +8087,45 @@
             "minimum": 0.0,
             "type": "number"
           },
+          "provenance": {
+            "additionalProperties": true,
+            "properties": {
+              "documents": {
+                "description": "{scene, project}: the content hashes document.get reports, at submit"
+              },
+              "engine": {
+                "description": "api::version(): {engine, revision, branch, buildType, dirty, api, projectFormat, sceneFormat}"
+              },
+              "project": {
+                "description": "{file (null when never saved), revision, sceneRevision, dirty} at submit"
+              },
+              "render": {
+                "description": "{tier (the effective one), tierSource: project | request, history}"
+              },
+              "session": {
+                "description": "{uid, client {kind, name, version}}"
+              },
+              "snapshot": {
+                "description": "{path, sha256, bytes}: the project copy the job loaded (the path lives with the session)"
+              },
+              "transaction": {
+                "description": "{id, label, state: open | committed | rolled-back} when submitted inside an explicit transaction, else null"
+              }
+            },
+            "required": [
+              "engine",
+              "session",
+              "project",
+              "documents",
+              "render"
+            ],
+            "type": "object"
+          },
           "request": {
             "description": "The normalised request: time range, size, fps, format, history, output path"
           },
           "result": {
             "description": "When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, gpuErrors; null before"
-          },
-          "snapshot": {
-            "description": "The project copy it renders (in the session's scratch directory)",
-            "type": "string"
           },
           "state": {
             "description": "Where it is in its life",
@@ -6481,6 +8146,10 @@
           "tool": {
             "description": "The tool that started it",
             "type": "string"
+          },
+          "waitingForLock": {
+            "description": "It waits for another process's machine GPU lock (phase \"waiting for the GPU lock\"); job.wait does not count that time against its timeout",
+            "type": "boolean"
           }
         },
         "required": [
@@ -6574,6 +8243,9 @@
             ],
             "type": "string"
           },
+          "lockHolder": {
+            "description": "Who holds the lock while waitingForLock, as the lock says; else null"
+          },
           "outputs": {
             "description": "The files written, partial ones too when it failed or was cancelled",
             "items": {
@@ -6591,15 +8263,45 @@
             "minimum": 0.0,
             "type": "number"
           },
+          "provenance": {
+            "additionalProperties": true,
+            "properties": {
+              "documents": {
+                "description": "{scene, project}: the content hashes document.get reports, at submit"
+              },
+              "engine": {
+                "description": "api::version(): {engine, revision, branch, buildType, dirty, api, projectFormat, sceneFormat}"
+              },
+              "project": {
+                "description": "{file (null when never saved), revision, sceneRevision, dirty} at submit"
+              },
+              "render": {
+                "description": "{tier (the effective one), tierSource: project | request, history}"
+              },
+              "session": {
+                "description": "{uid, client {kind, name, version}}"
+              },
+              "snapshot": {
+                "description": "{path, sha256, bytes}: the project copy the job loaded (the path lives with the session)"
+              },
+              "transaction": {
+                "description": "{id, label, state: open | committed | rolled-back} when submitted inside an explicit transaction, else null"
+              }
+            },
+            "required": [
+              "engine",
+              "session",
+              "project",
+              "documents",
+              "render"
+            ],
+            "type": "object"
+          },
           "request": {
             "description": "The normalised request: time range, size, fps, format, history, output path"
           },
           "result": {
             "description": "When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, gpuErrors; null before"
-          },
-          "snapshot": {
-            "description": "The project copy it renders (in the session's scratch directory)",
-            "type": "string"
           },
           "state": {
             "description": "Where it is in its life",
@@ -6616,6 +8318,10 @@
           "tool": {
             "description": "The tool that started it",
             "type": "string"
+          },
+          "waitingForLock": {
+            "description": "It waits for another process's machine GPU lock (phase \"waiting for the GPU lock\"); job.wait does not count that time against its timeout",
+            "type": "boolean"
           }
         },
         "required": [
@@ -6633,6 +8339,130 @@
       },
       "since": 2,
       "title": "Cancel a job"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [
+          "read"
+        ],
+        "readOnly": true,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "Find render results on disk, from this session or any earlier one: every job that wrote anything leaves an avgen-render manifest beside its output (<folder>/avgen-render.json for a sequence, <file>.avgen-render.json for a capture or a video) with the job's id, request, provenance, outputs and hashes. Searches `under` (default: the open project's folder) up to six folders deep, skipping assets/ and dot folders. `current` says whether the output shows the scene as it is now (its provenance's scene hash equals document.get's). `verify` re-hashes each file (`matches`); without it only the manifests are read.",
+      "domain": "output",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "job": {
+            "description": "Only this job id",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Maximum results (default 200)",
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "type": "integer"
+          },
+          "under": {
+            "description": "A folder (or one manifest) to search; default the project folder",
+            "type": "string"
+          },
+          "verify": {
+            "description": "Re-hash every file against its manifest (reads every output)",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "output_list",
+      "name": "output.list",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "outputs": {
+            "description": "Newest first",
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "created": {
+                  "description": "UTC, ISO 8601"
+                },
+                "current": {
+                  "description": "Its scene hash is the open scene's",
+                  "type": "boolean"
+                },
+                "files": {
+                  "description": "Its files",
+                  "items": {
+                    "description": "{path, frame?, bytes, sha256, present, matches?}"
+                  },
+                  "type": "array"
+                },
+                "finished": {
+                  "description": "UTC, ISO 8601"
+                },
+                "job": {
+                  "description": "The job's id",
+                  "type": "string"
+                },
+                "kind": {
+                  "description": "capture or sequence",
+                  "type": "string"
+                },
+                "manifest": {
+                  "description": "The manifest, absolute",
+                  "type": "string"
+                },
+                "provenance": {
+                  "description": "As the job record's"
+                },
+                "state": {
+                  "description": "How the job ended",
+                  "type": "string"
+                },
+                "tool": {
+                  "description": "render.capture or render.start",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "manifest",
+                "job",
+                "state",
+                "current",
+                "files"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "truncated": {
+            "description": "More were found than `limit`",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "outputs",
+          "truncated"
+        ],
+        "type": "object"
+      },
+      "since": 2,
+      "title": "List render outputs"
     },
     {
       "annotations": {
@@ -6705,6 +8535,9 @@
                   ],
                   "type": "string"
                 },
+                "lockHolder": {
+                  "description": "Who holds the lock while waitingForLock, as the lock says; else null"
+                },
                 "outputs": {
                   "description": "The files written, partial ones too when it failed or was cancelled",
                   "items": {
@@ -6722,15 +8555,45 @@
                   "minimum": 0.0,
                   "type": "number"
                 },
+                "provenance": {
+                  "additionalProperties": true,
+                  "properties": {
+                    "documents": {
+                      "description": "{scene, project}: the content hashes document.get reports, at submit"
+                    },
+                    "engine": {
+                      "description": "api::version(): {engine, revision, branch, buildType, dirty, api, projectFormat, sceneFormat}"
+                    },
+                    "project": {
+                      "description": "{file (null when never saved), revision, sceneRevision, dirty} at submit"
+                    },
+                    "render": {
+                      "description": "{tier (the effective one), tierSource: project | request, history}"
+                    },
+                    "session": {
+                      "description": "{uid, client {kind, name, version}}"
+                    },
+                    "snapshot": {
+                      "description": "{path, sha256, bytes}: the project copy the job loaded (the path lives with the session)"
+                    },
+                    "transaction": {
+                      "description": "{id, label, state: open | committed | rolled-back} when submitted inside an explicit transaction, else null"
+                    }
+                  },
+                  "required": [
+                    "engine",
+                    "session",
+                    "project",
+                    "documents",
+                    "render"
+                  ],
+                  "type": "object"
+                },
                 "request": {
                   "description": "The normalised request: time range, size, fps, format, history, output path"
                 },
                 "result": {
                   "description": "When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, gpuErrors; null before"
-                },
-                "snapshot": {
-                  "description": "The project copy it renders (in the session's scratch directory)",
-                  "type": "string"
                 },
                 "state": {
                   "description": "Where it is in its life",
@@ -6747,6 +8610,10 @@
                 "tool": {
                   "description": "The tool that started it",
                   "type": "string"
+                },
+                "waitingForLock": {
+                  "description": "It waits for another process's machine GPU lock (phase \"waiting for the GPU lock\"); job.wait does not count that time against its timeout",
+                  "type": "boolean"
                 }
               },
               "required": [

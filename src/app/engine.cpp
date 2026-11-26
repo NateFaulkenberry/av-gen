@@ -4286,6 +4286,23 @@ Result<void> Engine::setTimePolicy(TimePolicy policy) {
     return {};
 }
 
+void Engine::settle() {
+    if (timePolicy_ != TimePolicy::Stepped && timePolicy_ != TimePolicy::Offline) {
+        return;
+    }
+    if (settledOnce_ && settledRevision_ == revisions_.project && settledFrame_ == steppedFrame_) {
+        return;
+    }
+    FrameTime time{};
+    time.renderTime = lastRenderTime_;
+    time.deltaTime = 0.0;
+    time.frameIndex = steppedFrame_;
+    update(time);
+    settledOnce_ = true;
+    settledRevision_ = revisions_.project;
+    settledFrame_ = steppedFrame_;
+}
+
 Result<FrameTime> Engine::stepFrames(int frames, double fps) {
     if (timePolicy_ != TimePolicy::Stepped) {
         return fail("stepping needs the stepped time policy, and this engine's is '{}'", timePolicyName(timePolicy_));
@@ -4314,6 +4331,10 @@ Result<FrameTime> Engine::stepFrames(int frames, double fps) {
         lastRenderTime_ = time.renderTime;
         update(time);
     }
+    // ADR-2179: the stepped frame is current; a read after it must not re-evaluate it (and lose its events).
+    settledOnce_ = true;
+    settledRevision_ = revisions_.project;
+    settledFrame_ = steppedFrame_;
     return time;
 }
 

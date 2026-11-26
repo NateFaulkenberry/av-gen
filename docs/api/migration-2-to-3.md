@@ -2,8 +2,7 @@
 
 API level 3 is one batch of breaking changes (ADR-2150's policy: a break raises `kApiLevel` once). A client reads
 the level from `initialize` (`result.api`) or `avgen --describe version`, and should refuse a level it was not
-written for. This page lists every change a level-2 client meets, with what to send instead. The batch lands in two
-parts; the job and render changes (the second part) are listed at the end and are not in this build yet.
+written for. This page lists every change a level-2 client meets, with what to send instead.
 
 ## Changes to calls that used to succeed
 
@@ -47,9 +46,24 @@ parts; the job and render changes (the second part) are listed at the end and ar
   `ifExists: "version"` and create the node from the returned id.
 - A rebuild "from an empty folder" calls `project.create` on a fresh session, so `ifDirty` does not arise; a
   client that re-creates a project in place passes `ifExists: "overwrite"`.
+- Job ids are opaque strings now, the lock wait no longer needs a retry around `job.wait`, and signal polling while
+  stepping sees the kicks (`fired`).
 
-## Not in this build yet (the second part of level 3)
+## Jobs and renders
 
-Job ids unique across sessions, a render's provenance (what document revision and hash it rendered), an output
-manifest, `job.wait` reporting a job that is still waiting for the machine's GPU lock, and `affected.jobs`
-filled in. They change the `job.*` and `render.*` results and will be listed here when they land.
+| Where | Level 2 | Level 3 | What to do |
+|---|---|---|---|
+| job ids (`render.capture`, `render.start`, `job.*`, the envelope's `job`) | `job-N`, restarting at 1 in every session and process | `<session uid>/job-N`, e.g. `s-20261126T090000Z-4242-1/job-3`; the session's uid is in `initialize` (`session.uid`) and `session.info` (`uid`) | treat the id as an opaque string; do not parse it. Another session's id is `NOT_FOUND` |
+| `render.capture` / `render.start` result, the job record and its `result` | `snapshot`: the scratch path of the project copy | `snapshot` is gone; `provenance` says what the job renders: `engine`, `session {uid, client}`, `project {file, revision, sceneRevision, dirty}`, `transaction` (null, or `{id, label, state}`, the state following a later commit or rollback), `documents {scene, project}` (the hashes `document.get` reports), `snapshot {path, sha256, bytes}`, `render {tier, tierSource, history}` | read `provenance.snapshot.path` if you used it; compare `provenance.documents.scene` with `document.get`'s `hash` to know whether an output shows the scene as it is |
+| a job waiting for another process's GPU lock | phase `waiting for the GPU lock (held by ...)`; `job.wait` returned at `timeoutMs` with the job still `preparing` | phase `waiting for the GPU lock`, with `waitingForLock: true` and `lockHolder`; `job.wait` does not count that time against `timeoutMs` (the wait for the lock has its own limit, `AVGEN_GPU_LOCK_TIMEOUT`, after which the job fails `BUSY`) | branch on `waitingForLock`, not the phase text; a `job.wait` may now block past `timeoutMs` while another process renders |
+| `transaction.commit` / `rollback` | `affected.jobs` empty | the jobs started inside the transaction | nothing |
+| `modulation.create` / `modulation.list` | `bound: true, warnings: []` for a route the log called dead | each route has `liveness {verdict: live, dead or hazard, findings}`; a new dead or hazardous route adds `route.dead` / `route.hazard` to the envelope's `warnings` | read the verdict instead of watching the log |
+| `signal.list` on a stepped host | an event signal always read 0 | an event signal has `fired`, and `value` is the strength it carried in the frame just stepped | nothing |
+| `render.probe` | the rectangle of the node's whole bounding box | the rectangle of the node's projected vertices (`rectangleFrom: geometry`; `bounds` for a node with no meshes) | expect tighter rectangles |
+| `sequence.get_state.audio.tempoBpm` | the last analysis frame's (0 before any frame) | the tempo in force, with `tempoSource` | nothing |
+| `scene.get_summary`, `camera.get`, `audio.get_analysis` on `avgen serve` | what the last frame left (the default camera after `camera.set`; "start the transport") | the state now: a host that runs no frames evaluates the current instant before answering | nothing |
+
+Additions: `output.list {under?, job?, verify?, limit?}` finds render results from any session through the
+`avgen-render` manifest every job that wrote a file leaves beside it (`<folder>/avgen-render.json` for a
+sequence, `<file>.avgen-render.json` for a capture or a video); 37 more tools publish an output schema
+(`schemas/tool-catalogue.json`).

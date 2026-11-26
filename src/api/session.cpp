@@ -5,6 +5,7 @@
 #include "api/version.hpp"
 #include "app/engine.hpp"
 #include "assets/asset_registry.hpp"
+#include "core/hash.hpp"
 #include "core/log.hpp"
 #include "scene/composition.hpp"
 
@@ -14,6 +15,7 @@
 #include <array>
 #include <unistd.h>
 #include <cmath>
+#include <ctime>
 #include <fstream>
 #include <set>
 
@@ -227,10 +229,26 @@ void registerAllTools(ai::ToolRegistry& registry) {
 
 // ---- life cycle --------------------------------------------------------------------------------------
 
+namespace {
+
+// ADR-2176: the UTC second the session started, the process and the per-process counter. Two sessions in one process
+// differ in the counter, two processes in the pid (or the second), so no random source is needed (core/rng.hpp).
+std::string sessionUid(std::uint64_t id) {
+    const std::time_t now = std::time(nullptr);
+    std::tm tm{};
+    gmtime_r(&now, &tm);
+    char stamp[32];
+    std::strftime(stamp, sizeof stamp, "%Y%m%dT%H%M%SZ", &tm);
+    return fmt::format("s-{}-{}-{}", stamp, static_cast<long long>(::getpid()), id);
+}
+
+} // namespace
+
 Session::Session(SessionOptions options, Host& host)
-    : id_(gNextSession.fetch_add(1, std::memory_order_relaxed)), client_(std::move(options.client)),
+    : id_(gNextSession.fetch_add(1, std::memory_order_relaxed)), uid_(sessionUid(id_)), client_(std::move(options.client)),
       policy_(options.policy), permissions_(std::move(options.permissions)), snapshots_(options.snapshotCapacity),
       host_(&host) {
+    jobs_->setIdPrefix(uid_ + "/");
     registerAllTools(registry_);
     for (ai::Tool& tool : options.extraTools) {
         registry_.add(std::move(tool));
@@ -238,6 +256,17 @@ Session::Session(SessionOptions options, Host& host)
     defaultSink_ = std::make_unique<ai::SnapshotTransactionSink>(host.engine(), snapshots_);
     implicitSink_ = std::make_unique<ai::SnapshotTransactionSink>(host.engine(), implicitSnapshots_);
     sink_ = defaultSink_.get();
+}
+
+ClientInfo Session::client() const {
+    const std::lock_guard lock(clientMutex_);
+    return client_;
+}
+
+void Session::identifyClient(std::string name, std::string version) {
+    const std::lock_guard lock(clientMutex_);
+    client_.name = std::move(name);
+    client_.version = std::move(version);
 }
 
 Result<std::unique_ptr<Session>> Session::create(SessionOptions options, Host& host) {
@@ -392,7 +421,7 @@ std::optional<ai::ToolError> Session::permissionDenial(const ai::Tool& tool) con
 }
 
 std::optional<ai::ToolError> Session::livePolicyRefusal(const ai::Tool& tool) {
-    if (policy_ != HostPolicy::Live || client_.kind == ClientKind::Studio) {
+    if (policy_ != HostPolicy::Live || client_.kind == ClientKind::Studio) { // the kind never changes
         return std::nullopt;
     }
     const ai::ToolAnnotations& a = tool.definition.annotations;
@@ -600,6 +629,11 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
     out.summary = r.summary;
     out.error = r.error;
     out.changes = ctx.changes().records();
+    if (r.success) {
+        for (const ai::ToolContext::CallWarning& w : ctx.warnings()) {
+            out.warnings.push_back(Warning{w.code, w.message, w.pointer});
+        }
+    }
     if (artifacts != nullptr) {
         artifacts->proposal = ctx.proposal();
         artifacts->deferredProposal = ctx.deferredProposal();
@@ -751,6 +785,17 @@ bool Session::referencedOutside(const fs::path& file) {
 
 // ---- explicit transactions ---------------------------------------------------------------------------------
 
+// ADR-2177: a job a transaction started says what became of the state it rendered.
+void Session::markTransactionJobs(const std::vector<std::string>& jobs, const char* state) {
+    for (const std::string& id : jobs) {
+        jobs_->update(id, [&](JobRecord& r) {
+            if (r.provenance.contains("transaction") && r.provenance["transaction"].is_object()) {
+                r.provenance["transaction"]["state"] = state;
+            }
+        });
+    }
+}
+
 json Session::transactionJson(const OpenTransaction& t) const {
     return json{{"id", t.id},
                 {"label", t.label},
@@ -820,6 +865,7 @@ ai::ToolResult Session::commitTransaction(const std::string& id) {
     out["revisions"] = revisionsJson(engine.revisions());
     out["state"] = "committed";
     out["affected"] = std::move(affected);
+    markTransactionJobs(t.jobs, "committed");
     out["editState"] = sink_->committedEditState();
     // What a later undo of this transaction will not reach: the calls it accepted as irreversible, and any
     // file it overwrote without keeping a copy.
@@ -869,6 +915,7 @@ ai::ToolResult Session::rollbackTransaction(const std::string& id) {
                              {"deleted", files.deleted}};
     affected["jobs"] = t.jobs;
     out["affected"] = std::move(affected);
+    markTransactionJobs(t.jobs, "rolled-back");
     out["files"] = files.toJson();
     out["notRestored"] = json{{"tools", t.irreversible}, {"files", files.kept}};
     explicit_.reset();
@@ -894,6 +941,16 @@ ai::ToolResult Session::transactionStatus(const std::string& id) const {
 }
 
 // ---- discovery -----------------------------------------------------------------------------------------------
+
+std::string documentHash(const json& document) { return "sha256:" + sha256Hex(document.dump()); }
+
+json Session::recordJobInTransaction(const std::string& jobId) {
+    if (!explicit_) {
+        return nullptr;
+    }
+    explicit_->jobs.push_back(jobId);
+    return json{{"id", explicit_->id}, {"label", explicit_->label}, {"state", "open"}};
+}
 
 json revisionsJson(const app::ProjectRevisions& r) {
     return json{{"project", r.project}, {"scene", r.scene}, {"savedAt", r.savedAt}, {"dirty", r.dirty()}};
@@ -990,7 +1047,8 @@ json Session::info(const json& toolNames) {
     }
     json out{{"session", id_},
              {"state", state() == SessionState::Ready ? "ready" : "closing"},
-             {"client", client_.toJson()},
+             {"uid", uid_},
+             {"client", client().toJson()},
              {"policy", hostPolicyName(policy_)},
              {"showRunning", policy_ == HostPolicy::Live && host_->showRunning()},
              {"show", showInfoJson(*host_)},

@@ -24,11 +24,15 @@
 #include "api/version.hpp"
 #include "app/engine.hpp"
 #include "app/render_settings.hpp"
+#include "core/hash.hpp"
+#include "scene/composition.hpp"
 
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <atomic>
+#include <fstream>
 #include <cctype>
 #include <cmath>
 #include <thread>
@@ -91,6 +95,8 @@ ai::ToolAnnotations jobAnnotations(bool readOnly) {
     return a;
 }
 
+json provenanceSchema();
+
 json jobRecordSchema(bool withTimedOut) {
     json props{
         {"id", schema::string("The job's id, e.g. job-3")},
@@ -104,7 +110,10 @@ json jobRecordSchema(bool withTimedOut) {
         {"framesDone", schema::integer("Frames of the range rendered")},
         {"framesTotal", schema::integer("Frames in the range")},
         {"request", anything("The normalised request: time range, size, fps, format, history, output path")},
-        {"snapshot", schema::string("The project copy it renders (in the session's scratch directory)")},
+        {"provenance", provenanceSchema()},
+        {"waitingForLock", schema::boolean("It waits for another process's machine GPU lock (phase \"waiting for the "
+                                           "GPU lock\"); job.wait does not count that time against its timeout")},
+        {"lockHolder", anything("Who holds the lock while waitingForLock, as the lock says; else null")},
         {"outputs", schema::array(anything("{path, frame?, bytes, sha256}"),
                                   "The files written, partial ones too when it failed or was cancelled")},
         {"result", anything("When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, "
@@ -119,6 +128,22 @@ json jobRecordSchema(bool withTimedOut) {
         required.push_back("timedOut");
     }
     return schema::object(std::move(props), std::move(required), true);
+}
+
+// ADR-2177.
+json provenanceSchema() {
+    return schema::object(
+        {{"engine", anything("api::version(): {engine, revision, branch, buildType, dirty, api, projectFormat, "
+                             "sceneFormat}")},
+         {"session", anything("{uid, client {kind, name, version}}")},
+         {"project", anything("{file (null when never saved), revision, sceneRevision, dirty} at submit")},
+         {"transaction", anything("{id, label, state: open | committed | rolled-back} when submitted inside an "
+                                  "explicit transaction, else null")},
+         {"documents", anything("{scene, project}: the content hashes document.get reports, at submit")},
+         {"snapshot", anything("{path, sha256, bytes}: the project copy the job loaded (the path lives with the "
+                               "session)")},
+         {"render", anything("{tier (the effective one), tierSource: project | request, history}")}},
+        {"engine", "session", "project", "documents", "render"}, true);
 }
 
 json submittedSchema() {
@@ -136,8 +161,8 @@ json submittedSchema() {
          {"history", schema::string("play or seek", {"play", "seek"})},
          {"historyFrames", schema::integer("history: play -- frames rendered and discarded before the range")},
          {"path", schema::string("Where the output goes (absolute)")},
-         {"snapshot", schema::string("The project copy the job renders")}},
-        {"job", "state", "kind", "frames", "path"}, true);
+         {"provenance", provenanceSchema()}},
+        {"job", "state", "kind", "frames", "path", "provenance"}, true);
 }
 
 std::optional<RenderHistory> historyArg(const json& args) {
@@ -230,13 +255,44 @@ ToolResult submit(const json& args, ai::ToolContext& ctx, const std::string& too
                     {"history", renderHistoryName(request.history)},
                     {"tier", request.tier.empty() ? json(nullptr) : json(request.tier)},
                     {"path", reported.string()}};
+    // ADR-2177: what this job renders, fixed now: the documents as document.get hashes them, the revisions, the
+    // engine, the session, the effective tier and the snapshot's own hash.
+    std::error_code ec;
+    const auto snapshotSha = sha256File(snapshot);
+    const fs::path projectFile = engine.projectPath();
+    const app::ProjectRevisions& revisions = engine.revisions();
+    const ClientInfo client = session->client();
+    json provenance{
+        {"engine", version().toJson()},
+        {"session", json{{"uid", session->uid()}, {"client", client.toJson()}}},
+        {"project",
+         json{{"file", projectFile.empty() ? json(nullptr) : json(projectFile.string())},
+              {"revision", revisions.project},
+              {"sceneRevision", revisions.scene},
+              {"dirty", revisions.dirty()}}},
+        {"transaction", nullptr},
+        {"documents",
+         json{{"scene", engine.composition() != nullptr ? json(documentHash(engine.composition()->toJson()))
+                                                        : json(nullptr)},
+              {"project", documentHash(engine.projectDocument(projectFile.empty() ? snapshot : projectFile))}}},
+        {"snapshot", json{{"path", snapshot.string()},
+                          {"sha256", snapshotSha ? json(*snapshotSha) : json(nullptr)},
+                          {"bytes", static_cast<std::uint64_t>(fs::file_size(snapshot, ec))}}},
+        {"render", json{{"tier", request.tier.empty() ? project.tier : request.tier},
+                        {"tierSource", request.tier.empty() ? "project" : "request"},
+                        {"history", renderHistoryName(request.history)}}}};
     JobTable& table = session->jobs();
     const std::string id = table.create(tool, request.capture ? "capture" : "sequence", normalised, snapshot.string());
     request.jobId = id;
     if (request.capture) {
-        request.outputDir = *scratch / (id + "-staging");
+        // The staging folder is named by the job's number, not its id (which holds the session uid and a '/').
+        request.outputDir = *scratch / (id.substr(id.rfind('/') + 1) + "-staging");
     }
-    table.update(id, [&](JobRecord& r) { r.framesTotal = frames; });
+    provenance["transaction"] = session->recordJobInTransaction(id);
+    table.update(id, [&](JobRecord& r) {
+        r.framesTotal = frames;
+        r.provenance = provenance;
+    });
     if (auto refused = session->host().submitJob(JobSubmission{session->jobTable(), request})) {
         table.discard(id); // the call failed: no job exists
         std::error_code ignored;
@@ -256,7 +312,7 @@ ToolResult submit(const json& args, ai::ToolContext& ctx, const std::string& too
              {"history", renderHistoryName(request.history)},
              {"historyFrames", historyFrames},
              {"path", reported.string()},
-             {"snapshot", snapshot.string()}};
+             {"provenance", std::move(provenance)}};
     return ToolResult::ok(std::move(out), fmt::format("{} queued: {} frame(s) at {}x{} -> {}", id, frames,
                                                       request.width, request.height, reported.string()));
 }
@@ -268,7 +324,127 @@ ToolResult recordResult(const JobRecord& r) {
 
 ToolResult unknownJob(const std::string& id) {
     return ToolResult::failure(ToolErrorCode::NotFound, fmt::format("no job '{}' in this session", id),
-                               "job.list reports this session's jobs", json{{"field", "id"}});
+                               "job.list reports this session's jobs; output.list finds results from other sessions",
+                               json{{"field", "id"}});
+}
+
+// ---- ADR-2177: output.list ---------------------------------------------------------------------------------------
+
+bool isManifestName(const std::string& name) {
+    return name == kSequenceManifestName ||
+           (name.size() > std::string_view(kFileManifestSuffix).size() && name.ends_with(kFileManifestSuffix));
+}
+
+void findManifests(const fs::path& dir, int depth, std::vector<fs::path>& out) {
+    std::error_code ec;
+    for (const auto& entry : fs::directory_iterator(dir, fs::directory_options::skip_permission_denied, ec)) {
+        const std::string name = entry.path().filename().string();
+        if (name.starts_with(".")) {
+            continue;
+        }
+        if (entry.is_directory(ec)) {
+            if (depth > 0 && name != "assets") {
+                findManifests(entry.path(), depth - 1, out);
+            }
+        } else if (entry.is_regular_file(ec) && isManifestName(name)) {
+            out.push_back(entry.path());
+        }
+    }
+}
+
+ToolResult listOutputs(const json& args, ai::ToolContext& ctx) {
+    fs::path under;
+    if (args.contains("under")) {
+        const auto resolved = ctx.paths().forRead(args.at("under").get<std::string>());
+        if (!resolved) {
+            return ToolResult::failure(resolved.error());
+        }
+        under = *resolved;
+    } else {
+        under = ctx.paths().projectFolder();
+        if (under.empty()) {
+            return ToolResult::failure(ToolErrorCode::FailedPrecondition, "no project is open and no `under` was given",
+                                       "pass under: a folder to search, or open a project", json{{"field", "under"}});
+        }
+    }
+    const std::string onlyJob = args.value("job", std::string{});
+    const bool verify = args.value("verify", false);
+    const std::size_t limit = static_cast<std::size_t>(std::max<std::int64_t>(1, args.value("limit", std::int64_t{200})));
+    std::vector<fs::path> manifests;
+    std::error_code ec;
+    if (fs::is_regular_file(under, ec) && isManifestName(under.filename().string())) {
+        manifests.push_back(under);
+    } else {
+        findManifests(under, 6, manifests);
+    }
+    app::Engine& engine = ctx.engine();
+    const json currentScene =
+        engine.composition() != nullptr ? json(documentHash(engine.composition()->toJson())) : json(nullptr);
+    std::vector<json> found;
+    for (const fs::path& m : manifests) {
+        std::ifstream in(m);
+        const json doc = json::parse(in, nullptr, false);
+        if (!doc.is_object() || doc.value("format", std::string{}) != kRenderManifestFormat) {
+            continue;
+        }
+        if (!onlyJob.empty() && doc.value("id", std::string{}) != onlyJob) {
+            continue;
+        }
+        const json provenance = doc.value("provenance", json::object());
+        json files = json::array();
+        for (const json& o : doc.value("outputs", json::array())) {
+            if (!o.is_object() || !o.contains("path") || !o["path"].is_string()) {
+                continue;
+            }
+            const fs::path file = m.parent_path() / o["path"].get<std::string>();
+            json f{{"path", file.lexically_normal().string()},
+                   {"bytes", o.value("bytes", json(nullptr))},
+                   {"sha256", o.value("sha256", json(nullptr))},
+                   {"present", fs::is_regular_file(file, ec)}};
+            if (o.contains("frame")) {
+                f["frame"] = o["frame"];
+            }
+            if (verify) {
+                bool matches = false;
+                if (f["present"].get<bool>() && o.contains("sha256") && o["sha256"].is_string()) {
+                    const auto sha = sha256File(file);
+                    matches = sha && *sha == o["sha256"].get<std::string>();
+                }
+                f["matches"] = matches;
+            }
+            files.push_back(std::move(f));
+        }
+        const json documents = provenance.value("documents", json::object());
+        const json scene = documents.value("scene", json(nullptr));
+        found.push_back(json{{"manifest", m.string()},
+                             {"job", doc.value("id", std::string{})},
+                             {"tool", doc.value("tool", std::string{})},
+                             {"kind", doc.value("kind", std::string{})},
+                             {"state", doc.value("state", std::string{})},
+                             {"created", doc.value("created", json(nullptr))},
+                             {"finished", doc.value("finished", json(nullptr))},
+                             {"provenance", provenance},
+                             {"current", !scene.is_null() && scene == currentScene},
+                             {"files", std::move(files)}});
+    }
+    // Newest first: by when the manifest was written (the job's end; finer than the records' whole seconds), then by
+    // path for a stable order.
+    const auto written = [](const json& e) {
+        std::error_code e2;
+        return fs::last_write_time(fs::path(e["manifest"].get<std::string>()), e2);
+    };
+    std::sort(found.begin(), found.end(), [&](const json& a, const json& b) {
+        const auto ta = written(a);
+        const auto tb = written(b);
+        return ta != tb ? ta > tb : a["manifest"].get<std::string>() < b["manifest"].get<std::string>();
+    });
+    const bool truncated = found.size() > limit;
+    if (truncated) {
+        found.resize(limit);
+    }
+    const std::size_t n = found.size();
+    return ToolResult::ok(json{{"outputs", std::move(found)}, {"truncated", truncated}},
+                          fmt::format("{} render output(s) under {}", n, under.string()));
 }
 
 } // namespace
@@ -432,8 +608,11 @@ void registerRenderTools(ai::ToolRegistry& registry) {
 
     add(registry, "job.wait", "Wait for a job",
         "Block until the job ends or `timeoutMs` passes (default 30000), then return its record, with `timedOut` "
-        "true when it is still running. It blocks only this caller: the session keeps answering other clients' calls "
-        "and the job keeps rendering. A failed or cancelled job is a successful wait whose record says so.",
+        "true when it is still running. Time the job spends waiting for another process's machine GPU lock (phase "
+        "\"waiting for the GPU lock\", `waitingForLock` true) does not count against `timeoutMs`: that wait has its own "
+        "limit, AVGEN_GPU_LOCK_TIMEOUT, after which the job fails BUSY. It blocks only this caller: the session keeps "
+        "answering other clients' calls and the job keeps rendering. A failed or cancelled job is a successful wait "
+        "whose record says so.",
         schema::object({{"id", schema::string("The job id a render tool returned")},
                         {"timeoutMs", schema::integer("How long to wait, milliseconds (default 30000)", 0.0)}},
                        {"id"}),
@@ -447,21 +626,28 @@ void registerRenderTools(ai::ToolRegistry& registry) {
             }
             const std::string id = args.at("id").get<std::string>();
             const auto timeout = std::chrono::milliseconds(std::max<std::int64_t>(0, args.value("timeoutMs", std::int64_t{30'000})));
-            const auto deadline = std::chrono::steady_clock::now() + timeout;
+            // ADR-2178: time spent waiting for another process's GPU lock does not use up the timeout.
+            std::chrono::steady_clock::duration remaining = timeout;
+            auto last = std::chrono::steady_clock::now();
             while (true) {
                 const auto r = session->jobs().get(id);
                 if (!r) {
                     return unknownJob(id);
                 }
+                const auto tick = std::chrono::steady_clock::now();
+                if (!r->waitingForLock) {
+                    remaining -= tick - last;
+                }
+                last = tick;
                 const bool finished = jobFinished(r->state);
-                if (finished || std::chrono::steady_clock::now() >= deadline || ctx.cancelled()) {
+                if (finished || remaining <= std::chrono::steady_clock::duration::zero() || ctx.cancelled()) {
                     CallResult w = jobWaitResult(*r, !finished);
                     return ToolResult::ok(std::move(w.result), w.summary);
                 }
                 const bool more = session->host().stepJobs();
                 const auto now = session->jobs().get(id);
                 if (!more || (now && now->phase.rfind("waiting for the GPU lock", 0) == 0)) {
-                    (void)session->jobs().wait(id, std::chrono::milliseconds{200});
+                    (void)session->jobs().wait(id, std::chrono::milliseconds{200}, nullptr, /*exemptLockWait=*/false);
                 }
             }
         });
@@ -483,6 +669,39 @@ void registerRenderTools(ai::ToolRegistry& registry) {
             (void)session->jobs().requestCancel(id);
             return recordResult(*session->jobs().get(id));
         });
+
+    ai::ToolAnnotations outputs = jobAnnotations(true);
+    outputs.permissions = {"read"};
+    add(registry, "output.list", "List render outputs",
+        "Find render results on disk, from this session or any earlier one: every job that wrote anything leaves an "
+        "avgen-render manifest beside its output (<folder>/avgen-render.json for a sequence, "
+        "<file>.avgen-render.json for a capture or a video) with the job's id, request, provenance, outputs and "
+        "hashes. Searches `under` (default: the open project's folder) up to six folders deep, skipping assets/ and "
+        "dot folders. `current` says whether the output shows the scene as it is now (its provenance's scene hash "
+        "equals document.get's). `verify` re-hashes each file (`matches`); without it only the manifests are read.",
+        schema::object({{"under", schema::string("A folder (or one manifest) to search; default the project folder")},
+                        {"job", schema::string("Only this job id")},
+                        {"verify", schema::boolean("Re-hash every file against its manifest (reads every output)")},
+                        {"limit", schema::integer("Maximum results (default 200)", 1, 10000)}}),
+        outputs,
+        schema::object(
+            {{"outputs", schema::array(schema::object({{"manifest", schema::string("The manifest, absolute")},
+                                                       {"job", schema::string("The job's id")},
+                                                       {"tool", schema::string("render.capture or render.start")},
+                                                       {"kind", schema::string("capture or sequence")},
+                                                       {"state", schema::string("How the job ended")},
+                                                       {"created", anything("UTC, ISO 8601")},
+                                                       {"finished", anything("UTC, ISO 8601")},
+                                                       {"provenance", anything("As the job record's")},
+                                                       {"current", schema::boolean("Its scene hash is the open scene's")},
+                                                       {"files", schema::array(anything("{path, frame?, bytes, sha256, "
+                                                                                        "present, matches?}"),
+                                                                               "Its files")}},
+                                                      {"manifest", "job", "state", "current", "files"}, true),
+                                       "Newest first")},
+             {"truncated", schema::boolean("More were found than `limit`")}},
+            {"outputs", "truncated"}),
+        [](const json& args, ai::ToolContext& ctx) -> ToolResult { return listOutputs(args, ctx); });
 
     add(registry, "job.list", "List jobs",
         "This session's jobs, oldest first, each as job.status reports it.",

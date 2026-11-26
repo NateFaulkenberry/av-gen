@@ -71,7 +71,7 @@ json transactionOutput() {
                            {"createdFiles", schema::array(schema::string("path"), "Files its calls created")},
                            {"rollbackPoint", anything("The snapshot id it restores on rollback, or null")},
                            {"backedBy", schema::string("What backs it: project snapshot, or undo history")},
-                           {"affected", anything("commit and rollback (ADR-2174): what changed, per resource -- "
+                           {"affected", anything("commit and rollback: what changed, per resource -- "
                                                  "{domains, parameters {changed, added, removed}, routes {added, "
                                                  "removed, changed} [{source, target, component}], nodes {added, "
                                                  "removed, changed}, scene {hashBefore, hashAfter}, files {created, "
@@ -297,6 +297,7 @@ void registerSessionTools(ai::ToolRegistry& registry) {
                                 app::timePolicyName(engine.timePolicy())),
                     "transport.set_policy {policy: stepped}, where the host offers it", json{{"field", "policy"}});
             }
+            engine.setKeepFrameEvents(true); // ADR-2179: signal.list reports what the last stepped frame fired
             auto stepped = engine.stepFrames(frames, fps);
             if (!stepped) {
                 return ai::ToolResult::failure(ai::ToolErrorCode::FailedPrecondition, stepped.error().message, "");

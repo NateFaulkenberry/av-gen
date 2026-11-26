@@ -729,3 +729,16 @@ TEST_CASE("An API host's world clock is stepped: nothing advances between calls"
     REQUIRE(host.engine().stepFrames(24, 24.0).has_value());
     CHECK(std::abs(host.engine().lastRenderTime() - before - 1.0) < 1e-9);
 }
+
+TEST_CASE("serve: session.info names the client as initialize introduced it, and gives the session's uid",
+          "[api][serve][api3][adr2176]") {
+    const fs::path root = freshDir("client_name");
+    Client c(rootedAt(root));
+    const json init = initialize(c);
+    CHECK(init.at("session").at("uid").get<std::string>().starts_with("s-"));
+    const json info = envelope(c.request(2, "tools/call", json{{"name", "session.info"}}));
+    REQUIRE(info.at("success") == true);
+    CHECK(info.at("result").at("client").at("name") == "test-client");
+    CHECK(info.at("result").at("client").at("version") == "1");
+    CHECK(info.at("result").at("uid") == init.at("session").at("uid"));
+}

@@ -4636,6 +4636,40 @@ std::vector<glm::vec3> Composition::nodeCorners(const std::string& name) {
     return out;
 }
 
+std::vector<glm::vec3> Composition::nodeVertices(const std::string& name, std::size_t maxPoints) {
+    std::vector<glm::vec3> out;
+    const auto it = std::find_if(nodes_.begin(), nodes_.end(),
+                                 [&](const std::unique_ptr<CompositionNode>& n) { return n->name == name; });
+    if (it == nodes_.end()) {
+        return out;
+    }
+    ensureBuilt();
+    const auto index = static_cast<std::size_t>(std::distance(nodes_.begin(), it));
+    if (index >= ranges_.size()) {
+        return out;
+    }
+    const NodeRange& range = ranges_[index];
+    std::size_t total = 0;
+    for (std::size_t e = range.firstEntity; e < range.firstEntity + range.entityCount && e < scene_.entities.size(); ++e) {
+        if (scene_.entities[e].mesh < scene_.meshes.size()) {
+            total += scene_.meshes[scene_.entities[e].mesh].vertices.size();
+        }
+    }
+    const std::size_t stride = std::max<std::size_t>(1, maxPoints == 0 ? 1 : (total + maxPoints - 1) / maxPoints);
+    out.reserve(std::min(total, maxPoints) + 16);
+    for (std::size_t e = range.firstEntity; e < range.firstEntity + range.entityCount && e < scene_.entities.size(); ++e) {
+        const Entity& entity = scene_.entities[e];
+        if (entity.mesh >= scene_.meshes.size()) {
+            continue;
+        }
+        const auto& vertices = scene_.meshes[entity.mesh].vertices;
+        for (std::size_t v = 0; v < vertices.size(); v += stride) {
+            out.push_back(transformPoint(entity.transform, vertices[v].position));
+        }
+    }
+    return out;
+}
+
 bool Composition::visualPlacement(std::string_view node, stage::VisualPlacement& out) const {
     const auto it = std::find_if(nodes_.begin(), nodes_.end(),
                                  [&](const std::unique_ptr<CompositionNode>& n) { return n->name == node; });

@@ -8,6 +8,7 @@
 #include "api/gpu_lock.hpp"
 #include "api/jobs.hpp"
 #include "api/session.hpp"
+#include "api/version.hpp"
 #include "app/engine.hpp"
 #include "core/hash.hpp"
 #include "support/temp_dir.hpp"
@@ -458,7 +459,7 @@ TEST_CASE("engine host jobs: a sequence runs queued -> preparing -> running -> s
     CHECK(rig.stats.devices == 1);
     CHECK(states == std::vector<std::string>{"queued", "preparing", "running", "succeeded"});
     // The snapshot is in the session's scratch directory, not beside the project.
-    const fs::path snapshot = done.at("snapshot").get<std::string>();
+    const fs::path snapshot = done.at("provenance").at("snapshot").at("path").get<std::string>();
     CHECK(snapshot.parent_path() == *rig.session->scratchDir());
     CHECK_FALSE(api::pathInside(snapshot, rig.root));
     // A second job reuses the device.
@@ -550,14 +551,33 @@ TEST_CASE("engine host jobs: a job waits for the machine lock a live process hol
     Child holder;
     scriptStyleLock(rig.lockDir, holder.pid, "other-agent");
     const std::string id = rig.start(json{{"range", "0:0.25"}, {"fps", 8}, {"output", "png"}, {"path", "w"}});
-    const json waiting = rig.wait(id, 400);
-    CHECK(waiting.at("timedOut") == true);
+    // Let the host see the lock busy (its pump runs inside the calls), then read the record.
+    json waiting;
+    for (int i = 0; i < 50; ++i) {
+        (void)rig.session->host().stepJobs(); // this test's thread is the host's: it drives the jobs
+        waiting = rig.call("job.status", json{{"id", id}}).result;
+        if (waiting.value("waitingForLock", false)) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds{20});
+    }
     CHECK(waiting.at("state") == "preparing");
-    CHECK(waiting.at("phase").get<std::string>().find("waiting for the GPU lock") == 0);
-    CHECK(waiting.at("phase").get<std::string>().find("other-agent") != std::string::npos);
+    CHECK(waiting.at("phase") == "waiting for the GPU lock"); // ADR-2178: a phase of its own
+    CHECK(waiting.at("waitingForLock") == true);
+    CHECK(waiting.at("lockHolder").get<std::string>().find("other-agent") != std::string::npos);
     CHECK(rig.stats.devices == 0); // the device waits for the lock too
-    holder.kill(); // the holder dies without releasing: reclaimed as stale
-    const json done = rig.wait(id);
+    // ADR-2178: a wait with a 400 ms timeout does not return while the job waits for somebody else's lock. The holder
+    // dies (without releasing: reclaimed as stale) after 900 ms, and the wait returns the finished job.
+    std::thread killer([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds{900});
+        holder.kill();
+    });
+    const auto began = std::chrono::steady_clock::now();
+    const json done = rig.wait(id, 400);
+    const double waited = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    killer.join();
+    CHECK(done.at("timedOut") == false);
+    CHECK(waited > 0.8);
     CHECK(done.at("state") == "succeeded");
     CHECK(done.at("result").at("lock").at("waited") == true);
     CHECK(done.at("result").at("lock").at("waitedSeconds").get<double>() > 0.3);
@@ -1060,4 +1080,135 @@ TEST_CASE("engine host over a borrowed engine leaves its clock and live control 
     CHECK(host.offeredTimePolicies() == std::vector<app::TimePolicy>{before});
     CHECK_FALSE(host.canRender());
     CHECK_FALSE(host.showRunning());
+}
+
+// ---- API level 3, phase B (ADR-2176, ADR-2177) --------------------------------------------------------------------
+
+TEST_CASE("job ids are unique beyond the session and the process; another session's id is NOT_FOUND",
+          "[api][jobs][api3][adr2176]") {
+    Rig rig("ids");
+    const std::string id = rig.start(json{{"range", "0:0.125"}, {"fps", 8}, {"output", "png"}, {"path", "a"}});
+    const std::string uid = rig.session->uid();
+    CHECK(id == uid + "/job-1");
+    CHECK(uid.starts_with("s-"));
+    CHECK(uid.find(std::to_string(::getpid())) != std::string::npos);
+    CHECK(rig.call("session.info").result.at("uid") == uid);
+    (void)rig.wait(id);
+    api::SessionOptions so;
+    so.client = api::ClientInfo{api::ClientKind::Test, "second", "1"};
+    so.permissions.readRoots = {rig.root};
+    so.permissions.writeRoots = {rig.root};
+    auto second = api::Session::create(std::move(so), *rig.host);
+    REQUIRE(second.has_value());
+    CHECK((*second)->uid() != uid);
+    const api::CallResult other = (*second)->call("job.status", json{{"id", id}});
+    REQUIRE(other.error.has_value());
+    CHECK(other.error->code == ai::ToolErrorCode::NotFound);
+    CHECK(other.error->recovery.find("output.list") != std::string::npos);
+    (*second)->close();
+}
+
+TEST_CASE("a render says what it rendered: revisions, document hashes, the transaction and its fate",
+          "[api][jobs][api3][adr2177]") {
+    Rig rig("provenance");
+    REQUIRE(rig.call("parameter.set", json{{"path", "camera/exposure/compensation"}, {"value", 0.5}}).success);
+    const json state = rig.call("project.get_state").result;
+    const json sceneDoc = rig.call("document.get", json{{"document", "scene"}}).result;
+    const api::CallResult capture = rig.call("render.capture", json{{"frame", 1}, {"fps", 8}, {"path", "c.png"}});
+    REQUIRE(capture.success);
+    const json p = capture.result.at("provenance");
+    CHECK(p.at("project").at("revision") == state.at("revisions").at("project"));
+    CHECK(p.at("documents").at("scene") == sceneDoc.at("hash"));
+    CHECK(p.at("engine") == api::version().toJson());
+    CHECK(p.at("session").at("uid") == rig.session->uid());
+    CHECK(p.at("render").at("tier") == "offline");
+    CHECK(p.at("render").at("tierSource") == "project");
+    CHECK(p.at("transaction").is_null());
+    CHECK_FALSE(capture.result.contains("snapshot"));
+    const json done = rig.wait(*capture.job);
+    CHECK(done.at("provenance") == p);
+    CHECK_FALSE(done.at("result").contains("snapshot"));
+
+    // Inside a transaction: the job is the transaction's, and a rollback says the state it rendered is gone.
+    const std::string txn = rig.call("transaction.begin").result.at("id").get<std::string>();
+    api::CallOptions in;
+    in.transaction = txn;
+    REQUIRE(rig.session->call("parameter.set", json{{"path", "camera/exposure/compensation"}, {"value", 1.5}}, in).success);
+    const api::CallResult inside =
+        rig.session->call("render.capture", json{{"frame", 1}, {"fps", 8}, {"path", "d.png"}}, in);
+    INFO(inside.toWire().dump());
+    REQUIRE(inside.success);
+    CHECK(inside.result.at("provenance").at("transaction").at("id") == txn);
+    CHECK(inside.result.at("provenance").at("transaction").at("state") == "open");
+    CHECK(inside.result.at("provenance").at("documents").at("project") != p.at("documents").at("project"));
+    (void)rig.wait(*inside.job);
+    const api::CallResult rolled = rig.call("transaction.rollback", json{{"id", txn}});
+    REQUIRE(rolled.success);
+    CHECK(rolled.result.at("affected").at("jobs") == json::array({*inside.job}));
+    CHECK(rig.call("job.status", json{{"id", *inside.job}}).result.at("provenance").at("transaction").at("state") ==
+          "rolled-back");
+}
+
+TEST_CASE("every output has an avgen-render manifest, and output.list finds it from a fresh session",
+          "[api][jobs][api3][adr2177]") {
+    Rig rig("manifest");
+    const std::string seq = rig.start(json{{"range", "0:0.5"}, {"fps", 8}, {"output", "png"}, {"path", "renders/seq"}});
+    const json seqDone = rig.wait(seq);
+    REQUIRE(seqDone.at("state") == "succeeded");
+    const fs::path folder = rig.root / "proj" / "renders" / "seq";
+    const fs::path seqManifest = folder / "avgen-render.json";
+    REQUIRE(fs::exists(seqManifest));
+    std::ifstream in(seqManifest);
+    const json m = json::parse(in);
+    CHECK(m.at("format") == "avgen-render");
+    CHECK(m.at("version") == 1);
+    CHECK(m.at("id") == seq);
+    CHECK(m.at("provenance") == seqDone.at("provenance"));
+    REQUIRE(m.at("outputs").size() == 4);
+    for (const json& o : m.at("outputs")) {
+        const auto sha = sha256File(folder / o.at("path").get<std::string>());
+        REQUIRE(sha);
+        CHECK(o.at("sha256") == *sha);
+    }
+    const api::CallResult capture = rig.call("render.capture", json{{"frame", 1}, {"fps", 8}, {"path", "still.png"}});
+    REQUIRE(capture.success);
+    REQUIRE(rig.wait(*capture.job).at("state") == "succeeded");
+    CHECK(fs::exists(rig.root / "proj" / "still.png.avgen-render.json"));
+
+    // A fresh session, with no jobs in its table, finds both, newest first.
+    api::SessionOptions so;
+    so.client = api::ClientInfo{api::ClientKind::Test, "later", "1"};
+    so.permissions.readRoots = {rig.root};
+    so.permissions.writeRoots = {rig.root};
+    auto later = api::Session::create(std::move(so), *rig.host);
+    REQUIRE(later.has_value());
+    const api::CallResult listed = (*later)->call("output.list", json{{"under", (rig.root / "proj").string()}});
+    INFO(listed.toWire().dump());
+    REQUIRE(listed.success);
+    const json outputs = listed.result.at("outputs");
+    REQUIRE(outputs.size() == 2);
+    CHECK(outputs[0].at("job") == *capture.job);
+    CHECK(outputs[1].at("job") == seq);
+    CHECK(outputs[0].at("current") == true); // the session's scene is still the one rendered
+    // A changed scene is no longer current; an edited file no longer matches.
+    REQUIRE((*later)->call("document.patch", json{{"document", "scene"},
+                                                   {"patch", json::array({{{"op", "replace"},
+                                                                           {"path", "/environment/background"},
+                                                                           {"value", {1.0, 0.0, 0.0}}}})}})
+                .success);
+    std::ofstream(folder / "frame_000002.png") << "edited";
+    const json verified =
+        (*later)->call("output.list", json{{"under", (rig.root / "proj").string()}, {"job", seq}, {"verify", true}})
+            .result.at("outputs");
+    REQUIRE(verified.size() == 1);
+    CHECK(verified[0].at("current") == false);
+    int mismatches = 0;
+    for (const json& f : verified[0].at("files")) {
+        mismatches += f.at("matches").get<bool>() ? 0 : 1;
+    }
+    CHECK(mismatches == 1);
+    const api::CallResult outside = (*later)->call("output.list", json{{"under", "/private/var"}});
+    REQUIRE(outside.error.has_value());
+    CHECK(outside.error->code == ai::ToolErrorCode::PermissionDenied);
+    (*later)->close();
 }

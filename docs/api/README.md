@@ -151,6 +151,10 @@ arguments, the permissions and availability and runs nothing.
   `parameter.list_groups` gives the overview. A glTF node has `position`, `rotation`, `scale`, `visible`,
   `emissiveBoost`, `roughnessScale`, `opacity`, `lightIntensity` and `lightColor`; its materials are not
   separate parameters.
+- **One GLB is one node.** `scene.create_node` places a whole asset as one node, however many glTF nodes, meshes and
+  materials the file holds: its parts move, scale and glow together, and their names are not parameter paths. A part
+  that must react on its own is its own GLB, exported with its origin at its pivot (a node's rotation and scale
+  turn about the file's origin). With `parent`, a node's `position` is local to the parent.
 - **A new project carries six default audio routes**, and they move what you measure, so remove the ones you do
   not want first (`modulation.list` shows them, `modulation.remove {index}` deletes one; indices shift after each
   removal):
@@ -222,11 +226,21 @@ The music drives the picture through **signals** and **routes**.
   The result says `bound: true` when both ends resolved; an unbound route does nothing, so check it. Only
   parameters that `parameter.search {modulatableOnly: true}` returns can be targets. `project.validate` reports
   dead routes (`route.dead`).
-- **What a route computes.** The signal goes through the route's `chain`, then is multiplied by `amount` (-8..8;
-  negative inverts) and combined with the parameter's value by `op`: `add` adds it, `multiply` multiplies the
-  value by it (so a route on a value of 0 does nothing), `replace` overwrites it, `min` and `max` bound it. On one
-  parameter every `replace` route applies first, then `multiply`, `add`, `min` and `max`, each in creation order,
-  so `max` with a rest level after an `add` is a floor. `component` drives one component of a vector.
+- **What a route computes.** With `x` the signal after the route's `chain` (and, with `polarity: "bipolar"`,
+  mapped from 0..1 to `2x - 1` first) and `v` the parameter's value so far:
+
+  | `op` | Result |
+  |---|---|
+  | `add` | `v + amount * x` |
+  | `multiply` | `v * amount * x` (not `v * (1 + ...)`: a route on a value of 0 does nothing, and a bipolar multiply below 0.5 drives the value to its floor, a clean gate) |
+  | `replace` | `amount * x` |
+  | `min` | `min(v, amount * x)` |
+  | `max` | `max(v, amount * x)` |
+
+  On one parameter every `replace` route applies first, then every `multiply`, `add`, `min` and `max`, each in
+  creation order, whatever order the routes were made in; so `max` with a rest level after an `add` is a floor.
+  The result is clamped to the parameter's hard range (`parameter.get` gives it). `amount` is -8..8 (negative
+  inverts); `chain.gain` goes beyond it. `component` drives one component of a vector.
 - **The chain** has the keys a project file's route has under `"chain"`, and its stages run in this order:
 
   | Stage | Keys | Does |
@@ -240,8 +254,11 @@ The music drives the picture through **signals** and **routes**.
   | envelope | `envelope` (`peakhold`, `linearfall`), `envelopeHoldMs`, `envelopeFallPerSecond` | turns an event into a decaying value |
   | remap | `remapEnabled`, `remapInMin`, `remapInMax`, `remapOutMin`, `remapOutMax` | maps a range onto another |
 
-  `modulation.list` reports each route's whole chain. To see what routes do without rendering, set the time policy
-  to `stepped`, `transport.step`, and read `parameter.get`'s `modulatedValue` beside `signal.list`.
+  `modulation.list` and `modulation.create` report each route's whole chain and the route audit's verdict
+  (`liveness {verdict: live | dead | hazard, findings}`); a route that binds and does nothing also puts a
+  `route.dead` (or `route.hazard`) entry in the call's `warnings`. To see what routes do without rendering, set the
+  time policy to `stepped`, `transport.step`, and read `parameter.get`'s `modulatedValue` beside `signal.list`: an
+  event signal reports `fired` and the strength it carried in the frame just stepped.
 
 Signals move while time runs: in a render every frame is evaluated with the audio at that time, so a route shows
 in the images, not in a `signal.list` taken between calls.
@@ -266,8 +283,18 @@ job.wait {id: "job-1", timeoutMs: 900000}                                       
 - `job.status`, `job.list` and `job.cancel` never block; `job.wait` blocks only your call (default timeout 30 s;
   pass a longer `timeoutMs` for a first render). At most four jobs are queued or running (a fifth is `BUSY`),
   one on the GPU at a time.
-- `render.probe {node, frame?, width?, height?}` answers, without rendering, where a node falls in the frame: use it
-  to check a shot before paying for a render.
+- `render.probe {node, frame?, width?, height?}` answers, without rendering, where a node falls in the frame: the
+  screen rectangle of the node's own geometry (its vertices projected), so use it to check a shot, and as a region
+  to measure a change in, before paying for a render.
+- **Every job says what it rendered.** A job id is `<session uid>/job-N`, unique beyond the process. Its record's
+  `provenance` gives the engine version, the session, the project file and revisions, the transaction it was made
+  in (and whether that was later committed or rolled back), the scene and project `document.get` hashes, the
+  snapshot's sha256 and the effective tier. Every job that wrote a file leaves an `avgen-render` manifest beside
+  it (`<folder>/avgen-render.json` for a sequence, `<file>.avgen-render.json` for a capture or a video), and
+  `output.list {under?, job?, verify?}` finds them from any later session, with `current` (the scene is still the
+  one rendered) and, with `verify`, whether each file still matches its hash.
+- **A job waiting for another process's GPU lock** is in phase `waiting for the GPU lock` (`waitingForLock: true`,
+  `lockHolder`), and `job.wait` does not count that time against its `timeoutMs`.
 - **The first render in a process creates the GPU device and compiles the pipelines.** On a cold cache that takes
   minutes (this build's measured figures are in the session below); `notifications/progress` reports the compile
   as `compiling pipelines: <n> of <m> ...`. Later jobs in the same process start in seconds, and compiled
