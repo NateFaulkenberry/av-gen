@@ -124,7 +124,7 @@
         "avgen/availability": "<any>",
         "avgen/executionClass": "read",
         "avgen/permissions": [],
-        "avgen/since": 1,
+        "avgen/since": 3,
         "avgen/tool": "transaction.status"
       },
       "annotations": {

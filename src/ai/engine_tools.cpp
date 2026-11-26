@@ -679,6 +679,14 @@ void add(ToolRegistry& r, std::string name, std::string title, std::string descr
          json inputSchema, ToolAnnotations annotations, ToolFn fn) {
     Tool tool;
     tool.definition.outputSchema = outputSchemaFor(name);
+    // ADR-2172: the tools whose contract changed at API level 3 (inputs, outputs or behaviour).
+    for (const std::string_view changed : {"modulation.create", "modulation.list", "modulation.set_depth", "signal.list",
+                                           "render.probe", "sequence.get_state", "scene.get_summary", "camera.get",
+                                           "audio.get_analysis"}) {
+        if (name == changed) {
+            tool.definition.since = 3;
+        }
+    }
     tool.definition.name = std::move(name);
     tool.definition.title = std::move(title);
     tool.definition.description = std::move(description);
@@ -1435,7 +1443,7 @@ void registerParameterTools(ToolRegistry& registry) {
                         {"exists", schema::boolean("The project file is on disk")},
                         {"replaced", schema::boolean("ifExists: overwrite replaced a file that was there")}},
                        {"name", "file", "folder", "scene", "exists", "replaced"}, true),
-        2,
+        3,
         [](const json& args, ToolContext& ctx) -> ToolResult {
             const auto target = projectTarget(ctx, args.value("path", std::string{}), true);
             if (!target) {
@@ -1515,7 +1523,7 @@ void registerParameterTools(ToolRegistry& registry) {
                         {"bytes", schema::integer("Its size")},
                         {"scene", anything("The scene file this save wrote, or null when it wrote none")}},
                        {"file", "exists", "bytes"}, true),
-        2,
+        3,
         [savedSceneJson](const json&, ToolContext& ctx) -> ToolResult {
             app::Engine& engine = ctx.engine();
             if (engine.projectPath().empty()) {
@@ -1568,7 +1576,7 @@ void registerParameterTools(ToolRegistry& registry) {
                                                  "Files copied from the old project's folder, absolute")},
                         {"previous", anything("The project file the session held before, or null")}},
                        {"name", "file", "exists", "copied"}, true),
-        2,
+        3,
         [savedSceneJson](const json& args, ToolContext& ctx) -> ToolResult {
             const auto target = projectTarget(ctx, args.value("path", std::string{}), true);
             if (!target) {
@@ -1658,7 +1666,7 @@ void registerParameterTools(ToolRegistry& registry) {
                         {"unresolved", schema::array(json{{"description", "{kind, pointer, path, reason}"}},
                                                      "Each reference that did not resolve")}},
                        {"name", "file", "parameters", "routes", "hasAudio", "hasComposition"}, true),
-        2,
+        3,
         [](const json& args, ToolContext& ctx) -> ToolResult {
             const auto target = projectTarget(ctx, args.value("path", std::string{}), false);
             if (!target) {
@@ -1723,7 +1731,7 @@ void registerParameterTools(ToolRegistry& registry) {
                         {"released", schema::integer("Decoded assets the cache let go")},
                         {"revisions", anything("The new document's revisions {project, scene, savedAt, dirty}")}},
                        {"discarded", "released", "revisions"}),
-        2,
+        3,
         [](const json& args, ToolContext& ctx) -> ToolResult {
             app::Engine& engine = ctx.engine();
             const std::filesystem::path closed = engine.projectPath();
@@ -1941,7 +1949,7 @@ void registerParameterTools(ToolRegistry& registry) {
                         {"tags", schema::array(schema::string("tag"), "Tags")},
                         {"manifest", anything("The project manifest's entry {size, sha256, source, import}, or null")}},
                        {"id", "name", "type", "source", "path", "tags", "manifest"}, true),
-        1,
+        3,
         [recordJson](const json& args, ToolContext& ctx) -> ToolResult {
             // ADR-2173: the id or path is resolved and that one file classified; the catalogue is never walked. The
             // walk stopped at its record cap, so a real file in a busy read root (or a copied project) was NOT_FOUND.
@@ -2013,7 +2021,7 @@ void registerParameterTools(ToolRegistry& registry) {
                                                "else null")}},
                        {"id", "source", "type", "path", "sha256", "size", "duplicate", "copied", "import"},
                        true),
-        2,
+        3,
         [](const json& args, ToolContext& ctx) -> ToolResult {
             const std::string given = args.value("file", std::string{});
             if (given.empty()) return ToolResult::failure(ToolErrorCode::InvalidArguments, "no file named");
