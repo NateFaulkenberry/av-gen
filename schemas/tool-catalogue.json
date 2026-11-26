@@ -1,5 +1,5 @@
 {
-  "api": 2,
+  "api": 3,
   "engine": "0.3.0",
   "format": "avgen-tool-catalogue",
   "tools": [
@@ -449,7 +449,7 @@
         ],
         "type": "object"
       },
-      "since": 2,
+      "since": 3,
       "title": "Create a project"
     },
     {
@@ -509,7 +509,7 @@
         ],
         "type": "object"
       },
-      "since": 2,
+      "since": 3,
       "title": "Save the project"
     },
     {
@@ -597,7 +597,7 @@
         ],
         "type": "object"
       },
-      "since": 2,
+      "since": 3,
       "title": "Save the project under a path"
     },
     {
@@ -704,7 +704,7 @@
         ],
         "type": "object"
       },
-      "since": 2,
+      "since": 3,
       "title": "Open a project"
     },
     {
@@ -770,7 +770,7 @@
         ],
         "type": "object"
       },
-      "since": 2,
+      "since": 3,
       "title": "Close the project"
     },
     {
@@ -1142,7 +1142,7 @@
         ],
         "type": "object"
       },
-      "since": 1,
+      "since": 3,
       "title": "Get asset metadata"
     },
     {
@@ -1281,7 +1281,7 @@
         ],
         "type": "object"
       },
-      "since": 2,
+      "since": 3,
       "title": "Import an asset into the project"
     },
     {
@@ -1867,7 +1867,7 @@
         ],
         "type": "object"
       },
-      "since": 1,
+      "since": 3,
       "title": "Look at the frame"
     },
     {
@@ -2717,7 +2717,7 @@
         ],
         "type": "object"
       },
-      "since": 1,
+      "since": 3,
       "title": "Scene summary"
     },
     {
@@ -3210,7 +3210,7 @@
         ],
         "type": "object"
       },
-      "since": 1,
+      "since": 3,
       "title": "Camera state"
     },
     {
@@ -3968,7 +3968,7 @@
         ],
         "type": "object"
       },
-      "since": 1,
+      "since": 3,
       "title": "Cinematic sequence"
     },
     {
@@ -4034,7 +4034,7 @@
         ],
         "type": "object"
       },
-      "since": 1,
+      "since": 3,
       "title": "Audio analysis"
     },
     {
@@ -4138,7 +4138,7 @@
         ],
         "type": "object"
       },
-      "since": 1,
+      "since": 3,
       "title": "List signals"
     },
     {
@@ -4806,7 +4806,7 @@
         ],
         "type": "object"
       },
-      "since": 1,
+      "since": 3,
       "title": "List modulation routes"
     },
     {
@@ -5105,7 +5105,7 @@
         ],
         "type": "object"
       },
-      "since": 1,
+      "since": 3,
       "title": "Create a modulation route"
     },
     {
@@ -5221,7 +5221,7 @@
         ],
         "type": "object"
       },
-      "since": 1,
+      "since": 3,
       "title": "Change a route's depth"
     },
     {
@@ -6439,7 +6439,7 @@
         },
         "type": "object"
       },
-      "since": 1,
+      "since": 3,
       "title": "Session information"
     },
     {
@@ -6575,7 +6575,7 @@
         },
         "type": "object"
       },
-      "since": 1,
+      "since": 3,
       "title": "Begin a transaction"
     },
     {
@@ -6714,7 +6714,7 @@
         },
         "type": "object"
       },
-      "since": 1,
+      "since": 3,
       "title": "Commit a transaction"
     },
     {
@@ -6853,7 +6853,7 @@
         },
         "type": "object"
       },
-      "since": 1,
+      "since": 3,
       "title": "Roll back a transaction"
     },
     {
@@ -6989,7 +6989,7 @@
         },
         "type": "object"
       },
-      "since": 1,
+      "since": 3,
       "title": "Transaction status"
     },
     {
@@ -7603,7 +7603,7 @@
         ],
         "type": "object"
       },
-      "since": 2,
+      "since": 3,
       "title": "Capture a frame"
     },
     {
@@ -7814,7 +7814,7 @@
         ],
         "type": "object"
       },
-      "since": 2,
+      "since": 3,
       "title": "Render a sequence"
     },
     {
@@ -7985,7 +7985,7 @@
         ],
         "type": "object"
       },
-      "since": 2,
+      "since": 3,
       "title": "Job status"
     },
     {
@@ -8166,7 +8166,7 @@
         ],
         "type": "object"
       },
-      "since": 2,
+      "since": 3,
       "title": "Wait for a job"
     },
     {
@@ -8337,7 +8337,7 @@
         ],
         "type": "object"
       },
-      "since": 2,
+      "since": 3,
       "title": "Cancel a job"
     },
     {
@@ -8461,7 +8461,7 @@
         ],
         "type": "object"
       },
-      "since": 2,
+      "since": 3,
       "title": "List render outputs"
     },
     {
@@ -8637,7 +8637,7 @@
         ],
         "type": "object"
       },
-      "since": 2,
+      "since": 3,
       "title": "List jobs"
     },
     {

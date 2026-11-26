@@ -2,7 +2,9 @@
 
 API level 3 is one batch of breaking changes (ADR-2150's policy: a break raises `kApiLevel` once). A client reads
 the level from `initialize` (`result.api`) or `avgen --describe version`, and should refuse a level it was not
-written for. This page lists every change a level-2 client meets, with what to send instead.
+written for. This page lists every change a level-2 client meets, with what to send instead. In the catalogue
+(`schemas/tool-catalogue.json`, `tools/list`'s `avgen/since`) every tool whose contract changed at this level has
+`since: 3`.
 
 ## Changes to calls that used to succeed
 

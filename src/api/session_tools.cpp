@@ -94,6 +94,10 @@ void add(ai::ToolRegistry& r, std::string name, std::string title, std::string d
     tool.definition.inputSchema = std::move(input);
     tool.definition.outputSchema = std::move(output);
     tool.definition.annotations = std::move(annotations);
+    // ADR-2172: `affected` replaced `changedTargets` at API level 3; session.info gained `uid` and the client's name.
+    if (tool.definition.name.starts_with("transaction.") || tool.definition.name == "session.info") {
+        tool.definition.since = 3;
+    }
     tool.execute = std::move(fn);
     r.add(std::move(tool));
 }

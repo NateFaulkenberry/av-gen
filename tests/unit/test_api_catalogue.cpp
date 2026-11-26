@@ -260,12 +260,13 @@ TEST_CASE("T5: the breaking-change detector sees each kind of break, and not an 
     {
         json added = before;
         findTool(added, "parameter.set")["inputSchema"]["properties"]["note"] = {{"type", "string"}};
-        findTool(added, "parameter.set")["outputSchema"] = {{"type", "object"},
-                                                             {"properties", {{"path", {{"type", "string"}}}}}};
+        // A tool that has no output schema yet (schemas/tools-without-output-schema.json) gains one.
+        findTool(added, "world.list_recipes")["outputSchema"] = {{"type", "object"},
+                                                                 {"properties", {{"path", {{"type", "string"}}}}}};
         CHECK(api::breakingChanges(baseline, added).empty()); // an optional input and a new output are additive
         const json withOutput = api::apiBaseline(added);
         json lost = added;
-        findTool(lost, "parameter.set").erase("outputSchema");
+        findTool(lost, "world.list_recipes").erase("outputSchema");
         CHECK(api::breakingChanges(withOutput, lost).size() == 1); // an output field removed
     }
     {
