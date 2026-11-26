@@ -86,6 +86,10 @@
         "scene": {
           "additionalProperties": true,
           "properties": {
+            "base": {
+              "description": "With `inline`: the folder the scene's relative paths and asset://project/ ids resolve against; absent, the project file's folder. Written by a session's snapshot copies (a render's), ADR-2170.",
+              "type": "string"
+            },
             "inline": {
               "additionalProperties": true,
               "description": "A whole scene document (avgen-scene.schema.json).",

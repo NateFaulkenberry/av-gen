@@ -810,6 +810,10 @@ ToolResult patchScene(const json& args, ai::ToolContext& ctx) {
     const json after = engine.composition()->toJson();
     auto [appeared, disappeared] = diffPaths(parameterPaths(engine.params()));
     json changed = changedPaths(before, after);
+    // ADR-2170: the session's scene is now a document its file does not hold; the next save writes it.
+    if (!changed.empty()) {
+        engine.noteSceneDocumentEdited(before);
+    }
     for (const json& c : changed) {
         ctx.changes().note("scene" + c.at("path").get<std::string>(), c.at("op").get<std::string>());
     }
@@ -1015,7 +1019,9 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
         "re-applied unless the patch set the value the document carries (overrides.yielded lists those). Routes "
         "are kept. dryRun checks the patch, builds the result on a private engine and changes nothing. It runs "
         "in the call's transaction, so transaction.rollback restores the pre-patch document. A rebuild restarts "
-        "entity simulations; a live host refuses it while a show runs.",
+        "entity simulations; a live host refuses it while a show runs. A patched scene is unsaved work: renders "
+        "read it as patched, and the next project.save writes the scene document beside the project "
+        "(<project name>.scene.json) so the edit persists.",
         schema::object({{"document", schema::string("Only the scene can be patched", {"scene"})},
                         {"patch", schema::array(schema::object({{"op", schema::string("RFC 6902 operation",
                                                                                       {"add", "remove", "replace", "move",

@@ -107,6 +107,16 @@ public:
     [[nodiscard]] static std::vector<std::string> changedParameters(const nlohmann::json& before,
                                                                     const nlohmann::json& after);
 
+    // ADR-2174: what changed between two captured documents, per resource, for a transaction's commit and rollback:
+    //   {domains: [the captured domains that differ: parameters, routes, presets, timeline, composition, sequence],
+    //    parameters: {changed, added, removed}   -- paths, sorted
+    //    routes: {added, removed, changed}       -- [{source, target, component}]; a route is identified by its source,
+    //                                               target and component (the n-th such route, when several),
+    //    nodes: {added, removed, changed}        -- composition node names, sorted
+    //    scene: {hashBefore, hashAfter}           -- the composition document's content hash, or null without one}
+    // From the documents the transaction already holds: no new serialisation.
+    [[nodiscard]] static nlohmann::json affected(const nlohmann::json& before, const nlohmann::json& after);
+
 private:
     std::vector<ProjectSnapshot> snapshots_;
     std::size_t capacity_;

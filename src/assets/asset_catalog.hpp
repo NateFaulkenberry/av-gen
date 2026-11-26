@@ -29,6 +29,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -52,6 +53,14 @@ struct AssetRecord {
 [[nodiscard]] Result<std::vector<AssetRecord>> catalogAssets(
     const std::vector<std::filesystem::path>& contentRoots,
     const std::filesystem::path& projectRoot = {}, std::size_t limit = 2000);
+
+// ADR-2173: one file, classified exactly as `catalogAssets` classifies it, without walking anything: what
+// `asset.get` answers from. `file` must already be resolved and permitted by the caller. nullopt: not a regular file,
+// or an extension the catalogue does not list. `manifest` (optional) adds the manifest's tags.
+struct AssetManifest;
+[[nodiscard]] std::optional<AssetRecord> recordForFile(const std::filesystem::path& file,
+                                                       const std::filesystem::path& projectRoot = {},
+                                                       const AssetManifest* manifest = nullptr);
 
 [[nodiscard]] std::vector<AssetRecord> searchAssets(const std::vector<AssetRecord>& records,
                                                     const std::string& query, std::size_t limit = 100);

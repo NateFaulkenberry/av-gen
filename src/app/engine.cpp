@@ -1848,6 +1848,7 @@ void Engine::newComposition() {
     auto comp = std::make_unique<scene::Composition>(registry_, "composition");
     comp->attach(params_, modulator_);
     compositionPath_.clear();
+    sceneEdit_ = SceneDocumentEdit{}; // ADR-2170: a new document
     installController(std::move(comp));
     if (auto r = reapplyEnvironment(); !r) {
         log::warn("environment: {}", r.error().message);
@@ -1871,6 +1872,7 @@ Result<void> Engine::loadComposition(const std::filesystem::path& rawPath, const
     }
     ++projectGeneration_; // ADR-1390: a scene opened on its own replaces the world as a project does
     compositionPath_ = path;
+    sceneEdit_ = SceneDocumentEdit{}; // ADR-2170: the composition is what the file says
     auto installed = installComposition(std::move(*comp));
     const std::size_t released = registry_.releaseUnused();
     if (released > 0) {
@@ -1991,6 +1993,7 @@ Result<void> Engine::saveComposition(const std::filesystem::path& path) {
         comp->rebaseLightRigPath(rigPath); // the live session keeps the path it was loaded with
     }
     compositionPath_ = path;
+    sceneEdit_ = SceneDocumentEdit{}; // ADR-2170: the file now holds the document
     return {};
 }
 

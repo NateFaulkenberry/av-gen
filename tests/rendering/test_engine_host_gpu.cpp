@@ -117,8 +117,7 @@ struct GpuRig {
                                           {"target", "nodes/box/emissiveBoost"},
                                           {"amount", 6.0},
                                           {"op", "add"},
-                                          {"attackMs", 20.0},
-                                          {"decayMs", 400.0}});
+                                          {"chain", {{"attackMs", 20.0}, {"decayMs", 400.0}}}});
     }
     ~GpuRig() {
         if (session) {

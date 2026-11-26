@@ -18,6 +18,7 @@ Read this page first; it is enough to build a project and render it. The referen
 | [api/errors.md](api/errors.md) | The closed set of error codes, and the validation finding codes (generated) |
 | [api/transactions.md](api/transactions.md) | Transactions and rollback: exactly what a rollback restores |
 | [api/gltf-export.md](api/gltf-export.md) | The glTF export contract an art tool must follow |
+| [api/migration-2-to-3.md](api/migration-2-to-3.md) | What changed from API level 2 to 3, and what a level-2 client sends instead |
 | [../schemas/tool-catalogue.json](../schemas/tool-catalogue.json) | The tool catalogue, machine-readable (input and output JSON Schemas) |
 | [../schemas/avgen-project.schema.json](../schemas/avgen-project.schema.json) | JSON Schema of a project file (`<name>.json`) |
 | [../schemas/avgen-scene.schema.json](../schemas/avgen-scene.schema.json) | JSON Schema of a scene file (`<name>.scene.json`) |
@@ -126,8 +127,20 @@ arguments, the permissions and availability and runs nothing.
 - A **scene** (composition) is `<name>.scene.json` beside it: nodes (glTF models, groups, procedural geometry),
   lights, environment, post. Schema: [avgen-scene.schema.json](../schemas/avgen-scene.schema.json).
 - `project.create {path: "demo", scene: "empty"}` makes `<first write root>/demo/demo.json` and an empty scene
-  beside it, and opens it. `project.open {path}` opens one; `project.save` writes it. **Nothing is saved for
-  you**: not on shutdown, not after a render.
+  beside it, and opens it. `project.open {path}` opens one; `project.save` writes it; `project.close` drops it
+  (the session then holds an empty untitled project). **Nothing is saved for you**: not on shutdown, not after a
+  render.
+- **Unsaved work is never discarded unless you say so.** `project.open`, `project.create` and `project.close` on a
+  project with unsaved changes answer `FAILED_PRECONDITION` with `details {dirty, file, revisions}`; save first,
+  or pass `ifDirty: "discard"`. `project.create` and `project.save_as` refuse a file already at the path
+  (`CONFLICT`, `details.path`) unless `ifExists: "overwrite"`.
+- **How a save stores your edits.** The project file holds parameter values, routes, the timeline and the
+  session's node, light, camera and effect lists; the scene file holds the scene document. A scene edited as a
+  document (`document.patch`: the background, a node's material, any key) is written by the next `project.save`
+  to `<project name>.scene.json` beside the project (the result's `scene` says so), and the project names that
+  file. `project.save_as {path}` always writes the new project's own scene file and copies what the project uses
+  from its old folder (the `assets/` tree, imported audio, stems), so the new project never points back at the
+  old one. A render reads the session as it is, unsaved scene edits included.
 - Edit through tools (`scene.create_node`, `parameter.set`, `camera.set`, `modulation.create`, ...), or edit the
   scene as a document: `document.get {document: "scene"}` returns `{content, hash}`, `document.patch` applies a
   JSON Patch (RFC 6902) and refuses one that would make the scene invalid, and `document.validate` and
@@ -138,8 +151,24 @@ arguments, the permissions and availability and runs nothing.
   `parameter.list_groups` gives the overview. A glTF node has `position`, `rotation`, `scale`, `visible`,
   `emissiveBoost`, `roughnessScale`, `opacity`, `lightIntensity` and `lightColor`; its materials are not
   separate parameters.
-- A new project carries the engine's default audio routes (for example `audio.bass -> root/scale`);
-  `modulation.list` shows them and `modulation.remove` deletes one by index.
+- **A new project carries six default audio routes**, and they move what you measure, so remove the ones you do
+  not want first (`modulation.list` shows them, `modulation.remove {index}` deletes one; indices shift after each
+  removal):
+
+  | Route | Amount | What it does |
+  |---|---|---|
+  | `audio.bass -> root/scale` | 0.35, power curve, 15/180 ms | scales the **whole composition** on the bass (`root` is the composition itself) |
+  | `audio.mid -> root/rotationSpeed` | 1.5, 50/400 ms | spins the whole composition with the mids |
+  | `audio.rms -> scene/brightness` | 0.5, 30/500 ms | brightens the whole frame with loudness |
+  | `audio.onset -> root/impulse` | 0.25, peak-hold envelope | a kick to the whole composition on each onset |
+  | `audio.rms -> post/bloom/intensity` | | more bloom with loudness |
+  | `audio.onset -> post/lens/chromaticAberration` | | a colour-fringe flash on each onset |
+- **Units.** Positions are metres, Y up. `rotation` is Euler degrees (hard range -360..360, so a spin is a keyed
+  track, not an ever-growing angle). A light's `intensity` is lux for a directional light, candela for a point or
+  spot (falling with the square of distance, out to `range`; 0 is unbounded), and nits over the emitter for an
+  area light; spot cones are degrees. `emissiveBoost` multiplies a node's own emission, so it does nothing on a
+  material that emits nothing (`project.validate` reports that route as `route.dead`, rule `node-emits-nothing`).
+  `parameter.get` gives every parameter's range and default.
 
 ## Asset ids
 
@@ -152,8 +181,12 @@ asset://project/models/resonator.glb      ->  <project folder>/assets/models/res
 ```
 
 Every asset-taking argument accepts that id (or a path inside a read root). Ids are relative to the project, so
-a project folder can be moved or copied whole. Importing the same bytes again returns the existing id
-(`duplicate: true`). A model is loaded before the import succeeds; `result.import` is what the engine found in
+a project folder can be moved or copied whole, and `asset.get {id}` answers for the copy. Importing the same bytes
+again returns the existing id (`duplicate: true`). **A different file under a name the project already has is
+never written over it**: the import answers `CONFLICT` with both hashes, unless you pass `ifExists: "version"`,
+which imports it beside the old one as `<name>-2.glb` (then `-3`, ...), a new id reported with `versionOf`. Nodes
+made from the old id keep the old model until you point them at the new id (`document.patch` on the node's
+`asset`). A model is loaded before the import succeeds; `result.import` is what the engine found in
 it (meshes, materials and their names, rigs, clips, triangles, bounds, `warnings`). The original file is never
 modified. Audio goes in with `asset.import_audio {file}` (the project's track) and `audio.import_stem` (below).
 
@@ -183,14 +216,32 @@ The music drives the picture through **signals** and **routes**.
 
   ```json
   {"name": "modulation.create", "arguments": {"source": "stem.drums.level", "target": "nodes/column/emissiveBoost",
-   "amount": 6, "op": "add", "attackMs": 20, "decayMs": 250}}
+   "amount": 6, "op": "add", "chain": {"attackMs": 20, "decayMs": 250}}}
   ```
 
-  `amount` is the depth (negative inverts), `op` is `add`, `multiply`, `replace`, `min` or `max`, `attackMs` and
-  `decayMs` smooth it, `component` drives one component of a vector, and `envelope` (`peakhold`, `linearfall`)
-  turns an event into a decaying value. The result says `bound: true` when both ends resolved; an unbound route
-  does nothing, so check it. Only parameters that `parameter.search {modulatableOnly: true}` returns can be
-  targets. `project.validate` reports dead routes (`route.dead`).
+  The result says `bound: true` when both ends resolved; an unbound route does nothing, so check it. Only
+  parameters that `parameter.search {modulatableOnly: true}` returns can be targets. `project.validate` reports
+  dead routes (`route.dead`).
+- **What a route computes.** The signal goes through the route's `chain`, then is multiplied by `amount` (-8..8;
+  negative inverts) and combined with the parameter's value by `op`: `add` adds it, `multiply` multiplies the
+  value by it (so a route on a value of 0 does nothing), `replace` overwrites it, `min` and `max` bound it. On one
+  parameter every `replace` route applies first, then `multiply`, `add`, `min` and `max`, each in creation order,
+  so `max` with a rest level after an `add` is a floor. `component` drives one component of a vector.
+- **The chain** has the keys a project file's route has under `"chain"`, and its stages run in this order:
+
+  | Stage | Keys | Does |
+  |---|---|---|
+  | delay | `delayMs` (0..4000) | reads the signal as it was this long ago: one signal can drive a travelling wave |
+  | gain, offset | `gain`, `offset` | `x * gain + offset`; a gain beyond the amount's ±8 goes here |
+  | curve | `curve` (`linear`, `power`, `log`, `exp`, `scurve`), `curveAmount` | shapes it |
+  | clamp | `clampEnabled`, `clampMin`, `clampMax` | bounds it |
+  | threshold | `threshold` (`gate`: below the level reads 0; `binary`: 0 or 1; `subtract`: the excess over the level, rescaled to 0..1), `thresholdLevel` | one route, where a threshold took three |
+  | smoothing | `attackMs`, `decayMs` | rise and fall times; an event rises in a straight line over `attackMs` |
+  | envelope | `envelope` (`peakhold`, `linearfall`), `envelopeHoldMs`, `envelopeFallPerSecond` | turns an event into a decaying value |
+  | remap | `remapEnabled`, `remapInMin`, `remapInMax`, `remapOutMin`, `remapOutMax` | maps a range onto another |
+
+  `modulation.list` reports each route's whole chain. To see what routes do without rendering, set the time policy
+  to `stepped`, `transport.step`, and read `parameter.get`'s `modulatedValue` beside `signal.list`.
 
 Signals move while time runs: in a render every frame is evaluated with the audio at that time, so a route shows
 in the images, not in a `signal.list` taken between calls.
@@ -263,6 +314,10 @@ source folder, with a work folder `/work` (the real path is replaced by `/work` 
 ```sh
 cd /work && /path/to/avgen-poc/bin/avgen serve --stdio --root /work 2> avgen.log
 ```
+
+This transcript was recorded at **API level 2**. At level 3 a route's smoothing goes under `chain`
+(`"chain": {"attackMs": 20, "decayMs": 250}` in call 8) and `project.save` also reports `scene`; everything else
+in it is unchanged. [api/migration-2-to-3.md](api/migration-2-to-3.md) lists every difference.
 
 `>` is what the client wrote, `<` what the server answered; long values are cut to `...` or `{...}`, and most of
 the 336 progress notifications are left out. The capture was the first render on a **cold** shader cache (a new

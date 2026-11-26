@@ -152,7 +152,10 @@ json assetsDef() {
                                                 "The three kinds Engine::loadProject branches on; orb when absent.")},
                             {"path", ref("assetRef")},
                             {"inline", described(json{{"type", "object"}, {"additionalProperties", true}},
-                                                 "A whole scene document (avgen-scene.schema.json).")}},
+                                                 "A whole scene document (avgen-scene.schema.json).")},
+                            {"base", string("With `inline`: the folder the scene's relative paths and asset://project/ "
+                                            "ids resolve against; absent, the project file's folder. Written by a "
+                                            "session's snapshot copies (a render's), ADR-2170.")}},
                            "drop");
     return object({{"audio", ref("assetRef")},
                    {"audioClips", arrayOf(std::move(clip), "An arrangement; wins over `audio` (never both written).")},

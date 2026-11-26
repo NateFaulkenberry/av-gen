@@ -177,7 +177,18 @@ ToolResult Orchestrator::invoke(const ToolCall& call, AgentTask& task, ChangeLog
     };
     api::CallArtifacts artifacts;
     artifacts.observation = task.observation();
-    const api::CallResult called = session_->call(call.name, call.arguments, options, &artifacts);
+    // ADR-2171: the lifecycle tools refuse by default to discard unsaved work or replace a file. Studio's assistant
+    // keeps the behaviour it had before API level 3 by saying so explicitly, unless the model chose a value itself.
+    // Whether an assistant's discard should go through the person's approval is Studio's question (05-live-safety).
+    nlohmann::json arguments = call.arguments;
+    if (arguments.is_object() && (call.name == "project.open" || call.name == "project.create" || call.name == "project.close") &&
+        !arguments.contains("ifDirty")) {
+        arguments["ifDirty"] = "discard";
+    }
+    if (arguments.is_object() && call.name == "project.save_as" && !arguments.contains("ifExists")) {
+        arguments["ifExists"] = "overwrite";
+    }
+    const api::CallResult called = session_->call(call.name, arguments, options, &artifacts);
     if (!called.success && called.error && called.error->code == ToolErrorCode::Cancelled) {
         return ToolResult::failure(ToolErrorCode::Cancelled,
                                    fmt::format("'{}' did not run: the task was cancelled or the application did not "
@@ -519,7 +530,15 @@ void Orchestrator::run(AgentTask& task) {
     if (!transaction.empty()) {
         const nlohmann::json committed = closeTransaction(true);
         if (committed.is_object()) {
-            outcome.changedTargets = committed.value("changedTargets", std::vector<std::string>{});
+            // ADR-2174: every parameter path the task moved, appeared or removed (what changedTargets listed).
+            if (const auto a = committed.find("affected"); a != committed.end() && a->contains("parameters")) {
+                for (const char* kind : {"changed", "added", "removed"}) {
+                    for (const auto& path : (*a)["parameters"].value(kind, nlohmann::json::array())) {
+                        outcome.changedTargets.push_back(path.get<std::string>());
+                    }
+                }
+                std::sort(outcome.changedTargets.begin(), outcome.changedTargets.end());
+            }
             outcome.editState = committed.value("editState", std::uint64_t{0});
         }
         Activity a;
