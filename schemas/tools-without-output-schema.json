@@ -52,8 +52,6 @@
     "project.list_snapshots": "predates output schemas (the S0a baseline, 2026-11-24)",
     "project.open": "predates output schemas (the S0a baseline, 2026-11-24)",
     "project.restore_snapshot": "predates output schemas (the S0a baseline, 2026-11-24)",
-    "project.save": "predates output schemas (the S0a baseline, 2026-11-24)",
-    "project.save_as": "predates output schemas (the S0a baseline, 2026-11-24)",
     "render.probe": "predates output schemas (the S0a baseline, 2026-11-24)",
     "scene.delete_node": "predates output schemas (the S0a baseline, 2026-11-24)",
     "scene.find_nodes": "predates output schemas (the S0a baseline, 2026-11-24)",

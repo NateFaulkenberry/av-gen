@@ -650,10 +650,16 @@ Result<void> preflightProject(const nlohmann::json& doc) try {
 // unsaved-changes check at ADR-440 compares against it. One function, so a save and a dirty
 // check cannot disagree about what the project is.
 
-nlohmann::json Engine::projectDocument(const std::filesystem::path& path) {
+nlohmann::json Engine::projectDocument(const std::filesystem::path& path) { return projectDocumentImpl(path, false); }
+
+nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bool forCopy) {
     // ADR-2132: the overrides, not every registered value (params::ParameterBasis has the rule and the measurement).
     nlohmann::json doc = params::saveProject(params_, modulator_, &sources_, &presets_, &parameterBasis_);
     const auto dir = std::filesystem::absolute(path).parent_path();
+    // ADR-2170: a copy (a render's snapshot, a validation) of a session whose scene was edited as a document carries
+    // the live document inline: the scene file on disk is stale, and the project's overlays do not cover every key.
+    const bool inlineScene =
+        composition() != nullptr && (compositionPath_.empty() || (forCopy && sceneDocumentEdited()));
     doc["app"] = {{"name", "avgen"}, {"version", api::kEngineVersion}}; // ADR-2150: the one version
     // Shader layer paths relative to the project, with size and content hash for relinking.
     nlohmann::json shaders = shaderLayers_.toJson();
@@ -824,7 +830,7 @@ nlohmann::json Engine::projectDocument(const std::filesystem::path& path) {
     //
     // Nothing is written for an inlined composition: `assets.scene.inline` is `Composition::toJson`,
     // which already carries the `effects` array. A second copy beside it would be a second answer.
-    if (const scene::Composition* comp = composition(); comp != nullptr && !compositionPath_.empty()) {
+    if (const scene::Composition* comp = composition(); comp != nullptr && !inlineScene) {
         nlohmann::json sceneDoc;
         if (std::ifstream sceneIn(compositionPath_); sceneIn) {
             sceneDoc = nlohmann::json::parse(sceneIn, nullptr, false);
@@ -1270,10 +1276,15 @@ nlohmann::json Engine::projectDocument(const std::filesystem::path& path) {
     }
     nlohmann::json sceneRef = nlohmann::json::object();
     if (auto* comp = composition()) {
-        if (compositionPath_.empty()) {
+        if (inlineScene) {
             // An unsaved composition: keep it inline so the project stays self-contained.
             sceneRef["kind"] = "composition";
             sceneRef["inline"] = comp->toJson();
+            // ADR-2170: a copy is read from another folder (a scratch directory), so it says where the scene's
+            // relative paths and asset://project/ ids resolve: where the live session resolves them.
+            if (forCopy) {
+                sceneRef["base"] = registry_.resolve(".").string();
+            }
         } else {
             sceneRef["kind"] = "composition";
             sceneRef["path"] = assetRefJson(compositionPath_, dir);
@@ -1376,7 +1387,7 @@ std::size_t Engine::dropPinnedOverrides() {
 }
 
 Result<void> Engine::writeProjectCopy(const std::filesystem::path& path) {
-    const nlohmann::json doc = projectDocument(path);
+    const nlohmann::json doc = projectDocumentImpl(path, true);
     std::ofstream out(path);
     if (!out) {
         return fail("cannot write '{}'", path.string());
@@ -1388,13 +1399,71 @@ Result<void> Engine::writeProjectCopy(const std::filesystem::path& path) {
     return {};
 }
 
-Result<void> Engine::saveProject(const std::filesystem::path& path) {
+// ---- ADR-2170: a scene edited as a document is saved as a document ---------------------------------------------
+
+namespace {
+
+std::filesystem::path normalAbsolute(const std::filesystem::path& p) {
+    std::error_code ec;
+    const auto abs = std::filesystem::absolute(p, ec);
+    return (ec ? p : abs).lexically_normal();
+}
+
+} // namespace
+
+void Engine::noteSceneDocumentEdited(const nlohmann::json& before) {
+    if (sceneEdit_.active && sceneEdit_.projectGeneration == projectGeneration_) {
+        return; // the first edit since the file was read or written keeps the document as it was then
+    }
+    sceneEdit_ = SceneDocumentEdit{true, projectGeneration_, before};
+}
+
+bool Engine::sceneDocumentEdited() const {
+    const scene::Composition* comp = composition();
+    if (!sceneEdit_.active || sceneEdit_.projectGeneration != projectGeneration_ || comp == nullptr) {
+        return false;
+    }
+    // A patch a rollback undid leaves the document as it was: not an edit.
+    return comp->toJson() != sceneEdit_.before;
+}
+
+std::filesystem::path Engine::sceneFileForSave(const std::filesystem::path& projectFile, bool writeScene) const {
+    if (composition() == nullptr) {
+        return {};
+    }
+    if (!writeScene && (compositionPath_.empty() || !sceneDocumentEdited())) {
+        return {};
+    }
+    const auto file = normalAbsolute(projectFile);
+    return file.parent_path() / (file.stem().string() + ".scene.json");
+}
+
+Result<void> Engine::saveProject(const std::filesystem::path& path) { return saveProject(path, ProjectSaveOptions{}); }
+
+Result<void> Engine::saveProject(const std::filesystem::path& path, const ProjectSaveOptions& options) {
+    if (const auto sceneFile = sceneFileForSave(path, options.writeScene); !sceneFile.empty()) {
+        std::error_code ec;
+        const bool ownFile = !compositionPath_.empty() && (normalAbsolute(compositionPath_) == sceneFile ||
+                                                           std::filesystem::equivalent(compositionPath_, sceneFile, ec));
+        if (!ownFile && std::filesystem::exists(sceneFile, ec) && !options.overwriteScene) {
+            return fail("the scene must be written to '{}' and a different file is already there", sceneFile.string());
+        }
+        // The lossless writer, rebasing node and environment paths on the scene's folder (Engine::saveComposition).
+        // The session now works in that file; the overlays below are computed against it, so they are empty.
+        if (auto r = saveComposition(sceneFile); !r) {
+            return r;
+        }
+    }
     nlohmann::json doc = projectDocument(path);
     std::ofstream out(path);
     if (!out) {
         return fail("cannot write '{}'", path.string());
     }
     out << doc.dump(2) << '\n';
+    out.close();
+    if (!out) {
+        return fail("could not finish writing '{}'", path.string());
+    }
     projectPath_ = path;
     // What is now on disk, in the shape the comparison uses. `doc` is the bytes that were just
     // written, so this cannot disagree with them (ADR-440).
@@ -1402,6 +1471,59 @@ Result<void> Engine::saveProject(const std::filesystem::path& path) {
     projectBaselineValid_ = true;
     revisions_.savedAt = revisions_.project; // ADR-2154
     return {};
+}
+
+void Engine::relocateProjectFiles(const std::filesystem::path& from, const std::filesystem::path& to) {
+    const auto fromDir = normalAbsolute(from);
+    const auto toDir = normalAbsolute(to);
+    if (fromDir.empty() || fromDir == toDir) {
+        return;
+    }
+    const auto moved = [&](const std::filesystem::path& p) -> std::optional<std::filesystem::path> {
+        if (p.empty()) {
+            return std::nullopt;
+        }
+        const auto rel = normalAbsolute(p).lexically_relative(fromDir);
+        if (rel.empty() || rel.native().starts_with("..")) {
+            return std::nullopt;
+        }
+        return toDir / rel;
+    };
+    const auto move = [&](std::filesystem::path& p) {
+        if (auto m = moved(p)) {
+            p = *m;
+        }
+    };
+    move(audioPath_);
+    for (audio::AudioClip& clip : audioClips_) {
+        move(clip.file);
+    }
+    for (StemState& stem : stems_) {
+        move(stem.source.file);
+    }
+    move(environmentPath_);
+    for (const auto& layer : shaderLayers_.layers()) {
+        move(layer->path);
+    }
+    if (scene::Composition* comp = composition()) {
+        // Absolute, so the next scene write (saveComposition) turns each into an id or a path against ITS folder.
+        for (auto& node : comp->nodes()) {
+            if (!node->asset.empty()) {
+                if (auto m = moved(registry_.resolve(node->asset))) {
+                    node->asset = *m;
+                }
+            }
+        }
+        if (!comp->lightRigPath().empty()) {
+            if (auto m = moved(registry_.resolve(comp->lightRigPath()))) {
+                comp->rebaseLightRigPath(*m);
+            }
+        }
+    }
+    // A reference kept unresolved (ADR-2164) is written as it was read, relative to its folder: the folder moved.
+    if (normalAbsolute(kept_.dir) == fromDir) {
+        kept_.dir = toDir;
+    }
 }
 
 // ---- unsaved changes (ADR-440) ---------------------------------------------------------------
@@ -1477,6 +1599,13 @@ SavedComparison Engine::compareWithSaved(UnrecordedChange unrecorded) {
             }
             out.paths.push_back(op.value("path", std::string{}));
         }
+    }
+    // ADR-2170: a scene edited as a document is unsaved work the project document does not show (a save writes the
+    // scene file). Reported as the scene reference, so a "nothing differs" never clears it.
+    if (sceneDocumentEdited()) {
+        out.differs = true;
+        ++out.pathCount;
+        out.paths.push_back("/assets/scene");
     }
     if (!out.differs && revisions_.dirty()) {
         // An edit set back to where it was saved: the counters' one false positive, cleared here.
@@ -1772,6 +1901,7 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
     const auto dir = std::filesystem::absolute(path).parent_path();
     kept_ = KeptReferences{}; // ADR-2164: recorded below as each reference resolves or does not
     kept_.dir = dir;
+    sceneEdit_ = SceneDocumentEdit{}; // ADR-2170: a new document; nothing edited in it yet
     resetProjectBasis(); // ADR-2132: none of the last document's basis survives into this one
     projectWarnings_.clear();
     projectSceneError_.clear();
@@ -2078,7 +2208,11 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
                 // and already carries the live node list. A difference beside it would be a second
                 // answer -- the same reason `heroes` and the two effect lists are not written for an
                 // inlined composition either.
-                registry_.setBaseDirectory(dir);
+                // ADR-2170: a copy written elsewhere (a render's snapshot) names the folder the live session resolved
+                // the scene against; anything else resolves against the project's own.
+                registry_.setBaseDirectory(sceneRef.contains("base") && sceneRef["base"].is_string()
+                                               ? std::filesystem::path(sceneRef["base"].get<std::string>())
+                                               : dir);
                 auto comp = scene::Composition::fromJson(sceneRef["inline"], registry_);
                 if (!comp) {
                     sceneFailed(comp.error().message);
@@ -2742,6 +2876,7 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
 
 void Engine::newProject() {
     ++projectGeneration_; // ADR-1390
+    sceneEdit_ = SceneDocumentEdit{}; // ADR-2170
     directingPlans_.clear();
     unreadableDirectingPlans_.clear();
     directingEvaluations_.clear();

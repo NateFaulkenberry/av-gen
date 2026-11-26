@@ -387,14 +387,25 @@ TEST_CASE("A rollback keeps a file that existed before, and restores one it repl
     api::CallOptions in;
     in.transaction = id;
     in.irreversible = api::Irreversible::Accept;
-    REQUIRE(s->call("asset.import", json{{"file", (root / "allowed" / "tree.glb").string()}}, in).success);
+    // ADR-2173: a different file under the same name is never written over; the default refuses, and `version`
+    // imports beside it. Either way the older tree is untouched.
+    CHECK_FALSE(s->call("asset.import", json{{"file", (root / "allowed" / "tree.glb").string()}}, in).success);
+    REQUIRE(s->call("asset.import", json{{"file", (root / "allowed" / "tree.glb").string()}, {"ifExists", "version"}}, in)
+                .success);
+    CHECK(fs::exists(project / "assets" / "models" / "tree-2.glb"));
     const auto back = s->call("transaction.rollback", json{{"id", id}});
     INFO(back.summary);
     REQUIRE(back.success);
     CHECK(fs::exists(project / "assets" / "models" / "tree.glb")); // existed before: never deleted
-    CHECK(back.result.at("files").at("deleted").empty());
-    CHECK(back.result.at("files").at("restored").size() == 1);
-    CHECK(back.result.at("notRestored").at("files").size() == 1); // its old bytes were not kept, and it says so
+    {
+        std::ifstream older(project / "assets" / "models" / "tree.glb");
+        const std::string text((std::istreambuf_iterator<char>(older)), std::istreambuf_iterator<char>());
+        CHECK(text == "an older tree");
+    }
+    CHECK_FALSE(fs::exists(project / "assets" / "models" / "tree-2.glb")); // the call's own copy goes
+    CHECK(back.result.at("files").at("deleted").size() == 1);
+    CHECK(back.result.at("files").at("restored").size() == 1); // the manifest
+    CHECK(back.result.at("notRestored").at("files").empty());
     std::ifstream in2(project / "assets" / "manifest.json");
     const std::string restored((std::istreambuf_iterator<char>(in2)), std::istreambuf_iterator<char>());
     CHECK(restored == manifest);

@@ -332,7 +332,10 @@ private:
         std::string id;
         std::string label;
         std::unique_ptr<ai::Transaction> txn;
-        nlohmann::json before; // the parameter half, for changedTargets
+        nlohmann::json before; // the captured document at begin, for `affected` (ADR-2174)
+        // ADR-2174: the jobs started inside it -- the outputs a rollback leaves showing a state that no longer exists.
+        // Filled when jobs carry session-unique ids (API level 3, phase B); empty until then.
+        std::vector<std::string> jobs;
         std::string rollbackPoint;
         bool partial = false;
         int calls = 0;

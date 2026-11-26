@@ -799,7 +799,15 @@ ai::ToolResult Session::commitTransaction(const std::string& id) {
     }
     OpenTransaction& t = *explicit_;
     const json after = ai::SnapshotStore::captureDocument(host_->engine());
-    const std::vector<std::string> changed = ai::SnapshotStore::changedParameters(t.before, after);
+    // ADR-2174: what the transaction changed, per resource, and the files and jobs it made.
+    json affected = ai::SnapshotStore::affected(t.before, after);
+    affected["files"] = json{{"created", t.files.createdFiles()},
+                             {"replaced", t.files.replacedFiles()},
+                             {"overwritten", t.files.unrestorable()},
+                             {"deleted", json::array()}};
+    affected["jobs"] = t.jobs;
+    const std::size_t changedCount = affected["parameters"]["changed"].size() + affected["parameters"]["added"].size() +
+                                     affected["parameters"]["removed"].size();
     json out = transactionJson(t);
     app::Engine& engine = host_->engine();
     const app::ProjectRevisions revisionsBefore = engine.revisions();
@@ -811,7 +819,7 @@ ai::ToolResult Session::commitTransaction(const std::string& id) {
     }
     out["revisions"] = revisionsJson(engine.revisions());
     out["state"] = "committed";
-    out["changedTargets"] = changed;
+    out["affected"] = std::move(affected);
     out["editState"] = sink_->committedEditState();
     // What a later undo of this transaction will not reach: the calls it accepted as irreversible, and any
     // file it overwrote without keeping a copy.
@@ -819,7 +827,14 @@ ai::ToolResult Session::commitTransaction(const std::string& id) {
     t.files.commit();
     FileClaims::instance().committed(transactionKey(t.id));
     explicit_.reset();
-    return ai::ToolResult::ok(std::move(out), fmt::format("committed {}: {} parameter value(s) changed", id, changed.size()));
+    const json& domains = out["affected"]["domains"];
+    std::string touched;
+    for (const json& d : domains) {
+        touched += (touched.empty() ? "" : ", ") + d.get<std::string>();
+    }
+    return ai::ToolResult::ok(std::move(out), fmt::format("committed {}: {} parameter value(s) changed{}", id,
+                                                          changedCount,
+                                                          touched.empty() ? std::string{} : " (" + touched + ")"));
 }
 
 ai::ToolResult Session::rollbackTransaction(const std::string& id) {
@@ -830,6 +845,8 @@ ai::ToolResult Session::rollbackTransaction(const std::string& id) {
     }
     OpenTransaction& t = *explicit_;
     json out = transactionJson(t);
+    // ADR-2174: what the rollback changes back -- the state now against the state restored.
+    const json undone = ai::SnapshotStore::captureDocument(host_->engine());
     // The document first, so the file check reads the project as it is restored.
     t.txn->rollback();
     // ADR-2154: the counters as they were at begin, so the project is exactly as clean or dirty as it was.
@@ -845,6 +862,13 @@ ai::ToolResult Session::rollbackTransaction(const std::string& id) {
     FileClaims::instance().rolledBack(transactionKey(t.id));
     out["state"] = "rolled-back";
     out["revisions"] = revisionsJson(engine.revisions());
+    json affected = ai::SnapshotStore::affected(undone, ai::SnapshotStore::captureDocument(engine));
+    affected["files"] = json{{"created", json::array()},
+                             {"replaced", files.restored},
+                             {"overwritten", json::array()},
+                             {"deleted", files.deleted}};
+    affected["jobs"] = t.jobs;
+    out["affected"] = std::move(affected);
     out["files"] = files.toJson();
     out["notRestored"] = json{{"tools", t.irreversible}, {"files", files.kept}};
     explicit_.reset();

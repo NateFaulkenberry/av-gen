@@ -256,6 +256,16 @@ std::vector<std::string> CompensationLog::unrestorable() const {
     return out;
 }
 
+std::vector<std::string> CompensationLog::replacedFiles() const {
+    std::vector<std::string> out;
+    for (const Entry& e : entries_) {
+        if (e.kind == FileEvent::Kind::Replaced) {
+            out.push_back(e.path.string());
+        }
+    }
+    return out;
+}
+
 nlohmann::json CompensationLog::Outcome::toJson() const {
     return nlohmann::json{{"deleted", deleted}, {"restored", restored}, {"kept", kept}};
 }

@@ -484,8 +484,7 @@ TEST_CASE("A whole audio-reactive pass works through the tool API", "[integratio
                         {"target", emissivePath},
                         {"amount", 2.5},
                         {"op", "add"},
-                        {"attackMs", 8.0},
-                        {"decayMs", 180.0}})}),
+                        {"chain", {{"attackMs", 8.0}, {"decayMs", 180.0}}}})}),
         turn("Verifying.", {call("c4", "modulation.list", json{{"target", emissivePath}})}),
         turn("The bass band now drives the emission with a 2.5 depth, smoothed so it pulses "
              "rather than flickers."),

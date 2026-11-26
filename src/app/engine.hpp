@@ -256,6 +256,34 @@ public:
     // timeline, plus the asset references (audio, scene, environment) that make a project a
     // complete session. Paths are written relative to the project file. ----
     [[nodiscard]] Result<void> saveProject(const std::filesystem::path& path);
+    // ADR-2170: what a save writes besides the project file. A project names its scene file by reference and
+    // records only the session's node set, lights, heroes, effects, cameras and staging against it, plus the
+    // parameter values; a scene edited as a DOCUMENT (`document.patch`: the background, a node's material, any key)
+    // has nothing in the project to carry it. So a save writes the scene document itself, through the lossless
+    // writer (ADR-2151), to `<project folder>/<project stem>.scene.json`, and the project then names that file:
+    //   - whenever the scene was edited as a document since its file was read or written (sceneDocumentEdited);
+    //   - always, with `writeScene` (`project.save_as`, so the new project owns a scene file of its own).
+    // A different file already at that path is refused unless `overwriteScene`. An inline composition (a session
+    // never saved) is already carried whole, so it is written only with `writeScene`.
+    struct ProjectSaveOptions {
+        bool writeScene = false;
+        bool overwriteScene = false;
+    };
+    [[nodiscard]] Result<void> saveProject(const std::filesystem::path& path, const ProjectSaveOptions& options);
+    // The scene file a save to `projectFile` would write (empty: none), by the rule above.
+    [[nodiscard]] std::filesystem::path sceneFileForSave(const std::filesystem::path& projectFile, bool writeScene) const;
+    // ADR-2170: `document.patch` reports a rebuild from a patched document. `before` is the document as it was before
+    // the patch; the first report since the scene file was last read or written keeps it, so a patch that a rollback
+    // undid is not an edit.
+    void noteSceneDocumentEdited(const nlohmann::json& before);
+    // The composition differs from what it was when it was last read from or written to its file, AND the
+    // difference came through a document edit: the case a save must write the scene for.
+    [[nodiscard]] bool sceneDocumentEdited() const;
+    // ADR-2171: `project.save_as` into another folder. Every in-memory reference to a file under `from` (audio, clips,
+    // stems, environment, shader layers, node assets, the light rig, and the references kept unresolved) is pointed
+    // at the same relative path under `to`, where the caller has already copied those files. The decoded content is
+    // the same bytes, so nothing is reloaded; the next save writes the references against the new folder.
+    void relocateProjectFiles(const std::filesystem::path& from, const std::filesystem::path& to);
     // The document `saveProject` would write for `path`, without writing it. Split out so the
     // unsaved-changes comparison below is the *same function* the save is -- a second serialiser
     // written "to match" is the shape of defect this codebase keeps finding (ADR-440).
@@ -1663,6 +1691,16 @@ private:
         std::vector<std::string> shaderFiles;           // their resolved paths
     };
     KeptReferences kept_;
+    // ADR-2170: a document edit of the composition since its file was read or written (sceneDocumentEdited()).
+    struct SceneDocumentEdit {
+        bool active = false;
+        std::uint64_t projectGeneration = 0;
+        nlohmann::json before; // the composition's document when the first edit since then was made
+    };
+    SceneDocumentEdit sceneEdit_;
+    // `projectDocument`'s body; `forCopy` is writeProjectCopy's: a scene edited as a document is carried inline,
+    // with the folder its relative paths resolve against (`assets.scene.base`), instead of by its stale file.
+    [[nodiscard]] nlohmann::json projectDocumentImpl(const std::filesystem::path& path, bool forCopy);
     std::uint64_t audioGeneration_ = 0; // ADR-2164: bumped whenever the audio arrangement is replaced
     // ADR-902. At the end of a project load: every dead or hazardous route, track and effect,
     // logged once (the modulator's log-once set, shared with its bind), and every dead one added to

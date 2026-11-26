@@ -21,6 +21,24 @@ annotations change, update this page in the same commit.
   `rollback` reports them under `notRestored`. Studio's assistant accepts on every call, because an
   assistant task has always been able to mix an edit with a save or an import.
 
+## What commit and rollback report (ADR-2174)
+
+`transaction.commit` and `transaction.rollback` return `affected`, what the transaction changed (a rollback's is
+what it changed back), per resource, from the two documents the transaction already holds:
+
+| Key | Holds |
+|---|---|
+| `domains` | the captured domains that differ: `parameters`, `routes`, `presets`, `timeline`, `composition`, `sequence` |
+| `parameters` | `{changed, added, removed}` parameter paths (a node created adds its parameters) |
+| `routes` | `{added, removed, changed}`, each `{source, target, component}` |
+| `nodes` | `{added, removed, changed}` composition node names |
+| `scene` | `{hashBefore, hashAfter}`, the `document.get` hash of the scene document, or null without one |
+| `files` | `{created, replaced, overwritten, deleted}`: commit, what the calls wrote; rollback, what it restored and deleted |
+| `jobs` | the jobs started inside the transaction (empty until jobs carry session-unique ids) |
+
+It replaces level 2's `changedTargets`, which listed parameter values only: a transaction that added a route
+reported "0 parameter value(s) changed".
+
 ## What the snapshot restores
 
 A rollback restores the document captured at `begin` (`ai::SnapshotStore::captureDocument`):
@@ -53,7 +71,7 @@ too. `dirty` is `project != savedAt`: something authored happened since the last
 | An edit in Studio (the edit history: commit, undo, redo) | bumped; an undo back to the saved state is clean again |
 | The engine's own writebacks (entities walking, world-effect parameter writebacks, a rebuild's defaults) | never bumped |
 | `project.save`, `project.save_as` | `savedAt = project` |
-| `project.open`, `project.create` | a fresh base, clean |
+| `project.open`, `project.create`, `project.close` | a fresh base, clean |
 
 `scene` moves with every authored change to the composition (structural and `scene.*` calls). A revision says
 "something authored happened", not "a save would write different bytes": a value edited and then set back is
@@ -101,11 +119,12 @@ Read-only tools (execution class `read`) change nothing and have nothing to roll
 | `document.get`, `document.validate`, `project.validate` | read (validators: job) | — | nothing to restore: they build any private engine they need and write only scratch files, which they remove | — |
 | `world.generate` | structural | yes | the composition (the terrain's ecology) | — |
 | `project.restore_snapshot` | structural | yes | the document before the restore | — |
-| `asset.import` | session | no | the copied model, texture or environment and its glTF dependencies are deleted, and `assets/manifest.json` gets its previous bytes back (or is deleted when the import created it), under the file rules above. A duplicate import copies nothing; it records a use of the existing file, so that file outlives a rollback of the import that made it while this one depends on it. Each copy is written under a dot-name and renamed into place (ADR-2156), so a failed or interrupted copy never sits at the name its id resolves to | a file it overwrote (same name, other bytes); a manifest rewrite that upgraded a version 1 file is undone with the rest (the old bytes come back). Not staged until commit: the returned id must resolve inside the same transaction (ADR-2156, Staging) |
+| `asset.import` | session | no | the copied model, texture or environment (with `ifExists: "version"`, the `<name>-<n>` copy) and its glTF dependencies are deleted, and `assets/manifest.json` gets its previous bytes back (or is deleted when the import created it), under the file rules above. A duplicate import copies nothing; it records a use of the existing file, so that file outlives a rollback of the import that made it while this one depends on it. Each copy is written under a dot-name and renamed into place (ADR-2156), so a failed or interrupted copy never sits at the name its id resolves to | nothing it overwrote: since ADR-2173 an import never writes over a different file of the same name; a manifest rewrite that upgraded a version 1 file is undone with the rest (the old bytes come back). Not staged until commit: the returned id must resolve inside the same transaction (ADR-2156, Staging) |
 | `asset.import_audio` | session | no | the copied track is deleted, unless the engine still plays it or a saved project names it (both are true right after a successful import, so in practice it is kept and reported) | the engine's loaded audio (not in the snapshot) |
 | `audio.import_stem` | session | no | the copied stem is deleted and `assets/manifest.json` gets its previous bytes back, under the file rules above -- unless the engine's stem list still names the file, which it does after a successful import (no snapshot reaches the stem list), so in practice the file is kept and reported in `files.kept`. A duplicate import (the same bytes already in the project's assets) copies nothing and records a use. The copy is written under a dot-name and renamed into place, and never over another stem's file: a name in use gets `-2`, `-3`, ... (ADR-2158) | the engine's stem list and the stem.<key>.* signals it declared (not in the snapshot); after a rollback the manifest no longer lists a kept stem file |
 | `audio.remove_stem` | session | no | nothing: the file stays in the project's assets | the engine's stem list; the removed stem's signals stay declared and read 0 |
-| `project.save`, `project.save_as` | session | no | — | the written project and scene files |
+| `project.save`, `project.save_as` | session | no | `project.save_as`'s copies of the old folder's files are deleted when the call itself fails, under the file rules above | the written project and scene files (a save writes the scene file when the scene was edited as a document, and `save_as` always does, ADR-2170); `save_as` files it replaced with `ifExists: "overwrite"` |
+| `project.close` | session | no | — | the closed session's document, as `project.open` |
 | `project.create`, `project.open` | session | no | — | the replaced session, and the files `project.create` wrote (the project file and, with `scene: "empty"`, `<stem>.scene.json`; they are never deleted by a rollback). A rollback after one restores the **old** project's document into the newly opened engine: do not open or create a project inside a transaction you may roll back |
 | `sequencer.set_playhead` | session | no | — | the transport position |
 | `performance.set_live_quality` | session | no | — | the live-quality settings |

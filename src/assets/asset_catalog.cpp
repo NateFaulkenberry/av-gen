@@ -172,6 +172,63 @@ Result<AssetManifest> readManifest(const fs::path& projectFolder) {
 
 // ---- the catalogue --------------------------------------------------------------------------------
 
+namespace {
+
+// One record: `path` canonical and of a listed type. The one place a file becomes an id, a type and tags, shared by
+// the catalogue walk and `recordForFile` so the two cannot disagree.
+AssetRecord makeRecord(const fs::path& path, const fs::path& canonicalProject, const fs::path& projectAssets,
+                       const ManifestEntry* entry) {
+    AssetRecord record;
+    record.type = typeFor(lower(path.extension().string()));
+    record.path = path;
+    record.name = path.stem().string();
+    if (below(path, projectAssets)) {
+        // The one id: what AssetRegistry::assetId gives for the project folder.
+        record.source = AssetSource::Project;
+        record.id = "asset://project/" + path.lexically_relative(projectAssets).generic_string();
+    } else {
+        record.source = below(path, canonicalProject) ? AssetSource::Project : AssetSource::Builtin;
+        record.id = path.string(); // no asset id: named by the path every tool accepts
+    }
+    record.tags.push_back(record.type);
+    if (entry != nullptr) {
+        if (!entry->type.empty() && entry->type != record.type) record.tags.push_back(entry->type);
+        if (entry->source.is_object() && entry->source.contains("tool") && entry->source["tool"].is_string()) {
+            record.tags.push_back(entry->source["tool"].get<std::string>());
+        }
+    }
+    return record;
+}
+
+} // namespace
+
+std::optional<AssetRecord> recordForFile(const fs::path& file, const fs::path& projectRoot,
+                                         const AssetManifest* manifest) {
+    std::error_code ec;
+    const std::string filename = file.filename().string();
+    if (!fs::is_regular_file(file, ec) || typeFor(lower(file.extension().string())).empty() ||
+        filename == "manifest.json" || filename.starts_with(".")) { // as the catalogue: the lock file; staging copies
+        return std::nullopt;
+    }
+    const fs::path path = fs::weakly_canonical(file, ec);
+    if (ec) {
+        return std::nullopt;
+    }
+    const fs::path canonicalProject = projectRoot.empty() ? fs::path{} : fs::weakly_canonical(projectRoot, ec);
+    const fs::path projectAssets = canonicalProject.empty() ? fs::path{} : canonicalProject / "assets";
+    const ManifestEntry* entry = nullptr;
+    if (manifest != nullptr && !canonicalProject.empty()) {
+        for (const ManifestEntry& e : manifest->assets) {
+            std::error_code e2;
+            if (fs::weakly_canonical(canonicalProject / e.path, e2) == path && !e2) {
+                entry = &e;
+                break;
+            }
+        }
+    }
+    return makeRecord(path, canonicalProject, projectAssets, entry);
+}
+
 Result<std::vector<AssetRecord>> catalogAssets(const std::vector<fs::path>& contentRoots,
                                                const fs::path& projectRoot, std::size_t limit) {
     std::vector<AssetRecord> records;
@@ -200,31 +257,12 @@ Result<std::vector<AssetRecord>> catalogAssets(const std::vector<fs::path>& cont
             if (!entry.is_regular_file(ec)) continue;
             const std::string filename = entry.path().filename().string();
             if (filename == "manifest.json" || filename.starts_with(".")) continue; // the lock file; staging copies
-            const std::string type = typeFor(lower(entry.path().extension().string()));
-            if (type.empty()) continue;
+            if (typeFor(lower(entry.path().extension().string())).empty()) continue;
             const auto path = fs::weakly_canonical(entry.path(), ec);
             if (ec) continue;
-            AssetRecord record;
-            record.type = type;
-            record.path = path;
-            record.name = path.stem().string();
-            if (below(path, projectAssets)) {
-                // The one id: what AssetRegistry::assetId gives for the project folder.
-                record.source = AssetSource::Project;
-                record.id = "asset://project/" + path.lexically_relative(projectAssets).generic_string();
-            } else {
-                record.source = below(path, canonicalProject) ? AssetSource::Project : AssetSource::Builtin;
-                record.id = path.string(); // no asset id: named by the path every tool accepts
-            }
-            record.tags.push_back(record.type);
-            if (const auto m = manifestByFile.find(path.string()); m != manifestByFile.end()) {
-                if (!m->second->type.empty() && m->second->type != record.type) record.tags.push_back(m->second->type);
-                if (m->second->source.is_object() && m->second->source.contains("tool") &&
-                    m->second->source["tool"].is_string()) {
-                    record.tags.push_back(m->second->source["tool"].get<std::string>());
-                }
-            }
-            records.push_back(std::move(record));
+            const auto m = manifestByFile.find(path.string());
+            records.push_back(makeRecord(path, canonicalProject, projectAssets,
+                                         m != manifestByFile.end() ? m->second : nullptr));
         }
     }
     std::sort(records.begin(), records.end(), [](const AssetRecord& a, const AssetRecord& b) { return a.id < b.id; });

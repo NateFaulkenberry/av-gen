@@ -3,11 +3,13 @@
 #include "app/engine.hpp"
 #include "seq/sequence.hpp"
 #include "scene/composition.hpp"
+#include "core/hash.hpp"
 #include "core/log.hpp"
 #include "params/serialization.hpp"
 
 #include <algorithm>
 #include <chrono>
+#include <map>
 
 namespace avgen::ai {
 namespace {
@@ -138,6 +140,123 @@ std::vector<std::string> SnapshotStore::changedParameters(const nlohmann::json& 
     std::sort(changed.begin(), changed.end());
     changed.erase(std::unique(changed.begin(), changed.end()), changed.end());
     return changed;
+}
+
+namespace {
+
+const nlohmann::json& member(const nlohmann::json& doc, const char* key) {
+    static const nlohmann::json none;
+    const auto it = doc.find(key);
+    return it == doc.end() ? none : *it;
+}
+
+// Each route under its identity: source, target and component, with a counter when several share them.
+std::map<std::string, nlohmann::json> routesByIdentity(const nlohmann::json& routes) {
+    std::map<std::string, nlohmann::json> out;
+    if (!routes.is_array()) {
+        return out;
+    }
+    std::map<std::string, int> seen;
+    for (const nlohmann::json& r : routes) {
+        if (!r.is_object()) {
+            continue;
+        }
+        const std::string base = r.value("source", std::string{}) + "\x1f" + r.value("target", std::string{}) + "\x1f" +
+                                 std::to_string(r.value("component", -1));
+        out[base + "\x1f" + std::to_string(seen[base]++)] = r;
+    }
+    return out;
+}
+
+nlohmann::json routeId(const nlohmann::json& r) {
+    return nlohmann::json{{"source", r.value("source", std::string{})},
+                          {"target", r.value("target", std::string{})},
+                          {"component", r.value("component", -1)}};
+}
+
+std::map<std::string, nlohmann::json> nodesByName(const nlohmann::json& composition) {
+    std::map<std::string, nlohmann::json> out;
+    if (!composition.is_object()) {
+        return out;
+    }
+    const nlohmann::json& nodes = member(composition, "nodes");
+    if (!nodes.is_array()) {
+        return out;
+    }
+    for (const nlohmann::json& n : nodes) {
+        if (n.is_object() && n.contains("name") && n["name"].is_string()) {
+            out[n["name"].get<std::string>()] = n;
+        }
+    }
+    return out;
+}
+
+template <typename Key>
+void diffMaps(const std::map<std::string, nlohmann::json>& before, const std::map<std::string, nlohmann::json>& after,
+              const Key& key, nlohmann::json& added, nlohmann::json& removed, nlohmann::json& changed) {
+    for (const auto& [k, v] : after) {
+        const auto it = before.find(k);
+        if (it == before.end()) {
+            added.push_back(key(k, v));
+        } else if (it->second != v) {
+            changed.push_back(key(k, v));
+        }
+    }
+    for (const auto& [k, v] : before) {
+        if (!after.contains(k)) {
+            removed.push_back(key(k, v));
+        }
+    }
+}
+
+} // namespace
+
+nlohmann::json SnapshotStore::affected(const nlohmann::json& before, const nlohmann::json& after) {
+    nlohmann::json domains = nlohmann::json::array();
+    for (const char* key : {"parameters", "routes", "presets", "timeline", "composition", "sequence"}) {
+        if (member(before, key) != member(after, key)) {
+            domains.push_back(key);
+        }
+    }
+    nlohmann::json parameters{{"changed", nlohmann::json::array()},
+                              {"added", nlohmann::json::array()},
+                              {"removed", nlohmann::json::array()}};
+    {
+        const nlohmann::json& b = member(before, "parameters");
+        const nlohmann::json& a = member(after, "parameters");
+        std::map<std::string, nlohmann::json> bm;
+        std::map<std::string, nlohmann::json> am;
+        if (b.is_object()) {
+            for (const auto& [k, v] : b.items()) bm[k] = v;
+        }
+        if (a.is_object()) {
+            for (const auto& [k, v] : a.items()) am[k] = v;
+        }
+        diffMaps(bm, am, [](const std::string& k, const nlohmann::json&) { return nlohmann::json(k); },
+                 parameters["added"], parameters["removed"], parameters["changed"]);
+    }
+    nlohmann::json routes{{"added", nlohmann::json::array()},
+                          {"removed", nlohmann::json::array()},
+                          {"changed", nlohmann::json::array()}};
+    diffMaps(routesByIdentity(member(before, "routes")), routesByIdentity(member(after, "routes")),
+             [](const std::string&, const nlohmann::json& r) { return routeId(r); }, routes["added"], routes["removed"],
+             routes["changed"]);
+    nlohmann::json nodes{{"added", nlohmann::json::array()},
+                         {"removed", nlohmann::json::array()},
+                         {"changed", nlohmann::json::array()}};
+    diffMaps(nodesByName(member(before, "composition")), nodesByName(member(after, "composition")),
+             [](const std::string& k, const nlohmann::json&) { return nlohmann::json(k); }, nodes["added"],
+             nodes["removed"], nodes["changed"]);
+    const auto hashOf = [](const nlohmann::json& doc) {
+        return doc.is_null() ? nlohmann::json(nullptr) : nlohmann::json("sha256:" + sha256Hex(doc.dump()));
+    };
+    return nlohmann::json{{"domains", std::move(domains)},
+                          {"parameters", std::move(parameters)},
+                          {"routes", std::move(routes)},
+                          {"nodes", std::move(nodes)},
+                          {"scene",
+                           {{"hashBefore", hashOf(member(before, "composition"))},
+                            {"hashAfter", hashOf(member(after, "composition"))}}}};
 }
 
 const ProjectSnapshot& SnapshotStore::capture(const app::Engine& engine, std::string label) {

@@ -33,6 +33,7 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <set>
 #include <string>
 #include <vector>
 #include <unistd.h>
@@ -645,6 +646,122 @@ bool copyIntoProject(ToolContext& ctx, const std::filesystem::path& from, const 
     return true;
 }
 
+// ---- ADR-2171: replacing what the session holds, and writing over what is on disk -------------------------------
+
+json ifDirtyInput() {
+    return schema::string("What to do when the open project has unsaved changes: refuse (the default) answers "
+                          "FAILED_PRECONDITION with the dirty revisions and changes nothing; discard drops them",
+                          {"refuse", "discard"});
+}
+
+json ifExistsInput(std::string_view what) {
+    return schema::string(fmt::format("What to do when {} already exists: refuse (the default) answers CONFLICT with "
+                                      "details.path and writes nothing; overwrite replaces it",
+                                      what),
+                          {"refuse", "overwrite"});
+}
+
+bool overwrites(const json& args) { return args.value("ifExists", std::string("refuse")) == "overwrite"; }
+
+// Unsaved work is never discarded unless the caller said so. The counters (ADR-2154) answer first; when they say dirty,
+// the one serialise-and-compare (ADR-440) clears an edit that was set back to its saved value, so that is not refused.
+// A scene edited as a document (ADR-2170) is unsaved work the counters and the comparison both see.
+std::optional<ToolResult> dirtyRefusal(const json& args, ToolContext& ctx, std::string_view verb) {
+    if (args.value("ifDirty", std::string("refuse")) == "discard") {
+        return std::nullopt;
+    }
+    app::Engine& engine = ctx.engine();
+    if (!engine.revisions().dirty() && !engine.sceneDocumentEdited()) {
+        return std::nullopt;
+    }
+    static_cast<void>(engine.compareWithSaved(app::UnrecordedChange::Report));
+    if (!engine.revisions().dirty() && !engine.sceneDocumentEdited()) {
+        return std::nullopt;
+    }
+    const std::filesystem::path& file = engine.projectPath();
+    return ToolResult::failure(
+        ToolErrorCode::FailedPrecondition,
+        fmt::format("the open project{} has unsaved changes, and {} would discard them",
+                    file.empty() ? std::string{} : fmt::format(" '{}'", file.filename().string()), verb),
+        "save them with project.save (or project.save_as), or pass ifDirty: \"discard\" to drop them",
+        json{{"dirty", true},
+             {"file", file.empty() ? json(nullptr) : json(file.string())},
+             {"revisions", api::revisionsJson(engine.revisions())}});
+}
+
+ToolResult existsConflict(const std::filesystem::path& path, std::string_view what, std::string recovery) {
+    return ToolResult::failure(ToolErrorCode::Conflict, fmt::format("{} already exists at '{}'", what, path.string()),
+                               std::move(recovery), json{{"path", path.string()}, {"field", "ifExists"}});
+}
+
+bool sameFile(const std::filesystem::path& a, const std::filesystem::path& b) {
+    if (a.empty() || b.empty()) {
+        return false;
+    }
+    std::error_code ec;
+    if (std::filesystem::equivalent(a, b, ec)) {
+        return true;
+    }
+    return std::filesystem::absolute(a, ec).lexically_normal() == std::filesystem::absolute(b, ec).lexically_normal();
+}
+
+bool sameBytes(const std::filesystem::path& a, const std::filesystem::path& b) {
+    std::error_code ec;
+    if (std::filesystem::file_size(a, ec) != std::filesystem::file_size(b, ec) || ec) {
+        return false;
+    }
+    const auto ha = sha256File(a);
+    const auto hb = sha256File(b);
+    return ha && hb && *ha == *hb;
+}
+
+// ADR-2171: what `project.save_as` copies when the new project is in another folder: the files the project uses
+// that live in its own folder -- the whole assets/ tree (imports, stems, the manifest, so every asset://project/ id
+// still names its bytes) and every other referenced file under the folder (imported audio, an environment) -- each
+// to the same relative path in the new folder. The old project file and its scene file are not copied: the save
+// writes the new project's own. Files outside the old folder stay where they are and are referenced from there.
+std::vector<std::pair<std::filesystem::path, std::filesystem::path>> folderCopies(app::Engine& engine,
+                                                                                const std::filesystem::path& from,
+                                                                                const std::filesystem::path& to) {
+    std::vector<std::pair<std::filesystem::path, std::filesystem::path>> out;
+    std::error_code ec;
+    const auto fromDir = std::filesystem::weakly_canonical(from, ec);
+    const auto under = [&](const std::filesystem::path& p) -> std::optional<std::filesystem::path> {
+        std::error_code e;
+        const auto canonical = std::filesystem::weakly_canonical(p, e);
+        const auto rel = canonical.lexically_relative(fromDir);
+        if (e || rel.empty() || rel.native().starts_with("..")) {
+            return std::nullopt;
+        }
+        return rel;
+    };
+    std::set<std::filesystem::path> seen;
+    const auto add = [&](const std::filesystem::path& p) {
+        if (p.empty() || !std::filesystem::is_regular_file(p, ec) || sameFile(p, engine.projectPath()) ||
+            sameFile(p, engine.compositionPath())) {
+            return;
+        }
+        if (auto rel = under(p); rel && seen.insert(*rel).second) {
+            out.emplace_back(fromDir / *rel, to / *rel);
+        }
+    };
+    if (std::filesystem::is_directory(fromDir / "assets", ec)) {
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(
+                 fromDir / "assets", std::filesystem::directory_options::skip_permission_denied, ec)) {
+            if (entry.is_regular_file(ec) && !entry.path().filename().string().starts_with(".")) {
+                add(entry.path());
+            }
+        }
+    }
+    for (const std::filesystem::path& p : engine.referencedFiles()) {
+        add(p);
+    }
+    for (const app::Engine::StemState& stem : engine.stems()) {
+        add(stem.source.file);
+    }
+    return out;
+}
+
 // `ext` with its dot, any case: what asset.list_importable calls audio and audio.import_stem takes.
 bool isAudioExtension(std::string ext) {
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -1025,20 +1142,24 @@ void registerParameterTools(ToolRegistry& registry) {
         "open project's folder, else the first write root, never the working directory. `scene: \"empty\"` "
         "also starts an empty composition and saves it as <stem>.scene.json beside the project, so nodes can "
         "be added at once and asset://project/ ids resolve against the project folder; `\"none\"` (the "
-        "default) starts the built-in orb with no composition. The session is replaced: anything unsaved is "
-        "lost.",
+        "default) starts the built-in orb with no composition. The session's project is replaced: with unsaved "
+        "changes it is refused unless `ifDirty: \"discard\"`; a project (or, with scene: empty, a scene) already at "
+        "the path is refused unless `ifExists: \"overwrite\"`.",
         schema::object({{"path", schema::string("A bare project name, a project .json path, or a folder")},
                         {"scene", schema::string("empty: start an empty composition saved beside the project; "
                                                  "none (default): no composition",
-                                                 {"empty", "none"})}},
+                                                 {"empty", "none"})},
+                        {"ifDirty", ifDirtyInput()},
+                        {"ifExists", ifExistsInput("the project file (or its scene file)")}},
                        {"path"}),
         needs(sessionWrite(true), {"write"}),
         schema::object({{"name", schema::string("The project's name (the file's stem)")},
                         {"file", schema::string("The project file, absolute")},
                         {"folder", schema::string("The project folder: asset://project/<p> is <folder>/assets/<p>")},
                         {"scene", anything("The scene file written beside the project (scene: empty), or null")},
-                        {"exists", schema::boolean("The project file is on disk")}},
-                       {"name", "file", "folder", "scene", "exists"}, true),
+                        {"exists", schema::boolean("The project file is on disk")},
+                        {"replaced", schema::boolean("ifExists: overwrite replaced a file that was there")}},
+                       {"name", "file", "folder", "scene", "exists", "replaced"}, true),
         2,
         [](const json& args, ToolContext& ctx) -> ToolResult {
             const auto target = projectTarget(ctx, args.value("path", std::string{}), true);
@@ -1050,17 +1171,27 @@ void registerParameterTools(ToolRegistry& registry) {
             const std::filesystem::path dir = file.parent_path();
             const std::filesystem::path sceneFile = dir / (file.stem().string() + ".scene.json");
             std::error_code ec;
+            const bool overwrite = overwrites(args);
+            bool replaced = false;
             if (std::filesystem::exists(file, ec)) {
-                return ToolResult::failure(ToolErrorCode::Conflict,
-                                           fmt::format("a project already exists at '{}'", file.string()),
-                                           "open it with project.open, or choose another path",
-                                           json{{"path", file.string()}});
+                if (!overwrite) {
+                    return existsConflict(file, "a project",
+                                          "open it with project.open, choose another path, or pass ifExists: "
+                                          "\"overwrite\" to replace it");
+                }
+                replaced = true;
             }
             if (sceneMode == "empty" && std::filesystem::exists(sceneFile, ec)) {
-                return ToolResult::failure(ToolErrorCode::Conflict,
-                                           fmt::format("a scene already exists at '{}'", sceneFile.string()),
-                                           "choose another path, or create with scene: none and open that scene",
-                                           json{{"path", sceneFile.string()}});
+                if (!overwrite) {
+                    return existsConflict(sceneFile, "a scene",
+                                          "choose another path, create with scene: none and open that scene, or pass "
+                                          "ifExists: \"overwrite\"");
+                }
+                replaced = true;
+            }
+            // Checked before anything changes: a refusal leaves the open project as it was.
+            if (auto refused = dirtyRefusal(args, ctx, "project.create")) {
+                return std::move(*refused);
             }
             std::filesystem::create_directories(dir, ec);
             if (ec) {
@@ -1086,17 +1217,31 @@ void registerParameterTools(ToolRegistry& registry) {
                                        {"file", file.string()},
                                        {"folder", dir.string()},
                                        {"scene", scene},
-                                       {"exists", std::filesystem::exists(file, ec)}},
+                                       {"exists", std::filesystem::exists(file, ec)},
+                                       {"replaced", replaced}},
                                   fmt::format("created '{}'", target->name));
         });
 
-    add(registry, "project.save", "Save the project",
+    // ADR-2170: a save writes the scene document too when the scene was edited as one (document.patch), so an edit
+    // with no parameter behind it -- the background, a node's material -- is not lost.
+    const auto savedSceneJson = [](const std::filesystem::path& sceneFile) {
+        return sceneFile.empty() ? json(nullptr) : json(sceneFile.string());
+    };
+    addContract(registry, "project.save", "Save the project",
         "Write the open project back to its own file. Fails when the session has never been saved, "
-        "which is when project.create or project.save_as is the tool you want. Reports the path and "
-        "confirms it exists afterwards, because a save that silently wrote nothing is the failure "
-        "worth catching.",
+        "which is when project.create or project.save_as is the tool you want. When the scene was edited as a "
+        "document (document.patch) since its file was read or written, the save also writes the scene document to "
+        "<project stem>.scene.json beside the project and the project names that file (`scene` says which); a "
+        "different file already there is refused with CONFLICT. Reports the path and confirms it exists "
+        "afterwards, because a save that silently wrote nothing is the failure worth catching.",
         noArgs(), needs(sessionWrite(), {"write"}),
-        [](const json&, ToolContext& ctx) -> ToolResult {
+        schema::object({{"file", schema::string("The project file, absolute")},
+                        {"exists", schema::boolean("The project file is on disk")},
+                        {"bytes", schema::integer("Its size")},
+                        {"scene", anything("The scene file this save wrote, or null when it wrote none")}},
+                       {"file", "exists", "bytes"}, true),
+        2, // API level 3 contract (ADR-2170); `since` moves with the bump
+        [savedSceneJson](const json&, ToolContext& ctx) -> ToolResult {
             app::Engine& engine = ctx.engine();
             if (engine.projectPath().empty()) {
                 return ToolResult::failure(ToolErrorCode::FailedPrecondition,
@@ -1108,47 +1253,123 @@ void registerParameterTools(ToolRegistry& registry) {
                 return ToolResult::failure(std::move(*refused));
             }
             const std::filesystem::path file = engine.projectPath();
+            const std::filesystem::path sceneFile = engine.sceneFileForSave(file, false);
+            std::error_code ec;
+            if (!sceneFile.empty() && !sameFile(sceneFile, engine.compositionPath()) &&
+                std::filesystem::exists(sceneFile, ec)) {
+                return existsConflict(sceneFile, "a different scene file",
+                                      "the scene was edited as a document and must be written beside the project; "
+                                      "move that file, or project.save_as {path, ifExists: \"overwrite\"}");
+            }
             if (auto r = engine.saveProject(file); !r) {
                 return ToolResult::failure(ToolErrorCode::Unavailable, r.error().message);
             }
-            std::error_code ec;
             return ToolResult::ok(
                 json{{"file", file.string()},
                      {"exists", std::filesystem::exists(file, ec)},
-                     {"bytes", static_cast<std::uint64_t>(std::filesystem::file_size(file, ec))}},
+                     {"bytes", static_cast<std::uint64_t>(std::filesystem::file_size(file, ec))},
+                     {"scene", savedSceneJson(sceneFile)}},
                 fmt::format("saved {}", file.filename().string()));
         });
 
     addContract(registry, "project.save_as", "Save the project under a path",
-        "Write the open session to a project at this path and carry on working in it. Use it to name a session "
-        "that was never saved, or to fork one. `path` takes the same forms as project.create's.",
-        schema::object({{"path", schema::string("A bare project name, a project .json path, or a folder")}}, {"path"}),
+        "Write the open session to a new project at this path and carry on working in it: name a session that was "
+        "never saved, or fork one. `path` takes the same forms as project.create's. The new project is "
+        "self-contained in its folder: its scene document is written as <stem>.scene.json beside it, and when the "
+        "folder differs from the old project's, every file the project uses from its old folder (the assets/ tree "
+        "with its manifest, imported audio, stems) is copied to the same place in the new one, so nothing points "
+        "back at the old project. A file already at any of those paths (the project, its scene, a copy with "
+        "different bytes) is refused with CONFLICT unless `ifExists: \"overwrite\"`; the open project's own file "
+        "is not a conflict.",
+        schema::object({{"path", schema::string("A bare project name, a project .json path, or a folder")},
+                        {"ifExists", ifExistsInput("a file the save would write")}},
+                       {"path"}),
         needs(sessionWrite(), {"write"}),
-        json(nullptr), 2,
-        [](const json& args, ToolContext& ctx) -> ToolResult {
+        schema::object({{"name", schema::string("The project's name (the file's stem)")},
+                        {"file", schema::string("The project file, absolute")},
+                        {"exists", schema::boolean("The project file is on disk")},
+                        {"scene", anything("The scene file written beside it, or null (no composition)")},
+                        {"copied", schema::array(schema::string("path"),
+                                                 "Files copied from the old project's folder, absolute")},
+                        {"previous", anything("The project file the session held before, or null")}},
+                       {"name", "file", "exists", "copied"}, true),
+        2, // API level 3 contract (ADR-2171); `since` moves with the bump
+        [savedSceneJson](const json& args, ToolContext& ctx) -> ToolResult {
             const auto target = projectTarget(ctx, args.value("path", std::string{}), true);
             if (!target) {
                 return ToolResult::failure(target.error());
             }
-            const std::filesystem::path file = target->file;
-            std::error_code ec;
-            std::filesystem::create_directories(file.parent_path(), ec);
             app::Engine& engine = ctx.engine();
-            if (auto r = engine.saveProject(file); !r) {
+            const std::filesystem::path file = target->file;
+            const std::filesystem::path previous = engine.projectPath();
+            const bool overwrite = overwrites(args);
+            std::error_code ec;
+            if (!overwrite && !sameFile(file, previous) && std::filesystem::exists(file, ec)) {
+                return existsConflict(file, "a project",
+                                      "choose another path, or pass ifExists: \"overwrite\" to replace it");
+            }
+            const std::filesystem::path sceneFile = engine.sceneFileForSave(file, true);
+            if (!overwrite && !sceneFile.empty() && !sameFile(sceneFile, engine.compositionPath()) &&
+                std::filesystem::exists(sceneFile, ec)) {
+                return existsConflict(sceneFile, "a scene",
+                                      "choose another path, or pass ifExists: \"overwrite\" to replace it");
+            }
+            const std::filesystem::path fromDir = previous.empty() ? std::filesystem::path() : previous.parent_path();
+            const std::filesystem::path toDir = file.parent_path();
+            std::vector<std::pair<std::filesystem::path, std::filesystem::path>> copies;
+            if (!fromDir.empty() && !sameFile(fromDir, toDir)) {
+                copies = folderCopies(engine, fromDir, toDir);
+                for (const auto& [from, to] : copies) {
+                    if (!overwrite && std::filesystem::exists(to, ec) && !sameBytes(from, to)) {
+                        return existsConflict(to, "a different file",
+                                              "choose another folder, or pass ifExists: \"overwrite\" to replace it");
+                    }
+                }
+            }
+            std::filesystem::create_directories(toDir, ec);
+            json copied = json::array();
+            for (const auto& [from, to] : copies) {
+                if (std::filesystem::exists(to, ec) && sameBytes(from, to)) {
+                    continue;
+                }
+                std::filesystem::create_directories(to.parent_path(), ec);
+                if (!copyIntoProject(ctx, from, to, ec)) {
+                    return ToolResult::failure(ToolErrorCode::Unavailable,
+                                               fmt::format("cannot copy '{}' to '{}': {}", from.string(), to.string(),
+                                                           ec.message()));
+                }
+                copied.push_back(to.string());
+            }
+            if (!copies.empty()) {
+                engine.relocateProjectFiles(fromDir, toDir);
+            }
+            if (auto r = engine.saveProject(file, app::Engine::ProjectSaveOptions{.writeScene = true,
+                                                                                 .overwriteScene = overwrite});
+                !r) {
+                // The failed call's copies are removed by its compensation log: the session goes back to naming
+                // the files it named before.
+                if (!copies.empty()) {
+                    engine.relocateProjectFiles(toDir, fromDir);
+                }
                 return ToolResult::failure(ToolErrorCode::Unavailable, r.error().message);
             }
             return ToolResult::ok(json{{"name", target->name},
                                        {"file", file.string()},
-                                       {"exists", std::filesystem::exists(file, ec)}},
+                                       {"exists", std::filesystem::exists(file, ec)},
+                                       {"scene", savedSceneJson(sceneFile)},
+                                       {"copied", std::move(copied)},
+                                       {"previous", previous.empty() ? json(nullptr) : json(previous.string())}},
                                   fmt::format("saved as '{}'", target->name));
         });
 
     addContract(registry, "project.open", "Open a project",
-        "Load a project, replacing the session. Anything unsaved is lost. `path` is a bare name (as reported by "
-        "project.list), a project .json path, or a project folder. Reports what came back -- parameters, routes, "
-        "tracks, whether audio and a scene resolved -- and any load warnings, because a project whose scene is "
-        "missing still 'opens' and the warnings are how you find out.",
-        schema::object({{"path", schema::string("A project name from project.list, a project .json path, or a folder")}},
+        "Load a project, replacing the session's. With unsaved changes it is refused (FAILED_PRECONDITION, with the "
+        "dirty revisions) unless `ifDirty: \"discard\"`. `path` is a bare name (as reported by project.list), a "
+        "project .json path, or a project folder. Reports what came back -- parameters, routes, tracks, whether "
+        "audio and a scene resolved -- and any load warnings, because a project whose scene is missing still "
+        "'opens' and the warnings are how you find out.",
+        schema::object({{"path", schema::string("A project name from project.list, a project .json path, or a folder")},
+                        {"ifDirty", ifDirtyInput()}},
                        {"path"}),
         needs(sessionWrite(true), {"read"}),
         json(nullptr), 2,
@@ -1162,6 +1383,9 @@ void registerParameterTools(ToolRegistry& registry) {
                     return ToolResult::failure(std::move(e));
                 }
                 return ToolResult::failure(target.error());
+            }
+            if (auto refused = dirtyRefusal(args, ctx, "project.open")) {
+                return std::move(*refused);
             }
             const std::filesystem::path file = target->file;
             app::Engine& engine = ctx.engine();
@@ -1198,6 +1422,46 @@ void registerParameterTools(ToolRegistry& registry) {
                 out["unresolved"] = std::move(list);
             }
             return ToolResult::ok(std::move(out), fmt::format("opened '{}'", target->name));
+        });
+
+    // ADR-2171: the one way to stop holding a project without opening another. It is File > New's engine call.
+    addContract(registry, "project.close", "Close the project",
+        "Stop holding the open project: the session gets a new, empty, untitled project (the built-in orb, no audio, "
+        "no path), and the asset cache lets the old project's decoded files go. Nothing is saved. With unsaved "
+        "changes it is refused (FAILED_PRECONDITION, with the dirty revisions) unless `ifDirty: \"discard\"`. "
+        "Closing when no project file is open succeeds and changes nothing.",
+        schema::object({{"ifDirty", ifDirtyInput()}}),
+        needs(sessionWrite(true), {}),
+        schema::object({{"closed", anything("The project file that was open, or null (nothing was)")},
+                        {"discarded", schema::boolean("Unsaved changes were dropped (ifDirty: discard)")},
+                        {"released", schema::integer("Decoded assets the cache let go")},
+                        {"revisions", anything("The new document's revisions {project, scene, savedAt, dirty}")}},
+                       {"discarded", "released", "revisions"}),
+        2, // API level 3 tool (ADR-2171); `since` moves with the bump
+        [](const json& args, ToolContext& ctx) -> ToolResult {
+            app::Engine& engine = ctx.engine();
+            const std::filesystem::path closed = engine.projectPath();
+            const bool dirty = engine.revisions().dirty() || engine.sceneDocumentEdited();
+            if (closed.empty() && !dirty) {
+                return ToolResult::ok(json{{"closed", nullptr},
+                                           {"discarded", false},
+                                           {"released", 0},
+                                           {"revisions", api::revisionsJson(engine.revisions())}},
+                                      "no project was open");
+            }
+            if (auto refused = dirtyRefusal(args, ctx, "project.close")) {
+                return std::move(*refused);
+            }
+            const bool discarded = engine.revisions().dirty() || engine.sceneDocumentEdited();
+            engine.assets().beginUse(); // ADR-1392: the cache keeps only what the new (empty) project loads
+            engine.newProject();
+            const std::size_t released = engine.assets().releaseUnused();
+            return ToolResult::ok(json{{"closed", closed.empty() ? json(nullptr) : json(closed.string())},
+                                       {"discarded", discarded},
+                                       {"released", released},
+                                       {"revisions", api::revisionsJson(engine.revisions())}},
+                                  closed.empty() ? std::string("closed the untitled project")
+                                                 : fmt::format("closed '{}'", closed.filename().string()));
         });
 
     // ---- generating a world ---------------------------------------------------------------------
@@ -1392,35 +1656,38 @@ void registerParameterTools(ToolRegistry& registry) {
                         {"manifest", anything("The project manifest's entry {size, sha256, source, import}, or null")}},
                        {"id", "name", "type", "source", "path", "tags", "manifest"}, true),
         1,
-        [catalogFor, recordJson](const json& args, ToolContext& ctx) -> ToolResult {
+        [recordJson](const json& args, ToolContext& ctx) -> ToolResult {
+            // ADR-2173: the id or path is resolved and that one file classified; the catalogue is never walked. The
+            // walk stopped at its record cap, so a real file in a busy read root (or a copied project) was NOT_FOUND.
             const std::string given = args.at("id").get<std::string>();
             const auto resolved = ctx.paths().forRead(given);
             if (!resolved) return ToolResult::failure(resolved.error());
-            const auto catalog = catalogFor(ctx);
-            if (!catalog) return ToolResult::failure(ToolErrorCode::Unavailable, catalog.error().message);
-            for (const auto& asset : *catalog) {
-                std::error_code ec;
-                if (!std::filesystem::equivalent(asset.path, *resolved, ec)) continue;
-                json out = recordJson(asset);
-                out["manifest"] = nullptr;
-                const std::filesystem::path folder = ctx.paths().projectFolder();
-                if (asset.source == assets::AssetSource::Project && !folder.empty()) {
-                    if (auto manifest = assets::readManifest(folder)) {
-                        const std::string rel = asset.id.rfind("asset://project/", 0) == 0
-                                                    ? "assets/" + asset.id.substr(16)
-                                                    : std::string{};
-                        if (const auto* entry = manifest->findByPath(rel)) {
-                            out["manifest"] = json{{"size", entry->size}, {"sha256", entry->sha256},
-                                                   {"source", entry->source}, {"import", entry->import}};
-                        }
-                    }
-                }
-                return ToolResult::ok(std::move(out), "asset metadata");
+            const std::filesystem::path folder = ctx.paths().projectFolder();
+            std::optional<assets::AssetManifest> manifest;
+            if (!folder.empty()) {
+                if (auto read = assets::readManifest(folder)) manifest = std::move(*read);
             }
-            return ToolResult::failure(ToolErrorCode::NotFound,
-                                       fmt::format("'{}' is not an asset this session lists", given),
-                                       "asset.list reports the assets visible here",
-                                       json{{"path", given}, {"resolved", resolved->string()}});
+            const auto record = assets::recordForFile(*resolved, folder, manifest ? &*manifest : nullptr);
+            if (!record) {
+                std::error_code ec;
+                const bool exists = std::filesystem::is_regular_file(*resolved, ec);
+                return ToolResult::failure(
+                    exists ? ToolErrorCode::Unsupported : ToolErrorCode::NotFound,
+                    exists ? fmt::format("'{}' is not a kind of asset this engine lists", given)
+                           : fmt::format("there is no file at '{}'", given),
+                    exists ? "asset.list_importable lists what can be imported"
+                           : "asset.list reports the assets visible here",
+                    json{{"path", given}, {"resolved", resolved->string()}});
+            }
+            json out = recordJson(*record);
+            out["manifest"] = nullptr;
+            if (record->source == assets::AssetSource::Project && manifest && record->id.starts_with("asset://project/")) {
+                if (const auto* entry = manifest->findByPath("assets/" + record->id.substr(16))) {
+                    out["manifest"] = json{{"size", entry->size}, {"sha256", entry->sha256},
+                                           {"source", entry->source}, {"import", entry->import}};
+                }
+            }
+            return ToolResult::ok(std::move(out), "asset metadata");
         });
 
     addContract(registry, "asset.import", "Import an asset into the project",
@@ -1428,7 +1695,9 @@ void registerParameterTools(ToolRegistry& registry) {
         "record it in assets/manifest.json. `file` is any path this session may read (a relative path resolves "
         "against the open project's folder). The original is never modified. Returns the asset's id, "
         "asset://project/<type>/<file>.<ext>, which every asset-taking tool accepts; importing the same bytes "
-        "again returns the existing file's id. A model is loaded by the engine before the call succeeds, and "
+        "again returns the existing file's id. Different bytes under a name the project already has are never "
+        "written over it: refused with CONFLICT unless `ifExists: \"version\"`, which imports them beside it as "
+        "<stem>-<n><ext> and reports `versionOf`. A model is loaded by the engine before the call succeeds, and "
         "`import` reports what it found (meshes, rigs, joints, clips, materials, triangles, bounds, warnings): "
         "a file that does not load is refused and nothing is left behind. `source` records where the file came "
         "from in the manifest.",
@@ -1438,7 +1707,11 @@ void registerParameterTools(ToolRegistry& registry) {
                                                    {"toolVersion", schema::string("Its version")},
                                                    {"exportProfile", schema::string("The export profile's name")},
                                                    {"exportSettingsSha256",
-                                                    schema::string("SHA-256 of the export settings")}})}},
+                                                    schema::string("SHA-256 of the export settings")}})},
+                        {"ifExists", schema::string("When the project already has a DIFFERENT file of this name: refuse "
+                                                    "(the default) answers CONFLICT with both hashes and writes nothing; "
+                                                    "version imports it as <stem>-<n><ext>, a new asset with its own id",
+                                                    {"refuse", "version"})}},
                        {"file"}),
         needs(sessionWrite(), {"read", "write"}),
         schema::object({{"id", schema::string("asset://project/<type>/<file>.<ext>")},
@@ -1449,8 +1722,11 @@ void registerParameterTools(ToolRegistry& registry) {
                         {"size", schema::integer("Bytes")},
                         {"duplicate", schema::boolean("These bytes were already in the project; nothing was copied")},
                         {"copied", schema::array(schema::string("path"), "Files copied (the asset, then its glTF dependencies)")},
-                        {"import", importSummarySchema()}},
-                       {"id", "source", "type", "path", "sha256", "size", "duplicate", "copied", "import"}, true),
+                        {"import", importSummarySchema()},
+                        {"versionOf", anything("ifExists: version -- the id of the asset this one is a new version of; "
+                                               "else null")}},
+                       {"id", "source", "type", "path", "sha256", "size", "duplicate", "copied", "import"},
+                       true),
         2,
         [](const json& args, ToolContext& ctx) -> ToolResult {
             const std::string given = args.value("file", std::string{});
@@ -1551,18 +1827,64 @@ void registerParameterTools(ToolRegistry& registry) {
                 return ToolResult::ok(json{{"id", id}, {"source", "project"}, {"type", type},
                                            {"path", entry.path().string()}, {"sha256", *hash},
                                            {"size", static_cast<std::uint64_t>(std::filesystem::file_size(entry.path(), ec))},
-                                           {"duplicate", true}, {"copied", json::array()}, {"import", summary}},
+                                           {"duplicate", true}, {"copied", json::array()}, {"import", summary},
+                                           {"versionOf", nullptr}},
                                       "asset already imported");
             }
             const auto copyInto = [&](const std::filesystem::path& from, const std::filesystem::path& to) {
                 return copyIntoProject(ctx, from, to, ec);
             };
-            const std::filesystem::path target = assetRoot / source->filename();
+            // ADR-2173: a different file under a name the project already has is never written over it. The same bytes
+            // were answered above as a duplicate, so a file at `target` now holds other bytes: refused by default, or
+            // with `ifExists: "version"` imported beside it as <stem>-<n><ext>, a new asset with its own id. Nodes built
+            // from the old id keep the old bytes until they are pointed at the new one.
+            std::filesystem::path target = assetRoot / source->filename();
+            json versionOf = nullptr;
+            if (std::filesystem::exists(target, ec)) {
+                const std::string existingId = ctx.paths().assetIdFor(target);
+                if (args.value("ifExists", std::string("refuse")) != "version") {
+                    auto existingHash = sha256File(target);
+                    return ToolResult::failure(
+                        ToolErrorCode::Conflict,
+                        fmt::format("the project already has a different '{}' ({})", source->filename().string(),
+                                    existingId),
+                        "pass ifExists: \"version\" to import it as a new asset beside the old one (its own id; nodes "
+                        "keep the old bytes until a patch points them at the new id), or export it under another name",
+                        json{{"field", "ifExists"},
+                             {"id", existingId},
+                             {"path", target.string()},
+                             {"existingSha256", existingHash ? json(*existingHash) : json(nullptr)},
+                             {"sha256", *hash}});
+                }
+                const std::string stem = source->stem().string();
+                const std::string ext = source->extension().string();
+                for (int n = 2; std::filesystem::exists(target, ec); ++n) {
+                    target = assetRoot / fmt::format("{}-{}{}", stem, n, ext);
+                }
+                versionOf = existingId;
+            }
+            // A glTF's buffers and images keep the names its URIs give them, so one that would replace a different
+            // file another import put there is refused whatever `ifExists` says (03-asset-inspection D3).
+            for (const auto& dependency : dependencies) {
+                const std::filesystem::path dependencyTarget = assetRoot / dependency.filename();
+                if (std::filesystem::exists(dependencyTarget, ec) && !sameBytes(dependency, dependencyTarget)) {
+                    return ToolResult::failure(
+                        ToolErrorCode::Conflict,
+                        fmt::format("the glTF's '{}' would replace a different file another import uses",
+                                    dependency.filename().string()),
+                        "export the model as GLB (one file), or give its buffers and images unique names",
+                        json{{"field", "file"}, {"path", dependencyTarget.string()}});
+                }
+            }
             if (!copyInto(*source, target)) return ToolResult::failure(ToolErrorCode::Unavailable, "cannot copy asset: " + ec.message());
             std::vector<std::string> copied;
             copied.push_back(target.string());
             for (const auto& dependency : dependencies) {
                 const std::filesystem::path dependencyTarget = assetRoot / dependency.filename();
+                if (std::filesystem::exists(dependencyTarget, ec)) {
+                    ctx.noteUsedFile(dependencyTarget); // the same bytes, already there: shared, not copied again
+                    continue;
+                }
                 if (!copyInto(dependency, dependencyTarget)) {
                     return ToolResult::failure(ToolErrorCode::Unavailable, "cannot copy glTF dependency: " + ec.message());
                 }
@@ -1596,8 +1918,11 @@ void registerParameterTools(ToolRegistry& registry) {
             if (auto failed = writeManifest(*manifest)) return std::move(*failed);
             return ToolResult::ok(json{{"id", id}, {"source", "project"}, {"type", type},
                                        {"path", target.string()}, {"sha256", *hash}, {"size", bytes},
-                                       {"duplicate", false}, {"copied", copied}, {"import", summary}},
-                                  "asset imported into project");
+                                       {"duplicate", false}, {"copied", copied}, {"import", summary},
+                                       {"versionOf", versionOf}},
+                                  versionOf.is_null() ? std::string("asset imported into project")
+                                                      : fmt::format("imported as a new version of {}",
+                                                                    versionOf.get<std::string>()));
         });
 
     add(registry, "asset.list_importable", "List importable media",
@@ -4109,11 +4434,34 @@ void registerModulationTools(ToolRegistry& registry) {
         } else if (route.fromEntity) {
             j["owner"] = "entity reaction";
         }
-        if (route.chain.attackMs > 0.0f || route.chain.decayMs > 0.0f) {
-            j["smoothing"] = json{{"attackMs", route.chain.attackMs},
-                                  {"decayMs", route.chain.decayMs}};
-        }
+        j["chain"] = params::chainToJson(route.chain); // ADR-2175: the project document's own chain
         return j;
+    };
+    // ADR-2175: a route's processor chain, in the project document's vocabulary (params::chainFromJson's keys), so
+    // one route can delay, offset, threshold, clamp and remap its signal -- what took three to five routes before.
+    const auto chainSchema = [] {
+        const auto names = [](std::vector<std::string_view> v) { return std::vector<std::string>(v.begin(), v.end()); };
+        json props = json::object();
+        for (const std::string_view key : params::chainFileKeys()) {
+            const std::string k(key);
+            if (k == "curve") {
+                props[k] = schema::string("The shaping curve", names(params::curveTypeNames()));
+            } else if (k == "threshold") {
+                props[k] = schema::string("gate: below thresholdLevel reads 0; binary: 0 or 1; subtract: the excess "
+                                          "over thresholdLevel, rescaled to 0..1",
+                                          names(params::thresholdModeNames()));
+            } else if (k == "envelope") {
+                props[k] = schema::string("Turn an event into a falling envelope", names(params::envelopeModeNames()));
+            } else if (k == "clampEnabled" || k == "remapEnabled" || k == "integrate") {
+                props[k] = schema::boolean("Turn the stage on");
+            } else if (k == "delayMs") {
+                props[k] = schema::number("Read the signal as it was this long ago, milliseconds (the first stage)",
+                                          0.0, params::ProcessorChain::kMaxDelayMs);
+            } else {
+                props[k] = schema::number(k);
+            }
+        }
+        return schema::object(std::move(props));
     };
 
     add(registry, "modulation.list", "List modulation routes",
@@ -4146,12 +4494,14 @@ void registerModulationTools(ToolRegistry& registry) {
         });
 
     add(registry, "modulation.create", "Create a modulation route",
-        "Connect a signal to a parameter so it moves with the music. 'amount' is the depth and may "
-        "be negative to invert. 'op' says how it meets the parameter's value: add is the usual "
-        "choice, multiply scales it, replace overwrites it. Use attackMs/decayMs to smooth a jumpy "
-        "source, and an envelope to turn a momentary event such as music.drop into something that "
-        "decays rather than flashing for one frame. The route is bound immediately and the result "
-        "says whether it resolved.",
+        "Connect a signal to a parameter so it moves with the music. 'amount' (-8..8) scales the chain's output "
+        "and may be negative to invert; a larger depth is chain.gain. 'op' says how it meets the parameter's "
+        "value: add adds amount x signal, multiply multiplies the value by it, replace overwrites it, min and max "
+        "bound it. Every route on one parameter applies in op order -- replace, multiply, add, min, max -- and in "
+        "creation order within one op. 'chain' processes the signal first, in a fixed order: delayMs, gain, "
+        "offset, curve, clamp, threshold, attackMs/decayMs smoothing, envelope, remap -- the same keys a project "
+        "file's route has under \"chain\" (docs/api/README.md, \"Stems, signals and modulation\"). The route is bound immediately and the "
+        "result says whether it resolved.",
         schema::object(
             {{"source", schema::string("Signal name from signal.list, e.g. 'audio.bass'")},
              {"target", schema::string("Parameter path from parameter.search")},
@@ -4160,11 +4510,7 @@ void registerModulationTools(ToolRegistry& registry) {
              {"polarity", schema::string("Bipolar maps 0..1 to -1..1 first",
                                          {"unipolar", "bipolar"})},
              {"component", schema::integer("Drive only this component (0-based)", 0, 3)},
-             {"attackMs", schema::number("Rise smoothing, milliseconds", 0.0, 60000.0)},
-             {"decayMs", schema::number("Fall smoothing, milliseconds", 0.0, 60000.0)},
-             {"envelope", schema::string("Turn an event into a falling envelope",
-                                         {"none", "peakhold", "linearfall"})},
-             {"envelopeFallPerSecond", schema::number("How fast the envelope falls", 0.0, 100.0)}},
+             {"chain", chainSchema()}},
             {"source", "target"}),
         as(mutating(), ExecutionClass::Rebind),
         [routeJson](const json& args, ToolContext& ctx) -> ToolResult {
@@ -4198,17 +4544,14 @@ void registerModulationTools(ToolRegistry& registry) {
             route.component = args.contains("component")
                                   ? static_cast<int>(args.at("component").get<double>())
                                   : -1;
-            route.chain.attackMs = static_cast<float>(args.value("attackMs", 0.0));
-            route.chain.decayMs = static_cast<float>(args.value("decayMs", 0.0));
-            const std::string envelope = args.value("envelope", std::string("none"));
-            if (envelope == "peakhold") {
-                route.chain.envelope = params::EnvelopeMode::PeakHold;
-            } else if (envelope == "linearfall") {
-                route.chain.envelope = params::EnvelopeMode::LinearFall;
-            }
-            if (args.contains("envelopeFallPerSecond")) {
-                route.chain.envelopeFallPerSecond =
-                    static_cast<float>(args.at("envelopeFallPerSecond").get<double>());
+            if (args.contains("chain")) {
+                auto chain = params::chainFromJson(args.at("chain"));
+                if (!chain) {
+                    return ToolResult::failure(ToolErrorCode::InvalidArguments, chain.error().message,
+                                               "the chain takes a project file's route chain keys",
+                                               json{{"field", "chain"}});
+                }
+                route.chain = *chain;
             }
             engine.modulator().addRoute(std::move(route));
             engine.rebind();

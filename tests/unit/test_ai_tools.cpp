@@ -360,8 +360,7 @@ TEST_CASE("modulation.create builds a route that is actually bound", "[ai][tools
                                                          {"target", "orb/emissive"},
                                                          {"amount", 3.0},
                                                          {"op", "add"},
-                                                         {"attackMs", 5.0},
-                                                         {"decayMs", 120.0}});
+                                                         {"chain", {{"attackMs", 5.0}, {"decayMs", 120.0}}}});
     REQUIRE(result.success);
     CHECK(result.value.at("bound").get<bool>());
     // The engine installs default post-processing routes at construction, so the new one is the
@@ -397,8 +396,8 @@ TEST_CASE("An event signal can be given an envelope so it pulses rather than fla
     const auto result = f.call("modulation.create", json{{"source", "beat.pulse"},
                                                          {"target", "orb/impulse"},
                                                          {"amount", 1.0},
-                                                         {"envelope", "linearfall"},
-                                                         {"envelopeFallPerSecond", 3.0}});
+                                                         {"chain", {{"envelope", "linearfall"},
+                                                                    {"envelopeFallPerSecond", 3.0}}}});
     REQUIRE(result.success);
     const params::ModRoute& route = f.engine.modulator().routes().back();
     CHECK(route.chain.envelope == params::EnvelopeMode::LinearFall);

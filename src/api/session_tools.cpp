@@ -71,8 +71,12 @@ json transactionOutput() {
                            {"createdFiles", schema::array(schema::string("path"), "Files its calls created")},
                            {"rollbackPoint", anything("The snapshot id it restores on rollback, or null")},
                            {"backedBy", schema::string("What backs it: project snapshot, or undo history")},
-                           {"changedTargets", schema::array(schema::string("parameter path"),
-                                                            "commit: parameter values that changed")},
+                           {"affected", anything("commit and rollback (ADR-2174): what changed, per resource -- "
+                                                 "{domains, parameters {changed, added, removed}, routes {added, "
+                                                 "removed, changed} [{source, target, component}], nodes {added, "
+                                                 "removed, changed}, scene {hashBefore, hashAfter}, files {created, "
+                                                 "replaced, overwritten, deleted}, jobs}. A rollback's is what it "
+                                                 "changed back")},
                            {"editState", schema::integer("commit: the editor history state it produced, 0 for none")},
                            {"notRestorable", anything("commit: {tools, files} a later undo will not reach")},
                            {"files", anything("rollback: {deleted, restored, kept}")},
@@ -155,8 +159,9 @@ void registerSessionTools(ai::ToolRegistry& registry) {
         });
 
     add(registry, "transaction.commit", "Commit a transaction",
-        "Close the open transaction, keeping its changes. Reports the parameter values that changed and what a later "
-        "undo cannot reach (the irreversible calls it accepted).",
+        "Close the open transaction, keeping its changes. Reports what it changed in `affected` -- the parameter "
+        "values, routes and nodes, the scene's hash before and after, the files it wrote -- and what a later undo "
+        "cannot reach (the irreversible calls it accepted).",
         schema::object({{"id", schema::string("The id transaction.begin returned")}}, {"id"}), sessionAnnotations(false),
         transactionOutput(),
         [](const json& args, ai::ToolContext& ctx) -> ai::ToolResult {
@@ -169,7 +174,7 @@ void registerSessionTools(ai::ToolRegistry& registry) {
         "Close the open transaction, putting the project back as it was at begin: parameters, routes, presets, the "
         "timeline, the composition and the sequence. Files its calls created are deleted unless the project or scene "
         "still names them, another transaction uses them, or they are render outputs; files it replaced get their "
-        "previous contents back. Reports what it could not restore.",
+        "previous contents back. Reports what it changed back in `affected`, and what it could not restore.",
         schema::object({{"id", schema::string("The id transaction.begin returned")}}, {"id"}), sessionAnnotations(false),
         transactionOutput(),
         [](const json& args, ai::ToolContext& ctx) -> ai::ToolResult {

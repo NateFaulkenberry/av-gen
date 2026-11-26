@@ -101,6 +101,7 @@ public:
     // The files this log created, for `transaction.status`.
     [[nodiscard]] std::vector<std::string> createdFiles() const;
     [[nodiscard]] std::vector<std::string> unrestorable() const; // overwritten without a copy
+    [[nodiscard]] std::vector<std::string> replacedFiles() const; // ADR-2174: overwritten, with a copy kept
 
 private:
     struct Entry {
