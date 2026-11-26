@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <fstream>
 #include <cstdlib>
 #include <string_view>
 #include <system_error>
@@ -95,6 +96,55 @@ double lockTimeout(double configured) {
         }
     }
     return 3600.0;
+}
+
+// ADR-2177: the `avgen-render` v1 manifest. A sequence's is `<folder>/avgen-render.json`; a capture's or a video's is
+// `<file>.avgen-render.json`. Output paths are relative to the manifest. Written to a dot-name and renamed, and it
+// replaces an earlier manifest at the same place (the outputs it described were just overwritten).
+void writeRenderManifest(const JobRecord& record, const RenderRequest& q) {
+    const fs::path manifest = renderManifestPath(q.capture || q.format == RenderFormat::Video, q.file, q.outputDir);
+    const fs::path dir = manifest.parent_path();
+    json full = record.toJson();
+    json outputs = json::array();
+    for (json o : record.outputs) {
+        if (o.contains("path") && o["path"].is_string()) {
+            o["path"] = fs::path(o["path"].get<std::string>()).lexically_relative(dir).generic_string();
+        }
+        outputs.push_back(std::move(o));
+    }
+    json result = record.result.is_object() ? record.result : json::object();
+    json doc{{"format", kRenderManifestFormat},
+             {"version", kRenderManifestVersion},
+             {"id", record.id},
+             {"tool", record.tool},
+             {"kind", record.kind},
+             {"state", jobStateName(record.state)},
+             {"request", record.request},
+             {"provenance", record.provenance},
+             {"outputs", std::move(outputs)},
+             {"frameHashes", result.value("frameHashes", json::array())},
+             {"sequenceHash", result.value("sequenceHash", json(nullptr))},
+             {"timing", result.value("timing", json(nullptr))},
+             {"warnings", result.value("warnings", json::array())},
+             {"error", full["error"]},
+             {"created", full["created"]},
+             {"finished", full["finished"]}};
+    std::error_code ec;
+    const fs::path temp = dir / ("." + manifest.filename().string() + ".writing");
+    {
+        std::ofstream out(temp, std::ios::trunc);
+        out << doc.dump(2) << '\n';
+        if (!out) {
+            log::warn("api: {}: cannot write the render manifest '{}'", record.id, manifest.string());
+            fs::remove(temp, ec);
+            return;
+        }
+    }
+    fs::rename(temp, manifest, ec);
+    if (ec) {
+        log::warn("api: {}: cannot write the render manifest '{}': {}", record.id, manifest.string(), ec.message());
+        fs::remove(temp, ec);
+    }
 }
 
 json fileEntry(const fs::path& path, std::optional<std::uint64_t> frame) {
@@ -385,6 +435,8 @@ void EngineHost::failJob(Pending& job, ai::ToolError error) {
     job.table->update(job.id(), [&](JobRecord& r) {
         r.state = JobState::Failed;
         r.phase = "failed";
+        r.waitingForLock = false;
+        r.lockHolder.clear();
         r.error = std::move(error);
         r.result = json{{"warnings", job.warnings}};
     });
@@ -550,16 +602,23 @@ bool EngineHost::stepJobs() {
                     drop();
                     return !pending_.empty();
                 }
-                const std::string phase = fmt::format("waiting for the GPU lock (held by {})", p.lockHolderSeen);
                 p.table->update(p.id(), [&](JobRecord& r) {
                     r.state = JobState::Preparing;
-                    r.phase = phase;
+                    r.phase = "waiting for the GPU lock"; // ADR-2178: a phase of its own; the holder beside it
+                    r.waitingForLock = true;
+                    r.lockHolder = p.lockHolderSeen;
                 });
                 waitingForLock_ = true;
                 return true;
             }
             p.lockTaken = true;
             jobHoldsLock_ = true;
+            if (p.lockWaited) {
+                p.table->update(p.id(), [](JobRecord& r) {
+                    r.waitingForLock = false;
+                    r.lockHolder.clear();
+                });
+            }
             p.lockWaitSeconds = secondsSince(p.lockWaitBegan);
             p.lockHeldByAncestor = attempt == GpuLockAttempt::HeldByAncestor;
             if (p.lockHeldByAncestor && lock_->lastHolder()) {
@@ -715,7 +774,6 @@ void EngineHost::finishActive() {
         {"sequenceHash", hashHex(out.sequenceHash)},
         {"frameHash", out.frameHashes.empty() ? json(nullptr) : json(hashHex(out.frameHashes.back()))},
         {"outputs", outputs},
-        {"snapshot", q.project.string()},
         {"timing",
          json{{"queuedSeconds", std::chrono::duration<double>(a.loadBegan - a.submitted).count()},
               {"loadSeconds", a.loadSeconds},
@@ -752,6 +810,12 @@ void EngineHost::finishActive() {
                               : jobError(ai::ToolErrorCode::Internal, out.error, "the host log has the renderer's error");
         }
     });
+    // ADR-2177: what the output is, on disk beside it, so it can be found and checked after the session ends.
+    if (!a.local && !outputs.empty()) {
+        if (const auto record = a.table->get(a.id())) {
+            writeRenderManifest(*record, q);
+        }
+    }
 }
 
 // ---- the show (ADR-2167) ----------------------------------------------------------------------------

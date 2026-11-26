@@ -866,6 +866,11 @@ public:
     // inside a cylinder" question needs: the axis-aligned box of a rotated body is larger than the
     // body by up to its own diagonal, which on a 3.6x farm animal is a metre of beam.
     [[nodiscard]] std::vector<glm::vec3> nodeCorners(const std::string& name);
+    // ADR-2179: the world-space positions of the vertices the node's meshes draw (rest pose; a mesh's every
+    // `stride`-th vertex when the node holds more than `maxPoints`, so the cost is bounded). What a screen rectangle
+    // of the node's geometry is projected from: tighter than any box, which on a sparse sculpture is a frame wider
+    // than the sculpture. Empty for a node with no entity meshes (a procedural, a group): use nodeCorners.
+    [[nodiscard]] std::vector<glm::vec3> nodeVertices(const std::string& name, std::size_t maxPoints = 200000);
 
     // ADR-703. What an entity-owned effect needs of the node it is attached to, from the LAST
     // FLATTENING (the rule `NodeRange::world` explains): its drawn world matrix, the world AABB of

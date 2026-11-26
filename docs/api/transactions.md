@@ -81,7 +81,7 @@ writer that bypassed both the Session and Studio's edit history.
 
 ## Files
 
-Each tool reports the files it writes; the session keeps a compensation log (`src/api/compensation.hpp`).
+Each tool reports the files it writes; the session keeps a compensation log.
 On a rollback, or when the call itself fails:
 
 1. A file the call **created** is deleted, unless:

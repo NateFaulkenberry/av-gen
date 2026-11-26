@@ -13,11 +13,14 @@
 #include "analysis/stem_analysis.hpp"
 #include "audio/source_role.hpp"
 #include "audio/stem_source.hpp"
+#include "audio/tempo_metadata.hpp"
 #include "core/hash.hpp"
 #include "core/log.hpp"
 #include "core/time.hpp"
 #include "params/serialization.hpp"
 #include "scene/composition.hpp"
+#include "scene/route_liveness.hpp"
+#include "params/liveness.hpp"
 #include "entity/entity.hpp"
 #include "entity/field.hpp"
 #include "seq/sequence.hpp"
@@ -415,9 +418,267 @@ ToolAnnotations requiring(ToolAnnotations a, std::vector<std::string> requiremen
            name.find('\0') == std::string_view::npos;
 }
 
+// ADR-2179: the output schemas of the read and edit tools clients call most (S8 and the clean-room S8 learned these
+// shapes by trial). Kept beside `add`, so a tool's schema is found by its name; open (additionalProperties), with only
+// the keys every successful result carries required. tests/unit/test_api_level3.cpp calls each tool and validates
+// its result against the schema.
+json outputSchemaFor(std::string_view name) {
+    const auto any = [](std::string d) { return json{{"description", std::move(d)}}; };
+    const auto obj = [](json props, std::vector<std::string> required) {
+        return schema::object(std::move(props), std::move(required), true);
+    };
+    const json value = any("A number, a boolean, or an array of numbers (one per component)");
+    const json param = obj({{"path", schema::string("Canonical parameter path")},
+                            {"kind", schema::string("float, int, bool, vec2, vec3, vec4, color, enum")},
+                            {"value", value},
+                            {"modulatedValue", any("The value in effect this frame, when a route or track moves it")},
+                            {"label", schema::string("What it is")},
+                            {"group", schema::string("Its group")},
+                            {"default", value},
+                            {"hardMin", schema::number("Hard minimum (component 0)")},
+                            {"hardMax", schema::number("Hard maximum (component 0)")},
+                            {"softMin", schema::number("Soft minimum (component 0)")},
+                            {"softMax", schema::number("Soft maximum (component 0)")},
+                            {"modulatable", schema::boolean("A modulation route may target it")},
+                            {"components", schema::integer("Its component count")},
+                            {"overridden", any("What overwrites it every frame (routes, tracks)")},
+                            {"automated", schema::boolean("A timeline track drives it")}},
+                           {"path", "kind", "value"});
+    const json setOutcome = obj({{"path", schema::string("Canonical parameter path")},
+                                 {"previous", value},
+                                 {"value", value},
+                                 {"clamped", schema::boolean("The value was clamped to the hard range")},
+                                 {"overridden", any("Routes or tracks that overwrite it every frame")}},
+                                {"path", "previous", "value"});
+    const json route = obj({{"index", schema::integer("Its index (modulation.set_depth and modulation.remove take it)")},
+                            {"source", schema::string("Signal")},
+                            {"target", schema::string("Parameter path")},
+                            {"component", schema::integer("-1: all components")},
+                            {"amount", schema::number("Depth (-8..8)")},
+                            {"op", schema::string("add, multiply, replace, min or max")},
+                            {"polarity", schema::string("unipolar or bipolar")},
+                            {"enabled", schema::boolean("On")},
+                            {"bound", schema::boolean("Both ends resolved")},
+                            {"lastOutput", schema::number("What it wrote in the last frame")},
+                            {"owner", schema::string("A subsystem that made it (procedural graph, entity reaction)")},
+                            {"chain", any("Its processor chain, in the project document's keys")},
+                            {"liveness", any("The route audit's verdict: {verdict: live | dead | hazard, findings "
+                                             "[{rule, verdict, reason}]}")}},
+                           {"index", "source", "target", "amount", "op", "bound", "chain"});
+    const json signal = obj({{"name", schema::string("Signal name")},
+                             {"value", schema::number("Its value")},
+                             {"min", schema::number("Declared minimum")},
+                             {"max", schema::number("Declared maximum")},
+                             {"isEvent", schema::boolean("A momentary event")},
+                             {"fired", schema::boolean("An event that fired in the last evaluated frame")},
+                             {"label", schema::string("What it is")}},
+                            {"name", "value", "isEvent"});
+    const json node = obj({{"name", schema::string("Canonical node name")}, {"kind", schema::string("Node kind")}},
+                          {"name", "kind"});
+    const json vec3 = schema::array(schema::number("metres"), "x, y, z", 3, 3);
+    const json camera = obj({{"position", vec3}, {"target", vec3}, {"fovDegrees", schema::number("Vertical")}},
+                            {"position", "target"});
+    if (name == "parameter.get") {
+        return obj({{"parameters", schema::array(param, "The parameters found")},
+                    {"notFound", schema::array(schema::string("path"), "Paths that do not exist")}},
+                   {"parameters"});
+    }
+    if (name == "parameter.search") {
+        return obj({{"parameters", schema::array(param, "Matches (without ranges: parameter.get has them)")},
+                    {"matched", schema::integer("All matches")},
+                    {"returned", schema::integer("Returned here")},
+                    {"nextOffset", schema::integer("Pass as offset for the next page")}},
+                   {"parameters", "matched", "returned"});
+    }
+    if (name == "parameter.list_groups") {
+        return obj({{"groups", schema::array(obj({{"group", schema::string("Name")},
+                                                  {"parameters", schema::integer("Count")}},
+                                                 {"group", "parameters"}),
+                                             "Largest first")},
+                    {"total", schema::integer("Parameters in all")}},
+                   {"groups", "total"});
+    }
+    if (name == "parameter.set" || name == "parameter.reset") {
+        return setOutcome;
+    }
+    if (name == "signal.list") {
+        return obj({{"signals", schema::array(signal, "Matches")}, {"matched", schema::integer("All matches")}},
+                   {"signals", "matched"});
+    }
+    if (name == "modulation.list") {
+        return obj({{"routes", schema::array(route, "The routes, by index")},
+                    {"total", schema::integer("Routes in all")},
+                    {"masterGain", schema::number("Multiplies every route's amount")}},
+                   {"routes", "total"});
+    }
+    if (name == "modulation.create" || name == "modulation.set_depth") {
+        return route;
+    }
+    if (name == "modulation.remove") {
+        return obj({{"removed", any("{source, target}")}, {"remaining", schema::integer("Routes left")}},
+                   {"removed", "remaining"});
+    }
+    if (name == "scene.get_summary") {
+        return obj({{"nodes", schema::array(node, "The composition's nodes")},
+                    {"counts", any("{meshes, entities, lights, particleSystems, procedurals, sdfs, splines, rigs}")},
+                    {"bounds", any("{min, max}: the scene's world bounds")},
+                    {"camera", camera},
+                    {"environmentMapLoaded", schema::boolean("An HDR environment is loaded")}},
+                   {"nodes", "counts", "bounds", "camera"});
+    }
+    if (name == "scene.find_nodes") {
+        return obj({{"nodes", schema::array(node, "Matches")}, {"matched", schema::integer("All matches")}},
+                   {"nodes", "matched"});
+    }
+    if (name == "scene.get_node") {
+        json n = node;
+        n["properties"]["parameters"] = schema::array(schema::string("path"), "The parameters that drive it");
+        n["required"].push_back("parameters");
+        return n;
+    }
+    if (name == "scene.set_node_transform") {
+        return obj({{"name", schema::string("The node")},
+                    {"position", setOutcome},
+                    {"rotation", setOutcome},
+                    {"scale", setOutcome}},
+                   {"name"});
+    }
+    if (name == "scene.set_node_visible") {
+        return obj({{"name", schema::string("The node")}, {"visible", schema::boolean("Drawn")}}, {"name", "visible"});
+    }
+    if (name == "camera.get") {
+        return obj({{"mode", value},
+                    {"position", value},
+                    {"target", value},
+                    {"fovDegrees", value},
+                    {"effective", camera},
+                    {"lens", any("{focalLengthMm, sensorHeightMm, aperture, focusDistance, shutterAngle, "
+                                 "useExplicitFov}")},
+                    {"exposure", any("{mode, aperture, shutterSeconds, iso, compensationEv}")},
+                    {"focusDistance", schema::number("The tracked focus distance")}},
+                   {"effective", "lens", "exposure"});
+    }
+    if (name == "camera.set") {
+        return obj({{"position", setOutcome},
+                    {"target", setOutcome},
+                    {"fovDegrees", setOutcome},
+                    {"mode", schema::string("The mode it was set to")},
+                    {"modeChangedTo", schema::string("free, when the camera was switched there")}},
+                   {});
+    }
+    if (name == "environment.get") {
+        return obj({{"parameters", any("The environment parameters this scene has, path -> value")},
+                    {"notInThisScene", any("Environment parameters this scene does not register")},
+                    {"environmentMap", any("The HDR environment's file, or null")},
+                    {"exposureCompensationEv", schema::number("Exposure compensation, EV")}},
+                   {"parameters"});
+    }
+    if (name == "environment.set") {
+        return obj({{"applied", any("path -> {previous, value, clamped?}")},
+                    {"notFound", schema::array(schema::string("path"), "Paths that do not exist")}},
+                   {"applied"});
+    }
+    if (name == "lighting.list") {
+        return obj({{"lights", schema::array(any("{name, type, intensity, color, temperatureK, position, direction, "
+                                                 "range, castsShadow, parameters?}"),
+                                             "The lights the scene draws")}},
+                   {"lights"});
+    }
+    if (name == "material.list") {
+        return obj({{"materials", schema::array(any("A material control"), "Matches")},
+                    {"matched", schema::integer("All matches")}},
+                   {"materials", "matched"});
+    }
+    if (name == "audio.get_analysis") {
+        return obj({{"hasAudio", schema::boolean("The project has audio")},
+                    {"hasFrame", schema::boolean("An analysis frame has been published")},
+                    {"timeSeconds", schema::number("The frame's time")},
+                    {"bands", schema::array(schema::number("0..1"), "bass, lowMid, mid, highMid, treble")},
+                    {"tempoBpm", schema::number("The analysis frame's tempo")}},
+                   {"hasAudio", "hasFrame"});
+    }
+    if (name == "sequence.get_state") {
+        return obj({{"name", schema::string("The piece")},
+                    {"durationSeconds", schema::number("Its length")},
+                    {"audio", any("{hasAudio, file?, durationSeconds?, beatCount?, tempoBpm, tempoSource, ...}")}},
+                   {"audio"});
+    }
+    if (name == "sequencer.get_state") {
+        return obj({{"enabled", schema::boolean("The timeline plays")},
+                    {"tracks", schema::array(any("{index, target, component, timeBase, mode, enabled, keys, bound}"),
+                                             "Its tracks")}},
+                   {"enabled", "tracks"});
+    }
+    if (name == "sequencer.set_playhead") {
+        return obj({{"seconds", schema::number("Where the playhead is")}, {"beats", schema::number("In beats")}},
+                   {"seconds"});
+    }
+    if (name == "asset.list" || name == "asset.search") {
+        return obj({{"assets", schema::array(obj({{"id", schema::string("asset://project/... or a path")},
+                                                  {"name", schema::string("File stem")},
+                                                  {"type", schema::string("model, environment, texture, audio, scene")},
+                                                  {"source", schema::string("project, builtin or external")},
+                                                  {"path", schema::string("Absolute path")},
+                                                  {"tags", schema::array(schema::string("tag"), "Tags")}},
+                                                 {"id", "name", "type", "source", "path"}),
+                                             "Matches")},
+                    {"totalVisible", schema::integer("asset.list: every asset visible")}},
+                   {"assets"});
+    }
+    if (name == "asset.list_importable") {
+        return obj({{"files", schema::array(any("{file, kind, ...}"), "Reachable files")},
+                    {"searched", schema::array(schema::string("folder"), "Where it looked")}},
+                   {"files", "searched"});
+    }
+    if (name == "asset.import_audio") {
+        return obj({{"file", schema::string("The copy in the project")},
+                    {"source", schema::string("The file it came from")},
+                    {"durationSeconds", schema::number("Length")},
+                    {"sampleRate", schema::integer("Hz")},
+                    {"channels", schema::integer("Channels")},
+                    {"frames", schema::integer("Sample frames")},
+                    {"analyzed", schema::boolean("The analysis track was built")},
+                    {"beatCount", schema::integer("Beats detected")}},
+                   {"file", "source", "durationSeconds", "analyzed"});
+    }
+    if (name == "capability.list_tools") {
+        return obj({{"count", schema::integer("Tools listed")}, {"tools", schema::array(any("{name, description, ...}"), "Tools")}},
+                   {"count", "tools"});
+    }
+    if (name == "entity.list") {
+        return obj({{"entities", schema::array(any("An entity"), "The scene's entities")}}, {"entities"});
+    }
+    if (name == "field.list") {
+        return obj({{"fields", schema::array(any("A field"), "The scene's fields")},
+                    {"resolution", schema::array(schema::string("line"), "What each resolved to")}},
+                   {"fields", "resolution"});
+    }
+    if (name == "render.probe") {
+        return obj({{"camera", any("{position, target, fovYDegrees, aspect}")},
+                    {"evaluatedAt", any("The time evaluated (seconds), or null: the camera now")},
+                    {"node", any("With `node`: {node, onScreen, frame {left, right, top, bottom} (0..1 from the "
+                                 "top-left), pixels?, rectangleFrom, heightFraction, distance, radius, ...}")},
+                    {"visible", schema::array(any("As `node`"), "Without `node`: what is visible")}},
+                   {"camera"});
+    }
+    if (name == "project.get_state") {
+        return obj({{"projectFile", any("The project file's name, or null when never saved")},
+                    {"sceneKind", schema::string("composition, gltf or orb")},
+                    {"parameterCount", schema::integer("Parameters")},
+                    {"modulationRoutes", schema::integer("Routes")},
+                    {"timelineTracks", schema::integer("Tracks")},
+                    {"hasAudio", schema::boolean("The project has audio")},
+                    {"revisions", any("{project, scene, savedAt, dirty}")},
+                    {"timePolicy", schema::string("The world clock's policy")}},
+                   {"sceneKind", "parameterCount", "modulationRoutes", "hasAudio", "revisions"});
+    }
+    return nullptr;
+}
+
 void add(ToolRegistry& r, std::string name, std::string title, std::string description,
          json inputSchema, ToolAnnotations annotations, ToolFn fn) {
     Tool tool;
+    tool.definition.outputSchema = outputSchemaFor(name);
     tool.definition.name = std::move(name);
     tool.definition.title = std::move(title);
     tool.definition.description = std::move(description);
@@ -771,13 +1032,25 @@ bool isAudioExtension(std::string ext) {
 
 // ---- signals (signal.list, and the stems' read-back) ----------------------------------------------------------
 
-json signalJson(const signals::SignalBus& bus, signals::SignalId id) {
+// ADR-2179: an event lasts one frame and the frame clears it as it ends, so a value read between frames (every read
+// on a host that steps, avgen serve) is 0 even on a frame that fired. `frameEvents` (the engine's record of what the
+// last frame fired) gives an event signal the value it carried in that frame.
+json signalJson(const signals::SignalBus& bus, signals::SignalId id, const std::vector<float>* frameEvents = nullptr) {
     const signals::SignalInfo& info = bus.info(id);
+    float value = bus.value(id);
+    bool fired = bus.event(id);
+    if (info.isEvent && frameEvents != nullptr && id < frameEvents->size() && (*frameEvents)[id] != 0.0f) {
+        fired = true;
+        value = (*frameEvents)[id] == 1e-3f ? 0.0f : (*frameEvents)[id];
+    }
     json entry{{"name", info.name},
-               {"value", bus.value(id)},
+               {"value", value},
                {"min", info.minValue},
                {"max", info.maxValue},
                {"isEvent", info.isEvent}};
+    if (info.isEvent) {
+        entry["fired"] = fired; // in the last evaluated frame
+    }
     if (!info.label.empty()) {
         entry["label"] = info.label;
     }
@@ -790,6 +1063,8 @@ json signalEntrySchema() {
                            {"min", schema::number("Declared minimum")},
                            {"max", schema::number("Declared maximum")},
                            {"isEvent", schema::boolean("A momentary event rather than a level")},
+                           {"fired", schema::boolean("An event: it fired in the last evaluated frame (then `value` "
+                                                     "is the strength it carried in that frame)")},
                            {"label", schema::string("What it is")}},
                           {"name", "value", "min", "max", "isEvent"});
 }
@@ -1240,7 +1515,7 @@ void registerParameterTools(ToolRegistry& registry) {
                         {"bytes", schema::integer("Its size")},
                         {"scene", anything("The scene file this save wrote, or null when it wrote none")}},
                        {"file", "exists", "bytes"}, true),
-        2, // API level 3 contract (ADR-2170); `since` moves with the bump
+        2,
         [savedSceneJson](const json&, ToolContext& ctx) -> ToolResult {
             app::Engine& engine = ctx.engine();
             if (engine.projectPath().empty()) {
@@ -1293,7 +1568,7 @@ void registerParameterTools(ToolRegistry& registry) {
                                                  "Files copied from the old project's folder, absolute")},
                         {"previous", anything("The project file the session held before, or null")}},
                        {"name", "file", "exists", "copied"}, true),
-        2, // API level 3 contract (ADR-2171); `since` moves with the bump
+        2,
         [savedSceneJson](const json& args, ToolContext& ctx) -> ToolResult {
             const auto target = projectTarget(ctx, args.value("path", std::string{}), true);
             if (!target) {
@@ -1372,7 +1647,18 @@ void registerParameterTools(ToolRegistry& registry) {
                         {"ifDirty", ifDirtyInput()}},
                        {"path"}),
         needs(sessionWrite(true), {"read"}),
-        json(nullptr), 2,
+        schema::object({{"name", schema::string("The project's name")},
+                        {"file", schema::string("The project file, absolute")},
+                        {"parameters", schema::integer("Parameters registered")},
+                        {"routes", schema::integer("Modulation routes")},
+                        {"timelineTracks", schema::integer("Timeline tracks")},
+                        {"hasAudio", schema::boolean("Audio resolved")},
+                        {"hasComposition", schema::boolean("A composition scene resolved")},
+                        {"warnings", schema::array(schema::string("warning"), "Assets that did not resolve, in words")},
+                        {"unresolved", schema::array(json{{"description", "{kind, pointer, path, reason}"}},
+                                                     "Each reference that did not resolve")}},
+                       {"name", "file", "parameters", "routes", "hasAudio", "hasComposition"}, true),
+        2,
         [](const json& args, ToolContext& ctx) -> ToolResult {
             const auto target = projectTarget(ctx, args.value("path", std::string{}), false);
             if (!target) {
@@ -1437,7 +1723,7 @@ void registerParameterTools(ToolRegistry& registry) {
                         {"released", schema::integer("Decoded assets the cache let go")},
                         {"revisions", anything("The new document's revisions {project, scene, savedAt, dirty}")}},
                        {"discarded", "released", "revisions"}),
-        2, // API level 3 tool (ADR-2171); `since` moves with the bump
+        2,
         [](const json& args, ToolContext& ctx) -> ToolResult {
             app::Engine& engine = ctx.engine();
             const std::filesystem::path closed = engine.projectPath();
@@ -2397,7 +2683,9 @@ void registerParameterTools(ToolRegistry& registry) {
     // works headless, which is also what makes it testable.
     add(registry, "render.probe", "Look at the frame",
         "What the camera can currently see, as numbers: which nodes fall inside the frustum, where "
-        "each sits in the frame, and how much of the height it fills. Use it to check a shot frames "
+        "each sits in the frame, and how much of the height it fills. Each rectangle is the screen extent of the "
+        "node's own geometry (its meshes' vertices projected; `rectangleFrom: geometry`), or of its bounding box for "
+        "a node with no meshes of its own (`bounds`); `radius` is the bounding sphere's. Use it to check a shot frames "
         "its subject before trusting that it does -- a camera pointed at nothing reports nothing "
         "rather than looking fine. Without `time` or `frame` it reads the camera the last frame used, "
         "the same as camera.get, so after moving the camera let a frame happen before asking what it "
@@ -2429,6 +2717,9 @@ void registerParameterTools(ToolRegistry& registry) {
             }
             const auto pixelWidth = args.value("width", 0);
             const auto pixelHeight = args.value("height", 0);
+            if (!at) {
+                ctx.engine().settle(); // ADR-2179: the camera now, on a host that runs no frames
+            }
             if (at) {
                 static std::atomic<std::uint64_t> serial{0};
                 std::error_code ec;
@@ -2479,15 +2770,23 @@ void registerParameterTools(ToolRegistry& registry) {
                 if (!bounds.valid) {
                     return std::nullopt;
                 }
-                // The eight corners, not the centre: a building whose centre is behind the camera
-                // can still fill the frame, and a centre-only test would call it invisible.
+                // ADR-2179: the node's own geometry projected, not a box around it. Every vertex its meshes draw
+                // (bounded: a sample when there are very many); a node with no entity meshes (a procedural, a group)
+                // falls back to its box's corners. A point behind the eye contributes no screen position.
+                std::vector<glm::vec3> points = comp->nodeVertices(name);
+                const char* basis = "geometry";
+                if (points.empty()) {
+                    basis = "bounds";
+                    for (int corner = 0; corner < 8; ++corner) {
+                        points.emplace_back((corner & 1) ? bounds.max.x : bounds.min.x,
+                                            (corner & 2) ? bounds.max.y : bounds.min.y,
+                                            (corner & 4) ? bounds.max.z : bounds.min.z);
+                    }
+                }
                 float minX = 1e30f, maxX = -1e30f, minY = 1e30f, maxY = -1e30f;
                 float nearestZ = 1e30f;
-                int inFront = 0;
-                for (int corner = 0; corner < 8; ++corner) {
-                    const glm::vec3 p((corner & 1) ? bounds.max.x : bounds.min.x,
-                                      (corner & 2) ? bounds.max.y : bounds.min.y,
-                                      (corner & 4) ? bounds.max.z : bounds.min.z);
+                std::size_t inFront = 0;
+                for (const glm::vec3& p : points) {
                     const glm::vec4 clip = viewProjection * glm::vec4(p, 1.0f);
                     if (clip.w <= 1e-4f) {
                         continue; // behind the eye; contributes no screen position
@@ -2509,7 +2808,8 @@ void registerParameterTools(ToolRegistry& registry) {
                 }
                 const bool overlaps = maxX >= -1.0f && minX <= 1.0f && maxY >= -1.0f && minY <= 1.0f;
                 j["onScreen"] = overlaps;
-                j["partlyBehind"] = inFront < 8;
+                j["partlyBehind"] = inFront < points.size();
+                j["rectangleFrom"] = basis;
                 // Normalised screen rectangle, 0..1 from the top-left, which is how a person would
                 // describe where something sits in a frame.
                 j["frame"] = json{{"left", (minX + 1.0f) * 0.5f},
@@ -3048,6 +3348,7 @@ void registerSceneTools(ToolRegistry& registry) {
         noArgs(), readOnly(),
         [](const json&, ToolContext& ctx) -> ToolResult {
             app::Engine& engine = ctx.engine();
+            engine.settle(); // ADR-2179: the camera and counts of the scene as it is now, on a host that runs no frames
             const scene::Scene& scene = engine.scene();
             json j;
             json nodes = json::array();
@@ -3239,6 +3540,7 @@ void registerCameraTools(ToolRegistry& registry) {
         noArgs(), readOnly(),
         [](const json&, ToolContext& ctx) -> ToolResult {
             app::Engine& engine = ctx.engine();
+            engine.settle(); // ADR-2179: `effective` is the camera now, also on a host that runs no frames
             json j;
             const auto read = [&](const char* path) -> json {
                 const params::IParameter* p = engine.params().find(path);
@@ -3919,7 +4221,16 @@ void registerAudioTools(ToolRegistry& registry) {
                     audio["beatsNearWindow"] = json{{"centre", centre}, {"halfWidth", half}};
                 }
             }
-            audio["tempoBpm"] = engine.latestFrame().tempoBpm;
+            // ADR-2179: the tempo in force (the beat clock's: an override, a MIDI clock, the file's tag or the
+            // analysis), not the last published analysis frame's, which is 0 on a host that has run no frame.
+            auto [tempoSource, tempoBpm] = engine.resolvedTempo();
+            if (tempoSource == avgen::audio::TempoProvenance::None && engine.beatGrid().beats.tempoBpm > 0.0f) {
+                // Nothing published yet: the analysed grid's own tempo, the one the beat clock will run on.
+                tempoSource = avgen::audio::TempoProvenance::Detected;
+                tempoBpm = static_cast<double>(engine.beatGrid().beats.tempoBpm);
+            }
+            audio["tempoBpm"] = tempoBpm;
+            audio["tempoSource"] = std::string(avgen::audio::tempoProvenanceName(tempoSource));
             out["audio"] = std::move(audio);
 
             json scenes = json::array();
@@ -4022,14 +4333,21 @@ void registerAudioTools(ToolRegistry& registry) {
         noArgs(), readOnly(),
         [](const json&, ToolContext& ctx) -> ToolResult {
             app::Engine& engine = ctx.engine();
+            engine.settle(); // ADR-2179: a host that runs no frames publishes the frame at the playhead
             json out;
             out["hasAudio"] = engine.hasAudio();
-            out["hasFrame"] = engine.hasFrame();
-            if (!engine.hasFrame()) {
-                out["note"] = "no analysis frame yet: load audio and start the transport";
+            // ADR-2179: before any frame has published one (a host that runs no frames, a playhead before the first
+            // analysis hop), the analysis track's own frame at the playhead: the frame the next step publishes.
+            const analysis::AnalysisTrack* track = engine.track();
+            const bool fromTrack = !engine.hasFrame() && track != nullptr && !track->empty();
+            out["hasFrame"] = engine.hasFrame() || fromTrack;
+            out["frameFrom"] = engine.hasFrame() ? "published" : fromTrack ? "track" : "none";
+            if (!engine.hasFrame() && !fromTrack) {
+                out["note"] = engine.hasAudio() ? "no analysis yet: the track is still being analysed"
+                                                : "no analysis frame: the project has no audio";
                 return ToolResult::ok(std::move(out), "no analysis yet");
             }
-            const analysis::AnalysisFrame& f = engine.latestFrame();
+            const analysis::AnalysisFrame& f = fromTrack ? track->at(engine.positionSeconds()) : engine.latestFrame();
             out["timeSeconds"] = f.timeSeconds;
             out["rms"] = f.rms;
             out["peak"] = f.peak;
@@ -4089,7 +4407,11 @@ void registerAudioTools(ToolRegistry& registry) {
             const std::string query = args.value("query", std::string{});
             const bool eventsOnly = args.value("eventsOnly", false);
             const std::size_t limit = limitOf(args);
-            const signals::SignalBus& bus = ctx.engine().signals();
+            app::Engine& engine = ctx.engine();
+            engine.setKeepFrameEvents(true); // ADR-2179: from now on, every frame's events are kept for this read
+            engine.settle();                 // ADR-2179: a host that runs no frames evaluates the one it is on
+            const signals::SignalBus& bus = engine.signals();
+            const std::vector<float>& frameEvents = engine.frameEvents();
             json list = json::array();
             std::size_t matched = 0;
             for (signals::SignalId id = 0; id < bus.size(); ++id) {
@@ -4103,7 +4425,7 @@ void registerAudioTools(ToolRegistry& registry) {
                 }
                 ++matched;
                 if (list.size() < limit) {
-                    list.push_back(signalJson(bus, id));
+                    list.push_back(signalJson(bus, id, &frameEvents));
                 }
             }
             json out;
@@ -4416,8 +4738,28 @@ void registerAudioTools(ToolRegistry& registry) {
         });
 }
 
+// ADR-2179: the route audit's verdict on one route, judged as the bind judges it (the scene's facts, a project with
+// no audio yet not counted against it): {verdict: live | dead | hazard, findings [{rule, verdict, reason}]}.
+json routeLiveness(const params::ModRoute& route, const params::liveness::Facts& facts) {
+    const std::vector<params::liveness::Finding> findings =
+        params::liveness::Registry::standard().checkRoute(route, facts);
+    json list = json::array();
+    for (const params::liveness::Finding& f : findings) {
+        list.push_back(json{{"rule", f.rule}, {"verdict", params::liveness::verdictName(f.verdict)}, {"reason", f.reason}});
+    }
+    return json{{"verdict", params::liveness::verdictName(params::liveness::verdictOf(findings))},
+                {"findings", std::move(list)}};
+}
+
+scene::LivenessInputs bindLivenessInputs(const app::Engine& engine) {
+    scene::LivenessInputs inputs = engine.livenessInputs();
+    inputs.judgeSilence = false; // "no audio yet" is the project's question (project.validate), as in the bind
+    return inputs;
+}
+
 void registerModulationTools(ToolRegistry& registry) {
-    const auto routeJson = [](const params::ModRoute& route, std::size_t index) {
+    const auto routeJson = [](const params::ModRoute& route, std::size_t index,
+                              const params::liveness::Facts* facts = nullptr) {
         json j;
         j["index"] = index;
         j["source"] = route.source;
@@ -4435,6 +4777,9 @@ void registerModulationTools(ToolRegistry& registry) {
             j["owner"] = "entity reaction";
         }
         j["chain"] = params::chainToJson(route.chain); // ADR-2175: the project document's own chain
+        if (facts != nullptr) {
+            j["liveness"] = routeLiveness(route, *facts);
+        }
         return j;
     };
     // ADR-2175: a route's processor chain, in the project document's vocabulary (params::chainFromJson's keys), so
@@ -4476,6 +4821,7 @@ void registerModulationTools(ToolRegistry& registry) {
             const std::string source = args.value("source", std::string{});
             json list = json::array();
             const auto& routes = ctx.engine().modulator().routes();
+            const scene::SceneLivenessFacts facts(bindLivenessInputs(ctx.engine()));
             for (std::size_t i = 0; i < routes.size(); ++i) {
                 if (!target.empty() && routes[i].target != target) {
                     continue;
@@ -4483,7 +4829,7 @@ void registerModulationTools(ToolRegistry& registry) {
                 if (!source.empty() && routes[i].source != source) {
                     continue;
                 }
-                list.push_back(routeJson(routes[i], i));
+                list.push_back(routeJson(routes[i], i, &facts));
             }
             const auto summary = fmt::format("{} route(s)", list.size());
             json out;
@@ -4559,7 +4905,19 @@ void registerModulationTools(ToolRegistry& registry) {
             const auto& routes = engine.modulator().routes();
             const std::size_t index = routes.size() - 1;
             const params::ModRoute& created = routes[index];
-            json out = routeJson(created, index);
+            const scene::SceneLivenessFacts facts(bindLivenessInputs(engine));
+            json out = routeJson(created, index, &facts);
+            // ADR-2179: a route that binds and does nothing is a successful call with a warning in the envelope, not
+            // only a line in the log.
+            for (const json& f : out["liveness"]["findings"]) {
+                const std::string verdict = f.at("verdict").get<std::string>();
+                if (verdict != "live") {
+                    ctx.warn(verdict == "dead" ? "route.dead" : "route.hazard",
+                             fmt::format("route {} ({} -> {}): {} [{}]", index, source, target,
+                                         f.at("reason").get<std::string>(), f.at("rule").get<std::string>()),
+                             fmt::format("/routes/{}", index));
+                }
+            }
             if (!out["bound"].get<bool>()) {
                 return ToolResult::failure(
                     ToolErrorCode::Conflict,

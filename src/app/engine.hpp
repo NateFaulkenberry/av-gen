@@ -420,6 +420,13 @@ public:
     // Offline engine the transport follows renderTime; on a Live one the transport advances when it is
     // playing and stays parked otherwise. Fails unless the policy is Stepped.
     [[nodiscard]] Result<FrameTime> stepFrames(int frames, double fps);
+    // ADR-2179: on a host whose time does not run frames by itself (the Stepped and Offline policies: avgen serve,
+    // avgen call), what a frame derives -- the camera the scene is drawn from, the published analysis frame, the
+    // routes' outputs -- is what the last frame left, so a read after an edit reports the state before it. `settle`
+    // evaluates the current instant once more with no time passing (dt 0: nothing moves, no envelope advances),
+    // when something was authored since the last frame or none has run. A no-op under every other policy (a host
+    // that draws frames keeps it current itself).
+    void settle();
     // renderTime as the last tick or step left it.
     [[nodiscard]] double lastRenderTime() const { return lastRenderTime_; }
 
@@ -1664,6 +1671,10 @@ private:
     void resetProjectRevisions();
     TimePolicy timePolicy_ = TimePolicy::StoppedAmbient; // the constructor sets Offline for an Offline engine
     std::uint64_t steppedFrame_ = 0;
+    // ADR-2179: the revision and stepped frame `settle` last evaluated (and whether it ever did).
+    bool settledOnce_ = false;
+    std::uint64_t settledRevision_ = 0;
+    std::uint64_t settledFrame_ = 0;
     // Appends to projectWarnings_ if it is not already there. Unresolved bindings are re-reported
     // on every rebind, and a warning list that grew a duplicate per scene swap would stop being
     // read.

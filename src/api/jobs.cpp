@@ -40,6 +40,11 @@ const char* renderHistoryName(RenderHistory history) { return history == RenderH
 
 std::string hashHex(std::uint64_t hash) { return fmt::format("{:016x}", hash); }
 
+std::filesystem::path renderManifestPath(bool singleFile, const std::filesystem::path& file,
+                                         const std::filesystem::path& folder) {
+    return singleFile ? std::filesystem::path(file.string() + kFileManifestSuffix) : folder / kSequenceManifestName;
+}
+
 namespace {
 
 std::string isoTime(std::chrono::system_clock::time_point t) {
@@ -76,7 +81,9 @@ json JobRecord::toJson() const {
            {"framesDone", framesDone},
            {"framesTotal", framesTotal},
            {"request", request},
-           {"snapshot", snapshot},
+           {"provenance", provenance},
+           {"waitingForLock", waitingForLock},
+           {"lockHolder", waitingForLock ? json(lockHolder) : json(nullptr)},
            {"outputs", outputs},
            {"result", result},
            {"cancelRequested", cancelRequested},
@@ -98,7 +105,7 @@ std::string JobTable::create(std::string tool, std::string kind, json request, s
     JobRecord r;
     {
         const std::lock_guard lock(mutex_);
-        r.id = fmt::format("job-{}", next_++);
+        r.id = fmt::format("{}job-{}", prefix_, next_++);
         r.tool = std::move(tool);
         r.kind = std::move(kind);
         r.request = std::move(request);
@@ -192,21 +199,30 @@ void JobTable::discard(const std::string& id) {
 }
 
 std::optional<JobRecord> JobTable::wait(const std::string& id, std::chrono::milliseconds timeout,
-                                        const ai::CancelToken* cancel) const {
+                                        const ai::CancelToken* cancel, bool exemptLockWait) const {
+    using SteadyClock = std::chrono::steady_clock;
     std::unique_lock lock(mutex_);
-    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    // ADR-2178: the time the job spends waiting for another process's GPU lock does not use up `timeout`, so a wait
+    // never returns a job that has not started because somebody else's render holds the GPU.
+    SteadyClock::duration remaining = timeout;
+    auto last = SteadyClock::now();
     while (true) {
         const auto it = jobs_.find(id);
         if (it == jobs_.end()) {
             return std::nullopt;
         }
-        if (jobFinished(it->second.state) || std::chrono::steady_clock::now() >= deadline ||
+        const auto now = SteadyClock::now();
+        if (!exemptLockWait || !it->second.waitingForLock) {
+            remaining -= now - last;
+        }
+        last = now;
+        if (jobFinished(it->second.state) || remaining <= SteadyClock::duration::zero() ||
             (cancel != nullptr && cancel->cancelled())) {
             return it->second;
         }
-        // Woken by every update; the short period is only for a cancel token, which has no condition variable.
-        changed_.wait_for(lock, std::min<std::chrono::steady_clock::duration>(
-                                    deadline - std::chrono::steady_clock::now(), std::chrono::milliseconds{100}));
+        // Woken by every update; the short period is for a cancel token, which has no condition variable, and to
+        // account the lock wait.
+        changed_.wait_for(lock, std::min<SteadyClock::duration>(remaining, std::chrono::milliseconds{100}));
     }
 }
 
@@ -214,6 +230,11 @@ std::size_t JobTable::unfinished() const {
     const std::lock_guard lock(mutex_);
     return static_cast<std::size_t>(
         std::count_if(jobs_.begin(), jobs_.end(), [](const auto& kv) { return !jobFinished(kv.second.state); }));
+}
+
+void JobTable::setIdPrefix(std::string prefix) {
+    const std::lock_guard lock(mutex_);
+    prefix_ = std::move(prefix);
 }
 
 void JobTable::setListener(Listener listener) {

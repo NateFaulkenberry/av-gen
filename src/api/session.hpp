@@ -286,11 +286,22 @@ public:
     // ---- state (any thread) ----
     [[nodiscard]] SessionState state() const { return state_.load(std::memory_order_acquire); }
     [[nodiscard]] std::uint64_t id() const { return id_; }
-    [[nodiscard]] const ClientInfo& client() const { return client_; }
+    // ADR-2176: unique beyond this process, with no random source: "s-<UTC start>-<pid>-<id>". Job ids are
+    // "<uid>/job-N".
+    [[nodiscard]] const std::string& uid() const { return uid_; }
+    // The client as it is now: a protocol adapter names it after `initialize` (identifyClient).
+    [[nodiscard]] ClientInfo client() const;
+    // ADR-2176: the name and version a client gave in `initialize` (the kind is the transport's and stays).
+    void identifyClient(std::string name, std::string version);
     [[nodiscard]] HostPolicy policy() const { return policy_; }
     [[nodiscard]] SessionPermissions permissions() const;
     // Takes permissions away. Refused (and nothing changes) when `narrower` is not within the current ones.
     [[nodiscard]] Result<void> narrow(SessionPermissions narrower);
+
+    // ADR-2177 (host thread): a job submitted now joins the open explicit transaction, if any: its id goes in the
+    // transaction's `jobs` (commit and rollback report them in `affected.jobs` and set each job's
+    // provenance.transaction.state). Returns {id, label, state: "open"}, or null when none is open.
+    nlohmann::json recordJobInTransaction(const std::string& jobId);
 
     // ---- jobs (ADR-2159; any thread) ----
     [[nodiscard]] JobTable& jobs() { return *jobs_; }
@@ -359,12 +370,15 @@ private:
     [[nodiscard]] CallResult runOnHost(const ai::Tool& tool, const nlohmann::json& args, const CallOptions& options,
                                        CallArtifacts* artifacts);
     [[nodiscard]] nlohmann::json transactionJson(const OpenTransaction& t) const;
+    void markTransactionJobs(const std::vector<std::string>& jobs, const char* state);
     [[nodiscard]] bool referencedOutside(const std::filesystem::path& file);
     [[nodiscard]] PathPolicy pathsNow() const;
     // `job.wait` on a thread that is not the host's: blocks on the job table.
     [[nodiscard]] CallResult waitOnCaller(const nlohmann::json& args, const CallOptions& options);
 
     std::uint64_t id_;
+    std::string uid_;
+    mutable std::mutex clientMutex_;
     ClientInfo client_;
     HostPolicy policy_;
     mutable std::mutex permissionsMutex_;
@@ -401,5 +415,8 @@ void registerDocumentTools(ai::ToolRegistry& registry);
 // {project, scene, savedAt, dirty}: how session.info, project.diff_saved and the transaction results
 // report `Engine::revisions()` (ADR-2154).
 [[nodiscard]] nlohmann::json revisionsJson(const app::ProjectRevisions& revisions);
+// ADR-2177: the content hash `document.get` reports ("sha256:" of the canonical dump), shared with render provenance
+// and output.list so a client can compare them.
+[[nodiscard]] std::string documentHash(const nlohmann::json& document);
 
 } // namespace avgen::api

@@ -14,7 +14,10 @@
 #include "api/session.hpp"
 #include "app/engine.hpp"
 #include "scene/composition.hpp"
+#include "api/describe.hpp"
+#include "audio/audio_file.hpp"
 #include "support/gltf_fixture.hpp"
+#include "support/synth.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -88,6 +91,7 @@ struct Rig {
         o.client = api::ClientInfo{api::ClientKind::Test, "test", "1"};
         o.permissions.readRoots = {read};
         o.permissions.writeRoots = {write};
+        host.setOfferedTimePolicies({app::TimePolicy::Offline, app::TimePolicy::Stepped});
         auto made = api::Session::create(std::move(o), host);
         REQUIRE(made.has_value());
         s = std::move(*made);
@@ -467,4 +471,177 @@ TEST_CASE("modulation.create takes the project document's chain: one route delay
     CHECK(code(rig.call("modulation.create",
                         json{{"source", "audio.bass"}, {"target", "nodes/box/scale"}, {"attackMs", 5}})) ==
           "INVALID_ARGUMENTS");
+}
+
+// ---- phase B: what a host that runs no frames reports (ADR-2179; the clean-room S8's findings) --------------------
+
+namespace {
+
+fs::path writeClickWav(const fs::path& path, float seconds = 4.0f) {
+    constexpr std::uint32_t rate = 48000;
+    const auto frames = static_cast<std::size_t>(seconds * rate);
+    auto mono = testsupport::mix(testsupport::clickTrack(120.0f, rate, frames), testsupport::sine(60.0f, rate, frames, 0.4f));
+    auto file = audio::AudioFile::fromInterleaved(testsupport::interleave(mono, 2), 2, rate);
+    REQUIRE(file.writeWav(path).has_value());
+    return path;
+}
+
+} // namespace
+
+TEST_CASE("scene.get_summary and camera.get report the camera camera.set placed, on a host that runs no frames",
+          "[api][api3][adr2179]") {
+    Rig rig("stale_camera");
+    rig.build("tide");
+    rig.ok("camera.set", json{{"position", {3.0, 4.0, 9.0}}, {"target", {0.0, 1.0, 0.0}}, {"fovDegrees", 35.0}});
+    const json summary = rig.ok("scene.get_summary", json::object()).result.at("camera");
+    CHECK(summary.at("position")[0].get<double>() == Catch::Approx(3.0));
+    CHECK(summary.at("position")[2].get<double>() == Catch::Approx(9.0));
+    CHECK(summary.at("fovDegrees").get<double>() == Catch::Approx(35.0).margin(0.01));
+    const json effective = rig.ok("camera.get", json::object()).result.at("effective");
+    CHECK(effective.at("position")[1].get<double>() == Catch::Approx(4.0));
+}
+
+TEST_CASE("the tempo and the analysis are there without a running transport, and events read when they fired",
+          "[api][api3][adr2179]") {
+    Rig rig("analysis");
+    rig.build("tide");
+    writeClickWav(rig.read / "click.wav");
+    rig.ok("asset.import_audio", json{{"file", (rig.read / "click.wav").string()}});
+    const json audio = rig.ok("sequence.get_state", json::object()).result.at("audio");
+    INFO(audio.dump());
+    CHECK(audio.at("beatCount").get<int>() > 0);
+    CHECK(audio.at("tempoBpm").get<double>() == Catch::Approx(120.0).margin(3.0));
+    CHECK(audio.at("tempoSource").is_string());
+    const json analysis = rig.ok("audio.get_analysis", json::object()).result;
+    CHECK(analysis.at("hasFrame") == true);
+
+    // Step a beat at a time; a one-frame event fired inside a stepped frame is reported by signal.list.
+    rig.ok("transport.set_policy", json{{"policy", "stepped"}});
+    int fired = 0;
+    for (int i = 0; i < 48; ++i) {
+        rig.ok("transport.step", json{{"frames", 1}, {"fps", 12.0}});
+        const json signals = rig.ok("signal.list", json{{"query", "audio.onset"}}).result.at("signals");
+        for (const json& sig : signals) {
+            if (sig.at("name") == "audio.onset" && sig.value("fired", false)) {
+                ++fired;
+            }
+        }
+    }
+    CHECK(fired >= 4); // a click every 0.5 s, 4 s stepped
+}
+
+TEST_CASE("a route that binds and does nothing says so in its result and the call's warnings",
+          "[api][api3][adr2179]") {
+    Rig rig("route_warning");
+    rig.build("tide"); // the box's material emits nothing
+    const auto made =
+        rig.ok("modulation.create", json{{"source", "audio.bass"}, {"target", "nodes/box/emissiveBoost"}, {"amount", 2.0}});
+    CHECK(made.result.at("bound") == true);
+    CHECK(made.result.at("liveness").at("verdict") == "dead");
+    bool warned = false;
+    for (const api::Warning& w : made.warnings) {
+        warned = warned || (w.code == "route.dead" && w.message.find("node-emits-nothing") != std::string::npos);
+    }
+    CHECK(warned);
+    const json listed = rig.ok("modulation.list", json{{"target", "nodes/box/emissiveBoost"}}).result.at("routes");
+    REQUIRE(listed.size() == 1);
+    CHECK(listed[0].at("liveness").at("verdict") == "dead");
+    // A live route has no warning.
+    const auto live = rig.ok("modulation.create", json{{"source", "audio.bass"}, {"target", "nodes/box/scale"}, {"amount", 0.2}});
+    CHECK(live.result.at("liveness").at("verdict") == "live");
+    CHECK(live.warnings.empty());
+}
+
+TEST_CASE("the most-used read and edit tools return what their output schemas say", "[api][api3][adr2179]") {
+    Rig rig("output_schemas");
+    rig.build("tide");
+    writeClickWav(rig.read / "click.wav", 2.0f);
+    const std::vector<std::pair<std::string, json>> calls = {
+        {"asset.import_audio", {{"file", (rig.read / "click.wav").string()}}},
+        {"parameter.list_groups", json::object()},
+        {"parameter.search", {{"query", "box"}}},
+        {"parameter.get", {{"paths", {"nodes/box/scale", "nope/nope"}}}},
+        {"parameter.set", {{"path", "nodes/box/scale"}, {"value", 1.2}}},
+        {"parameter.reset", {{"path", "nodes/box/scale"}}},
+        {"signal.list", {{"query", "bass"}}},
+        {"modulation.create", {{"source", "audio.bass"}, {"target", "nodes/box/scale"}}},
+        {"modulation.list", json::object()},
+        {"modulation.set_depth", {{"index", 0}, {"amount", 0.5}}},
+        {"modulation.remove", {{"index", 0}}},
+        {"scene.get_summary", json::object()},
+        {"scene.find_nodes", json::object()},
+        {"scene.get_node", {{"name", "box"}}},
+        {"scene.set_node_transform", {{"name", "box"}, {"position", {0.0, 1.0, 0.0}}}},
+        {"scene.set_node_visible", {{"name", "box"}, {"visible", true}}},
+        {"camera.get", json::object()},
+        {"camera.set", {{"position", {0.0, 2.0, 8.0}}}},
+        {"environment.get", json::object()},
+        {"environment.set", {{"values", {{"env/intensity", 0.8}}}}},
+        {"lighting.list", json::object()},
+        {"material.list", json::object()},
+        {"audio.get_analysis", json::object()},
+        {"sequence.get_state", json::object()},
+        {"sequencer.get_state", json::object()},
+        {"sequencer.set_playhead", {{"seconds", 1.0}}},
+        {"asset.list", json::object()},
+        {"asset.search", {{"query", "box"}}},
+        {"asset.list_importable", json::object()},
+        {"capability.list_tools", json::object()},
+        {"entity.list", json::object()},
+        {"field.list", json::object()},
+        {"render.probe", {{"node", "box"}}},
+        {"render.probe", json::object()},
+        {"project.get_state", json::object()},
+        {"project.open", {{"path", "tide"}, {"ifDirty", "discard"}}},
+    };
+    for (const auto& [tool, args] : calls) {
+        INFO(tool << " " << args.dump());
+        const auto r = rig.call(tool, args);
+        INFO(code(r));
+        REQUIRE(r.success);
+        checkOutput(*rig.s, tool, r);
+    }
+}
+
+TEST_CASE("render.probe's rectangle is the node's geometry, not a box around it", "[api][api3][adr2179]") {
+    Rig rig("probe");
+    rig.ok("project.create", json{{"path", "p"}, {"scene", "empty"}});
+    // A thin diagonal rod, rotated: its axis-aligned box is a cube 4 m on a side; the rod itself fills a sliver.
+    std::vector<testsupport::GlbMesh> meshes(1);
+    meshes[0].node = "Rod";
+    meshes[0].material = "Stone";
+    testsupport::appendBox(meshes[0], {-0.05f, 0.0f, -0.05f}, {0.05f, 4.0f, 0.05f});
+    fs::copy_file(testsupport::writeMeshesGlb("api3_rod_" + std::to_string(getpid()), meshes), rig.read / "rod.glb",
+                  fs::copy_options::overwrite_existing);
+    const auto imported = rig.ok("asset.import", json{{"file", (rig.read / "rod.glb").string()}});
+    rig.ok("scene.create_node", json{{"name", "rod"}, {"asset", imported.result.at("id")}});
+    rig.ok("scene.set_node_transform", json{{"name", "rod"}, {"rotation", {0.0, 0.0, 45.0}}});
+    rig.ok("camera.set", json{{"position", {0.0, 1.5, 10.0}}, {"target", {0.0, 1.5, 0.0}}, {"fovDegrees", 40.0}});
+    const json node = rig.ok("render.probe", json{{"node", "rod"}, {"width", 1000}, {"height", 1000}, {"aspect", 1.0}})
+                          .result.at("node");
+    INFO(node.dump());
+    CHECK(node.at("rectangleFrom") == "geometry");
+    // The rod's projected rectangle: as wide as tall (45 degrees), about 2.83 m each at 10 m. Its world box's 8
+    // corners, the nearer face 1.45 m closer, project wider than the rod by the depth's perspective.
+    const double w = node.at("pixels").at("right").get<double>() - node.at("pixels").at("left").get<double>();
+    const double h = node.at("pixels").at("bottom").get<double>() - node.at("pixels").at("top").get<double>();
+    CHECK(w == Catch::Approx(h).epsilon(0.08));
+    const double focal = 500.0 / std::tan(glm::radians(20.0));
+    CHECK(w == Catch::Approx(2.0 * 4.0 * std::sin(glm::radians(45.0)) / 10.0 * focal * 0.5 + 0.1 / 10.0 * focal).epsilon(0.1));
+}
+
+TEST_CASE("the packaged reference names no source file, ADR or repository script in its generated headers",
+          "[api][api3][adr2179]") {
+    const ai::ToolRegistry registry = api::makeCatalogueRegistry();
+    for (const api::Artefact& a : api::generatedArtefacts(registry)) {
+        if (a.relativePath.extension() != ".md") {
+            continue;
+        }
+        INFO(a.relativePath);
+        const std::string head = a.contents.substr(0, std::min<std::size_t>(a.contents.size(), 600));
+        CHECK(head.find("src/") == std::string::npos);
+        CHECK(head.find("tools/gen_api.sh") == std::string::npos);
+        CHECK(head.find("ADR-") == std::string::npos);
+        CHECK(head.find("tests/") == std::string::npos);
+    }
 }
