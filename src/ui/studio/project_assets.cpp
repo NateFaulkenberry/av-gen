@@ -1,5 +1,7 @@
 #include "ui/studio/project_assets.hpp"
 
+#include "ui/session/tool_ids.gen.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <set>
@@ -9,6 +11,7 @@ namespace avgen::ui::studio {
 
 using nlohmann::json;
 namespace fs = std::filesystem;
+namespace tool = session::tool;
 
 const char* importKindName(ImportKind kind) {
     switch (kind) {
@@ -192,13 +195,13 @@ private:
             s.kind = StepKind::Call;
             switch (p.target) {
             case Target::Music:
-                s.call = ToolCall{"asset.import_audio", json{{"file", p.file.string()}}};
+                s.call = ToolCall{tool::asset_import_audio, json{{"file", p.file.string()}}};
                 break;
             case Target::Stem:
-                s.call = ToolCall{"audio.import_stem", json{{"file", p.file.string()}, {"key", p.stemKey}}};
+                s.call = ToolCall{tool::audio_import_stem, json{{"file", p.file.string()}, {"key", p.stemKey}}};
                 break;
             case Target::Asset:
-                s.call = ToolCall{"asset.import", json{{"file", p.file.string()}}};
+                s.call = ToolCall{tool::asset_import, json{{"file", p.file.string()}}};
                 break;
             }
             return s;

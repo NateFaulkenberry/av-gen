@@ -1,5 +1,7 @@
 #include "ui/studio/project_flows.hpp"
 
+#include "ui/session/tool_ids.gen.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <utility>
@@ -8,6 +10,7 @@ namespace avgen::ui::studio {
 
 using nlohmann::json;
 namespace fs = std::filesystem;
+namespace tool = session::tool;
 
 const char* askKindName(AskKind kind) {
     switch (kind) {
@@ -62,10 +65,10 @@ const char* stepKindName(StepKind kind) {
 
 namespace {
 
-FlowStep callStep(std::string tool, json arguments) {
+FlowStep callStep(const session::ToolId& id, json arguments) {
     FlowStep s;
     s.kind = StepKind::Call;
-    s.call = ToolCall{std::move(tool), std::move(arguments)};
+    s.call = ToolCall{id, std::move(arguments)};
     return s;
 }
 
@@ -155,7 +158,7 @@ public:
         switch (a.choice) {
         case Choice::Save:
             gate_.answer(UnsavedAnswer::Save);
-            out = callStep("project.save", json::object());
+            out = callStep(tool::project_save, json::object());
             return Result::Step;
         case Choice::DontSave:
             gate_.answer(UnsavedAnswer::Discard);
@@ -246,7 +249,7 @@ public:
 private:
     FlowStep open() {
         opening_ = true;
-        return callStep("project.open", json{{"path", request_.file.string()}});
+        return callStep(tool::project_open, json{{"path", request_.file.string()}});
     }
 
     OpenRequest request_;
@@ -409,11 +412,11 @@ private:
 
     FlowStep save() {
         stage_ = Stage::Saving;
-        return callStep("project.save", json::object());
+        return callStep(tool::project_save, json::object());
     }
     FlowStep saveAs() {
         stage_ = Stage::Saving;
-        return callStep("project.save_as", json{{"path", copy_.string()}});
+        return callStep(tool::project_save_as, json{{"path", copy_.string()}});
     }
 
     SaveRequest request_;
@@ -440,7 +443,7 @@ public:
             return existsQuestion(file_, exists_(file_));
         }
         saving_ = true;
-        return callStep("project.save_as", json{{"path", file_.string()}});
+        return callStep(tool::project_save_as, json{{"path", file_.string()}});
     }
     FlowStep onAnswer(const Answer& a) override {
         if (!asking_) {
@@ -477,7 +480,7 @@ private:
 class CheckProjectFlow final : public ProjectFlow {
 public:
     explicit CheckProjectFlow(fs::path file) : file_(std::move(file)) {}
-    FlowStep start() override { return callStep("project.validate", json{{"path", file_.string()}}); }
+    FlowStep start() override { return callStep(tool::project_validate, json{{"path", file_.string()}}); }
     FlowStep onAnswer(const Answer&) override { return outOfTurn("an answer"); }
     FlowStep onCall(const CallOutcome& o) override {
         if (!o.ok()) {
@@ -568,7 +571,7 @@ public:
                                   errorOf(o), request_.example);
             }
             stage_ = Stage::SavingCopy;
-            return callStep("project.save_as", json{{"path", file_.string()}});
+            return callStep(tool::project_save_as, json{{"path", file_.string()}});
         case Stage::SavingCopy:
             if (!o.ok()) {
                 // The example is open, unchanged; the shell shows its Example banner. Nothing of the new project
@@ -604,10 +607,10 @@ private:
     FlowStep create() {
         if (request_.start == StartingPoint::FromExample) {
             stage_ = Stage::OpeningExample;
-            return callStep("project.open", json{{"path", request_.example.string()}});
+            return callStep(tool::project_open, json{{"path", request_.example.string()}});
         }
         stage_ = Stage::Creating;
-        return callStep("project.create", json{{"path", file_.string()}, {"scene", "empty"}});
+        return callStep(tool::project_create, json{{"path", file_.string()}, {"scene", "empty"}});
     }
 
     void readWhere(const json& result) {
@@ -625,7 +628,7 @@ private:
             return finish();
         }
         stage_ = Stage::ImportingMusic;
-        return callStep("asset.import_audio", json{{"file", request_.music.string()}});
+        return callStep(tool::asset_import_audio, json{{"file", request_.music.string()}});
     }
 
     FlowStep finish() {

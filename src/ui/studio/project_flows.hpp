@@ -23,6 +23,7 @@
 // Studio's own (`ui::UnsavedChangesGate`), an existing project folder is refused before any call (`main`'s save_as
 // overwrites without asking), and Close is the Studio host's own reset of the session.
 
+#include "ui/session/tool_id.hpp"
 #include "ui/studio/tool_outcome.hpp"
 #include "ui/unsaved_changes.hpp"
 
@@ -40,8 +41,10 @@ namespace avgen::ui::studio {
 
 // ---- the steps a flow asks for ----------------------------------------------------------------------------------
 
+// The tool is a generated id (ADR-2261): a flow never spells a tool name, so a retired or misspelt tool is a
+// compile error.
 struct ToolCall {
-    std::string tool;
+    session::ToolId tool;
     nlohmann::json arguments = nlohmann::json::object();
 };
 
@@ -193,6 +196,13 @@ struct NewProjectRequest {
 
 // Does a file or folder exist (Studio's own check; injected so the flows stay pure).
 using ExistsProbe = std::function<bool(const std::filesystem::path&)>;
+
+// Starting from an example needs a self-contained project.save_as (API level 3: the scene and assets copied into the
+// new folder). On level 2 it writes only the project file, which would still point at the repository's example, so
+// the surfaces offer "Open example" instead and say why.
+inline constexpr bool kStartFromExampleAvailable = false;
+inline constexpr const char* kStartFromExampleUnavailable =
+    "Starting a project from an example needs the next engine update. Open the example instead, and save a copy.";
 
 [[nodiscard]] std::unique_ptr<ProjectFlow> makeNewProjectFlow(NewProjectRequest request, SessionFacts session,
                                                              ExistsProbe exists);
