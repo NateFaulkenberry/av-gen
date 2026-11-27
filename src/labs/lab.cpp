@@ -36,7 +36,7 @@ namespace {
 //     (ADR-333) and this is that rename. `decision.cpp:Selector` is where the choice is made now:
 //     `Explore` still *has* a goal model, but it calls `entity::goalWeight` for it and the class
 //     that decides between courses of action is here.
-constexpr std::array<LabDescriptor, 16> kLabs{{
+constexpr std::array<LabDescriptor, 17> kLabs{{
     {LabId::Animation, "animation", "Animation Lab", LabStatus::InProgress,
      "Is this pose the one the clip asked for at this time?",
      "clip sampling, blending and the joint palette a frame is skinned with",
@@ -173,6 +173,15 @@ constexpr std::array<LabDescriptor, 16> kLabs{{
      "the world's terrain and the authored walls",
      "src/crowd/crowd_world.cpp:CrowdWorld::stepOnce", "docs/crowd-lab/README.md",
      "examples/labs/crowd/e03-bottleneck.json", "examples/labs/crowd/cases.json"},
+
+    {LabId::RayTracing, "raytracing", "Ray Tracing Lab", LabStatus::Built,
+     "Does the path tracer draw the scene the raster draws, and does a hybrid frame meet the raster without a seam?",
+     "what the tracer sees of a scene (the snapshot: geometry, materials, programs, lights, the environment), its "
+     "estimators (MIS, emitter selection, convergence), and the traced frame a hybrid job hands the raster",
+     "what the raster draws around a traced frame (clouds, particles, the medium, post) -- the Volumetric, Particle "
+     "and HDR Labs own those; and how a light is packed for the raster -- that is the Lighting Lab",
+     "src/pathtrace/snapshot.cpp:buildSnapshot", "docs/raytracing-lab/README.md",
+     "examples/labs/raytracing/01-roughness/project.json", "examples/labs/raytracing/cases.json"},
 }};
 
 } // namespace

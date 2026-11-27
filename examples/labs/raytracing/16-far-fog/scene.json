@@ -1,0 +1,286 @@
+{
+ "format": "avgen-scene",
+ "version": 1,
+ "name": "Ray Tracing Lab: far fog",
+ "camera": {
+  "mode": 1,
+  "position": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "target": [
+   0.0,
+   0.0,
+   -1.0
+  ],
+  "fov": 60.0,
+  "orbitSpeed": 0.0,
+  "near": 0.1,
+  "far": 5000.0
+ },
+ "environment": {
+  "background": [
+   0.02,
+   0.02,
+   0.03
+  ],
+  "skyIntensity": 0.0,
+  "skybox": false,
+  "lightFromEnvironment": false,
+  "intensity": 0.0,
+  "volumeDensity": 0.0016,
+  "sky": {
+   "enabled": false
+  },
+  "volumeAbsorption": 1.0,
+  "fogColor": [
+   0.35,
+   0.4,
+   0.5
+  ],
+  "volumeSteps": 32,
+  "volumeMaxDistance": 60.0
+ },
+ "lights": [],
+ "nodes": [
+  {
+   "name": "slab-0",
+   "kind": "procedural",
+   "position": [
+    -4.2,
+    0.0,
+    -10.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.8,
+      0.8,
+      0.16000000000000003
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": false,
+    "material": {
+     "baseColor": [
+      0.8,
+      0.7,
+      0.6
+     ],
+     "roughness": 1.0,
+     "metallic": 0.0,
+     "unlit": true
+    }
+   }
+  },
+  {
+   "name": "slab-1",
+   "kind": "procedural",
+   "position": [
+    -11.2,
+    0.0,
+    -40.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      3.2,
+      3.2,
+      0.6400000000000001
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": false,
+    "material": {
+     "baseColor": [
+      0.8,
+      0.7,
+      0.6
+     ],
+     "roughness": 1.0,
+     "metallic": 0.0,
+     "unlit": true
+    }
+   }
+  },
+  {
+   "name": "slab-2",
+   "kind": "procedural",
+   "position": [
+    -16.799999999999997,
+    0.0,
+    -120.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      9.6,
+      9.6,
+      1.92
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": false,
+    "material": {
+     "baseColor": [
+      0.8,
+      0.7,
+      0.6
+     ],
+     "roughness": 1.0,
+     "metallic": 0.0,
+     "unlit": true
+    }
+   }
+  },
+  {
+   "name": "slab-3",
+   "kind": "procedural",
+   "position": [
+    2.842170943040401e-14,
+    0.0,
+    -300.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      24.0,
+      24.0,
+      4.800000000000001
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": false,
+    "material": {
+     "baseColor": [
+      0.8,
+      0.7,
+      0.6
+     ],
+     "roughness": 1.0,
+     "metallic": 0.0,
+     "unlit": true
+    }
+   }
+  },
+  {
+   "name": "slab-4",
+   "kind": "procedural",
+   "position": [
+    98.00000000000006,
+    0.0,
+    -700.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      56.0,
+      56.0,
+      11.200000000000001
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": false,
+    "material": {
+     "baseColor": [
+      0.8,
+      0.7,
+      0.6
+     ],
+     "roughness": 1.0,
+     "metallic": 0.0,
+     "unlit": true
+    }
+   }
+  },
+  {
+   "name": "slab-5",
+   "kind": "procedural",
+   "position": [
+    336.0000000000001,
+    0.0,
+    -1200.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      96.0,
+      96.0,
+      19.200000000000003
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": false,
+    "material": {
+     "baseColor": [
+      0.8,
+      0.7,
+      0.6
+     ],
+     "roughness": 1.0,
+     "metallic": 0.0,
+     "unlit": true
+    }
+   }
+  },
+  {
+   "name": "slab-6",
+   "kind": "procedural",
+   "position": [
+    840.0,
+    0.0,
+    -2000.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      160.0,
+      160.0,
+      32.0
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": false,
+    "material": {
+     "baseColor": [
+      0.8,
+      0.7,
+      0.6
+     ],
+     "roughness": 1.0,
+     "metallic": 0.0,
+     "unlit": true
+    }
+   }
+  }
+ ]
+}

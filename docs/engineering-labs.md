@@ -331,6 +331,7 @@ the copy that a test checks.
 | AOV / Diagnostics | the five targets, linear depth, `--aov`, `--debug-target` | what the numbers mean about quality → Rendering | `src/app/render_job.cpp` |
 | Rendering | measuring a finished frame: the quality vector, the ladder, the detectors, the report | *why* the renderer produced it — every other lab owns a piece | `tools/quality-lab/report/vector.cpp` |
 | Integration / Stress | the scenes where everything runs at once, and their certified counters | any single subsystem — isolate it there first | `test_phase_g_certification.cpp` |
+| Ray Tracing **(built)** | what the tracer sees of a scene, its estimators, the traced frame a hybrid job hands the raster | what the raster draws around a traced frame → Volumetric, Particle, HDR | `src/pathtrace/snapshot.cpp:buildSnapshot` — [its own document](raytracing-lab/README.md) |
 | Interaction Latency **(built)** | the seven stamps between an input event and the frame showing its evaluated result; which interactions require a synchronous whole-scene evaluation | how long the GPU took once it was asked → Rendering; why a frame costs what it costs → `core::PhaseProfiler`, a different question | `src/core/interaction_latency.cpp:summarise` |
 
 **Glowmere and the demo worlds own authored production composition.** They are where a problem is
