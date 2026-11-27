@@ -218,6 +218,7 @@ std::vector<studio::AgentTask> agentsProjection(const IterationLog& log) {
         t.state = std::string(agentStateName(s, rolledBack(*i)));
         t.agent = "Assistant";
         t.needsYou = s == IterationStatus::NeedsDecision ? 1 : 0;
+        t.finished = isTerminal(s);
         out.push_back(std::move(t));
     }
     return out;
