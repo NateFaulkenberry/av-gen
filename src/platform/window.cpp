@@ -1,6 +1,7 @@
 #include "platform/window.hpp"
 
 #include "core/log.hpp"
+#include "platform/preferences_path.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -11,6 +12,9 @@
 namespace avgen::platform {
 
 std::filesystem::path preferencesDirectory() {
+    if (auto isolated = preferencesOverride(std::getenv("AVGEN_PREFS_DIR"))) { // ADR-2260 (kPrefsDirEnv)
+        return *isolated;
+    }
     char* pref = SDL_GetPrefPath("avgen", "avgen");
     if (pref == nullptr) {
         return {};
