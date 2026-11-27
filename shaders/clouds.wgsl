@@ -1387,3 +1387,53 @@ fn fs_clouds(in: VsOut) -> MarchOut {
     out.depth = vec4<f32>(select(0.0, tSum / max(wSum, 1e-6), wSum > 0.0), axial, 0.0, 0.0);
     return out;
 }
+
+// ADR-2202: the Draft view's stand-in for the march -- a flat cloud layer. One intersection with the sea's mean
+// surface, one evaluation of its relief (a single octave) to say whether the layer is there, the authored ambient for
+// its colour, no light march, no lobes, no wisps, no beams' air. Its job is to keep the composition (the cloud sea
+// where it is, at its height and colour), not to look like the cloud. The moon's halo is kept, so the sky reads the
+// same. Writes the march's targets, so the resolve and the composite run unchanged.
+@fragment
+fn fs_clouds_standin(in: VsOut) -> MarchOut {
+    var out: MarchOut;
+    out.colour = vec4<f32>(0.0);
+    let msize = cu.frameInfo.zw;
+    let uv = in.clip.xy / msize;
+    let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    let ro = frame.cameraPos.xyz;
+    let rd = cameraViewRay(ndc);
+    let fwd = max(dot(rd, frame.cameraForward.xyz), 1e-3);
+    let fsize = vec2<i32>(textureDimensions(cloudDepth, 0));
+    let f0 = clamp(vec2<i32>(uv * vec2<f32>(fsize)), vec2<i32>(0), fsize - vec2<i32>(1));
+    let axial = textureLoad(cloudDepth, f0, 0).r;
+    out.depth = vec4<f32>(0.0, axial, 0.0, 0.0);
+    let sceneT = axial / fwd;
+    var sky = vec3<f32>(0.0);
+    if (cu.beamInfo.w > 0.5 && sceneT >= cu.march2.z) {
+        sky = haloLight(rd);
+    }
+    // the layer's height: the relief sea's mean top (sea3.w), else the flat sea's top
+    let height = select(cu.sea.y, cu.sea3.w, cu.sea3.x > 0.0);
+    if (cu.sea2.y < 0.5 || abs(rd.y) < 1e-5) {
+        out.colour = vec4<f32>(sky, 0.0);
+        return out;
+    }
+    let t = (height - ro.y) / rd.y;
+    if (t <= 0.0 || t >= min(sceneT, cu.march2.z)) {
+        out.colour = vec4<f32>(sky, 0.0);
+        return out;
+    }
+    let p = ro + rd * t;
+    // coverage: the authored coverage, broken by the surface's one-octave relief where the sea has one
+    var cover = cu.sea.z;
+    if (cu.sea3.x > 0.0) {
+        let s = seaSurface(p.xz, 1u);
+        cover = clamp(0.5 + (s - height) / max(cu.sea3.x, 1e-3), 0.0, 1.0) * cu.sea.z * 2.0;
+    }
+    let alpha = clamp(cover, 0.0, 1.0) * (1.0 - smoothstep(0.6 * cu.march2.z, cu.march2.z, t));
+    let ambient = mix(cu.ambientBottom.rgb, cu.ambientTop.rgb, select(0.35, 0.75, ro.y > height));
+    let lit = ambient + cu.lightColor.rgb * cu.light.w * max(cu.light.y, 0.0) * 0.35;
+    out.colour = vec4<f32>(lit * alpha + sky * (1.0 - alpha), alpha);
+    out.depth = vec4<f32>(t, axial, 0.0, 0.0);
+    return out;
+}

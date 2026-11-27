@@ -3,6 +3,7 @@
 
 #include "core/log.hpp"
 #include "gpu/context.hpp"
+#include "gpu/pipeline_compile.hpp"
 #include "gpu/readback.hpp"
 #include "gpu/shader_library.hpp"
 #include "rendering/scene_renderer.hpp"
@@ -11,6 +12,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
+#include <algorithm>
 #include <filesystem>
 #include <memory>
 #include <set>
@@ -234,6 +236,57 @@ TEST_CASE("in Draft the crowd casts no shadow, a hero still does, and Full is un
 
     r.setDraft({});
     auto back = r.renderToImage(s, t, 160, 96);
+    REQUIRE(back.has_value());
+    CHECK(gpu::hashImage(*back) == gpu::hashImage(*full));
+    CHECK(ctx->errorCount() == 0);
+}
+
+TEST_CASE("the clouds' stand-in and Hidden treatment draw what they say, compile nothing on a switch, and Full is the march",
+          "[gpu][renderer][draft][clouds][adr2202]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    constexpr std::uint32_t W = 192, H = 108;
+    const scene::Scene s = cloudScene();
+    FrameTime t{};
+    t.renderTime = 1.0;
+    t.frameIndex = 30;
+    rendering::SceneRenderer r(*ctx, shaders);
+    REQUIRE(r.init().has_value());
+    auto full = r.renderToImage(s, t, W, H);
+    REQUIRE(full.has_value());
+    // the frame without clouds at all, for what Hidden must look like
+    scene::Scene none = s;
+    none.clouds.sea.enabled = false;
+    auto bare = r.renderToImage(none, t, W, H);
+    REQUIRE(bare.has_value());
+
+    const std::uint64_t compiledBefore = gpu::pipelineCompileProgress().started;
+    rendering::DraftRequest draft;
+    draft.mode = rendering::ViewMode::Draft;
+    r.setDraft(draft);
+    CHECK(r.draftTreatment("clouds") == rendering::DraftTreatment::StandIn);
+    auto standIn = r.renderToImage(s, t, W, H);
+    REQUIRE(standIn.has_value());
+    const auto state = r.draftState(s);
+    const auto row = std::find_if(state.begin(), state.end(), [](const auto& f) { return f.feature == "clouds"; });
+    REQUIRE(row != state.end());
+    CHECK(row->treatment == rendering::DraftTreatment::StandIn);
+    CHECK(row->standIn == "flat cloud layer");
+    // a layer is drawn (not the bare frame) and it is not the march
+    CHECK(gpu::hashImage(*standIn) != gpu::hashImage(*full));
+    CHECK(gpu::hashImage(*standIn) != gpu::hashImage(*bare));
+
+    draft.overrides = {{"clouds", rendering::DraftTreatment::Hidden}};
+    r.setDraft(draft);
+    auto hidden = r.renderToImage(s, t, W, H);
+    REQUIRE(hidden.has_value());
+    CHECK(gpu::hashImage(*hidden) != gpu::hashImage(*standIn));
+    CHECK(gpu::hashImage(*hidden) != gpu::hashImage(*full));
+    // the stand-in was compiled at load: switching treatments created no pipeline
+    CHECK(gpu::pipelineCompileProgress().started == compiledBefore);
+
+    r.setDraft({});
+    auto back = r.renderToImage(s, t, W, H);
     REQUIRE(back.has_value());
     CHECK(gpu::hashImage(*back) == gpu::hashImage(*full));
     CHECK(ctx->errorCount() == 0);
