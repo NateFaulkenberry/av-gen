@@ -34,7 +34,10 @@ namespace avgen::pathtrace {
 enum class Support {
     Full,       // rendered as the scene means it
     Degraded,   // rendered, but by a documented fallback that is not the realtime look
-    Unsupported // not rendered at all; the reason is not a bug and is stated
+    Unsupported, // not rendered at all; the reason is not a bug and is stated
+    // ADR-2252: not traced, and drawn by the raster around the traced frame in a hybrid job (traced-opaque mode): the
+    // raster composites it at the traced depth. Traced reflections, refractions and GI do not see it.
+    Composited
 };
 
 [[nodiscard]] std::string_view supportName(Support s);
@@ -102,7 +105,9 @@ struct TriangleMesh {
 
     scene::Material material;
     std::string entityName;            // for diagnostics only
-    std::uint32_t entityIndex = 0;     // index into the source Scene::entities
+    std::uint32_t entityIndex = 0;     // index into the source Scene::entities (procedurals / sdfs, by `pickSpace`)
+    // ADR-2252: which list `entityIndex` counts, so the id AOV packs the raster's identifier (packPickId) for it.
+    scene::PickSpace pickSpace = scene::PickSpace::Entity;
 
     // ---- what the surface's material program and emission lanes read (ADR-2246) ----------------------------------
     // The `localPosition` material input, per vertex: the mesh's own space BEFORE skinning and the entity transform for
@@ -156,7 +161,8 @@ struct EmitterGroup {
     std::uint32_t triBegin = 0;    // its triangles in Snapshot::emitterTriangles (shared by every copy of a source)
     std::uint32_t triCount = 0;
     float area = 0.0f;             // the triangles' total area (world for a mesh, object space for a source)
-    float weight = 0.0f;           // its selection weight: world area, approximate for a scaled copy
+    // Its selection weight (ADR-2253): world area (approximate for a scaled copy) x its estimated mean emitted luminance.
+    float weight = 0.0f;
     float cdf = 0.0f;              // cumulative selection probability, ending at 1
 };
 
@@ -236,6 +242,26 @@ struct Snapshot {
     [[nodiscard]] bool empty() const { return meshes.empty() && instanced.empty(); }
 };
 
+// What a snapshot is FOR (ADR-2252).
+struct SnapshotOptions {
+    // A hybrid job (traced-opaque mode): the surfaces the raster draws itself around the traced frame -- alpha-blended
+    // entities, water sheets, grid-styled entities and refractive surfaces (`rasterOwnedEntity`,
+    // `rasterOwnedProcedural`) -- are left out of the snapshot, so every ray passes through them, and the raster-only
+    // scene features are reported as Composited rather than Unsupported. Off: the snapshot is the one it always was.
+    bool rasterOwnedPassThrough = false;
+    // ADR-2253: choose emitters by their estimated power (area x mean emitted luminance) rather than by area alone.
+    // Off is the control arm: area weighting, as before. Either is unbiased (the density is exact for any weights);
+    // power weighting spends fewer shadow rays on dim and dark emitters.
+    bool emitterPowerWeighting = true;
+};
+
+// ADR-2252: the surfaces the raster draws in a hybrid job, in one place so the two renderers cannot disagree on the
+// split. The raster's lists (scene_renderer.cpp): blended (Blend, including a BLEND-exported glass that refracts),
+// water, grid, and the refraction phase (a material with `refraction` enabled; a skinned one draws opaque in the
+// raster and is traced). A procedural's Blend material is drawn OPAQUE by the raster, so it stays traced.
+[[nodiscard]] bool rasterOwnedEntity(const scene::Entity& entity, bool skinned);
+[[nodiscard]] bool rasterOwnedProcedural(const scene::ProceduralGeometry& procedural);
+
 // Builds the snapshot from an already-evaluated scene. The caller is responsible for having called
 // `Engine::update(FrameTime)` first: this function does no evaluation of its own, by design
 // (section 7 -- the tracer must not duplicate scene evaluation).
@@ -245,6 +271,6 @@ struct Snapshot {
 // match a mesh whose shape changed rather than producing a plausible, wrong vector.
 // `renderTime` is the clock the scene was evaluated at (`FrameTime::renderTime`); material programs read it as `time`.
 [[nodiscard]] Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous = nullptr,
-                                     double renderTime = 0.0);
+                                     double renderTime = 0.0, const SnapshotOptions& options = {});
 
 } // namespace avgen::pathtrace

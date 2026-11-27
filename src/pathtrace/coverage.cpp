@@ -25,7 +25,7 @@ constexpr std::array kScene{
     CoverageRow{"fields", D::Unsupported, "simulated grids are GPU state"},
     CoverageRow{"composition", D::NotApplicable, "what the frame is about; consumed by evaluation"},
     CoverageRow{"splines", D::NotApplicable, "consumed by evaluation (distributions, deformers, camera)"},
-    CoverageRow{"sdfs", D::Traced, "Mesh mode traced; Raymarch mode unsupported"},
+    CoverageRow{"sdfs", D::Traced, "Mesh mode traced as its surface-nets mesh (ADR-2252); Raymarch mode unsupported"},
     CoverageRow{"ecosystem", D::Unsupported, "the first Environment: GPU emitters and splats"},
     CoverageRow{"astral", D::Unsupported, "the second Environment: GPU particles"},
     CoverageRow{"clouds", D::Unsupported, "Cloud Environment v2 is a GPU ray march with no CPU density"},
@@ -38,7 +38,8 @@ constexpr std::array kScene{
                                                  "ray-traced value are reported by name"},
     CoverageRow{"programTextures", D::Unsupported, "a program's texture ops read colour 1 (reported as 'program texture op')"},
     CoverageRow{"programTextureVersion", D::NotApplicable, "bookkeeping"},
-    CoverageRow{"waters", D::Degraded, "a water surface is traced as its flat sheet"},
+    CoverageRow{"waters", D::Degraded, "a water surface is traced as its flat sheet; in a hybrid job the raster draws "
+                                       "it over the traced frame (ADR-2252)"},
     CoverageRow{"terrainGround", D::NotApplicable, "a height field for the fog's ground following"},
     CoverageRow{"rigs", D::Traced, "posed through CPU skinning"},
     CoverageRow{"detailLimits", D::NotApplicable, "set to the offline limits by the trace job (ADR-2244)"},
@@ -71,7 +72,8 @@ constexpr std::array kMaterial{
     CoverageRow{"normalScale", D::Traced, "scales the normal map's xy, as the raster does"},
     CoverageRow{"occlusionStrength", D::NotApplicable, "a path tracer computes occlusion"},
     CoverageRow{"alphaMode", D::Traced, "Mask: rays pass through cut texels, shadow rays included (ADR-2251); "
-                                        "Blend: unsupported, traced opaque, reported"},
+                                        "Blend: unsupported, traced opaque, reported; in a hybrid job an entity's "
+                                        "Blend surface is passed through and the raster composites it (ADR-2252)"},
     CoverageRow{"alphaCutoff", D::Traced, "the cutoff, without the raster's distance fade of it"},
     CoverageRow{"doubleSided", D::Traced, "camera rays pass through a one-sided back face as the raster culls it; "
                                         "scattered, shadow and light rays see both faces -- a deliberate difference "
@@ -88,7 +90,8 @@ constexpr std::array kMaterial{
     CoverageRow{"wire", D::Unsupported, "edge lines are a raster pass"},
     CoverageRow{"thinFilm", D::Degraded, "traced as the bare material"},
     CoverageRow{"anisotropy", D::Degraded, "the GGX lobe is isotropic"},
-    CoverageRow{"refraction", D::Unsupported, "no transmission: traced opaque"},
+    CoverageRow{"refraction", D::Unsupported, "no transmission: traced opaque; in a hybrid job passed through and drawn "
+                                              "by the raster's refraction phase (ADR-2252)"},
     CoverageRow{"engraving", D::Degraded, "traced as the smooth surface"},
     CoverageRow{"regions", D::Degraded, "per-region temper and polish are not applied"},
 };

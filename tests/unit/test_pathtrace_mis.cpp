@@ -186,7 +186,8 @@ TEST_CASE("the emissive sampler's PDF integrates to one over the sphere",
     const pathtrace::Snapshot snap = pathtrace::buildSnapshot(sc);
     REQUIRE(snap.emitterGroups.size() == 1);
     REQUIRE(snap.emitterGroups[0].triCount >= 2);
-    REQUIRE(snap.totalEmitterWeight == Approx(4.0f).epsilon(0.01)); // a 2x2 m quad
+    // ADR-2253: area x mean emitted luminance -- a 2x2 m quad at intensity 4.
+    REQUIRE(snap.totalEmitterWeight == Approx(4.0f * 4.0f).epsilon(0.01));
 
     const glm::vec3 p{0.3f, 0.0f, -0.2f};
     int checked = 0;
@@ -220,7 +221,8 @@ TEST_CASE("the emissive area CDF selects triangles in proportion to area",
     big.material.emissiveIntensity = 3.0f;
 
     const pathtrace::Snapshot snap = pathtrace::buildSnapshot(sc);
-    REQUIRE(snap.totalEmitterWeight == Approx(1.0f + 16.0f).epsilon(0.01)); // 1x1 plus 4x4
+    // 1x1 plus 4x4, both at intensity 3: with equal radiance, power weighting (ADR-2253) is area weighting.
+    REQUIRE(snap.totalEmitterWeight == Approx(3.0f * (1.0f + 16.0f)).epsilon(0.01));
 
     int small = 0;
     int large = 0;
