@@ -5,6 +5,7 @@
 #include "app/application.hpp"
 #include "app/offline_render.hpp"
 #include "app/pathtrace_cli.hpp"
+#include "app/hybrid_cli.hpp"
 #include "app/reactivity_cli.hpp"
 #include "app/route_audit_cli.hpp"
 #include "app/sonic_trace_cli.hpp"
@@ -170,6 +171,16 @@ int main(int argc, char** argv) {
     }
     // ADR-2244: a path trace, the same way -- no window, no GPU, one project load (app/pathtrace_cli.hpp). The flags that
     // only mean something to a running application are refused rather than silently ignored.
+    // ADR-2256: the hybrid renderer, the same way: before the Application, with its own device under the GPU lock.
+    if (options->hybrid) {
+        if (options->pathtrace || options->saveProject || options->saveScene || options->bundle || options->aiScript ||
+            !options->aiPrompt.empty() || options->render || options->queue) {
+            avgen::log::error("--hybrid runs on its own: it cannot be combined with --pathtrace, --save-project, "
+                              "--save-scene, --export-bundle, --ai-script, --ai-prompt, --render or --queue");
+            return 2;
+        }
+        return avgen::app::runHybridCommand(*options, runningExecutable(argv[0]));
+    }
     if (options->pathtrace) {
         if (options->saveProject || options->saveScene || options->bundle || options->aiScript ||
             !options->aiPrompt.empty() || options->render || options->queue) {

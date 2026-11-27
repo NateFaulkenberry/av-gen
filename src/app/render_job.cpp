@@ -788,6 +788,11 @@ Result<void> RenderJob::renderOne() {
     const FrameTime time = engine_->tick(*clock_);
     engine_->setViewport(settings_.width, settings_.height);
     engine_->update(time);
+    if (frameHook_) {
+        if (auto r = frameHook_(*engine_, time, *renderer_); !r) {
+            return r;
+        }
+    }
     const rendering::ShaderFrameInputs shaderInputs{&engine_->shaderLayers(),
                                                     engine_->hasFrame() ? &engine_->latestFrame() : nullptr,
                                                   engine_->barPhase()};
@@ -1140,6 +1145,17 @@ Result<void> RenderJob::finish() {
         return {};
     }
     return avgen::fail("{}", error);
+}
+
+Result<void> RenderJob::settleGpu() {
+    if (!started_ || ring_ == nullptr) {
+        return {};
+    }
+    if (auto r = drain(true); !r) {
+        return r;
+    }
+    context_.waitForQueue();
+    return {};
 }
 
 bool RenderJob::step(int maxFrames, double budgetSeconds) {

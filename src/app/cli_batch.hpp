@@ -14,8 +14,8 @@
 
 namespace avgen::app {
 
-inline constexpr std::array<std::string_view, 5> kBatchFlags = {
-    "--render", "--pathtrace", "--queue", "--ab", "--export-bundle",
+inline constexpr std::array<std::string_view, 6> kBatchFlags = {
+    "--render", "--pathtrace", "--hybrid", "--queue", "--ab", "--export-bundle",
 };
 
 [[nodiscard]] constexpr bool flagImpliesHeadless(std::string_view flag) {

@@ -168,6 +168,10 @@ std::string usageText() {
            "  --render <out>      offline render (headless) to a PNG sequence directory or a video file\n"
            "  --pathtrace <out.exr>  CPU path trace (headless, no GPU) of one frame to scene-linear EXR;\n"
            "                      takes its resolution from --size\n"
+           "  --hybrid <out>      hybrid render (ADR-2256): opaque surfaces path-traced on the CPU, everything\n"
+           "                      else (sky, water, glass, particles, clouds, fog, post) by the raster around\n"
+           "                      them; --render's outputs, one frame at --pt-seconds or a --range; the GPU\n"
+           "                      lock is held only for the raster\n"
            "  --pt-samples <n>    samples per pixel for --pathtrace (default 32)\n"
            "  --pt-depth <n>      path depth for --pathtrace (default 4)\n"
            "  --pt-seconds <s>    timeline second to trace (default 0)\n"
@@ -708,6 +712,11 @@ Result<AppOptions> parseArgsImpl(int argc, char** argv) {
             auto v = need(i, "--render");
             if (!v) return std::unexpected(v.error());
             options.render = *v;
+            ++i;
+        } else if (arg == "--hybrid") {
+            auto v = need(i, "--hybrid");
+            if (!v) return std::unexpected(v.error());
+            options.hybrid = *v;
             ++i;
         } else if (arg == "--pathtrace") {
             auto v = need(i, "--pathtrace");
