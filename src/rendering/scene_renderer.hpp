@@ -46,6 +46,7 @@
 #include "rendering/particle_renderer.hpp"
 #include "rendering/post_processor.hpp"
 #include "rendering/temporal_effects.hpp"
+#include "rendering/traced_frame.hpp"
 #include "rendering/procedural_renderer.hpp"
 #include "rendering/render_quality.hpp"
 #include "rendering/representation.hpp"
@@ -116,6 +117,7 @@ struct RenderStats {
     std::uint32_t computeDispatches = 0; // compute passes encoded this frame, over every subsystem
     std::uint32_t shadowDraws = 0;     // draws recorded across every shadow view
     std::uint32_t waterBlendedCopyDraws = 0; // ADR-2022: blended meshes drawn a second time into the water's copy
+    bool tracedOpaque = false; // ADR-2254: this frame's opaque surfaces came from a traced frame
     std::uint32_t gpuPasses = 0;       // render + compute passes the timeline measured
     std::uint64_t visibleInstances = 0; // procedural instances that survived culling
     std::uint64_t culledInstances = 0;
@@ -919,6 +921,26 @@ public:
     [[nodiscard]] DebugDraw& debugDraw() { return *debug_; }
     void setDebugDepthTest(bool on) { debugDepthTest_ = on; }
 
+    // ---- traced-opaque mode (ADR-2254, ADR-2255) --------------------------------------------------------------------
+    //
+    // A hybrid job hands the renderer a path-traced frame for the NEXT render(): its opaque surfaces replace the
+    // raster's (the opaque, procedural and SDF draws, in the depth prepass and the scene pass, and the glossy SSR's
+    // re-draw of them), and everything else the frame draws -- shadow maps, sky, atmosphere, portal, water, blended
+    // entities, refraction, wire, particles, ribbons, shells, the Environment seam, the volume composite, distortion,
+    // post -- runs as it always does, over it. One-shot: the render that consumes it clears it, so no later frame can
+    // draw a stale trace. Never set: every frame is encoded exactly as before (the md5 gate holds that).
+    //
+    // Offline only. A renderer is an offline deliverable's when its host says so (app::RenderJob does); any other
+    // renderer -- the live view, a show, the editor -- refuses a traced frame with the reason, and is never silently
+    // given one (ADR-2255). The Draft view's refusal joins this check when ViewMode lands (eng/115-draft-renderer).
+    void setOfflineDeliverable(bool on) { offlineDeliverable_ = on; }
+    [[nodiscard]] bool offlineDeliverable() const { return offlineDeliverable_; }
+    // Why this renderer cannot take a traced frame now, or empty when it can.
+    [[nodiscard]] std::string tracedOpaqueRefusal() const;
+    // Refused (with the reason) when `tracedOpaqueRefusal` says so, or when the frame is not the HDR target's size.
+    [[nodiscard]] Result<void> setTracedFrame(std::shared_ptr<const TracedFrame> frame);
+    [[nodiscard]] bool tracedFramePending() const { return traced_ != nullptr; }
+
     // ADR-233. Above this cost, a procedural-sky IBL rebuild waits for the slider driving it to
     // stop moving rather than taking the frame away on every frame of the drag -- the same policy,
     // and the same pure function, ADR-084 gave procedural geometry.
@@ -1318,6 +1340,17 @@ private:
     wgpu::RenderPipeline depthOnlyPipeline_;   // entities and meshed SDFs, depth prepass and shadows
     wgpu::RenderPipeline depthNormalPipeline_; // ADR-1813: the same, writing the prepass normal for GTAO
     wgpu::RenderPipeline linearDepthPipeline_; // Depth24Plus -> R32Float view-space distance
+    // ADR-2254: traced-opaque mode. Created on the first traced frame, so a renderer that never gets one compiles
+    // nothing more and binds nothing more.
+    std::shared_ptr<const TracedFrame> traced_;
+    bool offlineDeliverable_ = false;
+    wgpu::BindGroupLayout tracedLayout_;
+    wgpu::RenderPipeline tracedDepthPipeline_;
+    wgpu::RenderPipeline tracedColorPipeline_;
+    std::array<wgpu::Texture, 4> tracedTextures_{};
+    wgpu::BindGroup tracedGroup_;
+    [[nodiscard]] Result<void> ensureTracedResources(std::uint32_t width, std::uint32_t height);
+    void uploadTracedFrame(const TracedFrame& frame);
     // The auxiliary view is drawn *after* the tone map, straight onto the target, so one pipeline
     // per target format -- the same reason the tone map itself is a map rather than a pipeline.
     // Drawing it before the tone map, which is where it used to live, meant every diagnostic went
