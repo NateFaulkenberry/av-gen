@@ -15,6 +15,7 @@
 // ObjectUniforms::ids.w. The slice size is the largest rig in the scene, not kMaxPaletteJoints, so
 // a 49-joint character costs 6 KB and not 32.
 
+#include "rendering/draft.hpp"
 #include "rendering/compiled_materials.hpp"
 
 #include <functional>
@@ -45,6 +46,10 @@ struct SkinningStats {
 
 class SkinningRenderer {
 public:
+    // ADR-2200: the skinned crowd in Draft. Full until a treatment exists (ADR-2201 adds Reduced).
+    [[nodiscard]] static constexpr DraftDeclaration draftDeclaration() {
+        return {"crowd", "Crowd", DraftTreatment::Full, "", draftBit(DraftTreatment::Full)};
+    }
     // Where one rig's matrices live. `offset` is the dynamic offset for group 1 binding 1.
     struct Slice {
         std::uint32_t offset = 0;

@@ -76,6 +76,10 @@ inline constexpr std::uint32_t kCloudNoiseSize = 64;
 class CloudRenderer final : public EnvironmentRenderer {
 public:
     [[nodiscard]] std::string_view name() const override { return "clouds"; }
+    // ADR-2200: Full only until a stand-in exists.
+    [[nodiscard]] DraftDeclaration draftDeclaration() const override {
+        return {"clouds", "Clouds", DraftTreatment::Full, "", draftBit(DraftTreatment::Full)};
+    }
     [[nodiscard]] bool wants(const scene::Scene& scene) const override;
     void encode(const EnvironmentFrame& frame) override;
     [[nodiscard]] Result<void> reload(gpu::ShaderLibrary& shaders) override;

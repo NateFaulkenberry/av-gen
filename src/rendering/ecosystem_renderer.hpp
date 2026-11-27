@@ -59,6 +59,10 @@ public:
     // EnvironmentRenderer: "ecosystem"; wants a scene whose ecosystem block is active; encodes compute, resolve and
     // sprites for the frame.
     [[nodiscard]] std::string_view name() const override { return "ecosystem"; }
+    // ADR-2200: Full only -- it simulates its hosts on the GPU inside encode, so hiding it would change what it simulates.
+    [[nodiscard]] DraftDeclaration draftDeclaration() const override {
+        return {"ecosystem", "Ecosystem", DraftTreatment::Full, "", draftBit(DraftTreatment::Full)};
+    }
     [[nodiscard]] bool wants(const scene::Scene& scene) const override;
     void encode(const EnvironmentFrame& frame) override;
 

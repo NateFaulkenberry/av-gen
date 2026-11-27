@@ -1,0 +1,60 @@
+// ADR-2200: the Draft view's vocabulary and the offline promise. Every heavy feature's declaration is checked on a
+// live renderer (tests/rendering/test_draft_view_gpu.cpp, A7b): the renderers' headers need the GPU headers.
+
+#include "rendering/draft.hpp"
+#include "rendering/quality_policy.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+using namespace avgen::rendering;
+
+TEST_CASE("view modes and treatments round-trip their names", "[draft][adr2200]") {
+    for (const auto m : {ViewMode::Full, ViewMode::Draft}) {
+        CHECK(viewModeFromName(viewModeName(m)) == m);
+    }
+    for (const auto t : {DraftTreatment::Full, DraftTreatment::Reduced, DraftTreatment::StandIn, DraftTreatment::Hidden}) {
+        CHECK(draftTreatmentFromName(draftTreatmentName(t)) == t);
+    }
+    CHECK_FALSE(viewModeFromName("preview").has_value()); // the tier's name is not a view
+    CHECK_FALSE(viewModeFromName("editor").has_value());
+    CHECK_FALSE(draftTreatmentFromName("off").has_value());
+}
+
+TEST_CASE("a treatment resolves to Full in Full, to a supported override, else to the default", "[draft][adr2200]") {
+    const DraftDeclaration d{"volume", "Volumetric fog", DraftTreatment::Reduced, "height fog only",
+                             static_cast<std::uint8_t>(draftBit(DraftTreatment::Full) | draftBit(DraftTreatment::Reduced) |
+                                                       draftBit(DraftTreatment::StandIn))};
+    REQUIRE(d.valid());
+    DraftRequest r;
+    CHECK(resolveDraftTreatment(d, r) == DraftTreatment::Full);
+    r.overrides = {{"volume", DraftTreatment::StandIn}};
+    CHECK(resolveDraftTreatment(d, r) == DraftTreatment::Full); // overrides never act in Full
+    r.mode = ViewMode::Draft;
+    CHECK(resolveDraftTreatment(d, r) == DraftTreatment::StandIn);
+    r.overrides = {{"volume", DraftTreatment::Hidden}}; // not implemented: the default stands
+    CHECK(resolveDraftTreatment(d, r) == DraftTreatment::Reduced);
+    r.overrides = {{"clouds", DraftTreatment::Full}};   // another feature's override
+    CHECK(resolveDraftTreatment(d, r) == DraftTreatment::Reduced);
+}
+
+TEST_CASE("a malformed declaration is invalid", "[draft][adr2200]") {
+    CHECK_FALSE(DraftDeclaration{"", "X", DraftTreatment::Full, "", draftBit(DraftTreatment::Full)}.valid());
+    CHECK_FALSE(DraftDeclaration{"x", "", DraftTreatment::Full, "", draftBit(DraftTreatment::Full)}.valid());
+    CHECK_FALSE(DraftDeclaration{"x", "X", DraftTreatment::Hidden, "", draftBit(DraftTreatment::Full)}.valid());
+    CHECK_FALSE(DraftDeclaration{"x", "X", DraftTreatment::Full, "", draftBit(DraftTreatment::Hidden)}.valid());
+    // a StandIn offered with nothing named to stand in
+    CHECK_FALSE(DraftDeclaration{"x", "X", DraftTreatment::StandIn, "",
+                                 static_cast<std::uint8_t>(draftBit(DraftTreatment::Full) | draftBit(DraftTreatment::StandIn))}
+                    .valid());
+}
+
+TEST_CASE("the offline policy is uncompromised only in the Full view", "[draft][adr2200]") {
+    QualityPolicy p = QualityPolicy::forTier(QualityTier::Offline);
+    CHECK(p.view == ViewMode::Full);
+    CHECK(p.assertOfflineIsUncompromised());
+    p.view = ViewMode::Draft;
+    CHECK_FALSE(p.assertOfflineIsUncompromised());
+    QualityPolicy live = QualityPolicy::forTier(QualityTier::Realtime);
+    live.view = ViewMode::Draft; // the predicate speaks only about Offline
+    CHECK(live.assertOfflineIsUncompromised());
+}

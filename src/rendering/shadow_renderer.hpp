@@ -19,6 +19,7 @@
 // The cascade maths lives in rendering/shadow_math.hpp, free of any GPU type, so the tests check
 // it against a CPU reference without a device.
 
+#include "rendering/draft.hpp"
 #include "core/error.hpp"
 #include "rendering/render_quality.hpp"
 #include "rendering/shadow_math.hpp"
@@ -81,6 +82,13 @@ struct ShadowStats {
 
 class ShadowRenderer {
 public:
+    // ADR-2200: shadows in Draft. Reduced = one cascade in a 1024 atlas with plain filtering (a ceiling: never more than
+    // the live ladder already gives); Hidden = no shadow views at all.
+    [[nodiscard]] static constexpr DraftDeclaration draftDeclaration() {
+        return {"shadows", "Shadows", DraftTreatment::Reduced, "",
+                static_cast<std::uint8_t>(draftBit(DraftTreatment::Full) | draftBit(DraftTreatment::Reduced) |
+                                          draftBit(DraftTreatment::Hidden))};
+    }
     ShadowRenderer(gpu::Context& context);
     ~ShadowRenderer();
     ShadowRenderer(const ShadowRenderer&) = delete;

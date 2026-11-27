@@ -275,6 +275,10 @@ struct AppOptions {
     // A/B attribution: comma-separated phases to switch off for this run
     // (shadows, ao, volume, post). Logged at start-up so a run's own output proves which arm it is.
     std::string disablePasses;
+    // ADR-2200: the view the live renderer draws, `full` (default) or `draft`, with optional per-feature treatments
+    // (`--draft-feature clouds=hidden`). A render job builds its own renderer and is never in Draft.
+    std::string viewMode;
+    std::vector<std::string> draftFeatures;
     // ADR-113, the A/B protocol. `abArm` names one phase to compare against the baseline by running
     // A/B/A/B *in this process* -- interleaved, so a machine that drifts during the session charges
     // the drift to both arms instead of to the change. Cross-session comparison is not offered:

@@ -31,6 +31,7 @@
 // object identifier) uses the ADR-035 auxiliary targets when the caller supplies them in
 // PostFrameInputs, and silently falls back to the luminance-only behaviour when it does not.
 
+#include "rendering/draft.hpp"
 #include "core/error.hpp"
 #include "gpu/transient_pool.hpp"
 #include "scene/camera.hpp"
@@ -135,6 +136,12 @@ struct PostCapture {
 
 class PostProcessor {
 public:
+    // ADR-2200: motion blur and depth of field in Draft: Hidden (the live gates closed). Bloom, grade and FXAA stay
+    // Full -- they are cheap and they carry the look.
+    [[nodiscard]] static constexpr DraftDeclaration motionBlurDofDraftDeclaration() {
+        return {"motionBlurDof", "Motion blur and DoF", DraftTreatment::Hidden, "",
+                static_cast<std::uint8_t>(draftBit(DraftTreatment::Full) | draftBit(DraftTreatment::Hidden))};
+    }
     PostProcessor(gpu::Context& context, gpu::ShaderLibrary& shaders);
     [[nodiscard]] Result<void> init();
     [[nodiscard]] Result<void> reload();

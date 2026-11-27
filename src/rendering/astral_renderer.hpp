@@ -52,6 +52,10 @@ public:
                                     wgpu::TextureFormat depthFormat);
 
     [[nodiscard]] std::string_view name() const override { return "astral"; }
+    // ADR-2200: Full only -- its cost lever (astralTier) simulates fewer particles, which Draft may not do.
+    [[nodiscard]] DraftDeclaration draftDeclaration() const override {
+        return {"astral", "Astral", DraftTreatment::Full, "", draftBit(DraftTreatment::Full)};
+    }
     [[nodiscard]] bool wants(const scene::Scene& scene) const override;
     void encode(const EnvironmentFrame& frame) override;
     [[nodiscard]] Result<void> reload(gpu::ShaderLibrary& shaders) override;

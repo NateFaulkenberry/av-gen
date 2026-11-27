@@ -19,6 +19,7 @@
 // block, 3 = the scene depth texture, 4 = the half-res volume texture (the composite pass; the
 // march pass binds its own target's placeholder view, which it never reads).
 
+#include "rendering/draft.hpp"
 #include "core/error.hpp"
 #include "core/time.hpp"
 #include "gpu/render_target.hpp"
@@ -123,6 +124,13 @@ static_assert(sizeof(VolumeUniforms) == 16 * (12 + 1 + world::kMaxMedia * world:
 
 class VolumeRenderer {
 public:
+    // ADR-2200: the volumetric march in Draft. Reduced = the Preview tier's quarter resolution and half the steps;
+    // StandIn = the march skipped, the analytic height-fog term (height_fog.wgsl, the same profile) left on its own.
+    [[nodiscard]] static constexpr DraftDeclaration draftDeclaration() {
+        return {"volume", "Volumetric fog", DraftTreatment::Reduced, "height fog only",
+                static_cast<std::uint8_t>(draftBit(DraftTreatment::Full) | draftBit(DraftTreatment::Reduced) |
+                                          draftBit(DraftTreatment::StandIn))};
+    }
     VolumeRenderer(gpu::Context& context, gpu::ShaderLibrary& shaders);
     ~VolumeRenderer();
     VolumeRenderer(const VolumeRenderer&) = delete;
@@ -160,6 +168,9 @@ public:
 
     // Per frame, before encode(): sizes the half-res target, resolves the density/colour field
     // names to slots and writes the uniforms. Does nothing (and clears the stats) when off.
+    // ADR-2200: the Draft StandIn. On, the march draws nothing and the composite runs for the froxel grid alone
+    // (SceneRenderer calls update only when the grid is on). Off, as before.
+    void setMarchSkipped(bool on) { marchSkipped_ = on; }
     void update(const scene::Scene& scene, const FrameTime& time, std::uint32_t width, std::uint32_t height,
                 const wgpu::TextureView& sceneDepth, const FieldUniforms* fields = nullptr,
                 std::uint32_t particleGlowSystems = 0,
@@ -181,6 +192,7 @@ public:
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
+    bool marchSkipped_ = false;
     VolumeStats stats_;
 };
 
