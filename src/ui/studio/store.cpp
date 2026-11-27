@@ -23,7 +23,7 @@ std::vector<const Notification*> NotificationsSlice::toasts(Clock::time_point no
 
 const AgentTask* AgentsSlice::active() const {
     for (const AgentTask& t : tasks) {
-        if (t.state != "done" && t.state != "rolled back" && t.state != "failed" && t.state != "cancelled") {
+        if (!t.finished) {
             return &t;
         }
     }
