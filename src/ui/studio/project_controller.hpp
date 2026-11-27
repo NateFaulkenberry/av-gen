@@ -49,9 +49,6 @@ struct ProjectHooks {
     std::function<void(const std::string&)> initialPrompt;
     // Who else could have closed the project ("the assistant" while it has a task), or "" when nobody else did.
     std::function<std::string()> otherActor;
-    // Work with no project file the person may want to keep (an --audio run, audio opened on the built-in scene): the
-    // Scratch banner, "not saved". Optional.
-    std::function<bool()> scratch;
     // The open project's load warnings and unresolved references, as project.open reports them, for a project made
     // current outside the controller (the legacy menus, --project): its degraded banner. Optional.
     std::function<OpenRecord()> currentOpenRecord;
@@ -99,6 +96,11 @@ public:
     void dismissCheck() { check_ = nullptr; }
     // A flow ended "choose another name": the New-project (or Save-a-copy) sheet should open again.
     [[nodiscard]] bool takeReopenSheet();
+    // ---- landing (the shell lands; A1 owns the rules) ----
+    // A project this controller just created: hand it to StudioShell::pendingLanding before the shell draws.
+    [[nodiscard]] std::optional<shell::WorkspaceId> takeLanding();
+    // The rule for every other landing (plan section 3), for StudioShell::landing.setRule.
+    [[nodiscard]] shell::LandingRule landingRule();
     void dismissDegraded() { degradedDismissed_ = true; }
     void dismissClosedNotice() { closedBy_.reset(); }
 
@@ -121,6 +123,7 @@ private:
     bool start(std::unique_ptr<ProjectFlow> flow, const char* what);
     void finished(const FlowStep& step);
     void landOn(const std::filesystem::path& file, bool created);
+    void workspaceChanged(const std::string& file, shell::WorkspaceId id);
     [[nodiscard]] SessionFacts sessionFacts() const;
     [[nodiscard]] StudioFacts studioFacts() const;
 
@@ -149,7 +152,7 @@ private:
     bool wasOpen_ = false;
     std::string lastFile_;      // the project the store last reported
     std::string expectedFile_;  // a project our own flow just made current, until the store reports it
-    shell::WorkspaceId lastWorkspace_ = shell::WorkspaceId::Home;
+    std::optional<shell::WorkspaceId> landing_; // where a project this controller created lands
     nlohmann::json projectState_ = nullptr;
     std::uint64_t stateKey_ = 0; // generation x revisions the cached project.get_state belongs to
     bool stateInFlight_ = false;

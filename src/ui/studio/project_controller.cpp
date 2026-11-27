@@ -117,9 +117,18 @@ ProjectController::ProjectController(session::SessionClient& client, StudioStore
         hooks_.now = [] { return std::int64_t{0}; };
     }
     store_->prefs.manualOnly = settings_.manualOnly;
+    std::weak_ptr<bool> alive = alive_;
+    store_->onWorkspaceChanged = [this, alive](const std::string& file, shell::WorkspaceId id) {
+        if (alive.lock()) {
+            workspaceChanged(file, id);
+        }
+    };
 }
 
-ProjectController::~ProjectController() { alive_.reset(); }
+ProjectController::~ProjectController() {
+    alive_.reset();
+    store_->onWorkspaceChanged = nullptr;
+}
 
 bool ProjectController::isExample(const fs::path& file) const {
     const fs::path n = file.lexically_normal();
@@ -238,14 +247,54 @@ bool ProjectController::takeReopenSheet() {
     return r;
 }
 
+// The shell lands every project that becomes current (StudioShell::draw, on the store's generation) through the rule
+// below; a project this controller just created goes to Create (Edit when manual-only) through `takeLanding`.
 void ProjectController::landOn(const fs::path& file, bool created) {
-    LandingInput in;
-    in.created = created;
-    in.manualOnly = settings_.manualOnly;
-    in.lastWorkspace = recent_->lastWorkspace(file);
-    const shell::WorkspaceDef* def = shell::findWorkspace(landingWorkspace(in));
-    (void)store_->setWorkspace(def != nullptr ? def->id : shell::WorkspaceId::Overview);
-    lastWorkspace_ = store_->workspace.current;
+    (void)file;
+    if (created) {
+        LandingInput in;
+        in.created = true;
+        in.manualOnly = settings_.manualOnly;
+        if (const shell::WorkspaceDef* def = shell::findWorkspace(landingWorkspace(in))) {
+            landing_ = def->id;
+        }
+    }
+}
+
+std::optional<shell::WorkspaceId> ProjectController::takeLanding() {
+    auto l = landing_;
+    landing_.reset();
+    return l;
+}
+
+shell::LandingRule ProjectController::landingRule() {
+    std::weak_ptr<bool> alive = alive_;
+    return [this, alive](const shell::LandingContext& c) -> std::optional<shell::WorkspaceId> {
+        if (!alive.lock()) {
+            return std::nullopt;
+        }
+        LandingInput in;
+        in.created = c.event == shell::LandingEvent::NewProject;
+        in.manualOnly = c.manualOnly;
+        if (c.event == shell::LandingEvent::ReturnedFromPerform && c.leftForPerform) {
+            in.returningFrom = std::string(shell::workspace(*c.leftForPerform).key);
+        }
+        if (store_->session.projectOpen()) {
+            in.lastWorkspace = recent_->lastWorkspace(store_->session.project.file);
+        }
+        const shell::WorkspaceDef* def = shell::findWorkspace(landingWorkspace(in));
+        return def != nullptr ? std::optional<shell::WorkspaceId>(def->id) : std::nullopt;
+    };
+}
+
+void ProjectController::workspaceChanged(const std::string& file, shell::WorkspaceId id) {
+    // The workspace each project was left in (plan Q-N8), for its next landing. Home and Perform are not places a
+    // project is left in.
+    if (file.empty() || id == shell::WorkspaceId::Home || id == shell::WorkspaceId::Perform) {
+        return;
+    }
+    recent_->setLastWorkspace(file, std::string(shell::workspace(id).key));
+    (void)recent_->save();
 }
 
 void ProjectController::finished(const FlowStep& step) {
@@ -359,7 +408,7 @@ void ProjectController::service() {
                 lastOpen_ = std::move(rec);
             }
             degradedDismissed_ = false;
-            landOn(file, false);
+
             if (hooks_.otherActor) {
                 if (std::string who = hooks_.otherActor(); !who.empty()) {
                     who[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(who[0])));
@@ -374,14 +423,6 @@ void ProjectController::service() {
         closingOurselves_ = false;
         projectState_ = nullptr;
         stateKey_ = 0;
-    }
-    // The workspace each project was left in (plan Q-N8), for its next landing.
-    if (!file.empty() && store_->workspace.current != lastWorkspace_) {
-        lastWorkspace_ = store_->workspace.current;
-        if (lastWorkspace_ != shell::WorkspaceId::Home && lastWorkspace_ != shell::WorkspaceId::Perform) {
-            recent_->setLastWorkspace(file, std::string(shell::workspace(lastWorkspace_).key));
-            (void)recent_->save();
-        }
     }
     // project.get_state for Overview, once per project revision; never in steady state.
     if (!file.empty()) {
@@ -416,7 +457,7 @@ StudioFacts ProjectController::studioFacts() const {
     }
     f.closedBy = closedBy_;
     f.exampleFiles = exampleFiles_;
-    f.scratchRun = hooks_.scratch && hooks_.scratch();
+    f.scratchRun = store_->workspace.scratch; // the person chose to work without a project (the shell's Home)
     f.perform = store_->show.performanceMode;
     f.jobsActive = static_cast<int>(store_->jobs.unfinished);
     f.agentTasksActive = store_->agents.active() != nullptr ? 1 : 0;

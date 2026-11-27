@@ -1652,12 +1652,19 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     if (create_ != nullptr) {
         create_->update(); // every frame, whichever workspace shows: the journal, the agents slice, the project reset
         host.drawWorkspace = [this](ui::shell::WorkspaceId id, ImGuiID dockspace, bool rebuild) {
-            if (id != ui::shell::WorkspaceId::Create) {
-                return false;
+            if (id == ui::shell::WorkspaceId::Create) {
+                create_->draw(dockspace, rebuild);
+                return true;
             }
-            create_->draw(dockspace, rebuild);
-            return true;
+            // ADR-2275 (A1): Overview.
+            return projectUi_ != nullptr && ui::studio::drawProjectWorkspace(*projectUi_, *store_, projectSurfaces_,
+                                                                             projectSurfaceHost(), id, dockspace);
         };
+    }
+    if (projectUi_ != nullptr) {
+        if (const auto landing = projectUi_->takeLanding()) {
+            shell_.pendingLanding = *landing; // a project the person just created lands in Create (Edit, manual-only)
+        }
     }
     host.recentProjects = panel_->recentProjects;
     for (const auto& [topic, title] : {std::pair{"start/welcome", "Help Contents"},
@@ -1694,9 +1701,12 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     facts.playing = snapshot.playing();
     facts.message = panel_->statusMessage();
     shell_.draw(host, facts);
+}
+
 // ADR-2272: the project experience on the operator session. Its flows call the engine only through `operatorClient_`;
 // the hooks are the Application bookkeeping a project that became current needs (the same as rememberProject's
-// callers do), the outputs written before a save, and, on this API level, Close as the host's own reset.
+// callers do), the outputs written before a save, and, on this API level, Close as the host's own reset. The File
+// commands, Open Recent and the Examples menu run through it; the shell lands projects by its rules.
 void Application::initProjectExperience() {
     if (operatorClient_ == nullptr || store_ == nullptr || panel_ == nullptr) {
         return;
@@ -1716,7 +1726,6 @@ void Application::initProjectExperience() {
         refreshWindowTitle();
     };
     hooks.beforeWrite = [this] { storeOutputsToProject(); };
-    hooks.scratch = [this] { return engine_->projectPath().empty() && engine_->hasAudio(); };
     hooks.currentOpenRecord = [this] {
         ui::studio::OpenRecord rec;
         rec.warnings = engine_->projectWarnings();
@@ -1729,6 +1738,7 @@ void Application::initProjectExperience() {
     };
     hooks.clearSession = [this] {
         engine_->newProject(); // the project-switch reset (ADR-1390) clears the history and the editor's state
+        store_->setScratch(false);
         refreshWindowTitle();
     };
     hooks.otherActor = [this] {
@@ -1742,6 +1752,85 @@ void Application::initProjectExperience() {
     };
     projectUi_ = std::make_unique<ui::studio::ProjectController>(*operatorClient_, *store_, recent_, panel_->examples,
                                                                  std::move(settings), std::move(hooks));
+    shell_.landing.setRule(projectUi_->landingRule());
+
+    // The File commands are the project flows (ADR-2294's registry): one path each, no legacy alias.
+    namespace cmd = ui::shell::cmd;
+    const auto gate = [this](ui::studio::ActionGate ui::studio::AppState::*which) {
+        return [this, which] {
+            const ui::studio::ActionGate g = projectUi_ != nullptr ? projectUi_->appState().*which
+                                                                   : ui::studio::ActionGate{false, "starting"};
+            return g.enabled ? ui::session::Gate::ok()
+                             : ui::session::Gate{ui::session::GateState::Disabled, g.reason, {}};
+        };
+    };
+    using ui::studio::AppState;
+    commands_.rebind(cmd::kNewProject, [this] { ui::studio::openNewProjectSheet(projectSurfaces_); },
+                     gate(&AppState::newProject));
+    commands_.rebind(cmd::kOpenProject, [this] {
+        window_->openFileDialog(platform::Window::DialogKind::Any, [this](std::string path) {
+            if (!path.empty()) {
+                (void)projectUi_->open(path);
+            }
+        });
+    }, gate(&AppState::open));
+    commands_.rebind(cmd::kSaveProject, [this] {
+        if (projectUi_->appState().scratch) {
+            ui::studio::openSaveAsSheet(projectSurfaces_, "Untitled");
+        } else {
+            (void)projectUi_->save();
+        }
+    }, [this] {
+        const ui::studio::AppState s = projectUi_->appState();
+        const ui::studio::ActionGate g = s.scratch ? s.saveAs : s.save;
+        return g.enabled ? ui::session::Gate::ok() : ui::session::Gate{ui::session::GateState::Disabled, g.reason, {}};
+    });
+    commands_.rebind(cmd::kSaveProjectAs, [this] {
+        const std::string name = projectUi_->appState().name;
+        ui::studio::openSaveAsSheet(projectSurfaces_, name.empty() ? std::string("Untitled") : name + " copy");
+    }, gate(&AppState::saveAs));
+    ui::shell::Command close;
+    close.id = "file.close_project";
+    close.label = "Close Project";
+    close.category = "File";
+    close.menu = "File";
+    close.section = 0;
+    close.help = "close the project and go Home";
+    if (const auto chord = ui::shell::KeyChord::parse("Cmd+Shift+W")) {
+        close.keys = {*chord};
+    }
+    close.run = [this] { (void)projectUi_->close(); };
+    close.gate = gate(&AppState::close);
+    if (auto r = commands_.add(close); !r) {
+        close.keys.clear(); // the chord is taken in this build: the menu item and the palette still reach it
+        if (auto again = commands_.add(close); !again) {
+            log::warn("studio: {}", again.error().message);
+        }
+    }
+    ui::shell::Command import;
+    import.id = "file.import";
+    import.label = "Import into Project...";
+    import.category = "File";
+    import.menu = "File";
+    import.section = 2;
+    import.help = "copy a model, environment, texture or audio file into this project";
+    import.run = [this] {
+        window_->openFileDialog(platform::Window::DialogKind::Any, [this](std::string path) {
+            if (!path.empty()) {
+                ui::studio::ImportRequest r;
+                r.files = {path};
+                (void)projectUi_->importFiles(std::move(r));
+            }
+        });
+    };
+    import.gate = gate(&AppState::import);
+    if (auto r = commands_.add(import); !r) {
+        log::warn("studio: {}", r.error().message);
+    }
+    // Open Recent, the Examples menu and Go to Anything's recent projects open through the controller.
+    panel_->onOpenRecent = [this](const std::filesystem::path& path) { (void)projectUi_->openRecent(path); };
+    panel_->onOpenExample = [this](const ExampleInfo& ex) { (void)projectUi_->open(ex.file, true); };
+
     panel_->settings.defaultProjectsFolder = ui::session::defaultProjectsFolder().string();
     panel_->settings.onManualOnlyChanged = [this](bool on) {
         if (projectUi_ != nullptr) {
@@ -1761,10 +1850,7 @@ void Application::initProjectExperience() {
     };
 }
 
-void Application::drawProjectExperience() {
-    if (projectUi_ == nullptr || store_ == nullptr || window_ == nullptr) {
-        return;
-    }
+ui::studio::SurfaceHost Application::projectSurfaceHost() {
     ui::studio::SurfaceHost host;
     host.pickProjectFile = [this](std::function<void(std::string)> done) {
         window_->openFileDialog(platform::Window::DialogKind::Any, std::move(done));
@@ -1784,17 +1870,29 @@ void Application::drawProjectExperience() {
         if (bool* slot = panel_->layout().slot("Settings"); slot != nullptr) {
             *slot = true;
         }
-    };
-    host.openHelp = [this] {
-        if (bool* slot = panel_->layout().slot("Help"); slot != nullptr) {
-            *slot = true;
+        if (panel_->onRevealAdvanced) {
+            panel_->onRevealAdvanced(); // Settings lives in Advanced until the shell has its own
         }
     };
+    host.openHelp = [this] { panel_->openHelpTopic("start/welcome"); };
+    host.continueWithoutProject = [this] {
+        store_->setScratch(true);
+        (void)store_->setWorkspace(ui::shell::WorkspaceId::Advanced);
+    };
+    host.modals = &shell_.modals();
+    return host;
+}
+
+// After the shell: Home, the banners and the sheets. Overview is drawn by the shell's workspace hook.
+void Application::drawProjectExperience() {
+    if (projectUi_ == nullptr || store_ == nullptr || window_ == nullptr) {
+        return;
+    }
     // The new projects folder follows the setting (a change applies to the next New project).
     projectUi_->setProjectsLocation(settings_.studio.projectsLocation.empty()
                                         ? ui::session::defaultProjectsFolder()
                                         : std::filesystem::path(settings_.studio.projectsLocation));
-    ui::studio::drawProjectSurfaces(*projectUi_, *store_, projectSurfaces_, host, ImGui::GetFrameHeight());
+    ui::studio::drawProjectSurfaces(*projectUi_, *store_, projectSurfaces_, projectSurfaceHost());
 }
 
 int Application::runAiTask() {
@@ -2529,7 +2627,6 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         panel_->onOpenScene = dialog(platform::Window::DialogKind::Scene);
         panel_->onOpenEnvironment = dialog(platform::Window::DialogKind::Environment);
         panel_->onOrbScene = [this] { engine_->loadOrbScene(); };
-        panel_->onOpenProject = dialog(platform::Window::DialogKind::Any);
         panel_->onOpenShader = dialog(platform::Window::DialogKind::Shader);
         panel_->onOpenPostShader = [this] {
             window_->openFileDialog(platform::Window::DialogKind::Shader, [this](std::string path) {
@@ -2569,26 +2666,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         };
         panel_->onAddGltfNode = addAssetNode(scene::NodeKind::Gltf, platform::Window::DialogKind::Scene);
         panel_->onAddSceneNode = addAssetNode(scene::NodeKind::Scene, platform::Window::DialogKind::Any);
-        auto saveTo = [this](const std::filesystem::path& path) { saveProjectTo(path); };
-        // Save As takes its own copies. Cmd+S (`onSaveProjectHere`) still writes in place, because
-        // re-copying every asset on every save would be a different command wearing the same name.
-        panel_->onSaveProject = [this] {
-            window_->saveFileDialog(platform::Window::SaveKind::Project, [this](std::string path) {
-                if (path.empty()) {
-                    return;
-                }
-                saveProjectAsCopyTo(std::filesystem::path(path));
-            });
-        };
-        panel_->onSaveProjectHere = [this, saveTo] {
-            if (!engine_->projectPath().empty()) {
-                saveTo(engine_->projectPath());
-            }
-        };
-        // ADR-2272 (plan Q-N2, decision D5): File > New makes a project at a path, never untitled work. The sheet's
-        // flow runs the close gate itself, through the operator session.
-        panel_->onNewProject = [this] { ui::studio::openNewProjectSheet(projectSurfaces_); };
-        panel_->onOpenRecent = [this](const std::filesystem::path& path) { loadAny(path); };
+        // ADR-2272: File > Save Project and Save Project As are the project flows (initProjectExperience).
         panel_->onExportBundle = [this] {
             window_->saveFileDialog(platform::Window::SaveKind::Project, [this](std::string path) {
                 if (path.empty()) {
@@ -2617,7 +2695,6 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         } else {
             log::warn("examples: {}", examples.error().message);
         }
-        panel_->onOpenExample = [this](const ExampleInfo& ex) { loadAny(ex.file); };
         initStudioShell();
         initProjectExperience();
         // Opening a lab is opening its fixture *and* selecting what to look at while it is open.
@@ -3635,12 +3712,14 @@ void Application::serviceOpenSequence(int framesRendered) {
         const std::string name = item.substr(8);
         const auto it = std::find_if(panel_->examples.begin(), panel_->examples.end(),
                                      [&](const ExampleInfo& ex) { return ex.name == name; });
-        if (it == panel_->examples.end() || !panel_->onOpenExample) {
+        if (it == panel_->examples.end()) {
             log::error("open-sequence: no example named '{}'", name);
             return;
         }
+        // The measurement opens directly, as it always has: the project flows are asynchronous and would let the
+        // next item start before this one had loaded.
         log::info("open-sequence: File > Examples > {}", name);
-        panel_->onOpenExample(*it);
+        loadAny(it->file);
     } else {
         log::info("open-sequence: open {}", item);
         loadAny(std::filesystem::path(item));
@@ -4126,26 +4205,6 @@ void Application::servicePanelJob() {
 // modal's Yes all come through here, so "what counts as a successful save" cannot have two answers
 // (ADR-440) -- and `Engine::saveProject` is what clears the dirty state, so the gate reading
 // `revisions().dirty()` afterwards is reading the save's own verdict rather than a second one.
-// Save As, with copies. The bookkeeping below is `saveProjectTo`'s, because "what counts as a
-// successful save" must not grow a second answer (ADR-440) -- only the writing differs.
-void Application::saveProjectAsCopyTo(const std::filesystem::path& path) {
-    storeOutputsToProject();
-    if (auto r = engine_->saveProjectAsCopy(path); !r) {
-        log::error("save project as: {}", r.error().message);
-        if (panel_ != nullptr) {
-            panel_->setStatus(r.error().message);
-        }
-        return;
-    }
-    const auto written = engine_->projectPath();
-    if (panel_ != nullptr) {
-        panel_->setStatus("saved " + written.filename().string() + " with its own assets");
-    }
-    rememberProject(written);
-    dirtyTouches_.restart();
-    refreshWindowTitle();
-}
-
 void Application::saveProjectTo(const std::filesystem::path& path) {
     storeOutputsToProject();
     if (auto r = engine_->saveProject(path); !r) {

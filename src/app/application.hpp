@@ -502,9 +502,6 @@ private:
     // Writes the project, reporting whether anything reached the disk. Shared by Cmd-S and by the
     // modal's Yes, so the two cannot disagree about what a successful save is.
     void saveProjectTo(const std::filesystem::path& path);
-    // Save As: the project plus its own copies of every asset, and the session re-opened on
-    // the copy so later edits cannot reach back into where it was saved from.
-    void saveProjectAsCopyTo(const std::filesystem::path& path);
     // Save As on behalf of the modal: the native dialog is asynchronous, so the gate stays in
     // `AwaitingSave` until its callback arrives and a cancel there cancels the whole close.
     void saveProjectAsForGate();
@@ -969,6 +966,7 @@ private:
     // ADR-2272: the project experience, once the operator session and the examples exist; drawn in the UI frame.
     void initProjectExperience();
     void drawProjectExperience();
+    [[nodiscard]] ui::studio::SurfaceHost projectSurfaceHost();
     // ADR-1562: one frame of the startup "compiling shaders" screen (the pipeline wait hook).
     void drawCompilingScreen(const gpu::PipelineCompileProgress& progress);
     bool bootQuitRequested_ = false;
