@@ -1,7 +1,15 @@
 #!/usr/bin/env python3
 """Neon Dreams: write the scene and the project (iteration 3: the Lowlight Mooring from the art agent's layout).
 
-    python3 examples/neon-dreams/build.py [--out DIR] [--audio DIR] [--palette uv] [--name N] [--no-clouds]
+    python3 examples/neon-dreams/build.py [--out DIR | --project DIR [--force]] [--audio DIR] [--palette uv] [--name N]
+                                          [--no-clouds]
+
+115 Stage B: inputs are found from the repository (the cast in assets/aliens, the stems in
+assets/audio/stems/sabertooth), the first build of a fresh checkout writes the film's own -nd cast (it used to fall back
+to the stock clips silently) and stops if those files are missing, --project DIR writes a project that can live outside
+the repository (nd_project.py: a rebuild keeps its authored layer), and the named views and ranges (views.json) are
+checked against the baked camera and copied beside the project. art/population.json's `crowd` block (crowd_plan.py) is
+data for the crowd navigation system; nothing here reads it.
 
 Reads art/layout.json (instances of the kit in examples/neon-dreams/meshes, lights, inhabitants, beams, vehicles, the
 journey's waypoints) and art/cloud_design.json (lobe masses, far towers, the 16 glows, the sea, the moon), both in the
@@ -40,13 +48,37 @@ import nd_ufo as NU  # noqa: E402  (iteration 17, owner msg 258: UFO fly-bys)
 import nd_fireworks as NFW  # noqa: E402  (iteration 14, owner msg 206: fireworks on the crashes)
 import nd_band as NB  # noqa: E402  (iteration 12, owner msg 149: the band, its spots and beams)
 import nd_camera as NCAM  # noqa: E402  (iteration 13, owner msg 178: the journey camera baked C2-smooth)
+import nd_project as NP  # noqa: E402  (115 Stage B, D4: the generated and authored layers of a project)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SABERTOOTH = os.path.expanduser("~/Desktop/sabertooth")
+ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))   # the repository
+# 115 Stage B: every input is found from the repository, never from a home folder. The Sabertooth mix and its nine
+# stems live in the gitignored assets/audio/stems/sabertooth (tools/link-worktree-assets.sh links them into a worktree;
+# --audio DIR reads them elsewhere).
+SABERTOOTH = os.path.join(ROOT, "assets", "audio", "stems", "sabertooth")
 SONG = 70.18  # seconds
 ART = os.path.join(HERE, "art")
-MESH = "../meshes/"                  # relative to the scene folder
-ALIENS = "../../../assets/aliens/"   # gitignored commercial cast (symlinked from the main checkout); never committed
+ALIENS_DIR = os.path.join(ROOT, "assets", "aliens")   # gitignored commercial cast; referenced by path, never committed
+OUT = os.path.join(HERE, "scene")   # the folder the scene is written to (--out / --project); set_out() moves it
+MESH = "../meshes/"                  # relative to the scene folder (set_out() recomputes it for another folder)
+ALIENS = "../../../assets/aliens/"   # likewise
+
+
+def rel_dir(path, out):
+    """`path` as the scene in `out` must name it: relative, with a trailing slash, '/' separators."""
+    return os.path.relpath(path, out).replace(os.sep, "/") + "/"
+
+
+def set_out(out):
+    """115 Stage B (--project): the scene's asset paths are relative to the folder it is written to, so a project
+    outside the repository names the same files. The default folder (scene/) gives the strings the film always had."""
+    global OUT, MESH, ALIENS
+    OUT = os.path.abspath(out)
+    MESH = rel_dir(os.path.join(HERE, "meshes"), OUT)
+    ALIENS = rel_dir(ALIENS_DIR, OUT)
+    FL.PLUME = MESH + "props/jet_plume.glb"
+    NU.UFO_ASSET = rel_dir(os.path.join(ROOT, "assets", "imported"), OUT) + "ufo.gltf"
+    NU.BELLY_ASSET = MESH + "vehicles/ufo_belly_%s.glb"
 
 
 def r3(v):
@@ -443,9 +475,12 @@ SPEEDS = (0.92, 1.0, 1.08)        # and its few clip rates, for the same reason
 
 # msg 170: the art's derived cast files (blender/nd_poses.py: the pack's clips + mirrored copies + authored ones), when
 # every one of them has been made; else the pack's own files and each figure's stock `anim_clip`
-ND_SUFFIX = "" if os.environ.get("ND_STOCK") else ("-nd" if all(
-    os.path.exists(os.path.join(HERE, "scene", ALIENS, c + "-nd.glb")) for c in
-    ("alien-scout", "alien-elder", "alien-diver", "alien-pilot", "alien-ranger", "alien-trooper")) else "")
+# 115 Stage B (F1): the test used to go through scene/../../../assets, which does not resolve on a fresh checkout where
+# scene/ does not exist yet, so the first build silently wrote the whole cast on the stock clips. It now looks in
+# assets/aliens itself, and a missing -nd set stops the build (check_cast) instead of falling back.
+ND_STOCK = bool(os.environ.get("ND_STOCK"))   # an explicit request for the pack's own files (an A/B, not the film)
+ND_MISSING = [c for c in CAST if not os.path.exists(os.path.join(ALIENS_DIR, c + "-nd.glb"))]
+ND_SUFFIX = "" if ND_STOCK or ND_MISSING else "-nd"
 NC.SUFFIX = ND_SUFFIX
 
 
@@ -453,7 +488,7 @@ def clip_lengths():
     """Clip seconds per clip name, read from one cast GLB (the pack is shared); {} without the assets."""
     import struct
     try:
-        with open(os.path.join(HERE, "scene", ALIENS, CAST[0] + ND_SUFFIX + ".glb"), "rb") as f:
+        with open(os.path.join(ALIENS_DIR, CAST[0] + ND_SUFFIX + ".glb"), "rb") as f:
             b = f.read()
     except OSError:
         return {}
@@ -951,7 +986,7 @@ def glb_clip_len(path, clip):
 def band(state="uv"):
     if BAND.get("state") != state:
         NB.CAM_AT = lambda t: camera().at(t)[0]   # it14 (msg 222): the wave seen only near the stage
-        out = NB.build(LAYOUT, os.path.join(HERE, "scene"), os.path.normpath(os.path.join(HERE, "..", "..")),
+        out = NB.build(LAYOUT, OUT, ROOT,
                        lambda k: pal(k, state), r3, glb_clip_len, SONG)
         BAND.clear()
         BAND.update(dict(zip(("nodes", "lights", "beams", "tracks", "routes", "actors", "info"), out)), state=state)
@@ -1911,15 +1946,21 @@ def interpolate_key(a, b, t):
     return {"time": round(t, 3), "value": v, "interp": b["interp"]}
 
 
+def rel_file(path):
+    """A file as the project in OUT names it: relative to that folder, '/' separators."""
+    return os.path.relpath(os.path.abspath(path), OUT).replace(os.sep, "/")
+
+
 def project_doc(scene_rel, audio_dir, tracks, routes, sources):
     stems = [("kick", "Kick", "drums"), ("snare", "Snare", "drums"), ("hh", "HH", "drums"), ("bass", "BASS", "bass"),
              ("moog", "Moog", "synth"), ("cloud", "Cloud Diving", "synth"), ("crash", "Crash", "drums"),
              ("toms", "Toms", "drums"), ("block", "tone block", "other")]
     return {
         "format": "avgen-project", "version": 4, "app": {"name": "Neon Dreams"},
+        # 115 Stage B: the song and stems relative to the project's folder, as every other example names them
         "assets": {"scene": {"kind": "composition", "path": scene_rel},
-                   "audio": os.path.join(audio_dir, "Sabertooth.wav"),
-                   "stems": [{"key": k, "label": lbl, "role": role, "file": os.path.join(audio_dir, lbl + ".wav")}
+                   "audio": rel_file(os.path.join(audio_dir, "Sabertooth.wav")),
+                   "stems": [{"key": k, "label": lbl, "role": role, "file": rel_file(os.path.join(audio_dir, lbl + ".wav"))}
                              for k, lbl, role in stems]},
         "sonic": {"live": False},
         # iteration 5: the audio history's onsets (what the kick ring field reads) come from the kick stem
@@ -1937,31 +1978,123 @@ def project_doc(scene_rel, audio_dir, tracks, routes, sources):
     }
 
 
+STEM_FILES = ("Sabertooth", "Kick", "Snare", "HH", "BASS", "Moog", "Cloud Diving", "Crash", "Toms", "tone block")
+MUSICIANS = ("astronaut_drums", "astronaut_keys", "drum_kit", "keyboard_set")
+
+
 def missing_inputs(audio_dir):
     """it21 (msg 303, a shipped example): the film's gitignored inputs that are absent on this machine, each with how
-    to make it. The build still runs without them -- the cast falls back to the pack's stock files, an absent GLB
-    loads as nothing -- but that is not the film, so it says so rather than writing a quietly different scene."""
-    root = os.path.normpath(os.path.join(HERE, "..", ".."))
+    to make it. 115 Stage B: each path is resolved exactly as the written scene and project will name it -- the scene's
+    relative strings (MESH, ALIENS, the UFO, the band) from the scene folder, the audio from the project folder -- so
+    what this reports is what the engine will fail to load, wherever --out or --project puts the files."""
+    def scene_file(rel):
+        return os.path.normpath(os.path.join(OUT, rel))
     want = []
-    for c in ("alien-scout", "alien-elder", "alien-diver", "alien-pilot", "alien-ranger", "alien-trooper"):
-        want.append((os.path.join(root, "assets", "aliens", c + "-nd.glb"),
+    cast = "" if ND_STOCK else "-nd"
+    for c in CAST:
+        want.append((scene_file(ALIENS + c + cast + ".glb"),
                      "the Glowmere alien cast (commercial, never in the repository: assets/aliens/ATTRIBUTION.md), "
                      "then blender/nd_poses.py for the -nd clip sets"))
-    for m in ("astronaut_drums", "astronaut_keys", "drum_kit", "keyboard_set"):
-        want.append((os.path.join(root, "assets", "musicians", m + ".glb"),
+    for c in ("alien-pilot", "alien-ranger"):   # the jetpack flyers fly on the pack's own files
+        want.append((scene_file(ALIENS + c + ".glb"), "the Glowmere alien cast (assets/aliens/ATTRIBUTION.md)"))
+    for m in MUSICIANS:
+        want.append((os.path.join(ROOT, "assets", "musicians", m + ".glb"),
                      "the band (tools/make_astronaut_musicians.py from the owner's sources; assets/musicians/ATTRIBUTION.md)"))
     for v in "abc":
-        want.append((os.path.join(HERE, "meshes", "_thirdparty", "isles", "isle_rock_%s.gltf" % v),
-                     "the island rocks (blender/nd_isles.py from assets/treeisle/floating-isle-bare.glb, the owner's)"))
-    want.append((os.path.join(root, "assets", "imported", "ufo.gltf"), "the UFO (assets/imported, CC0)"))
-    for f in ("Sabertooth", "Kick", "Snare", "HH", "BASS", "Moog", "Cloud Diving", "Crash", "Toms", "tone block"):
-        want.append((os.path.join(audio_dir, f + ".wav"), "the Sabertooth mix and its stems (the owner's; --audio DIR)"))
+        want.append((scene_file(MESH + "_thirdparty/isles/isle_rock_%s.gltf" % v),
+                     "the island rocks (blender/nd_isles.py from assets/treeisle/floating-isle-bare.glb, the owner's; "
+                     "a worktree links them with tools/link-worktree-assets.sh)"))
+    want.append((scene_file(NU.UFO_ASSET), "the UFO (assets/imported, CC0)"))
+    for f in STEM_FILES:
+        want.append((os.path.join(audio_dir, f + ".wav"),
+                     "the Sabertooth mix and its stems (the owner's; assets/audio/stems/sabertooth, or --audio DIR)"))
     return [(p, how) for p, how in want if not os.path.exists(p)]
+
+
+def referenced_files(doc):
+    """Every file the written scene names (node assets, procedural mesh sources, the sky map), resolved from OUT."""
+    out = set()
+
+    def walk(v, key=None):
+        if isinstance(v, dict):
+            for k, x in v.items():
+                walk(x, k)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x, key)
+        elif isinstance(v, str) and key in ("asset", "map") and "." in os.path.basename(v):
+            out.add(os.path.normpath(os.path.join(OUT, v)))
+    walk(doc.get("nodes", []))
+    walk(doc.get("environment", {}))
+    return sorted(out)
+
+
+VIEWS_PATH = os.path.join(HERE, "views.json")
+
+
+def _track_at(track, t):
+    import bisect
+    ks = track["keys"]
+    ts = [k["time"] for k in ks]
+    i = bisect.bisect_right(ts, t)
+    if i == 0:
+        return ks[0]["value"]
+    if i >= len(ks) or ks[i - 1].get("interp") == "step":
+        return ks[i - 1]["value"]
+    a, b = ks[i - 1], ks[i]
+    u = (t - a["time"]) / (b["time"] - a["time"])
+    va, vb = a["value"], b["value"]
+    return [p + (q - p) * u for p, q in zip(va, vb)] if isinstance(va, list) else va + (vb - va) * u
+
+
+def write_views(out, name, tracks):
+    """115 Stage B: copy the named views and ranges (views.json) beside the project, after checking each view's
+    recorded pose against the camera this build baked at that frame (a journey edit that moves a view is reported,
+    not silently carried). Returns the path written."""
+    cfg = json.load(open(VIEWS_PATH))
+    cam = {t["target"].split("/")[-1]: t for t in tracks if t["target"].startswith("camera/")}
+    moved = []
+    for v in cfg["views"]:
+        t = v["frame"] / cfg["fps"]
+        if abs(t - v["time"]) > 1e-3:
+            moved.append("%s: time %.4f is not frame %d" % (v["name"], v["time"], v["frame"]))
+        for key, tol in (("position", 0.01), ("target", 0.01), ("fov", 0.01), ("roll", 0.01), ("near", 1e-6)):
+            if key not in cam:
+                continue
+            got = _track_at(cam[key], t)
+            want = v["pose"][key]
+            d = max(abs(g - w) for g, w in zip(got, want)) if isinstance(want, list) else abs(got - want)
+            if d > tol:
+                moved.append("%s: %s is %s, recorded %s" % (v["name"], key, json.dumps(
+                    [round(g, 3) for g in got] if isinstance(got, list) else round(got, 3)), json.dumps(want)))
+    for m in moved:
+        print("VIEW MOVED %s -- the journey changed; update views.json if that is intended" % m, file=sys.stderr)
+    path = os.path.join(out, name + ".views.json")
+    with open(path, "w") as f:
+        json.dump(cfg, f, indent=1)
+    return path
+
+
+def check_cast(doc):
+    """115 Stage B (F1): fail loudly when the film's cast is not the -nd clip sets. Every alien but the jetpack flyers
+    (flyer_*, which fly on the pack's own files) must name an -nd file; ND_STOCK=1 is the only way to ask otherwise."""
+    if ND_STOCK:
+        print("NOTE: ND_STOCK is set -- the cast is the pack's stock files (an A/B, not the film)", file=sys.stderr)
+        return []
+    wrong = [n["name"] for n in doc["nodes"] if "/aliens/" in n.get("asset", "")
+             and not n["asset"].endswith("-nd.glb") and not n["name"].startswith("flyer_")]
+    return wrong
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=os.path.join(HERE, "scene"))
+    ap.add_argument("--project", default="", metavar="DIR",
+                    help="115 Stage B: write the film as a project in DIR (it may be outside the repository; the cast "
+                         "and audio are referenced by relative path, not copied). A regeneration keeps the project's "
+                         "authored layer (nd_project.py) and refuses to overwrite an edited scene")
+    ap.add_argument("--force", action="store_true",
+                    help="with --project: regenerate over an edited scene, or adopt a folder with no generation record")
     ap.add_argument("--audio", default=SABERTOOTH)
     ap.add_argument("--name", default="neon-dreams")
     ap.add_argument("--palette", default="uv", choices=sorted(STATE_NAMES))
@@ -2031,40 +2164,75 @@ def main():
         ENV_Q[k] = float(v)
     if a.quality != "offline" and a.name == "neon-dreams":
         a.name = "neon-dreams-" + a.quality
+    if a.project:
+        a.out = a.project
+    set_out(a.out)
+    a.audio = os.path.abspath(a.audio)
+    if ND_MISSING and not ND_STOCK:   # 115 Stage B (F1): never fall back to the stock cast without being asked
+        for c in ND_MISSING:
+            print("MISSING %s -- the -nd clip set (blender/nd_poses.py)" % os.path.join(ALIENS_DIR, c + "-nd.glb"),
+                  file=sys.stderr)
+        print("ERROR: the film's cast is the -nd clip sets and %d are missing; set ND_STOCK=1 to build on the "
+              "pack's own files on purpose" % len(ND_MISSING), file=sys.stderr)
+        sys.exit(6)
     miss = missing_inputs(a.audio)
     for p, how in miss:
         print("MISSING %s -- %s" % (p, how), file=sys.stderr)
     if miss:
         print("WARNING: %d of the film's inputs are missing; the scene written is not Neon Dreams as shot" % len(miss),
               file=sys.stderr)
+    current = record = None
+    if a.project:
+        try:
+            current, record = NP.check_regenerate(a.out, a.name, a.force)
+        except NP.Refused as e:
+            print("REFUSED: %s" % e, file=sys.stderr)
+            sys.exit(7)
     os.makedirs(a.out, exist_ok=True)
-    sky = os.path.relpath(os.path.join(HERE, a.sky), a.out) if a.sky else None
+    sky = os.path.relpath(os.path.join(HERE, a.sky), a.out).replace(os.sep, "/") if a.sky else None
     scene_path = os.path.join(a.out, a.name + ".scene.json")
+    proj_path = os.path.join(a.out, a.name + ".json")
     doc, tracks = scene_doc(a.palette, sky)
     if a.no_clouds:
         doc["clouds"]["enabled"] = False
-    with open(scene_path, "w") as f:
-        json.dump(doc, f, indent=1)
-    with open(os.path.join(a.out, a.name + ".fx_info.json"), "w") as f:   # it19: the shells' and fly-bys' placement
-        json.dump(FW_INFO, f, indent=1, default=lambda o: o.item() if hasattr(o, "item") else str(o))
-    proj_path = os.path.join(a.out, a.name + ".json")
-    with open(proj_path, "w") as f:
+    wrong = check_cast(doc)
+    if wrong:
+        print("ERROR: %d figure(s) are on the stock cast, not the -nd clip sets: %s" % (len(wrong), ", ".join(wrong[:8])),
+              file=sys.stderr)
+        sys.exit(6)
+    unseen = [p for p in referenced_files(doc) if not os.path.exists(p) and p not in {m for m, _ in miss}]
+    for p in unseen:
+        print("MISSING %s -- named by the scene" % p, file=sys.stderr)
+
+    def write_outputs(doc, tracks):
+        with open(scene_path, "w") as f:
+            json.dump(doc, f, indent=1)
         routes, arc, sources = reactivity()
         if a.palette != "uv" or a.no_arc:   # a still in one state: no arc
             arc = []
-        json.dump(project_doc(os.path.relpath(scene_path, a.out), a.audio, tracks + arc, routes, sources), f, indent=1)
-    print("wrote", scene_path, "and", proj_path)
+        proj = project_doc(os.path.relpath(scene_path, a.out), a.audio, tracks + arc, routes, sources)
+        if a.project:
+            rec = NP.record_of(proj, NP.file_md5(scene_path), "examples/neon-dreams/build.py")
+            if current is not None and record is not None:
+                proj, kept = NP.merge(proj, current, record)
+                print("kept the project's authored layer:", json.dumps(kept))
+            with open(NP.record_path(a.out, a.name), "w") as f:
+                json.dump(rec, f, indent=1)
+        with open(proj_path, "w") as f:
+            json.dump(proj, f, indent=1)
+
+    write_outputs(doc, tracks)
+    with open(os.path.join(a.out, a.name + ".fx_info.json"), "w") as f:   # it19: the shells' and fly-bys' placement
+        json.dump(FW_INFO, f, indent=1, default=lambda o: o.item() if hasattr(o, "item") else str(o))
+    views = write_views(a.out, a.name, tracks)
+    print("wrote", scene_path, "and", proj_path, "and", views)
     if a.check_ground:
         rep = check_ground(doc, tracks, a.out)
         if rep["summary"]["fail"] and a.fix_ground:
             fixes_from_ground(rep)
             json.dump(GROUND_FIXES, open(GFIX_PATH, "w"), indent=1)
             doc, tracks = scene_doc(a.palette, sky)
-            with open(scene_path, "w") as f:
-                json.dump(doc, f, indent=1)
-            with open(proj_path, "w") as f:
-                routes, arc, sources = reactivity()
-                json.dump(project_doc(os.path.relpath(scene_path, a.out), a.audio, tracks + arc, routes, sources), f, indent=1)
+            write_outputs(doc, tracks)
             rep = check_ground(doc, tracks, a.out, "ground_check_after")
         if rep["summary"]["fail"]:
             print("WARNING: %d figure(s) fail the ground check" % rep["summary"]["fail"])
@@ -2098,11 +2266,7 @@ def main():
             print("flight repair round %d: %s" % (rnd + 1, ", ".join(r["id"] for r in bad)))
             FLIGHT_LOG.clear()
             doc, tracks = scene_doc(a.palette, sky)
-            with open(scene_path, "w") as f:
-                json.dump(doc, f, indent=1)
-            with open(proj_path, "w") as f:
-                routes, arc, sources = reactivity()
-                json.dump(project_doc(os.path.relpath(scene_path, a.out), a.audio, tracks + arc, routes, sources), f, indent=1)
+            write_outputs(doc, tracks)
             bad = check_flights(a.out)
         if bad:
             print("WARNING: %d flight(s) fail the clearance check: %s" % (len(bad), ", ".join(r["id"] for r in bad)))
