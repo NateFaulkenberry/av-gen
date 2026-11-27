@@ -1,0 +1,306 @@
+// ADR-2273: the application state, derived from session.info and Studio's own few facts.
+
+#include "ui/studio/app_state.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <nlohmann/json.hpp>
+
+using namespace avgen::ui::studio;
+using Catch::Matchers::ContainsSubstring;
+using nlohmann::json;
+
+namespace {
+
+// The shape session.info has on main (session.cpp, Session::info).
+json infoNone() {
+    return json{{"project", {{"state", "none"}, {"file", nullptr}, {"folder", nullptr}, {"writable", false},
+                             {"hasComposition", false}}},
+                {"revisions", {{"project", 0}, {"scene", 0}, {"savedAt", 0}, {"dirty", false}}},
+                {"show", {{"active", false}, {"reasons", json::array()}, {"remainingSeconds", nullptr},
+                          {"gpuLock", nullptr}}}};
+}
+
+json infoOpen(const char* file = "/p/Tide Garden/Tide Garden.json", bool dirty = false, bool writable = true) {
+    json j = infoNone();
+    j["project"] = {{"state", "open"}, {"file", file}, {"folder", "/p/Tide Garden"}, {"writable", writable},
+                    {"hasComposition", true}};
+    j["revisions"]["dirty"] = dirty;
+    return j;
+}
+
+bool hasBanner(const AppState& s, BannerKind kind) {
+    for (const Banner& b : s.banners) {
+        if (b.kind == kind) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+TEST_CASE("App state: booting until there is a session.info, and while shaders compile", "[studio][app_state]") {
+    StudioFacts facts;
+    AppState s = deriveAppState(nullptr, facts);
+    CHECK(s.phase == AppPhase::Booting);
+    CHECK_FALSE(s.newProject.enabled);
+    CHECK_FALSE(s.open.enabled);
+
+    facts.compiling = true;
+    s = deriveAppState(infoOpen(), facts);
+    CHECK(s.phase == AppPhase::Booting);
+}
+
+TEST_CASE("App state: Home is project.state none", "[studio][app_state]") {
+    const AppState s = deriveAppState(infoNone(), {});
+    CHECK(s.phase == AppPhase::Home);
+    CHECK(std::string(appPhaseName(s.phase)) == "home");
+    CHECK(s.newProject.enabled);
+    CHECK(s.open.enabled);
+    CHECK_FALSE(s.save.enabled);
+    CHECK_FALSE(s.close.enabled);
+    CHECK_FALSE(s.import.enabled);
+    CHECK(s.banners.empty());
+    // An untitled session is never dirty (D5), whatever the counter says.
+    json j = infoNone();
+    j["revisions"]["dirty"] = true;
+    CHECK_FALSE(deriveAppState(j, {}).dirty);
+}
+
+TEST_CASE("App state: open clean and dirty come from revisions.dirty", "[studio][app_state]") {
+    AppState s = deriveAppState(infoOpen(), {});
+    CHECK(s.phase == AppPhase::Project);
+    CHECK(s.name == "Tide Garden");
+    CHECK(s.file == "/p/Tide Garden/Tide Garden.json");
+    CHECK(s.folder == "/p/Tide Garden");
+    CHECK(s.hasComposition);
+    CHECK_FALSE(s.dirty);
+    CHECK(s.save.enabled);
+    CHECK(s.close.enabled);
+    CHECK(s.import.enabled);
+    s = deriveAppState(infoOpen("/p/Tide Garden/Tide Garden.json", true), {});
+    CHECK(s.dirty);
+}
+
+TEST_CASE("App state: opening replaces the body and refuses every lifecycle action", "[studio][app_state]") {
+    StudioFacts facts;
+    facts.opening = "Neon Dreams";
+    facts.openingStage = "scene";
+    const AppState s = deriveAppState(infoOpen(), facts);
+    CHECK(s.phase == AppPhase::Opening);
+    CHECK(s.openingName == "Neon Dreams");
+    CHECK(s.openingStage == "scene");
+    CHECK_FALSE(s.open.enabled);
+    CHECK(s.open.reason == "A project is opening");
+    CHECK_FALSE(s.save.enabled);
+}
+
+TEST_CASE("App state: degraded from the open's warnings, for the project that open produced", "[studio][app_state]") {
+    StudioFacts facts;
+    OpenRecord open;
+    open.file = "/p/Tide Garden/Tide Garden.json";
+    open.warnings = {"audio 'song.wav' not found"};
+    open.unresolved = json::array({{{"kind", "scene"}, {"path", "scene.json"}, {"reason", "missing"}, {"pointer", "/x"}}});
+    facts.lastOpen = open;
+    AppState s = deriveAppState(infoOpen(), facts);
+    CHECK(s.degraded);
+    REQUIRE(s.issues.size() == 2);
+    CHECK(s.issues[0] == "audio 'song.wav' not found");
+    CHECK(s.issues[1] == "scene: scene.json (missing)");
+    REQUIRE(hasBanner(s, BannerKind::Degraded));
+    CHECK_THAT(s.banners.back().text, ContainsSubstring("1 file is missing"));
+    CHECK_THAT(s.banners.back().text, ContainsSubstring("saving keeps the references"));
+
+    // Dismissed for the session: still degraded (Overview's issues), no banner.
+    facts.degradedDismissed = true;
+    s = deriveAppState(infoOpen(), facts);
+    CHECK(s.degraded);
+    CHECK_FALSE(hasBanner(s, BannerKind::Degraded));
+
+    // Another project is open now (an agent opened it): that open's warnings are not about this one.
+    facts.degradedDismissed = false;
+    s = deriveAppState(infoOpen("/p/Other/Other.json"), facts);
+    CHECK_FALSE(s.degraded);
+    CHECK(s.issues.empty());
+}
+
+TEST_CASE("App state: the engine's own degraded fields are read when it sends them, never invented",
+          "[studio][app_state]") {
+    // Programme 115's asset-root contract: session.info.project gains these. Until then they are absent.
+    AppState s = deriveAppState(infoOpen(), {});
+    CHECK_FALSE(s.unresolvedCount.has_value());
+    CHECK_FALSE(s.externalCount.has_value());
+    CHECK_FALSE(s.assetRoot.has_value());
+
+    json j = infoOpen();
+    j["project"]["degraded"] = true;
+    j["project"]["unresolvedCount"] = 3;
+    j["project"]["externalCount"] = 12;
+    j["project"]["assetRoot"] = "/p/Tide Garden/assets";
+    s = deriveAppState(j, {});
+    CHECK(s.degraded);
+    CHECK(s.unresolvedCount == 3u);
+    CHECK(s.externalCount == 12u);
+    CHECK(s.assetRoot == "/p/Tide Garden/assets");
+    REQUIRE(hasBanner(s, BannerKind::Degraded));
+    CHECK_THAT(s.banners.back().text, ContainsSubstring("3 files are missing"));
+}
+
+TEST_CASE("App state: an example is the index's file, opened in place", "[studio][app_state]") {
+    StudioFacts facts;
+    facts.exampleFiles = {"/repo/examples/audio-response-lab/audio-response-lab.json"};
+    AppState s = deriveAppState(infoOpen("/repo/examples/audio-response-lab/./audio-response-lab.json"), facts);
+    CHECK(s.example);
+    CHECK(hasBanner(s, BannerKind::Example));
+    s = deriveAppState(infoOpen(), facts);
+    CHECK_FALSE(s.example);
+}
+
+TEST_CASE("App state: read-only from project.writable; Save refused, Save As offered", "[studio][app_state]") {
+    const AppState s = deriveAppState(infoOpen("/p/x/x.json", false, false), {});
+    CHECK(s.readOnly);
+    CHECK(hasBanner(s, BannerKind::ReadOnly));
+    CHECK_FALSE(s.save.enabled);
+    CHECK_THAT(s.save.reason, ContainsSubstring("save a copy"));
+    CHECK(s.saveAs.enabled);
+}
+
+TEST_CASE("App state: a failed open is a sheet over what was there", "[studio][app_state]") {
+    StudioFacts facts;
+    OpenRecord failed;
+    failed.file = "/p/broken/broken.json";
+    failed.error = ToolError{"UNAVAILABLE", "not a project", "nothing changed", json{{"previousLost", false}}};
+    facts.lastOpen = failed;
+
+    // Over the project that is still open, unchanged.
+    AppState s = deriveAppState(infoOpen(), facts);
+    CHECK(s.phase == AppPhase::Project);
+    REQUIRE(s.openFailed.has_value());
+    CHECK(s.openFailed->file == "/p/broken/broken.json");
+    CHECK_FALSE(s.previousLost);
+    CHECK_FALSE(s.degraded); // a failure's warnings never mark the open project
+
+    // ADR-2164's fallback: the old project is gone; Home is underneath the sheet.
+    facts.lastOpen->error->details = json{{"previousLost", true}};
+    s = deriveAppState(infoNone(), facts);
+    CHECK(s.phase == AppPhase::Home);
+    CHECK(s.previousLost);
+    CHECK(s.openFailed.has_value());
+}
+
+TEST_CASE("App state: closed from elsewhere goes Home with a notice naming who", "[studio][app_state]") {
+    StudioFacts facts;
+    facts.closedBy = "the orchestrator";
+    AppState s = deriveAppState(infoNone(), facts);
+    CHECK(s.phase == AppPhase::Home);
+    CHECK(s.closedFromElsewhere == "the orchestrator");
+    // Not while a project is open (the notice belongs to the close).
+    s = deriveAppState(infoOpen(), facts);
+    CHECK_FALSE(s.closedFromElsewhere.has_value());
+}
+
+TEST_CASE("App state: saving and a failed save", "[studio][app_state]") {
+    StudioFacts facts;
+    facts.saving = true;
+    AppState s = deriveAppState(infoOpen(), facts);
+    CHECK(s.saving);
+    CHECK_FALSE(s.save.enabled);
+    CHECK_FALSE(s.saveAs.enabled);
+    CHECK(s.save.reason == "Saving...");
+
+    facts.saving = false;
+    facts.saveError = ToolError{"PERMISSION_DENIED", "outside the write roots", "pick the folder in the dialog", nullptr};
+    s = deriveAppState(infoOpen(), facts);
+    REQUIRE(s.saveFailed.has_value());
+    CHECK(s.saveFailed->recovery == "pick the folder in the dialog");
+    CHECK(s.save.enabled); // retry
+}
+
+TEST_CASE("App state: a show comes from show.active, with its reasons and the GPU lock", "[studio][app_state]") {
+    json j = infoOpen();
+    j["show"] = {{"active", true},
+                 {"reasons", {"output", "share"}},
+                 {"remainingSeconds", nullptr},
+                 {"gpuLock", {{"held", true}, {"contended", false}, {"holder", nullptr}}}};
+    AppState s = deriveAppState(j, {});
+    CHECK(s.showActive);
+    CHECK(s.showReasons == std::vector<std::string>{"output", "share"});
+    CHECK_FALSE(s.performance);
+    CHECK(s.gpuLockHeld);
+    CHECK_FALSE(s.gpuLockHolder.has_value());
+    CHECK(showIndicatorText(s) == "Show: output, share");
+    // No project is replaced or imported into during a show; saving is still allowed.
+    CHECK_FALSE(s.open.enabled);
+    CHECK_FALSE(s.newProject.enabled);
+    CHECK_FALSE(s.close.enabled);
+    CHECK_FALSE(s.import.enabled);
+    CHECK_THAT(s.open.reason, ContainsSubstring("A show is running (output, share)"));
+    CHECK(s.save.enabled);
+
+    // The show-definition branch's performance reason, and another process holding the lock.
+    j["show"]["reasons"] = {"performance"};
+    j["show"]["gpuLock"] = {{"held", false}, {"contended", true}, {"holder", {{"pid", 42}, {"name", "avgen render"}}}};
+    j["show"]["remainingSeconds"] = 12.5;
+    s = deriveAppState(j, {});
+    CHECK(s.performance);
+    CHECK(s.gpuLockHolder == "avgen render");
+    CHECK(s.showRemainingSeconds == 12.5);
+
+    // Playing is a fact the engine reports, never inferred here: no show, no indicator.
+    CHECK(showIndicatorText(deriveAppState(infoOpen(), {})).empty());
+}
+
+TEST_CASE("App state: Perform mode and busy", "[studio][app_state]") {
+    StudioFacts facts;
+    facts.perform = true;
+    AppState s = deriveAppState(infoOpen(), facts);
+    CHECK(s.perform);
+    CHECK(s.open.reason == "Leave Perform first");
+
+    facts = {};
+    facts.jobsActive = 2;
+    s = deriveAppState(infoOpen(), facts);
+    CHECK(s.busy);
+    CHECK(s.open.enabled); // a render does not stop the person opening a project
+
+    facts.agentTasksActive = 1;
+    s = deriveAppState(infoOpen(), facts);
+    CHECK(s.busy);
+    // One writer at a time: lifecycle and imports wait for the agent.
+    CHECK_FALSE(s.open.enabled);
+    CHECK_FALSE(s.import.enabled);
+    CHECK_THAT(s.open.reason, ContainsSubstring("An agent is working"));
+    CHECK(s.save.enabled);
+}
+
+TEST_CASE("App state: scratch work is an --audio run with no project file", "[studio][app_state]") {
+    StudioFacts facts;
+    facts.scratchRun = true;
+    json j = infoNone();
+    j["revisions"]["dirty"] = true;
+    const AppState s = deriveAppState(j, facts);
+    CHECK(s.phase == AppPhase::Project);
+    CHECK(s.scratch);
+    CHECK(s.name == "Scratch");
+    CHECK(hasBanner(s, BannerKind::Scratch));
+    CHECK_FALSE(s.save.enabled);
+    CHECK(s.saveAs.enabled);
+    CHECK_FALSE(s.close.enabled);
+}
+
+TEST_CASE("App state: banners stack in a fixed order", "[studio][app_state]") {
+    StudioFacts facts;
+    facts.exampleFiles = {"/e/e.json"};
+    OpenRecord open;
+    open.file = "/e/e.json";
+    open.warnings = {"missing"};
+    facts.lastOpen = open;
+    const AppState s = deriveAppState(infoOpen("/e/e.json", false, false), facts);
+    REQUIRE(s.banners.size() == 3);
+    CHECK(s.banners[0].kind == BannerKind::ReadOnly);
+    CHECK(s.banners[1].kind == BannerKind::Example);
+    CHECK(s.banners[2].kind == BannerKind::Degraded);
+    CHECK(std::string(bannerKindName(s.banners[2].kind)) == "degraded");
+}
