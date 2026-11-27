@@ -147,7 +147,9 @@ target_sources(avgen_tests PRIVATE
 # ADR-2260..2269 (Studio UI overhaul, Phase B): the preferences override, the Session access layer (src/ui/session/,
 # every file ImGui-free by rule), the shared store and the shell's registries. Globbed for session/ so a file added
 # there is tested without touching this list; the shell's drawing halves (M2) are not on it.
+file(GLOB AVGEN_UI_SESSION_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/ui/session/*.cpp")
 target_sources(avgen_tests PRIVATE
+    ${AVGEN_UI_SESSION_SOURCES}
     "${CMAKE_SOURCE_DIR}/src/platform/preferences_path.cpp")
 target_link_libraries(avgen_tests PRIVATE avgen_core Catch2::Catch2WithMain)
 avgen_set_warnings(avgen_tests)
