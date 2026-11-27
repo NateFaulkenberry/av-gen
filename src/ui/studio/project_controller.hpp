@@ -52,6 +52,9 @@ struct ProjectHooks {
     // Work with no project file the person may want to keep (an --audio run, audio opened on the built-in scene): the
     // Scratch banner, "not saved". Optional.
     std::function<bool()> scratch;
+    // The open project's load warnings and unresolved references, as project.open reports them, for a project made
+    // current outside the controller (the legacy menus, --project): its degraded banner. Optional.
+    std::function<OpenRecord()> currentOpenRecord;
     // Seconds since the Unix epoch.
     std::function<std::int64_t()> now;
     // Does a path exist (Studio's own check before a create). Defaults to std::filesystem::exists.

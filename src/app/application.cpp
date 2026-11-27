@@ -1717,6 +1717,16 @@ void Application::initProjectExperience() {
     };
     hooks.beforeWrite = [this] { storeOutputsToProject(); };
     hooks.scratch = [this] { return engine_->projectPath().empty() && engine_->hasAudio(); };
+    hooks.currentOpenRecord = [this] {
+        ui::studio::OpenRecord rec;
+        rec.warnings = engine_->projectWarnings();
+        nlohmann::json list = nlohmann::json::array();
+        for (const auto& u : engine_->unresolvedReferences()) {
+            list.push_back({{"kind", u.kind}, {"pointer", u.pointer}, {"path", u.path}, {"reason", u.reason}});
+        }
+        rec.unresolved = std::move(list);
+        return rec;
+    };
     hooks.clearSession = [this] {
         engine_->newProject(); // the project-switch reset (ADR-1390) clears the history and the editor's state
         refreshWindowTitle();
