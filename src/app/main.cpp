@@ -17,6 +17,7 @@
 #include "core/env_overrides.hpp"
 #include "core/log.hpp"
 #include "labs/lab.hpp"
+#include "ui/session/tool_ids_gen.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -60,6 +61,10 @@ int main(int argc, char** argv) {
     }
     if (argc > 1 && std::string(argv[1]) == "--describe") {
         return avgen::api::runDescribeCommand(argc, argv);
+    }
+    // ADR-2261: Studio's generated tool ids, from the same registry (tools/gen_api.sh writes both).
+    if (argc > 1 && std::string(argv[1]) == "--describe-ui") {
+        return avgen::ui::session::runDescribeUiCommand(argc, argv);
     }
     // ADR-2155: the external interface. Before parseArgs and Application, so neither runs: no window, no
     // settings file, no OSC or MIDI listener. Each builds an api::EngineHost and one api::Session. ADR-2159: the host
