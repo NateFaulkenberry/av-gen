@@ -1,0 +1,220 @@
+#pragma once
+
+// `StudioStore`: the state the whole of Studio shares (ADR-2268; plan section 7.2, ratified from A4 section 7.1).
+//
+// One object, on the UI thread only. The access layer and Studio's controllers write it through the update functions
+// below; panels read it and dispatch commands. Data and update functions only: no ImGui, no engine, no Session calls.
+//
+// | slice         | written by                                   | rule                                               |
+// |---------------|----------------------------------------------|----------------------------------------------------|
+// | session       | applyInfo (the InfoPoller's view)            | the only source of "dirty" and "which project"     |
+// | show          | applyInfo; setPerformanceMode (Perform, A5)  | never inferred from the transport                  |
+// | jobs          | applyJobs (JobFeed)                          | held and paused are states, not failures           |
+// | availability  | applyInfo -> AvailabilityCache               | rebuilt when show/project/revisions move, not per frame |
+// | notifications | notify()                                     | anyone may raise one                               |
+// | workspace     | the shell; A3 owns the selection's meaning   | per project: reset when the project generation moves |
+// | agents        | setAgentTasks (the control plane, A2)        | a projection; A2 owns the model                    |
+// | prefs         | the preferences loader                       | per person, never in the project                   |
+//
+// Panel-local state (scroll, expansion, filters, edit buffers before commit, hover, pending call handles) stays in
+// the panel.
+//
+// THE selection (orchestrator decision O6): `workspace.project.selection` is the one `SceneSelection` (today's
+// `ui::Selection`: node, light and camera refs, the last one primary), and `workspace.project.subject` the one
+// `InspectedSubject`. A3 moves the three legacy selection stores onto them in Phase B.
+
+#include "ui/session/availability.hpp"
+#include "ui/session/job_feed.hpp"
+#include "ui/session/views.hpp"
+#include "ui/shell/workspaces.hpp"
+#include "ui/world_edit.hpp"
+
+#include <chrono>
+#include <cstdint>
+#include <deque>
+#include <filesystem>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace avgen::ui::studio {
+
+using Clock = std::chrono::steady_clock;
+
+// ---- session -----------------------------------------------------------------------------------------------------
+
+struct SessionSlice {
+    bool known = false;               // a session.info has arrived
+    session::ProjectView project;     // {state, file, folder, writable, hasComposition}
+    session::RevisionsView revisions; // dirty = revisions.dirty, nothing else
+    std::optional<session::TransactionView> transaction; // the operator session's open one (a gesture)
+    std::string timePolicy;           // effective
+    double renderTime = 0.0;
+    int apiLevel = 0;
+    // Moves whenever another project is open: a different file, or the engine's own project generation (the same
+    // file opened again). Everything keyed per project resets on it.
+    std::uint64_t generation = 0;
+    [[nodiscard]] bool projectOpen() const { return project.open(); }
+    [[nodiscard]] bool dirty() const { return revisions.dirty; }
+};
+
+// ---- show --------------------------------------------------------------------------------------------------------
+
+struct ShowSlice {
+    bool active = false;
+    std::vector<std::string> reasons; // verbatim
+    std::optional<double> remainingSeconds;
+    std::optional<session::GpuLockView> gpuLock;
+    bool performanceMode = false; // set by the Perform controller (A5); a reason once SHOW merges
+};
+
+// ---- jobs --------------------------------------------------------------------------------------------------------
+
+struct JobsSlice {
+    std::vector<session::JobEntry> jobs;
+    std::size_t unfinished = 0;
+    std::optional<session::JobEntry> headline; // what the status bar shows
+};
+
+// ---- notifications -----------------------------------------------------------------------------------------------
+
+enum class Severity : std::uint8_t { Info, Success, Warning, Error };
+
+struct Notification {
+    std::uint64_t id = 0;
+    Severity severity = Severity::Info;
+    std::string title;
+    std::string body;
+    std::string source;       // "Render", "Assistant", "Project": who raised it
+    std::string actionCommand; // a command id the notification offers ("Open result"), or empty
+    bool toast = true;        // shown as a toast as well as in the centre
+    bool read = false;
+    Clock::time_point raised{};
+    Clock::time_point toastUntil{};
+};
+
+struct NotificationsSlice {
+    static constexpr std::size_t kHistory = 200;
+    static constexpr std::chrono::milliseconds kToastFor{6000};
+    static constexpr std::size_t kMaxToasts = 3;
+    std::deque<Notification> history; // newest last, at most kHistory
+    std::uint64_t nextId = 1;
+    [[nodiscard]] std::size_t unread() const;
+    // Toasts still showing at `now`, newest last, at most kMaxToasts.
+    [[nodiscard]] std::vector<const Notification*> toasts(Clock::time_point now) const;
+};
+
+// ---- workspace ---------------------------------------------------------------------------------------------------
+
+// What the inspector is showing (A3 section 4.3): a scene ref, an asset, a stem or a result.
+struct InspectedSubject {
+    enum class Kind : std::uint8_t { None, Scene, Asset, Stem, Result };
+    Kind kind = Kind::None;
+    SelectionRef ref;  // Scene
+    std::string id;    // Asset (asset id), Stem (stem key), Result (A2's result id)
+    friend bool operator==(const InspectedSubject&, const InspectedSubject&) = default;
+    [[nodiscard]] bool empty() const { return kind == Kind::None; }
+};
+
+enum class ViewChoice : std::uint8_t { Full, Draft }; // the Draft/Full switch (Draft arrives with E47)
+
+// Everything the workspaces share about the open project. Reset when the project generation moves.
+struct ProjectWorkspaceState {
+    Selection selection; // THE scene selection
+    InspectedSubject subject;
+    ViewChoice view = ViewChoice::Full;
+    std::uint64_t selectionVersion = 0; // bumps on every selection or subject change, for subscribers
+};
+
+struct WorkspaceSlice {
+    shell::WorkspaceId current = shell::WorkspaceId::Home;
+    std::optional<shell::WorkspaceId> leftForPerform; // where Perform returns to
+    std::uint64_t generation = 0;                     // the project generation `project` belongs to
+    ProjectWorkspaceState project;
+};
+
+// ---- agents (A2 owns the model) ----------------------------------------------------------------------------------
+
+struct AgentTask {
+    std::string id;
+    std::string label; // the request, short
+    std::string state; // "working", "awaiting decision", "held", "done", "rolled back", ...
+    std::string agent; // "Orchestrator", "Art", "Engine"
+    int needsYou = 0;
+};
+
+struct AgentsSlice {
+    std::vector<AgentTask> tasks;
+    [[nodiscard]] const AgentTask* active() const; // the first not finished
+    [[nodiscard]] int needsYou() const;
+};
+
+// ---- prefs -------------------------------------------------------------------------------------------------------
+
+enum class ThemeChoice : std::uint8_t { Dark, Light };
+enum class Density : std::uint8_t { Compact, Comfortable };
+
+struct PrefsSlice {
+    ThemeChoice theme = ThemeChoice::Dark;
+    Density density = Density::Compact;
+    float interfaceScale = 1.0f;
+    bool manualOnly = false; // agents off: Create leaves the bar
+    std::vector<std::filesystem::path> recentProjects;
+    std::map<std::string, shell::WorkspaceId> lastWorkspaceByProject; // keyed by project file path
+};
+
+// ---- the store ---------------------------------------------------------------------------------------------------
+
+class StudioStore {
+public:
+    SessionSlice session;
+    ShowSlice show;
+    JobsSlice jobs;
+    session::AvailabilityCache availability;
+    NotificationsSlice notifications;
+    WorkspaceSlice workspace;
+    AgentsSlice agents;
+    PrefsSlice prefs;
+
+    // A new session.info (the poller's). Updates session, show and availability; moves the generation when another
+    // project is open, which resets the per-project workspace state. Returns true when the generation moved.
+    bool applyInfo(const session::SessionInfoView& info);
+    // The engine's own project generation (Engine::projectGeneration), read once a frame by Studio: catches the same
+    // file opened again, which session.info cannot. Returns true when the generation moved.
+    bool noteEngineGeneration(std::uint64_t engineGeneration);
+    void applyJobs(const session::JobFeed& feed);
+    void setAgentTasks(std::vector<AgentTask> tasks) { agents.tasks = std::move(tasks); }
+    void setPerformanceMode(bool on) { show.performanceMode = on; }
+
+    // Notifications. `notify` returns the id; a toast shows for kToastFor from `now`.
+    std::uint64_t notify(Notification n, Clock::time_point now);
+    void dismissToast(std::uint64_t id);
+    void markAllRead();
+    void clearNotifications();
+
+    // Workspace. `setWorkspace` refuses Home while a project is open and a project workspace while none is, and
+    // remembers the project's last workspace (prefs). Entering Perform records where to come back to.
+    bool setWorkspace(shell::WorkspaceId id);
+    // The one selection and subject. Each bumps `selectionVersion`.
+    void select(std::vector<SelectionRef> refs);
+    void addToSelection(SelectionRef ref);
+    void toggleSelected(SelectionRef ref);
+    void clearSelection();
+    // Selecting in the scene makes the primary ref the subject (A3 4.3); opening an asset sets the subject only.
+    void inspect(InspectedSubject subject);
+    void setView(ViewChoice v) { workspace.project.view = v; }
+
+    // Bumps on every change through the functions above, for a cheap "did anything change" check.
+    [[nodiscard]] std::uint64_t version() const { return version_; }
+
+private:
+    void resetProjectState();
+    void bump() { ++version_; }
+    void selectionChanged();
+
+    std::uint64_t version_ = 0;
+    std::optional<std::uint64_t> engineGeneration_;
+};
+
+} // namespace avgen::ui::studio
