@@ -21,7 +21,8 @@ union SDL_Event;
 
 namespace avgen::platform {
 
-// Per-user writable directory for avgen settings (SDL_GetPrefPath); empty when unavailable.
+// Per-user writable directory for avgen settings (SDL_GetPrefPath); empty when unavailable. ADR-2260: the folder
+// `AVGEN_PREFS_DIR` names instead, when it is set (platform/preferences_path.hpp).
 [[nodiscard]] std::filesystem::path preferencesDirectory();
 // ADR-1811: per-user directory for caches that may be deleted at any time (~/Library/Caches/avgen on macOS, else
 // <preferences>/cache); empty when unavailable.

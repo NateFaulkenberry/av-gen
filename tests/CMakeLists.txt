@@ -144,6 +144,11 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/app/projection.cpp"
     # ADR-1063: the live scene switcher's decisions -- the list, stepping, program change, the response carry.
     "${CMAKE_SOURCE_DIR}/src/app/live_scenes.cpp")
+# ADR-2260..2269 (Studio UI overhaul, Phase B): the preferences override, the Session access layer (src/ui/session/,
+# every file ImGui-free by rule), the shared store and the shell's registries. Globbed for session/ so a file added
+# there is tested without touching this list; the shell's drawing halves (M2) are not on it.
+target_sources(avgen_tests PRIVATE
+    "${CMAKE_SOURCE_DIR}/src/platform/preferences_path.cpp")
 target_link_libraries(avgen_tests PRIVATE avgen_core Catch2::Catch2WithMain)
 avgen_set_warnings(avgen_tests)
 # The stem-analysis fixture (stems-multichannel M1): generated into the build tree by tools/make_stem_fixture.py before
