@@ -102,6 +102,9 @@ target_sources(avgen_tests PRIVATE
     # ADR-520: the particle section's weather rows. Same reason, one panel over -- the table names
     # thirteen parameter paths by string and a wrong one draws an empty box instead of failing.
     "${CMAKE_SOURCE_DIR}/src/ui/particle_weather_rows.cpp"
+    # Studio's project experience (ADR-2272..2275): the app states, the project flows, imports and Home's model.
+    # ImGui-free, so the CPU suite checks them without a window.
+    "${CMAKE_SOURCE_DIR}/src/ui/studio/app_state.cpp"
     # The camera director's join: heroes to a brief, a sequence onto the timeline (ADR-075).
     "${CMAKE_SOURCE_DIR}/src/app/camera_director.cpp"
     # Musical events published as signals (ADR-073). engine.cpp holds a MusicRuntime, so this has to

@@ -1,0 +1,135 @@
+#pragma once
+
+// The application-level state (ADR-2273; plan §5.1, A1 §4.6), derived each frame from engine facts. ImGui-free.
+//
+// One pure function, `deriveAppState`, from what the engine says (`session.info`) and the few things only Studio
+// knows (that it is still compiling shaders, that it is in the middle of an open, the last open's answer, who closed
+// the project), to what the shell shows. It holds no project data and infers nothing the engine reports: dirty is
+// `revisions.dirty`, a show is `show.active` (never "the transport is playing"), read-only is `project.writable`,
+// degraded is the open's warnings (and `project.degraded` once the engine reports it; see below).
+//
+// States coexist: an open project can be dirty, degraded, an example and under a show at once. So the answer is one
+// phase (what fills the window) plus flags, the banners in the order they stack, and the availability of the
+// lifecycle actions with the reason when one is refused.
+//
+// Bind-ready, never faked: `session.info.project.degraded`, `unresolvedCount`, `externalCount` and `assetRoot` are
+// read when the engine sends them (programme 115's asset-root contract) and are absent otherwise; nothing here
+// computes them from paths.
+
+#include "ui/studio/tool_outcome.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace avgen::ui::studio {
+
+// What fills the window.
+enum class AppPhase : std::uint8_t {
+    Booting, // the compiling screen (Studio's own progress), or no session.info yet
+    Home,    // no project: session.info.project.state == "none"
+    Opening, // Studio is loading a project: the body is "Opening <name>: <stage>"
+    Project, // a project (or a scratch session) is open
+};
+[[nodiscard]] const char* appPhaseName(AppPhase phase);
+
+// The answer to the last project open Studio made (`project.open`, or the local load the legacy menus use).
+struct OpenRecord {
+    std::filesystem::path file;          // what was asked for
+    std::optional<ToolError> error;      // set when the open failed
+    std::vector<std::string> warnings;   // project.open `warnings[]` (free text)
+    nlohmann::json unresolved = nullptr; // project.open `unresolved[]` (ADR-2164), when present
+};
+
+// What only Studio knows.
+struct StudioFacts {
+    bool compiling = false;                  // the shader compile screen
+    std::optional<std::string> opening;      // the name being opened, while the load runs
+    std::string openingStage;                // the LoadReporter stage, "" before the first
+    std::optional<OpenRecord> lastOpen;      // until the person dismisses its sheet or banner
+    bool degradedDismissed = false;          // "Dismiss for this session" on the degraded banner
+    bool saving = false;                     // a save call is in flight
+    std::optional<ToolError> saveError;      // the last save's refusal, until dismissed
+    std::optional<std::string> closedBy;     // the project went away and the person did not do it: who did
+    std::vector<std::filesystem::path> exampleFiles; // the examples index's project files (absolute)
+    bool scratchRun = false;                 // launched with only --audio: work with no project file
+    bool perform = false;                    // Studio is in Perform mode
+    int jobsActive = 0;                      // queued or running jobs, every source
+    int agentTasksActive = 0;                // agent tasks working or waiting
+};
+
+enum class BannerKind : std::uint8_t {
+    Scratch,  // "Scratch: not saved" (an --audio run with no project file)
+    ReadOnly, // "Read-only: Save a copy"
+    Example,  // "Example": the first save asks
+    Degraded, // "N files are missing"
+};
+[[nodiscard]] const char* bannerKindName(BannerKind kind);
+
+struct Banner {
+    BannerKind kind;
+    std::string text;
+};
+
+// One lifecycle action's availability: enabled, or the reason it is not (shown in the tooltip).
+struct ActionGate {
+    bool enabled = false;
+    std::string reason;
+};
+
+struct AppState {
+    AppPhase phase = AppPhase::Booting;
+
+    // The project (empty in Home and Booting).
+    std::string name;                 // the file's stem
+    std::filesystem::path file;
+    std::filesystem::path folder;
+    bool hasComposition = false;
+    bool dirty = false;
+    bool readOnly = false;
+    bool example = false;
+    bool scratch = false;
+    bool degraded = false;
+    std::vector<std::string> issues;          // what makes it degraded, one line each
+    std::optional<std::size_t> unresolvedCount; // engine-reported (asset-root contract), when present
+    std::optional<std::size_t> externalCount;   // engine-reported (asset-root contract), when present
+    std::optional<std::string> assetRoot;       // engine-reported (asset-root contract), when present
+
+    // The show (session.info.show).
+    bool showActive = false;
+    std::vector<std::string> showReasons;     // transport | liveInput | output | share | performance
+    bool performance = false;                 // `performance` is among the reasons
+    std::optional<double> showRemainingSeconds;
+    bool gpuLockHeld = false;
+    std::optional<std::string> gpuLockHolder; // the holder's name, when another process has it
+    bool perform = false;
+
+    // Transient.
+    std::string openingName;
+    std::string openingStage;
+    bool saving = false;
+    std::optional<ToolError> saveFailed;
+    std::optional<OpenRecord> openFailed;     // the Open-failed sheet, over whatever is underneath
+    bool previousLost = false;                // that failure left an empty session (ADR-2164): Home underneath
+    std::optional<std::string> closedFromElsewhere; // the notice: "The project was closed by <who>"
+
+    bool busy = false;
+    int jobsActive = 0;
+    int agentTasksActive = 0;
+
+    std::vector<Banner> banners; // stacked in this order
+
+    ActionGate newProject, open, save, saveAs, close, import;
+};
+
+[[nodiscard]] AppState deriveAppState(const nlohmann::json& sessionInfo, const StudioFacts& facts);
+
+// "Show: output, share" -- the indicator's text, or "" when no show is running.
+[[nodiscard]] std::string showIndicatorText(const AppState& state);
+
+} // namespace avgen::ui::studio
