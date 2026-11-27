@@ -7,7 +7,7 @@
 
 ## Decision
 
-1. **Where.** `examples/labs/raytracing/` with a `cases.json`, registered as the sixteenth lab, so it has the registry
+1. **Where.** `examples/labs/raytracing/` with a `cases.json`, registered as the seventeenth lab (after the Crowd Lab, ADR-2229), so it has the registry
    test and `--lab-case` (the 115 coordinator's placement; it replaces the audit's `examples/rt-lab/`).
 2. **Fixtures are generated and committed** (O6): `build.py` writes every scene, project and medium from code --
    primitives, PNGs written without PIL, a Radiance HDR, glTF files with embedded buffers -- and `--check` fails on
