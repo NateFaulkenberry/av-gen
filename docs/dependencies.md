@@ -9,6 +9,9 @@ research conclusion; details and alternatives are in `docs/research/`.
 | SDL3 | release-3.4.16 | zlib | window, Metal layer, input, file dialog | semver-stable, organisation-maintained, `SDL_Metal_CreateView`; ADR-002 |
 | Dear ImGui | v1.92.9b-docking | MIT | immediate-mode UI | official SDL3 and WebGPU/Dawn backends; ADR-007 |
 | ImPlot | v1.0 | MIT | waveform/spectrum/band plots | pairs with ImGui, handles large line plots |
+| Inter | 4.1 (release `Inter-4.1.zip`, `extras/ttf` Regular and SemiBold) | OFL-1.1 | Studio's interface face, compiled in (`src/ui/kit/fonts`) | designed for screens at small sizes; replaces the 15 px bitmap font (ADR-2291) |
+| JetBrains Mono | 2.304 (release zip, `fonts/ttf` Regular) | OFL-1.1 | values, times, hashes, the playhead | a monospace with distinct 0/O and 1/l at 12 pt (ADR-2291) |
+| Lucide | 0.460.0 (`lucide-font` release, `lucide.ttf`) | ISC | interface icons, merged into both faces | one consistent line-icon set with an icon font build (ADR-2291) |
 | miniaudio | 0.11.25 | MIT-0 / public domain | decoding (WAV/FLAC/MP3), output device, capture device (live input, 1.1), WAV encoding | one permissive header for I/O and decode on all platforms; ADR-003 |
 | KissFFT | 131.2.0 (compiled directly, float) | BSD-3 | real FFT | scalar and portable, bit-identical goldens; ADR-004 |
 | fmt | 12.2.0 | MIT | formatting | used by spdlog and `Error` |

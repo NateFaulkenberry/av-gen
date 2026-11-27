@@ -1,5 +1,6 @@
 #include "ui/imgui_layer.hpp"
 #include "ui/theme.hpp"
+#include "ui/kit/fonts.hpp"
 
 #include "core/log.hpp"
 #include "gpu/context.hpp"
@@ -42,10 +43,10 @@ Result<std::unique_ptr<ImGuiLayer>> ImGuiLayer::create(platform::Window& window,
     // SDL3 reports logical points on macOS; ImGui 1.92's dynamic fonts rasterise at the
     // framebuffer scale automatically, so styles and font sizes stay in points.
     const float scale = window.pixelScale();
+    // ADR-2291: the theme sets `style.FontSizeBase` (13 pt) BEFORE any font is added, then the interface faces
+    // (Inter, JetBrains Mono, the Lucide icons) go into the atlas.
     ui::applyTheme(app::AppearanceTheme::System);
-    ImFontConfig fontConfig;
-    fontConfig.SizePixels = 15.0f;
-    io.Fonts->AddFontDefault(&fontConfig);
+    (void)kit::loadFonts();
 
     if (!ImGui_ImplSDL3_InitForOther(window.handle())) {
         return fail("ImGui_ImplSDL3_InitForOther failed");
