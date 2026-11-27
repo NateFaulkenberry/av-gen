@@ -58,3 +58,11 @@ TEST_CASE("the offline policy is uncompromised only in the Full view", "[draft][
     live.view = ViewMode::Draft; // the predicate speaks only about Offline
     CHECK(live.assertOfflineIsUncompromised());
 }
+
+TEST_CASE("the Preview tier no longer answers to 'editor'", "[draft][adr2205]") {
+    QualityTier t = QualityTier::High;
+    CHECK_FALSE(qualityTierFromName("editor", t));
+    CHECK(t == QualityTier::High); // untouched on a refusal
+    CHECK(qualityTierFromName("preview", t));
+    CHECK(t == QualityTier::Preview);
+}
