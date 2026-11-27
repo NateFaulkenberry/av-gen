@@ -87,6 +87,11 @@ struct TraceSettings {
     // stay askable (`--pt-rebuild-bvh`). It cannot change a pixel; a bit-identity test says so.
     bool reuseAcceleration = true;
 
+    // ADR-2252: the traced frame of a hybrid job (traced-opaque mode). A camera ray that misses contributes nothing --
+    // the raster draws the sky there -- and the framebuffer counts, per pixel, the samples that hit (`coverage`), sums
+    // their first-hit roughness, and takes depth and id from the first sample that hit. Needs `captureFeatures`.
+    bool holdout = false;
+
     [[nodiscard]] Result<void> validate() const;
     [[nodiscard]] unsigned resolvedThreads() const;
 };
@@ -119,6 +124,10 @@ struct Framebuffer {
     // previous frame. Stored as vec2 packed into a vec3 with z unused, so the EXR writer's planar
     // deinterleave can treat it like the others.
     std::vector<glm::vec3> motion;
+    // ADR-2252, holdout renders only: per pixel, how many camera samples hit geometry, and the sum of their first-hit
+    // roughness. Empty otherwise.
+    std::vector<float> coverage;
+    std::vector<float> roughness;
 
     [[nodiscard]] std::vector<glm::vec3> resolvedRadiance() const;
     [[nodiscard]] std::vector<glm::vec3> resolvedAlbedo() const;

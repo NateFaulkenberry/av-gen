@@ -251,7 +251,16 @@ struct PathResult {
     float depth = -1.0f;      // view-space metres; negative means the ray hit nothing
     float objectId = -1.0f;
     glm::vec2 motion{0.0f};   // pixels
+    float roughness = 0.0f;   // ADR-2252: the first hit's, for the hybrid's normal target
+    bool hit = false;         // the camera ray met geometry
 };
+
+// ADR-2252: the raster's identifier for the hit's object (procedural.wgsl and pbr.wgsl write packPickId of their own
+// list). Before this every hit was tagged an entity, so a procedural's id named whichever entity shared its index.
+[[nodiscard]] std::uint32_t pickIdOf(const Snapshot& snap, const SurfaceHit& hit) {
+    const TriangleMesh& m = hit.instanced ? snap.instanced[hit.meshIndex].source : snap.meshes[hit.meshIndex];
+    return scene::packPickId(m.pickSpace, m.entityIndex);
+}
 
 [[nodiscard]] PathResult radiance(const Snapshot& snap, const EmbreeScene& embree, Ray ray,
                                   const TraceSettings& settings, Sampler& sampler, Counters& counters,
@@ -288,6 +297,14 @@ struct PathResult {
         }
 
         if (!hit.hit) {
+            if (!firstHitRecorded && settings.holdout) {
+                // ADR-2252: a hybrid's traced frame holds out the background -- the raster draws the sky there.
+                path.normal = glm::vec3(0.0f);
+                path.depth = -1.0f;
+                path.objectId = -1.0f;
+                firstHitRecorded = true;
+                break;
+            }
             if (!firstHitRecorded) {
                 // The camera sees the background the raster draws (scene::skyBackgroundFor), not the lighting.
                 const glm::vec3 bg = snap.environment.backgroundRadiance(ray.direction);
@@ -339,10 +356,9 @@ struct PathResult {
             // t: t is the distance travelled and grows toward the corners of the frame even across
             // a flat wall, which makes a depth pass that looks curved.
             path.depth = glm::dot(hit.position - viewOrigin, viewForward);
-            path.objectId = static_cast<float>(
-                scene::packPickId(scene::PickSpace::Entity,
-                                  hit.instanced ? snap.instanced[hit.meshIndex].source.entityIndex
-                                                : snap.meshes[hit.meshIndex].entityIndex));
+            path.objectId = static_cast<float>(pickIdOf(snap, hit));
+            path.roughness = m.roughness;
+            path.hit = true;
 
             // Motion: the same surface POINT, one frame earlier, projected with the camera it was
             // seen by then. Interpolating the previous positions with the CURRENT barycentrics is
@@ -398,10 +414,7 @@ struct PathResult {
         // been added and before nothing that depends on them: it reads state that is already final.
         if (settings.albedoProbe.enabled) {
             probeAlbedo(settings.albedoProbe, m, hit.shadingNormal, view, depth,
-                        static_cast<std::uint32_t>(scene::packPickId(
-                            scene::PickSpace::Entity,
-                            hit.instanced ? snap.instanced[hit.meshIndex].source.entityIndex
-                                          : snap.meshes[hit.meshIndex].entityIndex)),
+                        pickIdOf(snap, hit),
                         pixelIndex, sampleIndex, counters);
         }
 
@@ -460,6 +473,7 @@ Result<void> TraceSettings::validate() const {
     if (width > 16384 || height > 16384) return fail("pathtrace: resolution {}x{} exceeds 16384", width, height);
     if (samplesPerPixel == 0) return fail("pathtrace: samplesPerPixel must be at least 1");
     if (maxDepth > 64) return fail("pathtrace: maxDepth {} exceeds 64", maxDepth);
+    if (holdout && !captureFeatures) return fail("pathtrace: a holdout render needs captureFeatures (ADR-2252)");
     return {};
 }
 
@@ -482,6 +496,8 @@ void Framebuffer::resize(std::uint32_t w, std::uint32_t h) {
     motion.clear();
     depth.clear();
     objectId.clear();
+    coverage.clear();
+    roughness.clear();
     sampleCount = 0;
 }
 
@@ -598,6 +614,10 @@ Result<void> PathTracer::render(const Snapshot& snapshot, const TraceSettings& s
         if (snapshot.hasMotion) out.motion.assign(n, glm::vec3(0.0f));
         out.depth.assign(n, -1.0f);
         out.objectId.assign(n, -1.0f);
+        if (settings.holdout) {
+            out.coverage.assign(n, 0.0f);
+            out.roughness.assign(n, 0.0f);
+        }
     }
     const CameraBasis basis = cameraBasis(snapshot.camera, settings.width, settings.height);
     const CameraBasis prevBasis = snapshot.hasMotion
@@ -632,6 +652,8 @@ Result<void> PathTracer::render(const Snapshot& snapshot, const TraceSettings& s
                 glm::vec3 normalSum{0.0f};
                 glm::vec3 emissionSum{0.0f};
                 glm::vec2 motionSum{0.0f};
+                float coverageSum = 0.0f;
+                float roughnessSum = 0.0f;
                 for (std::uint32_t s = batchFirst; s < batchLast; ++s) {
                     Sampler sampler(settings.seed, pixelIndex, s);
                     const glm::vec2 jitter = sampler.next2D();
@@ -647,7 +669,18 @@ Result<void> PathTracer::render(const Snapshot& snapshot, const TraceSettings& s
                         normalSum += p.normal;
                         emissionSum += p.emission;
                         motionSum += p.motion;
-                        if (s == 0) {
+                        if (settings.holdout) {
+                            // ADR-2252: the hybrid's depth and id come from the first sample that HIT, so a pixel
+                            // the surface mostly covers has the surface's depth even when its first sample missed.
+                            if (p.hit) {
+                                coverageSum += 1.0f;
+                                roughnessSum += p.roughness;
+                                if (out.depth[pixelIndex] < 0.0f) {
+                                    out.depth[pixelIndex] = p.depth;
+                                    out.objectId[pixelIndex] = p.objectId;
+                                }
+                            }
+                        } else if (s == 0) {
                             // First sample only: a mean of two depths at a silhouette is a distance
                             // to nothing, and a mean of two ids is a third object.
                             out.depth[pixelIndex] = p.depth;
@@ -667,6 +700,10 @@ Result<void> PathTracer::render(const Snapshot& snapshot, const TraceSettings& s
                     out.normal[pixelIndex] += normalSum;
                     out.emission[pixelIndex] += emissionSum;
                     if (snapshot.hasMotion) out.motion[pixelIndex] += glm::vec3(motionSum, 0.0f);
+                    if (settings.holdout) {
+                        out.coverage[pixelIndex] += coverageSum;
+                        out.roughness[pixelIndex] += roughnessSum;
+                    }
                 }
             }
         }

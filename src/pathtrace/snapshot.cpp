@@ -3,6 +3,7 @@
 #include "core/log.hpp"
 #include "core/wind.hpp"
 #include "pathtrace/lights.hpp"
+#include "pathtrace/surface.hpp"
 #include "scene/procedural.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -93,6 +94,7 @@ std::string_view supportName(Support s) {
     case Support::Full: return "full";
     case Support::Degraded: return "degraded";
     case Support::Unsupported: return "unsupported";
+    case Support::Composited: return "composited";
     }
     return "unknown";
 }
@@ -166,8 +168,29 @@ std::size_t Snapshot::instanceCount() const {
     return n;
 }
 
-Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, double renderTime) {
+bool rasterOwnedEntity(const scene::Entity& entity, bool skinned) {
+    if (entity.style == scene::MeshStyle::Water || entity.style == scene::MeshStyle::Grid) return true;
+    if (entity.material.alphaMode == scene::AlphaMode::Blend) return true;
+    return !skinned && entity.material.refraction.enabled();
+}
+
+bool rasterOwnedProcedural(const scene::ProceduralGeometry& procedural) {
+    return procedural.material.refraction.enabled();
+}
+
+Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, double renderTime,
+                       const SnapshotOptions& options) {
     Snapshot snap;
+    const bool hybrid = options.rasterOwnedPassThrough;
+    // ADR-2252: what the raster draws itself in a hybrid job, said as Composited there and as Unsupported in a trace.
+    const Support rasterSide = hybrid ? Support::Composited : Support::Unsupported;
+    const auto rasterDetail = [&](std::string traced) {
+        return hybrid ? std::string("drawn by the raster at the traced depth (traced-opaque mode); traced reflections, "
+                                    "refractions and GI do not see it")
+                      : traced;
+    };
+    int rasterOwnedEntities = 0;
+    int rasterOwnedProcedurals = 0;
     snap.renderTime = renderTime;
     // ADR-2246: the programs, and each name resolved once so a hit does not look a string up.
     snap.programs = scene.materialPrograms;
@@ -300,6 +323,8 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
             palette = &scene.rigs[e.rig].palette;
         }
         if (src.vertices.empty() || src.indices.size() < 3) { ++degenerate; continue; }
+        // ADR-2252: in a hybrid job the raster draws this surface over the traced frame; rays pass through it here.
+        if (hybrid && rasterOwnedEntity(e, palette != nullptr)) { ++rasterOwnedEntities; continue; }
 
         if (e.style == scene::MeshStyle::Water) ++water;
         if (e.style == scene::MeshStyle::Grid) ++grid;
@@ -401,22 +426,35 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
     if (degenerate > 0) {
         snap.capabilities.note("degenerate mesh", Support::Unsupported, "empty or malformed index/vertex data", degenerate);
     }
-    if (water > 0) {
+    if (water > 0 && !hybrid) {
         snap.capabilities.note("water surface", Support::Degraded,
                                "the mesh is a flat CPU sheet; ripples, swell, foam and refraction live in "
                                "shaders/water.wgsl and are not reproduced",
                                water);
     }
-    if (grid > 0) {
+    if (grid > 0 && !hybrid) {
         snap.capabilities.note("grid-styled entity", Support::Degraded,
                                "MeshStyle::Grid is a shader look; shaded as an ordinary surface", grid);
     }
 
     // ---- what exists in the scene and cannot be reached at all ------------------------------------
+    if (rasterOwnedEntities > 0) {
+        snap.capabilities.note("raster-owned surface", Support::Composited,
+                               "alpha-blended, water, grid-styled or refractive: passed through by every ray and drawn "
+                               "by the raster over the traced frame (ADR-2252); traced reflections and GI do not see it",
+                               rasterOwnedEntities);
+    }
+    if (rasterOwnedProcedurals > 0) {
+        snap.capabilities.note("refractive procedural", Support::Composited,
+                               "passed through by every ray and drawn by the raster's refraction phase over the traced "
+                               "frame (ADR-2252)",
+                               rasterOwnedProcedurals);
+    }
     if (!scene.particles.empty()) {
-        snap.capabilities.note("particle system", Support::Unsupported,
-                               "GPU-only by construction (src/scene/particles.hpp): the CPU holds settings and the "
-                               "simulation lives in compute shaders, so no positions exist to intersect",
+        snap.capabilities.note("particle system", rasterSide,
+                               rasterDetail("GPU-only by construction (src/scene/particles.hpp): the CPU holds settings "
+                                            "and the simulation lives in compute shaders, so no positions exist to "
+                                            "intersect"),
                                static_cast<int>(scene.particles.size()));
     }
     // ADR-1117: a generator's records exist only on the GPU, for the window of the realtime camera; the
@@ -429,8 +467,11 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
         }
         if (generators > 0) {
             snap.capabilities.note("generator distribution", Support::Unsupported,
-                                   "its records are written by a GPU kernel per frame and exist only on the GPU "
-                                   "(ADR-1117); bake the region to points to trace it",
+                                   std::string("its records are written by a GPU kernel per frame and exist only on the "
+                                               "GPU (ADR-1117); bake the region to points to trace it") +
+                                       (hybrid ? "; absent from the hybrid too, whose traced frame replaces the "
+                                                 "raster's procedural draw"
+                                               : ""),
                                    generators);
         }
     }
@@ -457,6 +498,7 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
         int wire = 0;
         int refractive = 0;
         int regions = 0;
+        int transparentProcedural = 0;
         const auto count = [&](const scene::Material& m) {
             thinFilm += m.thinFilm.enabled() ? 1 : 0;
             anisotropic += m.anisotropy.enabled() ? 1 : 0;
@@ -474,6 +516,7 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
         }
         for (const scene::ProceduralGeometry& proc : scene.procedurals) {
             if (proc.visible) count(proc.material);
+            transparentProcedural += proc.visible && proc.material.alphaMode == scene::AlphaMode::Blend ? 1 : 0;
         }
         for (const scene::SdfObject& sdf : scene.sdfs) {
             if (sdf.visible) count(sdf.material);
@@ -495,11 +538,17 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
                                    "(ADR-2246), at the frame's render clock",
                                    programs);
         }
-        if (transparent > 0) {
+        if (transparent > 0 && !hybrid) {
             snap.capabilities.note("alpha-blended material", Support::Unsupported,
                                    "alpha blend is not traced (stochastic transparency is not built): the surface is "
                                    "opaque",
                                    transparent);
+        }
+        if (transparentProcedural > 0 && hybrid) {
+            snap.capabilities.note("alpha-blended procedural", Support::Degraded,
+                                   "the raster draws a procedural's Blend material opaque, so the hybrid traces it "
+                                   "opaque too",
+                                   transparentProcedural);
         }
         if (masked > 0) {
             snap.capabilities.note("alpha-masked material", Support::Full,
@@ -519,7 +568,7 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
         if (wire > 0) {
             snap.capabilities.note("wire lines", Support::Unsupported, "edge lines are a raster pass: not drawn", wire);
         }
-        if (refractive > 0) {
+        if (refractive > 0 && !hybrid) {
             snap.capabilities.note("refractive material", Support::Unsupported,
                                    "no transmission: traced opaque", refractive);
         }
@@ -559,6 +608,7 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
     for (std::size_t pi = 0; pi < scene.procedurals.size(); ++pi) {
         const scene::ProceduralGeometry& proc = scene.procedurals[pi];
         if (proc.instances.empty()) continue;
+        if (hybrid && rasterOwnedProcedural(proc)) { ++rasterOwnedProcedurals; continue; }
 
         auto sourceMesh = scene::makeSourceMesh(proc.source);
         if (!sourceMesh) {
@@ -589,6 +639,7 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
         InstancedObject obj;
         obj.name = proc.name.empty() ? fmt::format("procedural[{}]", pi) : proc.name;
         obj.source.entityIndex = static_cast<std::uint32_t>(pi);
+        obj.source.pickSpace = scene::PickSpace::Procedural;
         obj.source.entityName = obj.name;
         obj.source.material = proc.material;
         obj.source.emissionGain = proc.emissionGain; // ADR-903/905, applied after the program (ADR-2246)
@@ -648,6 +699,46 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
                                "scene::makeSourceMesh could not produce geometry for this object",
                                proceduralFailed);
     }
+    // ADR-2252: a Mesh-mode SDF's surface-nets mesh (SdfObject::mesh), drawn by the raster as an ordinary entity mesh
+    // under the object's transform (sdf_renderer.cpp). The coverage table said it was traced and nothing traced it.
+    {
+        int meshed = 0;
+        for (std::uint32_t si = 0; si < scene.sdfs.size(); ++si) {
+            const scene::SdfObject& sdf = scene.sdfs[si];
+            if (!sdf.visible || sdf.renderMode != scene::SdfRenderMode::Mesh) continue;
+            const scene::MeshData& src = sdf.mesh;
+            if (src.vertices.empty() || src.indices.size() < 3) continue;
+            TriangleMesh out;
+            out.entityIndex = si;
+            out.pickSpace = scene::PickSpace::Sdf;
+            out.entityName = sdf.name;
+            out.material = sdf.material;
+            out.emissionGain = sdf.emissionGain;
+            out.program = programIndex(sdf.material.program);
+            const glm::mat4 m = sdf.transform.matrix();
+            const glm::mat3 nm = normalMatrix(m);
+            out.objectToWorld = m;
+            for (const scene::Vertex& v : src.vertices) {
+                out.objectPositions.push_back(v.position);
+                out.localPositions.push_back(v.position);
+                out.positions.push_back(glm::vec3(m * glm::vec4(v.position, 1.0f)));
+                const glm::vec3 n = nm * v.normal;
+                const float len = glm::length(n);
+                out.normals.push_back(len > 1e-12f ? n / len : glm::vec3(0.0f, 1.0f, 0.0f));
+                out.uvs.push_back(v.uv);
+            }
+            out.indices = src.indices;
+            if (!out.valid()) continue;
+            snap.meshes.push_back(std::move(out));
+            ++meshed;
+        }
+        if (meshed > 0) {
+            snap.capabilities.note("SDF object (mesh)", Support::Full,
+                                   "its surface-nets mesh, as the raster draws it; the raymarch look terms (edge, rim, "
+                                   "surfaces) are not applied",
+                                   meshed);
+        }
+    }
     if (!scene.sdfs.empty()) {
         int raymarch = 0;
         for (const auto& s : scene.sdfs) {
@@ -655,41 +746,48 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
         }
         if (raymarch > 0) {
             snap.capabilities.note("SDF object (raymarch)", Support::Unsupported,
-                                   "no triangles exist in Raymarch mode; spatial::SdfTree is CPU-evaluable but "
-                                   "sphere tracing is a separate integrator path",
+                                   std::string("no triangles exist in Raymarch mode; spatial::SdfTree is CPU-evaluable "
+                                               "but sphere tracing is a separate integrator path") +
+                                       (hybrid ? "; absent from the hybrid too, whose traced frame replaces the raster's "
+                                                 "SDF draws"
+                                               : ""),
                                    raymarch);
         }
     }
     if (scene.environment.volumeDensity > 0.0f) {
-        snap.capabilities.note("volumetrics", Support::Unsupported,
-                               "participating media are a stated non-goal for now (spec section 72)", 1);
+        snap.capabilities.note("volumetrics", rasterSide,
+                               rasterDetail("participating media are a stated non-goal for now (spec section 72)"), 1);
     }
 
     // ---- the rest of the scene the tracer does not represent (ADR-2243; pathtrace/coverage.cpp) ----------
     const auto unsupported = [&](bool present, std::string feature, std::string detail, int count) {
         if (present) snap.capabilities.note(std::move(feature), Support::Unsupported, std::move(detail), count);
     };
-    unsupported(scene.clouds.active(), "clouds",
+    // ADR-2252: what the raster still draws around a traced frame in a hybrid job; unsupported in a trace.
+    const auto rasterDrawn = [&](bool present, std::string feature, std::string detail, int count) {
+        if (present) snap.capabilities.note(std::move(feature), rasterSide, rasterDetail(std::move(detail)), count);
+    };
+    rasterDrawn(scene.clouds.active(), "clouds",
                 "Cloud Environment v2 (sea, lobes, glows, beams) is a GPU ray march with no CPU density: absent",
                 static_cast<int>(scene.clouds.lobes.size() + scene.clouds.farLobes.size()) +
                     (scene.clouds.sea.enabled ? 1 : 0));
-    unsupported(scene.ecosystem.active(), "ecosystem environment", "GPU emitters and splats (ADR-1200): absent", 1);
-    unsupported(scene.astral.active(), "astral environment", "GPU particles (ADR-1221): absent", 1);
-    unsupported(scene.meshWire.active(), "mesh wire", "a blended line pass (ADR-1862): absent",
+    rasterDrawn(scene.ecosystem.active(), "ecosystem environment", "GPU emitters and splats (ADR-1200): absent", 1);
+    rasterDrawn(scene.astral.active(), "astral environment", "GPU particles (ADR-1221): absent", 1);
+    rasterDrawn(scene.meshWire.active(), "mesh wire", "a blended line pass (ADR-1862): absent",
                 static_cast<int>(scene.meshWire.targets.size()));
     unsupported(scene.corruption.active(), "corruption", "a raster vertex and shading term (ADR-1873): absent",
                 static_cast<int>(scene.corruption.targets.size()));
     unsupported(scene.portal.active() || scene.portalClip != glm::vec4(0.0f), "portal",
                 "another world through an opening, and its clip plane (ADR-1879): absent", 1);
-    unsupported(scene.temporal.anyEnabled(), "temporal effects", "frame echo and the temporal family are raster post",
+    rasterDrawn(scene.temporal.anyEnabled(), "temporal effects", "frame echo and the temporal family are raster post",
                 1);
     unsupported(scene.waves.count > 0, "wave effect", "a surface term of the lit pass (ADR-207): absent",
                 static_cast<int>(scene.waves.count));
-    unsupported(scene.atmospherics.cometCount + scene.atmospherics.auroraCount + scene.atmospherics.mediumCount > 0,
+    rasterDrawn(scene.atmospherics.cometCount + scene.atmospherics.auroraCount + scene.atmospherics.mediumCount > 0,
                 "atmospherics", "comets, auroras and placed media: absent",
                 static_cast<int>(scene.atmospherics.cometCount + scene.atmospherics.auroraCount +
                                  scene.atmospherics.mediumCount));
-    unsupported(scene.distortion.count > 0, "distortion", "screen-space distortion: absent",
+    rasterDrawn(scene.distortion.count > 0, "distortion", "screen-space distortion: absent",
                 static_cast<int>(scene.distortion.count));
     unsupported(scene.pulses.count > 0, "shockwave pulse",
                 "the fronts displace vertices and add light in the raster's shaders (ADR-2124): absent",
@@ -703,14 +801,18 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
     unsupported(!scene.entityFx.empty(), "entity effect lane",
                 "Glow, Pulse and Bloom Source lanes (ADR-703) are raster shading terms: absent",
                 static_cast<int>(scene.entityFx.records.size()) - 1);
-    unsupported(!scene.ribbons.empty(), "ribbon", "camera-facing strips: absent",
+    rasterDrawn(!scene.ribbons.empty(), "ribbon", "camera-facing strips: absent",
                 static_cast<int>(scene.ribbons.strips.size()));
-    unsupported(scene.stars.on, "stars", "the Stars effect's field is drawn by the background pass: absent", 1);
-    unsupported(!scene.shells.empty(), "shell", "analytic proxy shells: absent",
+    rasterDrawn(scene.stars.on, "stars", "the Stars effect's field is drawn by the background pass: absent", 1);
+    rasterDrawn(!scene.shells.empty(), "shell", "analytic proxy shells: absent",
                 static_cast<int>(scene.shells.instances.size()));
     snap.capabilities.caveat(
-        "the camera is a pinhole at the camera's pose and field of view: its near plane, depth of field and motion "
-        "blur are not modelled, and the output is scene-linear radiance with no exposure, bloom, grade or tone map");
+        hybrid ? "the camera is a pinhole at the camera's pose and field of view; the raster clips the traced frame at "
+                 "its near and far planes, and its post chain (exposure, bloom, grade, depth of field, camera motion "
+                 "blur, tone map) runs over the composite"
+               : "the camera is a pinhole at the camera's pose and field of view: its near plane, depth of field and "
+                 "motion blur are not modelled, and the output is scene-linear radiance with no exposure, bloom, grade "
+                 "or tone map");
 
     for (const TriangleMesh& m : snap.meshes) snap.hasAlphaMask |= m.material.alphaMode == scene::AlphaMode::Mask;
     for (const InstancedObject& o : snap.instanced) {
@@ -813,6 +915,63 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
         emitterTriangleCount += count;
         emitterInstances += obj.transforms.size();
     }
+    // ADR-2253: power weighting. Each group's mean emitted luminance is estimated from the shading the tracer itself
+    // gives a light sample (textures, program, instance lanes, emission lanes) at stratified triangle centroids --
+    // 16 for a mesh, 4 for each instanced copy, which may differ per copy through its lanes or its program. A group
+    // whose sampled points are all dark keeps a floor (1% of the mean, per unit area), because a program can light a
+    // point the estimate missed and a zero weight would leave it to BSDF rays alone.
+    bool powerWeighted = false;
+    if (options.emitterPowerWeighting && !snap.emitterGroups.empty()) {
+        std::vector<float> lum(snap.emitterGroups.size(), 0.0f);
+        double litArea = 0.0;
+        double litPower = 0.0;
+        for (std::size_t gi = 0; gi < snap.emitterGroups.size(); ++gi) {
+            const EmitterGroup& g = snap.emitterGroups[gi];
+            const TriangleMesh& mesh = g.instanced ? snap.instanced[g.object].source : snap.meshes[g.object];
+            const int k = g.instanced ? 4 : 16;
+            double sum = 0.0;
+            for (int i = 0; i < k; ++i) {
+                const float u = (static_cast<float>(i) + 0.5f) / static_cast<float>(k);
+                const auto tbegin = snap.emitterTriangles.begin() + g.triBegin;
+                const auto tend = tbegin + g.triCount;
+                auto it = std::lower_bound(tbegin, tend, u, [](const EmitterTriangle& t, float x) { return t.cdf < x; });
+                if (it == tend) it = tend - 1;
+                const std::size_t t = static_cast<std::size_t>(it->prim) * 3;
+                ShadingPoint p;
+                p.instanced = g.instanced;
+                p.object = g.object;
+                p.instance = g.instance;
+                p.prim = it->prim;
+                p.b0 = p.b1 = p.b2 = 1.0f / 3.0f;
+                glm::vec3 pos = (mesh.positions[mesh.indices[t]] + mesh.positions[mesh.indices[t + 1]] +
+                                 mesh.positions[mesh.indices[t + 2]]) / 3.0f;
+                glm::vec3 nrm = mesh.normals[mesh.indices[t]] + mesh.normals[mesh.indices[t + 1]] +
+                                mesh.normals[mesh.indices[t + 2]];
+                if (g.instanced) {
+                    const InstancedObject& obj = snap.instanced[g.object];
+                    pos = glm::vec3(obj.transforms[g.instance] * glm::vec4(pos, 1.0f));
+                    nrm = obj.normalMatrices[g.instance] * nrm;
+                }
+                const float nl = glm::length(nrm);
+                p.position = pos;
+                p.normal = nl > 1e-12f ? nrm / nl : glm::vec3(0.0f, 1.0f, 0.0f);
+                const glm::vec3 e = shadeSurfaceMaterial(snap, p).emission;
+                sum += 0.2126 * e.x + 0.7152 * e.y + 0.0722 * e.z;
+            }
+            lum[gi] = static_cast<float>(sum / k);
+            if (lum[gi] > 0.0f) {
+                litArea += g.weight;
+                litPower += static_cast<double>(g.weight) * lum[gi];
+            }
+        }
+        if (litPower > 0.0) {
+            const float floorLum = static_cast<float>(0.01 * litPower / litArea);
+            for (std::size_t gi = 0; gi < snap.emitterGroups.size(); ++gi) {
+                snap.emitterGroups[gi].weight *= std::max(lum[gi], floorLum);
+            }
+            powerWeighted = true;
+        }
+    }
     for (const EmitterGroup& g : snap.emitterGroups) snap.totalEmitterWeight += g.weight;
     if (snap.totalEmitterWeight > 0.0f) {
         float running = 0.0f;
@@ -822,10 +981,11 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
         }
         snap.emitterGroups.back().cdf = 1.0f; // exact, so a u of 0.999999 cannot fall off the end
         snap.capabilities.note("emissive geometry", Support::Full,
-                               fmt::format("{} emitting surfaces ({} triangles, {} instanced copies) sampled by area "
-                                           "and combined with BSDF sampling by MIS; emission evaluated at the sampled "
+                               fmt::format("{} emitting surfaces ({} triangles, {} instanced copies) chosen by {} and "
+                                           "combined with BSDF sampling by MIS; emission evaluated at the sampled "
                                            "point (texture, program, instance lanes)",
-                                           snap.emitterGroups.size(), emitterTriangleCount, emitterInstances),
+                                           snap.emitterGroups.size(), emitterTriangleCount, emitterInstances,
+                                           powerWeighted ? "estimated power (ADR-2253)" : "area"),
                                static_cast<int>(snap.emitterGroups.size()));
     }
 
