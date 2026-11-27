@@ -41,7 +41,6 @@ struct Rig {
     StudioStore store;
     app::RecentFiles recent{root / "prefs" / "recent.json"};
     std::unique_ptr<ProjectController> controller;
-    int cleared = 0;
     std::vector<fs::path> current;
     std::string otherActor;
     std::int64_t clock = 1764250000;
@@ -60,10 +59,6 @@ struct Rig {
         client = std::make_unique<us::SessionClient>(op->session());
         ProjectHooks hooks;
         hooks.becameCurrent = [this](const fs::path& p) { current.push_back(p); };
-        hooks.clearSession = [this] {
-            ++cleared;
-            engine.newProject();
-        };
         hooks.otherActor = [this] { return otherActor; };
         hooks.now = [this] { return clock; };
         controller = std::make_unique<ProjectController>(*client, store, recent, std::move(examples),
@@ -150,10 +145,11 @@ TEST_CASE("New project in the default folder: a folder of its own, Recent, and i
         REQUIRE(rig.settle());
         CHECK(rig.controller->takeReopenSheet());
     }
-    SECTION("Close goes Home, through the host on this API level") {
+    SECTION("Close goes Home, through project.close") {
         REQUIRE(rig.controller->close());
         REQUIRE(rig.settle());
-        CHECK(rig.cleared == 1);
+        INFO((rig.controller->failure() ? rig.controller->failure()->error.message : std::string()));
+        REQUIRE_FALSE(rig.controller->failure().has_value());
         REQUIRE(rig.until([&] { return !rig.store.session.projectOpen(); }));
         const AppState s = rig.controller->appState();
         CHECK(s.phase == AppPhase::Home);

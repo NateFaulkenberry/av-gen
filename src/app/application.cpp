@@ -1708,8 +1708,8 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
 
 // ADR-2272: the project experience on the operator session. Its flows call the engine only through `operatorClient_`;
 // the hooks are the Application bookkeeping a project that became current needs (the same as rememberProject's
-// callers do), the outputs written before a save, and, on this API level, Close as the host's own reset. The File
-// commands, Open Recent and the Examples menu run through it; the shell lands projects by its rules.
+// callers do) and the outputs written before a save. The File commands, Open Recent and the Examples menu run
+// through it; the shell lands projects by its rules.
 void Application::initProjectExperience() {
     if (operatorClient_ == nullptr || store_ == nullptr || panel_ == nullptr) {
         return;
@@ -1738,11 +1738,6 @@ void Application::initProjectExperience() {
         }
         rec.unresolved = std::move(list);
         return rec;
-    };
-    hooks.clearSession = [this] {
-        engine_->newProject(); // the project-switch reset (ADR-1390) clears the history and the editor's state
-        store_->setScratch(false);
-        refreshWindowTitle();
     };
     hooks.otherActor = [this] {
         const auto task = ai_ != nullptr ? ai_->currentTask() : nullptr;

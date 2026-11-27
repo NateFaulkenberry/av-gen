@@ -43,8 +43,6 @@ struct ProjectHooks {
     std::function<void(const std::filesystem::path&)> becameCurrent;
     // Before project.save / project.save_as: write Studio's own project-owned state into the engine (the outputs).
     std::function<void()> beforeWrite;
-    // Close on API level 2: the host resets its own session (Engine::newProject). Level 3 uses project.close.
-    std::function<void()> clearSession;
     // "Describe it now": the description goes to Create's composer (A2). Optional.
     std::function<void(const std::string&)> initialPrompt;
     // Who else could have closed the project ("the assistant" while it has a task), or "" when nobody else did.

@@ -35,7 +35,7 @@ std::string stemOf(const fs::path& p) { return p.stem().string(); }
 
 } // namespace
 
-// The flows' port: the operator session's client, the controller's question slot, and the host's reset.
+// The flows' port: the operator session's client and the controller's question slot.
 class ProjectController::Port final : public ProjectPort {
 public:
     explicit Port(ProjectController& owner) : owner_(&owner) {}
@@ -45,6 +45,9 @@ public:
             if (owner_->hooks_.beforeWrite) {
                 owner_->hooks_.beforeWrite();
             }
+        }
+        if (c.tool == tool::project_close) {
+            owner_->closingOurselves_ = true;
         }
         if (c.tool == tool::project_open || c.tool == tool::project_create) {
             const std::string path = c.arguments.value("path", std::string{});
@@ -70,20 +73,6 @@ public:
     void ask(const Ask& a, std::function<void(Answer)> done) override {
         owner_->ask_ = a;
         owner_->answerTo_ = std::move(done);
-    }
-
-    void host(HostAction action, std::function<void(CallOutcome)> done) override {
-        switch (action) {
-        case HostAction::ClearSession:
-            owner_->closingOurselves_ = true;
-            if (owner_->hooks_.clearSession) {
-                owner_->hooks_.clearSession();
-                done(CallOutcome::success());
-            } else {
-                done(CallOutcome::failure("UNSUPPORTED", "this Studio cannot close a project"));
-            }
-            return;
-        }
     }
 
     void finished(const FlowStep& last) override { owner_->finished(last); }

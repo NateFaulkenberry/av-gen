@@ -55,7 +55,6 @@ const char* stepKindName(StepKind kind) {
     switch (kind) {
     case StepKind::Call: return "call";
     case StepKind::Ask: return "ask";
-    case StepKind::Host: return "host";
     case StepKind::Done: return "done";
     case StepKind::Failed: return "failed";
     case StepKind::Cancelled: return "cancelled";
@@ -76,13 +75,6 @@ FlowStep askStep(Ask ask) {
     FlowStep s;
     s.kind = StepKind::Ask;
     s.ask = std::move(ask);
-    return s;
-}
-
-FlowStep hostStep(HostAction action) {
-    FlowStep s;
-    s.kind = StepKind::Host;
-    s.host = action;
     return s;
 }
 
@@ -163,6 +155,7 @@ public:
         case Choice::DontSave:
             gate_.answer(UnsavedAnswer::Discard);
             (void)gate_.takeReady();
+            discarded_ = true;
             return Result::Proceed;
         default:
             gate_.answer(UnsavedAnswer::Cancel);
@@ -183,9 +176,14 @@ public:
         return Result::Step;
     }
 
+    // API level 3's guard for the call that replaces or closes the project: "discard" only when the person said
+    // Don't save; otherwise "refuse", so a project that became dirty after the question is refused, not lost.
+    [[nodiscard]] const char* ifDirty() const { return discarded_ ? "discard" : "refuse"; }
+
 private:
     UnsavedChangesGate gate_;
     std::string name_;
+    bool discarded_ = false;
 };
 
 // ---- Open ----
@@ -249,7 +247,7 @@ public:
 private:
     FlowStep open() {
         opening_ = true;
-        return callStep(tool::project_open, json{{"path", request_.file.string()}});
+        return callStep(tool::project_open, json{{"path", request_.file.string()}, {"ifDirty", gate_.ifDirty()}});
     }
 
     OpenRequest request_;
@@ -309,7 +307,7 @@ public:
 private:
     FlowStep close() {
         closing_ = true;
-        return hostStep(HostAction::ClearSession);
+        return callStep(tool::project_close, json{{"ifDirty", gate_.ifDirty()}});
     }
 
     SessionFacts session_;
@@ -416,7 +414,7 @@ private:
     }
     FlowStep saveAs() {
         stage_ = Stage::Saving;
-        return callStep(tool::project_save_as, json{{"path", copy_.string()}});
+        return callStep(tool::project_save_as, json{{"path", copy_.string()}, {"ifExists", "refuse"}});
     }
 
     SaveRequest request_;
@@ -443,7 +441,7 @@ public:
             return existsQuestion(file_, exists_(file_));
         }
         saving_ = true;
-        return callStep(tool::project_save_as, json{{"path", file_.string()}});
+        return callStep(tool::project_save_as, json{{"path", file_.string()}, {"ifExists", "refuse"}});
     }
     FlowStep onAnswer(const Answer& a) override {
         if (!asking_) {
@@ -560,6 +558,15 @@ public:
             return create();
         }
         case Stage::Creating:
+            if (!o.ok() && o.error->is("CONFLICT") && fs::path(o.error->detailPath()) == file_) {
+                // Something made the project between the sheet's check and the call: the same question, without
+                // "Open it" (the close gate has already been answered for a create).
+                stage_ = Stage::AskingExists;
+                FlowStep q = existsQuestion(file_, true);
+                std::erase(q.ask.choices, Choice::OpenExisting);
+                q.ask.body = "Choose another name. Nothing is overwritten.";
+                return q;
+            }
             if (!o.ok()) {
                 return failedStep(FailureKind::CreateFailed, "Couldn't create " + request_.name, errorOf(o), file_);
             }
@@ -571,7 +578,8 @@ public:
                                   errorOf(o), request_.example);
             }
             stage_ = Stage::SavingCopy;
-            return callStep(tool::project_save_as, json{{"path", file_.string()}});
+            // Self-contained on API level 3: the scene and the assets the example uses are copied into the folder.
+            return callStep(tool::project_save_as, json{{"path", file_.string()}, {"ifExists", "refuse"}});
         case Stage::SavingCopy:
             if (!o.ok()) {
                 // The example is open, unchanged; the shell shows its Example banner. Nothing of the new project
@@ -607,10 +615,13 @@ private:
     FlowStep create() {
         if (request_.start == StartingPoint::FromExample) {
             stage_ = Stage::OpeningExample;
-            return callStep(tool::project_open, json{{"path", request_.example.string()}});
+            return callStep(tool::project_open, json{{"path", request_.example.string()}, {"ifDirty", gate_.ifDirty()}});
         }
         stage_ = Stage::Creating;
-        return callStep(tool::project_create, json{{"path", file_.string()}, {"scene", "empty"}});
+        return callStep(tool::project_create, json{{"path", file_.string()},
+                                               {"scene", "empty"},
+                                               {"ifExists", "refuse"},
+                                               {"ifDirty", gate_.ifDirty()}});
     }
 
     void readWhere(const json& result) {
@@ -780,13 +791,6 @@ void FlowRunner::advance(FlowStep step) {
     switch (step.kind) {
     case StepKind::Call:
         port_->call(step.call, [this, gen](CallOutcome o) {
-            if (gen == generation_ && flow_) {
-                advance(flow_->onCall(o));
-            }
-        });
-        return;
-    case StepKind::Host:
-        port_->host(step.host, [this, gen](CallOutcome o) {
             if (gen == generation_ && flow_) {
                 advance(flow_->onCall(o));
             }

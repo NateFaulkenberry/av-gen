@@ -3,7 +3,7 @@
 // Studio's project flows as pure state machines (ADR-2272; plan §5.1, A1 §4.1 J1/J5). ImGui-free, Session-free.
 //
 // A flow never calls anything. It answers each event with the next `FlowStep`: a Session call to make, a question to
-// put to the person, a Studio-owned host action, or the end (done, failed, cancelled). Whoever drives it -- the
+// put to the person, or the end (done, failed, cancelled). Whoever drives it -- the
 // `FlowRunner` below over a `ProjectPort` -- performs the step and feeds the answer back. In this build the port is
 // bound by tests; in the Studio it binds to the shell's Session access layer (SessionClient), so every lifecycle
 // effect is a Session call on the operator session and there is one place that decides what a "New project" does.
@@ -19,9 +19,11 @@
 //   ImportFlow       -- copy files INTO the open project (never an open; see project_assets.hpp).
 //   CheckProjectFlow -- project.validate on a file (the Open-failed sheet's "Check this project").
 //
-// This build binds to API level 2 (main): no `ifDirty`/`ifExists` guards, no `project.close`. So the close gate is
-// Studio's own (`ui::UnsavedChangesGate`), an existing project folder is refused before any call (`main`'s save_as
-// overwrites without asking), and Close is the Studio host's own reset of the session.
+// API level 3: every call that replaces or closes the project passes `ifDirty` ("discard" only after the person
+// said Don't save) and every call that writes a project passes `ifExists: "refuse"`; Close is `project.close`; the
+// engine's CONFLICT on create is the same "already there" question as Studio's own check before it; and starting
+// from an example relies on level 3's self-contained save_as (the example's scene and assets copied into the new
+// folder). The close gate stays Studio's own (`ui::UnsavedChangesGate`).
 
 #include "ui/session/tool_id.hpp"
 #include "ui/studio/tool_outcome.hpp"
@@ -46,13 +48,6 @@ namespace avgen::ui::studio {
 struct ToolCall {
     session::ToolId tool;
     nlohmann::json arguments = nlohmann::json::object();
-};
-
-// What only the Studio host can do (not a Session tool).
-enum class HostAction : std::uint8_t {
-    // Back to no project: until API level 3's project.close, Studio resets its own session (Engine::newProject),
-    // which is what File > New did. The engine then reports project.state "none", and Studio shows Home.
-    ClearSession,
 };
 
 enum class AskKind : std::uint8_t {
@@ -98,7 +93,7 @@ enum class FailureKind : std::uint8_t {
     OpenFailed,     // project.open refused: the Open-failed sheet
     ImportFailed,   // every file of an import was refused
     CheckFailed,    // project.validate itself failed
-    CloseFailed,    // the host could not return to no project
+    CloseFailed,    // project.close refused
 };
 [[nodiscard]] const char* failureKindName(FailureKind kind);
 
@@ -133,14 +128,13 @@ struct FlowDone {
     nlohmann::json findings = nullptr;         // CheckProjectFlow: project.validate's result
 };
 
-enum class StepKind : std::uint8_t { Call, Ask, Host, Done, Failed, Cancelled };
+enum class StepKind : std::uint8_t { Call, Ask, Done, Failed, Cancelled };
 [[nodiscard]] const char* stepKindName(StepKind kind);
 
 struct FlowStep {
     StepKind kind = StepKind::Cancelled;
     ToolCall call;
     Ask ask;
-    HostAction host = HostAction::ClearSession;
     FlowDone done;
     FlowFailure failure;
     // Cancelled: why, for the sheet ("" = the person cancelled; "chooseAnotherName" = back to the New-project sheet).
@@ -157,7 +151,7 @@ class ProjectFlow {
 public:
     virtual ~ProjectFlow() = default;
     virtual FlowStep start() = 0;
-    // The answer to the last Call (or Host) step.
+    // The answer to the last Call step.
     virtual FlowStep onCall(const CallOutcome& outcome) = 0;
     // The answer to the last Ask step.
     virtual FlowStep onAnswer(const Answer& answer) = 0;
@@ -196,13 +190,6 @@ struct NewProjectRequest {
 
 // Does a file or folder exist (Studio's own check; injected so the flows stay pure).
 using ExistsProbe = std::function<bool(const std::filesystem::path&)>;
-
-// Starting from an example needs a self-contained project.save_as (API level 3: the scene and assets copied into the
-// new folder). On level 2 it writes only the project file, which would still point at the repository's example, so
-// the surfaces offer "Open example" instead and say why.
-inline constexpr bool kStartFromExampleAvailable = false;
-inline constexpr const char* kStartFromExampleUnavailable =
-    "Starting a project from an example needs the next engine update. Open the example instead, and save a copy.";
 
 [[nodiscard]] std::unique_ptr<ProjectFlow> makeNewProjectFlow(NewProjectRequest request, SessionFacts session,
                                                              ExistsProbe exists);
@@ -246,14 +233,13 @@ struct LandingInput {
 // ---- the driver ---------------------------------------------------------------------------------------------------
 
 // What a flow's steps are performed through. Asynchronous: each answer may arrive on a later frame. Step 2 binds
-// `call` to SessionClient (deferred calls on the operator session), `ask` to the shell's sheets, `host` to
-// Application, and `finished` to the store and the notifications.
+// `call` to SessionClient (deferred calls on the operator session), `ask` to the shell's sheets, and `finished` to
+// the store and the notifications.
 class ProjectPort {
 public:
     virtual ~ProjectPort() = default;
     virtual void call(const ToolCall& call, std::function<void(CallOutcome)> done) = 0;
     virtual void ask(const Ask& ask, std::function<void(Answer)> done) = 0;
-    virtual void host(HostAction action, std::function<void(CallOutcome)> done) = 0;
     virtual void finished(const FlowStep& last) = 0;
 };
 
