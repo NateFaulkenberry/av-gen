@@ -1,0 +1,113 @@
+#pragma once
+
+// The Studio shell (ADR-2293; plan sections 3 and 6, A4 section 4.4): the menu bar built from the command registry,
+// the project bar with the workspace switcher, the status bar from engine facts, one dock tree per workspace kept
+// alive, toasts and the notification centre, the one app-modal policy, and Go to Anything.
+//
+//   [menus: File Edit Camera View Help]                                                    (the macOS-style menu bar)
+//   [Tide Garden ●   Overview Create Inspect Edit Render Advanced        Go to... ⌘K   SHOW · output   Perform]
+//   [ workspace body: that workspace's own dock tree ]
+//   [Unsaved · rev 41 | SHOW · output | GPU lock: held | Jobs 2 · rendering 34% | Agent: ... | 01:23.40 |  🔔 2  60 fps]
+//
+// Every word on the bars comes from the store (status_logic.hpp). The shell owns no project state and makes no engine
+// call of its own: a workspace switch is the store's, and everything else is a command.
+
+#include "ui/kit/kit_logic.hpp"
+#include "ui/shell/commands.hpp"
+#include "ui/shell/palette_logic.hpp"
+#include "ui/shell/status_logic.hpp"
+#include "ui/shell/workspaces.hpp"
+#include "ui/studio/store.hpp"
+
+#include <imgui.h>
+
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace avgen::ui::shell {
+
+// The frame's measured numbers (they were the old status bar; now the fps popover's).
+struct FrameFacts {
+    float fps = 0.0f;
+    double frameMs = 0.0;
+    double cpuMs = 0.0;
+    double gpuMs = -1.0;
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::uint32_t sceneWidth = 0;
+    std::uint32_t sceneHeight = 0;
+    std::uint32_t draws = 0;
+    std::uint32_t triangles = 0;
+    std::string adapter;
+    std::string playhead;   // in the transport bar's format
+    bool playing = false;
+    std::string message;    // the legacy status line's latest message, if any
+};
+
+// What the shell needs from its host each frame.
+struct ShellHost {
+    studio::StudioStore* store = nullptr;
+    CommandRegistry* commands = nullptr;
+    GateContext gates;
+    // Lists drawn inside a menu after a section (File: Open Recent, Examples, Engineering Labs).
+    std::function<void(std::string_view menu, int section)> menuExtension;
+    // The Advanced workspace's body: the legacy panels and the canvas, docked into `dockspace`.
+    std::function<void(ImGuiID dockspace, bool rebuildLayout)> drawAdvanced;
+    // Palette sources the shell does not own.
+    std::vector<std::filesystem::path> recentProjects;
+    std::vector<HelpTopic> helpTopics;
+    std::function<void(const std::filesystem::path&)> openRecent;
+    std::function<void(const std::string& topic)> openHelp;
+    AssetRootFacts assets; // unknown until the engine reports them
+    std::chrono::steady_clock::time_point now{};
+};
+
+class StudioShell {
+public:
+    // The whole shell for one frame, inside an ImGui frame. Returns the dock node the current workspace's body uses.
+    void draw(ShellHost& host, const FrameFacts& frame);
+
+    // Keyboard: the chord resolved against the registry and run when its gate allows. True when the shell consumed the
+    // key (a command ran, or a modified chord matched a gated command).
+    bool dispatch(ShellHost& host, const KeyChord& chord, const FocusState& focus);
+
+    void openPalette() { paletteWanted_ = true; }
+    void toggleNotifications() { notificationsOpen_ = !notificationsOpen_; }
+    void resetWorkspace() { resetWanted_ = true; }
+    [[nodiscard]] kit::ModalPolicy& modals() { return modals_; }
+    // The Advanced dock tree is rebuilt on its next frame (View > Restore Default Layout).
+    void rebuildAdvancedLayout() { rebuildAdvanced_ = true; }
+
+    // Landing (plan section 3): A1 installs its rule here. `pendingLanding` overrides it once, for the next project
+    // to open (the command line's `--workspace`).
+    LandingRules landing;
+    std::optional<WorkspaceId> pendingLanding;
+
+private:
+    void drawMenuBar(ShellHost& host);
+    void drawProjectBar(ShellHost& host);
+    void drawStatusBar(ShellHost& host, const FrameFacts& frame);
+    void drawWorkspaces(ShellHost& host);
+    void drawToasts(ShellHost& host);
+    void drawNotificationCentre(ShellHost& host);
+    void drawPalette(ShellHost& host);
+    void switchTo(ShellHost& host, WorkspaceId id);
+
+    kit::ModalPolicy modals_;
+    bool paletteWanted_ = false;
+    bool paletteOpen_ = false;
+    std::string paletteQuery_;
+    int paletteCursor_ = 0;
+    bool notificationsOpen_ = false;
+    bool resetWanted_ = false;
+    bool rebuildAdvanced_ = false;
+    bool firstFrame_ = true;
+    std::uint64_t landedGeneration_ = 0;
+};
+
+} // namespace avgen::ui::shell

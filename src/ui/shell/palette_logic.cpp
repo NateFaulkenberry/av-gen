@@ -1,0 +1,138 @@
+#include "ui/shell/palette_logic.hpp"
+
+#include <algorithm>
+#include <cctype>
+
+namespace avgen::ui::shell {
+
+namespace {
+std::string lower(std::string_view s) {
+    std::string out(s);
+    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return out;
+}
+} // namespace
+
+int paletteScore(std::string_view haystack, std::string_view needle) {
+    if (needle.empty()) {
+        return 1;
+    }
+    const std::string h = lower(haystack);
+    const std::string n = lower(needle);
+    if (h.starts_with(n)) {
+        return 300;
+    }
+    if (const auto at = h.find(n); at != std::string::npos) {
+        const bool wordStart = at == 0 || std::isalnum(static_cast<unsigned char>(h[at - 1])) == 0;
+        return wordStart ? 200 : 120;
+    }
+    std::size_t i = 0;
+    for (const char c : h) {
+        if (i < n.size() && c == n[i]) {
+            ++i;
+        }
+    }
+    return i == n.size() ? 50 : 0;
+}
+
+PaletteQuery parsePaletteQuery(std::string_view raw) {
+    PaletteQuery q;
+    std::size_t start = 0;
+    while (start < raw.size() && raw[start] == ' ') {
+        ++start;
+    }
+    if (start < raw.size() && std::string_view(">?@#/").find(raw[start]) != std::string_view::npos) {
+        q.prefix = raw[start];
+        ++start;
+    }
+    std::string_view rest = raw.substr(start);
+    while (!rest.empty() && rest.front() == ' ') {
+        rest.remove_prefix(1);
+    }
+    while (!rest.empty() && rest.back() == ' ') {
+        rest.remove_suffix(1);
+    }
+    q.text = std::string(rest);
+    return q;
+}
+
+std::vector<PaletteItem> paletteItems(std::string_view raw, const PaletteSources& src, std::size_t limit) {
+    const PaletteQuery q = parsePaletteQuery(raw);
+    std::vector<PaletteItem> out;
+    if (q.prefix == '@' || q.prefix == '#' || q.prefix == '/') {
+        PaletteItem row;
+        row.kind = PaletteKind::NotYet;
+        row.label = q.prefix == '@' ? "Scene nodes" : q.prefix == '#' ? "Assets" : "Parameters";
+        row.detail = "Not in this build: searching them arrives with the Inspect workspace";
+        row.gate = session::Gate{session::GateState::Disabled, row.detail, {}};
+        out.push_back(row);
+        return out;
+    }
+    const bool commands = q.prefix == '\0' || q.prefix == '>';
+    const bool others = q.prefix == '\0' && !src.perform;
+    const bool help = (q.prefix == '\0' || q.prefix == '?') && !src.perform;
+
+    if (commands && src.commands != nullptr) {
+        for (const Command* c : src.commands->all()) {
+            if (src.perform && !c->liveSafe) {
+                continue;
+            }
+            const std::string title = c->displayLabel();
+            const int score = std::max({paletteScore(title, q.text), paletteScore(c->category + ": " + title, q.text) - 10,
+                                        paletteScore(c->id, q.text) - 20});
+            if (score <= 0) {
+                continue;
+            }
+            PaletteItem item;
+            item.kind = PaletteKind::Command;
+            item.id = c->id;
+            item.label = title;
+            item.detail = c->category;
+            item.keys = c->keysLabel();
+            item.gate = src.commands->gateOf(*c, src.gates);
+            if (!item.gate.visible()) {
+                continue;
+            }
+            // Usable commands rank above gated ones of the same match.
+            item.score = score * 2 + (item.gate.enabled() ? 1 : 0) + 1000;
+            out.push_back(std::move(item));
+        }
+    }
+    if (others) {
+        for (const std::filesystem::path& p : src.recent) {
+            const int score = std::max(paletteScore(p.stem().string(), q.text), paletteScore(p.string(), q.text) - 40);
+            if (score <= 0) {
+                continue;
+            }
+            PaletteItem item;
+            item.kind = PaletteKind::Recent;
+            item.id = p.string();
+            item.label = p.stem().string();
+            item.detail = "Recent project · " + p.parent_path().filename().string();
+            item.score = score * 2 + 500;
+            out.push_back(std::move(item));
+        }
+    }
+    if (help) {
+        for (const HelpTopic& t : src.help) {
+            const int score = std::max(paletteScore(t.title, q.text), paletteScore(t.id, q.text) - 20);
+            if (score <= 0) {
+                continue;
+            }
+            PaletteItem item;
+            item.kind = PaletteKind::Help;
+            item.id = t.id;
+            item.label = t.title;
+            item.detail = "Help";
+            item.score = score * 2 + (q.prefix == '?' ? 1000 : 0);
+            out.push_back(std::move(item));
+        }
+    }
+    std::stable_sort(out.begin(), out.end(), [](const PaletteItem& a, const PaletteItem& b) { return a.score > b.score; });
+    if (out.size() > limit) {
+        out.resize(limit);
+    }
+    return out;
+}
+
+} // namespace avgen::ui::shell

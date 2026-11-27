@@ -142,9 +142,6 @@ Result<void> CommandRegistry::add(Command command) {
     if (commands_.contains(command.id)) {
         return fail("command '{}' is registered twice", command.id);
     }
-    if (!command.run) {
-        return fail("command '{}' has nothing to run", command.id);
-    }
     for (const KeyChord& k : command.keys) {
         if (command.scope.kind == ScopeKind::Global && k.typingKey()) {
             return fail("command '{}': '{}' is a typing key, which may only be bound in a viewport or panel scope "
@@ -210,6 +207,26 @@ std::vector<const Command*> CommandRegistry::inCategory(std::string_view categor
     return out;
 }
 
+std::vector<std::string> CommandRegistry::menus() const {
+    std::vector<std::string> out;
+    for (const Command* c : all()) {
+        if (!c->menu.empty() && std::find(out.begin(), out.end(), c->menu) == out.end()) {
+            out.push_back(c->menu);
+        }
+    }
+    return out;
+}
+
+std::vector<const Command*> CommandRegistry::inMenu(std::string_view menu) const {
+    std::vector<const Command*> out;
+    for (const Command* c : all()) {
+        if (c->menu == menu) {
+            out.push_back(c);
+        }
+    }
+    return out;
+}
+
 std::vector<KeyConflict> CommandRegistry::conflicts() const {
     std::vector<KeyConflict> out;
     const auto list = all();
@@ -262,6 +279,9 @@ session::Gate CommandRegistry::gateOf(const Command& command, const GateContext&
         for (const session::ToolId& t : command.tools) {
             gates.push_back(ctx.toolGate(t));
         }
+    }
+    if (!command.run) {
+        gates.push_back(session::Gate{session::GateState::Disabled, "Not available in this build", {}});
     }
     if (command.gate) {
         gates.push_back(command.gate());

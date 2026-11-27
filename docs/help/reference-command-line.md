@@ -25,6 +25,7 @@ This page covers the flags most work needs; it is not complete. `avgen --help` p
 | `--env <file>` | load an equirectangular `.hdr` |
 | `--composition <file>` | load a scene composition (`avgen-scene` JSON) |
 | `--project <file>` | load a project |
+| `--workspace <name>` | the workspace to land in: `overview`, `create`, `inspect`, `edit`, `render` or `advanced`; `advanced` works without a project |
 | `--example <name>` | open a built-in example by name |
 | `--generate <file>` | compose a world from a recipe |
 | `--shader <file>` | add a background shader layer (repeatable) |

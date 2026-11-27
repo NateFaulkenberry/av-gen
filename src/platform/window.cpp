@@ -150,6 +150,9 @@ Result<std::unique_ptr<Window>> Window::create(const WindowDesc& desc) {
         quitVideo();
         return fail("SDL_CreateWindow failed: {}", SDL_GetError());
     }
+    if (desc.minWidth > 0 && desc.minHeight > 0) {
+        SDL_SetWindowMinimumSize(window->window_, static_cast<int>(desc.minWidth), static_cast<int>(desc.minHeight));
+    }
     liveWindows().push_back(window.get()); // the destructor is now responsible for quitVideo
     window->id_ = SDL_GetWindowID(window->window_);
     if (desc.fullscreen) {

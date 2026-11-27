@@ -12,7 +12,6 @@ namespace avgen::help {
 namespace {
 
 constexpr std::string_view kPanelRegistryFile = "src/ui/editor_layout.cpp";
-constexpr std::string_view kMenuFile = "src/ui/control_panel.cpp";
 constexpr std::string_view kKeyFile = "src/app/application.cpp";
 
 struct SourceFile {
@@ -228,74 +227,6 @@ void scanPanels(const SourceFile& file, AppSurface& surface) {
     }
 }
 
-void scanMenus(const SourceFile& file, AppSurface& surface) {
-    // Menu nesting is tracked per function body, because the View menu's contents live in a
-    // function of their own that the File menu's Begin/End pairs know nothing about. A function
-    // whose name says it draws a menu starts inside that menu.
-    std::vector<std::string> menuStack;
-    bool insideMenuFunction = false;
-
-    for (std::size_t i = 0; i < file.lines.size(); ++i) {
-        const std::string& line = file.lines[i];
-
-        if (!line.empty() && line[0] != ' ' && line[0] != '\t' && line[0] != '}' &&
-            line.find("::") != std::string::npos && line.find('(') != std::string::npos &&
-            line.back() == '{') {
-            menuStack.clear();
-            insideMenuFunction = line.find("drawMenuBar") != std::string::npos ||
-                                 line.find("drawViewMenu") != std::string::npos;
-            if (line.find("drawViewMenu") != std::string::npos) {
-                menuStack.emplace_back("View"); // drawViewMenu is only ever called inside View
-            }
-            continue;
-        }
-        if (line == "}") {
-            menuStack.clear();
-            insideMenuFunction = false;
-            continue;
-        }
-        if (!insideMenuFunction) {
-            continue;
-        }
-
-        if (line.find("ImGui::BeginMenu(") != std::string::npos) {
-            const std::vector<std::string> literals = stringLiterals(line);
-            menuStack.push_back(literals.empty() ? std::string("?") : literals.front());
-            continue;
-        }
-        if (line.find("ImGui::EndMenu()") != std::string::npos) {
-            if (!menuStack.empty()) {
-                menuStack.pop_back();
-            }
-            continue;
-        }
-        if (line.find("ImGui::MenuItem(") == std::string::npos || menuStack.empty()) {
-            continue;
-        }
-        const std::vector<std::string> literals = stringLiterals(line);
-        if (literals.empty()) {
-            continue; // a computed label: nothing truthful to record
-        }
-        AppCommand command;
-        command.label = literals[0];
-        // The second literal of a MenuItem is its shortcut column -- the string the menu shows the
-        // user. Whether anything binds it is exactly the question §35 wants asked.
-        if (literals.size() > 1) {
-            command.shortcut = literals[1];
-        }
-        command.menuPath.clear();
-        for (const std::string& menu : menuStack) {
-            if (!command.menuPath.empty()) {
-                command.menuPath += " > ";
-            }
-            command.menuPath += menu;
-        }
-        command.menuPath += " > " + command.label;
-        command.sourceRef = sourceRef(file, i);
-        surface.commands.push_back(std::move(command));
-    }
-}
-
 void scanShortcuts(const SourceFile& file, AppSurface& surface) {
     for (std::size_t i = 0; i < file.lines.size(); ++i) {
         const std::string& line = file.lines[i];
@@ -358,7 +289,7 @@ std::filesystem::path configuredSourceDir() {
 #endif
 }
 
-AppSurface scanApplicationSource(const std::filesystem::path& sourceDir) {
+AppSurface scanApplicationSource(const std::filesystem::path& sourceDir, const RegisteredSurface& registry) {
     AppSurface surface;
     const auto take = [&surface, &sourceDir](std::string_view relative) {
         SourceFile file = readSource(sourceDir, relative);
@@ -372,7 +303,6 @@ AppSurface scanApplicationSource(const std::filesystem::path& sourceDir) {
     };
 
     const SourceFile panels = take(kPanelRegistryFile);
-    const SourceFile menus = take(kMenuFile);
     const SourceFile keys = take(kKeyFile);
 
     if (panels.found) {
@@ -384,39 +314,17 @@ AppSurface scanApplicationSource(const std::filesystem::path& sourceDir) {
                 "Help validator is now checking documentation against nothing.");
         }
     }
-    if (menus.found) {
-        scanMenus(menus, surface);
-        if (surface.commands.empty()) {
-            surface.coverage.warnings.push_back(
-                std::string(kMenuFile) +
-                ": found no menu commands. The menu bar has moved or changed shape, and the command "
-                "inventory is now checking documentation against nothing.");
-        }
-        // The View menu is generated from the panel registry rather than written out, so its
-        // entries never appear as literals. Record them from the panels, and notice if the loop
-        // that generates them goes away.
-        const bool generated = std::ranges::any_of(
-            menus.lines, [](const std::string& line) { return line.find("editorPanels()") != std::string::npos; });
-        if (generated) {
-            for (const AppPanel& panel : surface.panels) {
-                AppCommand command;
-                command.label = panel.label;
-                command.menuPath = "View > " + panel.label;
-                command.sourceRef = std::string(kMenuFile) + " (generated from the panel registry)";
-                surface.commands.push_back(std::move(command));
-            }
-        } else if (!surface.panels.empty()) {
-            surface.coverage.warnings.push_back(
-                std::string(kMenuFile) +
-                ": the View menu no longer iterates editorPanels(), so panel entries are not being "
-                "collected. Check how the View menu is built.");
-        }
+    // ADR-2294: the menus and the registered key bindings, from the command registry's declared table.
+    surface.commands = registry.commands;
+    surface.shortcuts = registry.shortcuts;
+    if (registry.commands.empty()) {
+        surface.coverage.warnings.push_back(
+            "the command registry supplied no menu commands, so the command inventory is checking documentation "
+            "against nothing. Pass ui::shell::helpSurface().");
     }
     if (keys.found) {
+        // The keys still handled in SDL directly: the transport's and the viewport tools'.
         scanShortcuts(keys, surface);
-        // No warning when this finds nothing: an application with no key bindings is a real state,
-        // and it is the state this one was in when the Help brief was written. The validator
-        // reports the count rather than assuming a number.
     }
     return surface;
 }

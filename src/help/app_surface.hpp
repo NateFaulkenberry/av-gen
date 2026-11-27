@@ -75,10 +75,22 @@ struct AppSurface {
     [[nodiscard]] bool hasShortcutKeys(std::string_view keys) const;
 };
 
+// ADR-2294: Studio's menus and its modified key bindings are a command registry now (ui/shell/command_table), not
+// inline ImGui calls a scan could read. The registry's declared table is passed in: what it lists is what the menu
+// bar shows and the keymap dispatches, by construction. `source` names where it is declared, for the report.
+struct RegisteredSurface {
+    std::vector<AppCommand> commands;
+    std::vector<AppShortcut> shortcuts;
+    std::string source;
+};
+
 // Reads the source tree at `sourceDir` (the repository root -- AVGEN_SOURCE_DIR in a dev build).
 // Never throws and never fails: a missing file becomes a coverage entry, because "the validator
 // could not look" and "there is nothing to find" are different answers and must not be confused.
-[[nodiscard]] AppSurface scanApplicationSource(const std::filesystem::path& sourceDir);
+// The panel registry and the remaining SDL key handlers are scanned; the menus and the registered keys come from
+// `registry`, which is empty only in a test that wants to see the coverage warning.
+[[nodiscard]] AppSurface scanApplicationSource(const std::filesystem::path& sourceDir,
+                                              const RegisteredSurface& registry);
 
 // The source-tree root a dev build was configured against, or empty if it was not recorded.
 [[nodiscard]] std::filesystem::path configuredSourceDir();

@@ -13,6 +13,7 @@
 #include "app/transport.hpp"
 
 #include "ui/editor_shell.hpp"
+#include "ui/shell/command_table.hpp"
 #include "ui/viewport_overlay.hpp"
 #include "ui/ui_logic.hpp"
 
@@ -50,8 +51,6 @@ namespace {
 
 constexpr std::size_t kBandHistory = 240;
 
-// Nameless so it never appears in a window list; ImGui still needs a key for it.
-constexpr const char* kStatusBarName = "##avgen-status";
 // How long a change to the open-panel set waits before it reaches the disk. ImGui throttles its
 // own ini the same way, and for the same reason: dragging down the View menu with the mouse held
 // toggles items on the way past, and each of those should not be a file write.
@@ -124,7 +123,10 @@ void ControlPanel::restoreDefaultLayout() {
     rebuildLayout_ = true;
 }
 
-void ControlPanel::draw(app::Engine& engine, const FrameStats& stats) {
+void ControlPanel::drawAdvanced(app::Engine& engine, const FrameStats& stats, ImGuiID dockspace, bool rebuildLayout) {
+    if (rebuildLayout) {
+        restoreDefaultLayout();
+    }
     // ---- one selection, two panels -------------------------------------------------------------
     //
     // The Edit panel's list and the World panel's inspector had separate selections, so choosing a
@@ -153,12 +155,8 @@ void ControlPanel::draw(app::Engine& engine, const FrameStats& stats) {
         }
     }
 
-    // Menu bar and status bar first: both take their height out of the viewport's work area, and
-    // the dockspace is sized from what is left.
-    drawMenuBar(engine);
-    drawStatusBar(engine, stats);
-
-    const ImGuiID dockspace = beginEditorDockspace();
+    // ADR-2294: the menu bar and the status bar are the Studio shell's now (ui/shell), and this panel's menu items are
+    // registry commands (contributeCommands). The dockspace is the Advanced workspace's, made by the shell.
     // The emptiness check is asked once, on the first frame. Asking it every frame would rebuild
     // the default the moment a user dragged the last panel out of the tree, which is fighting them
     // over their own layout rather than restoring anything.
@@ -238,397 +236,266 @@ void ControlPanel::draw(app::Engine& engine, const FrameStats& stats) {
     serviceLayoutStore();
 }
 
-void ControlPanel::drawMenuBar(app::Engine& engine) {
-    if (!ImGui::BeginMainMenuBar()) {
-        return;
-    }
-    if (ImGui::BeginMenu("File")) {
-        if (ImGui::MenuItem("Open Audio...", "O") && onOpenAudio) {
-            onOpenAudio();
-        }
-        if (ImGui::MenuItem("Open Scene (glTF)...", "S") && onOpenScene) {
-            onOpenScene();
-        }
-        if (ImGui::MenuItem("Open Environment (HDR)...", "E") && onOpenEnvironment) {
-            onOpenEnvironment();
-        }
-        if (ImGui::MenuItem("Add Background Shader...") && onOpenShader) {
-            onOpenShader();
-        }
-        if (ImGui::MenuItem("Add Post Shader...") && onOpenPostShader) {
-            onOpenPostShader();
-        }
-        if (ImGui::MenuItem("Built-in Orb Scene") && onOrbScene) {
-            onOrbScene();
-        }
-        if (ImGui::MenuItem("Save Scene As...") && onSaveScene) {
-            onSaveScene();
-        }
-        ImGui::Separator();
-        if (ImGui::MenuItem("New Project") && onNewProject) {
-            onNewProject();
-        }
-        if (ImGui::MenuItem("Open Project...") && onOpenProject) {
-            onOpenProject();
-        }
-        // The examples index, right below Open Project: File > Examples > Live (`"live": true`, made to be played)
-        // and Offline (made to be rendered), each headed by family. The grouping, the labels and whether an entry
-        // can open here are app::exampleSections / exampleStatus / exampleLabel, tested without ImGui. An entry
-        // whose files are missing stays listed, greyed, with what is missing and how to make it in the tooltip.
-        const auto exampleMenu = [&](const char* title, bool live) {
-            const auto sections = app::exampleSections(examples, live);
-            if (!ImGui::BeginMenu(title, !sections.empty())) {
-                return;
-            }
-            for (std::size_t s = 0; s < sections.size(); ++s) {
-                if (s > 0) {
-                    ImGui::Separator();
+// ---- ADR-2294: this panel's menu items, as registry commands -------------------------------------------------------
+//
+// The items are declared in ui/shell/command_table.cpp (id, label, menu, keys); this binds what each one does and when
+// it can. The callbacks are read when a command runs, not when it is bound, so a host that sets them later is honoured.
+void ControlPanel::contributeCommands(shell::CommandRegistry& registry, app::Engine& engine) {
+    app::Engine* e = &engine;
+    const auto bindCallback = [&registry](const char* id, std::function<void()>* callback,
+                                          std::function<session::Gate()> gate = {}) {
+        registry.rebind(
+            id,
+            [callback] {
+                if (*callback) {
+                    (*callback)();
                 }
-                ImGui::TextDisabled("%s", sections[s].category.c_str());
-                for (const std::size_t i : sections[s].entries) {
-                    const app::ExampleInfo& ex = examples[i];
-                    const app::ExampleStatus status = app::exampleStatus(ex);
-                    const bool openable = status.readiness != app::ExampleReadiness::Unavailable;
-                    const std::string label = app::exampleLabel(ex, status);
-                    if (ImGui::MenuItem(label.c_str(), nullptr, false, openable) && onOpenExample) {
-                        onOpenExample(ex);
-                    }
-                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                        const std::string text = app::exampleTooltip(ex, status);
-                        if (!text.empty()) {
-                            tooltip("%s", text.c_str());
-                        }
-                    }
+            },
+            [callback, gate] {
+                if (!*callback) {
+                    return session::Gate{session::GateState::Disabled, "Not available in this session", {}};
                 }
-            }
-            ImGui::EndMenu();
-        };
-        if (ImGui::BeginMenu(app::kExamplesMenu, !examples.empty())) {
-            exampleMenu(app::kLiveExamplesMenu, true);
-            exampleMenu(app::kOfflineExamplesMenu, false);
-            ImGui::EndMenu();
-        }
-        // The Engineering Lab Suite (ADR-261, spec 6). Beside Examples rather than in a panel of
-        // its own: opening a lab *is* opening a scene, and this is the menu a person already uses
-        // to do that. What it adds over Examples is the two things a file list cannot carry -- the
-        // lab's overlay profile, applied on open, and its boundary, in the tooltip, which is what
-        // stops somebody diagnosing a LOD symptom in the Temporal Lab.
-        //
-        // Every lab is shown, including the twelve that are unbuilt, with its status. Hiding them
-        // would make this menu useless for handing work out; opening one silently would teach
-        // people the suite is decorative. A lab with no fixture is greyed, because a menu item
-        // that opens nothing is the defect ADR-225 is about.
-        if (ImGui::BeginMenu("Engineering Labs")) {
-            for (const labs::LabDescriptor& lab : labs::labs()) {
-                const bool openable = !lab.fixture.empty() && onOpenLab;
-                const std::string label =
-                    lab.status == labs::LabStatus::Built
-                        ? std::string(lab.title)
-                        : fmt::format("{}  ({})", lab.title, labs::statusName(lab.status));
-                if (ImGui::MenuItem(label.c_str(), nullptr, false, openable)) {
-                    onOpenLab(lab);
-                }
-                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                    tooltip("%s\n\nOwns: %s\nNot its: %s\nDecided in: %s%s",
-                                      std::string(lab.question).c_str(),
-                                      std::string(lab.owns).c_str(),
-                                      std::string(lab.doesNotOwn).c_str(),
-                                      std::string(lab.decides).c_str(),
-                                      lab.fixture.empty() ? "\n\nNo fixture yet." : "");
-                }
-            }
-            ImGui::EndMenu();
-        }
-        if (ImGui::BeginMenu("Open Recent", !recentProjects.empty())) {
-            // Two entries called `night-shift.json` -- one in this checkout, one in a worktree --
-            // are not duplicates, so the list is right to hold both. The label has to say which is
-            // which, and only the ambiguous ones grow: lengthening every label to separate two of
-            // them turns the menu into a column of full paths.
-            const std::vector<std::string> labels = ui::uniqueFileLabels(recentProjects);
-            for (std::size_t i = 0; i < recentProjects.size(); ++i) {
-                const std::filesystem::path& recent = recentProjects[i];
-                // By index, not by label. Two files can be identical all the way up -- a symlinked
-                // checkout, say -- and then even the longest label repeats; an id that repeats is a
-                // menu item that answers to the wrong click, which is what the warning was about.
-                ImGui::PushID(static_cast<int>(i));
-                const std::string& label =
-                    i < labels.size() ? labels[i] : recent.filename().string();
-                if (ImGui::MenuItem(label.c_str()) && onOpenRecent) {
-                    onOpenRecent(recent);
-                }
-                if (ImGui::IsItemHovered()) {
-                    tooltip("%s", recent.string().c_str());
-                }
-                ImGui::PopID();
-            }
-            ImGui::EndMenu();
-        }
-        if (ImGui::MenuItem("Save Project", "Cmd+S", false, !engine.projectPath().empty()) && onSaveProjectHere) {
+                return gate ? gate() : session::Gate::ok();
+            });
+    };
+    // ---- File ----
+    bindCallback(shell::cmd::kNewProject, &onNewProject);
+    bindCallback(shell::cmd::kOpenProject, &onOpenProject);
+    // Save to the project's own path; with none, Save As (Cmd+S must never silently do nothing).
+    registry.rebind(shell::cmd::kSaveProject, [this, e] {
+        if (!e->projectPath().empty() && onSaveProjectHere) {
             onSaveProjectHere();
-        }
-        if (ImGui::MenuItem("Save Project As...") && onSaveProject) {
+        } else if (onSaveProject) {
             onSaveProject();
         }
-        if (ImGui::MenuItem("Export Bundle...") && onExportBundle) {
-            onExportBundle();
-        }
-        // ---- Auto-director settings ---------------------------------------------------------
-        //
-        // Only controls with an implemented effect. Three a panel would obviously want are absent on
-        // purpose and are listed in `AutoDirectorSettings`' own comment: framing and headroom are
-        // dead fields, a hero's preferred elevation is never read by the director, and `Shot::speed`
-        // only works through a retime the director does not call. A knob wired to nothing is worse
-        // than a missing knob.
-        // The Auto-director settings live in their own panel, not in this menu. They are a set of
-        // controls somebody adjusts while watching the result, and a menu that closes on every
-        // click is the wrong shape for that -- it was also, being under File, in a different menu
-        // from the Enable and Disable items it belongs with.
-        if (autoDirector != nullptr && ImGui::MenuItem("Auto-director settings...")) {
-            layout_.setVisible("Auto-director", true);
-        }
-        ImGui::EndMenu();
-    }
-    drawEditMenu(engine);
-    if (ImGui::BeginMenu("Camera")) {
-        // Directing needs a track to cut to. Disabling rather than hiding, with the reason in the
-        // tooltip: a menu item that is absent looks like a feature that does not exist, and one
-        // that fails on click looks like a bug.
-        const bool haveAudio = engine.track() != nullptr;
-        // ...and something to point at. This used to be gated on the audio alone, so a world with no
-        // heroes gave an enabled menu item that failed with "declare some in the scene's heroes
-        // block" -- an instruction that could only be followed in a text editor. Saying it here, in
-        // terms of the button that now does it, is the difference between a dead end and a next step.
-        const scene::Composition* composition = engine.composition();
-        const bool haveHeroes =
-            (composition != nullptr && !composition->heroes().empty()) ||
-            (worldBuilder.lastWorld && !worldBuilder.lastWorld->composed.plan.heroes.empty());
-        ImGui::BeginDisabled(!haveAudio || !haveHeroes || !onDirectCamera);
-        if (ImGui::MenuItem("Enable Auto-director")) {
-            onDirectCamera();
-        }
-        ImGui::EndDisabled();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-            tooltip(!haveAudio
-                                  ? "load audio first: the camera is cut to the track's structure, "
-                                    "so there has to be a track"
-                              : !haveHeroes
-                                  ? "nothing to travel to: star an object in World > Objects to make "
-                                    "it a hero, or generate a world"
-                                  : "folds the track into musical sections and cuts the camera "
-                                    "between this world's heroes, landing a reveal on the drop");
-        }
-        ImGui::BeginDisabled(!onClearCameraAutomation || !engine.timeline().isAutomated("camera/position"));
-        if (ImGui::MenuItem("Disable Auto-director")) {
-            onClearCameraAutomation();
-        }
-        ImGui::EndDisabled();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-            tooltip("gives you the camera back. The director's cut is kept, not deleted: "
-                    "world effects keep following it, and Resume Director puts it back "
-                    "exactly as it was.");
-        }
-        // ADR-582: beside the hand-back, because it is the way back from it.
-        ImGui::BeginDisabled(!onResumeDirector || !engine.directorParked());
-        if (ImGui::MenuItem("Resume Director")) {
-            onResumeDirector();
-        }
-        ImGui::EndDisabled();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-            tooltip(engine.directorParked()
-                        ? "gives the camera back to the director, with the same cut it had"
-                        : "nothing to resume: the director has not been set aside");
-        }
-        ImGui::EndMenu();
-    }
-    if (ImGui::BeginMenu("View")) {
-        drawViewMenu();
-        ImGui::EndMenu();
-    }
-    if (ImGui::BeginMenu("Help")) {
-        drawHelpMenu();
-        ImGui::EndMenu();
-    }
-    ImGui::EndMainMenuBar();
-}
+    });
+    bindCallback(shell::cmd::kSaveProjectAs, &onSaveProject);
+    bindCallback("file.export_bundle", &onExportBundle);
+    bindCallback("file.open_audio", &onOpenAudio);
+    bindCallback("file.open_scene", &onOpenScene);
+    bindCallback("file.open_environment", &onOpenEnvironment);
+    bindCallback("file.add_background_shader", &onOpenShader);
+    bindCallback("file.add_post_shader", &onOpenPostShader);
+    bindCallback("file.orb_scene", &onOrbScene);
+    bindCallback("file.save_scene_as", &onSaveScene);
+    registry.rebind(
+        "file.auto_director_settings", [this] { layout_.setVisible("Auto-director", true); },
+        [this] {
+            return autoDirector != nullptr ? session::Gate::ok()
+                                           : session::Gate{session::GateState::Hidden, "no auto-director", {}};
+        });
 
-void ControlPanel::drawHelpMenu() {
-    // Every entry opens the Help panel on a topic. The panel is a panel like any other, so the flag
-    // it toggles is the same one the View menu toggles; there is no second way for Help to be open.
-    const auto go = [this](const char* label, const char* topic, const char* hint) {
-        if (ImGui::MenuItem(label)) {
-            if (bool* open = layout_.slot("Help"); open != nullptr) {
-                *open = true;
+    // ---- Edit: the one EditSystem (ADR-101), labels saying what will happen ----
+    const auto bindEdit = [this, e, &registry](const char* id, app::EditAction action) {
+        registry.rebind(
+            id, [this, e, action] { static_cast<void>(edits->execute(action, *e)); },
+            [this, action] {
+                if (edits == nullptr) {
+                    return session::Gate{session::GateState::Hidden, "no edit system", {}};
+                }
+                return edits->canExecute(action) ? session::Gate::ok()
+                                                 : session::Gate{session::GateState::Disabled, "Nothing to do", {}};
+            });
+        if (shell::Command* c = const_cast<shell::Command*>(registry.find(id)); c != nullptr) {
+            c->labelFn = [this, action] {
+                return edits != nullptr ? edits->menuLabel(action) : std::string(app::editActionName(action));
+            };
+        }
+    };
+    bindEdit(shell::cmd::kUndo, app::EditAction::Undo);
+    bindEdit(shell::cmd::kRedo, app::EditAction::Redo);
+    bindEdit("edit.cut", app::EditAction::Cut);
+    bindEdit("edit.copy", app::EditAction::Copy);
+    bindEdit("edit.paste", app::EditAction::Paste);
+    bindEdit("edit.duplicate", app::EditAction::Duplicate);
+    bindEdit("edit.delete", app::EditAction::Delete);
+    bindEdit("edit.select_all", app::EditAction::SelectAll);
+    bindEdit("edit.select_none", app::EditAction::SelectNone);
+
+    // ---- Camera ----
+    registry.rebind(
+        "camera.enable_director",
+        [this] {
+            if (onDirectCamera) {
+                onDirectCamera();
             }
-            help.open(topic);
-        }
-        if (hint != nullptr) {
-            helpTooltip(hint, topic);
-        }
-    };
-    go("Help Contents", "start/welcome", "the documentation, from the beginning");
-    ImGui::Separator();
-    go("How AV Gen Works", "start/how-it-works", "audio to analysis to signals to parameters to a frame");
-    go("The Interface", "start/interface", "the dockspace, the panels, the status bar");
-    go("Keyboard Shortcuts", "reference/keyboard-shortcuts", "every key this build binds");
-    go("Modulation Recipes", "modulation/recipes", "worked examples: bass-reactive glow, a beat-synced camera");
-    go("Troubleshooting", "troubleshooting/index", "symptoms, and the topic that explains each one");
-    go("Performance Guide", "performance/diagnosis", "how to find out what a frame is spent on");
-}
+        },
+        [this, e] {
+            // Directing needs a track to cut to and something to point at; the reason says which is missing.
+            const scene::Composition* composition = e->composition();
+            const bool haveHeroes =
+                (composition != nullptr && !composition->heroes().empty()) ||
+                (worldBuilder.lastWorld && !worldBuilder.lastWorld->composed.plan.heroes.empty());
+            if (!onDirectCamera) {
+                return session::Gate{session::GateState::Disabled, "Not available in this session", {}};
+            }
+            if (e->track() == nullptr) {
+                return session::Gate{session::GateState::Disabled,
+                                     "Load audio first: the camera is cut to the track's structure", {}};
+            }
+            if (!haveHeroes) {
+                return session::Gate{session::GateState::Disabled,
+                                     "Nothing to travel to: star an object in World > Objects to make it a hero, or "
+                                     "generate a world",
+                                     {}};
+            }
+            return session::Gate::ok();
+        });
+    registry.rebind(
+        "camera.disable_director",
+        [this] {
+            if (onClearCameraAutomation) {
+                onClearCameraAutomation();
+            }
+        },
+        [this, e] {
+            return onClearCameraAutomation && e->timeline().isAutomated("camera/position")
+                       ? session::Gate::ok()
+                       : session::Gate{session::GateState::Disabled, "The Auto-director is not directing", {}};
+        });
+    registry.rebind(
+        "camera.resume_director",
+        [this] {
+            if (onResumeDirector) {
+                onResumeDirector();
+            }
+        },
+        [this, e] {
+            return onResumeDirector && e->directorParked()
+                       ? session::Gate::ok()
+                       : session::Gate{session::GateState::Disabled,
+                                       "Nothing to resume: the director has not been set aside", {}};
+        });
 
-// The Edit menu (ADR-101). Every item is the same action the keyboard dispatches, asked of the same
-// system -- so an item is grey exactly when the shortcut would do nothing, and neither can drift.
-//
-// Nothing here decides *what* an action means. The menu does not know the world editor exists.
-void ControlPanel::drawEditMenu(app::Engine& engine) {
-    if (edits == nullptr) {
-        return; // no edit system attached: better no menu than one that does nothing
-    }
-    if (!ImGui::BeginMenu("Edit")) {
-        return;
-    }
-    const auto item = [this, &engine](app::EditAction action) {
-        // The label says what will happen -- "Undo Move 3 objects" -- because a menu that only says
-        // "Undo" asks the user to find out by trying it.
-        const std::string label = edits->menuLabel(action);
-        const bool available = edits->canExecute(action);
-        if (ImGui::MenuItem(label.c_str(), app::editActionShortcut(action), false, available)) {
-            static_cast<void>(edits->execute(action, engine));
-        }
-    };
-    item(app::EditAction::Undo);
-    item(app::EditAction::Redo);
-    ImGui::Separator();
-    item(app::EditAction::Cut);
-    item(app::EditAction::Copy);
-    item(app::EditAction::Paste);
-    item(app::EditAction::Duplicate);
-    item(app::EditAction::Delete);
-    ImGui::Separator();
-    item(app::EditAction::SelectAll);
-    item(app::EditAction::SelectNone);
-    ImGui::EndMenu();
-}
-
-void ControlPanel::drawViewMenu() {
-    // Straight off the panel registry, so a panel added there is reachable from the menu without a
-    // second edit here -- the way panels used to go missing.
-    DockRegion previous = DockRegion::Left;
-    bool first = true;
+    // ---- View: the legacy panels (the Advanced workspace) and the layout ----
     for (const EditorPanel& panel : editorPanels()) {
-        if (!first && panel.region != previous) {
-            ImGui::Separator();
-        }
-        previous = panel.region;
-        first = false;
-        ImGui::MenuItem(panel.label.data(), nullptr, layout_.slot(panel.id));
-        if (ImGui::IsItemHovered() && !panel.hint.empty()) {
-            tooltip("%s\n(%s)", panel.hint.data(), dockRegionName(panel.region));
+        const std::string id = shell::panelCommandId(panel.id);
+        const std::string_view panelId = panel.id;
+        registry.rebind(id, [this, panelId] {
+            const bool on = !layout_.visible(panelId);
+            layout_.setVisible(panelId, on);
+            if (on && onRevealAdvanced) {
+                onRevealAdvanced();
+            }
+        });
+        if (shell::Command* c = const_cast<shell::Command*>(registry.find(id)); c != nullptr) {
+            c->checked = [this, panelId] { return layout_.visible(panelId); };
         }
     }
-    ImGui::Separator();
-    if (ImGui::MenuItem("Restore Default Layout")) {
+    registry.rebind("view.restore_layout", [this] {
         restoreDefaultLayout();
-    }
-    if (ImGui::IsItemHovered()) {
-        tooltip("rebuilds the dock tree and reopens the panels this editor ships with");
-    }
-    if (ImGui::MenuItem("Save Layout Now")) {
+        if (onRevealAdvanced) {
+            onRevealAdvanced();
+        }
+    });
+    registry.rebind("view.save_layout", [this] {
         if (const char* ini = ImGui::GetIO().IniFilename; ini != nullptr) {
             ImGui::SaveIniSettingsToDisk(ini);
         }
         saveLayout();
+    });
+
+    // ---- Help: every entry opens the Help panel on a topic ----
+    const auto bindHelp = [this, &registry](const char* id, const char* topic) {
+        registry.rebind(id, [this, topic] { openHelpTopic(topic); });
+    };
+    bindHelp("help.contents", "start/welcome");
+    bindHelp("help.how_it_works", "start/how-it-works");
+    bindHelp("help.interface", "start/interface");
+    bindHelp("help.shortcuts", "reference/keyboard-shortcuts");
+    bindHelp("help.modulation", "modulation/recipes");
+    bindHelp("help.troubleshooting", "troubleshooting/index");
+    bindHelp("help.performance", "performance/diagnosis");
+}
+
+void ControlPanel::openHelpTopic(const std::string& topic) {
+    if (bool* open = layout_.slot("Help"); open != nullptr) {
+        *open = true;
+    }
+    help.open(topic);
+    if (onRevealAdvanced) {
+        onRevealAdvanced();
     }
 }
 
-void ControlPanel::drawStatusBar(app::Engine& engine, const FrameStats& stats) {
-    if (!beginStatusBar(kStatusBarName)) {
+// The lists inside the File menu: data, not commands (ADR-2294). Drawn by the shell after File's first section.
+void ControlPanel::drawMenuExtension(std::string_view menu, int section) {
+    if (menu != "File" || section != 0) {
         return;
     }
-    // Every number here is measured, not estimated. An unmeasured one says so.
-    const ImVec4 healthy(0.42f, 0.86f, 0.64f, 1.0f);
-    const ImVec4 caution(0.96f, 0.72f, 0.34f, 1.0f);
-    ImGui::TextColored(static_cast<double>(stats.fps) >= 30.0 ? healthy : caution, "%.0f fps",
-                      static_cast<double>(stats.fps));
-    ImGui::Separator();
-    ImGui::Text("%.1f ms frame", stats.frameIntervalMs);
-    ImGui::Separator();
-    ImGui::Text("%.1f ms cpu", stats.cpuFrameMs);
-    ImGui::Separator();
-    if (stats.gpuFrameMs >= 0.0) {
-        ImGui::TextColored(stats.gpuFrameMs <= 16.67 ? healthy : caution, "%.2f ms gpu", stats.gpuFrameMs);
-    } else {
-        ImGui::TextDisabled("gpu n/a");
-    }
-    ImGui::Separator();
-    ImGui::Text("%u x %u", stats.width, stats.height);
-    // ADR-1024: when the adaptive scale has the scene below the canvas, say so here -- it is the
-    // single biggest thing about how sharp the picture is, and it used to be visible only in the
-    // Performance panel.
-    if (stats.sceneWidth > 0 && stats.sceneHeight > 0 && stats.sceneHeight != stats.height) {
-        ImGui::SameLine();
-        ImGui::TextColored(caution, "(scene %u x %u)", stats.sceneWidth, stats.sceneHeight);
-    }
-    ImGui::Separator();
-    ImGui::Text("%u draws / %u tris", stats.drawCalls, stats.triangles);
-    ImGui::Separator();
-    {
-        // The playhead, in whichever format the transport bar is showing -- the same call, so the
-        // status bar and the bar cannot disagree about what second it is.
-        const app::TransportSnapshot snapshot = engine.transport().snapshot();
-        const ImVec4 running(0.5f, 0.88f, 0.62f, 1.0f);
-        if (snapshot.playing()) {
-            ImGui::TextColored(running, "%s", transport.format(snapshot, snapshot.positionSeconds).c_str());
-        } else {
-            ImGui::TextDisabled("%s", transport.format(snapshot, snapshot.positionSeconds).c_str());
+    if (ImGui::BeginMenu("Open Recent", !recentProjects.empty())) {
+        // Two entries called `night-shift.json` -- one in this checkout, one in a worktree -- are not duplicates; the
+        // label says which is which, and only the ambiguous ones grow.
+        const std::vector<std::string> labels = ui::uniqueFileLabels(recentProjects);
+        for (std::size_t i = 0; i < recentProjects.size(); ++i) {
+            const std::filesystem::path& recent = recentProjects[i];
+            // By index, not by label: an id that repeats is a menu item that answers to the wrong click.
+            ImGui::PushID(static_cast<int>(i));
+            const std::string& label = i < labels.size() ? labels[i] : recent.filename().string();
+            if (ImGui::MenuItem(label.c_str()) && onOpenRecent) {
+                onOpenRecent(recent);
+            }
+            if (ImGui::IsItemHovered()) {
+                tooltip("%s", recent.string().c_str());
+            }
+            ImGui::PopID();
         }
-        if (ImGui::IsItemHovered()) {
-            tooltip("%s%s", app::transportStateName(snapshot.state),
-                              snapshot.loop.usable() ? ", looping" : "");
+        ImGui::EndMenu();
+    }
+    // The examples index: Live (`"live": true`, made to be played) and Offline (made to be rendered), each headed by
+    // family. An entry whose files are missing stays listed, greyed, with what is missing in the tooltip.
+    const auto exampleMenu = [&](const char* title, bool live) {
+        const auto sections = app::exampleSections(examples, live);
+        if (!ImGui::BeginMenu(title, !sections.empty())) {
+            return;
         }
+        for (std::size_t s = 0; s < sections.size(); ++s) {
+            if (s > 0) {
+                ImGui::Separator();
+            }
+            ImGui::TextDisabled("%s", sections[s].category.c_str());
+            for (const std::size_t i : sections[s].entries) {
+                const app::ExampleInfo& ex = examples[i];
+                const app::ExampleStatus status = app::exampleStatus(ex);
+                const bool openable = status.readiness != app::ExampleReadiness::Unavailable;
+                const std::string label = app::exampleLabel(ex, status);
+                if (ImGui::MenuItem(label.c_str(), nullptr, false, openable) && onOpenExample) {
+                    onOpenExample(ex);
+                }
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                    const std::string text = app::exampleTooltip(ex, status);
+                    if (!text.empty()) {
+                        tooltip("%s", text.c_str());
+                    }
+                }
+            }
+        }
+        ImGui::EndMenu();
+    };
+    if (ImGui::BeginMenu(app::kExamplesMenu, !examples.empty())) {
+        exampleMenu(app::kLiveExamplesMenu, true);
+        exampleMenu(app::kOfflineExamplesMenu, false);
+        ImGui::EndMenu();
     }
-    ImGui::Separator();
-    // The editor's selection, which is the one that can hold several things. The World panel's
-    // single `selection` is still what the inspector shows; this is what the artist has in hand.
-    if (editor.selection.size() > 1) {
-        ImGui::Text("%zu selected", editor.selection.size());
-    } else if (!editor.selection.empty()) {
-        ImGui::Text("selected %s", editor.selection.primary().c_str());
-    } else if (world.selection.kind == WorldSelection::Kind::Node && !world.selection.name.empty()) {
-        ImGui::Text("selected %s", world.selection.name.c_str());
-    } else {
-        ImGui::TextDisabled("No selection");
+    // The Engineering Lab Suite (ADR-261): opening a lab is opening a scene, with its overlay profile; every lab is
+    // listed with its status, and one with no fixture is greyed.
+    if (ImGui::BeginMenu("Engineering Labs")) {
+        for (const labs::LabDescriptor& lab : labs::labs()) {
+            const bool openable = !lab.fixture.empty() && onOpenLab;
+            const std::string label = lab.status == labs::LabStatus::Built
+                                          ? std::string(lab.title)
+                                          : fmt::format("{}  ({})", lab.title, labs::statusName(lab.status));
+            if (ImGui::MenuItem(label.c_str(), nullptr, false, openable)) {
+                onOpenLab(lab);
+            }
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                tooltip("%s\n\nOwns: %s\nNot its: %s\nDecided in: %s%s", std::string(lab.question).c_str(),
+                        std::string(lab.owns).c_str(), std::string(lab.doesNotOwn).c_str(),
+                        std::string(lab.decides).c_str(), lab.fixture.empty() ? "\n\nNo fixture yet." : "");
+            }
+        }
+        ImGui::EndMenu();
     }
-    ImGui::Separator();
-    // What the next click does, and what the last edit was. Both are things an artist checks
-    // constantly and neither of them was on screen before (ADR-092).
-    if (editor.mode == EditorMode::Place) {
-        ImGui::TextColored(editor.preview().placeable() ? ImVec4(0.5f, 0.88f, 0.62f, 1.0f)
-                                                        : ImVec4(0.94f, 0.45f, 0.4f, 1.0f),
-                           "%s", editor.status().c_str());
-    } else {
-        ImGui::TextDisabled("%s", editor.status().c_str());
-    }
-    if (editor.history().canUndo()) {
-        ImGui::Separator();
-        ImGui::TextDisabled("undo: %s", editor.history().undoLabel().c_str());
-    }
-    if (!engine.projectPath().empty()) {
-        ImGui::Separator();
-        ImGui::TextDisabled("%s", engine.projectPath().filename().string().c_str());
-    }
-    if (!status_.empty()) {
-        ImGui::Separator();
-        ImGui::TextColored(statusColour(), "%s", status_.c_str());
-    }
-    // The adapter is the one thing here that never changes, so it goes where it will be clipped
-    // first when the window is narrow.
-    const std::string adapter = stats.adapter + " (" + stats.backend + ")";
-    const float width = ImGui::CalcTextSize(adapter.c_str()).x;
-    if (const float room = ImGui::GetContentRegionAvail().x; room > width + ImGui::GetStyle().ItemSpacing.x) {
-        ImGui::SameLine(0.0f, room - width);
-        ImGui::TextDisabled("%s", adapter.c_str());
-    }
-    endStatusBar();
 }
 
 void ControlPanel::drawPanels(app::Engine& engine, const FrameStats& stats) {

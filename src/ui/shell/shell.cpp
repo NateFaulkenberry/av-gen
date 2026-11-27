@@ -1,0 +1,764 @@
+#include "ui/shell/shell.hpp"
+
+#include "ui/kit/fonts.hpp"
+#include "ui/kit/icons.hpp"
+#include "ui/kit/tokens.hpp"
+#include "ui/kit/widgets.hpp"
+#include "ui/shell/command_table.hpp"
+#include "ui/theme.hpp"
+
+#include <imgui_internal.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <limits>
+
+namespace avgen::ui::shell {
+
+namespace {
+
+constexpr ImGuiDockNodeFlags kDockspaceFlags = ImGuiDockNodeFlags_NoDockingOverCentralNode;
+constexpr ImGuiWindowFlags kBarFlags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings |
+                                       ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoNavFocus;
+
+const char* workspaceIcon(WorkspaceId id) {
+    switch (id) {
+    case WorkspaceId::Home: return kit::icon::kHome;
+    case WorkspaceId::Overview: return kit::icon::kOverview;
+    case WorkspaceId::Create: return kit::icon::kCreate;
+    case WorkspaceId::Inspect: return kit::icon::kInspect;
+    case WorkspaceId::Edit: return kit::icon::kEdit;
+    case WorkspaceId::Render: return kit::icon::kRender;
+    case WorkspaceId::Advanced: return kit::icon::kAdvanced;
+    case WorkspaceId::Perform: return kit::icon::kPerform;
+    }
+    return kit::icon::kHome;
+}
+
+WorkspaceContext contextOf(const studio::StudioStore& store) {
+    WorkspaceContext ctx;
+    ctx.projectOpen = store.session.projectOpen() || store.workspace.scratch;
+    ctx.showActive = store.show.active;
+    ctx.manualOnly = store.prefs.manualOnly;
+    ctx.performAvailable = false; // Phase F
+    return ctx;
+}
+
+ImU32 severityColour(studio::Severity s) {
+    const Palette& p = palette();
+    switch (s) {
+    case studio::Severity::Info: return p.accent;
+    case studio::Severity::Success: return p.success;
+    case studio::Severity::Warning: return p.warning;
+    case studio::Severity::Error: return p.error;
+    }
+    return p.accent;
+}
+
+const char* severityIcon(studio::Severity s) {
+    switch (s) {
+    case studio::Severity::Info: return kit::icon::kInfo;
+    case studio::Severity::Success: return kit::icon::kSuccess;
+    case studio::Severity::Warning: return kit::icon::kWarning;
+    case studio::Severity::Error: return kit::icon::kError;
+    }
+    return kit::icon::kInfo;
+}
+
+// A bar's single line, vertically centred.
+void centreLine(float barHeight) {
+    const float y = (barHeight - ImGui::GetFrameHeight()) * 0.5f;
+    ImGui::SetCursorPosY(std::max(0.0f, y));
+}
+
+} // namespace
+
+// ---- the frame ------------------------------------------------------------------------------------------------------
+
+void StudioShell::draw(ShellHost& host, const FrameFacts& frame) {
+    studio::StudioStore& store = *host.store;
+    modals_.setPerform(store.workspace.current == WorkspaceId::Perform);
+
+    // Landing (A1's rules; plan section 3): another project open lands where the rules say; nothing open goes Home
+    // (or stays in Advanced for scratch work).
+    if (store.session.generation != landedGeneration_ || firstFrame_) {
+        landedGeneration_ = store.session.generation;
+        if (store.session.projectOpen()) {
+            LandingContext ctx;
+            ctx.event = LandingEvent::OpenedExisting;
+            ctx.manualOnly = store.prefs.manualOnly;
+            if (const auto it = store.prefs.lastWorkspaceByProject.find(store.session.project.file);
+                it != store.prefs.lastWorkspaceByProject.end()) {
+                ctx.lastForProject = it->second;
+            }
+            const WorkspaceId target = pendingLanding.value_or(landing.land(ctx));
+            pendingLanding.reset();
+            (void)store.setWorkspace(target);
+        } else if (store.workspace.scratch) {
+            (void)store.setWorkspace(WorkspaceId::Advanced);
+        } else {
+            (void)store.setWorkspace(WorkspaceId::Home);
+        }
+    }
+    firstFrame_ = false;
+
+    drawMenuBar(host);
+    drawProjectBar(host);
+    drawStatusBar(host, frame);
+    drawWorkspaces(host);
+    drawToasts(host);
+    drawNotificationCentre(host);
+    drawPalette(host);
+}
+
+void StudioShell::switchTo(ShellHost& host, WorkspaceId id) {
+    const WorkspaceAvailability a = workspaceAvailability(id, contextOf(*host.store));
+    if (!a.enabled) {
+        studio::Notification n;
+        n.severity = studio::Severity::Info;
+        n.title = std::string(workspace(id).label) + " is not available";
+        n.body = a.reason;
+        n.source = "Studio";
+        (void)host.store->notify(std::move(n), host.now);
+        return;
+    }
+    (void)host.store->setWorkspace(id);
+}
+
+bool StudioShell::dispatch(ShellHost& host, const KeyChord& chord, const FocusState& focus) {
+    const Command* c = host.commands->resolve(chord, focus);
+    if (c == nullptr) {
+        return false;
+    }
+    const session::Gate g = host.commands->gateOf(*c, host.gates);
+    if (g.enabled()) {
+        c->run();
+        return true;
+    }
+    // A modified chord that matched is the shell's, even when it cannot run now: Cmd+Z with nothing to undo must
+    // not fall through and mean something else. A bare key that cannot run is left to whoever else wants it.
+    return (chord.mods & (kModCmd | kModCtrl | kModAlt)) != 0;
+}
+
+// ---- the menu bar (ADR-2294) ----------------------------------------------------------------------------------------
+
+void StudioShell::drawMenuBar(ShellHost& host) {
+    if (!ImGui::BeginMainMenuBar()) {
+        return;
+    }
+    for (const std::string& menu : host.commands->menus()) {
+        if (!ImGui::BeginMenu(menu.c_str())) {
+            continue;
+        }
+        int section = std::numeric_limits<int>::min();
+        bool any = false;
+        for (const Command* c : host.commands->inMenu(menu)) {
+            const session::Gate gate = host.commands->gateOf(*c, host.gates);
+            if (!gate.visible()) {
+                continue;
+            }
+            if (any && c->section != section) {
+                if (host.menuExtension) {
+                    host.menuExtension(menu, section);
+                }
+                ImGui::Separator();
+            }
+            section = c->section;
+            any = true;
+            const bool checked = c->checked ? c->checked() : false;
+            const std::string label = c->displayLabel();
+            const std::string keys = c->keysLabel();
+            ImGui::PushID(c->id.c_str());
+            if (kit::gatedMenuItem(label.c_str(), keys.empty() ? nullptr : keys.c_str(), gate,
+                                   c->checked ? &checked : nullptr)) {
+                c->run();
+            }
+            if (gate.enabled() && !c->help.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+                ImGui::SetTooltip("%s", c->help.c_str());
+            }
+            ImGui::PopID();
+        }
+        if (any && host.menuExtension) {
+            host.menuExtension(menu, section);
+        }
+        ImGui::EndMenu();
+    }
+    ImGui::EndMainMenuBar();
+}
+
+// ---- the project bar ------------------------------------------------------------------------------------------------
+
+void StudioShell::drawProjectBar(ShellHost& host) {
+    const kit::Metrics& m = kit::metrics();
+    const Palette& p = palette();
+    studio::StudioStore& store = *host.store;
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, p.ground);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(m.windowPadX * 1.5f, 0.0f));
+    const bool open = ImGui::BeginViewportSideBar("##studio-project-bar", ImGui::GetMainViewport(), ImGuiDir_Up,
+                                                  m.projectBarHeight, kBarFlags);
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+    if (!open) {
+        ImGui::End();
+        return;
+    }
+    // Left: the project, and the unsaved dot (revisions.dirty, nothing else).
+    centreLine(m.projectBarHeight);
+    {
+        kit::StrongScope strong;
+        ImGui::TextUnformatted(projectTitle(store.session, store.workspace.scratch).c_str());
+    }
+    if (ImGui::IsItemHovered() && !store.session.project.file.empty()) {
+        ImGui::SetTooltip("%s", store.session.project.file.c_str());
+    }
+    if (store.session.projectOpen() && store.session.dirty()) {
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Text, p.dirty);
+        ImGui::TextUnformatted(kit::icon::kDot);
+        ImGui::PopStyleColor();
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Unsaved changes");
+        }
+    }
+
+    // Centre: the workspace switcher.
+    const WorkspaceContext ctx = contextOf(store);
+    std::vector<WorkspaceId> ids;
+    std::vector<std::string> labels;
+    std::vector<std::string> reasons;
+    std::vector<kit::Segment> segments;
+    int selected = -1;
+    for (const WorkspaceDef& w : workspaces()) {
+        if (w.kind != WorkspaceKind::Workspace) {
+            continue;
+        }
+        const WorkspaceAvailability a = workspaceAvailability(w.id, ctx);
+        ids.push_back(w.id);
+        labels.push_back(std::string(workspaceIcon(w.id)) + " " + std::string(w.label));
+        reasons.push_back(a.reason);
+    }
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        const WorkspaceAvailability a = workspaceAvailability(ids[i], ctx);
+        segments.push_back(kit::Segment{labels[i].c_str(), a.enabled, a.visible, reasons[i].c_str(),
+                                        workspace(ids[i]).purpose.data()});
+        if (ids[i] == store.workspace.current) {
+            selected = static_cast<int>(i);
+        }
+    }
+    float switcherWidth = 0.0f;
+    for (std::size_t i = 0; i < segments.size(); ++i) {
+        if (segments[i].visible) {
+            switcherWidth += ImGui::CalcTextSize(labels[i].c_str()).x + m.framePadX * 2.0f + 2.0f;
+        }
+    }
+    const float barWidth = ImGui::GetWindowWidth();
+    ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 24.0f, (barWidth - switcherWidth) * 0.5f));
+    if (const int clicked = kit::segmented("workspaces", segments.data(), static_cast<int>(segments.size()), selected);
+        clicked >= 0) {
+        switchTo(host, ids[static_cast<std::size_t>(clicked)]);
+    }
+
+    // Right: Go to Anything, the show chip, Perform.
+    const std::string goTo = std::string(kit::icon::kSearch) + "  Go to...  Cmd+K";
+    const std::string show = showChipText(store.show);
+    const std::string perform = std::string(kit::icon::kPerform) + " Perform";
+    float right = ImGui::CalcTextSize(goTo.c_str()).x + ImGui::CalcTextSize(perform.c_str()).x + m.framePadX * 4.0f +
+                  m.itemSpacingX * 2.0f;
+    if (!show.empty()) {
+        right += ImGui::CalcTextSize(show.c_str()).x + 12.0f + m.itemSpacingX;
+    }
+    ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 16.0f, barWidth - right - m.windowPadX * 1.5f));
+    if (ImGui::Button(goTo.c_str())) {
+        openPalette();
+    }
+    if (!show.empty()) {
+        ImGui::SameLine();
+        std::string tip = "A show is running (" + show + "): an audience may be watching.";
+        if (store.show.remainingSeconds) {
+            char buf[64];
+            std::snprintf(buf, sizeof(buf), "\nEnds in %.0f s", *store.show.remainingSeconds);
+            tip += buf;
+        }
+        if (const std::string lock = gpuLockText(store.show); !lock.empty()) {
+            tip += "\n" + lock;
+        }
+        kit::chip("show", show, p.live, IM_COL32_WHITE, tip.c_str());
+    }
+    ImGui::SameLine();
+    const session::Gate performGate =
+        host.commands->find(cmd::kPerform) != nullptr ? host.commands->gateOf(*host.commands->find(cmd::kPerform), host.gates)
+                                                      : session::Gate{session::GateState::Disabled, "Not in this build", {}};
+    if (kit::gatedButton(perform.c_str(), performGate)) {
+        (void)host.commands->invoke(cmd::kPerform, host.gates);
+    }
+    ImGui::End();
+}
+
+// ---- the status bar -------------------------------------------------------------------------------------------------
+
+void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
+    const kit::Metrics& m = kit::metrics();
+    const Palette& p = palette();
+    studio::StudioStore& store = *host.store;
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, p.ground);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(m.windowPadX, 0.0f));
+    const bool open = ImGui::BeginViewportSideBar("##studio-status-bar", ImGui::GetMainViewport(), ImGuiDir_Down,
+                                                  m.statusBarHeight, kBarFlags);
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+    if (!open) {
+        ImGui::End();
+        return;
+    }
+    centreLine(m.statusBarHeight);
+
+    // The items, most important first (A4 4.4). Each is a fact the engine reported.
+    struct Item {
+        std::string text;
+        ImU32 colour;
+        ImU32 fill = 0;
+        int priority;
+        bool mono = false;
+        std::function<void()> click;
+        std::string tip;
+    };
+    std::vector<Item> left;
+    const bool dirty = store.session.projectOpen() && store.session.dirty();
+    left.push_back({saveStateText(store.session, store.workspace.scratch), dirty ? p.dirty : p.textMuted, 0, 1});
+    if (const std::string show = showChipText(store.show); !show.empty()) {
+        left.push_back({show, IM_COL32_WHITE, p.live, 2});
+    }
+    if (const std::string lock = gpuLockText(store.show); !lock.empty()) {
+        const bool waiting = store.show.gpuLock && store.show.gpuLock->contended;
+        left.push_back({std::string(kit::icon::kGpu) + " " + lock, waiting ? p.waiting : p.textMuted, 0, 2});
+    }
+    if (const std::string jobs = jobsText(store.jobs); !jobs.empty()) {
+        const bool held = store.jobs.headline && store.jobs.headline->job.heldOrWaiting();
+        Item it{std::string(kit::icon::kJobs) + " " + jobs, held ? p.held : p.processing, 0, 3};
+        it.tip = "Every job, from your renders, the assistant and the Render panel. Held and paused are states, "
+                 "not failures.";
+        left.push_back(std::move(it));
+    }
+    if (const std::string agent = agentText(store.agents); !agent.empty()) {
+        left.push_back({std::string(kit::icon::kAgent) + " " + agent, p.agent, 0, 4});
+    }
+    if (const std::string assets = assetChipText(host.assets); !assets.empty()) {
+        left.push_back({std::string(kit::icon::kExternal) + " " + assets, p.warning, 0, 4});
+    }
+    left.push_back({frame.playhead, frame.playing ? p.text : p.textMuted, 0, 5, true});
+    if (!frame.message.empty()) {
+        left.push_back({frame.message, p.textMuted, 0, 7});
+    }
+
+    // Right: the bell and the frame rate.
+    const std::size_t unread = store.notifications.unread();
+    const std::string bell = std::string(unread > 0 ? kit::icon::kBellDot : kit::icon::kBell) +
+                             (unread > 0 ? " " + std::to_string(unread) : std::string());
+    char fps[32];
+    std::snprintf(fps, sizeof(fps), "%.0f fps", static_cast<double>(frame.fps));
+    const float rightWidth = ImGui::CalcTextSize(bell.c_str()).x + ImGui::CalcTextSize(fps).x + 40.0f;
+    const float available = ImGui::GetContentRegionAvail().x - rightWidth;
+
+    std::vector<kit::StatusItemSize> sizes;
+    for (const Item& it : left) {
+        float w = 0.0f;
+        if (it.mono) {
+            kit::MonoScope mono;
+            w = ImGui::CalcTextSize(it.text.c_str()).x;
+        } else {
+            w = ImGui::CalcTextSize(it.text.c_str()).x;
+        }
+        sizes.push_back({it.priority, w + (it.fill != 0 ? 12.0f : 0.0f), !it.text.empty()});
+    }
+    const std::vector<bool> shown = kit::fitStatusItems(sizes, available, 21.0f);
+    bool first = true;
+    for (std::size_t i = 0; i < left.size(); ++i) {
+        if (!shown[i]) {
+            continue;
+        }
+        if (!first) {
+            ImGui::SameLine(0.0f, 8.0f);
+            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(p.border), "|");
+            ImGui::SameLine(0.0f, 8.0f);
+        }
+        first = false;
+        const Item& it = left[i];
+        if (it.fill != 0) {
+            kit::chip(("status" + std::to_string(i)).c_str(), it.text, it.fill, it.colour, nullptr);
+        } else if (it.mono) {
+            kit::monoText(it.text, it.colour);
+        } else {
+            ImGui::PushStyleColor(ImGuiCol_Text, it.colour);
+            ImGui::TextUnformatted(it.text.c_str());
+            ImGui::PopStyleColor();
+        }
+        if (!it.tip.empty() && ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", it.tip.c_str());
+        }
+    }
+
+    ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 8.0f, ImGui::GetWindowWidth() - rightWidth));
+    ImGui::PushStyleColor(ImGuiCol_Button, 0);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, 0.0f));
+    if (ImGui::Button(bell.c_str())) {
+        toggleNotifications();
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Notifications");
+    }
+    ImGui::SameLine();
+    const bool fpsHealthy = frame.fps >= 30.0f;
+    ImGui::PushStyleColor(ImGuiCol_Text, fpsHealthy ? p.textMuted : p.warning);
+    if (ImGui::Button(fps)) {
+        ImGui::OpenPopup("##fps-popover");
+    }
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+    if (ImGui::BeginPopup("##fps-popover")) {
+        {
+            kit::StrongScope strong;
+            ImGui::TextUnformatted("Performance");
+        }
+        const auto row = [](const char* label, const std::string& value) {
+            ImGui::TextUnformatted(label);
+            ImGui::SameLine(140.0f);
+            kit::monoText(value);
+        };
+        char buf[96];
+        std::snprintf(buf, sizeof(buf), "%.1f ms", frame.frameMs);
+        row("Frame", buf);
+        std::snprintf(buf, sizeof(buf), "%.1f ms", frame.cpuMs);
+        row("CPU", buf);
+        if (frame.gpuMs >= 0.0) {
+            std::snprintf(buf, sizeof(buf), "%.2f ms", frame.gpuMs);
+        } else {
+            std::snprintf(buf, sizeof(buf), "not measured");
+        }
+        row("GPU", buf);
+        std::snprintf(buf, sizeof(buf), "%u x %u", frame.width, frame.height);
+        row("Canvas", buf);
+        if (frame.sceneWidth > 0 && frame.sceneHeight != frame.height) {
+            std::snprintf(buf, sizeof(buf), "%u x %u", frame.sceneWidth, frame.sceneHeight);
+            row("Scene", buf);
+        }
+        std::snprintf(buf, sizeof(buf), "%u draws / %u tris", frame.draws, frame.triangles);
+        row("Geometry", buf);
+        row("Adapter", frame.adapter);
+        ImGui::EndPopup();
+    }
+    ImGui::End();
+}
+
+// ---- the workspaces -------------------------------------------------------------------------------------------------
+
+void StudioShell::drawWorkspaces(ShellHost& host) {
+    studio::StudioStore& store = *host.store;
+    const WorkspaceId current = store.workspace.current;
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(vp->WorkPos);
+    ImGui::SetNextWindowSize(vp->WorkSize);
+    ImGui::SetNextWindowViewport(vp->ID);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, palette().ground);
+    const ImGuiWindowFlags hostFlags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking |
+                                       ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus |
+                                       ImGuiWindowFlags_NoNavFocus | ImGuiWindowFlags_NoSavedSettings;
+    ImGui::Begin("##studio-workspaces", nullptr, hostFlags);
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(3);
+
+    // One dock tree per workspace, all kept alive, so a switch is one frame and never rebuilds anything.
+    ImGuiID currentDock = 0;
+    for (const WorkspaceDef& w : workspaces()) {
+        if (w.dockspace.empty()) {
+            continue;
+        }
+        const ImGuiID id = ImGui::GetID(w.dockspace.data(), w.dockspace.data() + w.dockspace.size());
+        if (w.id == current) {
+            currentDock = id;
+            if (resetWanted_ && w.id != WorkspaceId::Advanced) {
+                ImGui::DockBuilderRemoveNodeChildNodes(id);
+            }
+            // The Advanced centre is the canvas's alone (editor_shell); the new workspaces set their own rules.
+            ImGui::DockSpace(id, ImVec2(0.0f, 0.0f), w.id == WorkspaceId::Advanced ? kDockspaceFlags : 0);
+        } else {
+            ImGui::DockSpace(id, ImVec2(0.0f, 0.0f),
+                             (w.id == WorkspaceId::Advanced ? kDockspaceFlags : 0) | ImGuiDockNodeFlags_KeepAliveOnly);
+        }
+    }
+    if (current == WorkspaceId::Home) {
+        // Home is a state, not a workspace (A1 builds it): until then, what it is and the actions that leave it.
+        kit::emptyState(kit::icon::kHome, "No project open",
+                        "Create a project, open one, or start from an example (File > Examples). Recent projects are "
+                        "in File > Open Recent and in Go to Anything (Cmd+K).");
+        const float w = 420.0f;
+        ImGui::SetCursorPosX(std::max(0.0f, (ImGui::GetWindowWidth() - w) * 0.5f));
+        for (const char* id : {cmd::kNewProject, cmd::kOpenProject}) {
+            if (const Command* c = host.commands->find(id)) {
+                ImGui::PushID(id);
+                if (kit::gatedButton(c->label.c_str(), host.commands->gateOf(*c, host.gates))) {
+                    c->run();
+                }
+                ImGui::PopID();
+                ImGui::SameLine();
+            }
+        }
+        if (ImGui::Button("Continue without a project")) {
+            store.setScratch(true);
+            (void)store.setWorkspace(WorkspaceId::Advanced);
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Work in the Advanced workspace on the built-in scene. Nothing is saved until you save "
+                              "it as a project.");
+        }
+    }
+    ImGui::End();
+
+    if (current == WorkspaceId::Advanced && host.drawAdvanced) {
+        host.drawAdvanced(currentDock, rebuildAdvanced_ || (resetWanted_ && current == WorkspaceId::Advanced));
+        rebuildAdvanced_ = false;
+    } else if (current != WorkspaceId::Home && currentDock != 0) {
+        // The labelled empty state, docked into the workspace's own tree until its owner fills it.
+        const WorkspaceDef& w = workspace(current);
+        ImGuiWindowClass cls;
+        cls.DockNodeFlagsOverrideSet = ImGuiDockNodeFlags_NoTabBar;
+        ImGui::SetNextWindowClass(&cls);
+        ImGui::SetNextWindowDockID(currentDock, ImGuiCond_Always);
+        const std::string title = std::string(w.label) + "###studio-empty-" + std::string(w.key);
+        if (ImGui::Begin(title.c_str(), nullptr, ImGuiWindowFlags_NoCollapse)) {
+            kit::emptyState(workspaceIcon(w.id), w.emptyTitle, w.emptyBody);
+            ImGui::SetCursorPosX(std::max(0.0f, (ImGui::GetWindowWidth() - 440.0f) * 0.5f));
+            ImGui::PushStyleColor(ImGuiCol_Text, palette().textDisabled);
+            ImGui::TextUnformatted("The Advanced workspace (Cmd+6) has every panel in the meantime.");
+            ImGui::PopStyleColor();
+        }
+        ImGui::End();
+    }
+    resetWanted_ = false;
+}
+
+// ---- toasts and the notification centre -----------------------------------------------------------------------------
+
+void StudioShell::drawToasts(ShellHost& host) {
+    studio::StudioStore& store = *host.store;
+    if (store.workspace.current == WorkspaceId::Perform) {
+        return; // no toasts over a show; they stay in the centre
+    }
+    const auto toasts = store.notifications.toasts(host.now);
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    float y = vp->WorkPos.y + vp->WorkSize.y - 12.0f;
+    const Palette& p = palette();
+    std::uint64_t dismiss = 0;
+    for (auto it = toasts.rbegin(); it != toasts.rend(); ++it) {
+        const studio::Notification& n = **it;
+        const float age =
+            std::chrono::duration<float, std::milli>(host.now - n.raised).count();
+        const float life = std::chrono::duration<float, std::milli>(n.toastUntil - n.raised).count();
+        const float alpha = kit::toastAlpha(age, life);
+        ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x - 12.0f, y), ImGuiCond_Always, ImVec2(1.0f, 1.0f));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(280.0f, 0.0f), ImVec2(360.0f, 200.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, alpha);
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, p.raised);
+        const std::string name = "##toast" + std::to_string(n.id);
+        ImGui::Begin(name.c_str(), nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
+                         ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDocking);
+        ImGui::PushStyleColor(ImGuiCol_Text, severityColour(n.severity));
+        ImGui::TextUnformatted(severityIcon(n.severity));
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        {
+            kit::StrongScope strong;
+            ImGui::TextUnformatted(n.title.c_str());
+        }
+        ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - 28.0f));
+        ImGui::PushStyleColor(ImGuiCol_Button, 0);
+        if (ImGui::SmallButton(kit::icon::kClose)) {
+            dismiss = n.id;
+        }
+        ImGui::PopStyleColor();
+        if (!n.body.empty()) {
+            ImGui::PushTextWrapPos(330.0f);
+            ImGui::PushStyleColor(ImGuiCol_Text, p.textMuted);
+            ImGui::TextUnformatted(n.body.c_str());
+            ImGui::PopStyleColor();
+            ImGui::PopTextWrapPos();
+        }
+        if (!n.actionCommand.empty()) {
+            if (const Command* c = host.commands->find(n.actionCommand);
+                c != nullptr && kit::gatedButton(c->displayLabel().c_str(), host.commands->gateOf(*c, host.gates))) {
+                c->run();
+                dismiss = n.id;
+            }
+        }
+        y -= ImGui::GetWindowHeight() + 8.0f;
+        ImGui::End();
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar();
+    }
+    if (dismiss != 0) {
+        store.dismissToast(dismiss);
+    }
+}
+
+void StudioShell::drawNotificationCentre(ShellHost& host) {
+    if (!notificationsOpen_) {
+        return;
+    }
+    studio::StudioStore& store = *host.store;
+    const Palette& p = palette();
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x - 8.0f, vp->WorkPos.y + vp->WorkSize.y - 8.0f),
+                            ImGuiCond_Always, ImVec2(1.0f, 1.0f));
+    ImGui::SetNextWindowSize(ImVec2(380.0f, std::min(480.0f, vp->WorkSize.y * 0.7f)), ImGuiCond_Always);
+    if (ImGui::Begin("Notifications###studio-notifications", &notificationsOpen_,
+                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking |
+                         ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize)) {
+        ImGui::BeginDisabled(store.notifications.unread() == 0);
+        if (ImGui::SmallButton("Mark all read")) {
+            store.markAllRead();
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(store.notifications.history.empty());
+        if (ImGui::SmallButton("Clear")) {
+            store.clearNotifications();
+        }
+        ImGui::EndDisabled();
+        ImGui::Separator();
+        if (store.notifications.history.empty()) {
+            kit::emptyState(kit::icon::kBell, "Nothing yet", "What Studio tells you appears here, newest first.");
+        }
+        for (auto it = store.notifications.history.rbegin(); it != store.notifications.history.rend(); ++it) {
+            const studio::Notification& n = *it;
+            ImGui::PushID(static_cast<int>(n.id));
+            ImGui::PushStyleColor(ImGuiCol_Text, severityColour(n.severity));
+            ImGui::TextUnformatted(severityIcon(n.severity));
+            ImGui::PopStyleColor();
+            ImGui::SameLine();
+            if (!n.read) {
+                kit::StrongScope strong;
+                ImGui::TextUnformatted(n.title.c_str());
+            } else {
+                ImGui::TextUnformatted(n.title.c_str());
+            }
+            if (!n.source.empty()) {
+                ImGui::SameLine();
+                ImGui::PushStyleColor(ImGuiCol_Text, p.textDisabled);
+                ImGui::TextUnformatted(n.source.c_str());
+                ImGui::PopStyleColor();
+            }
+            if (!n.body.empty()) {
+                ImGui::PushTextWrapPos(0.0f);
+                ImGui::PushStyleColor(ImGuiCol_Text, p.textMuted);
+                ImGui::TextUnformatted(n.body.c_str());
+                ImGui::PopStyleColor();
+                ImGui::PopTextWrapPos();
+            }
+            ImGui::Separator();
+            ImGui::PopID();
+        }
+    }
+    ImGui::End();
+}
+
+// ---- Go to Anything (ADR-2295) ---------------------------------------------------------------------------------------
+
+void StudioShell::drawPalette(ShellHost& host) {
+    static char buffer[256] = {};
+    const char* popup = "Go to Anything###studio-palette";
+    if (paletteWanted_) {
+        paletteWanted_ = false;
+        buffer[0] = '\0';
+        paletteCursor_ = 0;
+        ImGui::OpenPopup(popup);
+        paletteOpen_ = true;
+    }
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + 48.0f), ImGuiCond_Always,
+                            ImVec2(0.5f, 0.0f));
+    ImGui::SetNextWindowSize(ImVec2(560.0f, 0.0f), ImGuiCond_Always);
+    if (!ImGui::BeginPopup(popup, ImGuiWindowFlags_NoMove)) {
+        paletteOpen_ = false;
+        return;
+    }
+    if (ImGui::IsWindowAppearing()) {
+        ImGui::SetKeyboardFocusHere();
+    }
+    ImGui::SetNextItemWidth(-1.0f);
+    const bool enter = ImGui::InputTextWithHint("##query", "Type a command, a workspace, a recent project, or ? for help",
+                                                buffer, sizeof(buffer), ImGuiInputTextFlags_EnterReturnsTrue);
+    PaletteSources sources;
+    sources.commands = host.commands;
+    sources.gates = host.gates;
+    sources.recent = host.recentProjects;
+    sources.help = host.helpTopics;
+    sources.perform = host.store->workspace.current == WorkspaceId::Perform;
+    const std::vector<PaletteItem> items = paletteItems(buffer, sources, 12);
+    if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) {
+        paletteCursor_ = std::min(paletteCursor_ + 1, static_cast<int>(items.size()) - 1);
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) {
+        paletteCursor_ = std::max(paletteCursor_ - 1, 0);
+    }
+    paletteCursor_ = std::clamp(paletteCursor_, 0, std::max(0, static_cast<int>(items.size()) - 1));
+    const Palette& p = palette();
+    int chosen = enter ? paletteCursor_ : -1;
+    for (int i = 0; i < static_cast<int>(items.size()); ++i) {
+        const PaletteItem& item = items[static_cast<std::size_t>(i)];
+        ImGui::PushID(i);
+        const bool enabled = item.gate.enabled();
+        const char* glyph = item.kind == PaletteKind::Recent ? kit::icon::kFolderOpen
+                            : item.kind == PaletteKind::Help ? kit::icon::kInfo
+                            : item.kind == PaletteKind::NotYet ? kit::icon::kHeld
+                                                               : kit::icon::kCommand;
+        const std::string row = std::string(glyph) + "  " + item.label;
+        ImGui::BeginDisabled(!enabled);
+        if (ImGui::Selectable(row.c_str(), i == paletteCursor_)) {
+            chosen = i;
+        }
+        ImGui::EndDisabled();
+        kit::gateTooltip(item.gate);
+        const std::string right = !item.keys.empty() ? item.keys : item.detail;
+        if (!right.empty()) {
+            const float w = ImGui::CalcTextSize(right.c_str()).x;
+            ImGui::SameLine(ImGui::GetWindowWidth() - w - 16.0f);
+            ImGui::PushStyleColor(ImGuiCol_Text, p.textDisabled);
+            ImGui::TextUnformatted(right.c_str());
+            ImGui::PopStyleColor();
+        }
+        ImGui::PopID();
+    }
+    if (items.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, p.textMuted);
+        ImGui::TextUnformatted("Nothing matches.");
+        ImGui::PopStyleColor();
+    }
+    if (chosen >= 0 && chosen < static_cast<int>(items.size())) {
+        const PaletteItem item = items[static_cast<std::size_t>(chosen)];
+        if (item.gate.enabled()) {
+            ImGui::CloseCurrentPopup();
+            switch (item.kind) {
+            case PaletteKind::Command: (void)host.commands->invoke(item.id, host.gates); break;
+            case PaletteKind::Recent:
+                if (host.openRecent) {
+                    host.openRecent(item.id);
+                }
+                break;
+            case PaletteKind::Help:
+                if (host.openHelp) {
+                    host.openHelp(item.id);
+                }
+                break;
+            case PaletteKind::NotYet: break;
+            }
+        }
+    }
+    ImGui::EndPopup();
+}
+
+} // namespace avgen::ui::shell

@@ -2,7 +2,7 @@
 id: start/interface
 title: The Interface
 category: Getting Started
-summary: The dockspace, the twelve panels, the menu bar and the status bar.
+summary: The workspaces, the project bar, the status bar, Go to Anything, and the panels of the Advanced workspace.
 order: 12
 tags: interface, panels, layout, docking, status bar, menus
 keywords: where is everything; how do i open a panel; what are the panels; i closed a panel by accident; the world fills the whole window
@@ -12,10 +12,30 @@ features: panel.world, panel.control, panel.parameters, panel.analysis
 
 # The Interface
 
-The editor is one window. The world is rendered into the middle of it; everything else docks around
-the edges.
+Studio is one window. Along the top: the menu bar, then the **project bar** (the project's name, with a dot when it
+has unsaved changes; the workspace switcher; Go to Anything; the show indicator while a show runs; Perform). Along
+the foot: the **status bar**. Between them, the current workspace.
 
-## The dockspace
+## Workspaces
+
+| Workspace | Keys | What it is for |
+|---|---|---|
+| Overview | `Cmd+1` | what the project is, what needs attention, the latest results |
+| Create | `Cmd+2` | requests, iterations, results and notes with the agents |
+| Inspect | `Cmd+3` | the scene outline, the inspector, assets and stems |
+| Edit | `Cmd+4` | direct editing, History and Problems |
+| Render | `Cmd+5` | output settings, one jobs list and the project's outputs |
+| Advanced | `Cmd+6` | every engineering panel, unchanged |
+
+Each workspace keeps its own layout, so switching is instant and changes nothing in the project. With no project
+open Studio shows Home. In this build every workspace but Advanced shows what will be there and points to Advanced,
+which has every panel; the others fill in as they are built. **Perform** (`Cmd+Shift+L`) is performance mode and is
+not in this build yet.
+
+**Go to Anything** (`Cmd+K`) finds a command, a workspace, a recent project or a Help topic. Start with `>` for
+commands only or `?` for Help only. A command that cannot run now is listed greyed, with the reason.
+
+## The Advanced workspace's dockspace
 
 Panels live in four regions: **left**, **right**, **bottom** and the **centre**. The centre belongs
 to the world and nothing else can be docked there. Panels can be dragged between regions, torn off
@@ -55,28 +75,29 @@ See [Panel reference](help://reference/panels) for what each one actually does.
 
 ## The menu bar
 
-**File** opens and saves. **Camera** hands the camera to the music and takes it back. **View**
-toggles panels and manages the layout. See [Menu reference](help://reference/menus).
+**File** opens and saves. **Edit** undoes and redoes, for you and the agents alike. **Camera** hands the camera to the
+music and takes it back. **View** switches workspaces, opens Go to Anything and toggles the Advanced panels. See
+[Menu reference](help://reference/menus).
 
 ## The status bar
 
-One line across the foot of the window. Every number on it is measured; an unmeasured one says so.
+One line across the foot of the window. Everything on it is a fact the engine reported:
 
 | Field | Meaning |
 |---|---|
-| `N fps` | frames counted over windows of at least half a second |
-| `N ms frame` | wall time between frames, including the wait for the display |
-| `N ms cpu` | main-thread work only, excluding the waits |
-| `N ms gpu` | real GPU timestamps for the whole frame, or `gpu n/a` if the adapter cannot measure them |
-| `W x H` | the size of the **canvas** in pixels, not the window |
-| `N draws / N tris` | draw calls and triangles submitted |
-| selection | the selected object, or `no selection` |
+| `Saved · rev N` / `Unsaved · rev N` | whether the project has changes since it was saved, and its revision |
+| `SHOW · output` | a show is running (an output window, a share, live input or the transport), with its reasons |
+| `GPU lock: ...` | during a show: whether Studio holds the machine's GPU lock, or which process it is waiting for |
+| `Jobs N · ...` | renders in progress or waiting, from you, the assistant and the Render panel; held and paused are states, not failures |
+| `Agent: ...` | what an agent is doing |
+| the playhead | in the transport bar's format |
+| the bell | notifications, with the unread count |
+| `N fps` | click for the frame time, CPU and GPU time, the canvas size (`W x H`, in pixels), draws and triangles, and the adapter |
 
-The adapter and backend sit at the far right and are the first thing clipped when the window is
-narrow.
+When the window is narrow, the least important fields drop first.
 
 > [!TIP]
-> The `W x H` field is worth a second look. The editor renders the world at the canvas's size times
+> The canvas size (in the fps popover) is worth a second look. The editor renders the world at the canvas's size times
 > the display's backing scale, so a window you think of as "1440x900" typically renders a canvas of
 > about 2880x1166 — around 2.6 times the pixels of a 1440x900 benchmark. This is the single most
 > common reason a scene feels slower in the editor than its published numbers suggest. See

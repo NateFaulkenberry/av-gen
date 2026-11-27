@@ -2,7 +2,7 @@
 id: reference/keyboard-shortcuts
 title: Keyboard Shortcuts
 category: Reference
-summary: Every key AV Gen actually binds today, and an honest note about the ones it does not.
+summary: Every key AV Gen binds: the Studio commands, the transport and the viewport tools.
 order: 90
 audience: expert
 status: partial
@@ -10,12 +10,39 @@ tags: shortcuts, keys, keyboard, reference
 keywords: keyboard shortcuts; what keys are there; hotkeys; key bindings; is there a shortcut for
 related: reference/menus, audio/input, gaps/world-editor
 features: subsystem.shortcuts
-shortcuts: file.save-project, transport.play, file.open-audio, file.open-scene, file.open-environment, transport.step-back, transport.step-forward, transport.return-to-start, transport.go-to-end, transport.previous-marker, transport.next-marker, transport.toggle-loop, edit.undo, edit.redo, edit.duplicate, edit.group, edit.copy, edit.paste, edit.select-all, editor.mode-select, editor.mode-place, editor.gizmo-move, editor.gizmo-scale, editor.toggle-space, edit.delete, edit.delete-back, edit.nudge-forward, edit.nudge-back, editor.frame-selection
+shortcuts: file.new-project, file.open-project, file.save-project, file.save-project-as, workspace.overview, workspace.create, workspace.inspect, workspace.edit, workspace.render, workspace.advanced, view.go-to, view.perform, edit.redo-shift, edit.cut, edit.select-none, editor.gizmo-rotate, transport.play, transport.step-back, transport.step-forward, transport.return-to-start, transport.go-to-end, transport.previous-marker, transport.next-marker, transport.toggle-loop, edit.undo, edit.redo, edit.duplicate, edit.group, edit.copy, edit.paste, edit.select-all, editor.mode-select, editor.mode-place, editor.gizmo-move, editor.gizmo-scale, editor.toggle-space, edit.delete, edit.delete-back, edit.nudge-forward, edit.nudge-back, editor.frame-selection
 ---
 
 # Keyboard Shortcuts
 
-## General
+`Cmd` below is `Ctrl` on a keyboard without one: every handler accepts either.
+
+## Studio
+
+These are Studio's commands. Each is the same command its menu item runs, so a key shown in a menu is always a key
+that works, and a command that cannot run now (nothing to undo, no project open) is greyed in the menu with the
+reason, whichever way you reach it.
+
+| Keys | Does |
+|---|---|
+| `Cmd+N` | new project |
+| `Cmd+O` | open a project |
+| `Cmd+S` | save the project (Save As when it has no path yet) |
+| `Cmd+Shift+S` | save the project at a new path |
+| `Cmd+1` ... `Cmd+6` | Overview, Create, Inspect, Edit, Render, Advanced |
+| `Cmd+K` | Go to Anything: commands, workspaces, recent projects and Help (`>` commands only, `?` Help only) |
+| `Cmd+Shift+L` | Perform (listed and disabled until performance mode is built) |
+| `Cmd+Z` | undo the last edit, whoever made it, you or an agent |
+| `Cmd+Shift+Z`, `Cmd+Y` | redo |
+| `Cmd+X`, `Cmd+C`, `Cmd+V` | cut, copy, paste |
+| `Cmd+D` | duplicate in place |
+| `Cmd+A`, `Cmd+Shift+A` | select every object, select none |
+| `Delete` | delete the selection |
+
+Opening audio, a glTF scene or an HDR environment is in the **File** menu and has no key: the single letters that
+used to open them (`O`, `S`, `E`) are retired, because a single letter belongs to the viewport's tools.
+
+## Transport
 
 | Keys | Does |
 |---|---|
@@ -27,40 +54,15 @@ shortcuts: file.save-project, transport.play, file.open-audio, file.open-scene, 
 | `End` | go to the end of it |
 | `L` | turn the loop on or off |
 | `PageUp`, `PageDown` | the previous or next live scene, while live input runs or a live scene is open (ADR-1063) |
-| `Cmd+S` | save the project (Save As when it has no path yet) |
-| `O` | open audio |
-| `S` | open a glTF scene |
-| `E` | open an HDR environment |
 
-These are global, they take no modifier, and they are suppressed whenever a text field or another
-Dear ImGui widget wants the keyboard — so typing an `s` into the sequence name field does not open a
-file dialog.
+They are suppressed whenever a text field or another widget wants the keyboard. The transport keys repeat when held,
+so holding `Left` walks the piece backwards frame by frame. `Left`/`Right` step a frame unless the world editor
+consumed them to nudge a selection.
 
-The transport keys repeat when held, so holding `Left` walks the piece backwards frame by frame.
-
-Two of them are shared with the world editor below, and the editor only takes them when taking them
-means something: `E` opens an HDR unless something is selected, and `Left`/`Right` step a frame
-unless the editor consumed them to nudge a selection.
-
-A frame is the project's frame rate, which is the one in the Render panel: the frames you step
-through are the frames the project exports.
-
-None of them is configurable.
-
-## World Editor
-
-These arrived with the world editor (ADR-092). They apply while the Edit panel is in use; the ones
-that act on a selection do nothing, and stay available to everything else, when nothing is selected.
-
-`Cmd` below is `Ctrl` on a platform without one — the handler accepts either.
+## World editor (the viewport)
 
 | Keys | Does |
 |---|---|
-| `Cmd+Z` | undo |
-| `Cmd+Shift+Z`, `Cmd+Y` | redo |
-| `Cmd+C`, `Cmd+V` | copy, paste |
-| `Cmd+D` | duplicate in place |
-| `Cmd+A` | select every object |
 | `Cmd+G`, `Cmd+Shift+G` | group, ungroup |
 | `Q` | Select mode |
 | `B` | Place mode (the brush) |
@@ -71,33 +73,15 @@ that act on a selection do nothing, and stay available to everything else, when 
 | `Shift` + arrows | nudge ten times as far |
 | `F` | frame the selection |
 
-`E` is also "open an HDR environment" above. The editor claims it only while something is selected,
-which is when it means *rotate*; with an empty selection the key falls through and still opens a
-file dialog. The arrow keys work the same way against the transport's frame stepping.
+The ones that act on a selection do nothing, and stay available to everything else, when nothing is selected.
 
 See [The world editor](help://gaps/world-editor).
 
 ## Sequencer
 
-**No keyboard shortcuts.** The Sequence panel has no key handling at all; every interaction is a
-mouse gesture on the strip or a control in the inspector. See
+**No keyboard shortcuts.** Every interaction is a mouse gesture on the strip or a control in the inspector. See
 [The sequencer](help://sequencer/overview) for the gestures.
 
-## Rendering and panels
+## Panels
 
-**No keyboard shortcuts.** Panels are toggled from the **View** menu.
-
-> [!WARNING]
-> **The File menu shows `Cmd+S` beside "Save Project". Nothing binds it.** There is no
-> modifier-aware key handling in AV Gen, so `Cmd+S` reaches the plain `S` handler and opens the
-> **Open Scene** dialog instead. Use **File ▸ Save Project**. This discrepancy is flagged by the
-> documentation validator as `advertised-unbound`.
-
-## Why this page is short
-
-AV Gen's keyboard surface is genuinely six keys. There is no command registry, no key-binding
-system and no command palette; the six are a single block of key comparisons in the application's
-event handler.
-
-When the world-editor pass lands its selection, gizmo and brush work, this page will grow and the
-validator will report every new binding that is not on it.
+Panels are in the **Advanced** workspace (`Cmd+6`), toggled from **View**.

@@ -75,8 +75,18 @@ struct Command {
     std::vector<session::ToolId> tools; // gated through the availability cache
     std::function<session::Gate()> gate; // and/or a predicate; empty: Enabled
     bool liveSafe = false;
-    std::function<void()> run;
+    std::function<void()> run; // empty: declared but not bound yet (its gate is Disabled "not available")
     std::string help; // one line for the palette
+    // ADR-2294: where the menu bar shows it. `menu` is the top-level menu ("File"), empty for a palette-only command;
+    // a change of `section` within a menu draws a separator.
+    std::string menu;
+    int section = 0;
+    std::function<std::string()> labelFn; // a label that says what will happen ("Undo Move 3 objects")
+    std::function<bool()> checked;        // a toggle's state (a panel's visibility), or empty
+
+    [[nodiscard]] std::string displayLabel() const { return labelFn ? labelFn() : label; }
+    // The shortcut column: the first chord's label, or empty.
+    [[nodiscard]] std::string keysLabel() const { return keys.empty() ? std::string() : keys.front().label(); }
 };
 
 // What is focused, for dispatch.
@@ -106,8 +116,8 @@ struct PaletteMatch {
 
 class CommandRegistry {
 public:
-    // Refuses a duplicate or empty id, an empty label, a command with no `run`, a typing key in Global scope, and a
-    // chord another command already has in an overlapping scope.
+    // Refuses a duplicate or empty id, an empty label, a typing key in Global scope, and a chord another command
+    // already has in an overlapping scope. A command with no `run` is declared, not bound: `rebind` binds it.
     Result<void> add(Command command);
     // Replaces a command's `run`/`gate` (a workspace that owns the action installs it later). False when unknown.
     bool rebind(std::string_view id, std::function<void()> run, std::function<session::Gate()> gate = {});
@@ -117,6 +127,9 @@ public:
     [[nodiscard]] std::vector<const Command*> all() const;              // registration order
     [[nodiscard]] std::vector<const Command*> inCategory(std::string_view category) const;
     [[nodiscard]] std::size_t size() const { return order_.size(); }
+    // The top-level menus, in the order their first command was registered.
+    [[nodiscard]] std::vector<std::string> menus() const;
+    [[nodiscard]] std::vector<const Command*> inMenu(std::string_view menu) const;
 
     // Every pair sharing a chord in overlapping scopes. `add` refuses these, so this is the test's double check.
     [[nodiscard]] std::vector<KeyConflict> conflicts() const;

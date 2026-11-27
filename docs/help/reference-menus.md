@@ -13,27 +13,35 @@ features: subsystem.commands
 
 # Menu Reference
 
-Three menus. Everything else in AV Gen is a panel control.
+The menus are Studio's command registry: every item is a command, its key is the key that runs it, and an item that
+cannot run now is greyed with the reason in its tooltip. Go to Anything (`Cmd+K`) lists the same commands.
 
 ## File
 
 | Entry | Shortcut | Does |
 |---|---|---|
-| Open Audio... | `O` | load an audio file and cut the camera to it |
-| Open Scene (glTF)... | `S` | load a `.gltf` or `.glb` |
-| Open Environment (HDR)... | `E` | load an equirectangular Radiance map |
+| New Project | `Cmd+N` | |
+| Open Project... | `Cmd+O` | |
+| Open Recent ▸ | | up to ten; disabled when empty |
+| Examples ▸ Live ▸ | | the shipped projects made to be played with live audio and MIDI, grouped by family; opening one turns live input on |
+| Examples ▸ Offline ▸ | | the shipped projects made to be rendered (films, showcases, looks, labs), grouped by category. An entry whose files are not on this machine is greyed and its tooltip names them and the command that makes them; "(no audio)" opens without its song. Examples is disabled when none are found |
+| Engineering Labs ▸ | | open a lab's fixture with its overlay profile |
+| Save Project | `Cmd+S` | save to the current path; Save As when it has none |
+| Save Project As... | `Cmd+Shift+S` | |
+| Export Bundle... | | a self-contained folder — see [Projects and files](help://start/projects) |
+| Open Audio... | | load an audio file and cut the camera to it |
+| Open Scene (glTF)... | | load a `.gltf` or `.glb` |
+| Open Environment (HDR)... | | load an equirectangular Radiance map |
 | Add Background Shader... | | a user shader behind the scene |
 | Add Post Shader... | | a user shader as a post effect |
 | Built-in Orb Scene | | the default scene, with its routes already wired |
 | Save Scene As... | | write the current scene |
-| New Project | | |
-| Open Project... | | |
-| Examples ▸ Live ▸ | | the shipped projects made to be played with live audio and MIDI, grouped by family; opening one turns live input on |
-| Examples ▸ Offline ▸ | | the shipped projects made to be rendered (films, showcases, looks, labs), grouped by category. An entry whose files are not on this machine is greyed and its tooltip names them and the command that makes them; "(no audio)" opens without its song. Examples is disabled when none are found |
-| Open Recent ▸ | | up to ten; disabled when empty |
-| Save Project | *(shows `Cmd+S`, which is not bound)* | save to the current path; disabled until the project has one |
-| Save Project As... | | |
-| Export Bundle... | | a self-contained folder — see [Projects and files](help://start/projects) |
+
+## Edit
+
+Undo, Redo, Cut, Copy, Paste, Duplicate, Delete, Select All and Select None, with the keys in
+[Keyboard Shortcuts](help://reference/keyboard-shortcuts). Undo and Redo name what they will do ("Undo Move 3
+objects"), and take back edits made by an agent as well as yours: there is one history.
 
 ## Camera
 
@@ -48,18 +56,18 @@ a feature that does not exist, and one that fails on click looks like a bug.
 
 ## View
 
-The top of the menu is generated from the panel registry: one checkable entry per panel, grouped by
-dock region, each with its description as a tooltip. Then:
+| Entry | Shortcut | Does |
+|---|---|---|
+| Overview ... Advanced | `Cmd+1` ... `Cmd+6` | switch workspace |
+| Perform | `Cmd+Shift+L` | performance mode (not in this build yet: greyed, with the reason) |
+| Go to Anything... | `Cmd+K` | commands, workspaces, recent projects and Help |
+| Notifications | | everything Studio has told you |
+| Reset This Workspace | | rebuild this workspace's layout |
+| *one entry per panel* | | the Advanced workspace's panels, generated from the panel registry; choosing one opens Advanced |
+| Restore Default Layout | | rebuild the Advanced dock tree and reopen the panels it ships with |
+| Save Layout Now | | write the dock trees and the open-panel set immediately |
 
-| Entry | Does |
-|---|---|
-| Restore Default Layout | rebuild the dock tree and reopen the panels the editor ships with |
-| Save Layout Now | write the dock tree and the open-panel set immediately |
+## Help
 
-## What is not here
-
-There is **no command palette** in AV Gen, and no command registry behind these entries — each is an
-inline menu item wired to a callback. A palette would need one, and this reference is the beginning
-of the inventory it would read.
-
-There is no Edit menu, and no global undo or redo.
+Help Contents, How AV Gen Works, The Interface, Keyboard Shortcuts, Modulation Recipes, Troubleshooting and the
+Performance Guide, each opening this documentation on its topic.

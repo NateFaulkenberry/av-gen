@@ -8,7 +8,7 @@ tags: audio, input, file, device, microphone, gain
 keywords: how do i load music; can i use a microphone; which audio formats work; live input; no sound
 related: audio/analysis, audio/beats, troubleshooting/audio-and-control
 features: panel.control, command.file.open-audio
-shortcuts: transport.play, file.open-audio
+shortcuts: transport.play
 parameters: audio/inputGain
 ---
 
@@ -19,7 +19,7 @@ them apart.
 
 ## A file
 
-**File ▸ Open Audio...**, the `O` key, or dropping a file on the window.
+**File ▸ Open Audio...** or dropping a file on the window.
 
 The whole file is decoded into memory at load. Decoding is miniaudio's, at the file's own sample
 rate and channel count; WAV, FLAC and MP3 are its built-in decoders. AV Gen then mixes to mono by

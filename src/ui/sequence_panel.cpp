@@ -2168,7 +2168,7 @@ void SequencePanel::drawStripContextMenu(app::Engine& engine) {
             }
         } else {
             menuSubject("Audio");
-            if (menuAction("Open audio...", shortcut::kOpenAudio, onOpenAudio != nullptr)) {
+            if (menuAction("Open audio...", nullptr, onOpenAudio != nullptr)) {
                 ImGui::CloseCurrentPopup();
                 if (onOpenAudio) {
                     onOpenAudio();

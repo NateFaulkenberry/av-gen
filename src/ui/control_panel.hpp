@@ -38,6 +38,7 @@
 #include "ui/theme.hpp"
 #include "ui/route_row_logic.hpp"
 #include "ui/ui_logic.hpp"
+#include "ui/shell/commands.hpp"
 
 #include <algorithm>
 #include "ui/graph_editor.hpp"
@@ -374,7 +375,17 @@ public:
     std::size_t perfCursor_ = 0;
     std::uint64_t perfSamples_ = 0;
 
-    void draw(app::Engine& engine, const FrameStats& stats);
+    // ADR-2294: the Advanced workspace's body -- the canvas and every legacy panel, unchanged -- docked into the
+    // shell's `dockspace` for it. The menu bar and the status bar are the shell's.
+    void drawAdvanced(app::Engine& engine, const FrameStats& stats, ImGuiID dockspace, bool rebuildLayout);
+    // Binds this panel's menu items, declared in ui/shell/command_table.cpp, to what they do and when they can.
+    void contributeCommands(shell::CommandRegistry& registry, app::Engine& engine);
+    // The File menu's lists (Open Recent, Examples, Engineering Labs), drawn by the shell inside File.
+    void drawMenuExtension(std::string_view menu, int section);
+    // Opens the Help panel on a topic (and the Advanced workspace, where it lives).
+    void openHelpTopic(const std::string& topic);
+    // Set by the host: show the Advanced workspace (a legacy panel or the Help panel was asked for).
+    std::function<void()> onRevealAdvanced;
 
     // Where the canvas ended up this frame. The host sizes the next frame's render target, the
     // camera's aspect and every click's coordinates from this, so it is the shell's one output.
@@ -621,12 +632,7 @@ private:
     void drawCanvasActivity(app::Engine& engine, const CanvasRect& rect);
     void drawCanvasContextMenu(app::Engine& engine, const CanvasRect& rect);
     void drawGraphWindow(app::Engine& engine);
-    // ---- the shell (ADR-076) ----
-    void drawMenuBar(app::Engine& engine);
-    void drawEditMenu(app::Engine& engine);
-    void drawViewMenu();
-    void drawHelpMenu();
-    void drawStatusBar(app::Engine& engine, const FrameStats& stats);
+    // ---- the shell (ADR-076; the menus and the status bar moved to ui/shell in ADR-2294) ----
     void drawPanels(app::Engine& engine, const FrameStats& stats);
     // Writes the open-panel set when it has moved and the throttle is due.
     void serviceLayoutStore();
