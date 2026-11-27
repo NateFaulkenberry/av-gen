@@ -2413,7 +2413,7 @@ std::vector<DraftFeatureState> SceneRenderer::draftState(const scene::Scene& sce
     row(ShadowRenderer::draftDeclaration(), "1 cascade, 1024, plain filtering");
     row(PostProcessor::motionBlurDofDraftDeclaration(), "");
     if (!scene.rigs.empty()) {
-        row(SkinningRenderer::draftDeclaration(), "");
+        row(SkinningRenderer::draftDeclaration(), "the crowd casts no shadow");
     }
     // A Reduced or StandIn row says what it is; "hidden" needs no detail. The details above describe Reduced.
     for (DraftFeatureState& st : out) {
@@ -4431,7 +4431,14 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
     std::size_t entityIndex = 0;
     // ADR-1095: the shadow-caster floor. A non-hero caster whose bounding sphere is smaller on the camera's view than
     // `shadowCasterMinPixels` (scaled by its importance) is not offered to the shadow views. Off by default (0).
+    // ADR-2201: in Draft with the crowd Reduced, a non-hero skinned entity is not offered to the shadow views either. It
+    // still draws, is posed exactly as in Full and receives shadow; only its own shadow goes.
+    const bool crowdCastsNoShadow = draftTreatment("crowd") == DraftTreatment::Reduced;
     const auto belowCasterFloor = [&](const scene::Entity& entity) {
+        if (crowdCastsNoShadow && entity.rig != scene::kInvalidRig &&
+            scene::importanceLeverWeight(entity.importance) > 0.0f) {
+            return true;
+        }
         const float floorPx = qualitySettings_.shadowCasterMinPixels * scene::importanceLeverWeight(entity.importance);
         if (floorPx <= 0.0f || entity.mesh >= meshes_.size()) {
             return false;

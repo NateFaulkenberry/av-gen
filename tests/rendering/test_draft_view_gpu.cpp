@@ -10,6 +10,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cmath>
 #include <filesystem>
 #include <memory>
 #include <set>
@@ -151,5 +152,89 @@ TEST_CASE("a renderer back in Full draws the frame a renderer that never entered
     auto back = r.renderToImage(s, t, W, H);
     REQUIRE(back.has_value());
     CHECK(gpu::hashImage(*back) == never);
+    CHECK(ctx->errorCount() == 0);
+}
+
+namespace {
+scene::MeshData unitBox() {
+    scene::MeshData m;
+    const glm::vec3 n[6] = {{0, 0, 1}, {0, 0, -1}, {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}};
+    for (const glm::vec3& normal : n) {
+        const glm::vec3 u = std::abs(normal.y) > 0.5f ? glm::vec3(1, 0, 0) : glm::cross(glm::vec3(0, 1, 0), normal);
+        const glm::vec3 v = glm::cross(normal, u);
+        const auto base = static_cast<std::uint32_t>(m.vertices.size());
+        m.vertices.push_back({normal - u - v, normal, {0, 0}});
+        m.vertices.push_back({normal + u - v, normal, {1, 0}});
+        m.vertices.push_back({normal + u + v, normal, {1, 1}});
+        m.vertices.push_back({normal - u + v, normal, {0, 1}});
+        m.indices.insert(m.indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
+    }
+    return m;
+}
+
+// a ground, a static caster and two "crowd" members on a rig under a shadowing key light
+scene::Scene crowdScene() {
+    scene::Scene s;
+    s.environment.showSkybox = false;
+    s.environment.sky.enabled = false;
+    const auto mesh = s.addMesh(unitBox());
+    auto& g = s.addEntity("ground", mesh);
+    g.transform.scale = {30.0f, 0.1f, 30.0f};
+    auto& post = s.addEntity("post", mesh);
+    post.transform.position = {-2.0f, 1.0f, 0.0f};
+    for (int k = 0; k < 2; ++k) {
+        auto& a = s.addEntity("alien" + std::to_string(k), mesh);
+        a.transform.position = {1.0f + 2.0f * static_cast<float>(k), 1.0f, 0.0f};
+        a.transform.scale = glm::vec3(0.5f, 1.0f, 0.5f);
+        a.rig = static_cast<scene::RigId>(k); // on a rig (no rig is posed here: only the caster choice is under test)
+    }
+    s.camera.position = {0.0f, 3.0f, 8.0f};
+    s.camera.target = {0.0f, 1.0f, 0.0f};
+    scene::PunctualLight key;
+    key.direction = glm::normalize(glm::vec3(-0.4f, -1.0f, -0.6f));
+    key.intensity = 3.0f;
+    key.castsShadow = true;
+    s.addLight(key);
+    return s;
+}
+} // namespace
+
+TEST_CASE("in Draft the crowd casts no shadow, a hero still does, and Full is untouched",
+          "[gpu][renderer][draft][adr2201]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    rendering::SceneRenderer r(*ctx, shaders);
+    REQUIRE(r.init().has_value());
+    auto s = crowdScene();
+    FrameTime t{};
+    auto full = r.renderToImage(s, t, 160, 96);
+    REQUIRE(full.has_value());
+    const std::uint32_t all = r.stats().shadowCasters;
+    REQUIRE(all >= 4);
+
+    rendering::DraftRequest draft;
+    draft.mode = rendering::ViewMode::Draft;
+    draft.overrides = {{"shadows", rendering::DraftTreatment::Full}}; // the crowd's treatment alone
+    r.setDraft(draft);
+    CHECK(r.draftTreatment("crowd") == rendering::DraftTreatment::Reduced);
+    auto inDraft = r.renderToImage(s, t, 160, 96);
+    REQUIRE(inDraft.has_value());
+    CHECK(r.stats().shadowCasters == all - 2);
+    CHECK(gpu::hashImage(*inDraft) != gpu::hashImage(*full)); // the badge's claim is true of the picture
+
+    s.entities[2].importance = scene::Importance::Hero; // a hero keeps its shadow
+    REQUIRE(r.renderToImage(s, t, 160, 96).has_value());
+    CHECK(r.stats().shadowCasters == all - 1);
+    s.entities[2].importance = scene::Importance::Normal;
+
+    draft.overrides.push_back({"crowd", rendering::DraftTreatment::Full});
+    r.setDraft(draft);
+    REQUIRE(r.renderToImage(s, t, 160, 96).has_value());
+    CHECK(r.stats().shadowCasters == all);
+
+    r.setDraft({});
+    auto back = r.renderToImage(s, t, 160, 96);
+    REQUIRE(back.has_value());
+    CHECK(gpu::hashImage(*back) == gpu::hashImage(*full));
     CHECK(ctx->errorCount() == 0);
 }
