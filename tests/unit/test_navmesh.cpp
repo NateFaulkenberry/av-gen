@@ -216,7 +216,11 @@ TEST_CASE("Neon Dreams' navmesh: cold build and cache load", "[.neon][navmesh][p
     assets::AssetRegistry registry{fs::path(env).parent_path()};
     auto loaded = scene::Composition::loadFile(env, registry);
     REQUIRE(loaded.has_value());
+    params::ParameterSet parameters;
+    params::Modulator modulator;
+    (*loaded)->attach(parameters, modulator); // the flatten
     const scene::Scene& sc = (*loaded)->scene();
+    REQUIRE_FALSE(sc.procedurals.empty());
     const auto t0 = std::chrono::steady_clock::now();
     const nav::NavGeometry g = nav::gatherNavGeometry(sc, 3000.0f);
     const double gatherMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
