@@ -1,0 +1,113 @@
+#pragma once
+
+// The Create workspace's journal (ADR-2277; plan sections 7.3 and 14 Q7, A2 report section 5.4).
+//
+// Studio's own record of a project's iterations: `<project>/.avgen/studio/journal.jsonl`, beside the project and never
+// inside the project document. It is a log of engine identities, not a second project format:
+//
+//   - **Append only.** One JSON object per line, never rewritten. The current state is the fold of every record: a
+//     later record supersedes an earlier one with the same key.
+//   - **Read tolerantly.** A torn last line (a crash mid-write), a line that is not JSON, a record of a newer version
+//     or of a type this build does not know is skipped and counted, never fatal. The reader never refuses a journal.
+//   - **Computes nothing.** Every value in an `outcome` record is copied from the engine's or the control plane's
+//     result (`ai::TaskOutcome`, whose `changedTargets` and counts come from `transaction.commit`). The journal adds
+//     only its own bookkeeping: the record type, the id, the iteration number and the wall-clock time it was written.
+//
+// Records in this build (version 1):
+//
+//   {"v":1,"type":"iteration","id":"s-20261127T101500Z-4711/task-3","n":3,"request":"...","at":"2026-11-27T10:15:02Z"}
+//   {"v":1,"type":"outcome","iteration":"s-.../task-3","state":"completed","summary":"...","error":"",
+//    "toolCalls":4,"modelTurns":2,"rolledBack":false,"transaction":{"changedTargets":["scene/volumeDensity"]},
+//    "usage":{"in":1200,"out":310},"at":"..."}
+//
+// Ids are per Studio run for now: a run token (`s-<UTC start>-<pid>`) and the control plane's task id. Unique job ids,
+// provenance and the transaction's whole `affected` block arrive with API level 3 and the control-plane change U-8;
+// the fold keeps any field it does not know (`raw`), so a newer writer's record still reads here.
+//
+// ImGui-free and engine-free: tested in tests/unit/test_workspace_journal.cpp.
+
+#include "core/error.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace avgen::app {
+
+inline constexpr int kJournalVersion = 1;
+
+// `<project folder>/.avgen/studio/journal.jsonl`. Empty for an empty folder.
+[[nodiscard]] std::filesystem::path journalPath(const std::filesystem::path& projectFolder);
+
+// What an `outcome` record holds, as read back. The terminal state names are the journal's own vocabulary:
+// "completed", "failed", "cancelled", "rejected".
+struct JournalOutcome {
+    std::string iteration;
+    std::string state;
+    std::string summary;
+    std::string error;
+    bool rolledBack = false;
+    int toolCalls = 0;
+    int modelTurns = 0;
+    std::vector<std::string> changedTargets; // transaction.changedTargets, verbatim
+    std::optional<std::uint64_t> tokensIn;
+    std::optional<std::uint64_t> tokensOut;
+    std::string at;
+    nlohmann::json raw; // the record as written, unknown fields included
+};
+
+struct JournalIteration {
+    std::string id;
+    int n = 0;              // the iteration number in this project (#1, #2, ...)
+    std::string parent;     // the iteration this one revises; empty in this build (revisions are Phase C)
+    std::string request;    // the person's words
+    std::string at;
+    std::optional<JournalOutcome> outcome;
+    nlohmann::json raw;
+};
+
+struct JournalReadReport {
+    std::size_t lines = 0;          // non-empty lines seen
+    std::size_t records = 0;        // records folded in
+    std::size_t torn = 0;           // an unparseable LAST line with no newline: a write cut short
+    std::size_t invalid = 0;        // an unparseable line elsewhere, or a known type missing its key fields
+    std::size_t newerVersion = 0;   // "v" above kJournalVersion
+    std::size_t unknownType = 0;    // a type this build does not read (notes, delegations, the review set: Phase C)
+    std::size_t orphanOutcomes = 0; // an outcome for an iteration the journal never started
+    [[nodiscard]] std::size_t skipped() const { return torn + invalid + newerVersion + unknownType + orphanOutcomes; }
+};
+
+struct JournalState {
+    std::vector<JournalIteration> iterations; // in the order each id first appeared (oldest first)
+    JournalReadReport report;
+    [[nodiscard]] int lastNumber() const;     // the highest `n`, 0 when none
+    [[nodiscard]] const JournalIteration* find(std::string_view id) const;
+};
+
+// The fold of a journal's text. Never fails: what it cannot read is counted in `report`.
+[[nodiscard]] JournalState foldJournal(std::string_view text);
+// The journal at `file`. A missing file is an empty journal; an unreadable one is an error.
+[[nodiscard]] Result<JournalState> readJournal(const std::filesystem::path& file);
+
+// Appends one record as one line, creating `.avgen/studio/` when needed. When the file's last line was torn (no
+// trailing newline) a newline is written first, so the new record never fuses with the torn one.
+[[nodiscard]] Result<void> appendJournalRecord(const std::filesystem::path& file, const nlohmann::json& record);
+
+// Record builders. `at` is an ISO-8601 UTC time (`journalTime`).
+[[nodiscard]] nlohmann::json iterationRecord(const JournalIteration& it);
+// The outcome as the journal stores it; `parseOutcome` reads it back.
+[[nodiscard]] nlohmann::json outcomeRecord(const JournalOutcome& outcome);
+[[nodiscard]] std::optional<JournalOutcome> parseOutcome(const nlohmann::json& record);
+
+[[nodiscard]] std::string journalTime(std::chrono::system_clock::time_point t);
+// The run token ids are prefixed with: `s-<UTC yyyymmddThhmmssZ>-<pid>`.
+[[nodiscard]] std::string journalRunToken(std::chrono::system_clock::time_point started, long pid);
+
+} // namespace avgen::app

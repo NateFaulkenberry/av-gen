@@ -521,6 +521,9 @@ void StudioShell::drawWorkspaces(ShellHost& host) {
     if (current == WorkspaceId::Advanced && host.drawAdvanced) {
         host.drawAdvanced(currentDock, rebuildAdvanced_ || (resetWanted_ && current == WorkspaceId::Advanced));
         rebuildAdvanced_ = false;
+    } else if (current != WorkspaceId::Home && currentDock != 0 && host.drawWorkspace &&
+               host.drawWorkspace(current, currentDock, resetWanted_)) {
+        // The workspace drew its own body.
     } else if (current != WorkspaceId::Home && currentDock != 0) {
         // The labelled empty state, docked into the workspace's own tree until its owner fills it.
         const WorkspaceDef& w = workspace(current);

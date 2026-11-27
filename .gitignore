@@ -126,6 +126,9 @@ renders/
 # Staged sources for the published handbook artifact (regenerate rather than commit)
 .avgen-manual/
 
+# ADR-2277: Studio's per-project journal (Create's iterations), written beside a project opened in place.
+.avgen/studio/
+
 # The Tree of Life and the floating island (ADR-337). 194 MB of GLB: a 3.16 M-triangle hero tree
 # copied byte for byte out of the owner's Blender pipeline, and two exports of an island whose
 # source is a 3ds Max FBX with Unity URP material sidecars. Neither source is in this repository

@@ -1399,6 +1399,7 @@ Application::~Application() {
     saveMidiRig(true); // ADR-1705: an edit made in the last second
     // ADR-2268: the operator's client first (its runner thread is joined; a call still queued is withdrawn), then its
     // session (an open gesture is rolled back while the host queue still runs), all before the control plane.
+    create_.reset();
     operatorPoller_.reset();
     operatorClient_.reset();
     jobFeed_ = ui::session::JobFeed{};
@@ -1586,6 +1587,23 @@ void Application::initStudioShell() {
             c->checked = [this, id] { return store_->workspace.current == id; };
         }
     }
+    // ADR-2278 (A2): the Create workspace and its commands.
+    create_ = std::make_unique<ui::workspace::CreateWorkspace>(
+        app::journalRunToken(std::chrono::system_clock::now(), static_cast<long>(::getpid())));
+    create_->plane = ai_.get();
+    create_->edits = &edits_;
+    create_->store = store_.get();
+    create_->commands = &commands_;
+    create_->gates = [this] { return shellHost().gates; };
+    create_->openSettings = [this] {
+        if (panel_->ai.onOpenSettings) {
+            panel_->ai.onOpenSettings(); // Settings lives in Advanced until the shell has its own
+        }
+        if (panel_->onRevealAdvanced) {
+            panel_->onRevealAdvanced();
+        }
+    };
+    create_->registerCommands();
     commands_.rebind(ui::shell::cmd::kGoTo, [this] { shell_.openPalette(); });
     commands_.rebind(ui::shell::cmd::kNotifications, [this] { shell_.toggleNotifications(); });
     commands_.rebind(ui::shell::cmd::kResetWorkspace, [this] { shell_.resetWorkspace(); });
@@ -1629,6 +1647,16 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     host.drawAdvanced = [this, &stats](ImGuiID dockspace, bool rebuild) {
         panel_->drawAdvanced(*engine_, stats, dockspace, rebuild);
     };
+    if (create_ != nullptr) {
+        create_->update(); // every frame, whichever workspace shows: the journal, the agents slice, the project reset
+        host.drawWorkspace = [this](ui::shell::WorkspaceId id, ImGuiID dockspace, bool rebuild) {
+            if (id != ui::shell::WorkspaceId::Create) {
+                return false;
+            }
+            create_->draw(dockspace, rebuild);
+            return true;
+        };
+    }
     host.recentProjects = panel_->recentProjects;
     for (const auto& [topic, title] : {std::pair{"start/welcome", "Help Contents"},
                                        std::pair{"start/how-it-works", "How AV Gen Works"},
