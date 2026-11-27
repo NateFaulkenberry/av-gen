@@ -150,7 +150,9 @@ target_sources(avgen_tests PRIVATE
 file(GLOB AVGEN_UI_SESSION_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/ui/session/*.cpp")
 target_sources(avgen_tests PRIVATE
     ${AVGEN_UI_SESSION_SOURCES}
-    "${CMAKE_SOURCE_DIR}/src/platform/preferences_path.cpp")
+    "${CMAKE_SOURCE_DIR}/src/platform/preferences_path.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/shell/workspaces.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/shell/commands.cpp")
 target_link_libraries(avgen_tests PRIVATE avgen_core Catch2::Catch2WithMain)
 avgen_set_warnings(avgen_tests)
 # The stem-analysis fixture (stems-multichannel M1): generated into the build tree by tools/make_stem_fixture.py before
