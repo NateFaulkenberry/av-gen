@@ -46,9 +46,11 @@ struct SkinningStats {
 
 class SkinningRenderer {
 public:
-    // ADR-2200: the skinned crowd in Draft. Full until a treatment exists (ADR-2201 adds Reduced).
+    // ADR-2200/2201: the skinned crowd in Draft. Reduced = non-hero skinned entities cast no shadow (the renderer half;
+    // posing rate, LOD and proxies are the crowd system's). Never a change to what is simulated or posed.
     [[nodiscard]] static constexpr DraftDeclaration draftDeclaration() {
-        return {"crowd", "Crowd", DraftTreatment::Full, "", draftBit(DraftTreatment::Full)};
+        return {"crowd", "Crowd", DraftTreatment::Reduced, "",
+                static_cast<std::uint8_t>(draftBit(DraftTreatment::Full) | draftBit(DraftTreatment::Reduced))};
     }
     // Where one rig's matrices live. `offset` is the dynamic offset for group 1 binding 1.
     struct Slice {
