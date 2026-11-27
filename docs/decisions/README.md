@@ -1164,4 +1164,5 @@ confirm the citation you are about to change is your own.
 | [2265](ADR-2265-one-transaction-per-gesture.md) | One explicit transaction per continuous gesture. ui/114-shell | Accepted |
 | [2266](ADR-2266-the-info-poller-and-revision-keyed-reads.md) | session.info every 250 ms, and reads keyed on revisions. ui/114-shell | Accepted |
 | [2267](ADR-2267-one-jobs-list-from-three-tables.md) | One jobs list from Studio's three job tables. ui/114-shell | Accepted |
+| [2268](ADR-2268-the-operator-session-and-the-shared-store.md) | The operator session beside the assistant's, and the shared store. ui/114-shell | Accepted |
 | [2269](ADR-2269-workspaces-and-the-command-registry.md) | The workspace registry and the command registry. ui/114-shell | Accepted |
