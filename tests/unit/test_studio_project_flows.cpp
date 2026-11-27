@@ -552,11 +552,14 @@ TEST_CASE("External references are the engine's word, or not in this build", "[s
     // The asset-root contract's records.
     e = externalAssets(json{{"items", json::array({{{"id", "a"}, {"scope", "project"}},
                                                     {{"id", "b"}, {"scope", "external"}, {"path", "/elsewhere/b.glb"}},
-                                                    {{"id", "c"}, {"scope", "builtin"}}})}});
+                                                    {{"id", "c"}, {"scope", "builtin"}},
+                                                    {{"path", "audio/song.wav"}, {"scope", "project-unmanaged"}}})}});
     CHECK(e.known);
     CHECK(e.external == 1);
     CHECK(e.project == 1);
-    REQUIRE(e.records.size() == 1);
+    CHECK(e.unmanaged == 1);
+    CHECK(scopeOf(json{{"scope", "project-unmanaged"}}) == AssetScope::ProjectUnmanaged);
+    REQUIRE(e.records.size() == 2);
     CHECK(e.records[0]["path"] == "/elsewhere/b.glb");
 
     // Bundle into this project waits for project.localize_assets.
