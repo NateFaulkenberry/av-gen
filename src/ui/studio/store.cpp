@@ -62,7 +62,7 @@ bool StudioStore::applyInfo(const session::SessionInfoView& info) {
         ++session.generation;
         resetProjectState();
         // Leaving a project goes Home; arriving is the landing rule's (the shell asks LandingRules).
-        if (!session.project.open()) {
+        if (!session.project.open() && !(workspace.scratch && workspace.current == shell::WorkspaceId::Advanced)) {
             workspace.current = shell::WorkspaceId::Home;
             workspace.leftForPerform.reset();
         }
@@ -133,9 +133,21 @@ void StudioStore::clearNotifications() {
     bump();
 }
 
+void StudioStore::setScratch(bool on) {
+    workspace.scratch = on;
+    if (!on && !session.project.open()) {
+        workspace.current = shell::WorkspaceId::Home;
+    }
+    bump();
+}
+
 bool StudioStore::setWorkspace(shell::WorkspaceId id) {
     const bool open = session.project.open();
-    if (id == shell::WorkspaceId::Home ? open : !open) {
+    if (id == shell::WorkspaceId::Home) {
+        if (open) {
+            return false;
+        }
+    } else if (!open && !(workspace.scratch && id == shell::WorkspaceId::Advanced)) {
         return false;
     }
     if (id == workspace.current) {
@@ -149,6 +161,9 @@ bool StudioStore::setWorkspace(shell::WorkspaceId id) {
     workspace.current = id;
     if (open && shell::workspace(id).kind == shell::WorkspaceKind::Workspace && !session.project.file.empty()) {
         prefs.lastWorkspaceByProject[session.project.file] = id;
+        if (onWorkspaceChanged) {
+            onWorkspaceChanged(session.project.file, id);
+        }
     }
     bump();
     return true;

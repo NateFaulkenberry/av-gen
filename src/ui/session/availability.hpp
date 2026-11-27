@@ -47,6 +47,10 @@ public:
     [[nodiscard]] ToolFacts facts(const ToolId& tool) const;
     [[nodiscard]] Gate gate(const ToolId& tool) const;
     [[nodiscard]] Gate gate(std::span<const ToolId> tools) const;
+    // A tool named by string, for a tool this build may not have (programme 115's asset-root tools, such as
+    // `project.localize_assets`): Hidden, "not in this build", until the registry has it. Prefer `gate(ToolId)` for a
+    // tool in the generated header.
+    [[nodiscard]] Gate gateByName(std::string_view name) const;
     // A call came back BUSY although the gate said Enabled: shown Busy until the next info tick, never re-queued.
     void noteBusy(const ToolId& tool, const ai::ToolError& error);
 

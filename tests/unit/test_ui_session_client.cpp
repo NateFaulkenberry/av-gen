@@ -448,3 +448,15 @@ TEST_CASE("The live overlay's by-name rows name real tools", "[ui][session][live
         CHECK(std::any_of(tool::kAll.begin(), tool::kAll.end(), [&](const us::ToolId& t) { return t.name == r.tool; }));
     }
 }
+
+TEST_CASE("A tool this build does not have reads as Hidden, not in this build", "[ui][session][gates]") {
+    app::Engine engine(app::EngineMode::Offline);
+    api::LocalHost host(engine);
+    auto s = makeSession(host);
+    us::AvailabilityCache cache(*s);
+    (void)cache.refresh(us::parseSessionInfo(s->call("session.info").result), 1);
+    const us::Gate absent = cache.gateByName("project.localize_assets");
+    CHECK(absent.state == us::GateState::Hidden);
+    CHECK(absent.reason == "not in this build");
+    CHECK(cache.gateByName("parameter.get").enabled());
+}

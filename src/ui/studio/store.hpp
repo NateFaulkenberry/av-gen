@@ -33,6 +33,7 @@
 #include <cstdint>
 #include <deque>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -129,6 +130,10 @@ struct ProjectWorkspaceState {
 
 struct WorkspaceSlice {
     shell::WorkspaceId current = shell::WorkspaceId::Home;
+    // No project file, but Studio is working on unsaved content: a command-line `--audio` or scene run, a ui-script,
+    // or the person chose to continue without a project (Q-N2: labelled "Scratch: not saved"). Only Advanced may be
+    // entered then; every other workspace needs a project.
+    bool scratch = false;
     std::optional<shell::WorkspaceId> leftForPerform; // where Perform returns to
     std::uint64_t generation = 0;                     // the project generation `project` belongs to
     ProjectWorkspaceState project;
@@ -196,6 +201,11 @@ public:
     // Workspace. `setWorkspace` refuses Home while a project is open and a project workspace while none is, and
     // remembers the project's last workspace (prefs). Entering Perform records where to come back to.
     bool setWorkspace(shell::WorkspaceId id);
+    // Scratch mode (see WorkspaceSlice::scratch). Turning it off while no project is open returns Home.
+    void setScratch(bool on);
+    // Told on every workspace change with a project open: (project file, workspace). A1 binds it to the person's
+    // preferences (RecentFiles::setLastWorkspace); the store keeps its own copy in `prefs` either way.
+    std::function<void(const std::string& projectFile, shell::WorkspaceId)> onWorkspaceChanged;
     // The one selection and subject. Each bumps `selectionVersion`.
     void select(std::vector<SelectionRef> refs);
     void addToSelection(SelectionRef ref);
