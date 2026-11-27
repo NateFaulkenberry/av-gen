@@ -78,7 +78,7 @@ enum class OutsideFrame : std::uint8_t {
 // Every rung is a real render-target extent -- there is deliberately no rung that changes only a
 // label.
 enum class PreviewQuality : std::uint8_t {
-    Draft,    // half the displayed frame's device pixels in each axis
+    Half,     // half the displayed frame's device pixels in each axis
     Realtime, // one render pixel per displayed device pixel
     Native    // exactly the configured output resolution, displayed scaled
 };
@@ -236,7 +236,7 @@ struct PreviewRender {
 // `kMaxOutputDimension` in either axis; the caller's own budget can lower it further by passing a
 // smaller `maxDimension`.
 //
-// Hybrid, in the spec §7.2 vocabulary: Draft and Realtime size from the frame as displayed
+// Hybrid, in the spec §7.2 vocabulary: Half and Realtime size from the frame as displayed
 // (approach A, so a small preview costs a small preview's pixels), Native sizes from the
 // configuration (approach B, so an output-dependent effect can be inspected at the size it will
 // ship at). Both are reachable from the toolbar and both say which they are.
