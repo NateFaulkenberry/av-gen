@@ -1,0 +1,158 @@
+#pragma once
+
+// Studio's project experience, bound to the operator session (ADR-2272). ImGui-free.
+//
+// The controller is the one place a project is created, opened, saved, closed or imported into from the new Studio
+// surfaces (Home, the sheets, the banners, Overview). It runs the pure flows of project_flows.hpp over the operator
+// session's SessionClient -- it IS their ProjectPort -- and turns what comes back into the shared state:
+//   - a Session call: `client.call(id, args, {.onDone})`, the result converted to a CallOutcome;
+//   - a question: held in `pendingAsk()` until the sheet answers it (`answer`);
+//   - the end: Recent (`RecentFiles::opened`), the landing rule (store.workspace), the Open-failed sheet or a
+//     failure sheet, notifications, and the host hooks (Application's own bookkeeping for a project that became
+//     current, the outputs written before a save).
+// It also derives the application state each frame (`appState`), builds Home's model (`home`), and remembers the
+// workspace each project was left in.
+//
+// Lifetimes: the client's completions run on the UI thread at a frame start; every continuation holds a weak token,
+// so a completion that arrives after the controller is gone does nothing.
+
+#include "app/examples.hpp"
+#include "app/recent_files.hpp"
+#include "ui/session/session_client.hpp"
+#include "ui/studio/app_state.hpp"
+#include "ui/studio/home_model.hpp"
+#include "ui/studio/project_assets.hpp"
+#include "ui/studio/project_flows.hpp"
+#include "ui/studio/store.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace avgen::ui::studio {
+
+struct ProjectHooks {
+    // A project became the current one through a Session call (opened, created, saved as): Application's own
+    // bookkeeping for that (render settings, outputs, the title, the dirty-attribution window).
+    std::function<void(const std::filesystem::path&)> becameCurrent;
+    // Before project.save / project.save_as: write Studio's own project-owned state into the engine (the outputs).
+    std::function<void()> beforeWrite;
+    // Close on API level 2: the host resets its own session (Engine::newProject). Level 3 uses project.close.
+    std::function<void()> clearSession;
+    // "Describe it now": the description goes to Create's composer (A2). Optional.
+    std::function<void(const std::string&)> initialPrompt;
+    // Who else could have closed the project ("the assistant" while it has a task), or "" when nobody else did.
+    std::function<std::string()> otherActor;
+    // Work with no project file the person may want to keep (an --audio run, audio opened on the built-in scene): the
+    // Scratch banner, "not saved". Optional.
+    std::function<bool()> scratch;
+    // Seconds since the Unix epoch.
+    std::function<std::int64_t()> now;
+    // Does a path exist (Studio's own check before a create). Defaults to std::filesystem::exists.
+    ExistsProbe exists;
+};
+
+struct ProjectSettings {
+    std::filesystem::path home;             // the person's home folder (for ~)
+    std::filesystem::path projectsLocation; // where New project puts projects (Settings, else ~/Documents/AV Gen)
+    bool manualOnly = false;
+};
+
+class ProjectController {
+public:
+    ProjectController(session::SessionClient& client, StudioStore& store, app::RecentFiles& recent,
+                      std::vector<app::ExampleInfo> examples, ProjectSettings settings, ProjectHooks hooks);
+    ~ProjectController();
+    ProjectController(const ProjectController&) = delete;
+    ProjectController& operator=(const ProjectController&) = delete;
+
+    // ---- requests (false: another flow is running, or the action is refused now; see appState()'s gates) ----
+    bool newProject(NewProjectRequest request);
+    bool open(const std::filesystem::path& file, bool example = false);
+    bool openRecent(const std::filesystem::path& file);
+    bool close();
+    bool save();
+    bool saveAs(const std::filesystem::path& location, const std::string& name);
+    bool importFiles(ImportRequest request);
+    bool check(const std::filesystem::path& file);
+    // Recent's Locate and Remove (Studio preferences; no Session call).
+    bool locate(const std::filesystem::path& from, const std::filesystem::path& to);
+    bool removeRecent(const std::filesystem::path& file);
+
+    // ---- the person's answers ----
+    [[nodiscard]] const std::optional<Ask>& pendingAsk() const { return ask_; }
+    void answer(Answer a);
+    // The sheet to show for the last flow that failed (the Open-failed sheet is the OpenFailed kind).
+    [[nodiscard]] const std::optional<FlowFailure>& failure() const { return failure_; }
+    void dismissFailure();
+    // project.validate's result from "Check this project", until dismissed.
+    [[nodiscard]] const nlohmann::json& checkResult() const { return check_; }
+    void dismissCheck() { check_ = nullptr; }
+    // A flow ended "choose another name": the New-project (or Save-a-copy) sheet should open again.
+    [[nodiscard]] bool takeReopenSheet();
+    void dismissDegraded() { degradedDismissed_ = true; }
+    void dismissClosedNotice() { closedBy_.reset(); }
+
+    // ---- each frame ----
+    void service();
+    [[nodiscard]] bool busy() const { return runner_.busy(); }
+    [[nodiscard]] AppState appState(bool compiling = false) const;
+    [[nodiscard]] HomeModel home(ExampleFilter filter) const;
+    [[nodiscard]] const std::vector<app::ExampleInfo>& examples() const { return examples_; }
+    [[nodiscard]] const ProjectSettings& settings() const { return settings_; }
+    void setManualOnly(bool on);
+    void setProjectsLocation(std::filesystem::path location) { settings_.projectsLocation = std::move(location); }
+    [[nodiscard]] const nlohmann::json& projectState() const { return projectState_; } // project.get_state, cached
+    [[nodiscard]] bool isExample(const std::filesystem::path& file) const;
+
+private:
+    class Port;
+    friend class Port;
+
+    bool start(std::unique_ptr<ProjectFlow> flow, const char* what);
+    void finished(const FlowStep& step);
+    void landOn(const std::filesystem::path& file, bool created);
+    [[nodiscard]] SessionFacts sessionFacts() const;
+    [[nodiscard]] StudioFacts studioFacts() const;
+
+    session::SessionClient* client_;
+    StudioStore* store_;
+    app::RecentFiles* recent_;
+    std::vector<app::ExampleInfo> examples_;
+    std::vector<std::filesystem::path> exampleFiles_;
+    ProjectSettings settings_;
+    ProjectHooks hooks_;
+    std::shared_ptr<bool> alive_;
+    std::unique_ptr<Port> port_;
+    FlowRunner runner_;
+
+    std::string running_;                  // what the current flow is ("open", "save", ...)
+    std::optional<std::string> openingName_;
+    std::optional<Ask> ask_;
+    std::function<void(Answer)> answerTo_;
+    std::optional<FlowFailure> failure_;
+    std::optional<OpenRecord> lastOpen_;
+    nlohmann::json check_ = nullptr;
+    bool reopenSheet_ = false;
+    bool degradedDismissed_ = false;
+    std::optional<std::string> closedBy_;
+    bool closingOurselves_ = false;
+    bool wasOpen_ = false;
+    std::string lastFile_;      // the project the store last reported
+    std::string expectedFile_;  // a project our own flow just made current, until the store reports it
+    shell::WorkspaceId lastWorkspace_ = shell::WorkspaceId::Home;
+    nlohmann::json projectState_ = nullptr;
+    std::uint64_t stateKey_ = 0; // generation x revisions the cached project.get_state belongs to
+    bool stateInFlight_ = false;
+};
+
+// session.info as JSON, from the store's slices: the shape deriveAppState reads.
+[[nodiscard]] nlohmann::json infoJsonFromStore(const StudioStore& store);
+
+} // namespace avgen::ui::studio

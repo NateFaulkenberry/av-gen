@@ -1,0 +1,270 @@
+// ADR-2272: the project flows bound to a real operator session on a real host. New project in the default folder,
+// open, a failed open over the open project, Close, Recent and the landing rule, the questions a flow asks.
+
+#include "api/session.hpp"
+#include "app/edit_system.hpp"
+#include "app/engine.hpp"
+#include "app/recent_files.hpp"
+#include "ui/session/operator_session.hpp"
+#include "ui/session/session_client.hpp"
+#include "ui/session/views.hpp"
+#include "ui/studio/overview_model.hpp"
+#include "ui/studio/project_controller.hpp"
+#include "ui/studio/store.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <thread>
+#include <unistd.h>
+
+using namespace avgen;
+using namespace avgen::ui::studio;
+using Catch::Matchers::ContainsSubstring;
+using nlohmann::json;
+namespace us = avgen::ui::session;
+namespace fs = std::filesystem;
+
+namespace {
+
+struct Rig {
+    fs::path root = fs::temp_directory_path() / ("avgen-a1-controller-" + std::to_string(::getpid()));
+    fs::path projects = root / "Documents" / "AV Gen";
+    app::Engine engine{app::EngineMode::Offline};
+    app::EditSystem edits;
+    std::unique_ptr<api::LocalHost> host;
+    std::unique_ptr<us::OperatorSession> op;
+    std::unique_ptr<us::SessionClient> client;
+    StudioStore store;
+    app::RecentFiles recent{root / "prefs" / "recent.json"};
+    std::unique_ptr<ProjectController> controller;
+    int cleared = 0;
+    std::vector<fs::path> current;
+    std::string otherActor;
+    std::int64_t clock = 1764250000;
+
+    explicit Rig(std::vector<app::ExampleInfo> examples = {}) {
+        fs::remove_all(root);
+        edits.attach(&engine);
+        host = std::make_unique<api::LocalHost>(engine);
+        us::OperatorRoots roots;
+        roots.projectsFolder = projects;
+        roots.readRoots = {root, fs::path(AVGEN_SOURCE_DIR) / "examples"};
+        auto made = us::OperatorSession::create(*host, engine, edits, us::operatorSessionOptions(roots));
+        REQUIRE(made.has_value());
+        op = std::move(*made);
+        op->session().pump(); // this thread is the host thread
+        client = std::make_unique<us::SessionClient>(op->session());
+        ProjectHooks hooks;
+        hooks.becameCurrent = [this](const fs::path& p) { current.push_back(p); };
+        hooks.clearSession = [this] {
+            ++cleared;
+            engine.newProject();
+        };
+        hooks.otherActor = [this] { return otherActor; };
+        hooks.now = [this] { return clock; };
+        controller = std::make_unique<ProjectController>(*client, store, recent, std::move(examples),
+                                                         ProjectSettings{root, projects, false}, std::move(hooks));
+        frame();
+    }
+    ~Rig() {
+        controller.reset();
+        client.reset();
+        op.reset();
+        fs::remove_all(root);
+    }
+    Rig(const Rig&) = delete;
+    Rig& operator=(const Rig&) = delete;
+
+    // One Studio frame: the host's queue, the client's completions, the poll into the store, the controller.
+    void frame() {
+        op->session().pump();
+        client->beginFrame();
+        const api::CallResult info = op->session().call("session.info", json::object());
+        REQUIRE(info.success);
+        (void)store.applyInfo(us::parseSessionInfo(info.result));
+        controller->service();
+    }
+    template <typename Pred>
+    bool until(Pred done, int maxMs = 20'000) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds{maxMs};
+        while (!done() && std::chrono::steady_clock::now() < deadline) {
+            frame();
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+        frame();
+        return done();
+    }
+    bool settle() { return until([this] { return !controller->busy() || controller->pendingAsk(); }); }
+};
+
+fs::path helixScene() { return fs::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json"; }
+
+} // namespace
+
+TEST_CASE("New project in the default folder: a folder of its own, Recent, and it lands in Create",
+          "[studio][controller]") {
+    Rig rig;
+    CHECK(rig.controller->appState().phase == AppPhase::Home);
+    NewProjectRequest r;
+    r.name = "Tide Garden";
+    REQUIRE(rig.controller->newProject(r)); // the location defaults to the projects folder
+    REQUIRE(rig.settle());
+    INFO((rig.controller->failure() ? rig.controller->failure()->error.message : std::string()));
+    REQUIRE_FALSE(rig.controller->failure().has_value());
+    const fs::path file = rig.projects / "Tide Garden" / "Tide Garden.json";
+    CHECK(fs::exists(file));
+    CHECK(fs::exists(file.parent_path() / "Tide Garden.scene.json"));
+    REQUIRE(rig.until([&] { return rig.store.session.projectOpen(); }));
+    CHECK(fs::path(rig.store.session.project.file) == file);
+    CHECK(rig.store.workspace.current == ui::shell::WorkspaceId::Create);
+    REQUIRE_FALSE(rig.recent.entries().empty());
+    CHECK(rig.recent.entries().front().path == file);
+    CHECK(rig.recent.entries().front().lastOpened == rig.clock);
+    REQUIRE(rig.current.size() == 1);
+    CHECK(rig.controller->appState().phase == AppPhase::Project);
+
+    // The workspace it is left in is remembered for its next landing.
+    (void)rig.store.setWorkspace(ui::shell::WorkspaceId::Inspect);
+    rig.frame();
+    CHECK(rig.recent.lastWorkspace(file) == "inspect");
+
+    // Overview reads project.get_state once it has arrived.
+    REQUIRE(rig.until([&] { return rig.controller->projectState().is_object(); }));
+    const OverviewModel m = buildOverview(rig.controller->appState(), rig.controller->projectState(), rig.root, false);
+    CHECK(m.title == "Tide Garden");
+    CHECK(m.saveState == "Saved");
+    CHECK_FALSE(m.facts.empty());
+
+    SECTION("the same name again is refused before anything is replaced") {
+        REQUIRE(rig.controller->newProject(r));
+        REQUIRE(rig.settle());
+        REQUIRE(rig.controller->pendingAsk().has_value());
+        CHECK(rig.controller->pendingAsk()->kind == AskKind::ProjectExists);
+        rig.controller->answer(Answer{Choice::ChooseAnotherName, {}});
+        REQUIRE(rig.settle());
+        CHECK(rig.controller->takeReopenSheet());
+    }
+    SECTION("Close goes Home, through the host on this API level") {
+        REQUIRE(rig.controller->close());
+        REQUIRE(rig.settle());
+        CHECK(rig.cleared == 1);
+        REQUIRE(rig.until([&] { return !rig.store.session.projectOpen(); }));
+        const AppState s = rig.controller->appState();
+        CHECK(s.phase == AppPhase::Home);
+        CHECK_FALSE(s.closedFromElsewhere.has_value()); // the person closed it
+        // Home: Continue is the project just closed.
+        const HomeModel home = rig.controller->home(ExampleFilter::All);
+        REQUIRE(home.continueCard.has_value());
+        CHECK(home.continueCard->file == file);
+    }
+    SECTION("a project another session closes is a notice naming who") {
+        rig.otherActor = "the assistant";
+        rig.engine.newProject();
+        REQUIRE(rig.until([&] { return !rig.store.session.projectOpen(); }));
+        CHECK(rig.controller->appState().closedFromElsewhere == "the assistant");
+    }
+}
+
+TEST_CASE("A failed open is the Open-failed sheet over the project that stays open, and undo survives",
+          "[studio][controller]") {
+    Rig rig;
+    NewProjectRequest r;
+    r.name = "Keep";
+    REQUIRE(rig.controller->newProject(r));
+    REQUIRE(rig.settle());
+    REQUIRE(rig.until([&] { return rig.store.session.projectOpen(); }));
+    const std::string kept = rig.store.session.project.file;
+
+    // A recorded edit, to lose.
+    ui::EditCommand command("Thicken the fog");
+    const std::string path = "scene/volumeDensity";
+    REQUIRE(rig.engine.params().find(path) != nullptr);
+    const float v0 = rig.engine.params().find(path)->baseComponent(0);
+    rig.engine.params().find(path)->setBaseComponent(0, v0 + 0.5f);
+    command.params.push_back(ui::ParamChange{path, {v0}, {v0 + 0.5f}});
+    rig.edits.history().push(std::move(command));
+    REQUIRE(rig.edits.canExecute(app::EditAction::Undo));
+
+    const fs::path broken = rig.projects / "broken.json";
+    { std::ofstream(broken) << "{ not a project"; }
+    REQUIRE(rig.controller->open(broken));
+    REQUIRE(rig.settle());
+    // Dirty: the close gate asks first; Don't Save.
+    if (rig.controller->pendingAsk()) {
+        CHECK(rig.controller->pendingAsk()->kind == AskKind::UnsavedChanges);
+        rig.controller->answer(Answer{Choice::DontSave, {}});
+        REQUIRE(rig.settle());
+    }
+    REQUIRE(rig.controller->failure().has_value());
+    CHECK(rig.controller->failure()->kind == FailureKind::OpenFailed);
+    CHECK(rig.controller->failure()->path == broken);
+    rig.frame();
+    const AppState s = rig.controller->appState();
+    CHECK(s.phase == AppPhase::Project);
+    CHECK(s.file == fs::path(kept));
+    REQUIRE(s.openFailed.has_value());
+    CHECK(rig.edits.canExecute(app::EditAction::Undo)); // nothing changed, so the history is still there
+
+    // Check this project, from the sheet.
+    REQUIRE(rig.controller->check(broken));
+    REQUIRE(rig.settle());
+    CHECK((rig.controller->checkResult().is_object() || rig.controller->failure().has_value()));
+    rig.controller->dismissFailure();
+    rig.controller->dismissCheck();
+    CHECK_FALSE(rig.controller->appState().openFailed.has_value());
+}
+
+TEST_CASE("Open from Recent: a missing entry is a sheet, not a call", "[studio][controller]") {
+    Rig rig;
+    const fs::path gone = rig.root / "gone" / "gone.json";
+    rig.recent.opened(gone, 1);
+    CHECK_FALSE(rig.controller->openRecent(gone));
+    REQUIRE(rig.controller->failure().has_value());
+    CHECK_THAT(rig.controller->failure()->error.recovery, ContainsSubstring("Locate"));
+    CHECK_FALSE(rig.controller->busy());
+    const HomeModel home = rig.controller->home(ExampleFilter::All);
+    REQUIRE(home.recent.size() == 1);
+    CHECK(home.recent[0].missing);
+    CHECK_FALSE(home.continueCard.has_value());
+    // Locate and Remove.
+    const fs::path found = rig.root / "found" / "gone.json";
+    REQUIRE(rig.controller->locate(gone, found));
+    CHECK(rig.recent.entries()[0].path == found);
+    REQUIRE(rig.controller->removeRecent(found));
+    CHECK(rig.recent.entries().empty());
+}
+
+TEST_CASE("Opening a project lands where it was left; an example in place asks on every save",
+          "[studio][controller]") {
+    const fs::path lab = fs::path(AVGEN_SOURCE_DIR) / "examples" / "audio-response-lab" / "audio-response-lab.json";
+    app::ExampleInfo info;
+    info.name = "Audio Response Lab";
+    info.file = lab;
+    Rig rig({info});
+    rig.recent.setLastWorkspace(lab, "render");
+    REQUIRE(rig.controller->open(lab, true));
+    REQUIRE(rig.settle());
+    INFO((rig.controller->failure() ? rig.controller->failure()->error.message : std::string()));
+    REQUIRE_FALSE(rig.controller->failure().has_value());
+    REQUIRE(rig.until([&] { return rig.store.session.projectOpen(); }));
+    CHECK(rig.store.workspace.current == ui::shell::WorkspaceId::Render);
+    const AppState s = rig.controller->appState();
+    CHECK(s.example);
+    bool banner = false;
+    for (const Banner& b : s.banners) {
+        banner = banner || b.kind == BannerKind::Example;
+    }
+    CHECK(banner);
+    for (int i = 0; i < 2; ++i) { // asked every time, never remembered
+        REQUIRE(rig.controller->save());
+        REQUIRE(rig.settle());
+        REQUIRE(rig.controller->pendingAsk().has_value());
+        CHECK(rig.controller->pendingAsk()->kind == AskKind::ExampleFirstSave);
+        rig.controller->answer(Answer{Choice::Cancel, {}});
+        REQUIRE(rig.settle());
+    }
+}
