@@ -475,8 +475,14 @@ Result<void> CloudRenderer::createPipelines(gpu::ShaderLibrary& shaders) {
     colour.format = wgpu::TextureFormat::RGBA16Float;
     wgpu::ColorTargetState depth{};
     depth.format = wgpu::TextureFormat::RG32Float;
-    wgpu::RenderPipeline march, resolve, composite;
+    wgpu::RenderPipeline march, standIn, resolve, composite;
     if (auto r = build("clouds-march", *marchModule, "vs_clouds", "fs_clouds", marchLayout_, {colour, depth}, march);
+        !r) {
+        return r;
+    }
+    // ADR-2202: the Draft stand-in, from the same module and layout, so a switch to it compiles nothing
+    if (auto r = build("clouds-standin", *marchModule, "vs_clouds", "fs_clouds_standin", marchLayout_, {colour, depth},
+                       standIn);
         !r) {
         return r;
     }
@@ -502,6 +508,7 @@ Result<void> CloudRenderer::createPipelines(gpu::ShaderLibrary& shaders) {
         return r;
     }
     march_ = march;
+    standIn_ = standIn;
     resolve_ = resolve;
     composite_ = composite;
     return {};
@@ -545,6 +552,16 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
         f.width == 0 || f.height == 0) {
         return;
     }
+    // ADR-2202: Hidden draws nothing; a change of treatment drops the history once (march and stand-in never blend)
+    if (draftTreatment_ == DraftTreatment::Hidden) {
+        lastTreatment_ = draftTreatment_;
+        return;
+    }
+    if (draftTreatment_ != lastTreatment_) {
+        historyValid_ = false;
+        lastTreatment_ = draftTreatment_;
+    }
+    const bool standIn = draftTreatment_ == DraftTreatment::StandIn && static_cast<bool>(standIn_);
     const scene::Clouds& c = f.scene->clouds;
     const wgpu::Device& device = context_->device();
 
@@ -881,10 +898,11 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
               {bufferEntry(0, frameBuf), bufferEntry(1, uniforms_), viewEntry(2, f.linearDepth),
                viewEntry(3, noiseView_), samplerEntryOf(4, repeatSampler_), bufferEntry(5, lobes_),
                bufferEntry(6, bins_)});
-    const std::uint32_t bands = cloudMarchBands(mw, mh, mq.steps, mq.lightSteps, unitsPerSubmit_);
+    // ADR-2202: the stand-in is one fragment per pixel, so it is never banded
+    const std::uint32_t bands = standIn ? 1u : cloudMarchBands(mw, mh, mq.steps, mq.lightSteps, unitsPerSubmit_);
     lastMarchBands_ = bands;
     if (bands <= 1) {
-        pass("clouds", {marchColorView_, marchDepthView_}, false, march_, marchGroup);
+        pass("clouds", {marchColorView_, marchDepthView_}, false, standIn ? standIn_ : march_, marchGroup);
     } else {
         for (std::uint32_t b = 0; b < bands; ++b) {
             if (b > 0) {

@@ -76,9 +76,12 @@ inline constexpr std::uint32_t kCloudNoiseSize = 64;
 class CloudRenderer final : public EnvironmentRenderer {
 public:
     [[nodiscard]] std::string_view name() const override { return "clouds"; }
-    // ADR-2200: Full only until a stand-in exists.
+    // ADR-2202: in Draft the march is replaced by a flat cloud layer (one evaluation of the sea's surface per pixel at
+    // its mean height, no light march), or not drawn at all. Both are compiled with the march, at load.
     [[nodiscard]] DraftDeclaration draftDeclaration() const override {
-        return {"clouds", "Clouds", DraftTreatment::Full, "", draftBit(DraftTreatment::Full)};
+        return {"clouds", "Clouds", DraftTreatment::StandIn, "flat cloud layer",
+                static_cast<std::uint8_t>(draftBit(DraftTreatment::Full) | draftBit(DraftTreatment::StandIn) |
+                                          draftBit(DraftTreatment::Hidden))};
     }
     [[nodiscard]] bool wants(const scene::Scene& scene) const override;
     void encode(const EnvironmentFrame& frame) override;
@@ -100,6 +103,8 @@ private:
     wgpu::BindGroupLayout resolveLayout_;
     wgpu::BindGroupLayout compositeLayout_;
     wgpu::RenderPipeline march_;
+    wgpu::RenderPipeline standIn_; // ADR-2202: the flat layer (fs_clouds_standin), built with the march
+    DraftTreatment lastTreatment_ = DraftTreatment::Full;
     wgpu::RenderPipeline resolve_;
     wgpu::RenderPipeline composite_;
     wgpu::Buffer uniforms_;
