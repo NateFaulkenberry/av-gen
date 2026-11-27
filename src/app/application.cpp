@@ -6158,6 +6158,8 @@ int Application::runLive() {
             if (const scene::Composition* crowdHost = engine_->composition()) {
                 rendering::buildCrowdDebug(renderer_->debugDraw(), options, crowdHost->crowdDebugPoints(),
                                            crowdHost->crowdDebugColors()); // ADR-2228
+                rendering::buildCrowdDebug(renderer_->debugDraw(), options, crowdHost->navDebugPoints(),
+                                           crowdHost->navDebugColors()); // ADR-2221: the navmesh's edges
             }
         }
         const rendering::ShaderFrameInputs shaderInputs{&engine_->shaderLayers(),
@@ -7377,6 +7379,8 @@ int Application::runHeadless() {
                 if (const scene::Composition* crowdHost = engine_->composition()) {
                     rendering::buildCrowdDebug(renderer_->debugDraw(), options, crowdHost->crowdDebugPoints(),
                                                crowdHost->crowdDebugColors()); // ADR-2228
+                rendering::buildCrowdDebug(renderer_->debugDraw(), options, crowdHost->navDebugPoints(),
+                                           crowdHost->navDebugColors()); // ADR-2221: the navmesh's edges
                 }
             }
             const rendering::ShaderFrameInputs shaderInputs{&engine_->shaderLayers(),

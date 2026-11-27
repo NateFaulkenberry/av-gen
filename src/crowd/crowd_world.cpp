@@ -185,9 +185,11 @@ void CrowdWorld::reset() {
         s.anchor[i] = a.position;
         s.goal[i] = a.position;
         s.yaw[i] = a.yaw;
-        float y = 0.0f;
+        float y = a.y; // the authored height is the layer hint (a navmesh reads it; the grid ignores it)
         if (surface_ != nullptr && surface_->ground(a.position, y)) {
             s.y[i] = y;
+        } else if (a.y < 1e5f) {
+            s.y[i] = a.y;
         }
         // The cruise speed: a seeded draw, quantised to the group's buckets (ADR-2226).
         const int buckets = std::max(1, g.speedBuckets);

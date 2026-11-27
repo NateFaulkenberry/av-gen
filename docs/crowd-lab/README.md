@@ -70,3 +70,16 @@ A seek restores the nearest checkpoint (one per second of film) and replays from
 instants is extrapolated and never fed back.
 
 Destination areas must hold the group at a spacing a body can walk between (about 1.4 m for 0.3 m agents); a packed area wedges the last arrivals, who are then counted arrived within 2.4 m of their slot (ADR-2229).
+
+## The navigation mesh (ADR-2221)
+
+The crowd block can ask for a navigation mesh instead of the terrain's grid:
+
+```json
+"crowd": {"surface": {"backend": "navmesh", "bounds": 600, "cellSize": 0.3, "agentRadius": 0.45}}
+```
+
+- The mesh is built from the flattened scene's static triangles. Skinned bodies are left out.
+- It is cached by a hash of the geometry and the settings, in `~/Library/Caches/avgen/navmesh/` (or `AVGEN_NAV_CACHE`).
+- The `crowd` debug layer draws its polygon edges: cyan inside, orange on the boundary.
+- A block with only a `surface` and no groups still builds the mesh, so it can be inspected before any crowd exists.

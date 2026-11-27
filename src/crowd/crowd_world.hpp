@@ -54,6 +54,7 @@ struct AgentInit {
     std::string node;
     int group = 0;
     glm::vec2 position{0.0f}; // XZ
+    float y = 1e6f;           // the authored height: which layer a multi-level surface starts the agent on
     float yaw = 0.0f;         // radians about +Y, forward = (sin, cos)
 };
 

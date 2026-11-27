@@ -74,12 +74,37 @@ Result<CrowdDesc> crowdFromJson(const json& j) {
     if (!j.is_object()) {
         return fail("crowd: the block must be an object");
     }
-    static const char* const kKeys[] = {"walls", "groups", "schedule", "pathsPerStep", "threads"};
+    static const char* const kKeys[] = {"surface", "walls", "groups", "schedule", "pathsPerStep", "threads"};
     for (const auto& [key, value] : j.items()) {
         if (std::find_if(std::begin(kKeys), std::end(kKeys), [&](const char* k) { return key == k; }) ==
             std::end(kKeys)) {
             return fail("crowd: unknown key '{}'", key);
         }
+    }
+    if (j.contains("surface")) {
+        const json& s = j.at("surface");
+        static const char* const kSurfaceKeys[] = {"backend", "bounds", "cellSize", "cellHeight", "agentHeight",
+                                                   "agentRadius", "agentClimb", "maxSlope", "tileCells", "threads"};
+        for (const auto& [key, value] : s.items()) {
+            if (std::find_if(std::begin(kSurfaceKeys), std::end(kSurfaceKeys), [&](const char* k) { return key == k; }) ==
+                std::end(kSurfaceKeys)) {
+                return fail("crowd: surface: unknown key '{}'", key);
+            }
+        }
+        d.surface.backend = s.value("backend", d.surface.backend);
+        if (d.surface.backend != "grid" && d.surface.backend != "navmesh") {
+            return fail("crowd: surface.backend must be grid or navmesh, not '{}'", d.surface.backend);
+        }
+        d.surface.bounds = std::max(0.0f, s.value("bounds", 0.0f));
+        nav::NavMeshSettings& n = d.surface.navmesh;
+        n.cellSize = std::clamp(s.value("cellSize", n.cellSize), 0.05f, 2.0f);
+        n.cellHeight = std::clamp(s.value("cellHeight", n.cellHeight), 0.05f, 2.0f);
+        n.agentHeight = std::max(0.2f, s.value("agentHeight", n.agentHeight));
+        n.agentRadius = std::max(0.05f, s.value("agentRadius", n.agentRadius));
+        n.agentClimb = std::max(0.0f, s.value("agentClimb", n.agentClimb));
+        n.maxSlopeDegrees = std::clamp(s.value("maxSlope", n.maxSlopeDegrees), 0.0f, 89.0f);
+        n.tileCells = std::clamp(s.value("tileCells", n.tileCells), 16, 512);
+        n.threads = std::clamp(s.value("threads", n.threads), 1, 64);
     }
     d.pathsPerStep = std::max(1, j.value("pathsPerStep", d.pathsPerStep));
     d.threads = std::clamp(j.value("threads", d.threads), 1, 64);
@@ -205,6 +230,13 @@ Result<CrowdDesc> crowdFromJson(const json& j) {
 json crowdToJson(const CrowdDesc& d) {
     json j = json::object();
     const CrowdDesc defaults;
+    if (d.surface.backend != "grid") {
+        const nav::NavMeshSettings& n = d.surface.navmesh;
+        j["surface"] = {{"backend", d.surface.backend}, {"bounds", d.surface.bounds}, {"cellSize", n.cellSize},
+                        {"cellHeight", n.cellHeight}, {"agentHeight", n.agentHeight}, {"agentRadius", n.agentRadius},
+                        {"agentClimb", n.agentClimb}, {"maxSlope", n.maxSlopeDegrees}, {"tileCells", n.tileCells},
+                        {"threads", n.threads}};
+    }
     if (d.pathsPerStep != defaults.pathsPerStep) {
         j["pathsPerStep"] = d.pathsPerStep;
     }
