@@ -14,6 +14,7 @@
 
 #include "help/api.hpp"
 #include "help/app_surface.hpp"
+#include "ui/shell/command_table.hpp"
 #include "help/database.hpp"
 #include "help/validation.hpp"
 
@@ -127,7 +128,7 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    const help::AppSurface surface = help::scanApplicationSource(sourceDir);
+    const help::AppSurface surface = help::scanApplicationSource(sourceDir, ui::shell::helpSurface());
     const std::vector<help::Finding> findings = help::validate(db, surface);
     std::cout << help::formatReport(db, surface, findings);
 

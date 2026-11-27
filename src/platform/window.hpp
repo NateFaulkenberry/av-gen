@@ -44,6 +44,10 @@ struct WindowDesc {
     std::optional<int> x;        // position in points (global desktop space); unset = centred on the display
     std::optional<int> y;
     bool alwaysOnTop = false;
+    // ADR-2293: the smallest the person may make it, in points (0: no minimum). Studio's main window is 1280 x 720:
+    // below that the canvas cannot keep 720 pt beside the two side regions.
+    std::uint32_t minWidth = 0;
+    std::uint32_t minHeight = 0;
 };
 
 struct DisplayInfo {

@@ -3,6 +3,9 @@
 #include "app/application.hpp"
 #include "app/offline_render.hpp"
 #include "api/version.hpp"
+#include "ui/shell/command_table.hpp"
+#include "ui/shell/keys.hpp"
+#include "ui/kit/tokens.hpp"
 #include "control/midi_rig.hpp"
 #include "control/osc.hpp"
 
@@ -363,6 +366,8 @@ std::string usageText() {
            "                      panel's mid-render state from a script or a capture\n"
            "  --capture-ui <f>    write the editor, ImGui and all, as a PNG\n"
            "  --capture-ui-frame <n>  which frame to grab (default 90)\n"
+           "  --workspace <name>        land in this workspace: overview, create, inspect, edit,\n"
+           "                            render or advanced (advanced works without a project)\n"
            "  --capture-ui-panel <a,b>  open and raise these panels first, so a closed or\n"
            "                      tab-buried panel can be photographed; last named ends up on top\n"
            "  --capture-ui-stay   keep running after the capture instead of quitting\n"
@@ -916,6 +921,16 @@ Result<AppOptions> parseArgsImpl(int argc, char** argv) {
             auto v = need(i, "--capture-ui-frame");
             if (!v) return std::unexpected(v.error());
             options.captureUiFrame = std::max(1, std::atoi(v->c_str()));
+            ++i;
+        } else if (arg == "--workspace") {
+            auto v = need(i, "--workspace");
+            if (!v) return std::unexpected(v.error());
+            const ui::shell::WorkspaceDef* w = ui::shell::findWorkspace(*v);
+            if (w == nullptr || w->kind != ui::shell::WorkspaceKind::Workspace) {
+                return fail("--workspace: '{}' is not a workspace (overview, create, inspect, edit, render, advanced)",
+                            *v);
+            }
+            options.startWorkspace = *v;
             ++i;
         } else if (arg == "--capture-ui-panel") {
             auto v = need(i, "--capture-ui-panel");
@@ -1529,6 +1544,126 @@ void Application::serviceOperatorSession() {
     }
 }
 
+// ---- the Studio shell (ADR-2293, ADR-2294) ---------------------------------------------------------------------------
+
+void Application::initStudioShell() {
+    if (panel_ == nullptr || store_ == nullptr) {
+        return;
+    }
+    if (auto r = ui::shell::registerStudioCommands(commands_); !r) {
+        log::error("studio: the command table is inconsistent: {}", r.error().message);
+    }
+    panel_->contributeCommands(commands_, *engine_);
+    // A legacy panel, the Help panel or the Advanced layout was asked for: show Advanced (scratch when no project).
+    panel_->onRevealAdvanced = [this] {
+        if (!store_->setWorkspace(ui::shell::WorkspaceId::Advanced) && !store_->session.projectOpen()) {
+            store_->setScratch(true);
+            (void)store_->setWorkspace(ui::shell::WorkspaceId::Advanced);
+        }
+    };
+    for (const ui::shell::WorkspaceDef& w : ui::shell::workspaces()) {
+        if (w.kind != ui::shell::WorkspaceKind::Workspace) {
+            continue;
+        }
+        const ui::shell::WorkspaceId id = w.id;
+        commands_.rebind(
+            ui::shell::workspaceCommandId(w.key), [this, id] { (void)store_->setWorkspace(id); },
+            [this, id] {
+                ui::shell::WorkspaceContext ctx;
+                ctx.projectOpen = store_->session.projectOpen() || store_->workspace.scratch;
+                ctx.showActive = store_->show.active;
+                ctx.manualOnly = store_->prefs.manualOnly;
+                const ui::shell::WorkspaceAvailability a = ui::shell::workspaceAvailability(id, ctx);
+                if (!a.visible) {
+                    return ui::session::Gate{ui::session::GateState::Hidden, a.reason, {}};
+                }
+                return a.enabled ? ui::session::Gate::ok()
+                                 : ui::session::Gate{ui::session::GateState::Disabled, a.reason, {}};
+            });
+        if (ui::shell::Command* c = const_cast<ui::shell::Command*>(commands_.find(ui::shell::workspaceCommandId(w.key)));
+            c != nullptr) {
+            c->checked = [this, id] { return store_->workspace.current == id; };
+        }
+    }
+    commands_.rebind(ui::shell::cmd::kGoTo, [this] { shell_.openPalette(); });
+    commands_.rebind(ui::shell::cmd::kNotifications, [this] { shell_.toggleNotifications(); });
+    commands_.rebind(ui::shell::cmd::kResetWorkspace, [this] { shell_.resetWorkspace(); });
+    // Perform is declared and unbound until Phase F: the menu, the bar and the palette show it disabled, with why.
+    // The command line's workspace, for the first project to open (and scratch work in Advanced with none).
+    std::string start = options_.startWorkspace;
+    if (start.empty() && !options_.captureUiPanels.empty()) {
+        start = "advanced"; // a capture of legacy panels photographs them where they live
+    }
+    if (!start.empty()) {
+        if (const ui::shell::WorkspaceDef* w = ui::shell::findWorkspace(start)) {
+            shell_.pendingLanding = w->id;
+        }
+    }
+    // Work that has no project file but is real: a command-line audio, scene or ui-script run, or a start in Advanced.
+    if (!options_.project &&
+        (options_.audio || options_.scene || !options_.uiScript.empty() || start == "advanced")) {
+        store_->setScratch(true);
+    }
+}
+
+ui::shell::ShellHost Application::shellHost() {
+    ui::shell::ShellHost host;
+    host.store = store_.get();
+    host.commands = &commands_;
+    host.now = std::chrono::steady_clock::now();
+    host.gates.showActive = store_ != nullptr && store_->show.active;
+    if (store_ != nullptr) {
+        ui::studio::StudioStore* store = store_.get();
+        host.gates.toolGate = [store](const ui::session::ToolId& t) { return store->availability.gate(t); };
+    }
+    return host;
+}
+
+void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
+    if (store_ == nullptr || panel_ == nullptr) {
+        return;
+    }
+    ui::shell::ShellHost host = shellHost();
+    host.menuExtension = [this](std::string_view menu, int section) { panel_->drawMenuExtension(menu, section); };
+    host.drawAdvanced = [this, &stats](ImGuiID dockspace, bool rebuild) {
+        panel_->drawAdvanced(*engine_, stats, dockspace, rebuild);
+    };
+    host.recentProjects = panel_->recentProjects;
+    for (const auto& [topic, title] : {std::pair{"start/welcome", "Help Contents"},
+                                       std::pair{"start/how-it-works", "How AV Gen Works"},
+                                       std::pair{"start/interface", "The Interface"},
+                                       std::pair{"reference/keyboard-shortcuts", "Keyboard Shortcuts"},
+                                       std::pair{"modulation/recipes", "Modulation Recipes"},
+                                       std::pair{"troubleshooting/index", "Troubleshooting"},
+                                       std::pair{"performance/diagnosis", "Performance Guide"}}) {
+        host.helpTopics.push_back({topic, title});
+    }
+    host.openRecent = [this](const std::filesystem::path& p) {
+        if (panel_->onOpenRecent) {
+            panel_->onOpenRecent(p);
+        }
+    };
+    host.openHelp = [this](const std::string& topic) { panel_->openHelpTopic(topic); };
+
+    ui::shell::FrameFacts facts;
+    facts.fps = static_cast<float>(stats.fps);
+    facts.frameMs = stats.frameIntervalMs;
+    facts.cpuMs = stats.cpuFrameMs;
+    facts.gpuMs = stats.gpuFrameMs;
+    facts.width = stats.width;
+    facts.height = stats.height;
+    facts.sceneWidth = stats.sceneWidth;
+    facts.sceneHeight = stats.sceneHeight;
+    facts.draws = stats.drawCalls;
+    facts.triangles = stats.triangles;
+    facts.adapter = stats.adapter + " (" + stats.backend + ")";
+    const app::TransportSnapshot snapshot = engine_->transport().snapshot();
+    facts.playhead = panel_->transport.format(snapshot, snapshot.positionSeconds);
+    facts.playing = snapshot.playing();
+    facts.message = panel_->statusMessage();
+    shell_.draw(host, facts);
+}
+
 int Application::runAiTask() {
     if (ai_ == nullptr) {
         log::error("ai: no control plane in this session");
@@ -1920,6 +2055,9 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         wdesc.title = "avgen " + std::string(api::kEngineVersion);
         wdesc.width = options.width;
         wdesc.height = options.height;
+        // ADR-2293: Studio's minimum window (the kit's metrics), so the region plan always has room for the canvas.
+        wdesc.minWidth = static_cast<std::uint32_t>(ui::kit::metrics().minWindowWidth);
+        wdesc.minHeight = static_cast<std::uint32_t>(ui::kit::metrics().minWindowHeight);
         // The world is the canvas, and a canvas the size of a dialogue box is not one. An explicit
         // --size still wins: that flag exists so a run can be reproduced at a stated size.
         wdesc.maximised = !options.sizeGiven;
@@ -2357,6 +2495,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             log::warn("examples: {}", examples.error().message);
         }
         panel_->onOpenExample = [this](const ExampleInfo& ex) { loadAny(ex.file); };
+        initStudioShell();
         // Opening a lab is opening its fixture *and* selecting what to look at while it is open.
         // The second half is the whole difference from File > Examples, and it is why this is not
         // just another index entry.
@@ -3179,6 +3318,13 @@ void Application::serviceCloseGate() {
     const std::string name = engine_->projectPath().empty()
                                  ? std::string()
                                  : engine_->projectPath().filename().string();
+    // ADR-2293: the shell's one app-modal policy. The unsaved-changes prompt is the app-modal Studio has today; it holds
+    // the slot while it is up, so no other modal opens over it.
+    if (closeGate_.state() == ui::UnsavedChangesGate::State::Prompting) {
+        (void)shell_.modals().request("unsaved-changes");
+    } else {
+        shell_.modals().release("unsaved-changes");
+    }
     const ui::UnsavedAnswer answer = ui::drawUnsavedChangesModal(closeGate_, name, &answered);
     if (answered) {
         closeGate_.answer(answer);
@@ -4548,6 +4694,20 @@ void Application::handleInputEvent(const SDL_Event& event) {
             // worked and Cmd+Z did not.
             //
             // The question is whether the user is *typing*, which is what must not be interrupted.
+            // ADR-2294: the registry's chords first (the file commands, undo and the edit actions, the workspaces,
+            // Go to Anything). Modified chords are the registry's; the viewport's tool keys and the transport's keys
+            // are still handled below. Not while typing, as before.
+            if (event.type == SDL_EVENT_KEY_DOWN && !imgui_->wantsTextInput() && !imgui_->itemActive() &&
+                store_ != nullptr) {
+                if (const auto chord = ui::shell::chordFromSdl(event.key.key, event.key.mod)) {
+                    ui::shell::FocusState focus;
+                    focus.viewportFocused = canvas_.hovered;
+                    ui::shell::ShellHost host = shellHost();
+                    if (shell_.dispatch(host, *chord, focus)) {
+                        return;
+                    }
+                }
+            }
             if (event.type == SDL_EVENT_KEY_DOWN && !imgui_->wantsTextInput() &&
                 !imgui_->itemActive() && handleEditorShortcut(event)) {
                 return;
@@ -4558,37 +4718,6 @@ void Application::handleInputEvent(const SDL_Event& event) {
             if (event.type == SDL_EVENT_KEY_DOWN && !imgui_->wantsTextInput() && !imgui_->itemActive() &&
                 handleTransportShortcut(event)) {
                 return;
-            }
-            if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && !imgui_->wantsTextInput() &&
-                !imgui_->itemActive()) {
-                // The File menu's plain keys, and the one modified one. The modifier has to be
-                // tested: without it `Cmd+S` fell through to the plain `S` below and opened the Open
-                // Scene dialog -- a menu advertising a key the application did not bind, which the
-                // Help validator reported on every run.
-                const SDL_Keymod fileMods = SDL_GetModState();
-                const bool command = (fileMods & (SDL_KMOD_GUI | SDL_KMOD_CTRL)) != 0;
-                // The modifier is named on the same line as the key on purpose: that is how the Help
-                // scanner recognises a binding as `Cmd+S` rather than as a bare `S`, and a menu item
-                // that advertises `Cmd+S` is only satisfied by a binding of that name.
-                if (event.key.key == SDLK_S && (fileMods & (SDL_KMOD_GUI | SDL_KMOD_CTRL)) != 0) {
-                    // Save Project. Only when there is a path to save to, exactly as the menu item
-                    // is enabled: Cmd+S on an unsaved project must not silently do nothing, so it
-                    // falls through to Save As.
-                    if (panel_ != nullptr && !engine_->projectPath().empty() && panel_->onSaveProjectHere) {
-                        panel_->onSaveProjectHere();
-                    } else if (panel_ != nullptr && panel_->onSaveProject) {
-                        panel_->onSaveProject();
-                    }
-                } else if (command) {
-                    // Every other modified key belongs to somebody else; the plain bindings below
-                    // must not answer for it.
-                } else if (event.key.key == SDLK_O && panel_ && panel_->onOpenAudio) {
-                    panel_->onOpenAudio();
-                } else if (event.key.key == SDLK_S && panel_ && panel_->onOpenScene) {
-                    panel_->onOpenScene();
-                } else if (event.key.key == SDLK_E && panel_ && panel_->onOpenEnvironment) {
-                    panel_->onOpenEnvironment();
-                }
             }
 }
 
@@ -4748,22 +4877,11 @@ bool Application::handleEditorShortcut(const SDL_Event& event) {
         return true;
     };
 
+    // ADR-2294: Cmd+Z, Cmd+Shift+Z, Cmd+Y, Cmd+X, Cmd+C, Cmd+V, Cmd+D, Cmd+A and Cmd+Shift+A are Studio commands now
+    // (ui/shell/command_table.cpp), dispatched through the registry before this runs and bound to the same
+    // `EditSystem::execute`. What stays here is the world editor's own: grouping and the viewport's tool keys.
     if (command) {
         switch (event.key.key) {
-        case SDLK_Z:
-            return dispatch(shift ? EditAction::Redo : EditAction::Undo);
-        case SDLK_Y:
-            return dispatch(EditAction::Redo);
-        case SDLK_X:
-            return dispatch(EditAction::Cut);
-        case SDLK_C:
-            return dispatch(EditAction::Copy);
-        case SDLK_V:
-            return dispatch(EditAction::Paste);
-        case SDLK_D:
-            return dispatch(EditAction::Duplicate);
-        case SDLK_A:
-            return dispatch(shift ? EditAction::SelectNone : EditAction::SelectAll);
         case SDLK_G:
             // Grouping stays the world editor's: it is not an action other editors have, and
             // inventing a global "group" for one editor is the pile of special cases this replaces.
@@ -5935,7 +6053,7 @@ int Application::runLive() {
                 // the modal about whether there is anything to lose, and so the widget-activity signal
                 // it reads is the previous frame's -- the window it is asking about.
                 sampleProjectDirtyIfIdle();
-                panel_->draw(*engine_, stats);
+                drawStudioShell(stats);
                 // After the panels, so the modal is submitted last and is on top of everything it is
                 // blocking (ADR-440). Inside the ImGui frame, because that is the only place a popup
                 // exists.

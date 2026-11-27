@@ -7,10 +7,10 @@
   "is the registry that already owns them. Duplicating them would create a second place to forget",
   "to edit, which is exactly the drift this file exists to avoid.",
   "",
-  "Commands and shortcuts ARE written out, because the application has no command registry to",
-  "derive them from -- they are inline ImGui and SDL calls. avgen_help_lint scans those call sites",
-  "and reports anything here the source does not have, and anything the source has that is not",
-  "here. When a command registry lands, these rows become derived too and this file shrinks."
+  "Commands and shortcuts are written out. The menus and the modified keys come from Studio's command",
+  "registry (src/ui/shell/command_table.cpp, ADR-2294); the transport's and the viewport tools' keys are still SDL",
+  "calls in application.cpp. avgen_help_lint compares both with the rows here, in both directions.",
+  ""
  ],
  "features": [
   {
@@ -370,55 +370,39 @@
    "context": "General",
    "description": "Save the project to the path it was opened from; Save As when it has none.",
    "document": "reference/menus",
-   "callSite": "src/app/application.cpp, the SDL_EVENT_KEY_DOWN block"
+   "callSite": "src/ui/shell/command_table.cpp, the Studio command registry"
   },
   {
-   "command": "file.open-audio",
-   "keys": "O",
-   "context": "General",
-   "description": "Open an audio file.",
-   "document": "audio/input",
-   "callSite": "src/app/application.cpp, the SDL_EVENT_KEY_DOWN block"
-  },
-  {
-   "command": "file.open-scene",
-   "keys": "S",
-   "context": "General",
-   "description": "Open a glTF scene. Takes no modifier, so Cmd+S reaches this too.",
-   "document": "start/projects",
-   "callSite": "src/app/application.cpp, the SDL_EVENT_KEY_DOWN block"
-  },
-  {
-   "command": "file.open-environment",
+   "command": "editor.gizmo-rotate",
    "keys": "E",
-   "context": "General",
-   "description": "Open an HDR environment map.",
-   "document": "rendering/environment",
-   "callSite": "src/app/application.cpp, the SDL_EVENT_KEY_DOWN block"
+   "context": "World Editor",
+   "description": "Rotate gizmo, and back to Select mode. A viewport tool key only: the old File-menu E for an environment is retired.",
+   "document": "reference/keyboard-shortcuts",
+   "callSite": "src/app/application.cpp, the world editor key block"
   },
   {
    "command": "edit.undo",
-   "keys": "Z",
-   "context": "World Editor",
-   "description": "Cmd+Z undoes the last edit; Cmd+Shift+Z redoes it.",
+   "keys": "Cmd+Z",
+   "context": "General",
+   "description": "Cmd+Z undoes the last edit, whoever made it (you or an agent).",
    "document": "reference/keyboard-shortcuts",
-   "callSite": "src/app/application.cpp, the world editor key block"
+   "callSite": "src/ui/shell/command_table.cpp, the Studio command registry"
   },
   {
    "command": "edit.redo",
-   "keys": "Y",
-   "context": "World Editor",
+   "keys": "Cmd+Y",
+   "context": "General",
    "description": "Cmd+Y redoes the last undone edit, alongside Cmd+Shift+Z.",
    "document": "reference/keyboard-shortcuts",
-   "callSite": "src/app/application.cpp, the world editor key block"
+   "callSite": "src/ui/shell/command_table.cpp, the Studio command registry"
   },
   {
    "command": "edit.duplicate",
-   "keys": "D",
-   "context": "World Editor",
+   "keys": "Cmd+D",
+   "context": "General",
    "description": "Cmd+D duplicates the selection in place.",
    "document": "reference/keyboard-shortcuts",
-   "callSite": "src/app/application.cpp, the world editor key block"
+   "callSite": "src/ui/shell/command_table.cpp, the Studio command registry"
   },
   {
    "command": "edit.group",
@@ -430,27 +414,27 @@
   },
   {
    "command": "edit.copy",
-   "keys": "C",
-   "context": "World Editor",
+   "keys": "Cmd+C",
+   "context": "General",
    "description": "Cmd+C copies the selection.",
    "document": "reference/keyboard-shortcuts",
-   "callSite": "src/app/application.cpp, the world editor key block"
+   "callSite": "src/ui/shell/command_table.cpp, the Studio command registry"
   },
   {
    "command": "edit.paste",
-   "keys": "V",
-   "context": "World Editor",
+   "keys": "Cmd+V",
+   "context": "General",
    "description": "Cmd+V pastes what was copied.",
    "document": "reference/keyboard-shortcuts",
-   "callSite": "src/app/application.cpp, the world editor key block"
+   "callSite": "src/ui/shell/command_table.cpp, the Studio command registry"
   },
   {
    "command": "edit.select-all",
-   "keys": "A",
-   "context": "World Editor",
+   "keys": "Cmd+A",
+   "context": "General",
    "description": "Cmd+A selects every object in the scene.",
    "document": "reference/keyboard-shortcuts",
-   "callSite": "src/app/application.cpp, the world editor key block"
+   "callSite": "src/ui/shell/command_table.cpp, the Studio command registry"
   },
   {
    "command": "editor.mode-select",
@@ -531,6 +515,118 @@
    "description": "Frame the selection in the viewport. Ignored when nothing is selected.",
    "document": "reference/keyboard-shortcuts",
    "callSite": "src/app/application.cpp, the world editor key block"
+  },
+  {
+   "command": "edit.redo-shift",
+   "keys": "Cmd+Shift+Z",
+   "context": "General",
+   "description": "Redo the last undone edit.",
+   "document": "reference/keyboard-shortcuts",
+   "callSite": "src/ui/shell/command_table.cpp, the Studio command registry"
+  },
+  {
+   "command": "edit.cut",
+   "keys": "Cmd+X",
+   "context": "General",
+   "description": "Cut the selection.",
+   "document": "reference/keyboard-shortcuts",
+   "callSite": "src/ui/shell/command_table.cpp, the Studio command registry"
+  },
+  {
+   "command": "edit.select-none",
+   "keys": "Cmd+Shift+A",
+   "context": "General",
+   "description": "Clear the selection.",
+   "document": "reference/keyboard-shortcuts",
+   "callSite": "src/ui/shell/command_table.cpp, the Studio command registry"
+  },
+  {
+   "command": "file.new-project",
+   "keys": "Cmd+N",
+   "context": "General",
+   "description": "Start a new project.",
+   "document": "reference/menus",
+   "callSite": "src/ui/shell/command_table.cpp, the Studio command registry"
+  },
+  {
+   "command": "file.open-project",
+   "keys": "Cmd+O",
+   "context": "General",
+   "description": "Open a project file.",
+   "document": "reference/menus",
+   "callSite": "src/ui/shell/command_table.cpp, the Studio command registry"
+  },
+  {
+   "command": "file.save-project-as",
+   "keys": "Cmd+Shift+S",
+   "context": "General",
+   "description": "Save the project at a new path.",
+   "document": "reference/menus",
+   "callSite": "src/ui/shell/command_table.cpp, the Studio command registry"
+  },
+  {
+   "command": "workspace.overview",
+   "keys": "Cmd+1",
+   "context": "General",
+   "description": "Switch to the Overview workspace.",
+   "document": "start/interface",
+   "callSite": "src/ui/shell/command_table.cpp, the Studio command registry"
+  },
+  {
+   "command": "workspace.create",
+   "keys": "Cmd+2",
+   "context": "General",
+   "description": "Switch to the Create workspace.",
+   "document": "start/interface",
+   "callSite": "src/ui/shell/command_table.cpp, the Studio command registry"
+  },
+  {
+   "command": "workspace.inspect",
+   "keys": "Cmd+3",
+   "context": "General",
+   "description": "Switch to the Inspect workspace.",
+   "document": "start/interface",
+   "callSite": "src/ui/shell/command_table.cpp, the Studio command registry"
+  },
+  {
+   "command": "workspace.edit",
+   "keys": "Cmd+4",
+   "context": "General",
+   "description": "Switch to the Edit workspace.",
+   "document": "start/interface",
+   "callSite": "src/ui/shell/command_table.cpp, the Studio command registry"
+  },
+  {
+   "command": "workspace.render",
+   "keys": "Cmd+5",
+   "context": "General",
+   "description": "Switch to the Render workspace.",
+   "document": "start/interface",
+   "callSite": "src/ui/shell/command_table.cpp, the Studio command registry"
+  },
+  {
+   "command": "workspace.advanced",
+   "keys": "Cmd+6",
+   "context": "General",
+   "description": "Switch to the Advanced workspace.",
+   "document": "start/interface",
+   "callSite": "src/ui/shell/command_table.cpp, the Studio command registry"
+  },
+  {
+   "command": "view.go-to",
+   "keys": "Cmd+K",
+   "context": "General",
+   "description": "Go to Anything: commands, workspaces, recent projects and help.",
+   "document": "start/interface",
+   "callSite": "src/ui/shell/command_table.cpp, the Studio command registry"
+  },
+  {
+   "command": "view.perform",
+   "keys": "Cmd+Shift+L",
+   "context": "General",
+   "description": "Enter Perform (not in this build yet: listed, and disabled with the reason).",
+   "document": "start/interface",
+   "callSite": "src/ui/shell/command_table.cpp, the Studio command registry"
   }
  ]
 }

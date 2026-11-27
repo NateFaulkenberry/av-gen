@@ -16,7 +16,11 @@ target_link_libraries(avgen_scatter_probe PRIVATE avgen_core)
 # The Help documentation validator (help-system spec 35). A build target rather than a script
 # because it reads the same content model the application does: a lint that reimplemented the
 # parser would eventually disagree with it, and the disagreement would be silent.
-add_executable(avgen_help_lint help_lint.cpp)
+# ADR-2294: the menus and the modified keys are Studio's command table, which is ImGui-free; the lint compiles it in.
+add_executable(avgen_help_lint help_lint.cpp
+    "${CMAKE_SOURCE_DIR}/src/ui/shell/command_table.cpp" "${CMAKE_SOURCE_DIR}/src/ui/shell/commands.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/shell/workspaces.cpp" "${CMAKE_SOURCE_DIR}/src/ui/editor_layout.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/session/gates.cpp")
 target_link_libraries(avgen_help_lint PRIVATE avgen_core)
 
 # What the analysis hears in a track -- tempo, meter estimate, band onsets, per-section profiles --

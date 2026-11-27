@@ -14,6 +14,7 @@
 #include "help/markdown.hpp"
 #include "help/validation.hpp"
 #include "ui/help_panel.hpp"
+#include "ui/shell/command_table.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <algorithm>
@@ -438,14 +439,14 @@ TEST_CASE("A topic that declares itself undocumented tells the AI not to fill th
 // ---------------------------------------------------------------------------------------------
 
 TEST_CASE("The source scan finds the application's real panels, commands and key bindings") {
-    const help::AppSurface surface = help::scanApplicationSource(sourceRoot());
+    const help::AppSurface surface = help::scanApplicationSource(sourceRoot(), ui::shell::helpSurface());
 
     // Assert on coverage before anything else. A scan that quietly matched nothing would report a
     // clean bill of health for documentation it never checked, which is worse than no validator.
     INFO("missing files: " << surface.coverage.missing.size());
     CHECK(surface.coverage.filesMissing == 0);
     CHECK(surface.coverage.warnings.empty());
-    CHECK(surface.coverage.filesRead == 3);
+    CHECK(surface.coverage.filesRead == 2);
 
     // The registry rows, read out of editor_layout.cpp.
     CHECK(surface.panels.size() >= 12);
@@ -453,31 +454,37 @@ TEST_CASE("The source scan finds the application's real panels, commands and key
     CHECK(surface.findPanel("Analysis")->region == "Bottom");
     REQUIRE(surface.findPanel("Help") != nullptr);
 
-    // The menu bar, read out of control_panel.cpp, with nesting.
+    // ADR-2294: the menus are the command registry's table, with their nesting.
     CHECK(surface.commands.size() >= 20);
     CHECK(std::ranges::any_of(surface.commands, [](const help::AppCommand& c) {
-        return c.menuPath == "File > Open Audio...";
+        return c.menuPath == "File > Open Audio..." && c.shortcut.empty(); // the bare O is retired
     }));
     CHECK(std::ranges::any_of(surface.commands, [](const help::AppCommand& c) {
         return c.menuPath == "Camera > Enable Auto-director";
     }));
-    // The View menu is generated from the panel registry, so its entries are collected from there.
+    // The View menu's panel entries are generated from the panel registry.
     CHECK(std::ranges::any_of(surface.commands, [](const help::AppCommand& c) {
         return c.menuPath == "View > Analysis";
     }));
+    CHECK(std::ranges::any_of(surface.commands, [](const help::AppCommand& c) {
+        return c.menuPath == "File > Save Project" && c.shortcut == "Cmd+S";
+    }));
 
-    // The key bindings, read out of application.cpp.
+    // The key bindings: the registry's chords, and the keys application.cpp still handles itself.
     CHECK(surface.hasShortcutKeys("Space"));
     CHECK(surface.hasShortcutKeys("Left"));
-    CHECK(surface.hasShortcutKeys("O"));
-    // `Cmd+S` used to be asserted *absent* here: the File menu advertised it, nothing bound it, and
-    // the scan could not have seen a modified binding anyway -- it only ever produced the bare key,
-    // so the warning could not be cleared by binding the key correctly. Both halves are fixed, and
-    // the assertion is the other way round.
     CHECK(surface.hasShortcutKeys("Cmd+S"));
-    // A modifier named on the same line as the key is what makes that visible; one tested on its
-    // own line is still reported by its bare key, which is the older behaviour and is unchanged.
-    CHECK(surface.hasShortcutKeys("Z"));
+    CHECK(surface.hasShortcutKeys("Cmd+Z"));
+    CHECK(surface.hasShortcutKeys("Cmd+K"));
+    CHECK(surface.hasShortcutKeys("Cmd+1"));
+    // Retired with no alias: the bare file keys. (E stays bound: it is the viewport's Rotate tool.)
+    CHECK_FALSE(surface.hasShortcutKeys("O"));
+    CHECK_FALSE(surface.hasShortcutKeys("S"));
+    CHECK(surface.hasShortcutKeys("E"));
+
+    // With no registry supplied the scan says it is checking menus against nothing.
+    const help::AppSurface blind = help::scanApplicationSource(sourceRoot(), {});
+    CHECK_FALSE(blind.coverage.ok());
 }
 
 TEST_CASE("The validator reports documentation that refers to things that are not there") {
@@ -660,7 +667,7 @@ TEST_CASE("The shipped content and the running application do not disagree") {
     help::HelpDatabase db;
     REQUIRE(db.loadDirectory(contentDir()).has_value());
 
-    const help::AppSurface surface = help::scanApplicationSource(sourceRoot());
+    const help::AppSurface surface = help::scanApplicationSource(sourceRoot(), ui::shell::helpSurface());
     REQUIRE(surface.coverage.ok());
 
     const auto findings = help::validate(db, surface);
@@ -697,7 +704,7 @@ TEST_CASE("Every shortcut in the reference is bound, and every binding is in the
     }
     help::HelpDatabase db;
     REQUIRE(db.loadDirectory(contentDir()).has_value());
-    const help::AppSurface surface = help::scanApplicationSource(sourceRoot());
+    const help::AppSurface surface = help::scanApplicationSource(sourceRoot(), ui::shell::helpSurface());
     REQUIRE(surface.coverage.ok());
 
     // This is the pair of checks that makes the short §9 reference safe to ship. If a later pass

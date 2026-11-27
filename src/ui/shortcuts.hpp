@@ -9,9 +9,8 @@
 // different files and only one of them changed. The context menus this pass adds multiply the
 // number of places a shortcut is printed by about six, so the two facts are now one fact.
 //
-// Every string below was read off `Application::handleEditorShortcut`,
-// `Application::handleTransportShortcut` or the File-menu branch of `Application::handleInputEvent`
-// in the same pass that wrote this file. **Adding a name here does not create a binding.** If you
+// Every string below was read off `Application::handleEditorShortcut`, `Application::handleTransportShortcut` or
+// Studio's command table (ui/shell/command_table.cpp, ADR-2294), which binds the Cmd chords. **Adding a name here does not create a binding.** If you
 // want a shortcut that does not exist, bind it first; a constant here is a claim about the
 // keyboard, and `tests/unit/test_ui_logic.cpp` pins the ones that are only claims.
 //
@@ -60,11 +59,11 @@ inline constexpr const char* kPreviousMarker = "Up";
 inline constexpr const char* kNextMarker = "Down";
 inline constexpr const char* kToggleLoop = "L";
 
-// ---- files (the File-menu branch of Application::handleInputEvent) -------------------------------
+// ---- files ----------------------------------------------------------------------------------------
+//
+// ADR-2294: the file commands are Studio's command registry now (ui/shell/command_table.cpp), with the keys the menus
+// show; the bare O, S and E that opened file dialogs are retired with no replacement key.
 inline constexpr const char* kSaveProject = "Cmd+S";
-inline constexpr const char* kOpenAudio = "O";
-inline constexpr const char* kOpenScene = "S";
-inline constexpr const char* kOpenEnvironment = "E";
 
 // ---- the sequencer strip's tools (ADR-356) -------------------------------------------------------
 //

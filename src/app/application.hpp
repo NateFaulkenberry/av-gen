@@ -51,6 +51,8 @@
 #include "ui/session/operator_session.hpp"
 #include "ui/session/session_client.hpp"
 #include "ui/studio/store.hpp"
+#include "ui/shell/commands.hpp"
+#include "ui/shell/shell.hpp"
 #include "share/texture_share.hpp"
 
 #include <webgpu/webgpu_cpp.h>
@@ -88,6 +90,7 @@ class Window;
 namespace avgen::ui {
 class ImGuiLayer;
 class ControlPanel;
+struct FrameStats;
 } // namespace avgen::ui
 
 namespace avgen::rendering {
@@ -250,6 +253,9 @@ struct AppOptions {
     // Focus rather than a layout change: a panel raised this way is the panel the user would see
     // after clicking its tab, in the layout they actually have, rather than one torn out of it.
     std::vector<std::string> captureUiPanels;
+    // ADR-2293: the workspace to land in once the project opens ("overview" ... "advanced"); empty: the landing rules.
+    // `advanced` with no project works in scratch mode. A capture with --capture-ui-panel implies `advanced`.
+    std::string startWorkspace;
     // ADR-035: display one auxiliary target instead of the shaded frame; ADR-033/034: the quality
     // tier that scales shadow, occlusion and cluster sample counts.
     std::string debugTarget;
@@ -741,6 +747,9 @@ private:
     ui::session::JobFeed jobFeed_;
     std::unique_ptr<ui::studio::StudioStore> store_;
     ui::session::ApiLevelCheck apiLevel_;
+    // ---- the Studio shell (ADR-2293/2294): menus, bars, workspaces, palette, and the command registry they bind ----
+    ui::shell::CommandRegistry commands_;
+    ui::shell::StudioShell shell_;
     std::unique_ptr<ui::ControlPanel> panel_;
 
     // ---- viewport interaction (ADR-068) --------------------------------------------------------
@@ -942,6 +951,12 @@ private:
     void initOperatorSession(const std::vector<std::filesystem::path>& readRoots);
     // Once a frame, after the host queue is pumped: deliver results, poll session.info, refresh the jobs, the store.
     void serviceOperatorSession();
+    // ADR-2294: registers Studio's commands and binds the shell's own (workspaces, Go to Anything, notifications).
+    void initStudioShell();
+    // The shell's frame: its host facts from this frame.
+    void drawStudioShell(const ::avgen::ui::FrameStats& stats);
+    // What the shell reads and calls this frame.
+    [[nodiscard]] ui::shell::ShellHost shellHost();
     // ADR-1562: one frame of the startup "compiling shaders" screen (the pipeline wait hook).
     void drawCompilingScreen(const gpu::PipelineCompileProgress& progress);
     bool bootQuitRequested_ = false;

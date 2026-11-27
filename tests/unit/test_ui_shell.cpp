@@ -140,6 +140,11 @@ TEST_CASE("No two commands share a chord in overlapping scopes; typing keys are 
     REQUIRE(r.add(cmd("outline.rename", {"Return"}, Scope::inPanel("Outline"))).has_value());
     REQUIRE(r.add(cmd("strip.split", {"Return"}, Scope::inPanel("Sequence"))).has_value());
     CHECK_FALSE(r.add(cmd("file.open", {"Cmd+P"})).has_value()); // an id once
+    // Declared but not bound: listed, and Disabled until something binds it.
+    Command declared = cmd("file.later", {"Cmd+Shift+P"});
+    declared.run = {};
+    REQUIRE(r.add(declared).has_value());
+    CHECK(r.gateOf(*r.find("file.later"), {}).state == avgen::ui::session::GateState::Disabled);
     CHECK(r.conflicts().empty());
 }
 
@@ -218,4 +223,154 @@ TEST_CASE("The palette's command search ranks prefixes first and filters to live
     m = r.search("", true);
     REQUIRE(m.size() == 1);
     CHECK(m.front().command->id == "transport.play");
+}
+
+// ---- ADR-2294: Studio's command table ------------------------------------------------------------------------------
+
+#include "ui/shell/command_table.hpp"
+#include "ui/shell/palette_logic.hpp"
+#include "ui/shell/status_logic.hpp"
+
+TEST_CASE("Studio's command table registers with no overlapping chord and no global typing key",
+          "[ui][shell][commands][table]") {
+    CommandRegistry r;
+    REQUIRE(registerStudioCommands(r).has_value());
+    CHECK(r.conflicts().empty());
+    CHECK(r.size() == studioCommands().size());
+    for (const Command* c : r.all()) {
+        INFO(c->id);
+        for (const KeyChord& k : c->keys) {
+            CHECK_FALSE((c->scope.kind == ScopeKind::Global && k.typingKey()));
+        }
+        CHECK_FALSE(c->label.empty());
+    }
+    // The menus, in order.
+    CHECK(r.menus() == std::vector<std::string>{"File", "Edit", "Camera", "View", "Help"});
+    // The keys the plan names (section 3).
+    const auto keyOf = [&r](const char* id) { return r.find(id)->keysLabel(); };
+    CHECK(keyOf(cmd::kGoTo) == "Cmd+K");
+    CHECK(keyOf(cmd::kPerform) == "Cmd+Shift+L");
+    CHECK(keyOf(cmd::kOpenProject) == "Cmd+O");
+    CHECK(keyOf(cmd::kSaveProject) == "Cmd+S");
+    CHECK(keyOf(cmd::kUndo) == "Cmd+Z");
+    CHECK(keyOf(workspaceCommandId("overview").c_str()) == "Cmd+1");
+    CHECK(keyOf(workspaceCommandId("advanced").c_str()) == "Cmd+6");
+    // The bare dialog keys are gone: nothing in the table binds O, S or E.
+    for (const char* k : {"O", "S", "E"}) {
+        CHECK(r.resolve(*KeyChord::parse(k), FocusState{}) == nullptr);
+        CHECK(r.resolve(*KeyChord::parse(k), FocusState{.viewportFocused = true}) == nullptr);
+    }
+    // Every legacy panel has its View entry.
+    for (const avgen::ui::EditorPanel& p : avgen::ui::editorPanels()) {
+        CHECK(r.find(panelCommandId(p.id)) != nullptr);
+    }
+    // Declared, unbound: Disabled with a reason until its owner binds it (Perform until Phase F).
+    CHECK(r.gateOf(*r.find(cmd::kPerform), {}).state == us::GateState::Disabled);
+    // Live-safe commands only, for Perform: switching away from a show to Advanced is not one.
+    CHECK_FALSE(r.find(workspaceCommandId("advanced"))->liveSafe);
+    CHECK(r.find(cmd::kGoTo)->liveSafe);
+}
+
+TEST_CASE("The Help surface is the table: menu paths, shortcuts and bindings", "[ui][shell][commands][table]") {
+    const avgen::help::RegisteredSurface s = helpSurface();
+    const auto has = [&s](const std::string& path, const std::string& keys) {
+        return std::any_of(s.commands.begin(), s.commands.end(),
+                           [&](const avgen::help::AppCommand& c) { return c.menuPath == path && c.shortcut == keys; });
+    };
+    CHECK(has("File > Save Project", "Cmd+S"));
+    CHECK(has("Edit > Redo", "Cmd+Shift+Z"));
+    CHECK(has("View > Go to Anything...", "Cmd+K"));
+    CHECK(std::any_of(s.shortcuts.begin(), s.shortcuts.end(),
+                      [](const avgen::help::AppShortcut& k) { return k.keys == "Cmd+Y" && k.action == cmd::kRedo; }));
+}
+
+TEST_CASE("Go to Anything: prefixes, gates, recent projects and help", "[ui][shell][palette]") {
+    CommandRegistry r;
+    REQUIRE(registerStudioCommands(r).has_value());
+    r.rebind(cmd::kSaveProject, [] {});
+    r.rebind(workspaceCommandId("inspect"), [] {});
+    PaletteSources src;
+    src.commands = &r;
+    src.gates.toolGate = [](const us::ToolId& t) {
+        return t.name == "project.save" ? us::Gate{us::GateState::Disabled, "No project is open", ""} : us::Gate::ok();
+    };
+    src.recent = {"/p/tide-garden/tide-garden.json", "/p/neon/neon-dreams.json"};
+    src.help = {{"reference/keyboard-shortcuts", "Keyboard Shortcuts"}, {"start/interface", "The Interface"}};
+
+    CHECK(parsePaletteQuery("  > save ").prefix == '>');
+    CHECK(parsePaletteQuery("  > save ").text == "save");
+
+    auto items = paletteItems("insp", src);
+    REQUIRE_FALSE(items.empty());
+    CHECK(items.front().id == workspaceCommandId("inspect"));
+    CHECK(items.front().keys == "Cmd+3");
+
+    items = paletteItems("save project", src);
+    const auto save = std::find_if(items.begin(), items.end(), [](const PaletteItem& i) { return i.id == cmd::kSaveProject; });
+    REQUIRE(save != items.end());
+    CHECK(save->gate.state == us::GateState::Disabled); // listed, with its reason
+    CHECK(save->gate.reason == "No project is open");
+
+    items = paletteItems("tide", src);
+    REQUIRE_FALSE(items.empty());
+    CHECK(items.front().kind == PaletteKind::Recent);
+    CHECK(items.front().label == "tide-garden");
+
+    items = paletteItems("?key", src);
+    REQUIRE(items.size() == 1);
+    CHECK(items.front().kind == PaletteKind::Help);
+
+    items = paletteItems(">tide", src);
+    CHECK(items.empty()); // commands only
+
+    items = paletteItems("@elder", src);
+    REQUIRE(items.size() == 1);
+    CHECK(items.front().kind == PaletteKind::NotYet);
+    CHECK_FALSE(items.front().gate.enabled());
+
+    src.perform = true; // only live-safe commands, and nothing else
+    for (const PaletteItem& i : paletteItems("", src, 500)) {
+        CHECK(i.kind == PaletteKind::Command);
+        CHECK(r.find(i.id)->liveSafe);
+    }
+}
+
+TEST_CASE("The bars say only what the engine reported", "[ui][shell][status]") {
+    namespace st = avgen::ui::studio;
+    st::SessionSlice s;
+    CHECK(saveStateText(s, false) == "No project");
+    CHECK(saveStateText(s, true) == "Scratch: not saved");
+    CHECK(projectTitle(s, true) == "Scratch");
+    s.project.state = "open";
+    s.project.file = "/x/Tide Garden/tide-garden.json";
+    s.revisions = {41, 3, 40, true};
+    CHECK(projectTitle(s, false) == "tide-garden");
+    CHECK(saveStateText(s, false) == "Unsaved \xc2\xb7 rev 41");
+
+    st::ShowSlice show;
+    CHECK(showChipText(show).empty()); // a playing transport is not a show the UI infers
+    show.active = true;
+    show.reasons = {"output", "share"};
+    CHECK(showChipText(show) == "SHOW \xc2\xb7 output, share");
+    CHECK(gpuLockText(show).empty());
+    show.gpuLock = us::GpuLockView{.held = false, .contended = true, .holderPid = 4121, .holderName = "gv3-test"};
+    CHECK(gpuLockText(show) == "GPU lock: waiting for gv3-test (pid 4121)");
+    show.gpuLock = us::GpuLockView{.held = true};
+    CHECK(gpuLockText(show) == "GPU lock: held by this Studio");
+
+    st::JobsSlice jobs;
+    CHECK(jobsText(jobs).empty());
+    us::JobEntry e;
+    e.job.state = avgen::api::JobState::Running;
+    e.job.phase = "rendering";
+    e.job.progress = 0.34;
+    jobs.unfinished = 2;
+    jobs.headline = e;
+    CHECK(jobsText(jobs) == "Jobs 2 \xc2\xb7 rendering 34%");
+    jobs.headline->job.phase = "paused: show active";
+    CHECK(jobsText(jobs) == "Jobs 2 \xc2\xb7 paused: show active"); // a state, never a failure
+
+    CHECK(assetChipText({}).empty()); // the engine does not report it yet: nothing is drawn
+    CHECK(assetChipText({.external = 2, .unresolved = 0}) == "2 external");
+    CHECK(assetChipText({.external = 2, .unresolved = 3}) == "3 missing");
 }

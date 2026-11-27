@@ -1,6 +1,7 @@
 #include "ui/editor_shell.hpp"
 
 #include "core/log.hpp"
+#include "ui/kit/kit_logic.hpp"
 
 #include <imgui_internal.h>
 
@@ -32,7 +33,16 @@ bool dockspaceIsEmpty(ImGuiID dockspace) {
 }
 
 void buildDefaultDockLayout(ImGuiID dockspace, EditorLayout& layout) {
-    const LayoutRatios ratios = defaultLayoutRatios();
+    // ADR-2293: the side regions are point widths for the window's size class (kit::regionPlan), not one fraction for
+    // every window: 264/304 pt on a laptop, 320/380 pt at 5K, and never less than 720 pt of canvas.
+    const ImVec2 work = ImGui::GetMainViewport()->WorkSize;
+    const kit::RegionFractions plan = kit::regionFractions(kit::regionPlan(work.x, work.y), work.x, work.y);
+    LayoutRatios ratios = defaultLayoutRatios();
+    if (plan.left > 0.0f) {
+        ratios.left = plan.left;
+        ratios.right = plan.right;
+        ratios.bottom = plan.bottom;
+    }
 
     ImGui::DockBuilderRemoveNode(dockspace);
     ImGui::DockBuilderAddNode(dockspace, kDockspaceFlags | ImGuiDockNodeFlags_DockSpace);
