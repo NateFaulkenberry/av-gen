@@ -83,6 +83,7 @@ _avgen_licence("stb" "MIT or public domain" "2c980bb" "${stb_SOURCE_DIR}" LICENS
 _avgen_licence("tinyexr" "BSD-3-Clause" "v3.2.0" "${tinyexr_SOURCE_DIR}" LICENSE)
 _avgen_licence("miniz (inside tinyexr)" "MIT" "bundled with tinyexr v3.2.0" "${tinyexr_SOURCE_DIR}" deps/miniz/LICENSE)
 _avgen_licence("Embree (and its sse2neon.h, MIT)" "Apache-2.0" "v4.4.0" "${embree_SOURCE_DIR}" LICENSE.txt)
+_avgen_licence("recastnavigation (Recast, Detour)" "Zlib" "v1.6.0" "${recastnavigation_SOURCE_DIR}" License.txt)
 _avgen_licence("SDL3" "Zlib" "release-3.4.16" "${SDL3_SOURCE_DIR}" LICENSE.txt)
 _avgen_licence("Dear ImGui" "MIT" "v1.92.9b-docking" "${imgui_SOURCE_DIR}" LICENSE.txt)
 _avgen_licence("ImPlot" "MIT" "v1.0" "${implot_SOURCE_DIR}" LICENSE)
