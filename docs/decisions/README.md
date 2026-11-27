@@ -1166,5 +1166,6 @@ confirm the citation you are about to change is your own.
 | [2267](ADR-2267-one-jobs-list-from-three-tables.md) | One jobs list from Studio's three job tables. ui/114-shell | Accepted |
 | [2268](ADR-2268-the-operator-session-and-the-shared-store.md) | The operator session beside the assistant's, and the shared store. ui/114-shell | Accepted |
 | [2269](ADR-2269-workspaces-and-the-command-registry.md) | The workspace registry and the command registry. ui/114-shell | Accepted |
+| [2292](ADR-2292-the-kit-and-its-decisions.md) | The kit's components (chips, gated items, empty states, error blocks, segmented control) and their decisions tested without ImGui: the region plan per size class, status-bar fitting, the toast fade, one app-modal. ui/114-shell | Accepted |
 | [2296](ADR-2296-the-preview-quality-draft-is-renamed-half.md) | The output preview's "Draft" quality is renamed "Half", with no alias. ui/114-shell | Accepted |
 | [2291](ADR-2291-studio-type-colour-and-metrics.md) | Studio's type (Inter, JetBrains Mono, Lucide, compiled in), colour roles (live, draft, agent, dirty, held, waiting, focus) and metrics (19 pt controls, 23 pt rows) are ImGui-free tokens, contrast-tested, with a colour-literal lint. ui/114-shell | Accepted |

@@ -152,6 +152,7 @@ target_sources(avgen_tests PRIVATE
     ${AVGEN_UI_SESSION_SOURCES}
     "${CMAKE_SOURCE_DIR}/src/platform/preferences_path.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/kit/tokens.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/kit/kit_logic.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/studio/store.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/shell/workspaces.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/shell/commands.cpp")
