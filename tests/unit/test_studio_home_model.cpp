@@ -41,8 +41,8 @@ struct Scratch {
 HomeOptions options(std::set<fs::path> missing = {}) {
     HomeOptions o;
     o.now = kNow;
-    o.home = "/Users/someone";
-    o.projectsLocation = "/Users/someone/Documents/AV Gen";
+    o.home = "/home/someone";
+    o.projectsLocation = "/home/someone/Documents/AV Gen";
     o.presence = [missing = std::move(missing)](const app::RecentEntry& e) {
         return missing.contains(e.path) ? app::RecentPresence::Missing : app::RecentPresence::Present;
     };
@@ -60,17 +60,17 @@ TEST_CASE("Home: last-opened text and locations", "[studio][home]") {
     CHECK(lastOpenedText(kNow - 90000, kNow) == "yesterday");
     CHECK(lastOpenedText(kNow - 3 * 86400, kNow) == "3 days ago");
     CHECK(lastOpenedText(kNow - 30 * 86400, kNow).size() == 10); // a date, YYYY-MM-DD
-    CHECK(displayLocation("/Users/someone/Documents/AV Gen", "/Users/someone") == "~/Documents/AV Gen");
-    CHECK(displayLocation("/Users/someone", "/Users/someone") == "~");
-    CHECK(displayLocation("/Volumes/Work", "/Users/someone") == "/Volumes/Work");
-    CHECK(displayLocation("/Users/someoneelse/x", "/Users/someone") == "/Users/someoneelse/x");
+    CHECK(displayLocation("/home/someone/Documents/AV Gen", "/home/someone") == "~/Documents/AV Gen");
+    CHECK(displayLocation("/home/someone", "/home/someone") == "~");
+    CHECK(displayLocation("/Volumes/Work", "/home/someone") == "/Volumes/Work");
+    CHECK(displayLocation("/home/someoneelse/x", "/home/someone") == "/home/someoneelse/x");
 }
 
 TEST_CASE("Home: Recent keeps missing entries, marked, and Continue skips them", "[studio][home]") {
     const std::vector<app::RecentEntry> recent = {
         {"/Volumes/Drive/Feline/Feline.json", kNow - 60},
-        {"/Users/someone/Documents/AV Gen/Tide Garden/Tide Garden.json", kNow - 90000},
-        {"/Users/someone/Desktop/Neon/Neon.json", std::nullopt},
+        {"/home/someone/Documents/AV Gen/Tide Garden/Tide Garden.json", kNow - 90000},
+        {"/home/someone/Desktop/Neon/Neon.json", std::nullopt},
     };
     const HomeModel m = buildHome(recent, {}, options({"/Volumes/Drive/Feline/Feline.json"}));
     REQUIRE(m.recent.size() == 3);

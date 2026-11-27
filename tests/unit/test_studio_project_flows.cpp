@@ -36,14 +36,14 @@ SessionFacts openProject(bool dirty = false) {
     return s;
 }
 
-const fs::path kLocation = "/Users/someone/Documents/AV Gen";
+const fs::path kLocation = "/home/someone/Documents/AV Gen";
 const fs::path kTideFile = kLocation / "Tide Garden" / "Tide Garden.json";
 
 } // namespace
 
 TEST_CASE("Project names and where new projects go", "[studio][flows]") {
-    CHECK(defaultProjectsLocation("/Users/someone") == fs::path("/Users/someone/Documents/AV Gen"));
-    CHECK(defaultProjectsLocation("/Users/someone", "/Volumes/Work/Shows") == fs::path("/Volumes/Work/Shows"));
+    CHECK(defaultProjectsLocation("/home/someone") == fs::path("/home/someone/Documents/AV Gen"));
+    CHECK(defaultProjectsLocation("/home/someone", "/Volumes/Work/Shows") == fs::path("/Volumes/Work/Shows"));
     CHECK(projectFileFor(kLocation, "  Tide Garden ") == kTideFile);
     CHECK(projectNameProblem("Tide Garden").empty());
     CHECK(projectNameProblem("   ") == "Give the project a name");
@@ -58,7 +58,7 @@ TEST_CASE("New project: an empty world in its own folder, then the music", "[stu
     NewProjectRequest r;
     r.name = "Tide Garden";
     r.location = kLocation;
-    r.music = "/Users/someone/Music/tide.wav";
+    r.music = "/home/someone/Music/tide.wav";
     auto flow = makeNewProjectFlow(r, SessionFacts{}, nothingExists());
 
     FlowStep s = flow->start();
@@ -70,7 +70,7 @@ TEST_CASE("New project: an empty world in its own folder, then the music", "[stu
         json{{"name", "Tide Garden"}, {"file", kTideFile.string()}, {"folder", kTideFile.parent_path().string()}}));
     REQUIRE(s.kind == StepKind::Call);
     CHECK(s.call.tool == "asset.import_audio");
-    CHECK(s.call.arguments == json{{"file", "/Users/someone/Music/tide.wav"}});
+    CHECK(s.call.arguments == json{{"file", "/home/someone/Music/tide.wav"}});
 
     s = flow->onCall(CallOutcome::success(json{{"durationSeconds", 161.0}}));
     REQUIRE(s.kind == StepKind::Done);
