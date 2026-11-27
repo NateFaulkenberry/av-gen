@@ -98,7 +98,7 @@ double lockTimeout(double configured) {
     return 3600.0;
 }
 
-// ADR-2177: the `avgen-render` v1 manifest. A sequence's is `<folder>/avgen-render.json`; a capture's or a video's is
+// ADR-2163: the `avgen-render` v1 manifest. A sequence's is `<folder>/avgen-render.json`; a capture's or a video's is
 // `<file>.avgen-render.json`. Output paths are relative to the manifest. Written to a dot-name and renamed, and it
 // replaces an earlier manifest at the same place (the outputs it described were just overwritten).
 void writeRenderManifest(const JobRecord& record, const RenderRequest& q) {
@@ -604,7 +604,7 @@ bool EngineHost::stepJobs() {
                 }
                 p.table->update(p.id(), [&](JobRecord& r) {
                     r.state = JobState::Preparing;
-                    r.phase = "waiting for the GPU lock"; // ADR-2178: a phase of its own; the holder beside it
+                    r.phase = "waiting for the GPU lock"; // ADR-2180: a phase of its own; the holder beside it
                     r.waitingForLock = true;
                     r.lockHolder = p.lockHolderSeen;
                 });
@@ -810,7 +810,7 @@ void EngineHost::finishActive() {
                               : jobError(ai::ToolErrorCode::Internal, out.error, "the host log has the renderer's error");
         }
     });
-    // ADR-2177: what the output is, on disk beside it, so it can be found and checked after the session ends.
+    // ADR-2163: what the output is, on disk beside it, so it can be found and checked after the session ends.
     if (!a.local && !outputs.empty()) {
         if (const auto record = a.table->get(a.id())) {
             writeRenderManifest(*record, q);

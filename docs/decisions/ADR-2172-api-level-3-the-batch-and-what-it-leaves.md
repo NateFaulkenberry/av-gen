@@ -1,7 +1,7 @@
 # ADR-2172: API level 3 -- one batch, two phases, and the S8 gaps it fixes and leaves
 
 - Status: Accepted (2026-11-26), eng/engine-api-api3: phase A, then phase B after S10 merged; the level is 3.
-- Code: ADR-2170, 2171, 2173, 2174, 2175 (phase A); ADR-2176, 2177, 2178, 2179 (phase B); `api/version.hpp`
+- Code: ADR-2170, 2171, 2173, 2174, 2175 (phase A); ADR-2161, 2163, 2180, 2179 (phase B); `api/version.hpp`
   (`kApiLevel` 3), `schemas/tool-catalogue-baseline.json
 - Docs: `docs/api/migration-2-to-3.md` (the client's list), `docs/api/README.md` (default routes, units, route maths)
 
@@ -36,14 +36,14 @@ once, at the end of phase B, with `tools/gen_api.sh --baseline`.
    | 5 | no delay, threshold or offset on routes; `amount` capped at ±8 | fixed, ADR-2175: the engine's chain already had all three; the API now takes it. The ±8 cap stays (it is the hazard range the route audit reasons about) and is documented with `chain.gain` as the way past it |
    | 6 | `render.probe` is a bounding sphere | fixed in phase B, ADR-2179: the rectangle of the node's projected vertices |
    | 7, 8 | default routes, units, op maths undocumented | documented in `docs/api/README.md`: the six defaults with what each moves, units (metres, Euler degrees and the ±360 range, lux/candela/nits, cone degrees, what `emissiveBoost` multiplies), the op order (replace, multiply, add, min, max; creation order within one) and the chain's stages |
-   | 9 | `job.wait` returned while the job still waited for the GPU lock | fixed in phase B, ADR-2178 |
+   | 9 | `job.wait` returned while the job still waited for the GPU lock | fixed in phase B, ADR-2180 |
    | 10 | stale `camera.get` on a host that runs no frames; tools without an output schema | fixed in phase B, ADR-2179: `Engine::settle`, and 37 more output schemas (69 listed without one before phase B, 34 after) |
    | 11 | `asset.get` NOT_FOUND on a copied project | fixed, ADR-2173 |
    | 12 | no calibration from a boost to screen brightness | rejected for the API: it depends on exposure, bloom and the tonemap, and a render measures it exactly; documenting what `emissiveBoost` multiplies is what the API can say |
 
 4. **Phase B** (after S10): job ids unique beyond the process and the client named as it introduced itself
-   (ADR-2176); render provenance, the `avgen-render` manifest, `output.list` and `affected.jobs` (ADR-2177);
-   `job.wait` and the GPU lock wait (ADR-2178); the clean-room S8's stale and silent reads, the probe, the output
+   (ADR-2161); render provenance, the `avgen-render` manifest, `output.list` and `affected.jobs` (ADR-2163);
+   `job.wait` and the GPU lock wait (ADR-2180); the clean-room S8's stale and silent reads, the probe, the output
    schemas and the packaged docs' headers (ADR-2179). Its breaks: job ids `<session uid>/job-N`; the record's,
    result's and submit's top-level `snapshot` removed (it is `provenance.snapshot.path`); a lock-waiting job's
    phase text. Then, in one commit, every tool whose contract changed in either phase gets `since: 3`, `kApiLevel`

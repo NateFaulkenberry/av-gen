@@ -562,11 +562,11 @@ TEST_CASE("engine host jobs: a job waits for the machine lock a live process hol
         std::this_thread::sleep_for(std::chrono::milliseconds{20});
     }
     CHECK(waiting.at("state") == "preparing");
-    CHECK(waiting.at("phase") == "waiting for the GPU lock"); // ADR-2178: a phase of its own
+    CHECK(waiting.at("phase") == "waiting for the GPU lock"); // ADR-2180: a phase of its own
     CHECK(waiting.at("waitingForLock") == true);
     CHECK(waiting.at("lockHolder").get<std::string>().find("other-agent") != std::string::npos);
     CHECK(rig.stats.devices == 0); // the device waits for the lock too
-    // ADR-2178: a wait with a 400 ms timeout does not return while the job waits for somebody else's lock. The holder
+    // ADR-2180: a wait with a 400 ms timeout does not return while the job waits for somebody else's lock. The holder
     // dies (without releasing: reclaimed as stale) after 900 ms, and the wait returns the finished job.
     std::thread killer([&] {
         std::this_thread::sleep_for(std::chrono::milliseconds{900});
@@ -1082,10 +1082,10 @@ TEST_CASE("engine host over a borrowed engine leaves its clock and live control 
     CHECK_FALSE(host.showRunning());
 }
 
-// ---- API level 3, phase B (ADR-2176, ADR-2177) --------------------------------------------------------------------
+// ---- API level 3, phase B (ADR-2161, ADR-2163) --------------------------------------------------------------------
 
 TEST_CASE("job ids are unique beyond the session and the process; another session's id is NOT_FOUND",
-          "[api][jobs][api3][adr2176]") {
+          "[api][jobs][api3][adr2161]") {
     Rig rig("ids");
     const std::string id = rig.start(json{{"range", "0:0.125"}, {"fps", 8}, {"output", "png"}, {"path", "a"}});
     const std::string uid = rig.session->uid();
@@ -1109,7 +1109,7 @@ TEST_CASE("job ids are unique beyond the session and the process; another sessio
 }
 
 TEST_CASE("a render says what it rendered: revisions, document hashes, the transaction and its fate",
-          "[api][jobs][api3][adr2177]") {
+          "[api][jobs][api3][adr2163]") {
     Rig rig("provenance");
     REQUIRE(rig.call("parameter.set", json{{"path", "camera/exposure/compensation"}, {"value", 0.5}}).success);
     const json state = rig.call("project.get_state").result;
@@ -1150,7 +1150,7 @@ TEST_CASE("a render says what it rendered: revisions, document hashes, the trans
 }
 
 TEST_CASE("every output has an avgen-render manifest, and output.list finds it from a fresh session",
-          "[api][jobs][api3][adr2177]") {
+          "[api][jobs][api3][adr2163]") {
     Rig rig("manifest");
     const std::string seq = rig.start(json{{"range", "0:0.5"}, {"fps", 8}, {"output", "png"}, {"path", "renders/seq"}});
     const json seqDone = rig.wait(seq);

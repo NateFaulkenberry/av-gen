@@ -202,7 +202,7 @@ std::optional<JobRecord> JobTable::wait(const std::string& id, std::chrono::mill
                                         const ai::CancelToken* cancel, bool exemptLockWait) const {
     using SteadyClock = std::chrono::steady_clock;
     std::unique_lock lock(mutex_);
-    // ADR-2178: the time the job spends waiting for another process's GPU lock does not use up `timeout`, so a wait
+    // ADR-2180: the time the job spends waiting for another process's GPU lock does not use up `timeout`, so a wait
     // never returns a job that has not started because somebody else's render holds the GPU.
     SteadyClock::duration remaining = timeout;
     auto last = SteadyClock::now();
