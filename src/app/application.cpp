@@ -28,6 +28,7 @@
 #include "app/camera_director.hpp"
 #include "app/world_director.hpp"
 #include "app/examples.hpp"
+#include "app/open_history.hpp"
 #include "assets/video_writer.hpp"
 
 #include <nlohmann/json.hpp>
@@ -6989,18 +6990,23 @@ RenderSettings Application::renderSettingsFromOptions() const {
 Result<void> Application::openAny(const std::filesystem::path& path) {
     // A history that describes a world that is gone is worse than no history: pressing undo would
     // try to restore nodes into a scene that never had them, and the labels would describe edits to
-    // somebody else's project (ADR-092). The nodes the commands were holding go with it.
-    if (panel_ != nullptr) {
-        panel_->editor.reset();
-    }
-    // The commands go with the document they describe, and the new project is clean because it is
-    // exactly as it was stored (ADR-092, ADR-440). Without this a project opened after an edited
-    // one would report itself dirty the moment it appeared.
-    edits_.clearHistory();
-    if (world::isRecipeFile(path)) {
-        return generateWorldFromRecipe(path);
-    }
-    return engine_->loadFile(path);
+    // somebody else's project (ADR-092). The nodes the commands were holding go with it, and the new
+    // project is clean because it is exactly as it was stored (ADR-092, ADR-440).
+    // ADR-2271: but only once the document has gone. A failed open leaves the project as it was, and
+    // its undo history with it.
+    return openThenClearHistory(
+        *engine_, edits_,
+        [&]() -> Result<void> {
+            if (world::isRecipeFile(path)) {
+                return generateWorldFromRecipe(path);
+            }
+            return engine_->loadFile(path);
+        },
+        [this] {
+            if (panel_ != nullptr) {
+                panel_->editor.reset();
+            }
+        });
 }
 
 Result<void> Application::generateWorldFromRecipe(const std::filesystem::path& path) {
