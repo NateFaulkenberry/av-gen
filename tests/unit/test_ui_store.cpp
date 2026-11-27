@@ -139,3 +139,24 @@ TEST_CASE("Jobs and agents are projections", "[ui][store]") {
     CHECK(s.agents.active()->id == "t2");
     CHECK(s.agents.needsYou() == 1);
 }
+
+TEST_CASE("Scratch work may use Advanced only; workspace changes are reported", "[ui][store]") {
+    StudioStore s;
+    s.applyInfo(info(""));
+    CHECK_FALSE(s.setWorkspace(WorkspaceId::Advanced));
+    s.setScratch(true);
+    CHECK(s.setWorkspace(WorkspaceId::Advanced));
+    CHECK_FALSE(s.setWorkspace(WorkspaceId::Edit)); // every other workspace needs a project
+    s.applyInfo(info("", 2)); // a poll with still no project keeps scratch work where it is
+    CHECK(s.workspace.current == WorkspaceId::Advanced);
+    s.setScratch(false);
+    CHECK(s.workspace.current == WorkspaceId::Home);
+
+    std::vector<std::pair<std::string, WorkspaceId>> told;
+    s.onWorkspaceChanged = [&told](const std::string& f, WorkspaceId w) { told.emplace_back(f, w); };
+    s.applyInfo(info("/p/a.json"));
+    REQUIRE(s.setWorkspace(WorkspaceId::Render));
+    REQUIRE(told.size() == 1);
+    CHECK(told[0].first == "/p/a.json");
+    CHECK(told[0].second == WorkspaceId::Render);
+}

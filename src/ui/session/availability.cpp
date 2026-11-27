@@ -73,6 +73,21 @@ Gate AvailabilityCache::gate(std::span<const ToolId> tools) const {
     return combine(gates);
 }
 
+Gate AvailabilityCache::gateByName(std::string_view name) const {
+    for (const ToolId& t : tool::kAll) {
+        if (t.name == name) {
+            return gate(t);
+        }
+    }
+    if (!supported_.contains(name)) {
+        return Gate{GateState::Hidden, "not in this build", {}};
+    }
+    // Registered but not in the generated header: the header is stale (the drift test fails). The engine's answers
+    // still apply.
+    const ToolId unknown{.name = name, .domain = name.substr(0, name.find('.'))};
+    return gate(unknown);
+}
+
 void AvailabilityCache::noteBusy(const ToolId& tool, const ai::ToolError& error) {
     if (error.code != ai::ToolErrorCode::Busy) {
         return;
