@@ -63,13 +63,13 @@ TEST_CASE("New project: an empty world in its own folder, then the music", "[stu
 
     FlowStep s = flow->start();
     REQUIRE(s.kind == StepKind::Call);
-    CHECK(s.call.tool == "project.create");
+    CHECK(s.call.tool.name == "project.create");
     CHECK(s.call.arguments == json{{"path", kTideFile.string()}, {"scene", "empty"}});
 
     s = flow->onCall(CallOutcome::success(
         json{{"name", "Tide Garden"}, {"file", kTideFile.string()}, {"folder", kTideFile.parent_path().string()}}));
     REQUIRE(s.kind == StepKind::Call);
-    CHECK(s.call.tool == "asset.import_audio");
+    CHECK(s.call.tool.name == "asset.import_audio");
     CHECK(s.call.arguments == json{{"file", "/home/someone/Music/tide.wav"}});
 
     s = flow->onCall(CallOutcome::success(json{{"durationSeconds", 161.0}}));
@@ -102,7 +102,7 @@ TEST_CASE("New project: describe it now carries the description to Create", "[st
     r.start = StartingPoint::Describe;
     r.description = "a tide pool garden at dusk";
     auto flow = makeNewProjectFlow(r, SessionFacts{}, nothingExists());
-    REQUIRE(flow->start().call.tool == "project.create");
+    REQUIRE(flow->start().call.tool.name == "project.create");
     const FlowStep s = flow->onCall(CallOutcome::success(json{{"file", kTideFile.string()}}));
     REQUIRE(s.kind == StepKind::Done);
     CHECK(s.done.initialPrompt == "a tide pool garden at dusk");
@@ -141,7 +141,7 @@ TEST_CASE("New project: an existing project is offered, never overwritten", "[st
         CHECK(s.ask.choices.front() == Choice::OpenExisting);
         s = flow->onAnswer(Answer{Choice::OpenExisting, {}});
         REQUIRE(s.kind == StepKind::Call);
-        CHECK(s.call.tool == "project.open");
+        CHECK(s.call.tool.name == "project.open");
         CHECK(s.call.arguments["path"] == kTideFile.string());
         s = flow->onCall(CallOutcome::success(json{{"file", kTideFile.string()}}));
         REQUIRE(s.kind == StepKind::Done);
@@ -186,15 +186,15 @@ TEST_CASE("New project: unsaved work is offered a save first", "[studio][flows]"
         CHECK_THAT(s.ask.body, ContainsSubstring("Save changes to Old before starting a new project?"));
         s = flow->onAnswer(Answer{Choice::Save, {}});
         REQUIRE(s.kind == StepKind::Call);
-        CHECK(s.call.tool == "project.save");
+        CHECK(s.call.tool.name == "project.save");
         s = flow->onCall(CallOutcome::success());
         REQUIRE(s.kind == StepKind::Call);
-        CHECK(s.call.tool == "project.create");
+        CHECK(s.call.tool.name == "project.create");
     }
     SECTION("Don't save") {
         auto flow = makeNewProjectFlow(r, openProject(true), nothingExists());
         (void)flow->start();
-        CHECK(flow->onAnswer(Answer{Choice::DontSave, {}}).call.tool == "project.create");
+        CHECK(flow->onAnswer(Answer{Choice::DontSave, {}}).call.tool.name == "project.create");
     }
     SECTION("Cancel") {
         auto flow = makeNewProjectFlow(r, openProject(true), nothingExists());
@@ -222,10 +222,10 @@ TEST_CASE("New project from an example: open it, then save it as the new project
     const fs::path file = kLocation / "My Lab" / "My Lab.json";
     auto flow = makeNewProjectFlow(r, SessionFacts{}, nothingExists());
     FlowStep s = flow->start();
-    REQUIRE(s.call.tool == "project.open");
+    REQUIRE(s.call.tool.name == "project.open");
     CHECK(s.call.arguments["path"] == r.example.string());
     s = flow->onCall(CallOutcome::success(json{{"file", r.example.string()}}));
-    REQUIRE(s.call.tool == "project.save_as");
+    REQUIRE(s.call.tool.name == "project.save_as");
     CHECK(s.call.arguments["path"] == file.string());
 
     SECTION("saved") {
@@ -249,7 +249,7 @@ TEST_CASE("Open: the close gate, then project.open; warnings carried for the deg
     REQUIRE(s.kind == StepKind::Ask);
     CHECK_THAT(s.ask.body, ContainsSubstring("opening another project"));
     s = flow->onAnswer(Answer{Choice::DontSave, {}});
-    REQUIRE(s.call.tool == "project.open");
+    REQUIRE(s.call.tool.name == "project.open");
     s = flow->onCall(CallOutcome::success(
         json{{"file", file.string()},
              {"warnings", {"audio 'song.wav' not found"}},
@@ -263,7 +263,7 @@ TEST_CASE("Open: the close gate, then project.open; warnings carried for the deg
 TEST_CASE("Open: a failure is the Open-failed sheet, with what to do", "[studio][flows]") {
     const fs::path file = "/p/broken/broken.json";
     auto flow = makeOpenFlow(OpenRequest{file, false}, openProject(false));
-    REQUIRE(flow->start().call.tool == "project.open"); // clean: no question
+    REQUIRE(flow->start().call.tool.name == "project.open"); // clean: no question
     const FlowStep s = flow->onCall(CallOutcome::failure(
         "UNAVAILABLE", "'broken.json' is not valid JSON",
         "nothing changed: the project that was open is still open, unchanged",
@@ -281,7 +281,7 @@ TEST_CASE("Open: a failure is the Open-failed sheet, with what to do", "[studio]
     // Check this project.
     auto check = makeCheckProjectFlow(file);
     FlowStep c = check->start();
-    REQUIRE(c.call.tool == "project.validate");
+    REQUIRE(c.call.tool.name == "project.validate");
     CHECK(c.call.arguments == json{{"path", file.string()}});
     c = check->onCall(CallOutcome::success(json{{"valid", false}, {"findings", json::array()}}));
     REQUIRE(c.kind == StepKind::Done);
@@ -318,7 +318,7 @@ TEST_CASE("Close: the gate, then back to Home", "[studio][flows]") {
 TEST_CASE("Save: an example's first save asks; read-only offers a copy", "[studio][flows]") {
     SECTION("a plain save") {
         auto flow = makeSaveFlow(SaveRequest{}, nothingExists());
-        REQUIRE(flow->start().call.tool == "project.save");
+        REQUIRE(flow->start().call.tool.name == "project.save");
         CHECK(flow->onCall(CallOutcome::success()).kind == StepKind::Done);
     }
     SECTION("an example: save into it, asked every time") {
@@ -328,7 +328,7 @@ TEST_CASE("Save: an example's first save asks; read-only offers a copy", "[studi
         CHECK(s.ask.kind == AskKind::ExampleFirstSave);
         CHECK(s.ask.choices.front() == Choice::SaveACopy); // the safe answer is the default
         s = flow->onAnswer(Answer{Choice::SaveIntoExample, {}});
-        REQUIRE(s.call.tool == "project.save");
+        REQUIRE(s.call.tool.name == "project.save");
         s = flow->onCall(CallOutcome::success());
         REQUIRE(s.kind == StepKind::Done);
         // The answer is never remembered: the next save asks again.
@@ -339,7 +339,7 @@ TEST_CASE("Save: an example's first save asks; read-only offers a copy", "[studi
         auto flow = makeSaveFlow(SaveRequest{true, false}, nothingExists());
         (void)flow->start();
         FlowStep s = flow->onAnswer(Answer{Choice::SaveACopy, copy});
-        REQUIRE(s.call.tool == "project.save_as");
+        REQUIRE(s.call.tool.name == "project.save_as");
         CHECK(s.call.arguments["path"] == copy.string());
         s = flow->onCall(CallOutcome::success(json{{"file", copy.string()}}));
         REQUIRE(s.kind == StepKind::Done);
@@ -377,7 +377,7 @@ TEST_CASE("Save: an example's first save asks; read-only offers a copy", "[studi
 TEST_CASE("Save As goes into a new project folder", "[studio][flows]") {
     auto flow = makeSaveAsFlow(kLocation, "Tide Garden", nothingExists());
     FlowStep s = flow->start();
-    REQUIRE(s.call.tool == "project.save_as");
+    REQUIRE(s.call.tool.name == "project.save_as");
     CHECK(s.call.arguments["path"] == kTideFile.string());
     s = flow->onCall(CallOutcome::success());
     REQUIRE(s.kind == StepKind::Done);
@@ -410,7 +410,7 @@ struct ScriptedPort : ProjectPort {
     std::function<void()> held;
 
     void call(const ToolCall& c, std::function<void(CallOutcome)> done) override {
-        log.push_back("call " + c.tool);
+        log.push_back("call " + std::string(c.tool.name));
         CallOutcome o = outcomes.empty() ? CallOutcome::success() : outcomes.front();
         if (!outcomes.empty()) {
             outcomes.pop_front();
@@ -481,7 +481,7 @@ TEST_CASE("Import copies into the project and never opens", "[studio][flows][imp
         r.files = {"/x/ring.glb", "/x/other.json", "/x/clip.ogg"};
         auto flow = makeImportFlow(r, session);
         FlowStep s = flow->start();
-        REQUIRE(s.call.tool == "asset.import");
+        REQUIRE(s.call.tool.name == "asset.import");
         CHECK(s.call.arguments == json{{"file", "/x/ring.glb"}});
         s = flow->onCall(CallOutcome::success(json{{"id", "asset://project/models/ring.glb"}}));
         REQUIRE(s.kind == StepKind::Done);
@@ -496,12 +496,12 @@ TEST_CASE("Import copies into the project and never opens", "[studio][flows][imp
         r.files = {"/x/mix.wav", "/x/drums.wav", "/x/Drums.wav"};
         auto flow = makeImportFlow(r, session);
         FlowStep s = flow->start();
-        REQUIRE(s.call.tool == "asset.import_audio");
+        REQUIRE(s.call.tool.name == "asset.import_audio");
         s = flow->onCall(CallOutcome::success());
-        REQUIRE(s.call.tool == "audio.import_stem");
+        REQUIRE(s.call.tool.name == "audio.import_stem");
         CHECK(s.call.arguments["key"] == "drums");
         s = flow->onCall(CallOutcome::success());
-        REQUIRE(s.call.tool == "audio.import_stem");
+        REQUIRE(s.call.tool.name == "audio.import_stem");
         CHECK(s.call.arguments["key"] == "drums_2");
         s = flow->onCall(CallOutcome::failure("CONFLICT", "key taken"));
         REQUIRE(s.kind == StepKind::Done);
@@ -518,7 +518,7 @@ TEST_CASE("Import copies into the project and never opens", "[studio][flows][imp
         CHECK(s.ask.kind == AskKind::ReplaceMusic);
         CHECK(s.ask.choices.front() == Choice::AsStem);
         s = flow->onAnswer(Answer{Choice::Replace, {}});
-        CHECK(s.call.tool == "asset.import_audio");
+        CHECK(s.call.tool.name == "asset.import_audio");
     }
     SECTION("everything refused is a failure") {
         ImportRequest r;
