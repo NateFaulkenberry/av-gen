@@ -134,7 +134,8 @@ TEST_CASE("Jobs and agents are projections", "[ui][store]") {
     s.applyJobs(feed);
     CHECK(s.jobs.unfinished == 1);
     REQUIRE(s.jobs.headline.has_value());
-    s.setAgentTasks({{"t1", "brighter", "done", "Orchestrator", 0}, {"t2", "obelisk", "working", "Art", 1}});
+    s.setAgentTasks({{"t1", "brighter", "declined", "Orchestrator", 0, true},
+                     {"t2", "obelisk", "working", "Art", 1, false}});
     REQUIRE(s.agents.active() != nullptr);
     CHECK(s.agents.active()->id == "t2");
     CHECK(s.agents.needsYou() == 1);

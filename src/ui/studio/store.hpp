@@ -147,6 +147,9 @@ struct AgentTask {
     std::string state; // "working", "awaiting decision", "held", "done", "rolled back", ...
     std::string agent; // "Orchestrator", "Art", "Engine"
     int needsYou = 0;
+    // Set by the control plane's projection (A2): the task has ended, however it ended (done, rolled back, failed,
+    // cancelled, rejected, declined). The state's words are for people; this is what code decides with.
+    bool finished = false;
 };
 
 struct AgentsSlice {
