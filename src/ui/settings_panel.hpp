@@ -55,6 +55,10 @@ public:
     std::string settingsFile; // shown in Advanced so a person can find it
     // Persists the settings file. Called after any change, so there is no Save button to forget.
     std::function<void()> onChanged;
+    // ADR-2276: the projects folder (a native folder picker, owned by the host) and manual-only mode.
+    std::function<void()> onChooseProjectsFolder;
+    std::function<void(bool)> onManualOnlyChanged;
+    std::string defaultProjectsFolder; // shown when the setting is empty
 
     void draw(app::Engine& engine);
     // Opens the panel on a section. The AI panel's "Open Settings" button calls this.
