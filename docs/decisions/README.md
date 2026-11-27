@@ -1166,6 +1166,13 @@ confirm the citation you are about to change is your own.
 | [2267](ADR-2267-one-jobs-list-from-three-tables.md) | One jobs list from Studio's three job tables. ui/114-shell | Accepted |
 | [2268](ADR-2268-the-operator-session-and-the-shared-store.md) | The operator session beside the assistant's, and the shared store. ui/114-shell | Accepted |
 | [2269](ADR-2269-workspaces-and-the-command-registry.md) | The workspace registry and the command registry. ui/114-shell | Accepted |
+| [2270](ADR-2270-recent-projects-keep-missing-entries.md) | Recent projects keep missing entries, with last-opened times and the last workspace per project; Export Bundle is not an open. ui/114-project | Accepted |
+| [2271](ADR-2271-a-failed-open-keeps-the-undo-history.md) | A failed open keeps the undo history; it is cleared only once the document is replaced. ui/114-project | Accepted |
+| [2272](ADR-2272-project-flows-are-pure-state-machines.md) | Studio's project flows (New, Open, Close, Save, Save As, Check) are pure state machines behind one port; the landing rules. ui/114-project | Accepted |
+| [2273](ADR-2273-the-application-state-is-derived-from-engine-facts.md) | The application state is derived from session.info and Studio's own few facts. ui/114-project | Accepted |
+| [2274](ADR-2274-import-copies-into-the-project.md) | Import copies into the project; external assets and bundling are the engine's word, or not in this build. ui/114-project | Accepted |
+| [2275](ADR-2275-homes-data-model.md) | Home's data model: Recent, Continue, the examples catalogue, Start here. ui/114-project | Accepted |
+| [2276](ADR-2276-studio-project-settings.md) | Where new projects go, and manual-only mode, are settings. ui/114-project | Accepted |
 | [2292](ADR-2292-the-kit-and-its-decisions.md) | The kit's components (chips, gated items, empty states, error blocks, segmented control) and their decisions tested without ImGui: the region plan per size class, status-bar fitting, the toast fade, one app-modal. ui/114-shell | Accepted |
 | [2293](ADR-2293-the-studio-shell.md) | The Studio shell: one kept-alive dock tree per workspace, Advanced hosting the legacy panels, scratch work, landing, a project bar and a status bar of engine facts, toasts and the notification centre, a 1280 x 720 minimum window. ui/114-shell | Accepted |
 | [2294](ADR-2294-menus-and-keys-are-the-command-registry.md) | The menus and the global keys are the command registry (ControlPanel::draw split; bare O, S and E retired; Edit bound to the one EditSystem); the Help scan reads the registry. ui/114-shell | Accepted |
