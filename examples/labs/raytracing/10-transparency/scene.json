@@ -131,38 +131,13 @@
   },
   {
    "name": "pane",
-   "kind": "procedural",
+   "kind": "gltf",
+   "asset": "../media/pane.gltf",
    "position": [
     -1.8,
     1.0,
     1.2
-   ],
-   "procedural": {
-    "source": {
-     "kind": "box",
-     "size": [
-      1.2,
-      1.2,
-      0.02
-     ],
-     "subdivisions": 1
-    },
-    "distribution": {
-     "kind": "single"
-    },
-    "castsShadow": true,
-    "material": {
-     "baseColor": [
-      0.6,
-      0.8,
-      1.0
-     ],
-     "roughness": 0.1,
-     "metallic": 0.0,
-     "alphaMode": "blend",
-     "opacity": 0.35
-    }
-   }
+   ]
   }
  ]
 }

@@ -164,14 +164,15 @@ def region_luminance(f, pick, a, b, tol, source='rgb'):
 
 def check_01(f):
     t = f.traced()
-    spreads = []
-    for i in range(1, 7):  # the mirror (roughness 0) reflects the lamp as a point: its spread is not a lobe
-        m = mask_of(t['id'], PROCEDURAL + 4 + 2 * i)
-        l = lum(t['rgb'])[m]
-        peak = np.percentile(l, 99.5)
-        spreads.append(float((l > 0.5 * peak).mean()))
-    mono = all(spreads[k + 1] >= spreads[k] - 0.01 for k in range(len(spreads) - 1))
-    return [('highlight spread, roughness 0.1 -> 1', spreads, 'non-decreasing (0.01 slack)', mono)] + \
+    peaks, widths = [], []
+    for i in range(7):  # the metal row: no diffuse, so a sphere's brightest texels are its lamp highlight
+        l = lum(t['rgb'])[mask_of(t['id'], PROCEDURAL + 5 + 2 * i)]
+        peaks.append(float(l.max()))
+        widths.append(int((l > 0.25 * l.max()).sum()))
+    falls = all(peaks[k + 1] <= peaks[k] for k in range(6))
+    widens = all(widths[k + 1] >= widths[k] for k in range(6))
+    return [('metal highlight peak, roughness 0 -> 1', [round(p, 3) for p in peaks], 'non-increasing', falls),
+            ('metal highlight width (px above 25% of peak)', widths, 'non-decreasing', widens)] + \
         depth_agreement(f, within=0.01, need=0.98, solo=0.01)
 
 
@@ -288,19 +289,24 @@ def check_13(f):
 def check_14(f):
     r, hy = f.gpu('raster'), f.gpu('hybrid')
     tower = mask_of(r['id'], PROCEDURAL + 0)
-    from_shift = lambda m, dy, dx: np.roll(np.roll(m, dy, 0), dx, 1)
-    grow = tower.copy()
-    shrink = tower.copy()
+    htower = mask_of(hy['id'], PROCEDURAL + 0)
+    flips = tower ^ htower
+    shift = lambda m, dy, dx: np.roll(np.roll(m, dy, 0), dx, 1)
+    grow, shrink = tower.copy(), tower.copy()
     for dy in (-2, -1, 0, 1, 2):
         for dx in (-2, -1, 0, 1, 2):
-            grow |= from_shift(tower, dy, dx)
-            shrink &= from_shift(tower, dy, dx)
-    band = grow & ~shrink
+            grow |= shift(tower, dy, dx)
+            shrink &= shift(tower, dy, dx)
+    # A halo is a difference in the band that is NOT a silhouette pixel decided the other way: the raster tests a
+    # pixel's centre, the hybrid takes the majority of its samples (ADR-2256), and a pixel the edge halves can go
+    # either way. Those flips are counted on their own.
+    band = grow & ~shrink & ~flips
     lr, lh = lum(r['rgb'])[band], lum(hy['rgb'])[band]
     err = float(np.abs(lh - lr).mean() / max(lr.mean(), 1e-9))
-    inner = shrink
-    ierr = float(np.abs(lum(hy['rgb'])[inner] - lum(r['rgb'])[inner]).mean() / max(lum(r['rgb'])[inner].mean(), 1e-9))
-    return [('edge band |hybrid - raster| / raster', err, '< 0.02', err < 0.02),
+    ierr = float(np.abs(lum(hy['rgb'])[shrink] - lum(r['rgb'])[shrink]).mean() / max(lum(r['rgb'])[shrink].mean(), 1e-9))
+    share = float(flips.sum() / max(tower.sum(), 1))
+    return [('edge band (silhouette flips excluded) |hybrid - raster| / raster', err, '< 0.02', err < 0.02),
+            ('silhouette pixels decided differently / tower pixels', share, '<= 0.005', share <= 0.005),
             ('tower interior |hybrid - raster| / raster', ierr, '< 0.01', ierr < 0.01)]
 
 

@@ -251,10 +251,13 @@ def build(out):
     png(os.path.join(media, 'leaf.png'), 64, 64,
         lambda x, y: (60, 150, 50, 255 if (x - 32) ** 2 / 900.0 + (y - 32) ** 2 / 500.0 < 1.0 else 0), alpha=True)
     def sky(u, v):
+        # smooth (an IBL's prefilter has nothing to blur away) but not symmetric, so the rotation shows
         el = (0.5 - v) * math.pi
-        sun = math.exp(-((u - 0.25) ** 2 + (v - 0.3) ** 2) * 400.0) * 40.0
-        base = 0.2 + 0.8 * max(0.0, math.sin(el))
-        return (0.3 * base + sun, 0.45 * base + sun * 0.9, 0.9 * base + sun * 0.7) if el > 0 else (0.08, 0.07, 0.06)
+        warm = 0.5 + 0.5 * math.cos(2 * math.pi * u)
+        base = 0.25 + 0.75 * max(0.0, math.sin(el))
+        if el <= 0:
+            return (0.08, 0.07, 0.06)
+        return (base * (0.4 + 0.8 * warm), base * (0.5 + 0.3 * warm), base * (1.0 - 0.5 * warm))
     rgbe(os.path.join(media, 'sky.hdr'), 128, 64, sky)
 
     # glTF: textured quads (case 7) and the leaf cards (case 10)
@@ -277,6 +280,10 @@ def build(out):
          images=['leaf.png'],
          materials=[{'name': 'leaf', 'alphaMode': 'MASK', 'alphaCutoff': 0.5, 'doubleSided': True,
                      'pbrMetallicRoughness': {'baseColorTexture': {'index': 0}, 'metallicFactor': 0.0}}])
+    gltf(os.path.join(media, 'pane.gltf'), [quad(0.6, 0.6, 0)], [{'mesh': 0, '_root': True}],
+         materials=[{'name': 'glass', 'alphaMode': 'BLEND', 'doubleSided': True,
+                     'pbrMetallicRoughness': {'baseColorFactor': [0.6, 0.8, 1.0, 0.35], 'metallicFactor': 0.0,
+                                              'roughnessFactor': 0.1}}])
     # glTF: a two-bone bar that bends (case 11)
     rings, positions, normals, uvs, joints, weights, indices = 9, [], [], [], [], [], []
     for r in range(rings):
@@ -341,7 +348,7 @@ def build(out):
     lights = []
     for i in range(200):
         lights.append(light('p%03d' % i, 'point', position=[-9.5 + (i % 20) * 1.0, 1.2, -9.5 + (i // 20) * 2.0],
-                            color=[1.0, 0.6 + 0.4 * ((i * 7) % 5) / 4.0, 0.5], intensity=1.5, range=4.0,
+                            color=[1.0, 0.6 + 0.4 * ((i * 7) % 5) / 4.0, 0.5], intensity=1.5, range=2.0,
                             castsShadow=False))
     nodes = [proc('street', (0.0, -0.05, -0.5), box(24.0, 0.1, 24.0), mat((0.6, 0.6, 0.6), 0.95))]
     cases['04-many-lights'] = (scene('multiple lights', camera([0.0, 9.0, 12.0], [0.0, 0.0, -2.0], 55.0), env(), nodes,
@@ -393,8 +400,8 @@ def build(out):
                            project('normals and scale', 32, 2))
 
     # 9 environment lighting: the HDR map, rotated
-    nodes = [proc('grey-ball', (0.0, 1.0, 0.0), sphere(1.0, 64, 32), mat((0.5, 0.5, 0.5), 1.0)),
-             proc('ground', (0.0, -0.05, 0.0), box(12.0, 0.1, 12.0), mat((0.4, 0.4, 0.4), 1.0))]
+    # no ground: the raster's IBL is unshadowed, so an occluder under the ball would be a difference of method
+    nodes = [proc('grey-ball', (0.0, 1.0, 0.0), sphere(1.0, 64, 32), mat((0.5, 0.5, 0.5), 1.0))]
     cases['09-environment'] = (scene('environment lighting', camera([0.0, 1.5, 5.0], [0.0, 1.0, 0.0], 45.0),
                                      env(map='../media/sky.hdr', lightFromEnvironment=True, intensity=1.0,
                                          skyIntensity=1.0, skybox=True, rotation=40.0), nodes,
@@ -406,9 +413,7 @@ def build(out):
     nodes = [proc('ground', (0.0, -0.05, 0.0), box(12.0, 0.1, 12.0), mat((0.5, 0.5, 0.5), 0.9)),
              proc('back-wall', (0.0, 1.5, -2.0), box(8.0, 3.0, 0.1), mat((0.9, 0.85, 0.3), 0.8)),
              {'name': 'leaves', 'kind': 'gltf', 'asset': '../media/leaves.gltf', 'position': [0.0, 0.0, 0.0]},
-             {'name': 'pane', 'kind': 'procedural', 'position': [-1.8, 1.0, 1.2], 'procedural': {
-                 'source': box(1.2, 1.2, 0.02), 'distribution': {'kind': 'single'}, 'castsShadow': True,
-                 'material': mat((0.6, 0.8, 1.0), 0.1, alphaMode='blend', opacity=0.35)}}]
+             {'name': 'pane', 'kind': 'gltf', 'asset': '../media/pane.gltf', 'position': [-1.8, 1.0, 1.2]}]
     cases['10-transparency'] = (scene('transparency', camera([0.0, 1.2, 5.5], [0.0, 1.0, 0.0], 45.0), env(), nodes, key),
                                 project('transparency', 32, 2))
 
