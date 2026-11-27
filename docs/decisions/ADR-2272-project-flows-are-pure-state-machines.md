@@ -40,3 +40,23 @@ in place with a first-save prompt, and the Open-failed sheet. Each is several Se
 ## Revisit triggers
 
 - U-IA-2 (`project.create {from}`), which would make Start from an example one call.
+
+## Amendment (Phase B step 2): the flows bound to the operator session
+
+- Code: `ui/studio/project_controller.*`; `Application::initProjectExperience`; File > New in `app/application.cpp`
+
+1. `ProjectController` is the flows' port. A Call is `SessionClient::call(id, args, {.onDone})` on the operator
+   session, its `api::CallResult` converted to a `CallOutcome` with the wire error code. A question waits in
+   `pendingAsk()` until a sheet answers it. Every continuation holds a weak token. Tool names are generated ids
+   (ADR-2261), never strings.
+2. At the end of a flow: Recent records the open (`RecentFiles::opened`); the host's `becameCurrent` hook does what a
+   project that became current needs in Studio (render settings, outputs, title, the dirty-attribution window); the
+   landing rule sets the workspace; a failure is a sheet and a notification. Before `project.save` and
+   `project.save_as` the host writes its outputs into the engine (`beforeWrite`).
+3. A project made current outside the controller (the legacy menus, `--project`, the assistant) lands by the same
+   rule; the assistant's opens and closes are notices that name it. The controller remembers the workspace each
+   project is left in and reads `project.get_state` once per revision for Overview.
+4. File > New opens the New-project sheet: a project at a path, never untitled work (plan Q-N2, D5). The default
+   projects folder is the operator session's write root; it is made on the first create in it.
+5. Starting a project from an example is offered only once `project.save_as` is self-contained (API level 3):
+   `kStartFromExampleAvailable` is false on this level, and the surfaces say why.

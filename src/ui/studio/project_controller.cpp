@@ -1,0 +1,464 @@
+#include "ui/studio/project_controller.hpp"
+
+#include "ai/tool_api.hpp"
+#include "ui/session/operator_session.hpp"
+#include "ui/session/tool_ids.gen.hpp"
+
+#include <cctype>
+#include <system_error>
+#include <utility>
+
+namespace avgen::ui::studio {
+
+using nlohmann::json;
+namespace fs = std::filesystem;
+namespace tool = session::tool;
+
+namespace {
+
+CallOutcome outcomeOf(const api::CallResult& r) {
+    if (r.success) {
+        return CallOutcome::success(r.result.is_null() ? json::object() : r.result);
+    }
+    if (!r.error) {
+        return CallOutcome::failure("INTERNAL", r.summary.empty() ? std::string("the call failed") : r.summary);
+    }
+    return CallOutcome::failure(ai::toolErrorCodeName(r.error->code), r.error->message, r.error->recovery,
+                                r.error->details);
+}
+
+Severity severityOf(const FlowFailure& f) {
+    return f.kind == FailureKind::InvalidRequest ? Severity::Warning : Severity::Error;
+}
+
+std::string stemOf(const fs::path& p) { return p.stem().string(); }
+
+} // namespace
+
+// The flows' port: the operator session's client, the controller's question slot, and the host's reset.
+class ProjectController::Port final : public ProjectPort {
+public:
+    explicit Port(ProjectController& owner) : owner_(&owner) {}
+
+    void call(const ToolCall& c, std::function<void(CallOutcome)> done) override {
+        if (c.tool == tool::project_save || c.tool == tool::project_save_as) {
+            if (owner_->hooks_.beforeWrite) {
+                owner_->hooks_.beforeWrite();
+            }
+        }
+        if (c.tool == tool::project_open || c.tool == tool::project_create) {
+            const std::string path = c.arguments.value("path", std::string{});
+            owner_->openingName_ = stemOf(path);
+        }
+        if (c.tool == tool::project_create) {
+            // The default projects folder is made on demand (it is the operator session's write root from start-up).
+            const fs::path file = c.arguments.value("path", std::string{});
+            if (file.parent_path().parent_path() == owner_->settings_.projectsLocation) {
+                (void)session::ensureFolder(owner_->settings_.projectsLocation);
+            }
+        }
+        std::weak_ptr<bool> alive = owner_->alive_;
+        session::CallSpec spec;
+        spec.onDone = [alive, done = std::move(done)](const api::CallResult& r) {
+            if (alive.lock()) {
+                done(outcomeOf(r));
+            }
+        };
+        (void)owner_->client_->call(c.tool, c.arguments, std::move(spec));
+    }
+
+    void ask(const Ask& a, std::function<void(Answer)> done) override {
+        owner_->ask_ = a;
+        owner_->answerTo_ = std::move(done);
+    }
+
+    void host(HostAction action, std::function<void(CallOutcome)> done) override {
+        switch (action) {
+        case HostAction::ClearSession:
+            owner_->closingOurselves_ = true;
+            if (owner_->hooks_.clearSession) {
+                owner_->hooks_.clearSession();
+                done(CallOutcome::success());
+            } else {
+                done(CallOutcome::failure("UNSUPPORTED", "this Studio cannot close a project"));
+            }
+            return;
+        }
+    }
+
+    void finished(const FlowStep& last) override { owner_->finished(last); }
+
+private:
+    ProjectController* owner_;
+};
+
+ProjectController::ProjectController(session::SessionClient& client, StudioStore& store, app::RecentFiles& recent,
+                                     std::vector<app::ExampleInfo> examples, ProjectSettings settings,
+                                     ProjectHooks hooks)
+    : client_(&client)
+    , store_(&store)
+    , recent_(&recent)
+    , examples_(std::move(examples))
+    , settings_(std::move(settings))
+    , hooks_(std::move(hooks))
+    , alive_(std::make_shared<bool>(true))
+    , port_(std::make_unique<Port>(*this))
+    , runner_(*port_) {
+    for (const app::ExampleInfo& e : examples_) {
+        exampleFiles_.push_back(e.file.lexically_normal());
+    }
+    if (!hooks_.exists) {
+        hooks_.exists = [](const fs::path& p) {
+            std::error_code ec;
+            return fs::exists(p, ec);
+        };
+    }
+    if (!hooks_.now) {
+        hooks_.now = [] { return std::int64_t{0}; };
+    }
+    store_->prefs.manualOnly = settings_.manualOnly;
+}
+
+ProjectController::~ProjectController() { alive_.reset(); }
+
+bool ProjectController::isExample(const fs::path& file) const {
+    const fs::path n = file.lexically_normal();
+    for (const fs::path& e : exampleFiles_) {
+        if (e == n) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void ProjectController::setManualOnly(bool on) {
+    settings_.manualOnly = on;
+    store_->prefs.manualOnly = on;
+}
+
+SessionFacts ProjectController::sessionFacts() const {
+    SessionFacts f;
+    f.projectOpen = store_->session.projectOpen();
+    f.dirty = store_->session.dirty();
+    f.projectName = stemOf(store_->session.project.file);
+    f.hasAudio = projectState_.is_object() && projectState_.value("hasAudio", false);
+    return f;
+}
+
+bool ProjectController::start(std::unique_ptr<ProjectFlow> flow, const char* what) {
+    if (runner_.busy()) {
+        return false;
+    }
+    failure_.reset();
+    running_ = what;
+    return runner_.run(std::move(flow));
+}
+
+bool ProjectController::newProject(NewProjectRequest request) {
+    if (request.location.empty()) {
+        request.location = settings_.projectsLocation;
+    }
+    return start(makeNewProjectFlow(std::move(request), sessionFacts(), hooks_.exists), "new");
+}
+
+bool ProjectController::open(const fs::path& file, bool example) {
+    return start(makeOpenFlow(OpenRequest{file, example || isExample(file)}, sessionFacts()), "open");
+}
+
+bool ProjectController::openRecent(const fs::path& file) {
+    if (app::RecentFiles::presence(app::RecentEntry{file, {}}) == app::RecentPresence::Missing) {
+        FlowFailure f;
+        f.kind = FailureKind::OpenFailed;
+        f.title = "Couldn't find " + stemOf(file);
+        f.error = ToolError{"NOT_FOUND", "The project is not where it was: the drive or folder may have moved",
+                            "Locate it, or remove it from Recent", json{{"path", file.string()}}};
+        f.path = file;
+        failure_ = f;
+        return false;
+    }
+    return open(file);
+}
+
+bool ProjectController::close() { return start(makeCloseFlow(sessionFacts()), "close"); }
+
+bool ProjectController::save() {
+    SaveRequest r;
+    r.example = isExample(store_->session.project.file);
+    r.readOnly = store_->session.projectOpen() && !store_->session.project.writable;
+    return start(makeSaveFlow(r, hooks_.exists), "save");
+}
+
+bool ProjectController::saveAs(const fs::path& location, const std::string& name) {
+    return start(makeSaveAsFlow(location.empty() ? settings_.projectsLocation : location, name, hooks_.exists),
+                 "saveAs");
+}
+
+bool ProjectController::importFiles(ImportRequest request) {
+    return start(makeImportFlow(std::move(request), sessionFacts()), "import");
+}
+
+bool ProjectController::check(const fs::path& file) { return start(makeCheckProjectFlow(file), "check"); }
+
+bool ProjectController::locate(const fs::path& from, const fs::path& to) {
+    if (!recent_->relocate(from, to)) {
+        return false;
+    }
+    (void)recent_->save();
+    return true;
+}
+
+bool ProjectController::removeRecent(const fs::path& file) {
+    if (!recent_->remove(file)) {
+        return false;
+    }
+    (void)recent_->save();
+    return true;
+}
+
+void ProjectController::answer(Answer a) {
+    if (!ask_ || !answerTo_) {
+        return;
+    }
+    ask_.reset();
+    auto to = std::move(answerTo_);
+    answerTo_ = nullptr;
+    to(std::move(a));
+}
+
+void ProjectController::dismissFailure() {
+    failure_.reset();
+    if (lastOpen_ && lastOpen_->error) {
+        lastOpen_.reset();
+    }
+}
+
+bool ProjectController::takeReopenSheet() {
+    const bool r = reopenSheet_;
+    reopenSheet_ = false;
+    return r;
+}
+
+void ProjectController::landOn(const fs::path& file, bool created) {
+    LandingInput in;
+    in.created = created;
+    in.manualOnly = settings_.manualOnly;
+    in.lastWorkspace = recent_->lastWorkspace(file);
+    const shell::WorkspaceDef* def = shell::findWorkspace(landingWorkspace(in));
+    (void)store_->setWorkspace(def != nullptr ? def->id : shell::WorkspaceId::Overview);
+    lastWorkspace_ = store_->workspace.current;
+}
+
+void ProjectController::finished(const FlowStep& step) {
+    const std::string what = std::move(running_);
+    running_.clear();
+    openingName_.reset();
+    ask_.reset();
+    answerTo_ = nullptr;
+    const auto now = Clock::now();
+    switch (step.kind) {
+    case StepKind::Done: {
+        const FlowDone& d = step.done;
+        if (d.home) {
+            lastOpen_.reset();
+            break;
+        }
+        if (!d.findings.is_null()) {
+            check_ = d.findings;
+        }
+        if (!d.imported.empty()) {
+            store_->notify({.severity = Severity::Success,
+                            .title = "Imported " + std::to_string(d.imported.size()) + " file(s) into the project",
+                            .source = "Project"},
+                           now);
+        }
+        for (const FlowFailure& r : d.refused) {
+            store_->notify({.severity = Severity::Warning, .title = r.title, .body = r.error.message,
+                            .source = "Project"},
+                           now);
+        }
+        for (const std::string& n : d.notices) {
+            store_->notify({.severity = Severity::Warning, .title = n, .source = "Project"}, now);
+        }
+        const bool becomesCurrent = what == "new" || what == "open" || what == "saveAs" ||
+                                    (what == "save" && !d.file.empty());
+        if (becomesCurrent && !d.file.empty()) {
+            recent_->opened(d.file, hooks_.now());
+            (void)recent_->save();
+            if (hooks_.becameCurrent) {
+                hooks_.becameCurrent(d.file);
+            }
+            expectedFile_ = d.file.lexically_normal().string();
+            if (what == "new" || what == "open") {
+                OpenRecord rec;
+                rec.file = d.file;
+                rec.warnings = d.warnings;
+                rec.unresolved = d.unresolved;
+                lastOpen_ = rec;
+                degradedDismissed_ = false;
+                landOn(d.file, d.created);
+            }
+        } else if (what == "save" && hooks_.becameCurrent && !store_->session.project.file.empty()) {
+            hooks_.becameCurrent(store_->session.project.file);
+        }
+        if (what == "save" || what == "saveAs") {
+            store_->notify({.severity = Severity::Success, .title = "Saved", .source = "Project", .toast = true},
+                           now);
+        }
+        if (d.initialPrompt && hooks_.initialPrompt) {
+            hooks_.initialPrompt(*d.initialPrompt);
+        }
+        break;
+    }
+    case StepKind::Failed:
+        if (step.failure.kind == FailureKind::OpenFailed) {
+            OpenRecord rec;
+            rec.file = step.failure.path;
+            rec.error = step.failure.error;
+            lastOpen_ = rec;
+        }
+        failure_ = step.failure;
+        store_->notify({.severity = severityOf(step.failure),
+                        .title = step.failure.title,
+                        .body = step.failure.error.message,
+                        .source = "Project",
+                        .toast = false},
+                       now);
+        break;
+    case StepKind::Cancelled:
+        if (step.cancelReason == "chooseAnotherName") {
+            reopenSheet_ = true;
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+void ProjectController::service() {
+    const SessionSlice& s = store_->session;
+    if (!s.known) {
+        return;
+    }
+    const std::string file = s.projectOpen() ? fs::path(s.project.file).lexically_normal().string() : std::string{};
+    if (file != lastFile_) {
+        if (file.empty()) {
+            if (wasOpen_ && !closingOurselves_ && !runner_.busy() && hooks_.otherActor) {
+                if (std::string who = hooks_.otherActor(); !who.empty()) {
+                    closedBy_ = std::move(who);
+                }
+            }
+        } else if (file == expectedFile_) {
+            expectedFile_.clear(); // ours: it has landed already
+        } else if (!runner_.busy()) {
+            // Opened elsewhere (the legacy menus, --project, the assistant): it lands by the same rule, and says who
+            // when it was not the person.
+            lastOpen_.reset();
+            degradedDismissed_ = false;
+            landOn(file, false);
+            if (hooks_.otherActor) {
+                if (std::string who = hooks_.otherActor(); !who.empty()) {
+                    who[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(who[0])));
+                    store_->notify({.severity = Severity::Info, .title = who + " opened " + stemOf(file),
+                                    .source = "Project"},
+                                   Clock::now());
+                }
+            }
+        }
+        lastFile_ = file;
+        wasOpen_ = !file.empty();
+        closingOurselves_ = false;
+        projectState_ = nullptr;
+        stateKey_ = 0;
+    }
+    // The workspace each project was left in (plan Q-N8), for its next landing.
+    if (!file.empty() && store_->workspace.current != lastWorkspace_) {
+        lastWorkspace_ = store_->workspace.current;
+        if (lastWorkspace_ != shell::WorkspaceId::Home && lastWorkspace_ != shell::WorkspaceId::Perform) {
+            recent_->setLastWorkspace(file, std::string(shell::workspace(lastWorkspace_).key));
+            (void)recent_->save();
+        }
+    }
+    // project.get_state for Overview, once per project revision; never in steady state.
+    if (!file.empty()) {
+        const std::uint64_t key = (s.generation << 40) ^ (s.revisions.project << 20) ^ s.revisions.scene ^ 1;
+        if (key != stateKey_ && !stateInFlight_) {
+            stateKey_ = key;
+            stateInFlight_ = true;
+            std::weak_ptr<bool> alive = alive_;
+            session::CallSpec spec;
+            spec.onDone = [this, alive](const api::CallResult& r) {
+                if (!alive.lock()) {
+                    return;
+                }
+                stateInFlight_ = false;
+                if (r.success) {
+                    projectState_ = r.result;
+                }
+            };
+            (void)client_->call(tool::project_get_state, json::object(), std::move(spec));
+        }
+    }
+}
+
+StudioFacts ProjectController::studioFacts() const {
+    StudioFacts f;
+    f.opening = openingName_;
+    f.lastOpen = lastOpen_;
+    f.degradedDismissed = degradedDismissed_;
+    f.saving = running_ == "save" || running_ == "saveAs";
+    if (failure_ && failure_->kind == FailureKind::SaveFailed) {
+        f.saveError = failure_->error;
+    }
+    f.closedBy = closedBy_;
+    f.exampleFiles = exampleFiles_;
+    f.scratchRun = hooks_.scratch && hooks_.scratch();
+    f.perform = store_->show.performanceMode;
+    f.jobsActive = static_cast<int>(store_->jobs.unfinished);
+    f.agentTasksActive = store_->agents.active() != nullptr ? 1 : 0;
+    return f;
+}
+
+AppState ProjectController::appState(bool compiling) const {
+    StudioFacts f = studioFacts();
+    f.compiling = compiling;
+    return deriveAppState(store_->session.known ? infoJsonFromStore(*store_) : json(nullptr), f);
+}
+
+HomeModel ProjectController::home(ExampleFilter filter) const {
+    HomeOptions o;
+    o.now = hooks_.now();
+    o.home = settings_.home;
+    o.projectsLocation = settings_.projectsLocation;
+    o.filter = filter;
+    o.manualOnly = settings_.manualOnly;
+    return buildHome(recent_->entries(), examples_, o);
+}
+
+json infoJsonFromStore(const StudioStore& store) {
+    const SessionSlice& s = store.session;
+    json project{{"state", s.project.state},
+                 {"file", s.project.file.empty() ? json(nullptr) : json(s.project.file)},
+                 {"folder", s.project.folder.empty() ? json(nullptr) : json(s.project.folder)},
+                 {"writable", s.project.writable},
+                 {"hasComposition", s.project.hasComposition}};
+    json show{{"active", store.show.active},
+              {"reasons", store.show.reasons},
+              {"remainingSeconds", store.show.remainingSeconds ? json(*store.show.remainingSeconds) : json(nullptr)},
+              {"gpuLock", nullptr}};
+    if (store.show.gpuLock) {
+        const session::GpuLockView& g = *store.show.gpuLock;
+        show["gpuLock"] = json{{"held", g.held},
+                               {"contended", g.contended},
+                               {"holder", g.holderName.empty() && g.holderPid == 0
+                                              ? json(nullptr)
+                                              : json{{"pid", g.holderPid}, {"name", g.holderName}}}};
+    }
+    return json{{"project", std::move(project)},
+                {"revisions", {{"project", s.revisions.project},
+                               {"scene", s.revisions.scene},
+                               {"savedAt", s.revisions.savedAt},
+                               {"dirty", s.revisions.dirty}}},
+                {"show", std::move(show)}};
+}
+
+} // namespace avgen::ui::studio
