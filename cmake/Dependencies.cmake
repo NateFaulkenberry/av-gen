@@ -145,6 +145,32 @@ CPMAddPackage(
 set(CMAKE_CXX_STANDARD "${_avgen_saved_cxx_standard}")
 unset(_avgen_saved_cxx_standard)
 
+# ---- recastnavigation (Recast + Detour: the navmesh for authored geometry) ----------------------
+# ADR-2221 (115, the owner approved v1.6.0 on 2026-11-26). Fetched by the build, pinned by version AND
+# by the archive's SHA-256, never vendored. zlib licence. Only the `Recast` and `Detour` targets are
+# linked; the repository's other libraries (DetourCrowd, DetourTileCache, DebugUtils) are configured by
+# its CMakeLists but, being EXCLUDE_FROM_ALL and never linked, are never built. Its demo, tests and
+# examples are off. C++98 code, compiled as SYSTEM so AV Gen's warning flags do not apply to it.
+# 32-bit polygon refs: DT_POLYREF64 makes Detour's tile data misaligned for its 8-byte dtLink (UBSan, found
+# on this branch's first run), and the composition sizes maxTiles to the tiles actually built, so a
+# city of ~300 non-empty tiles still leaves 13 bits (8,192 polygons) per tile.
+CPMAddPackage(
+    NAME recastnavigation
+    VERSION 1.6.0
+    URL https://github.com/recastnavigation/recastnavigation/archive/refs/tags/v1.6.0.tar.gz
+    URL_HASH SHA256=d48ca0121962fa0639502c0f56c4e3ae72f98e55d88727225444f500775c0074
+    SYSTEM YES EXCLUDE_FROM_ALL YES
+    OPTIONS "RECASTNAVIGATION_DEMO OFF" "RECASTNAVIGATION_TESTS OFF" "RECASTNAVIGATION_EXAMPLES OFF"
+            "RECASTNAVIGATION_DT_POLYREF64 OFF"   # stated, so a build tree that cached ON is corrected
+            "CMAKE_POLICY_VERSION_MINIMUM 3.5") # its cmake_minimum_required(3.1) predates CMake 4
+# The nightly UBSan job instruments engine targets only (avgen_set_warnings); Recast and Detour are third-party
+# code the engine now calls into on every navmesh build and query, so they are instrumented too.
+if(AVGEN_ENABLE_UBSAN AND NOT AVGEN_ENABLE_ASAN AND NOT MSVC)
+    foreach(_avgen_recast_target Recast Detour)
+        target_compile_options(${_avgen_recast_target} PRIVATE -fsanitize=undefined -fno-omit-frame-pointer)
+    endforeach()
+endif()
+
 # ---- OpenImageDenoise (path-tracer denoise) ----------------------------------------------------
 # ADR-353. Prebuilt macOS arm64 archive, SHA256-pinned, exactly as Dawn is -- and for a sharper
 # reason than Dawn's. OIDN's CPU device cannot be built from source without TWO things this project
