@@ -335,3 +335,17 @@ TEST_CASE("a holdout trace becomes a traced frame: the surface where most sample
     REQUIRE(none.valid());
     for (const glm::vec4& rd : none.radianceDepth) CHECK(rd.w <= 0.0f);
 }
+
+TEST_CASE("the raster's fallback hemisphere is reported, not silently missing from the trace",
+          "[unit][pathtrace][coverage][adr2258]") {
+    scene::Scene s = rasterOwnedScene(); // no map, no analytic sky
+    REQUIRE(s.environment.fallbackAmbient);
+    const pathtrace::Snapshot on = pathtrace::buildSnapshot(s);
+    REQUIRE(row(on, "fallback ambient") != nullptr);
+    CHECK(row(on, "fallback ambient")->support == pathtrace::Support::Unsupported);
+    s.environment.fallbackAmbient = false; // the control: a scene that asks for none has nothing to report
+    CHECK(row(pathtrace::buildSnapshot(s), "fallback ambient") == nullptr);
+    s.environment.fallbackAmbient = true;
+    s.environment.sky.enabled = true; // with an IBL the raster has no fallback either
+    CHECK(row(pathtrace::buildSnapshot(s), "fallback ambient") == nullptr);
+}

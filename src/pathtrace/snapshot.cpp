@@ -224,6 +224,17 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
         break;
     case Environment::Lighting::Background: break;
     }
+    // ADR-2258: with no IBL (no map, no analytic sky) the raster adds a constant blue hemisphere to every lit surface
+    // (pbr_shade.wgsl's fallback, ADR-1882) unless the scene turns it off or authored reflection bands replace it. It
+    // is a shading term, not light, and the trace has only the background: said, not silently dropped.
+    if (snap.environment.lighting() == Environment::Lighting::Background && scene.environment.fallbackAmbient &&
+        !scene.environment.bands.enabled) {
+        snap.capabilities.note("fallback ambient", Support::Unsupported,
+                               "the raster's constant hemisphere for a scene with no IBL (ADR-1882) is a shading term, "
+                               "not light: the trace is lit by the background colour only. Set "
+                               "environment.fallbackAmbient false for parity",
+                               1);
+    }
     if (scene.environment.environmentMap != scene::kInvalidTexture &&
         snap.environment.lighting() != Environment::Lighting::Map) {
         snap.capabilities.note("environment map", Support::Unsupported,

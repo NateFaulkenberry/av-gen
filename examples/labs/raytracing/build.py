@@ -159,7 +159,10 @@ def quad(half_w, half_h, material):
 
 def env(**kw):
     e = {'background': [0.0, 0.0, 0.0], 'skyIntensity': 0.0, 'skybox': False, 'lightFromEnvironment': False,
-         'intensity': 0.0, 'volumeDensity': 0.0, 'sky': {'enabled': False}}
+         'intensity': 0.0, 'volumeDensity': 0.0, 'sky': {'enabled': False},
+         # the raster's constant hemisphere when there is no IBL (ADR-1882) is a shading term the tracer does not
+         # have (reported as such, ADR-2258): off, so the two renderers are lit by the same light
+         'fallbackAmbient': False}
     e.update(kw)
     return e
 

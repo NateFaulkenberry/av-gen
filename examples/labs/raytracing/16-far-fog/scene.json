@@ -33,6 +33,7 @@
   "sky": {
    "enabled": false
   },
+  "fallbackAmbient": false,
   "volumeAbsorption": 1.0,
   "fogColor": [
    0.35,

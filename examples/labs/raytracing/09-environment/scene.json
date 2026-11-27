@@ -33,6 +33,7 @@
   "sky": {
    "enabled": false
   },
+  "fallbackAmbient": false,
   "map": "../media/sky.hdr",
   "rotation": 40.0
  },
