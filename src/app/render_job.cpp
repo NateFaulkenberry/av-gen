@@ -209,6 +209,9 @@ Result<void> RenderJob::start() {
     if (auto r = renderer_->init(); !r) {
         return r;
     }
+    // ADR-2255: this renderer draws an offline deliverable, so it may be handed a traced frame (a hybrid job). It
+    // changes nothing unless one is.
+    renderer_->setOfflineDeliverable(true);
     // ADR-147 / §5.9: the tier the deliverable is rendered at. Without this the job ran at
     // whatever the renderer defaults to -- Realtime -- and a batch frame came out byte-identical
     // to an interactive one, so every promise the Offline tier makes (no temporal shortcut, no

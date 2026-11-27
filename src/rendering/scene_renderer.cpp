@@ -3205,6 +3205,20 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             return r;
         }
     }
+    // ADR-2254: a traced frame is this render's and no other's -- taken here, so no return below can leave it for the
+    // next frame. A resize above that changed the target's size leaves it unusable, and it is refused, not stretched.
+    const std::shared_ptr<const TracedFrame> tracedFrame = std::exchange(traced_, nullptr);
+    if (tracedFrame != nullptr && (tracedFrame->width != hdr_.width() || tracedFrame->height != hdr_.height())) {
+        return fail("traced frame is {}x{} but the scene target is now {}x{}", tracedFrame->width, tracedFrame->height,
+                    hdr_.width(), hdr_.height());
+    }
+    const bool traced = tracedFrame != nullptr;
+    if (traced) {
+        if (auto r = ensureTracedResources(hdr_.width(), hdr_.height()); !r) {
+            return r;
+        }
+        uploadTracedFrame(*tracedFrame);
+    }
     // ADR-1879: a portal's destination world, drawn first into its own target so this frame can composite it. Once
     // the camera has crossed, the destination's renderer draws the frame itself (its own post chain: the worlds share
     // the post settings) and nothing of this world is drawn -- three nested worlds would otherwise all render.
@@ -4503,6 +4517,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
 
     stats_.drawCalls = 0;
     stats_.waterBlendedCopyDraws = 0; // ADR-2022
+    stats_.tracedOpaque = traced;     // ADR-2254
     stats_.triangles = 0;
     stats_.entities = objectIndex;
     stats_.lights = lightCount;
@@ -4624,7 +4639,9 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
     // meshes without a material program, lit (not unlit, not toon), glossy enough to be trusted at all. They stay in
     // the opaque list and are drawn again after the refraction copy, adding the reflection's difference.
     std::vector<DrawItem> glossy;
-    if (qualitySettings_.glossySsr && scene.environment.glossyReflections && glossySsr_) {
+    // ADR-2254: in traced-opaque mode the traced frame's reflections are the reflections; the raster's opaque surfaces
+    // are not drawn, so there is nothing for the glossy SSR to re-draw.
+    if (!traced && qualitySettings_.glossySsr && scene.environment.glossyReflections && glossySsr_) {
         const float roughnessCap = glossySsr_->settings().roughnessFadeEnd;
         for (const DrawItem& item : opaque) {
             const scene::Material& m = item.entity->material;
@@ -4642,7 +4659,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
     }
     const bool glossySsrActive = !glossy.empty();
     glossySsrDrawn_ = glossySsrActive;
-    const bool needsDepthPrepass = refractionWanted || glossySsrActive || ao_->active() ||
+    const bool needsDepthPrepass = traced || refractionWanted || glossySsrActive || ao_->active() ||
                                    (qualitySettings_.contactShadows && scene.environment.contactShadows) ||
                                    scene.environment.depthPrepass || // ADR-1406
                                    shadowMask_->encoded() || !scene.waters.empty() || shardsWantDepth ||
@@ -4948,7 +4965,8 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         // second draws the procedurals and the raymarched SDFs depth-only, as before, so none of their (heavy)
         // pipelines needs a normal-writing variant; GTAO tells their pixels apart by the depth each normal was
         // written at, and falls back to the depth-derived normal there.
-        const bool prepassNormals = ao_->active() && !qualitySettings_.aoDepthNormals && depthNormalPipeline_ &&
+        // ADR-2254: a traced frame writes depth only; GTAO takes its normals from that depth (the ADR-1813 fallback).
+        const bool prepassNormals = !traced && ao_->active() && !qualitySettings_.aoDepthNormals && depthNormalPipeline_ &&
                                     prepassNormal_.valid() &&
                                     skinning_->depthNormalPipeline();
         const wgpu::RenderPipeline& entityDepth = prepassNormals ? depthNormalPipeline_ : depthOnlyPipeline_;
@@ -4966,6 +4984,13 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         wgpu::RenderPassEncoder rp = encoder.BeginRenderPass(&pass);
         rp.SetBindGroup(0, frameBindGroupAux_);
         rp.SetBindGroup(3, iblBindGroup_);
+        if (traced) {
+            // ADR-2254: the traced surfaces' depth, in place of the opaque, procedural and SDF draws below.
+            rp.SetPipeline(tracedDepthPipeline_);
+            rp.SetBindGroup(1, tracedGroup_);
+            rp.Draw(3);
+            ++stats_.drawCalls;
+        } else {
         rp.SetPipeline(entityDepth);
         stats_.state.bindGroupBinds += 2;
         ++stats_.state.pipelineBinds;
@@ -5012,6 +5037,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         }
         procedurals_->drawDepthOnly(rp, scene, [this](const scene::Material& m) { return materialBindGroup(m); });
         sdfs_->drawRaymarchDepth(rp, scene, [this](const scene::Material& m) { return materialBindGroup(m); });
+        } // ADR-2254: not traced
         rp.End();
 
         // ---- linear depth: the R32F view distance AO and the contact march read ----
@@ -5186,6 +5212,16 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                 ++stats_.drawCalls;
             }
         };
+        if (traced) {
+            // ADR-2254: the traced surfaces' radiance (through the raster's surface fog), normal, velocity, emission
+            // and ids, in place of the opaque, procedural and SDF draws and the SDF raymarch below.
+            rp.SetPipeline(tracedColorPipeline_);
+            rp.SetBindGroup(1, tracedGroup_);
+            rp.Draw(3);
+            ++stats_.drawCalls;
+            ++stats_.state.pipelineBinds;
+            ++stats_.state.bindGroupBinds;
+        } else {
         drawItems(opaque, true);
         procedurals_->draw(rp, scene, [this](const scene::Material& m) { return materialBindGroup(m); });
         // The procedural draws and triangles are folded in at the end of the frame instead of
@@ -5224,6 +5260,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             rp.SetBindGroup(0, frameBindGroup_);
             rp.SetBindGroup(3, iblBindGroup_);
         }
+        } // ADR-2254: not traced
         // A procedural sky lights the scene without necessarily standing behind it: existing
         // scenes keep their flat background unless `env/sky/background` asks for the sky (ADR-036).
         // ADR-345: one predicate, in scene_types.hpp beside the struct it reads, so which
