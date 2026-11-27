@@ -39,3 +39,23 @@ first run (no recent projects) explains what a project is and where new ones go.
    `output.list` (API level 3).
 4. Settings > General gains Projects (the new projects folder, with a note that only the default folder is writable
    in this build) and Agents (manual-only).
+
+## Amendment (Phase B step 2b): on the Studio shell
+
+- Code: `ui/studio/project_surfaces.*` on the kit (`kit::gatedButton`, `chip`, `segmented`, `emptyState`,
+  `errorBlock`, `monoText`, `StrongScope`, the palette roles; no literal colour); `Application::initProjectExperience`,
+  `projectSurfaceHost`, `drawStudioShell`'s workspace hook
+
+1. Overview is drawn through the shell's `drawWorkspace` hook, docked into the Overview dock tree. Home is drawn in
+   the shell's workspace area while the shell shows Home (the shell has no Home hook yet; requested from A4), with
+   the shell's "Continue without a project" (scratch work in Advanced).
+2. Sheets (New project, Save as, the flows' questions, the failure sheets) are app-modal through the shell's one
+   ModalPolicy.
+3. The File commands are the project flows: New Project, Open Project, Save Project (scratch work goes to Save as),
+   Save Project As, and two new commands, Close Project (`file.close_project`) and Import into Project
+   (`file.import`). Open Recent, the Examples menu and Go to Anything's recent projects open through the controller.
+   The legacy wiring they replace (`onNewProject`, `onOpenProject`, `onSaveProject`, `onSaveProjectHere`,
+   `saveProjectAsCopyTo`) is cut. The open-sequence measurement keeps its direct open.
+4. Landing: the shell lands every project (StudioShell::landing, A1's rule: the project's last workspace from
+   Recent, else Overview); a project the controller created goes to Create, or Edit when manual-only, through
+   `pendingLanding`. The workspace a project is left in is recorded through `StudioStore::onWorkspaceChanged`.

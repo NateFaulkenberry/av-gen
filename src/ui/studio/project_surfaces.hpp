@@ -1,24 +1,28 @@
 #pragma once
 
-// Studio's project surfaces, drawn with Dear ImGui (ADR-2275): Home, the New-project sheet, the questions the flows
-// ask, the Open-failed and failure sheets, the banners, the Opening overlay and Overview. Placeholders in look: they
-// use plain ImGui and the existing theme until the shell's kit (A4, M2) lands, then they are reskinned. Everything
-// they show and decide comes from ProjectController (and the pure models it builds); these functions only draw and
-// forward clicks.
+// Studio's project surfaces, drawn with Dear ImGui on the shell's kit (ADR-2275): Home (the no-project state), the
+// New-project and Save-as sheets, the questions the flows ask, the Open-failed and failure sheets, the banners, the
+// Opening overlay, and Overview (a workspace, docked into the shell's Overview dock tree). Everything they show and
+// decide comes from ProjectController and the pure models it builds; these functions only draw and forward clicks.
+// Sheets are app-modal through the shell's one ModalPolicy.
 
+#include "ui/kit/kit_logic.hpp"
+#include "ui/shell/workspaces.hpp"
 #include "ui/studio/home_model.hpp"
 #include "ui/studio/project_controller.hpp"
 
+#include <imgui.h>
+
 #include <array>
-#include <optional>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 
 namespace avgen::ui::studio {
 
 // What only the host can do for the surfaces: native dialogs (asynchronous, an empty path on cancel), Finder, the
-// clipboard, Settings.
+// clipboard, Settings, Help, and the shell's modal policy.
 struct SurfaceHost {
     std::function<void(std::function<void(std::string)>)> pickProjectFile;
     std::function<void(std::function<void(std::string)>)> pickAudioFile;
@@ -27,6 +31,8 @@ struct SurfaceHost {
     std::function<void(const std::string&)> copyText;
     std::function<void()> openSettings;
     std::function<void()> openHelp;
+    std::function<void()> continueWithoutProject; // the shell's scratch mode: Advanced on the built-in scene
+    kit::ModalPolicy* modals = nullptr;
 };
 
 // The surfaces' own state between frames: sheet buffers, the Home filter.
@@ -42,14 +48,18 @@ struct SurfaceState {
     bool copySheet = false; // Save a copy: the name for the copy
     std::array<char, 128> copyName{};
     bool saveAsSheet = false;
-    bool requestedOverview = false;
 };
 
-// Draws whatever applies this frame. `menuBarHeight`: the main menu bar the body sits under.
-void drawProjectSurfaces(ProjectController& controller, StudioStore& store, SurfaceState& ui, const SurfaceHost& host,
-                         float menuBarHeight);
+// Home, the banners, the Opening overlay and the sheets: after the shell has drawn, every frame.
+void drawProjectSurfaces(ProjectController& controller, StudioStore& store, SurfaceState& ui, const SurfaceHost& host);
+
+// The shell's drawWorkspace hook for A1's workspaces (Overview). False when `id` is not one of them.
+bool drawProjectWorkspace(ProjectController& controller, StudioStore& store, SurfaceState& ui, const SurfaceHost& host,
+                          shell::WorkspaceId id, ImGuiID dockspace);
 
 // Opens the New-project sheet (File > New Project, Home, Cmd+N), optionally starting from an example.
 void openNewProjectSheet(SurfaceState& ui, std::optional<std::size_t> example = std::nullopt);
+// Opens the Save-as sheet (File > Save Project As, scratch work's Save).
+void openSaveAsSheet(SurfaceState& ui, const std::string& suggestedName);
 
 } // namespace avgen::ui::studio

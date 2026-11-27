@@ -120,7 +120,9 @@ TEST_CASE("New project in the default folder: a folder of its own, Recent, and i
     CHECK(fs::exists(file.parent_path() / "Tide Garden.scene.json"));
     REQUIRE(rig.until([&] { return rig.store.session.projectOpen(); }));
     CHECK(fs::path(rig.store.session.project.file) == file);
-    CHECK(rig.store.workspace.current == ui::shell::WorkspaceId::Create);
+    // The shell lands it: a created project goes to Create through StudioShell::pendingLanding.
+    CHECK(rig.controller->takeLanding() == ui::shell::WorkspaceId::Create);
+    CHECK_FALSE(rig.controller->takeLanding().has_value());
     REQUIRE_FALSE(rig.recent.entries().empty());
     CHECK(rig.recent.entries().front().path == file);
     CHECK(rig.recent.entries().front().lastOpened == rig.clock);
@@ -251,7 +253,11 @@ TEST_CASE("Opening a project lands where it was left; an example in place asks o
     INFO((rig.controller->failure() ? rig.controller->failure()->error.message : std::string()));
     REQUIRE_FALSE(rig.controller->failure().has_value());
     REQUIRE(rig.until([&] { return rig.store.session.projectOpen(); }));
-    CHECK(rig.store.workspace.current == ui::shell::WorkspaceId::Render);
+    // Every other landing is the shell's, through the rule: where it was left.
+    ui::shell::LandingContext ctx;
+    ctx.event = ui::shell::LandingEvent::OpenedExisting;
+    CHECK(rig.controller->landingRule()(ctx) == ui::shell::WorkspaceId::Render);
+    CHECK_FALSE(rig.controller->takeLanding().has_value()); // not a created project
     const AppState s = rig.controller->appState();
     CHECK(s.example);
     bool banner = false;
