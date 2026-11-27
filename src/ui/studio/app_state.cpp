@@ -116,6 +116,9 @@ AppState deriveAppState(const json& info, const StudioFacts& facts) {
         s.readOnly = member(project, "writable").is_boolean() && !flag(project, "writable");
         s.example = std::ranges::any_of(facts.exampleFiles, [&](const fs::path& e) { return samePath(e, s.file); });
         s.unresolvedCount = count(project, "unresolvedCount");
+        if (const std::string rootState = text(project, "assetRootState"); !rootState.empty()) {
+            s.assetRootState = rootState;
+        }
         s.externalCount = count(project, "externalCount");
         if (const std::string root = text(project, "assetRoot"); !root.empty()) {
             s.assetRoot = root;
@@ -131,7 +134,15 @@ AppState deriveAppState(const json& info, const StudioFacts& facts) {
     if (open && facts.lastOpen && !facts.lastOpen->error && samePath(facts.lastOpen->file, s.file)) {
         s.issues = issuesOf(*facts.lastOpen);
     }
-    s.degraded = open && (!s.issues.empty() || flag(project, "degraded") || s.unresolvedCount.value_or(0) > 0);
+    // Not from unresolvedCount: the contract's draft counts working external references there too, and an external
+    // file is not a missing one. The engine's `degraded` and a root that is not "ok" are its own word.
+    const bool rootBad = s.assetRootState && *s.assetRootState != "ok";
+    s.degraded = open && (!s.issues.empty() || flag(project, "degraded") || rootBad);
+    if (open && rootBad) {
+        s.issues.insert(s.issues.begin(), *s.assetRootState == "missing"
+                                              ? std::string("This project's assets folder is missing")
+                                              : std::string("This project's assets folder cannot be written"));
+    }
 
     // The show.
     const json& show = member(info, "show");

@@ -346,7 +346,7 @@ public:
             ask.choices = {Choice::SaveACopy, Choice::Cancel};
             return askStep(std::move(ask));
         }
-        if (request_.example && !request_.exampleSaveDecided) {
+        if (request_.example) {
             stage_ = Stage::AskingExample;
             Ask ask;
             ask.kind = AskKind::ExampleFirstSave;
@@ -362,11 +362,9 @@ public:
         case Stage::AskingReadOnly:
         case Stage::AskingExample:
             if (a.choice == Choice::SaveIntoExample && stage_ == Stage::AskingExample) {
-                decided_ = true;
                 return save();
             }
             if (a.choice == Choice::SaveACopy) {
-                decided_ = true;
                 if (a.target.empty()) {
                     return cancelledStep();
                 }
@@ -399,7 +397,6 @@ public:
                               errorOf(o), copy_);
         }
         FlowDone done;
-        done.exampleSaveDecided = decided_;
         if (const auto f = o.result.find("file"); f != o.result.end() && f->is_string()) {
             done.file = f->get<std::string>();
             done.folder = done.file.parent_path();
@@ -422,7 +419,6 @@ private:
     SaveRequest request_;
     ExistsProbe exists_;
     Stage stage_ = Stage::Start;
-    bool decided_ = false;
     fs::path copy_;
 };
 
@@ -464,7 +460,6 @@ public:
         FlowDone done;
         done.file = file_;
         done.folder = file_.parent_path();
-        done.exampleSaveDecided = true;
         return doneStep(std::move(done));
     }
 

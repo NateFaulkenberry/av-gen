@@ -22,8 +22,8 @@ in place with a first-save prompt, and the Open-failed sheet. Each is several Se
    (a refused import leaves the project made, with a notice). From an example is `project.open`, then
    `project.save_as` into the new folder. "Describe it now" hands the description to Create. The name is checked, and
    an existing folder is refused before anything is replaced, offering "Open it" when a project is there.
-5. Save asks on an example's first save (Save a copy is the default; asked once a session) and offers a copy when the
-   folder cannot be written. Save As goes into a new project folder. Check is `project.validate {path}`.
+5. Save asks on every in-place save of an example, and never remembers the answer (Save a copy is the default; the
+   coordinator's ruling on the ExampleInPlace grant, 2026-11-27). It offers a copy when the folder cannot be written. Save As goes into a new project folder. Check is `project.validate {path}`.
 6. Landing: a new project lands in Create (Edit when manual-only); returning from Perform lands where the person was;
    otherwise the project's last workspace, defaulting to Overview; a remembered Create in manual-only mode is Overview.
 7. With API level 3 (a separate commit): `ifDirty` ("discard" only after Don't save) and `ifExists: "refuse"` on

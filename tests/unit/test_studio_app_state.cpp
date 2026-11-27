@@ -146,6 +146,22 @@ TEST_CASE("App state: the engine's own degraded fields are read when it sends th
     CHECK(s.assetRoot == "/p/Tide Garden/assets");
     REQUIRE(hasBanner(s, BannerKind::Degraded));
     CHECK_THAT(s.banners.back().text, ContainsSubstring("3 files are missing"));
+
+    // External references alone are not missing files: a count without the engine's flag is not degraded.
+    json ext = infoOpen();
+    ext["project"]["degraded"] = false;
+    ext["project"]["unresolvedCount"] = 2;
+    ext["project"]["externalCount"] = 2;
+    CHECK_FALSE(deriveAppState(ext, {}).degraded);
+
+    // A root that is not ok is.
+    json root = infoOpen();
+    root["project"]["assetRootState"] = "missing";
+    s = deriveAppState(root, {});
+    CHECK(s.degraded);
+    CHECK(s.assetRootState == "missing");
+    REQUIRE_FALSE(s.issues.empty());
+    CHECK_THAT(s.issues.front(), ContainsSubstring("assets folder is missing"));
 }
 
 TEST_CASE("App state: an example is the index's file, opened in place", "[studio][app_state]") {
