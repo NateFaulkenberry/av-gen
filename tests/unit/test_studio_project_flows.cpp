@@ -321,8 +321,8 @@ TEST_CASE("Save: an example's first save asks; read-only offers a copy", "[studi
         REQUIRE(flow->start().call.tool == "project.save");
         CHECK(flow->onCall(CallOutcome::success()).kind == StepKind::Done);
     }
-    SECTION("an example: save into it, once asked") {
-        auto flow = makeSaveFlow(SaveRequest{true, false, false}, nothingExists());
+    SECTION("an example: save into it, asked every time") {
+        auto flow = makeSaveFlow(SaveRequest{true, false}, nothingExists());
         FlowStep s = flow->start();
         REQUIRE(s.kind == StepKind::Ask);
         CHECK(s.ask.kind == AskKind::ExampleFirstSave);
@@ -331,13 +331,12 @@ TEST_CASE("Save: an example's first save asks; read-only offers a copy", "[studi
         REQUIRE(s.call.tool == "project.save");
         s = flow->onCall(CallOutcome::success());
         REQUIRE(s.kind == StepKind::Done);
-        CHECK(s.done.exampleSaveDecided);
-        // Asked once a session: the next save does not ask.
-        CHECK(makeSaveFlow(SaveRequest{true, true, false}, nothingExists())->start().call.tool == "project.save");
+        // The answer is never remembered: the next save asks again.
+        CHECK(makeSaveFlow(SaveRequest{true, false}, nothingExists())->start().kind == StepKind::Ask);
     }
     SECTION("an example: save a copy") {
         const fs::path copy = kLocation / "Mine" / "Mine.json";
-        auto flow = makeSaveFlow(SaveRequest{true, false, false}, nothingExists());
+        auto flow = makeSaveFlow(SaveRequest{true, false}, nothingExists());
         (void)flow->start();
         FlowStep s = flow->onAnswer(Answer{Choice::SaveACopy, copy});
         REQUIRE(s.call.tool == "project.save_as");
@@ -348,7 +347,7 @@ TEST_CASE("Save: an example's first save asks; read-only offers a copy", "[studi
     }
     SECTION("a copy onto an existing project is refused before the call") {
         const fs::path copy = kLocation / "Mine" / "Mine.json";
-        auto flow = makeSaveFlow(SaveRequest{true, false, false}, existing({copy, copy.parent_path()}));
+        auto flow = makeSaveFlow(SaveRequest{true, false}, existing({copy, copy.parent_path()}));
         (void)flow->start();
         FlowStep s = flow->onAnswer(Answer{Choice::SaveACopy, copy});
         REQUIRE(s.kind == StepKind::Ask);
@@ -358,7 +357,7 @@ TEST_CASE("Save: an example's first save asks; read-only offers a copy", "[studi
         CHECK(s.cancelReason == "chooseAnotherName");
     }
     SECTION("read-only") {
-        auto flow = makeSaveFlow(SaveRequest{false, false, true}, nothingExists());
+        auto flow = makeSaveFlow(SaveRequest{false, true}, nothingExists());
         FlowStep s = flow->start();
         REQUIRE(s.kind == StepKind::Ask);
         CHECK(s.ask.kind == AskKind::ReadOnlySave);

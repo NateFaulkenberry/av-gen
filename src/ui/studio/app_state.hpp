@@ -99,6 +99,7 @@ struct AppState {
     std::optional<std::size_t> unresolvedCount; // engine-reported (asset-root contract), when present
     std::optional<std::size_t> externalCount;   // engine-reported (asset-root contract), when present
     std::optional<std::string> assetRoot;       // engine-reported (asset-root contract), when present
+    std::optional<std::string> assetRootState;  // "ok" | "missing" | "unwritable" (asset-root contract), when present
 
     // The show (session.info.show).
     bool showActive = false;

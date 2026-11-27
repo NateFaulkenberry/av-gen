@@ -21,8 +21,10 @@ Save As, Close and Import.
 1. Nothing the engine reports is inferred: dirty is `revisions.dirty` and never true for an untitled session (D5); a
    show is `show.active`, never "the transport is playing"; degraded is the producing open's warnings and
    `unresolved[]`.
-2. Programme 115's asset-root fields (`project.degraded`, `unresolvedCount`, `externalCount`, `assetRoot`) are
-   read when the engine sends them and are absent otherwise. Nothing computes them from paths.
+2. Programme 115's asset-root fields (`project.degraded`, `assetRootState`, `unresolvedCount`, `externalCount`,
+   `assetRoot`) are read when the engine sends them and are absent otherwise. Nothing computes them from paths.
+   Degraded is the engine's `degraded` flag or a root state other than "ok", never `unresolvedCount` alone: an
+   external file is not a missing one.
 3. New, Open, Close and Import are refused during a show or Perform, and while an agent task works (plan O2). Save
    stays allowed in both cases, because it writes no picture (orchestrator decision, 2026-11-27).
 

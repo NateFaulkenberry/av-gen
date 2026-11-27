@@ -121,7 +121,6 @@ struct FlowDone {
     bool home = false;            // the flow ended with no project (Close)
     bool created = false;         // a new project: the landing rule sends it to Create (Edit when manual-only)
     bool example = false;         // an example opened in place
-    bool exampleSaveDecided = false; // SaveFlow: the person answered the first-save question
     std::optional<std::string> initialPrompt; // "describe it now": handed to Create's composer
     std::vector<std::string> warnings;         // project.open's warnings (the degraded banner)
     nlohmann::json unresolved = nullptr;       // project.open's unresolved[] (ADR-2164)
@@ -208,8 +207,9 @@ struct OpenRequest {
 [[nodiscard]] std::unique_ptr<ProjectFlow> makeCloseFlow(SessionFacts session);
 
 struct SaveRequest {
-    bool example = false;           // the open project is an example (the index's file)
-    bool exampleSaveDecided = false; // already answered this session: save into it without asking again
+    // The open project is an example (the index's file). Every save in place asks, every time, and the answer is
+    // never remembered (coordinator ruling on the ExampleInPlace grant, 2026-11-27).
+    bool example = false;
     bool readOnly = false;          // session.info.project.writable == false
 };
 [[nodiscard]] std::unique_ptr<ProjectFlow> makeSaveFlow(SaveRequest request, ExistsProbe exists);
