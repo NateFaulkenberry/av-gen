@@ -353,6 +353,11 @@ void ProjectController::service() {
             // Opened elsewhere (the legacy menus, --project, the assistant): it lands by the same rule, and says who
             // when it was not the person.
             lastOpen_.reset();
+            if (hooks_.currentOpenRecord) {
+                OpenRecord rec = hooks_.currentOpenRecord();
+                rec.file = file;
+                lastOpen_ = std::move(rec);
+            }
             degradedDismissed_ = false;
             landOn(file, false);
             if (hooks_.otherActor) {
