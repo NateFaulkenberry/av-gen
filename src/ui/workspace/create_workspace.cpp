@@ -1,5 +1,7 @@
 #include "ui/workspace/create_workspace.hpp"
 
+#include "ui/workspace/change_set_logic.hpp"
+
 #include "ai/control_plane.hpp"
 #include "app/edit_system.hpp"
 #include "core/log.hpp"
@@ -459,7 +461,35 @@ void CreateWorkspace::drawCard() {
         }
         ImGui::Spacing();
         heading("What changed");
-        if (outcome->changedTargets.empty()) {
+        // [NEEDS API LEVEL 3] The transaction's whole `affected` block, grouped (ADR-2281). Present once the control
+        // plane keeps it in its outcome (U-8) and the journal copies it; until then the flat parameter list below.
+        const nlohmann::json* affected = nullptr;
+        if (outcome->raw.is_object()) {
+            if (const auto t = outcome->raw.find("transaction"); t != outcome->raw.end() && t->is_object()) {
+                if (const auto a = t->find("affected"); a != t->end() && a->is_object()) {
+                    affected = &*a;
+                }
+            }
+        }
+        if (affected != nullptr) {
+            const std::vector<ChangeGroup> groups = groupAffected(*affected);
+            if (groups.empty()) {
+                muted("Nothing changed.", true);
+            }
+            for (const ChangeGroup& g : groups) {
+                const std::string label = fmt::format("{}  {}###group-{}", g.name, g.summary, g.name);
+                if (ImGui::TreeNode(label.c_str())) {
+                    for (const ChangeRow& r : g.rows) {
+                        ImGui::PushStyleColor(ImGuiCol_Text, r.warning ? p.warning : p.text);
+                        ImGui::BulletText("%s", r.label.c_str());
+                        ImGui::PopStyleColor();
+                        ImGui::SameLine();
+                        muted(r.detail);
+                    }
+                    ImGui::TreePop();
+                }
+            }
+        } else if (outcome->changedTargets.empty()) {
             muted(back || s != IterationStatus::Done ? "Nothing is kept from this iteration."
                                                      : "No values changed.",
                   true);
@@ -473,10 +503,9 @@ void CreateWorkspace::drawCard() {
                 }
                 ImGui::TreePop();
             }
+            // Today's control plane keeps parameter paths only.
+            muted("Nodes, routes and files are listed once the engine reports them.", true);
         }
-        // Today's control plane keeps parameter paths only; the grouped rows (Scene, Look, Reactivity, Files, Renders)
-        // need the transaction's whole `affected` block (API level 3 and U-8).
-        muted("Nodes, routes and files are listed once the engine reports them.", true);
     } else if (s == IterationStatus::Working) {
         const std::vector<ai::Activity> steps = it->task ? visibleSteps(it->task->activities())
                                                          : std::vector<ai::Activity>{};

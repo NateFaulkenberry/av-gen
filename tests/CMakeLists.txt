@@ -169,7 +169,8 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/ui/shell/status_logic.cpp"
     # ADR-2277..2279 (A2): the Create workspace's journal and its ImGui-free model.
     "${CMAKE_SOURCE_DIR}/src/app/workspace_journal.cpp"
-    "${CMAKE_SOURCE_DIR}/src/ui/workspace/create_logic.cpp")
+    "${CMAKE_SOURCE_DIR}/src/ui/workspace/create_logic.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/workspace/change_set_logic.cpp")
 target_link_libraries(avgen_tests PRIVATE avgen_core Catch2::Catch2WithMain)
 avgen_set_warnings(avgen_tests)
 # The stem-analysis fixture (stems-multichannel M1): generated into the build tree by tools/make_stem_fixture.py before
