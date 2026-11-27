@@ -259,6 +259,7 @@ std::unique_ptr<ProjectFlow> makeImportFlow(ImportRequest request, SessionFacts 
 const char* assetScopeName(AssetScope scope) {
     switch (scope) {
     case AssetScope::Project: return "project";
+    case AssetScope::ProjectUnmanaged: return "project-unmanaged";
     case AssetScope::External: return "external";
     case AssetScope::Builtin: return "builtin";
     case AssetScope::Unknown: return "unknown";
@@ -277,6 +278,9 @@ AssetScope scopeOf(const json& record) {
     const std::string s = it->get<std::string>();
     if (s == "project") {
         return AssetScope::Project;
+    }
+    if (s == "project-unmanaged") {
+        return AssetScope::ProjectUnmanaged;
     }
     if (s == "external") {
         return AssetScope::External;
@@ -306,6 +310,11 @@ ExternalAssets externalAssets(const json& listing) {
         case AssetScope::External:
             out.known = true;
             ++out.external;
+            out.records.push_back(r);
+            break;
+        case AssetScope::ProjectUnmanaged:
+            out.known = true;
+            ++out.unmanaged;
             out.records.push_back(r);
             break;
         case AssetScope::Project:

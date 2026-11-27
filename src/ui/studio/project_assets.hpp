@@ -67,8 +67,9 @@ struct ImportCapabilities {
 // ---- what the project references from outside ----
 
 enum class AssetScope : std::uint8_t {
-    Project,  // inside the project's own asset root
-    External, // outside it: the project is not self-contained
+    Project,          // under the project's assets/: an asset with an asset://project/ id
+    ProjectUnmanaged, // in the project folder but outside assets/ (e.g. an old audio/): localize moves it in
+    External,         // outside the project folder: the project is not self-contained
     Builtin,  // the engine's own resource
     Unknown,  // the record carries no scope: not in this build
 };
@@ -78,8 +79,9 @@ enum class AssetScope : std::uint8_t {
 struct ExternalAssets {
     bool known = false;           // at least one record said its scope: the counts below are the engine's
     std::size_t external = 0;
+    std::size_t unmanaged = 0;           // project-unmanaged: inside the folder, outside assets/
     std::size_t project = 0;
-    std::vector<nlohmann::json> records; // the external ones, as the engine sent them
+    std::vector<nlohmann::json> records; // the external and unmanaged ones, as the engine sent them (to bundle)
 };
 // From an asset listing's result (`{assets: [...]}` or `{items: [...]}`).
 [[nodiscard]] ExternalAssets externalAssets(const nlohmann::json& listing);
