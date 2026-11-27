@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <deque>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -88,6 +89,16 @@ public:
     void setDebugOptions(const rendering::DebugViewOptions& options) { debug_ = options; }
     // ADR-2159. Before `start()`.
     void setHistory(RenderHistory history) { history_ = history; }
+
+    // ADR-2256: called for every frame of the range after the engine has been updated to its FrameTime and before the
+    // renderer encodes it -- the one point where the scene a hybrid job traces is the scene this frame rasterises.
+    // An error fails the job. Not called for the pre-roll and history frames, which are discarded (they draw raster
+    // opaque, which only the temporal effects' history can see). Before `start()`.
+    using FrameHook = std::function<Result<void>(Engine&, const FrameTime&, rendering::SceneRenderer&)>;
+    void setFrameHook(FrameHook hook) { frameHook_ = std::move(hook); }
+    // ADR-2256: waits until the GPU has finished every frame this job submitted and their readbacks are handed to the
+    // encoders, so a caller can let go of the machine's GPU lock with nothing of its own still running on the device.
+    [[nodiscard]] Result<void> settleGpu();
     [[nodiscard]] RenderHistory history() const { return history_; }
 
     [[nodiscard]] RenderProgress progress() const;
@@ -188,6 +199,7 @@ private:
     // reference makes that a compile error rather than a code review.
     void capturePreview(const gpu::ReadbackRing::Frame& frame);
     [[nodiscard]] Result<void> renderOne();
+    FrameHook frameHook_;
     // ADR-1932: the temporal history's pre-roll -- the frames before the range that the ring reads, rendered on the
     // real renderer and discarded, so a render of a range draws its first frame with the history a play-through had.
     [[nodiscard]] Result<std::uint32_t> temporalPreRoll();

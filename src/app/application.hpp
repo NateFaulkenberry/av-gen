@@ -292,6 +292,8 @@ struct AppOptions {
     // parallel size vocabulary. The flags that are genuinely new are the ones a rasteriser has no
     // equivalent for -- samples per pixel, path depth, and the seed.
     std::optional<std::filesystem::path> pathtrace;
+    // ADR-2256: the hybrid renderer (traced-opaque mode) -- `--render`'s output kinds, the trace's `--pt-*` settings.
+    std::optional<std::filesystem::path> hybrid;
     // Optional, and every one of them, because the project now carries a `pathtrace` block and a
     // flag has to be distinguishable from its own default to override it (ADR-366). This is the
     // shape `renderSettingsFromOptions` already had: start from what the project says, then apply

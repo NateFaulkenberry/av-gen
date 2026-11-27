@@ -2,6 +2,7 @@
 // through, the held-out background and the coverage it counts, the raster's identifiers -- and emitters chosen by
 // their power.
 
+#include "pathtrace/hybrid_frame.hpp"
 #include "pathtrace/path_tracer.hpp"
 #include "pathtrace/snapshot.hpp"
 #include "scene/material_program.hpp"
@@ -293,3 +294,44 @@ TEST_CASE("emitters are chosen by power, and the three strategies still agree", 
     CHECK(area == Approx(mis).epsilon(0.03)); // the same image, chosen differently
 }
 
+TEST_CASE("a holdout trace becomes a traced frame: the surface where most samples hit, the sky elsewhere",
+          "[unit][pathtrace][hybrid][adr2256]") {
+    pathtrace::Framebuffer fb;
+    fb.resize(3, 1);
+    fb.sampleCount = 8;
+    fb.normal.assign(3, glm::vec3(0.0f));
+    fb.emission.assign(3, glm::vec3(0.0f));
+    fb.depth.assign(3, -1.0f);
+    fb.objectId.assign(3, -1.0f);
+    fb.coverage.assign(3, 0.0f);
+    fb.roughness.assign(3, 0.0f);
+    // pixel 0: fully covered; pixel 1: 5 of 8 samples hit; pixel 2: 3 of 8 (the sky wins)
+    const float hits[3] = {8.0f, 5.0f, 3.0f};
+    for (std::size_t i = 0; i < 3; ++i) {
+        fb.coverage[i] = hits[i];
+        fb.radiance[i] = glm::vec3(2.0f, 1.0f, 0.5f) * hits[i]; // a miss contributes nothing
+        fb.emission[i] = glm::vec3(0.25f) * hits[i];
+        fb.normal[i] = glm::vec3(0.0f, 0.0f, 3.0f);
+        fb.roughness[i] = 0.5f * hits[i];
+        fb.depth[i] = 7.0f;
+        fb.objectId[i] = static_cast<float>(scene::packPickId(scene::PickSpace::Procedural, 41));
+    }
+    const rendering::TracedFrame f = pathtrace::tracedFrameFrom(fb);
+    REQUIRE(f.valid());
+    for (const std::size_t i : {0u, 1u}) {
+        INFO("pixel " << i);
+        CHECK(f.radianceDepth[i] == glm::vec4(2.0f, 1.0f, 0.5f, 7.0f)); // the surface's mean, not blended with sky
+        CHECK(f.normalRoughness[i] == glm::vec4(0.0f, 0.0f, 1.0f, 0.5f));
+        CHECK(f.emission[i].x == Approx(0.25f));
+        CHECK(f.ids[i] == rendering::packTracedIds(static_cast<float>(scene::packPickId(scene::PickSpace::Procedural, 41)),
+                                                   42.0f));
+    }
+    CHECK(f.radianceDepth[2].w <= 0.0f);
+    // A frame that is not a holdout trace is all misses, never a guess.
+    pathtrace::Framebuffer plain;
+    plain.resize(2, 2);
+    plain.sampleCount = 4;
+    const rendering::TracedFrame none = pathtrace::tracedFrameFrom(plain);
+    REQUIRE(none.valid());
+    for (const glm::vec4& rd : none.radianceDepth) CHECK(rd.w <= 0.0f);
+}

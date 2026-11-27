@@ -12,6 +12,7 @@ TEST_CASE("Every batch flag implies --headless, --export-bundle included", "[app
     CHECK(flagImpliesHeadless("--export-bundle"));
     CHECK(flagImpliesHeadless("--render"));
     CHECK(flagImpliesHeadless("--pathtrace"));
+    CHECK(flagImpliesHeadless("--hybrid")); // ADR-2256
     CHECK(flagImpliesHeadless("--queue"));
     CHECK(flagImpliesHeadless("--ab"));
     // Flags that configure a session, rather than run a job and exit, do not.
