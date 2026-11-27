@@ -25,6 +25,7 @@
 #include "gpu/render_target.hpp"
 #include "gpu/texture.hpp"
 #include "gpu/transient_pool.hpp"
+#include "rendering/draft.hpp"
 #include "rendering/renderer_diagnostics.hpp"
 #include "rendering/ao_renderer.hpp"
 #include "rendering/shadow_mask_renderer.hpp"
@@ -722,7 +723,10 @@ public:
     // same at every tier. Takes effect on the next render().
     void setQuality(QualityTier tier);
     [[nodiscard]] QualityTier quality() const { return tier_; }
-    [[nodiscard]] const QualitySettings& qualitySettings() const { return qualitySettings_; }
+    // The settings the caller asked for (the tier, its arms, the live ladder). In the Draft view (ADR-2200) the frame
+    // draws with `effectiveQualitySettings()`, which is these with the Draft ceilings applied; in Full the two are equal.
+    [[nodiscard]] const QualitySettings& qualitySettings() const { return requestedQuality_; }
+    [[nodiscard]] const QualitySettings& effectiveQualitySettings() const { return qualitySettings_; }
     // Overrides individual counts without changing the named tier (tests and benchmarks).
     // Out of line because `renderScale` is consumed by `resize()` and by nothing else, so a caller
     // that changes it on a renderer whose targets already exist has to be re-sized or the change is
@@ -731,6 +735,21 @@ public:
     // sized, so the ordering fix did not reach it. Resolving it here makes the setter mean what it
     // says for every caller, which is also what the adaptive render scale needs.
     void setQualitySettings(const QualitySettings& settings);
+
+    // ---- the Draft view (ADR-2200) ----
+    // A third axis beside the tier and the live ladder: Full (the default, everywhere) or Draft, in which each heavy
+    // feature draws its declared treatment (draft.hpp). Takes effect on the next render(). Returns the overrides it
+    // ignored (an unknown feature, or a treatment that feature does not implement), for the caller to report.
+    std::vector<std::string> setDraft(const DraftRequest& request);
+    [[nodiscard]] const DraftRequest& draft() const { return draft_; }
+    [[nodiscard]] ViewMode viewMode() const { return draft_.mode; }
+    // Every heavy feature's declaration: the environments (in run order), then volume, shadows, motion blur and DoF,
+    // and the skinned crowd.
+    [[nodiscard]] std::vector<DraftDeclaration> draftDeclarations() const;
+    // The treatment in force for one feature id (Full for an unknown id, and always in Full).
+    [[nodiscard]] DraftTreatment draftTreatment(std::string_view feature) const;
+    // The state report a badge reads: the features `scene` uses whose treatment is not Full. Empty in Full.
+    [[nodiscard]] std::vector<DraftFeatureState> draftState(const scene::Scene& scene) const;
 
     // A/B switches for attributing cost. The only trustworthy way to know what a phase costs is
     // to run the frame without it and diff the medians, so the phases the frame timeline reports
@@ -1223,7 +1242,9 @@ private:
     // overwritten, so the wind's contribution to the velocity target is a real difference.
     float windPrevTime_ = 0.0f;
     QualityTier tier_ = QualityTier::Realtime;
-    QualitySettings qualitySettings_ = QualitySettings::forTier(QualityTier::Realtime);
+    QualitySettings qualitySettings_ = QualitySettings::forTier(QualityTier::Realtime); // what the frame draws with
+    QualitySettings requestedQuality_ = QualitySettings::forTier(QualityTier::Realtime); // ADR-2200: what was asked for
+    DraftRequest draft_;                                                                  // ADR-2200: Full by default
     PassToggles toggles_;
     bool clusterStats_ = false; // ADR-114
     // Compute passes this frame's encoding counted for itself (the froxel build). The rest are

@@ -415,7 +415,7 @@ void VolumeRenderer::update(const scene::Scene& scene, const FrameTime& time, st
     const wgpu::TextureView froxelView = froxelOn ? froxel.integrated : im.froxelPlaceholderView;
     im.rebuildGroups(sceneDepth, froxelView);
     // With the grid on, the march runs only for placed media; the environment's air is the grid's.
-    const bool march = froxelOn ? scene.atmospherics.mediumCount > 0 : true;
+    const bool march = !marchSkipped_ && (froxelOn ? scene.atmospherics.mediumCount > 0 : true); // ADR-2200
 
     const float stepScale = std::clamp(quality.volumeStepScale, 0.05f, 4.0f);
     const int scaledSteps =

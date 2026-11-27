@@ -38,6 +38,7 @@
 // Fixed per tier. Dynamic resolution is explicitly deferred and this is the thing it was deferred
 // *behind*; the evidence against doing it first is in QualitySettings::renderScale.
 
+#include "rendering/draft.hpp"
 #include "rendering/material_tier.hpp"
 #include "rendering/render_quality.hpp"
 #include "rendering/representation.hpp"
@@ -53,6 +54,8 @@ struct QualityPolicy {
     RepresentationPolicy representation{};
     // How expensively it is shaded (Phase D, ADR-133).
     MaterialTierPolicy materialTier{};
+    // ADR-2200: the view the frame is drawn in. A render is drawn Full unless it asks for Draft by name.
+    ViewMode view = ViewMode::Full;
 
     [[nodiscard]] static QualityPolicy forTier(QualityTier t) {
         QualityPolicy p;
@@ -94,7 +97,8 @@ struct QualityPolicy {
         if (tier != QualityTier::Offline) {
             return true;
         }
-        return representation.forceTopRepresentation && representation.hysteresis == 0.0f &&
+        return view == ViewMode::Full && // ADR-2200: Draft changes the picture, so it is never an offline render
+               representation.forceTopRepresentation && representation.hysteresis == 0.0f &&
                representation.spread == 0.0f && materialTier.forceTopTier &&
                !materialTier.enabled && !settings.materialTiers &&
                settings.forcedMaterialTier == MaterialTier::Full && settings.renderScale == 1.0f &&

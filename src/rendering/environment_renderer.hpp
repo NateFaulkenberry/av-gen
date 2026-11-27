@@ -18,6 +18,7 @@
 
 #include "core/error.hpp"
 #include "core/time.hpp"
+#include "rendering/draft.hpp"
 
 #include <glm/glm.hpp>
 #include <webgpu/webgpu_cpp.h>
@@ -79,6 +80,16 @@ public:
     virtual void encode(const EnvironmentFrame& frame) = 0;
     // Rebuilds pipelines from reloaded shaders; keeps the old ones on failure.
     [[nodiscard]] virtual Result<void> reload(gpu::ShaderLibrary& shaders) = 0;
+
+    // ADR-2200: what this environment does in the Draft view. Pure, so a new environment cannot compile without
+    // saying; the treatment SceneRenderer resolves for it arrives through `setDraftTreatment`, and `encode` honours it.
+    // A treatment never changes what the environment simulates, only what it draws.
+    [[nodiscard]] virtual DraftDeclaration draftDeclaration() const = 0;
+    void setDraftTreatment(DraftTreatment t) { draftTreatment_ = t; }
+    [[nodiscard]] DraftTreatment draftTreatment() const { return draftTreatment_; }
+
+protected:
+    DraftTreatment draftTreatment_ = DraftTreatment::Full; // Full unless the view is Draft
 };
 
 } // namespace avgen::rendering

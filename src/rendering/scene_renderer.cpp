@@ -2320,7 +2320,117 @@ void SceneRenderer::setPassToggles(const PassToggles& toggles) {
     toggles_ = toggles;
 }
 
-void SceneRenderer::setQualitySettings(const QualitySettings& settings) {
+namespace {
+// ADR-2200: the Draft ceilings on the settings the caller asked for. Only ever lowers a lever; in Full it returns `s`
+// unchanged, which is what keeps a Full frame bit-identical.
+QualitySettings applyDraftCeilings(const QualitySettings& s, DraftTreatment shadows, DraftTreatment volume,
+                                   DraftTreatment motionBlurDof) {
+    QualitySettings q = s;
+    if (shadows == DraftTreatment::Reduced) {
+        q.cascadeCount = std::min(q.cascadeCount, 1u);
+        q.shadowResolution = std::min(q.shadowResolution, 1024u);
+        q.softShadows = false;
+        q.shadowPcfTaps = std::min(q.shadowPcfTaps, 6u);
+        q.pcssBlockerTaps = std::min(q.pcssBlockerTaps, 6u);
+    }
+    if (volume == DraftTreatment::Reduced) {
+        q.volumeResolutionScale = std::min(q.volumeResolutionScale, 0.25f);
+        q.volumeStepScale = std::min(q.volumeStepScale, 0.5f);
+    }
+    if (motionBlurDof == DraftTreatment::Hidden) {
+        q.motionBlur = false;
+        q.depthOfField = false;
+    }
+    return q;
+}
+} // namespace
+
+std::vector<DraftDeclaration> SceneRenderer::draftDeclarations() const {
+    std::vector<DraftDeclaration> out;
+    for (const EnvironmentRenderer* env : environments_) {
+        out.push_back(env->draftDeclaration());
+    }
+    out.push_back(VolumeRenderer::draftDeclaration());
+    out.push_back(ShadowRenderer::draftDeclaration());
+    out.push_back(PostProcessor::motionBlurDofDraftDeclaration());
+    out.push_back(SkinningRenderer::draftDeclaration());
+    return out;
+}
+
+DraftTreatment SceneRenderer::draftTreatment(std::string_view feature) const {
+    if (draft_.mode == ViewMode::Full) {
+        return DraftTreatment::Full;
+    }
+    for (const DraftDeclaration& d : draftDeclarations()) {
+        if (d.feature == feature) {
+            return resolveDraftTreatment(d, draft_);
+        }
+    }
+    return DraftTreatment::Full;
+}
+
+std::vector<std::string> SceneRenderer::setDraft(const DraftRequest& request) {
+    std::vector<std::string> ignored;
+    const std::vector<DraftDeclaration> decls = draftDeclarations();
+    for (const auto& [feature, t] : request.overrides) {
+        const auto it = std::find_if(decls.begin(), decls.end(), [&](const DraftDeclaration& d) { return d.feature == feature; });
+        if (it == decls.end()) {
+            ignored.push_back(fmt::format("{}: no heavy feature has this id", feature));
+        } else if (!it->supports(t)) {
+            ignored.push_back(fmt::format("{}: '{}' is not a treatment it implements", feature, draftTreatmentName(t)));
+        }
+    }
+    const bool changed = !(request == draft_);
+    draft_ = request;
+    for (EnvironmentRenderer* env : environments_) {
+        env->setDraftTreatment(resolveDraftTreatment(env->draftDeclaration(), draft_));
+    }
+    setQualitySettings(requestedQuality_);
+    if (changed) {
+        resetScreenHistory(); // the addendum's accepted cost: a switch restarts the screen-space history
+    }
+    return ignored;
+}
+
+std::vector<DraftFeatureState> SceneRenderer::draftState(const scene::Scene& scene) const {
+    std::vector<DraftFeatureState> out;
+    if (draft_.mode == ViewMode::Full) {
+        return out;
+    }
+    const auto row = [&](const DraftDeclaration& d, std::string detail) {
+        const DraftTreatment t = resolveDraftTreatment(d, draft_);
+        if (t != DraftTreatment::Full) {
+            out.push_back({std::string(d.feature), std::string(d.label), t,
+                           t == DraftTreatment::StandIn ? std::string(d.standIn) : std::string(), std::move(detail)});
+        }
+    };
+    for (const EnvironmentRenderer* env : environments_) {
+        if (env->wants(scene)) {
+            row(env->draftDeclaration(), "");
+        }
+    }
+    row(VolumeRenderer::draftDeclaration(), "quarter resolution, half the steps");
+    row(ShadowRenderer::draftDeclaration(), "1 cascade, 1024, plain filtering");
+    row(PostProcessor::motionBlurDofDraftDeclaration(), "");
+    if (!scene.rigs.empty()) {
+        row(SkinningRenderer::draftDeclaration(), "");
+    }
+    // A Reduced or StandIn row says what it is; "hidden" needs no detail. The details above describe Reduced.
+    for (DraftFeatureState& st : out) {
+        if (st.treatment != DraftTreatment::Reduced) {
+            st.detail.clear();
+        }
+    }
+    return out;
+}
+
+void SceneRenderer::setQualitySettings(const QualitySettings& requested) {
+    requestedQuality_ = requested;
+    const QualitySettings settings =
+        draft_.mode == ViewMode::Full
+            ? requested
+            : applyDraftCeilings(requested, draftTreatment("shadows"), draftTreatment("volume"),
+                                 draftTreatment("motionBlurDof"));
     const float before = qualitySettings_.renderScale;
     qualitySettings_ = settings;
     // Only when it actually moved, and only when there is something to re-size. `resize()` is
@@ -3994,7 +4104,9 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
     // Each cascade's own frustum, built once: the entity loop uses it to decide whether an
     // off-screen caster is worth a slot, and the passes below reuse it per view.
     const auto& shadowViewList = shadows_->views();
-    std::uint32_t shadowViews = toggles_.shadows ? std::min(shadows_->stats().views, kMaxShadowViews) : 0;
+    std::uint32_t shadowViews = toggles_.shadows && draftTreatment("shadows") != DraftTreatment::Hidden // ADR-2200
+                                    ? std::min(shadows_->stats().views, kMaxShadowViews)
+                                    : 0;
     std::vector<FrustumPlanes> cascadePlanes(shadowViews);
     for (std::uint32_t v = 0; v < shadowViews && v < shadowViewList.size(); ++v) {
         cascadePlanes[v] = frustumPlanes(shadowViewList[v].viewProj);
@@ -5631,6 +5743,9 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
     // hard-coded half. ADR-140: the two passes are timed separately as `volume.march` and
     // `volume.composite`.
     // Skipped entirely when Environment::volumeDensity is 0, so scenes without fog are unchanged.
+    // ADR-2200: the volume's StandIn skips the march and leaves the analytic height fog. With volumetric lighting on,
+    // the composite still runs, for the froxel grid alone (its own Draft treatment, volumetricLight).
+    const bool volumeStandIn = draftTreatment("volume") == DraftTreatment::StandIn;
     if (toggles_.volume && !(portalOn && scene.portal.crossed)) { // ADR-1879: crossed, the frame is the other world's
         // ADR-2210: volumetric lighting's froxel grid first; the volume composite applies it (ADR-2217).
         {
@@ -5667,9 +5782,12 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             in.particleGlow = particles_->glowBuffer();
             volumetricLight_->encode(encoder, in, tier_ != QualityTier::Offline);
         }
-        volumes_->update(scene, time, hdr_.width(), hdr_.height(), hdr_.depthView(), fields_.get(),
-                         particles_->glowSystems(), qualitySettings_, volumetricLight_->apply());
-        volumes_->encode(encoder, hdr_.colorView(), frameBindGroup_);
+        if (!volumeStandIn || volumetricLight_->apply().active) {
+            volumes_->setMarchSkipped(volumeStandIn); // ADR-2200
+            volumes_->update(scene, time, hdr_.width(), hdr_.height(), hdr_.depthView(), fields_.get(),
+                             particles_->glowSystems(), qualitySettings_, volumetricLight_->apply());
+            volumes_->encode(encoder, hdr_.colorView(), frameBindGroup_);
+        }
     }
     stats_.volume = volumes_->stats();
     stats_.volumetricLight = volumetricLight_->stats();

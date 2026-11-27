@@ -393,6 +393,8 @@ std::string usageText() {
            "                      forensic isolation:\n"
            "                      shadows,ao,volume,post,shadowmask,\n"
            "                      water,transparency,particles,animation,cameramotion,fxaa\n"
+           "  --view <v>          the live renderer's view: full (default) or draft (ADR-2200)\n"
+           "  --draft-feature <f>=<t>  in draft, one feature's treatment: full|reduced|standin|hidden\n"
            "  --ab <phase>        headless A/B: run baseline and <phase>-disabled interleaved in\n"
            "                      this one process (A/B/A/B) and report the paired difference.\n"
            "                      --ab none compares the baseline with itself: the noise floor\n"
@@ -992,6 +994,23 @@ Result<AppOptions> parseArgsImpl(int argc, char** argv) {
             auto v = need(i, "--disable");
             if (!v) return std::unexpected(v.error());
             options.disablePasses = *v;
+            ++i;
+        } else if (arg == "--view") {
+            auto v = need(i, "--view");
+            if (!v) return std::unexpected(v.error());
+            if (!rendering::viewModeFromName(*v)) {
+                return fail("--view expects full or draft, got '{}'", *v);
+            }
+            options.viewMode = *v;
+            ++i;
+        } else if (arg == "--draft-feature") {
+            auto v = need(i, "--draft-feature");
+            if (!v) return std::unexpected(v.error());
+            const auto eq = v->find('=');
+            if (eq == std::string::npos || !rendering::draftTreatmentFromName(v->substr(eq + 1))) {
+                return fail("--draft-feature expects <feature>=full|reduced|standin|hidden, got '{}'", *v);
+            }
+            options.draftFeatures.push_back(*v);
             ++i;
         } else if (arg == "--ab") {
             auto v = need(i, "--ab");
@@ -2129,6 +2148,19 @@ Result<void> Application::initLiveRenderer() {
         renderer_->setPassToggles(toggles);
         // Printed so the two arms of an A/B can never be confused for each other after the fact.
         log::info("A/B: phases disabled for this run: {}", off);
+    }
+    // ADR-2200: the Draft view, after the tier and the arms (its ceilings sit on top of whatever they asked for).
+    if (!options_.viewMode.empty() || !options_.draftFeatures.empty()) {
+        rendering::DraftRequest request;
+        request.mode = rendering::viewModeFromName(options_.viewMode).value_or(rendering::ViewMode::Full);
+        for (const std::string& f : options_.draftFeatures) {
+            const auto eq = f.find('=');
+            request.overrides.emplace_back(f.substr(0, eq), *rendering::draftTreatmentFromName(f.substr(eq + 1)));
+        }
+        for (const std::string& why : renderer_->setDraft(request)) {
+            log::warn("--draft-feature {}", why);
+        }
+        log::info("view: {}", rendering::viewModeName(request.mode));
     }
     if (!options_.debugTarget.empty()) {
         static constexpr rendering::AuxDebugView kViews[] = {

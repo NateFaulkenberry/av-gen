@@ -1,0 +1,155 @@
+// ADR-2200: the Draft view on a live renderer. Every heavy feature declares a treatment (A7b), Full is exactly the
+// renderer that never heard of Draft (A6a), and Draft's ceilings only ever lower what was asked for.
+
+#include "core/log.hpp"
+#include "gpu/context.hpp"
+#include "gpu/readback.hpp"
+#include "gpu/shader_library.hpp"
+#include "rendering/scene_renderer.hpp"
+#include "scene/scene.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <filesystem>
+#include <memory>
+#include <set>
+#include <string>
+
+using namespace avgen;
+namespace fs = std::filesystem;
+
+namespace {
+
+std::unique_ptr<gpu::Context> makeContext() {
+    log::init(log::Level::Warn);
+    auto ctx = gpu::Context::create(gpu::ContextDesc{});
+    if (!ctx) {
+        SKIP("no GPU adapter available: " << ctx.error().message);
+    }
+    return std::move(*ctx);
+}
+
+// a sea of cloud under a low sun (the march and the composite in play)
+scene::Scene cloudScene() {
+    scene::Scene s;
+    s.camera.position = {0.0f, 300.0f, 0.0f};
+    s.camera.target = {0.0f, 150.0f, -2000.0f};
+    s.camera.fovYRadians = 0.87f;
+    s.camera.nearPlane = 0.5f;
+    s.camera.farPlane = 60000.0f;
+    s.clouds.sea.enabled = true;
+    s.clouds.sea.base = -300.0f;
+    s.clouds.sea.top = 0.0f;
+    s.clouds.sea.coverage = 0.6f;
+    s.clouds.sea.density = 2.0f;
+    s.clouds.extinction = 0.02f;
+    s.clouds.lightIntensity = 0.5f;
+    s.clouds.resolution = 0.5f;
+    s.clouds.steps = 64;
+    s.clouds.lightSteps = 4;
+    s.clouds.temporal = 0.0f;
+    return s;
+}
+
+} // namespace
+
+TEST_CASE("every heavy feature on a live renderer declares a valid Draft treatment", "[gpu][renderer][draft][adr2200]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    rendering::SceneRenderer r(*ctx, shaders);
+    REQUIRE(r.init().has_value());
+    const auto decls = r.draftDeclarations();
+    // the Environments first (one each: a new one cannot compile without its declaration), then the four others
+    REQUIRE(decls.size() == r.environments().size() + 4);
+    std::set<std::string> ids;
+    for (std::size_t i = 0; i < decls.size(); ++i) {
+        INFO("declaration " << i << ": " << std::string(decls[i].feature));
+        CHECK(decls[i].valid());
+        ids.insert(std::string(decls[i].feature));
+        if (i < r.environments().size()) {
+            CHECK(decls[i].feature == r.environments()[i]->name());
+        }
+    }
+    CHECK(ids.size() == decls.size()); // ids are unique
+    for (const char* id : {"clouds", "volume", "shadows", "motionBlurDof", "crowd"}) {
+        CHECK(ids.count(id) == 1);
+    }
+    CHECK(ctx->errorCount() == 0);
+}
+
+TEST_CASE("Draft ceilings lower only what was asked for, and Full gives back the request exactly",
+          "[gpu][renderer][draft][adr2200]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    rendering::SceneRenderer r(*ctx, shaders);
+    REQUIRE(r.init().has_value());
+    const rendering::QualitySettings asked = rendering::QualitySettings::forTier(rendering::QualityTier::High);
+    r.setQualitySettings(asked);
+    CHECK(r.viewMode() == rendering::ViewMode::Full);
+    CHECK(r.effectiveQualitySettings().cascadeCount == asked.cascadeCount);
+
+    rendering::DraftRequest draft;
+    draft.mode = rendering::ViewMode::Draft;
+    CHECK(r.setDraft(draft).empty());
+    const rendering::QualitySettings& eff = r.effectiveQualitySettings();
+    CHECK(r.qualitySettings().cascadeCount == asked.cascadeCount); // the request is kept as asked
+    CHECK(eff.cascadeCount == 1u);
+    CHECK(eff.shadowResolution <= 1024u);
+    CHECK_FALSE(eff.softShadows);
+    CHECK_FALSE(eff.motionBlur);
+    CHECK_FALSE(eff.depthOfField);
+    CHECK(eff.volumeResolutionScale <= 0.25f);
+    CHECK(r.draftTreatment("shadows") == rendering::DraftTreatment::Reduced);
+    CHECK(r.draftTreatment("nosuchfeature") == rendering::DraftTreatment::Full);
+
+    // an override of a feature nobody declares, and one a feature does not implement: both reported, both ignored
+    draft.overrides = {{"nosuchfeature", rendering::DraftTreatment::Hidden}, {"volume", rendering::DraftTreatment::Hidden}};
+    CHECK(r.setDraft(draft).size() == 2);
+    CHECK(r.draftTreatment("volume") == rendering::DraftTreatment::Reduced);
+
+    // a request already at or below a ceiling is left where it is
+    rendering::QualitySettings low = asked;
+    low.volumeResolutionScale = 0.1f;
+    r.setQualitySettings(low);
+    CHECK(r.effectiveQualitySettings().volumeResolutionScale == 0.1f);
+
+    r.setDraft({});
+    CHECK(r.viewMode() == rendering::ViewMode::Full);
+    const rendering::QualitySettings& back = r.effectiveQualitySettings();
+    CHECK(back.cascadeCount == low.cascadeCount);
+    CHECK(back.shadowResolution == low.shadowResolution);
+    CHECK(back.motionBlur == low.motionBlur);
+    CHECK(back.volumeResolutionScale == low.volumeResolutionScale);
+    CHECK(r.draftState(scene::Scene{}).empty()); // nothing to report in Full
+}
+
+TEST_CASE("a renderer back in Full draws the frame a renderer that never entered Draft draws",
+          "[gpu][renderer][draft][adr2200]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    constexpr std::uint32_t W = 192, H = 108;
+    const scene::Scene s = cloudScene();
+    FrameTime t{};
+    t.renderTime = 1.0;
+    t.frameIndex = 30;
+    std::uint64_t never = 0;
+    {
+        rendering::SceneRenderer r(*ctx, shaders);
+        REQUIRE(r.init().has_value());
+        auto img = r.renderToImage(s, t, W, H);
+        REQUIRE(img.has_value());
+        never = gpu::hashImage(*img);
+    }
+    rendering::SceneRenderer r(*ctx, shaders);
+    REQUIRE(r.init().has_value());
+    rendering::DraftRequest draft;
+    draft.mode = rendering::ViewMode::Draft;
+    r.setDraft(draft);
+    auto inDraft = r.renderToImage(s, t, W, H);
+    REQUIRE(inDraft.has_value());
+    r.setDraft({});
+    auto back = r.renderToImage(s, t, W, H);
+    REQUIRE(back.has_value());
+    CHECK(gpu::hashImage(*back) == never);
+    CHECK(ctx->errorCount() == 0);
+}
