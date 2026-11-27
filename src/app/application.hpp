@@ -53,6 +53,7 @@
 #include "ui/studio/store.hpp"
 #include "ui/shell/commands.hpp"
 #include "ui/shell/shell.hpp"
+#include "ui/workspace/create_workspace.hpp"
 #include "share/texture_share.hpp"
 
 #include <webgpu/webgpu_cpp.h>
@@ -750,6 +751,8 @@ private:
     // ---- the Studio shell (ADR-2293/2294): menus, bars, workspaces, palette, and the command registry they bind ----
     ui::shell::CommandRegistry commands_;
     ui::shell::StudioShell shell_;
+    // ADR-2278 (A2): the Create workspace; reset before the store and the control plane it points at.
+    std::unique_ptr<ui::workspace::CreateWorkspace> create_;
     std::unique_ptr<ui::ControlPanel> panel_;
 
     // ---- viewport interaction (ADR-068) --------------------------------------------------------

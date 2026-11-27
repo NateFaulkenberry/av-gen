@@ -58,6 +58,9 @@ struct ShellHost {
     std::function<void(std::string_view menu, int section)> menuExtension;
     // The Advanced workspace's body: the legacy panels and the canvas, docked into `dockspace`.
     std::function<void(ImGuiID dockspace, bool rebuildLayout)> drawAdvanced;
+    // A new workspace's body, docked into its own tree (A2's Create, then A1, A3 and A5's). Returns false when that
+    // workspace has no body in this build, and the shell draws its labelled empty state instead.
+    std::function<bool(WorkspaceId id, ImGuiID dockspace, bool rebuildLayout)> drawWorkspace;
     // Palette sources the shell does not own.
     std::vector<std::filesystem::path> recentProjects;
     std::vector<HelpTopic> helpTopics;

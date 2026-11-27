@@ -1,0 +1,269 @@
+#include "app/workspace_journal.hpp"
+
+#include <fmt/format.h>
+
+#include <algorithm>
+#include <ctime>
+#include <fstream>
+#include <sstream>
+#include <system_error>
+
+namespace avgen::app {
+
+namespace {
+
+std::string stringOr(const nlohmann::json& j, const char* key) {
+    const auto it = j.find(key);
+    return it != j.end() && it->is_string() ? it->get<std::string>() : std::string{};
+}
+
+int intOr(const nlohmann::json& j, const char* key) {
+    const auto it = j.find(key);
+    return it != j.end() && it->is_number_integer() ? it->get<int>() : 0;
+}
+
+std::optional<std::uint64_t> u64(const nlohmann::json& j, const char* key) {
+    const auto it = j.find(key);
+    if (it == j.end() || !it->is_number_integer()) {
+        return std::nullopt;
+    }
+    return it->get<std::uint64_t>();
+}
+
+} // namespace
+
+std::filesystem::path journalPath(const std::filesystem::path& projectFolder) {
+    if (projectFolder.empty()) {
+        return {};
+    }
+    return projectFolder / ".avgen" / "studio" / "journal.jsonl";
+}
+
+int JournalState::lastNumber() const {
+    int n = 0;
+    for (const JournalIteration& it : iterations) {
+        n = std::max(n, it.n);
+    }
+    return n;
+}
+
+const JournalIteration* JournalState::find(std::string_view id) const {
+    for (const JournalIteration& it : iterations) {
+        if (it.id == id) {
+            return &it;
+        }
+    }
+    return nullptr;
+}
+
+nlohmann::json iterationRecord(const JournalIteration& it) {
+    nlohmann::json j = it.raw.is_object() ? it.raw : nlohmann::json::object();
+    j["v"] = kJournalVersion;
+    j["type"] = "iteration";
+    j["id"] = it.id;
+    j["n"] = it.n;
+    if (!it.parent.empty()) {
+        j["parent"] = it.parent;
+    }
+    j["request"] = it.request;
+    j["at"] = it.at;
+    return j;
+}
+
+nlohmann::json outcomeRecord(const JournalOutcome& o) {
+    nlohmann::json j = o.raw.is_object() ? o.raw : nlohmann::json::object();
+    j["v"] = kJournalVersion;
+    j["type"] = "outcome";
+    j["iteration"] = o.iteration;
+    j["state"] = o.state;
+    j["summary"] = o.summary;
+    if (!o.error.empty()) {
+        j["error"] = o.error;
+    }
+    j["rolledBack"] = o.rolledBack;
+    j["toolCalls"] = o.toolCalls;
+    j["modelTurns"] = o.modelTurns;
+    nlohmann::json txn = j.contains("transaction") && j["transaction"].is_object() ? j["transaction"]
+                                                                                  : nlohmann::json::object();
+    txn["changedTargets"] = o.changedTargets;
+    j["transaction"] = std::move(txn);
+    if (o.tokensIn || o.tokensOut) {
+        j["usage"] = {{"in", o.tokensIn.value_or(0)}, {"out", o.tokensOut.value_or(0)}};
+    }
+    j["at"] = o.at;
+    return j;
+}
+
+std::optional<JournalOutcome> parseOutcome(const nlohmann::json& j) {
+    if (!j.is_object() || stringOr(j, "type") != "outcome") {
+        return std::nullopt;
+    }
+    JournalOutcome o;
+    o.iteration = stringOr(j, "iteration");
+    o.state = stringOr(j, "state");
+    if (o.iteration.empty() || o.state.empty()) {
+        return std::nullopt;
+    }
+    o.summary = stringOr(j, "summary");
+    o.error = stringOr(j, "error");
+    if (const auto it = j.find("rolledBack"); it != j.end() && it->is_boolean()) {
+        o.rolledBack = it->get<bool>();
+    }
+    o.toolCalls = intOr(j, "toolCalls");
+    o.modelTurns = intOr(j, "modelTurns");
+    if (const auto t = j.find("transaction"); t != j.end() && t->is_object()) {
+        if (const auto c = t->find("changedTargets"); c != t->end() && c->is_array()) {
+            for (const nlohmann::json& s : *c) {
+                if (s.is_string()) {
+                    o.changedTargets.push_back(s.get<std::string>());
+                }
+            }
+        }
+    }
+    if (const auto u = j.find("usage"); u != j.end() && u->is_object()) {
+        o.tokensIn = u64(*u, "in");
+        o.tokensOut = u64(*u, "out");
+    }
+    o.at = stringOr(j, "at");
+    o.raw = j;
+    return o;
+}
+
+JournalState foldJournal(std::string_view text) {
+    JournalState state;
+    JournalReadReport& r = state.report;
+    std::size_t start = 0;
+    while (start < text.size()) {
+        const std::size_t end = text.find('\n', start);
+        const bool terminated = end != std::string_view::npos;
+        std::string_view line = text.substr(start, terminated ? end - start : std::string_view::npos);
+        start = terminated ? end + 1 : text.size();
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) {
+            line.remove_suffix(1);
+        }
+        if (line.empty()) {
+            continue;
+        }
+        ++r.lines;
+        const nlohmann::json j = nlohmann::json::parse(line, nullptr, /*allow_exceptions=*/false);
+        if (j.is_discarded() || !j.is_object()) {
+            (terminated ? r.invalid : r.torn) += 1;
+            continue;
+        }
+        const auto v = j.find("v");
+        if (v == j.end() || !v->is_number_integer()) {
+            ++r.invalid;
+            continue;
+        }
+        if (v->get<int>() > kJournalVersion) {
+            ++r.newerVersion;
+            continue;
+        }
+        const std::string type = stringOr(j, "type");
+        if (type == "iteration") {
+            JournalIteration it;
+            it.id = stringOr(j, "id");
+            if (it.id.empty()) {
+                ++r.invalid;
+                continue;
+            }
+            it.n = intOr(j, "n");
+            it.parent = stringOr(j, "parent");
+            it.request = stringOr(j, "request");
+            it.at = stringOr(j, "at");
+            it.raw = j;
+            auto existing = std::find_if(state.iterations.begin(), state.iterations.end(),
+                                         [&](const JournalIteration& e) { return e.id == it.id; });
+            if (existing != state.iterations.end()) {
+                it.outcome = std::move(existing->outcome); // a later iteration record restates it; its outcome stays
+                *existing = std::move(it);
+            } else {
+                state.iterations.push_back(std::move(it));
+            }
+            ++r.records;
+        } else if (type == "outcome") {
+            auto o = parseOutcome(j);
+            if (!o) {
+                ++r.invalid;
+                continue;
+            }
+            auto owner = std::find_if(state.iterations.begin(), state.iterations.end(),
+                                      [&](const JournalIteration& e) { return e.id == o->iteration; });
+            if (owner == state.iterations.end()) {
+                ++r.orphanOutcomes;
+                continue;
+            }
+            owner->outcome = std::move(*o);
+            ++r.records;
+        } else {
+            ++r.unknownType;
+        }
+    }
+    return state;
+}
+
+Result<JournalState> readJournal(const std::filesystem::path& file) {
+    std::error_code ec;
+    if (file.empty() || !std::filesystem::exists(file, ec)) {
+        return JournalState{};
+    }
+    std::ifstream in(file, std::ios::binary);
+    if (!in) {
+        return fail("cannot read the journal '{}'", file.string());
+    }
+    std::ostringstream text;
+    text << in.rdbuf();
+    return foldJournal(text.str());
+}
+
+Result<void> appendJournalRecord(const std::filesystem::path& file, const nlohmann::json& record) {
+    if (file.empty()) {
+        return fail("no journal path");
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(file.parent_path(), ec);
+    if (ec) {
+        return fail("cannot create '{}': {}", file.parent_path().string(), ec.message());
+    }
+    // A torn last line (a crash mid-write) must not swallow this record: end it first.
+    bool needsNewline = false;
+    if (std::filesystem::exists(file, ec) && std::filesystem::file_size(file, ec) > 0 && !ec) {
+        std::ifstream in(file, std::ios::binary);
+        in.seekg(-1, std::ios::end);
+        char last = '\n';
+        if (in.get(last)) {
+            needsNewline = last != '\n';
+        }
+    }
+    std::ofstream out(file, std::ios::binary | std::ios::app);
+    if (!out) {
+        return fail("cannot write the journal '{}'", file.string());
+    }
+    if (needsNewline) {
+        out << '\n';
+    }
+    out << record.dump() << '\n';
+    out.flush();
+    if (!out) {
+        return fail("writing the journal '{}' failed", file.string());
+    }
+    return {};
+}
+
+std::string journalTime(std::chrono::system_clock::time_point t) {
+    const std::time_t secs = std::chrono::system_clock::to_time_t(t);
+    std::tm utc{};
+    gmtime_r(&secs, &utc);
+    return fmt::format("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday,
+                       utc.tm_hour, utc.tm_min, utc.tm_sec);
+}
+
+std::string journalRunToken(std::chrono::system_clock::time_point started, long pid) {
+    const std::time_t secs = std::chrono::system_clock::to_time_t(started);
+    std::tm utc{};
+    gmtime_r(&secs, &utc);
+    return fmt::format("s-{:04}{:02}{:02}T{:02}{:02}{:02}Z-{}", utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday,
+                       utc.tm_hour, utc.tm_min, utc.tm_sec, pid);
+}
+
+} // namespace avgen::app

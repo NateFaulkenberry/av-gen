@@ -1,0 +1,179 @@
+// ADR-2277: the Create workspace's journal. What is checked: records round-trip; the fold supersedes by id; the reader
+// is tolerant (a torn last line, a broken line, a newer version, an unknown type and an orphan outcome are counted,
+// never fatal, and never lose the good records around them); an append after a torn line never fuses with it; a
+// missing journal is an empty one; and an outcome is the copy it was given, unknown fields kept.
+
+#include "app/workspace_journal.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <chrono>
+#include <fstream>
+#include <sstream>
+#include <unistd.h>
+
+using namespace avgen::app;
+using nlohmann::json;
+
+namespace {
+
+std::filesystem::path scratchFolder(const char* label) {
+    const auto p = std::filesystem::temp_directory_path() /
+                   ("avgen-journal-" + std::string(label) + "-" + std::to_string(::getpid()));
+    std::filesystem::remove_all(p);
+    std::filesystem::create_directories(p);
+    return p;
+}
+
+std::string slurp(const std::filesystem::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    std::ostringstream s;
+    s << in.rdbuf();
+    return s.str();
+}
+
+JournalIteration iteration(std::string id, int n, std::string request) {
+    JournalIteration it;
+    it.id = std::move(id);
+    it.n = n;
+    it.request = std::move(request);
+    it.at = "2026-11-27T10:00:00Z";
+    return it;
+}
+
+JournalOutcome outcome(std::string iterationId, std::string state, std::vector<std::string> changed = {}) {
+    JournalOutcome o;
+    o.iteration = std::move(iterationId);
+    o.state = std::move(state);
+    o.summary = "did it";
+    o.toolCalls = 3;
+    o.modelTurns = 2;
+    o.changedTargets = std::move(changed);
+    o.at = "2026-11-27T10:00:05Z";
+    return o;
+}
+
+std::string line(const json& j) { return j.dump() + "\n"; }
+
+} // namespace
+
+TEST_CASE("Journal records round-trip through the fold", "[ui][create][journal]") {
+    std::string text;
+    text += line(iterationRecord(iteration("s-1/task-1", 1, "Make the fog breathe")));
+    JournalOutcome o = outcome("s-1/task-1", "completed", {"scene/volumeDensity", "scene/keyLight"});
+    o.tokensIn = 1200;
+    o.tokensOut = 310;
+    text += line(outcomeRecord(o));
+    const JournalState s = foldJournal(text);
+    REQUIRE(s.iterations.size() == 1);
+    const JournalIteration& it = s.iterations.front();
+    CHECK(it.id == "s-1/task-1");
+    CHECK(it.n == 1);
+    CHECK(it.request == "Make the fog breathe");
+    REQUIRE(it.outcome);
+    CHECK(it.outcome->state == "completed");
+    CHECK(it.outcome->summary == "did it");
+    CHECK(it.outcome->toolCalls == 3);
+    CHECK(it.outcome->modelTurns == 2);
+    CHECK(it.outcome->changedTargets == std::vector<std::string>{"scene/volumeDensity", "scene/keyLight"});
+    CHECK(it.outcome->tokensIn == 1200u);
+    CHECK(it.outcome->tokensOut == 310u);
+    CHECK(s.report.records == 2);
+    CHECK(s.report.skipped() == 0);
+    CHECK(s.lastNumber() == 1);
+}
+
+TEST_CASE("The outcome record keeps the transaction block's shape and fields it does not know", "[ui][create][journal]") {
+    const json rec = outcomeRecord(outcome("s-1/task-1", "failed", {"a/b"}));
+    CHECK(rec["v"] == kJournalVersion);
+    CHECK(rec["type"] == "outcome");
+    CHECK(rec["transaction"]["changedTargets"] == json::array({"a/b"}));
+    CHECK_FALSE(rec.contains("usage")); // no usage reported: none written, never a computed zero
+    // A newer writer's fields (level 3's `affected`, job ids) survive a read and a re-write.
+    json newer = rec;
+    newer["transaction"]["affected"] = {{"nodes", {{"added", {"Glow"}}}}};
+    newer["jobs"] = json::array({"s-1/job-5"});
+    const auto parsed = parseOutcome(newer);
+    REQUIRE(parsed);
+    const json again = outcomeRecord(*parsed);
+    CHECK(again["transaction"]["affected"] == newer["transaction"]["affected"]);
+    CHECK(again["jobs"] == newer["jobs"]);
+}
+
+TEST_CASE("A later record supersedes an earlier one with the same id", "[ui][create][journal]") {
+    std::string text;
+    text += line(iterationRecord(iteration("s-1/task-1", 1, "first wording")));
+    text += line(iterationRecord(iteration("s-1/task-2", 2, "another")));
+    text += line(outcomeRecord(outcome("s-1/task-1", "failed")));
+    text += line(outcomeRecord(outcome("s-1/task-1", "completed")));
+    text += line(iterationRecord(iteration("s-1/task-1", 1, "second wording")));
+    const JournalState s = foldJournal(text);
+    REQUIRE(s.iterations.size() == 2);
+    CHECK(s.iterations[0].id == "s-1/task-1"); // keeps the order ids first appeared in
+    CHECK(s.iterations[0].request == "second wording");
+    REQUIRE(s.iterations[0].outcome);
+    CHECK(s.iterations[0].outcome->state == "completed"); // the restated iteration keeps its outcome
+    CHECK_FALSE(s.iterations[1].outcome);
+    CHECK(s.lastNumber() == 2);
+}
+
+TEST_CASE("The reader is tolerant: what it cannot read is counted, and the rest still reads", "[ui][create][journal]") {
+    std::string text;
+    text += line(iterationRecord(iteration("s-1/task-1", 1, "one")));
+    text += "{this is not json\n";                                                   // broken mid-file
+    text += line(json{{"v", 99}, {"type", "iteration"}, {"id", "s-9/task-1"}, {"n", 9}}); // newer version
+    text += line(json{{"v", 1}, {"type", "note"}, {"id", "note-1"}});                 // a Phase C record
+    text += line(json{{"v", 1}, {"type", "iteration"}});                              // no id
+    text += line(json{{"type", "iteration"}, {"id", "x"}});                           // no version
+    text += line(outcomeRecord(outcome("s-0/task-7", "completed")));                  // orphan
+    text += "\n   \n";                                                                // blank lines are nothing
+    text += line(iterationRecord(iteration("s-1/task-2", 2, "two")));
+    text += R"({"v":1,"type":"outcome","iteration":"s-1/task-2","sta)";              // torn: no newline
+    const JournalState s = foldJournal(text);
+    REQUIRE(s.iterations.size() == 2);
+    CHECK(s.iterations[0].request == "one");
+    CHECK(s.iterations[1].request == "two");
+    CHECK_FALSE(s.iterations[1].outcome);
+    CHECK(s.report.torn == 1);
+    CHECK(s.report.invalid == 3);
+    CHECK(s.report.newerVersion == 1);
+    CHECK(s.report.unknownType == 1);
+    CHECK(s.report.orphanOutcomes == 1);
+    CHECK(s.report.skipped() == 7);
+    CHECK(s.report.lines == 9);
+}
+
+TEST_CASE("Appending creates the studio folder, and never fuses a record with a torn line", "[ui][create][journal]") {
+    const auto folder = scratchFolder("append");
+    const auto file = journalPath(folder);
+    CHECK(file == folder / ".avgen" / "studio" / "journal.jsonl");
+    CHECK(journalPath({}).empty());
+
+    // Missing: an empty journal, not an error.
+    auto none = readJournal(file);
+    REQUIRE(none);
+    CHECK(none->iterations.empty());
+
+    REQUIRE(appendJournalRecord(file, iterationRecord(iteration("s-1/task-1", 1, "one"))));
+    // A crash mid-write leaves half a line.
+    {
+        std::ofstream out(file, std::ios::binary | std::ios::app);
+        out << R"({"v":1,"type":"outcome","itera)";
+    }
+    REQUIRE(appendJournalRecord(file, iterationRecord(iteration("s-1/task-2", 2, "two"))));
+    const std::string text = slurp(file);
+    CHECK(text.back() == '\n');
+    auto read = readJournal(file);
+    REQUIRE(read);
+    REQUIRE(read->iterations.size() == 2);
+    CHECK(read->iterations[1].request == "two");
+    CHECK(read->report.invalid == 1); // the torn line, now terminated, is a broken line like any other
+    std::filesystem::remove_all(folder);
+}
+
+TEST_CASE("Journal times and run tokens are UTC and fixed-width", "[ui][create][journal]") {
+    using namespace std::chrono;
+    const system_clock::time_point t = sys_days{year{2026} / 11 / 27} + hours{9} + minutes{5} + seconds{7};
+    CHECK(journalTime(t) == "2026-11-27T09:05:07Z");
+    CHECK(journalRunToken(t, 4711) == "s-20261127T090507Z-4711");
+}

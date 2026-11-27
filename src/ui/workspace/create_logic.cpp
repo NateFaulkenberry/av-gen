@@ -1,0 +1,421 @@
+#include "ui/workspace/create_logic.hpp"
+
+#include "ai/control_plane.hpp"
+#include "core/log.hpp"
+
+#include <fmt/format.h>
+
+#include <algorithm>
+
+namespace avgen::ui::workspace {
+
+using session::Gate;
+using session::GateState;
+
+// ---- status ------------------------------------------------------------------------------------------------------
+
+IterationStatus statusOf(ai::TaskState state, const ai::TaskOutcome& outcome) {
+    switch (state) {
+    case ai::TaskState::AwaitingApproval: return IterationStatus::NeedsDecision;
+    case ai::TaskState::Completed: return IterationStatus::Done;
+    case ai::TaskState::Failed: return IterationStatus::Failed;
+    case ai::TaskState::Cancelled: return IterationStatus::Stopped;
+    case ai::TaskState::Rejected: return IterationStatus::Declined;
+    default: break;
+    }
+    (void)outcome;
+    return IterationStatus::Working;
+}
+
+IterationStatus statusFromJournal(const std::optional<app::JournalOutcome>& outcome) {
+    if (!outcome) {
+        return IterationStatus::NoOutcome;
+    }
+    if (outcome->state == "completed") return IterationStatus::Done;
+    if (outcome->state == "failed") return IterationStatus::Failed;
+    if (outcome->state == "cancelled") return IterationStatus::Stopped;
+    if (outcome->state == "rejected") return IterationStatus::Declined;
+    return IterationStatus::NoOutcome; // a state this build does not know: say so rather than guess
+}
+
+std::string_view journalStateName(IterationStatus status) {
+    switch (status) {
+    case IterationStatus::Done: return "completed";
+    case IterationStatus::Failed: return "failed";
+    case IterationStatus::Stopped: return "cancelled";
+    case IterationStatus::Declined: return "rejected";
+    default: return {};
+    }
+}
+
+std::string_view statusLabel(IterationStatus status, bool rolledBack) {
+    switch (status) {
+    case IterationStatus::Working: return "Working";
+    case IterationStatus::NeedsDecision: return "Needs your decision";
+    case IterationStatus::Done: return "Done";
+    case IterationStatus::Failed: return rolledBack ? "Failed, rolled back" : "Failed";
+    case IterationStatus::Stopped: return rolledBack ? "Stopped, rolled back" : "Stopped";
+    case IterationStatus::Declined: return "Declined, nothing changed";
+    case IterationStatus::NoOutcome: return "No outcome recorded";
+    }
+    return {};
+}
+
+std::string_view agentStateName(IterationStatus status, bool rolledBack) {
+    switch (status) {
+    case IterationStatus::Working: return "working";
+    case IterationStatus::NeedsDecision: return "awaiting decision";
+    case IterationStatus::Done: return "done";
+    case IterationStatus::Failed: return rolledBack ? "rolled back" : "failed";
+    case IterationStatus::Stopped: return rolledBack ? "rolled back" : "cancelled";
+    case IterationStatus::Declined: return "cancelled";
+    case IterationStatus::NoOutcome: return "failed";
+    }
+    return "failed";
+}
+
+bool isTerminal(IterationStatus status) {
+    return status != IterationStatus::Working && status != IterationStatus::NeedsDecision;
+}
+
+app::JournalOutcome outcomeFrom(std::string iterationId, IterationStatus status, const ai::TaskOutcome& o,
+                                std::string at) {
+    app::JournalOutcome j;
+    j.iteration = std::move(iterationId);
+    j.state = std::string(journalStateName(status));
+    j.summary = o.summary;
+    j.error = o.error;
+    j.rolledBack = o.rolledBack;
+    j.toolCalls = o.toolCalls;
+    j.modelTurns = o.iterations;
+    j.changedTargets = o.changedTargets;
+    if (o.usage.inputTokens > 0 || o.usage.outputTokens > 0) {
+        j.tokensIn = o.usage.inputTokens;
+        j.tokensOut = o.usage.outputTokens;
+    }
+    j.at = std::move(at);
+    return j;
+}
+
+// ---- the log -----------------------------------------------------------------------------------------------------
+
+void IterationLog::reset(app::JournalState journal, std::string runToken, std::set<std::string> foreign) {
+    iterations_.clear();
+    report_ = journal.report;
+    runToken_ = std::move(runToken);
+    foreign_ = std::move(foreign);
+    for (app::JournalIteration& j : journal.iterations) {
+        Iteration it;
+        it.id = std::move(j.id);
+        it.n = j.n;
+        it.request = std::move(j.request);
+        it.at = std::move(j.at);
+        it.outcome = std::move(j.outcome);
+        iterations_.push_back(std::move(it));
+    }
+}
+
+std::vector<nlohmann::json> IterationLog::sync(const std::vector<std::shared_ptr<ai::AgentTask>>& tasks,
+                                               std::string_view at) {
+    std::vector<nlohmann::json> records;
+    for (const std::shared_ptr<ai::AgentTask>& task : tasks) {
+        if (task == nullptr || foreign_.contains(task->id())) {
+            continue;
+        }
+        const std::string id = runToken_ + "/" + task->id();
+        if (find(id) != nullptr) {
+            continue;
+        }
+        int n = 0;
+        for (const Iteration& e : iterations_) {
+            n = std::max(n, e.n);
+        }
+        Iteration it;
+        it.id = id;
+        it.n = n + 1;
+        it.request = task->prompt();
+        it.at = std::string(at);
+        it.task = task;
+        app::JournalIteration rec;
+        rec.id = it.id;
+        rec.n = it.n;
+        rec.request = it.request;
+        rec.at = it.at;
+        records.push_back(app::iterationRecord(rec));
+        iterations_.push_back(std::move(it));
+    }
+    for (Iteration& it : iterations_) {
+        if (!it.task || it.outcome) {
+            continue;
+        }
+        // `finished()` is an acquire load: a terminal state promises the outcome is already written.
+        if (!it.task->finished()) {
+            continue;
+        }
+        const ai::TaskOutcome o = it.task->outcome();
+        const IterationStatus status = statusOf(it.task->state(), o);
+        app::JournalOutcome j = outcomeFrom(it.id, status, o, std::string(at));
+        records.push_back(app::outcomeRecord(j));
+        it.outcome = std::move(j);
+    }
+    return records;
+}
+
+const Iteration* IterationLog::find(std::string_view id) const {
+    for (const Iteration& it : iterations_) {
+        if (it.id == id) {
+            return &it;
+        }
+    }
+    return nullptr;
+}
+
+std::set<std::string> IterationLog::taskIds() const {
+    std::set<std::string> out = foreign_;
+    for (const Iteration& it : iterations_) {
+        if (it.task) {
+            out.insert(it.task->id());
+        }
+    }
+    return out;
+}
+
+std::vector<const Iteration*> IterationLog::unfinished() const {
+    std::vector<const Iteration*> out;
+    for (const Iteration& it : iterations_) {
+        if (it.task && !it.outcome) {
+            out.push_back(&it);
+        }
+    }
+    return out;
+}
+
+IterationStatus statusOf(const Iteration& it) {
+    if (it.task) {
+        return statusOf(it.task->state(), {});
+    }
+    return statusFromJournal(it.outcome);
+}
+
+bool rolledBack(const Iteration& it) {
+    if (it.task && it.task->finished()) {
+        return it.task->outcome().rolledBack;
+    }
+    return it.outcome && it.outcome->rolledBack;
+}
+
+std::vector<studio::AgentTask> agentsProjection(const IterationLog& log) {
+    std::vector<studio::AgentTask> out;
+    const auto& its = log.iterations();
+    for (auto i = its.rbegin(); i != its.rend(); ++i) {
+        if (!i->live()) {
+            continue;
+        }
+        const IterationStatus s = statusOf(*i);
+        studio::AgentTask t;
+        t.id = i->id;
+        t.label = fmt::format("#{} {}", i->n, i->request);
+        t.state = std::string(agentStateName(s, rolledBack(*i)));
+        t.agent = "Assistant";
+        t.needsYou = s == IterationStatus::NeedsDecision ? 1 : 0;
+        out.push_back(std::move(t));
+    }
+    return out;
+}
+
+// ---- gates -------------------------------------------------------------------------------------------------------
+
+Gate sendGate(const ComposerFacts& f) {
+    if (!f.hasPlane) {
+        return {GateState::Hidden, "This build has no assistant", {}};
+    }
+    if (!f.configured) {
+        return {GateState::Disabled, "Connect an AI provider first", "Settings > AI"};
+    }
+    if (!f.projectOpen) {
+        return {GateState::Disabled, "Open a project first", {}};
+    }
+    if (f.taskRunning) {
+        return {GateState::Busy, "An iteration is running; your request is kept as a draft",
+                "try again when it finishes, or Stop it"};
+    }
+    if (!f.hasText) {
+        return {GateState::Disabled, "Describe a change first", {}};
+    }
+    return Gate::ok();
+}
+
+Gate stopGate(const ComposerFacts& f) {
+    if (!f.hasPlane) {
+        return {GateState::Hidden, "This build has no assistant", {}};
+    }
+    if (!f.taskRunning) {
+        return {GateState::Disabled, "No iteration is running", {}};
+    }
+    return Gate::ok();
+}
+
+Gate undoIterationGate(const Iteration* it, std::uint64_t historyState, bool historyCanUndo) {
+    if (it == nullptr) {
+        return {GateState::Disabled, "No iteration to undo", {}};
+    }
+    if (!it->task) {
+        return {GateState::Disabled, "Undo belongs to the Studio run that made this iteration",
+                "use Edit > Undo for this run's edits"};
+    }
+    if (!it->task->finished()) {
+        return {GateState::Busy, "The iteration is still running", "Stop rolls it back"};
+    }
+    switch (ui::taskUndoState(it->task->outcome().editState, historyState, historyCanUndo)) {
+    case ui::TaskUndo::Available: return Gate::ok();
+    case ui::TaskUndo::Superseded:
+        return {GateState::Disabled, "Later edits came after this iteration", "undo them first with Edit > Undo"};
+    case ui::TaskUndo::None: break;
+    }
+    return {GateState::Disabled, "This iteration changed nothing that can be undone", {}};
+}
+
+// ---- Steps -------------------------------------------------------------------------------------------------------
+
+std::vector<ai::Activity> visibleSteps(const std::vector<ai::Activity>& activities) {
+    std::vector<ai::Activity> out;
+    for (const ai::Activity& a : activities) {
+        if (a.kind == ai::ActivityKind::StateChanged || a.kind == ai::ActivityKind::TaskStarted) {
+            continue;
+        }
+        out.push_back(a);
+    }
+    return out;
+}
+
+std::string journalNote(const JournalFacts& f) {
+    if (!f.projectOpen) {
+        return {};
+    }
+    if (!f.hasFolder) {
+        return "Not recorded: this project has no folder yet";
+    }
+    if (!f.writable) {
+        return "Not recorded: this project is read-only";
+    }
+    if (!f.lastError.empty()) {
+        return "Not recorded: " + f.lastError;
+    }
+    if (f.read.skipped() > 0) {
+        return fmt::format("{} journal line(s) not read (written by a newer Studio, or cut short)", f.read.skipped());
+    }
+    return {};
+}
+
+// ---- the model ---------------------------------------------------------------------------------------------------
+
+CreateModel::CreateModel(std::string runToken) : runToken_(std::move(runToken)) { log_.reset({}, runToken_); }
+
+void CreateModel::adoptProject(std::set<std::string> foreign) {
+    journalError_.clear();
+    journalFile_.clear();
+    journalWritable_ = false;
+    app::JournalState journal;
+    if (store != nullptr && store->session.projectOpen() && !store->session.project.folder.empty()) {
+        journalFile_ = app::journalPath(store->session.project.folder);
+        journalWritable_ = store->session.project.writable;
+        if (auto read = app::readJournal(journalFile_)) {
+            journal = std::move(*read);
+        } else {
+            journalError_ = read.error().message;
+        }
+    }
+    log_.reset(std::move(journal), runToken_, std::move(foreign));
+}
+
+void CreateModel::write(const std::vector<nlohmann::json>& records, const std::filesystem::path& file, bool writable) {
+    if (records.empty() || file.empty() || !writable) {
+        return; // no folder, or read-only: the rail is kept in memory only (journalNote says so)
+    }
+    for (const nlohmann::json& r : records) {
+        if (auto w = app::appendJournalRecord(file, r); !w) {
+            journalError_ = w.error().message;
+            log::warn("create: {}", journalError_);
+            return;
+        }
+    }
+}
+
+void CreateModel::update(std::chrono::system_clock::time_point now) {
+    if (store == nullptr) {
+        return;
+    }
+    const std::string at = app::journalTime(now);
+    if (store->session.known && store->session.generation != generation_) {
+        generation_ = store->session.generation;
+        if (!sawProject_) {
+            sawProject_ = true;
+            adoptProject({});
+        } else {
+            if (plane != nullptr) {
+                write(log_.sync(plane->history(), at), journalFile_, journalWritable_); // the old project's last news
+            }
+            for (const Iteration* it : log_.unfinished()) {
+                pending_.push_back({it->task, it->id, journalFile_, journalWritable_});
+            }
+            std::set<std::string> foreign = log_.taskIds();
+            if (plane != nullptr) {
+                for (const auto& t : plane->history()) {
+                    if (t) {
+                        foreign.insert(t->id()); // never adopt the previous project's tasks into this one
+                    }
+                }
+                // Finished tasks go; a running one stays with the plane (clearHistory keeps it) and is written to its
+                // own project's journal from `pending_`.
+                plane->clearHistory();
+            }
+            adoptProject(std::move(foreign));
+            ++resets_;
+        }
+    }
+    if (plane != nullptr && sawProject_) {
+        write(log_.sync(plane->history(), at), journalFile_, journalWritable_);
+    }
+    for (auto p = pending_.begin(); p != pending_.end();) {
+        if (p->task && p->task->finished()) {
+            const ai::TaskOutcome o = p->task->outcome();
+            write({app::outcomeRecord(outcomeFrom(p->iterationId, statusOf(p->task->state(), o), o, at))}, p->journal,
+                  p->writable);
+            p = pending_.erase(p);
+        } else {
+            ++p;
+        }
+    }
+    store->setAgentTasks(agentsProjection(log_));
+}
+
+bool CreateModel::submit(std::string request, std::chrono::system_clock::time_point now) {
+    if (plane == nullptr || plane->submit(std::move(request)) == nullptr) {
+        return false;
+    }
+    update(now); // the iteration record is written now, before the task's first step
+    return true;
+}
+
+JournalFacts CreateModel::journalFacts() const {
+    JournalFacts f;
+    f.projectOpen = store != nullptr && store->session.projectOpen();
+    f.hasFolder = !journalFile_.empty();
+    f.writable = journalWritable_;
+    f.lastError = journalError_;
+    f.read = log_.readReport();
+    return f;
+}
+
+ComposerFacts CreateModel::composerFacts(bool hasText) const {
+    ComposerFacts f;
+    f.hasPlane = plane != nullptr;
+    f.configured = plane != nullptr && plane->configured();
+    f.projectOpen = store != nullptr && store->session.projectOpen();
+    const std::shared_ptr<ai::AgentTask> current = plane != nullptr ? plane->currentTask() : nullptr;
+    f.taskRunning = current != nullptr && !current->finished();
+    f.hasText = hasText;
+    return f;
+}
+
+} // namespace avgen::ui::workspace
