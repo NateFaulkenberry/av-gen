@@ -231,7 +231,7 @@ void registerAllTools(ai::ToolRegistry& registry) {
 
 namespace {
 
-// ADR-2176: the UTC second the session started, the process and the per-process counter. Two sessions in one process
+// ADR-2161: the UTC second the session started, the process and the per-process counter. Two sessions in one process
 // differ in the counter, two processes in the pid (or the second), so no random source is needed (core/rng.hpp).
 std::string sessionUid(std::uint64_t id) {
     const std::time_t now = std::time(nullptr);
@@ -785,7 +785,7 @@ bool Session::referencedOutside(const fs::path& file) {
 
 // ---- explicit transactions ---------------------------------------------------------------------------------
 
-// ADR-2177: a job a transaction started says what became of the state it rendered.
+// ADR-2163: a job a transaction started says what became of the state it rendered.
 void Session::markTransactionJobs(const std::vector<std::string>& jobs, const char* state) {
     for (const std::string& id : jobs) {
         jobs_->update(id, [&](JobRecord& r) {

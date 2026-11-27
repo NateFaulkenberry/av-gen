@@ -731,7 +731,7 @@ TEST_CASE("An API host's world clock is stepped: nothing advances between calls"
 }
 
 TEST_CASE("serve: session.info names the client as initialize introduced it, and gives the session's uid",
-          "[api][serve][api3][adr2176]") {
+          "[api][serve][api3][adr2161]") {
     const fs::path root = freshDir("client_name");
     Client c(rootedAt(root));
     const json init = initialize(c);

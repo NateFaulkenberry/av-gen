@@ -286,19 +286,19 @@ public:
     // ---- state (any thread) ----
     [[nodiscard]] SessionState state() const { return state_.load(std::memory_order_acquire); }
     [[nodiscard]] std::uint64_t id() const { return id_; }
-    // ADR-2176: unique beyond this process, with no random source: "s-<UTC start>-<pid>-<id>". Job ids are
+    // ADR-2161: unique beyond this process, with no random source: "s-<UTC start>-<pid>-<id>". Job ids are
     // "<uid>/job-N".
     [[nodiscard]] const std::string& uid() const { return uid_; }
     // The client as it is now: a protocol adapter names it after `initialize` (identifyClient).
     [[nodiscard]] ClientInfo client() const;
-    // ADR-2176: the name and version a client gave in `initialize` (the kind is the transport's and stays).
+    // ADR-2161: the name and version a client gave in `initialize` (the kind is the transport's and stays).
     void identifyClient(std::string name, std::string version);
     [[nodiscard]] HostPolicy policy() const { return policy_; }
     [[nodiscard]] SessionPermissions permissions() const;
     // Takes permissions away. Refused (and nothing changes) when `narrower` is not within the current ones.
     [[nodiscard]] Result<void> narrow(SessionPermissions narrower);
 
-    // ADR-2177 (host thread): a job submitted now joins the open explicit transaction, if any: its id goes in the
+    // ADR-2163 (host thread): a job submitted now joins the open explicit transaction, if any: its id goes in the
     // transaction's `jobs` (commit and rollback report them in `affected.jobs` and set each job's
     // provenance.transaction.state). Returns {id, label, state: "open"}, or null when none is open.
     nlohmann::json recordJobInTransaction(const std::string& jobId);
@@ -415,7 +415,7 @@ void registerDocumentTools(ai::ToolRegistry& registry);
 // {project, scene, savedAt, dirty}: how session.info, project.diff_saved and the transaction results
 // report `Engine::revisions()` (ADR-2154).
 [[nodiscard]] nlohmann::json revisionsJson(const app::ProjectRevisions& revisions);
-// ADR-2177: the content hash `document.get` reports ("sha256:" of the canonical dump), shared with render provenance
+// ADR-2163: the content hash `document.get` reports ("sha256:" of the canonical dump), shared with render provenance
 // and output.list so a client can compare them.
 [[nodiscard]] std::string documentHash(const nlohmann::json& document);
 

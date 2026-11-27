@@ -1,4 +1,4 @@
-# ADR-2178: job.wait does not count the wait for another process's GPU lock; that wait is a phase of its own
+# ADR-2180: job.wait does not count the wait for another process's GPU lock; that wait is a phase of its own
 
 - Status: Accepted (2026-11-26), eng/engine-api-api3 (API level 3, phase B; S8 gap 9)
 - Code: `api/jobs.{hpp,cpp}` (`JobRecord::waitingForLock`, `lockHolder`; `JobTable::wait`), `api/engine_host.cpp`

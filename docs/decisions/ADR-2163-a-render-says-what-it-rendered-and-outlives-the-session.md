@@ -1,4 +1,4 @@
-# ADR-2177: a render says what it rendered, and its result outlives the session
+# ADR-2163: a render says what it rendered, and its result outlives the session
 
 - Status: Accepted (2026-11-26), eng/engine-api-api3 (API level 3, phase B; 04-job-result-lifecycle.md P1-a, P1-b,
   P2-b and P2-c's `jobs`)
@@ -6,7 +6,7 @@
   (`JobRecord::provenance`; the manifest constants and `renderManifestPath`), `api/engine_host.cpp`
   (`writeRenderManifest` when a job that wrote anything ends), `api/session.{hpp,cpp}` (`recordJobInTransaction`,
   `markTransactionJobs`, `documentHash`), `api/document_tools.cpp`
-- Tests: `tests/unit/test_api_jobs.cpp` (`[adr2177]`)
+- Tests: `tests/unit/test_api_jobs.cpp` (`[adr2163]`)
 
 ## Context
 

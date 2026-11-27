@@ -56,10 +56,10 @@ struct JobRecord {
     std::uint64_t framesTotal = 0;
     nlohmann::json request = nlohmann::json::object(); // the normalised arguments
     std::string snapshot;                               // the project copy it renders (reported in provenance)
-    // ADR-2177: what it renders, fixed at submit: engine, session, project revisions, transaction, document hashes,
+    // ADR-2163: what it renders, fixed at submit: engine, session, project revisions, transaction, document hashes,
     // snapshot, effective tier. `transaction.state` follows the transaction (open, committed, rolled-back).
     nlohmann::json provenance = nlohmann::json::object();
-    // ADR-2178: waiting for another process's machine GPU lock. job.wait does not count this time against its
+    // ADR-2180: waiting for another process's machine GPU lock. job.wait does not count this time against its
     // timeout: the lock wait has its own limit (AVGEN_GPU_LOCK_TIMEOUT), after which the job fails BUSY.
     bool waitingForLock = false;
     std::string lockHolder; // who holds it, as the lock says, while waitingForLock
@@ -94,7 +94,7 @@ public:
     void discard(const std::string& id);
     // Blocks the CALLING thread until the job finishes, `timeout` passes or `cancel` fires. The record as it is
     // then; nothing for an unknown id.
-    // ADR-2178: with `exemptLockWait` (job.wait's), time the job spends waiting for another process's GPU lock does
+    // ADR-2180: with `exemptLockWait` (job.wait's), time the job spends waiting for another process's GPU lock does
     // not use up `timeout`; without it (a host thread's short nap between its own steps) the timeout is wall time.
     [[nodiscard]] std::optional<JobRecord> wait(const std::string& id, std::chrono::milliseconds timeout,
                                                 const ai::CancelToken* cancel = nullptr,
@@ -102,7 +102,7 @@ public:
     // Jobs not yet finished.
     [[nodiscard]] std::size_t unfinished() const;
     void setListener(Listener listener);
-    // ADR-2176: ids are "<prefix>job-N"; the session sets its uid as the prefix so ids are unique beyond it.
+    // ADR-2161: ids are "<prefix>job-N"; the session sets its uid as the prefix so ids are unique beyond it.
     void setIdPrefix(std::string prefix);
 
 private:
@@ -196,7 +196,7 @@ public:
 
 using RenderBackendFactory = std::function<std::unique_ptr<RenderBackend>()>;
 
-// ADR-2177: the render manifest beside every output.
+// ADR-2163: the render manifest beside every output.
 inline constexpr const char* kRenderManifestFormat = "avgen-render";
 inline constexpr int kRenderManifestVersion = 1;
 inline constexpr const char* kSequenceManifestName = "avgen-render.json";

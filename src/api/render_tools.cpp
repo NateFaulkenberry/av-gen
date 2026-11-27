@@ -130,7 +130,7 @@ json jobRecordSchema(bool withTimedOut) {
     return schema::object(std::move(props), std::move(required), true);
 }
 
-// ADR-2177.
+// ADR-2163.
 json provenanceSchema() {
     return schema::object(
         {{"engine", anything("api::version(): {engine, revision, branch, buildType, dirty, api, projectFormat, "
@@ -255,7 +255,7 @@ ToolResult submit(const json& args, ai::ToolContext& ctx, const std::string& too
                     {"history", renderHistoryName(request.history)},
                     {"tier", request.tier.empty() ? json(nullptr) : json(request.tier)},
                     {"path", reported.string()}};
-    // ADR-2177: what this job renders, fixed now: the documents as document.get hashes them, the revisions, the
+    // ADR-2163: what this job renders, fixed now: the documents as document.get hashes them, the revisions, the
     // engine, the session, the effective tier and the snapshot's own hash.
     std::error_code ec;
     const auto snapshotSha = sha256File(snapshot);
@@ -328,7 +328,7 @@ ToolResult unknownJob(const std::string& id) {
                                json{{"field", "id"}});
 }
 
-// ---- ADR-2177: output.list ---------------------------------------------------------------------------------------
+// ---- ADR-2163: output.list ---------------------------------------------------------------------------------------
 
 bool isManifestName(const std::string& name) {
     return name == kSequenceManifestName ||
@@ -626,7 +626,7 @@ void registerRenderTools(ai::ToolRegistry& registry) {
             }
             const std::string id = args.at("id").get<std::string>();
             const auto timeout = std::chrono::milliseconds(std::max<std::int64_t>(0, args.value("timeoutMs", std::int64_t{30'000})));
-            // ADR-2178: time spent waiting for another process's GPU lock does not use up the timeout.
+            // ADR-2180: time spent waiting for another process's GPU lock does not use up the timeout.
             std::chrono::steady_clock::duration remaining = timeout;
             auto last = std::chrono::steady_clock::now();
             while (true) {

@@ -395,7 +395,7 @@ private:
             }
             clientInfo["name"] = c.value("name", std::string{});
             clientInfo["version"] = c.value("version", std::string{});
-            // ADR-2176: session.info (and every provenance) names the client as it introduced itself.
+            // ADR-2161: session.info (and every provenance) names the client as it introduced itself.
             session_.identifyClient(clientInfo["name"].get<std::string>(), clientInfo["version"].get<std::string>());
         }
         if (params.is_object() && params.contains("logLevel")) {
@@ -596,7 +596,7 @@ private:
             }
             clientInfo["name"] = c.value("name", std::string{});
             clientInfo["version"] = c.value("version", std::string{});
-            // ADR-2176: session.info (and every provenance) names the client as it introduced itself.
+            // ADR-2161: session.info (and every provenance) names the client as it introduced itself.
             session_.identifyClient(clientInfo["name"].get<std::string>(), clientInfo["version"].get<std::string>());
         }
         const std::string asked = params.at("protocolVersion").get<std::string>();
