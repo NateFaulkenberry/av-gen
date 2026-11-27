@@ -1159,3 +1159,8 @@ confirm the citation you are about to change is your own.
 | [2260](ADR-2260-studio-preferences-can-be-isolated.md) | AVGEN_PREFS_DIR isolates a run from the person's preferences. ui/114-shell | Accepted |
 | [2261](ADR-2261-studio-calls-the-engine-through-one-session-client.md) | Studio calls the engine through one SessionClient, with generated tool ids. ui/114-shell | Accepted |
 | [2262](ADR-2262-typed-views-of-session-results.md) | Typed views of Session results, checked against the output schemas. ui/114-shell | Accepted |
+| [2263](ADR-2263-three-refusal-kinds-and-the-availability-cache.md) | Gates: the three refusal kinds, and the availability cache. ui/114-shell | Accepted |
+| [2264](ADR-2264-the-ui-live-overlay-is-one-table.md) | The UI's live-show rules are one table. ui/114-shell | Accepted |
+| [2265](ADR-2265-one-transaction-per-gesture.md) | One explicit transaction per continuous gesture. ui/114-shell | Accepted |
+| [2266](ADR-2266-the-info-poller-and-revision-keyed-reads.md) | session.info every 250 ms, and reads keyed on revisions. ui/114-shell | Accepted |
+| [2267](ADR-2267-one-jobs-list-from-three-tables.md) | One jobs list from Studio's three job tables. ui/114-shell | Accepted |
