@@ -42,4 +42,14 @@ for wt in "${targets[@]}"; do
         linked=$((linked + 1))
     done < <(cd "$src" && find . -type f -not -type l | sed 's|^\./||')
     echo "$wt: linked $linked asset file(s)"
+    # Gitignored inputs that live outside assets/ (115 Stage B). Each is one directory link, made only where the
+    # worktree has nothing of its own, for the same reason as above:
+    #   examples/neon-dreams/meshes/_thirdparty -- Neon Dreams' island rocks (blender/nd_isles.py, the owner's)
+    for rel in examples/neon-dreams/meshes/_thirdparty; do
+        dest="$wt/$rel"
+        if [[ -e "$primary/$rel" && ! -e "$dest" && ! -L "$dest" && -d "$(dirname "$dest")" ]]; then
+            ln -s "$primary/$rel" "$dest"
+            echo "$wt: linked $rel"
+        fi
+    done
 done
