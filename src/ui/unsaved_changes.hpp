@@ -36,6 +36,7 @@ enum class CloseIntent {
     NewProject,   // File > New
     OpenProject,  // File > Open, Open Recent, Examples, Engineering Labs, a dropped project
     Quit,         // the window's close button, Cmd-Q, SDL_EVENT_QUIT
+    CloseProject, // Close project: back to Home (ADR-2272)
 };
 
 // The three buttons, in the owner's words: Yes / No / Cancel.
@@ -176,6 +177,8 @@ private:
         return "opening another project";
     case CloseIntent::Quit:
         return "quitting";
+    case CloseIntent::CloseProject:
+        return "closing it";
     }
     return "closing";
 }
