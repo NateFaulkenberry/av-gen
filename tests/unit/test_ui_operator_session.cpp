@@ -48,7 +48,7 @@ double baseOf(app::Engine& e, const char* path) { return static_cast<double>(e.p
 
 TEST_CASE("The operator session: Studio's kind and name, the default projects folder, the open project's folder",
           "[ui][session][operator]") {
-    CHECK(us::defaultProjectsFolder(fs::path("/Users/someone")) == fs::path("/Users/someone/Documents/AV Gen"));
+    CHECK(us::defaultProjectsFolder(fs::path("/home/someone")) == fs::path("/home/someone/Documents/AV Gen"));
     CHECK(us::defaultProjectsFolder(fs::path()).empty());
     us::OperatorRoots roots;
     roots.projectsFolder = "/tmp/avgen-projects-here";
