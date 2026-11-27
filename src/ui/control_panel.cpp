@@ -1081,7 +1081,7 @@ void ControlPanel::drawPreviewFrameControls(app::Engine& engine) {
     ImGui::SameLine();
     ImGui::SetNextItemWidth(140.0f);
     if (ImGui::BeginCombo("##quality", previewQualityLabel(preview.quality))) {
-        for (const auto q : {PreviewQuality::Draft, PreviewQuality::Realtime, PreviewQuality::Native}) {
+        for (const auto q : {PreviewQuality::Half, PreviewQuality::Realtime, PreviewQuality::Native}) {
             if (ImGui::Selectable(previewQualityLabel(q), q == preview.quality)) {
                 preview.quality = q;
             }

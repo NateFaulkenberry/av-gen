@@ -270,7 +270,7 @@ Result<AppSettings> AppSettings::fromJson(const json& doc) {
         if (const auto it = pv->find("quality"); it != pv->end()) {
             if (!it->is_string() ||
                 !ui::previewQualityFromName(it->get<std::string>(), out.preview.quality)) {
-                return fail("outputPreview.quality must be draft, realtime or native");
+                return fail("outputPreview.quality must be half, realtime or native");
             }
         }
         out.preview.zoom.fit = pv->value("zoomFit", out.preview.zoom.fit);

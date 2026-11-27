@@ -334,7 +334,7 @@ TEST_CASE("the preview renders at the output's aspect ratio, never the canvas's"
     // FOV fixed and widens horizontally with aspect. Same camera, different picture.
     const CanvasRect canvas = canvasOf(864.0f, 612.0f);
     const PreviewFrame frame = fitOutputFrame(canvas, 1920, 1080, PreviewZoom{}, 2.0f);
-    for (const auto quality : {PreviewQuality::Draft, PreviewQuality::Realtime, PreviewQuality::Native}) {
+    for (const auto quality : {PreviewQuality::Half, PreviewQuality::Realtime, PreviewQuality::Native}) {
         INFO(previewQualityName(quality));
         const PreviewRender render = previewRenderExtent(frame, 1920, 1080, 2.0f, quality);
         REQUIRE(render.width >= kMinOutputDimension);
@@ -354,7 +354,7 @@ TEST_CASE("every preview quality rung is a different real extent", "[ui][preview
     const CanvasRect canvas = canvasOf(960.0f, 540.0f);
     const PreviewFrame frame = fitOutputFrame(canvas, 1920, 1080, PreviewZoom{}, 2.0f);
 
-    const PreviewRender draft = previewRenderExtent(frame, 1920, 1080, 2.0f, PreviewQuality::Draft);
+    const PreviewRender draft = previewRenderExtent(frame, 1920, 1080, 2.0f, PreviewQuality::Half);
     const PreviewRender realtime = previewRenderExtent(frame, 1920, 1080, 2.0f, PreviewQuality::Realtime);
     const PreviewRender native = previewRenderExtent(frame, 1920, 1080, 2.0f, PreviewQuality::Native);
 
@@ -392,7 +392,7 @@ TEST_CASE("the render extent is even in both axes", "[ui][preview][render]") {
     // silently nudged by a pixel -- and a pixel of nudge is a different framing from the one the
     // preview claims to be showing.
     const CanvasRect canvas = canvasOf(733.0f, 411.0f);
-    for (const auto quality : {PreviewQuality::Draft, PreviewQuality::Realtime, PreviewQuality::Native}) {
+    for (const auto quality : {PreviewQuality::Half, PreviewQuality::Realtime, PreviewQuality::Native}) {
         for (const auto out : {std::pair{1920u, 1080u}, std::pair{1080u, 1920u}, std::pair{1080u, 1080u},
                                std::pair{1280u, 720u}, std::pair{3840u, 2160u}}) {
             INFO(previewQualityName(quality) << " at " << out.first << "x" << out.second);
@@ -508,7 +508,7 @@ TEST_CASE("every preview enumerator has a name that round-trips", "[ui][preview]
         REQUIRE(outsideFrameFromName(outsideFrameName(outside), back));
         REQUIRE(back == outside);
     }
-    for (const auto quality : {PreviewQuality::Draft, PreviewQuality::Realtime, PreviewQuality::Native}) {
+    for (const auto quality : {PreviewQuality::Half, PreviewQuality::Realtime, PreviewQuality::Native}) {
         PreviewQuality back{};
         REQUIRE(previewQualityFromName(previewQualityName(quality), back));
         REQUIRE(back == quality);

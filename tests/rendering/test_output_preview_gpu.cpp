@@ -221,7 +221,7 @@ TEST_CASE("every preview extent the toolbar can ask for renders, and renders the
         REQUIRE(deliverable.has_value());
 
         for (const auto quality :
-             {ui::PreviewQuality::Draft, ui::PreviewQuality::Realtime, ui::PreviewQuality::Native}) {
+             {ui::PreviewQuality::Half, ui::PreviewQuality::Realtime, ui::PreviewQuality::Native}) {
             const ui::PreviewFrame frame =
                 ui::fitOutputFrame(canvas, format.w, format.h, ui::PreviewZoom{}, 2.0f);
             const ui::PreviewRender extent =

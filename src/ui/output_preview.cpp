@@ -93,7 +93,7 @@ bool outsideFrameFromName(std::string_view name, OutsideFrame& out) {
 
 const char* previewQualityName(PreviewQuality quality) {
     switch (quality) {
-    case PreviewQuality::Draft: return "draft";
+    case PreviewQuality::Half: return "half";
     case PreviewQuality::Realtime: return "realtime";
     case PreviewQuality::Native: return "native";
     }
@@ -102,7 +102,7 @@ const char* previewQualityName(PreviewQuality quality) {
 
 const char* previewQualityLabel(PreviewQuality quality) {
     switch (quality) {
-    case PreviewQuality::Draft: return "Draft";
+    case PreviewQuality::Half: return "Half";
     case PreviewQuality::Realtime: return "Realtime";
     case PreviewQuality::Native: return "Output resolution";
     }
@@ -110,7 +110,7 @@ const char* previewQualityLabel(PreviewQuality quality) {
 }
 
 bool previewQualityFromName(std::string_view name, PreviewQuality& out) {
-    for (const auto quality : {PreviewQuality::Draft, PreviewQuality::Realtime, PreviewQuality::Native}) {
+    for (const auto quality : {PreviewQuality::Half, PreviewQuality::Realtime, PreviewQuality::Native}) {
         if (name == previewQualityName(quality)) {
             out = quality;
             return true;
@@ -310,7 +310,7 @@ PreviewRender previewRenderExtent(const PreviewFrame& frame, std::uint32_t outpu
         k = 1.0;
     } else {
         // The frame as it is actually displayed, in device pixels. A small preview costs a small
-        // preview's pixels (spec §7.2, approach A); Draft halves each axis on top of that.
+        // preview's pixels (spec §7.2, approach A); Half halves each axis on top of that.
         const double displayedWidth = static_cast<double>(frame.valid() ? frame.width : 0.0f) *
                                       static_cast<double>(std::max(pixelScale, 1e-3f));
         if (displayedWidth < 1.0) {
@@ -320,7 +320,7 @@ PreviewRender previewRenderExtent(const PreviewFrame& frame, std::uint32_t outpu
         } else {
             k = displayedWidth / static_cast<double>(outputWidth);
         }
-        if (quality == PreviewQuality::Draft) {
+        if (quality == PreviewQuality::Half) {
             k *= 0.5;
         }
         // Never more pixels than the deliverable: above 1.0 the preview would be supersampling,

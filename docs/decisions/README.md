@@ -1166,3 +1166,4 @@ confirm the citation you are about to change is your own.
 | [2267](ADR-2267-one-jobs-list-from-three-tables.md) | One jobs list from Studio's three job tables. ui/114-shell | Accepted |
 | [2268](ADR-2268-the-operator-session-and-the-shared-store.md) | The operator session beside the assistant's, and the shared store. ui/114-shell | Accepted |
 | [2269](ADR-2269-workspaces-and-the-command-registry.md) | The workspace registry and the command registry. ui/114-shell | Accepted |
+| [2296](ADR-2296-the-preview-quality-draft-is-renamed-half.md) | The output preview's "Draft" quality is renamed "Half", with no alias. ui/114-shell | Accepted |
