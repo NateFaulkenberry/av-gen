@@ -1400,6 +1400,7 @@ Application::~Application() {
     // ADR-2268: the operator's client first (its runner thread is joined; a call still queued is withdrawn), then its
     // session (an open gesture is rolled back while the host queue still runs), all before the control plane.
     create_.reset();
+    projectUi_.reset(); // ADR-2272: it calls through the operator's client
     operatorPoller_.reset();
     operatorClient_.reset();
     jobFeed_ = ui::session::JobFeed{};
@@ -1693,6 +1694,97 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     facts.playing = snapshot.playing();
     facts.message = panel_->statusMessage();
     shell_.draw(host, facts);
+// ADR-2272: the project experience on the operator session. Its flows call the engine only through `operatorClient_`;
+// the hooks are the Application bookkeeping a project that became current needs (the same as rememberProject's
+// callers do), the outputs written before a save, and, on this API level, Close as the host's own reset.
+void Application::initProjectExperience() {
+    if (operatorClient_ == nullptr || store_ == nullptr || panel_ == nullptr) {
+        return;
+    }
+    ui::studio::ProjectSettings settings;
+    if (const char* home = std::getenv("HOME"); home != nullptr) {
+        settings.home = home;
+    }
+    settings.projectsLocation = settings_.studio.projectsLocation.empty()
+                                    ? ui::session::defaultProjectsFolder()
+                                    : std::filesystem::path(settings_.studio.projectsLocation);
+    settings.manualOnly = settings_.studio.manualOnly;
+    ui::studio::ProjectHooks hooks;
+    hooks.becameCurrent = [this](const std::filesystem::path& path) {
+        dirtyTouches_.restart();
+        rememberProject(path);
+        refreshWindowTitle();
+    };
+    hooks.beforeWrite = [this] { storeOutputsToProject(); };
+    hooks.scratch = [this] { return engine_->projectPath().empty() && engine_->hasAudio(); };
+    hooks.clearSession = [this] {
+        engine_->newProject(); // the project-switch reset (ADR-1390) clears the history and the editor's state
+        refreshWindowTitle();
+    };
+    hooks.otherActor = [this] {
+        const auto task = ai_ != nullptr ? ai_->currentTask() : nullptr;
+        return task != nullptr && !task->finished() ? std::string("the assistant") : std::string();
+    };
+    hooks.now = [] {
+        return static_cast<std::int64_t>(
+            std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch())
+                .count());
+    };
+    projectUi_ = std::make_unique<ui::studio::ProjectController>(*operatorClient_, *store_, recent_, panel_->examples,
+                                                                 std::move(settings), std::move(hooks));
+    panel_->settings.defaultProjectsFolder = ui::session::defaultProjectsFolder().string();
+    panel_->settings.onManualOnlyChanged = [this](bool on) {
+        if (projectUi_ != nullptr) {
+            projectUi_->setManualOnly(on);
+        }
+    };
+    panel_->settings.onChooseProjectsFolder = [this] {
+        window_->chooseFolderDialog([this](std::string folder) {
+            if (folder.empty()) {
+                return;
+            }
+            settings_.studio.projectsLocation = folder;
+            saveSettings();
+            log::info("studio: new projects go in {} (only {} is writable in this build)", folder,
+                      ui::session::defaultProjectsFolder().string());
+        });
+    };
+}
+
+void Application::drawProjectExperience() {
+    if (projectUi_ == nullptr || store_ == nullptr || window_ == nullptr) {
+        return;
+    }
+    ui::studio::SurfaceHost host;
+    host.pickProjectFile = [this](std::function<void(std::string)> done) {
+        window_->openFileDialog(platform::Window::DialogKind::Any, std::move(done));
+    };
+    host.pickAudioFile = [this](std::function<void(std::string)> done) {
+        window_->openFileDialog(platform::Window::DialogKind::Audio, std::move(done));
+    };
+    host.pickImportFile = [this](std::function<void(std::string)> done) {
+        window_->openFileDialog(platform::Window::DialogKind::Any, std::move(done));
+    };
+    host.revealInFinder = [](const std::filesystem::path& folder) {
+        (void)SDL_OpenURL(("file://" + folder.string()).c_str());
+    };
+    host.copyText = [](const std::string& text) { ImGui::SetClipboardText(text.c_str()); };
+    host.openSettings = [this] {
+        panel_->settings.show(ui::SettingsPanel::Section::General);
+        if (bool* slot = panel_->layout().slot("Settings"); slot != nullptr) {
+            *slot = true;
+        }
+    };
+    host.openHelp = [this] {
+        if (bool* slot = panel_->layout().slot("Help"); slot != nullptr) {
+            *slot = true;
+        }
+    };
+    // The new projects folder follows the setting (a change applies to the next New project).
+    projectUi_->setProjectsLocation(settings_.studio.projectsLocation.empty()
+                                        ? ui::session::defaultProjectsFolder()
+                                        : std::filesystem::path(settings_.studio.projectsLocation));
+    ui::studio::drawProjectSurfaces(*projectUi_, *store_, projectSurfaces_, host, ImGui::GetFrameHeight());
 }
 
 int Application::runAiTask() {
@@ -2483,21 +2575,9 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
                 saveTo(engine_->projectPath());
             }
         };
-        panel_->onNewProject = [this] {
-            // ADR-440: File > New discards the open project as completely as File > Open does.
-            requestClose(ui::CloseIntent::NewProject, [this] {
-                engine_->newProject();
-                edits_.clearHistory();
-                if (panel_ != nullptr) {
-                    // The history describes a document that is gone (ADR-092). `openAny` does this
-                    // for every other close; File > New is the one path that never did, so undo
-                    // after a New would have edited the new project with the old one's commands.
-                    panel_->editor.reset();
-                    panel_->setStatus("new project");
-                }
-                refreshWindowTitle();
-            });
-        };
+        // ADR-2272 (plan Q-N2, decision D5): File > New makes a project at a path, never untitled work. The sheet's
+        // flow runs the close gate itself, through the operator session.
+        panel_->onNewProject = [this] { ui::studio::openNewProjectSheet(projectSurfaces_); };
         panel_->onOpenRecent = [this](const std::filesystem::path& path) { loadAny(path); };
         panel_->onExportBundle = [this] {
             window_->saveFileDialog(platform::Window::SaveKind::Project, [this](std::string path) {
@@ -2529,6 +2609,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         }
         panel_->onOpenExample = [this](const ExampleInfo& ex) { loadAny(ex.file); };
         initStudioShell();
+        initProjectExperience();
         // Opening a lab is opening its fixture *and* selecting what to look at while it is open.
         // The second half is the whole difference from File > Examples, and it is why this is not
         // just another index entry.
@@ -6092,6 +6173,7 @@ int Application::runLive() {
                 // blocking (ADR-440). Inside the ImGui frame, because that is the only place a popup
                 // exists.
                 serviceCloseGate();
+                drawProjectExperience(); // ADR-2275: Home, the project sheets, banners, Overview
                 // Raised *after* the panels are submitted, because ImGui cannot focus a window it has
                 // not seen this frame. The focus lands on the next frame, which is why the capture frame
                 // defaults to well after the layout settles.
@@ -6214,6 +6296,9 @@ int Application::runLive() {
         }
         // ADR-2268: the operator session's frame, after the host queue it shares with the assistant has been pumped.
         serviceOperatorSession();
+        if (projectUi_ != nullptr) {
+            projectUi_->service(); // ADR-2272
+        }
 
         // ADR-186's limits in the viewport. Set every frame rather than on the checkbox's edge:
         // loading a project rebuilds the composition, and a policy applied once at the click would

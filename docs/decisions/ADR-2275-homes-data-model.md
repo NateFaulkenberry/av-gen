@@ -24,3 +24,18 @@ first run (no recent projects) explains what a project is and where new ones go.
 ## Revisit triggers
 
 - Recent thumbnails from `output.list` (API level 3).
+
+## Amendment (Phase B step 2): the surfaces
+
+- Code: `ui/studio/project_surfaces.*` (Dear ImGui), `ui/studio/overview_model.*` (ImGui-free); `ui/settings_panel.*`
+
+1. Home (when the application state is Home), the New-project sheet, the flows' questions, the Open-failed sheet
+   (Check this project, Show in Finder, Copy details, Open another), the failure sheets, the banners (Scratch,
+   Read-only, Example, Degraded with Review and Dismiss), the Opening overlay and Overview are drawn from the
+   controller's models. Their look is a placeholder in plain ImGui until the shell's kit lands.
+2. Until the shell's workspaces exist, Home and Overview fill the body in front of the legacy dock, and Overview's
+   "Go to the editor" switches to Advanced (the legacy panels).
+3. Overview reads only: the application state and `project.get_state`. Latest results say "not in this build" until
+   `output.list` (API level 3).
+4. Settings > General gains Projects (the new projects folder, with a note that only the default folder is writable
+   in this build) and Agents (manual-only).

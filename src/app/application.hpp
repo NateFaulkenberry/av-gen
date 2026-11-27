@@ -50,6 +50,8 @@
 #include "ui/session/job_feed.hpp"
 #include "ui/session/operator_session.hpp"
 #include "ui/session/session_client.hpp"
+#include "ui/studio/project_controller.hpp"
+#include "ui/studio/project_surfaces.hpp"
 #include "ui/studio/store.hpp"
 #include "ui/shell/commands.hpp"
 #include "ui/shell/shell.hpp"
@@ -753,6 +755,10 @@ private:
     ui::shell::StudioShell shell_;
     // ADR-2278 (A2): the Create workspace; reset before the store and the control plane it points at.
     std::unique_ptr<ui::workspace::CreateWorkspace> create_;
+    // ADR-2272, ADR-2275: the project experience (Home, the project sheets, banners, Overview) on the operator session.
+    // Torn down before the operator's client it calls through.
+    std::unique_ptr<ui::studio::ProjectController> projectUi_;
+    ui::studio::SurfaceState projectSurfaces_;
     std::unique_ptr<ui::ControlPanel> panel_;
 
     // ---- viewport interaction (ADR-068) --------------------------------------------------------
@@ -960,6 +966,9 @@ private:
     void drawStudioShell(const ::avgen::ui::FrameStats& stats);
     // What the shell reads and calls this frame.
     [[nodiscard]] ui::shell::ShellHost shellHost();
+    // ADR-2272: the project experience, once the operator session and the examples exist; drawn in the UI frame.
+    void initProjectExperience();
+    void drawProjectExperience();
     // ADR-1562: one frame of the startup "compiling shaders" screen (the pipeline wait hook).
     void drawCompilingScreen(const gpu::PipelineCompileProgress& progress);
     bool bootQuitRequested_ = false;

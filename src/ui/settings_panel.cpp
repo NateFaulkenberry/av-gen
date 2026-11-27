@@ -104,6 +104,40 @@ void SettingsPanel::drawGeneral() {
             }
         }
     }
+    // ADR-2276.
+    if (settings != nullptr) {
+        sectionHeading("Projects", "Where new projects go");
+        const std::string shown =
+            settings->studio.projectsLocation.empty() ? defaultProjectsFolder : settings->studio.projectsLocation;
+        propertyLabel("New projects folder", "Each project is a folder of its own inside it");
+        ImGui::TextUnformatted(shown.empty() ? "(none)" : shown.c_str());
+        if (ImGui::SmallButton("Choose...##projects-folder") && onChooseProjectsFolder) {
+            onChooseProjectsFolder();
+        }
+        if (!settings->studio.projectsLocation.empty()) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Use the default##projects-folder")) {
+                settings->studio.projectsLocation.clear();
+                if (onChanged) {
+                    onChanged();
+                }
+            }
+            ImGui::TextDisabled("In this build Studio can create projects only in the default folder; another "
+                                "folder shows why it cannot.");
+        }
+        sectionHeading("Agents", "Agentic or manual");
+        bool manual = settings->studio.manualOnly;
+        if (ImGui::Checkbox("Do not use agents (manual-only)", &manual)) {
+            settings->studio.manualOnly = manual;
+            if (onManualOnlyChanged) {
+                onManualOnlyChanged(manual);
+            }
+            if (onChanged) {
+                onChanged();
+            }
+        }
+        ImGui::TextDisabled("Create leaves the workspace bar, and new projects open in Edit.");
+    }
     sectionHeading("Workspace", "Editor layout");
     ImGui::TextWrapped(
         "Panel layout is stored separately and restored automatically. Use View > Restore Default "
