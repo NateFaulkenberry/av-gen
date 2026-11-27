@@ -9,7 +9,7 @@
    "number": 1,
    "title": "The roughness ladder",
    "question": "Does a highlight widen as roughness rises, on metal and dielectric alike, and does the mirror reflect the checker?",
-   "expectation": "Seven dielectric and seven metal spheres at roughness 0, 0.1, 0.2, 0.35, 0.5, 0.75 and 1 under one small sphere lamp, on a checker floor. In the trace the lamp's highlight on the dielectric row widens monotonically from roughness 0.1 to 1 (the mirror reflects the lamp as a point and is left out); the mirror spheres show the checker. Geometry agrees with the raster.",
+   "expectation": "Seven dielectric and seven metal spheres at roughness 0, 0.1, 0.2, 0.35, 0.5, 0.75 and 1 under one small sphere lamp, on a checker floor. In the trace the lamp's highlight on the metal row (no diffuse to confuse it) falls in peak and widens monotonically from roughness 0 to 1; the mirror spheres show the checker. Geometry agrees with the raster.",
    "fixture": "examples/labs/raytracing/01-roughness/project.json",
    "timeSeconds": 0.0,
    "size": [
@@ -30,7 +30,7 @@
      -1.0
     ]
    },
-   "notes": "rt_lab check 1: the share of each dielectric sphere's pixels above half its 99.5th-percentile luminance is non-decreasing (0.01 slack); raster vs traced depth: at least 98% of both-hit pixels within 1%. Reproduce: python3 tools/rt_lab.py run --cases 1 --out <dir> (traced arm: avgen --project <fixture> --pathtrace <out.exr> --pt-seconds 0 --size 480x270 --pt-aovs).",
+   "notes": "rt_lab check 1: each metal sphere's peak luminance is non-increasing and its highlight (pixels above a quarter of the peak) non-decreasing with roughness; raster vs traced depth: at least 98% of both-hit pixels within 1%. Reproduce: python3 tools/rt_lab.py run --cases 1 --out <dir> (traced arm: avgen --project <fixture> --pathtrace <out.exr> --pt-seconds 0 --size 480x270 --pt-aovs).",
    "rt": {
     "arms": [
      "traced",
@@ -109,7 +109,7 @@
    "number": 4,
    "title": "Two hundred lights",
    "question": "Do 200 unshadowed point lights light a street as the raster lights it?",
-   "expectation": "Two hundred point lights 1.2 m above a matte street, each with a 4 m range. The tracer transcribes the raster's range window and falloff (lighting.wgsl), so direct light agrees; the hybrid carries the traced radiance through the raster's post chain, so it is compared with the raster frame. Many-light importance sampling is deferred (ADR-2248): this case measures correctness, not variance.",
+   "expectation": "Two hundred point lights 1.2 m above a matte street, each with a 4 m range. The tracer transcribes the raster's range window and falloff (lighting.wgsl), so direct light agrees; the hybrid carries the traced radiance through the raster's post chain, so it is compared with the raster frame. Many-light importance sampling is deferred (ADR-2248): this case measures correctness, not variance. Each light's range is 2 m so that no froxel carries more than the raster's 32-light cap: at 4 m the raster drops lights in blocks (a raster limitation the first run of this lab found, recorded in docs/raytracing-lab/README.md), and the comparison would measure the cap rather than the lighting.",
    "fixture": "examples/labs/raytracing/04-many-lights/project.json",
    "timeSeconds": 0.0,
    "size": [
@@ -277,7 +277,7 @@
    "number": 9,
    "title": "Environment lighting",
    "question": "Does the HDR map light a grey ball as the raster's IBL does, at the map's rotation?",
-   "expectation": "A rough grey ball on a grey floor under a generated HDR sky (a sun spot and a gradient) rotated 40 degrees. The map is importance-sampled at environmentIntensity and rotation (ADR-2240); the raster lights from the prefiltered cube of the same map.",
+   "expectation": "A rough grey ball under a generated HDR sky -- smooth, warm on one side and cool on the other -- rotated 40 degrees, with no ground (the raster's IBL is unshadowed, so an occluder would be a difference of method). The map is importance-sampled at environmentIntensity and rotation (ADR-2240); the raster lights from the prefiltered cube of the same map.",
    "fixture": "examples/labs/raytracing/09-environment/project.json",
    "timeSeconds": 0.0,
    "size": [
@@ -311,7 +311,7 @@
    "number": 10,
    "title": "Transparency and the cases the tracer does not own",
    "question": "Are alpha-masked leaves cut where the raster cuts them, and is what is not traced said?",
-   "expectation": "Three alpha-masked leaf cards, a blended glass pane and a back wall. The mask is traced (ADR-2251): leaf coverage matches the raster's. Alpha blend is not traced: the trace reports it unsupported (and draws it opaque); the hybrid passes it through and the raster composites it (ADR-2252), and both reports say so.",
+   "expectation": "Three alpha-masked leaf cards, a blended glTF glass pane (an entity: a procedural's Blend is drawn opaque by the raster) and a back wall. The mask is traced (ADR-2251): leaf coverage matches the raster's. Alpha blend is not traced: the trace reports it unsupported (and draws it opaque); the hybrid passes it through and the raster composites it (ADR-2252), and both reports say so.",
    "fixture": "examples/labs/raytracing/10-transparency/project.json",
    "timeSeconds": 0.0,
    "size": [
@@ -465,7 +465,7 @@
      0.0
     ]
    },
-   "notes": "rt_lab check 14: over a 5-pixel band at the tower's edge, mean |hybrid - raster| / raster below 2%; inside the tower below 1%. Reproduce: python3 tools/rt_lab.py run --cases 14 --out <dir> (traced arm: avgen --project <fixture> --pathtrace <out.exr> --pt-seconds 0 --size 480x270 --pt-aovs).",
+   "notes": "rt_lab check 14: over a 5-pixel band at the tower's edge, excluding silhouette pixels the two decide differently (the raster tests the pixel centre, the hybrid the majority of its samples), mean |hybrid - raster| / raster below 2%; those flipped pixels at most 0.5% of the tower's; inside the tower below 1%. Reproduce: python3 tools/rt_lab.py run --cases 14 --out <dir> (traced arm: avgen --project <fixture> --pathtrace <out.exr> --pt-seconds 0 --size 480x270 --pt-aovs).",
    "rt": {
     "arms": [
      "raster",

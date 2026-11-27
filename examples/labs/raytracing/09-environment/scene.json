@@ -85,39 +85,6 @@
      "metallic": 0.0
     }
    }
-  },
-  {
-   "name": "ground",
-   "kind": "procedural",
-   "position": [
-    0.0,
-    -0.05,
-    0.0
-   ],
-   "procedural": {
-    "source": {
-     "kind": "box",
-     "size": [
-      12.0,
-      0.1,
-      12.0
-     ],
-     "subdivisions": 1
-    },
-    "distribution": {
-     "kind": "single"
-    },
-    "castsShadow": true,
-    "material": {
-     "baseColor": [
-      0.4,
-      0.4,
-      0.4
-     ],
-     "roughness": 1.0,
-     "metallic": 0.0
-    }
-   }
   }
  ]
 }

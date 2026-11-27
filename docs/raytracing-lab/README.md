@@ -45,3 +45,18 @@ depth, ids and the emission target.
 | 16 | Far fog: unlit slabs from 10 m to 2 km (binding condition 4) | raster, hybrid | per slab hybrid vs raster within 3% |
 
 The results of each run are in the hybrid RT review folder (`20-hybrid-rt/06-h4/`), with the commit they ran at.
+
+## What the first run found
+
+- **The raster's 32-light froxel cap, seen.** Case 4's first fixture gave each of its 200 point lights a 4 m range.
+  The raster then lit the street in rectangular blocks, dark where a froxel's list hit the cap and dropped lights; the
+  trace was smooth. That is the raster's clustered-light limit (the Lighting Lab owns it), not a tracer defect. The
+  case now uses 2 m ranges, so it measures the lighting rather than the cap.
+- **An IBL is not a sun.** Case 9's first map had a hot sun spot. The trace importance-samples it and shadows the
+  ground; the raster's prefiltered, unshadowed IBL smears it into a flat ambient, and the ball read 20% apart. The map
+  is now smooth and the ground removed, so the case compares the same integral by two methods.
+- **A procedural Blend is drawn opaque by the raster.** Case 10's pane was first a procedural and was traced. It is now
+  a glTF entity, which the raster blends and the hybrid composites (ADR-2252).
+- **A silhouette that halves a pixel can be decided either way.** In case 14, 26 of the tower's 9,120 pixels (0.28%)
+  flip between the raster's centre test and the hybrid's sample majority. Nothing else differs at the edge, so there
+  is no halo. The check counts the flips on their own.
