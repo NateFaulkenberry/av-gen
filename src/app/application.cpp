@@ -2482,13 +2482,15 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
                     log::error("bundle: {}", r.error().message);
                     panel_->setStatus(r.error().message);
                 } else {
+                    // ADR-2270: an export is not an open. The bundle is not the project being worked on, so it is
+                    // not a recent project either.
                     panel_->setStatus("bundle exported to " + dir.filename().string());
-                    rememberProject(dir / "project.json");
                 }
             });
         };
-        recent_.pruneMissing();
-        panel_->recentProjects = recent_.entries();
+        // ADR-2270: missing entries stay in the list (Home marks them, with Locate and Remove); the legacy menu, which
+        // has neither, shows the present ones.
+        panel_->recentProjects = recent_.presentPaths();
         if (auto examples = loadExamples(exampleSearchDirs(executablePath))) {
             panel_->examples = std::move(*examples);
         } else {
@@ -4061,12 +4063,13 @@ void Application::rememberProject(const std::filesystem::path& path) {
             log::warn("outputs: {}", r.error().message);
         }
     }
-    recent_.add(path);
+    recent_.opened(path, std::chrono::duration_cast<std::chrono::seconds>(
+                             std::chrono::system_clock::now().time_since_epoch()).count());
     if (auto r = recent_.save(); !r) {
         log::warn("recent files: {}", r.error().message);
     }
     if (panel_) {
-        panel_->recentProjects = recent_.entries();
+        panel_->recentProjects = recent_.presentPaths();
         if (!engine_->projectSceneError().empty()) {
             // Not "N project warning(s): ..." with the cause somewhere in the first of them: the
             // whole world failed to load, and what is on screen is not the project's scene (QA
