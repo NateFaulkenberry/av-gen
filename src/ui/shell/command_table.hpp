@@ -31,6 +31,7 @@ inline constexpr const char* kGoTo = "view.go_to";
 inline constexpr const char* kPerform = "view.perform";
 inline constexpr const char* kNotifications = "view.notifications";
 inline constexpr const char* kResetWorkspace = "view.reset_workspace";
+inline constexpr const char* kSettings = "studio.settings";
 } // namespace cmd
 
 // The id of a workspace's switch command ("workspace.inspect") and of a legacy panel's toggle ("view.panel.World").

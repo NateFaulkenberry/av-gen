@@ -627,6 +627,14 @@
    "description": "Enter Perform (not in this build yet: listed, and disabled with the reason).",
    "document": "start/interface",
    "callSite": "src/ui/shell/command_table.cpp, the Studio command registry"
+  },
+  {
+   "command": "studio.settings",
+   "keys": "Cmd+,",
+   "context": "General",
+   "description": "Open Settings, in any workspace.",
+   "document": "reference/menus",
+   "callSite": "src/ui/shell/command_table.cpp, the Studio command registry"
   }
  ]
 }

@@ -61,6 +61,8 @@ struct ShellHost {
     // A new workspace's body, docked into its own tree (A2's Create, then A1, A3 and A5's). Returns false when that
     // workspace has no body in this build, and the shell draws its labelled empty state instead.
     std::function<bool(WorkspaceId id, ImGuiID dockspace, bool rebuildLayout)> drawWorkspace;
+    // The Settings window's body (Settings..., Cmd+,): drawn by the shell in a window of its own over any workspace.
+    std::function<void()> drawSettings;
     // Palette sources the shell does not own.
     std::vector<std::filesystem::path> recentProjects;
     std::vector<HelpTopic> helpTopics;
@@ -80,6 +82,7 @@ public:
     bool dispatch(ShellHost& host, const KeyChord& chord, const FocusState& focus);
 
     void openPalette() { paletteWanted_ = true; }
+    void openSettings() { settingsOpen_ = true; }
     void toggleNotifications() { notificationsOpen_ = !notificationsOpen_; }
     void resetWorkspace() { resetWanted_ = true; }
     [[nodiscard]] kit::ModalPolicy& modals() { return modals_; }
@@ -99,6 +102,7 @@ private:
     void drawToasts(ShellHost& host);
     void drawNotificationCentre(ShellHost& host);
     void drawPalette(ShellHost& host);
+    void drawSettings(ShellHost& host);
     void switchTo(ShellHost& host, WorkspaceId id);
 
     kit::ModalPolicy modals_;
@@ -107,6 +111,7 @@ private:
     std::string paletteQuery_;
     int paletteCursor_ = 0;
     bool notificationsOpen_ = false;
+    bool settingsOpen_ = false;
     bool resetWanted_ = false;
     bool rebuildAdvanced_ = false;
     bool firstFrame_ = true;
