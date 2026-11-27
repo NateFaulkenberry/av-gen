@@ -1,5 +1,7 @@
 #include "ui/theme.hpp"
 
+#include "ui/kit/tokens.hpp"
+
 #include <SDL3/SDL.h>
 
 #include <array>
@@ -39,74 +41,46 @@ bool appearanceThemeFromName(const std::string& name, app::AppearanceTheme& out)
 
 namespace {
 
-ImU32 rgba(int r, int g, int b, int a = 255) { return IM_COL32(r, g, b, a); }
+ImU32 col(kit::Rgba c) { return IM_COL32(c.r, c.g, c.b, c.a); }
 
-// The dark palette is the one this application is designed in; the light one is a courtesy for a
-// person whose system is set that way, and it is derived by role rather than by inverting numbers.
-Palette darkPalette() {
+// The colour values live in ui/kit/tokens.cpp (ADR-2291), where the CPU suite checks their contrast. The dark palette is
+// the one this application is designed in; the light one is derived by role, not by inverting numbers.
+Palette paletteFrom(const kit::PaletteTokens& t) {
     Palette p;
-    p.ground        = rgba(14, 16, 20);
-    p.panel         = rgba(19, 22, 27);
-    p.lane          = rgba(24, 28, 35);
-    p.raised        = rgba(38, 44, 55);
-    p.control       = rgba(46, 53, 66);
-
-    p.border        = rgba(56, 63, 76, 200);
-    p.borderStrong  = rgba(120, 132, 152, 235);
-
-    p.text          = rgba(230, 234, 242);
-    p.textMuted     = rgba(150, 159, 175);
-    p.textDisabled  = rgba(104, 112, 128);
-
-    p.hover         = rgba(52, 60, 74);
-    p.selected      = rgba(42, 78, 126);
-    p.active        = rgba(56, 104, 168);
-    p.playing       = rgba(82, 122, 172, 46);
-
-    p.accent        = rgba(82, 158, 245);
-    p.accentMuted   = rgba(60, 104, 158);
-    p.processing    = rgba(92, 164, 236);
-    p.warning       = rgba(226, 168, 72);
-    p.error         = rgba(226, 96, 88);
-    p.success       = rgba(104, 190, 128);
-
-    // Warm, because everything else on the strip is cool. The playhead is the one mark that has to
-    // be findable without looking for it, and hue separation does that where brightness cannot --
-    // a brighter blue line among blue blocks reads as a nearer blue block.
-    p.playhead      = rgba(255, 196, 92);
+    p.ground = col(t.ground);
+    p.panel = col(t.panel);
+    p.lane = col(t.lane);
+    p.raised = col(t.raised);
+    p.control = col(t.control);
+    p.border = col(t.border);
+    p.borderStrong = col(t.borderStrong);
+    p.text = col(t.text);
+    p.textMuted = col(t.textMuted);
+    p.textDisabled = col(t.textDisabled);
+    p.hover = col(t.hover);
+    p.selected = col(t.selected);
+    p.active = col(t.active);
+    p.playing = col(t.playing);
+    p.accent = col(t.accent);
+    p.accentMuted = col(t.accentMuted);
+    p.processing = col(t.processing);
+    p.warning = col(t.warning);
+    p.error = col(t.error);
+    p.success = col(t.success);
+    // Warm, because everything else on the strip is cool: the playhead has to be findable without looking for it.
+    p.playhead = col(t.playhead);
+    p.live = col(t.live);
+    p.draft = col(t.draft);
+    p.agent = col(t.agent);
+    p.dirty = col(t.dirty);
+    p.held = col(t.held);
+    p.waiting = col(t.waiting);
+    p.focus = col(t.focus);
     return p;
 }
 
-Palette lightPalette() {
-    Palette p;
-    p.ground        = rgba(226, 229, 234);
-    p.panel         = rgba(240, 242, 245);
-    p.lane          = rgba(231, 234, 239);
-    p.raised        = rgba(250, 251, 253);
-    p.control       = rgba(255, 255, 255);
-
-    p.border        = rgba(178, 185, 196, 220);
-    p.borderStrong  = rgba(92, 102, 118, 235);
-
-    p.text          = rgba(24, 28, 36);
-    p.textMuted     = rgba(96, 104, 118);
-    p.textDisabled  = rgba(148, 155, 166);
-
-    p.hover         = rgba(214, 221, 231);
-    p.selected      = rgba(178, 203, 235);
-    p.active        = rgba(140, 178, 226);
-    p.playing       = rgba(94, 140, 200, 40);
-
-    p.accent        = rgba(30, 106, 200);
-    p.accentMuted   = rgba(122, 160, 210);
-    p.processing    = rgba(38, 116, 208);
-    p.warning       = rgba(176, 118, 20);
-    p.error         = rgba(184, 54, 48);
-    p.success       = rgba(46, 132, 70);
-
-    p.playhead      = rgba(198, 116, 10);
-    return p;
-}
+Palette darkPalette() { return paletteFrom(kit::darkTokens()); }
+Palette lightPalette() { return paletteFrom(kit::lightTokens()); }
 
 Palette g_palette = darkPalette();
 
@@ -123,23 +97,27 @@ void applyTheme(app::AppearanceTheme preference) {
         ImGui::StyleColorsLight(&style);
     }
 
-    style.WindowPadding = ImVec2(12.0f, 10.0f);
-    style.FramePadding = ImVec2(8.0f, 5.0f);
-    style.ItemSpacing = ImVec2(8.0f, 6.0f);
-    style.ItemInnerSpacing = ImVec2(6.0f, 4.0f);
-    style.WindowRounding = 5.0f;
-    style.ChildRounding = 4.0f;
-    style.FrameRounding = 4.0f;
-    style.PopupRounding = 5.0f;
-    style.ScrollbarRounding = 4.0f;
-    style.GrabRounding = 3.0f;
-    style.TabRounding = 4.0f;
+    // ADR-2291: the metrics are the tokens' (19 pt controls, 23 pt rows, square panels, 2 pt frames, 3 pt popups).
+    const kit::Metrics& m = kit::metrics();
+    style.FontSizeBase = m.fontUi;
+    style.WindowPadding = ImVec2(m.windowPadX, m.windowPadY);
+    style.FramePadding = ImVec2(m.framePadX, m.framePadY);
+    style.ItemSpacing = ImVec2(m.itemSpacingX, m.itemSpacingY);
+    style.ItemInnerSpacing = ImVec2(m.itemInnerX, m.itemInnerY);
+    style.CellPadding = ImVec2(4.0f, 2.0f);
+    style.WindowRounding = m.radiusPanel;
+    style.ChildRounding = m.radiusPanel;
+    style.FrameRounding = m.radiusFrame;
+    style.PopupRounding = m.radiusPopup;
+    style.ScrollbarRounding = m.radiusFrame;
+    style.GrabRounding = m.radiusFrame;
+    style.TabRounding = m.radiusFrame;
     style.WindowBorderSize = 1.0f;
     style.ChildBorderSize = 1.0f;
-    style.FrameBorderSize = 1.0f;
+    style.FrameBorderSize = 1.0f; // a control must be findable against its panel (the checkbox finding)
     style.PopupBorderSize = 1.0f;
-    style.ScrollbarSize = 13.0f;
-    style.GrabMinSize = 10.0f;
+    style.ScrollbarSize = m.scrollbar;
+    style.GrabMinSize = 8.0f;
 
     // ---- the affordances a pointer has to be able to find (the brief's section 15) -------------
     //
@@ -165,7 +143,6 @@ void applyTheme(app::AppearanceTheme preference) {
     // Context menus are the one surface a person reads under time pressure, so they get more room
     // per row than a panel does and a tighter gap between rows, which is what makes a list scan as
     // a list rather than as a column of buttons.
-    style.PopupRounding = 6.0f;
     style.WindowMenuButtonPosition = ImGuiDir_None;
     // A disabled item has to read as *present but unavailable*, not as absent. ImGui's default
     // multiplies alpha by 0.6, which on this dark palette leaves a grey close enough to the
@@ -232,7 +209,7 @@ void applyTheme(app::AppearanceTheme preference) {
     c[ImGuiCol_CheckMark] = solid(p.accent);
     c[ImGuiCol_SliderGrab] = solid(p.accentMuted);
     c[ImGuiCol_SliderGrabActive] = solid(p.accent);
-    c[ImGuiCol_NavCursor] = solid(p.accent);
+    c[ImGuiCol_NavCursor] = solid(p.focus);
 
     c[ImGuiCol_Separator] = v(p.border);
     c[ImGuiCol_SeparatorHovered] = solid(p.accentMuted);

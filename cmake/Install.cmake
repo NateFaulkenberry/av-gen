@@ -52,7 +52,8 @@ string(CONCAT _avgen_tp "# Third-party notices for this AV Gen package\n\n"
     "`bin/avgen` links every library below statically. It links no other third-party code: NDI and ffmpeg are "
     "loaded or started only if the user has installed them, and their licences stay the user's. Open Image "
     "Denoise is not in this build. No third-party assets (models, textures, audio, motion data) are in this "
-    "package.\n\n---\n\n${_avgen_credits}\n\n---\n\n# Library licences\n\n")
+    "package. The interface fonts (Inter, JetBrains Mono, Lucide icons) are compiled into `bin/avgen`; their "
+    "licences are below.\n\n---\n\n${_avgen_credits}\n\n---\n\n# Library licences\n\n")
 set(_avgen_tp_missing "")
 # name | licence | version | source dir | licence file(s), relative to the source dir
 function(_avgen_licence name spdx version dir)
@@ -87,6 +88,11 @@ _avgen_licence("recastnavigation (Recast, Detour)" "Zlib" "v1.6.0" "${recastnavi
 _avgen_licence("SDL3" "Zlib" "release-3.4.16" "${SDL3_SOURCE_DIR}" LICENSE.txt)
 _avgen_licence("Dear ImGui" "MIT" "v1.92.9b-docking" "${imgui_SOURCE_DIR}" LICENSE.txt)
 _avgen_licence("ImPlot" "MIT" "v1.0" "${implot_SOURCE_DIR}" LICENSE)
+# ADR-2291: the interface fonts compiled into the binary (src/ui/kit/fonts).
+_avgen_licence("Inter (interface font)" "OFL-1.1" "4.1" "${CMAKE_SOURCE_DIR}/src/ui/kit/fonts" LICENSE-Inter.txt)
+_avgen_licence("JetBrains Mono (interface font)" "OFL-1.1" "2.304" "${CMAKE_SOURCE_DIR}/src/ui/kit/fonts"
+               LICENSE-JetBrainsMono.txt)
+_avgen_licence("Lucide (interface icons)" "ISC" "0.460.0" "${CMAKE_SOURCE_DIR}/src/ui/kit/fonts" LICENSE-Lucide.txt)
 if(APPLE)
     _avgen_licence("Syphon-Framework" "BSD-2-Clause" "71351d4" "${syphon_SOURCE_DIR}" License.txt)
 endif()

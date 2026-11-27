@@ -1167,3 +1167,4 @@ confirm the citation you are about to change is your own.
 | [2268](ADR-2268-the-operator-session-and-the-shared-store.md) | The operator session beside the assistant's, and the shared store. ui/114-shell | Accepted |
 | [2269](ADR-2269-workspaces-and-the-command-registry.md) | The workspace registry and the command registry. ui/114-shell | Accepted |
 | [2296](ADR-2296-the-preview-quality-draft-is-renamed-half.md) | The output preview's "Draft" quality is renamed "Half", with no alias. ui/114-shell | Accepted |
+| [2291](ADR-2291-studio-type-colour-and-metrics.md) | Studio's type (Inter, JetBrains Mono, Lucide, compiled in), colour roles (live, draft, agent, dirty, held, waiting, focus) and metrics (19 pt controls, 23 pt rows) are ImGui-free tokens, contrast-tested, with a colour-literal lint. ui/114-shell | Accepted |

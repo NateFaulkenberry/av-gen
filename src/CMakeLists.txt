@@ -117,6 +117,18 @@ endif()
 
 # ---- avgen_platform: SDL3 window + Dear ImGui layer -------------------------------------------
 file(GLOB_RECURSE AVGEN_PLATFORM_SOURCES CONFIGURE_DEPENDS platform/*.cpp platform/*.mm ui/*.cpp)
+# ADR-2291: the interface fonts (src/ui/kit/fonts, each beside its licence) compiled into the binary.
+set(AVGEN_FONT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/ui/kit/fonts")
+set(AVGEN_FONTS_CPP "${AVGEN_BUILD_INFO_DIR}/ui_font_data.cpp")
+add_custom_command(
+    OUTPUT "${AVGEN_FONTS_CPP}"
+    COMMAND ${CMAKE_COMMAND} -DDIR=${AVGEN_FONT_DIR} -DOUT=${AVGEN_FONTS_CPP} -P "${CMAKE_SOURCE_DIR}/cmake/EmbedFonts.cmake"
+    DEPENDS "${CMAKE_SOURCE_DIR}/cmake/EmbedFonts.cmake" "${AVGEN_FONT_DIR}/Inter-Regular.ttf"
+            "${AVGEN_FONT_DIR}/Inter-SemiBold.ttf" "${AVGEN_FONT_DIR}/JetBrainsMono-Regular.ttf"
+            "${AVGEN_FONT_DIR}/Lucide.ttf"
+    COMMENT "Embedding the interface fonts"
+    VERBATIM)
+list(APPEND AVGEN_PLATFORM_SOURCES "${AVGEN_FONTS_CPP}")
 if(AVGEN_PLATFORM_SOURCES AND TARGET avgen_gpu)
     add_library(avgen_platform STATIC ${AVGEN_PLATFORM_SOURCES})
     target_link_libraries(avgen_platform PUBLIC avgen_gpu SDL3::SDL3-static imgui::imgui)

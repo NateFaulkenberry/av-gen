@@ -68,8 +68,20 @@ struct Palette {
     // mistaken for a clip boundary, a section edge or a marker -- and all three of those are
     // vertical lines too.
     ImU32 playhead = 0;
+
+    // ADR-2291: the overhaul's roles (ui/kit/tokens.hpp says what each one means).
+    ImU32 live = 0;    // the only red fill: a show is running
+    ImU32 draft = 0;
+    ImU32 agent = 0;
+    ImU32 dirty = 0;
+    ImU32 held = 0;
+    ImU32 waiting = 0;
+    ImU32 focus = 0;
 };
 
+// ADR-2291: every value comes from `ui/kit/tokens.cpp` (ImGui-free and contrast-tested); this struct is those tokens
+// as ImGui colours.
+//
 // The palette `applyTheme` last installed. Valid from the first `applyTheme` call; before that it
 // is the dark palette, so a panel drawn by a tool that never applied a theme still gets coherent
 // colours rather than zeroes.
