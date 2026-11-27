@@ -127,6 +127,9 @@ class Frames:
                 out['depth'] = np.where(out['depth'] > 1e6, -1.0, out['depth'])
             if 'id' in out:
                 out['id'] = np.mod(out['id'], 65536.0)
+                # The identifier target clears to 0, which is also entity 0's id: where nothing was drawn, no id.
+                if 'depth' in out:
+                    out['id'] = np.where(out['depth'] > 0, out['id'], -1.0)
             return out
         return self._get(arm, load)
 
@@ -251,11 +254,11 @@ def check_09(f):
 def check_10(f):
     log = open(os.path.join(f.d, 'traced.log')).read()
     hlog = open(os.path.join(f.d, 'hybrid.log')).read()
-    t, r = f.traced(), f.gpu('raster')
-    leaves = lambda ids: (ids >= 0.5) & (ids < 3.5)  # entities 1..3: the three leaf cards
+    t, r = f.gpu('hybrid'), f.gpu('raster')  # the hybrid's ids are the trace's, with the blended pane passed through
+    leaves = lambda ids: (ids >= -0.5) & (ids < 2.5)  # entities 0..2: the leaf cards (3 is the blended pane)
     lt, lr = leaves(t['id']).sum(), leaves(r['id']).sum()
     cov = lt / max(lr, 1) - 1.0
-    return [('leaf coverage traced/raster - 1', cov, '|.| <= 0.02', abs(cov) <= 0.02),
+    return [('leaf coverage hybrid (traced ids)/raster - 1', cov, '|.| <= 0.02', abs(cov) <= 0.02),
             ('trace reports alpha-masked as full', 'alpha-masked material' in log and '[full       ] alpha-masked' in log,
              'True', '[full       ] alpha-masked' in log),
             ('hybrid reports the blended pane composited', '[composited ] raster-owned surface' in hlog, 'True',

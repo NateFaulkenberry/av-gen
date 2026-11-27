@@ -32,7 +32,8 @@
   "volumeDensity": 0.0,
   "sky": {
    "enabled": false
-  }
+  },
+  "fallbackAmbient": false
  },
  "lights": [],
  "nodes": [
