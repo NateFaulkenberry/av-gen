@@ -244,10 +244,7 @@ void drawHome(ProjectController& c, const AppState& state, SurfaceState& ui, con
                 kit::chip("status", e.status, 0, e.canOpen ? p.textMuted : p.warning, e.tooltip.c_str());
             }
             ImGui::SameLine();
-            const session::Gate start = !e.canStart ? gateOf(false, e.unavailableReason)
-                                        : !kStartFromExampleAvailable
-                                            ? gateOf(false, kStartFromExampleUnavailable)
-                                            : gateOf(state.newProject);
+            const session::Gate start = !e.canStart ? gateOf(false, e.unavailableReason) : gateOf(state.newProject);
             if (kit::gatedButton("Start a project from this", start)) {
                 openNewProjectSheet(ui, e.index);
             }
@@ -285,10 +282,7 @@ void drawNewProjectSheet(ProjectController& c, SurfaceState& ui, const SurfaceHo
     ImGui::Separator();
     ImGui::TextUnformatted("Start with");
     ImGui::RadioButton("An empty world", &ui.start, static_cast<int>(StartingPoint::Empty));
-    ImGui::BeginDisabled(!kStartFromExampleAvailable);
     ImGui::RadioButton("An example", &ui.start, static_cast<int>(StartingPoint::FromExample));
-    ImGui::EndDisabled();
-    kit::gateTooltip(gateOf(kStartFromExampleAvailable, kStartFromExampleUnavailable));
     if (ui.start == static_cast<int>(StartingPoint::FromExample)) {
         const auto& ex = c.examples();
         const char* preview = ui.example < ex.size() ? ex[ui.example].name.c_str() : "Choose...";

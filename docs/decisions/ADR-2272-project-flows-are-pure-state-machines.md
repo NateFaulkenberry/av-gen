@@ -28,7 +28,6 @@ in place with a first-save prompt, and the Open-failed sheet. Each is several Se
    otherwise the project's last workspace, defaulting to Overview; a remembered Create in manual-only mode is Overview.
 7. With API level 3 (a separate commit): `ifDirty` ("discard" only after Don't save) and `ifExists: "refuse"` on
    every lifecycle call, Close is `project.close`, and the engine's CONFLICT on the new file is the same question.
-   Until then Close is the host's own reset of the session.
 
 ## Consequences
 
@@ -52,11 +51,10 @@ in place with a first-save prompt, and the Open-failed sheet. Each is several Se
 2. At the end of a flow: Recent records the open (`RecentFiles::opened`); the host's `becameCurrent` hook does what a
    project that became current needs in Studio (render settings, outputs, title, the dirty-attribution window); the
    landing rule sets the workspace; a failure is a sheet and a notification. Before `project.save` and
-   `project.save_as` the host writes its outputs into the engine (`beforeWrite`).
+   `project.save_as` the host writes its outputs into the engine (`beforeWrite`). Close is `project.close`.
 3. A project made current outside the controller (the legacy menus, `--project`, the assistant) lands by the same
    rule; the assistant's opens and closes are notices that name it. The controller remembers the workspace each
    project is left in and reads `project.get_state` once per revision for Overview.
 4. File > New opens the New-project sheet: a project at a path, never untitled work (plan Q-N2, D5). The default
    projects folder is the operator session's write root; it is made on the first create in it.
-5. Starting a project from an example is offered only once `project.save_as` is self-contained (API level 3):
-   `kStartFromExampleAvailable` is false on this level, and the surfaces say why.
+5. Starting a project from an example relies on level 3's self-contained `project.save_as`.

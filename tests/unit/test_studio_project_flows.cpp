@@ -64,7 +64,8 @@ TEST_CASE("New project: an empty world in its own folder, then the music", "[stu
     FlowStep s = flow->start();
     REQUIRE(s.kind == StepKind::Call);
     CHECK(s.call.tool.name == "project.create");
-    CHECK(s.call.arguments == json{{"path", kTideFile.string()}, {"scene", "empty"}});
+    CHECK(s.call.arguments ==
+          json{{"path", kTideFile.string()}, {"scene", "empty"}, {"ifExists", "refuse"}, {"ifDirty", "refuse"}});
 
     s = flow->onCall(CallOutcome::success(
         json{{"name", "Tide Garden"}, {"file", kTideFile.string()}, {"folder", kTideFile.parent_path().string()}}));
@@ -161,15 +162,27 @@ TEST_CASE("New project: an existing project is offered, never overwritten", "[st
         REQUIRE(s.kind == StepKind::Ask);
         CHECK(s.ask.choices == std::vector<Choice>{Choice::ChooseAnotherName, Choice::Cancel});
     }
-    SECTION("The engine's own CONFLICT is a failure with its recovery") {
+    SECTION("The engine's own CONFLICT on that file is the same question, without Open it") {
         auto flow = makeNewProjectFlow(r, {}, nothingExists());
         (void)flow->start();
-        const FlowStep s = flow->onCall(CallOutcome::failure("CONFLICT", "a project already exists",
-                                                             "open it with project.open, or choose another path",
-                                                             json{{"path", kTideFile.string()}}));
+        FlowStep s = flow->onCall(CallOutcome::failure("CONFLICT", "a project already exists",
+                                                       "open it with project.open, or choose another path",
+                                                       json{{"path", kTideFile.string()}}));
+        REQUIRE(s.kind == StepKind::Ask);
+        CHECK(s.ask.kind == AskKind::ProjectExists);
+        CHECK(s.ask.choices == std::vector<Choice>{Choice::ChooseAnotherName, Choice::Cancel});
+        s = flow->onAnswer(Answer{Choice::ChooseAnotherName, {}});
+        CHECK(s.cancelReason == "chooseAnotherName");
+    }
+    SECTION("Any other CONFLICT is a failure with its recovery") {
+        auto flow = makeNewProjectFlow(r, {}, nothingExists());
+        (void)flow->start();
+        const fs::path scene = kTideFile.parent_path() / "Tide Garden.scene.json";
+        const FlowStep s = flow->onCall(CallOutcome::failure("CONFLICT", "a scene already exists",
+                                                             "choose another path", json{{"path", scene.string()}}));
         REQUIRE(s.kind == StepKind::Failed);
         CHECK(s.failure.kind == FailureKind::CreateFailed);
-        CHECK(s.failure.error.detailPath() == kTideFile.string());
+        CHECK(s.failure.error.detailPath() == scene.string());
     }
 }
 
@@ -190,11 +203,14 @@ TEST_CASE("New project: unsaved work is offered a save first", "[studio][flows]"
         s = flow->onCall(CallOutcome::success());
         REQUIRE(s.kind == StepKind::Call);
         CHECK(s.call.tool.name == "project.create");
+        CHECK(s.call.arguments["ifDirty"] == "refuse"); // saved, so a project that changed since is refused
     }
-    SECTION("Don't save") {
+    SECTION("Don't save: the create says to discard, and only then") {
         auto flow = makeNewProjectFlow(r, openProject(true), nothingExists());
         (void)flow->start();
-        CHECK(flow->onAnswer(Answer{Choice::DontSave, {}}).call.tool.name == "project.create");
+        const FlowStep s = flow->onAnswer(Answer{Choice::DontSave, {}});
+        CHECK(s.call.tool.name == "project.create");
+        CHECK(s.call.arguments["ifDirty"] == "discard");
     }
     SECTION("Cancel") {
         auto flow = makeNewProjectFlow(r, openProject(true), nothingExists());
@@ -223,10 +239,10 @@ TEST_CASE("New project from an example: open it, then save it as the new project
     auto flow = makeNewProjectFlow(r, SessionFacts{}, nothingExists());
     FlowStep s = flow->start();
     REQUIRE(s.call.tool.name == "project.open");
-    CHECK(s.call.arguments["path"] == r.example.string());
+    CHECK(s.call.arguments == json{{"path", r.example.string()}, {"ifDirty", "refuse"}});
     s = flow->onCall(CallOutcome::success(json{{"file", r.example.string()}}));
     REQUIRE(s.call.tool.name == "project.save_as");
-    CHECK(s.call.arguments["path"] == file.string());
+    CHECK(s.call.arguments == json{{"path", file.string()}, {"ifExists", "refuse"}});
 
     SECTION("saved") {
         s = flow->onCall(CallOutcome::success(json{{"file", file.string()}}));
@@ -250,6 +266,7 @@ TEST_CASE("Open: the close gate, then project.open; warnings carried for the deg
     CHECK_THAT(s.ask.body, ContainsSubstring("opening another project"));
     s = flow->onAnswer(Answer{Choice::DontSave, {}});
     REQUIRE(s.call.tool.name == "project.open");
+    CHECK(s.call.arguments == json{{"path", file.string()}, {"ifDirty", "discard"}});
     s = flow->onCall(CallOutcome::success(
         json{{"file", file.string()},
              {"warnings", {"audio 'song.wav' not found"}},
@@ -299,9 +316,10 @@ TEST_CASE("Open an example in place", "[studio][flows]") {
 TEST_CASE("Close: the gate, then back to Home", "[studio][flows]") {
     auto flow = makeCloseFlow(openProject(false));
     FlowStep s = flow->start();
-    REQUIRE(s.kind == StepKind::Host);
-    CHECK(s.host == HostAction::ClearSession);
-    s = flow->onCall(CallOutcome::success());
+    REQUIRE(s.kind == StepKind::Call);
+    CHECK(s.call.tool.name == "project.close");
+    CHECK(s.call.arguments == json{{"ifDirty", "refuse"}});
+    s = flow->onCall(CallOutcome::success(json{{"closed", true}}));
     REQUIRE(s.kind == StepKind::Done);
     CHECK(s.done.home);
 
@@ -310,6 +328,13 @@ TEST_CASE("Close: the gate, then back to Home", "[studio][flows]") {
     REQUIRE(s.kind == StepKind::Ask);
     CHECK_THAT(s.ask.body, ContainsSubstring("before closing it"));
     CHECK(dirty->onAnswer(Answer{Choice::Cancel, {}}).kind == StepKind::Cancelled);
+    auto discard = makeCloseFlow(openProject(true));
+    (void)discard->start();
+    s = discard->onAnswer(Answer{Choice::DontSave, {}});
+    CHECK(s.call.arguments == json{{"ifDirty", "discard"}});
+    s = discard->onCall(CallOutcome::failure("FAILED_PRECONDITION", "dirty", "save first"));
+    REQUIRE(s.kind == StepKind::Failed);
+    CHECK(s.failure.kind == FailureKind::CloseFailed);
 
     // With nothing open, Close is already Home.
     CHECK(makeCloseFlow(SessionFacts{})->start().kind == StepKind::Done);
@@ -340,7 +365,7 @@ TEST_CASE("Save: an example's first save asks; read-only offers a copy", "[studi
         (void)flow->start();
         FlowStep s = flow->onAnswer(Answer{Choice::SaveACopy, copy});
         REQUIRE(s.call.tool.name == "project.save_as");
-        CHECK(s.call.arguments["path"] == copy.string());
+        CHECK(s.call.arguments == json{{"path", copy.string()}, {"ifExists", "refuse"}});
         s = flow->onCall(CallOutcome::success(json{{"file", copy.string()}}));
         REQUIRE(s.kind == StepKind::Done);
         CHECK(s.done.file == copy);
@@ -378,7 +403,7 @@ TEST_CASE("Save As goes into a new project folder", "[studio][flows]") {
     auto flow = makeSaveAsFlow(kLocation, "Tide Garden", nothingExists());
     FlowStep s = flow->start();
     REQUIRE(s.call.tool.name == "project.save_as");
-    CHECK(s.call.arguments["path"] == kTideFile.string());
+    CHECK(s.call.arguments == json{{"path", kTideFile.string()}, {"ifExists", "refuse"}});
     s = flow->onCall(CallOutcome::success());
     REQUIRE(s.kind == StepKind::Done);
     CHECK(s.done.file == kTideFile);
@@ -429,10 +454,6 @@ struct ScriptedPort : ProjectPort {
         }
         done(ans);
     }
-    void host(HostAction, std::function<void(CallOutcome)> done) override {
-        log.push_back("host clearSession");
-        done(CallOutcome::success());
-    }
     void finished(const FlowStep& step) override {
         log.push_back(std::string("finished ") + stepKindName(step.kind));
         last = step;
@@ -446,7 +467,7 @@ TEST_CASE("The runner drives a flow over a port, one flow at a time", "[studio][
     FlowRunner runner(port);
     port.answers = {Answer{Choice::Save, {}}};
     REQUIRE(runner.run(makeCloseFlow(openProject(true))));
-    CHECK(port.log == std::vector<std::string>{"ask unsavedChanges", "call project.save", "host clearSession",
+    CHECK(port.log == std::vector<std::string>{"ask unsavedChanges", "call project.save", "call project.close",
                                                "finished done"});
     CHECK_FALSE(runner.busy());
     REQUIRE(port.last.has_value());
