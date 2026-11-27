@@ -1607,6 +1607,7 @@ void Application::initStudioShell() {
     commands_.rebind(ui::shell::cmd::kGoTo, [this] { shell_.openPalette(); });
     commands_.rebind(ui::shell::cmd::kNotifications, [this] { shell_.toggleNotifications(); });
     commands_.rebind(ui::shell::cmd::kResetWorkspace, [this] { shell_.resetWorkspace(); });
+    commands_.rebind(ui::shell::cmd::kSettings, [this] { shell_.openSettings(); });
     // Perform is declared and unbound until Phase F: the menu, the bar and the palette show it disabled, with why.
     // The command line's workspace, for the first project to open (and scratch work in Advanced with none).
     std::string start = options_.startWorkspace;
@@ -1673,6 +1674,7 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
         }
     };
     host.openHelp = [this](const std::string& topic) { panel_->openHelpTopic(topic); };
+    host.drawSettings = [this] { panel_->settings.draw(*engine_); };
 
     ui::shell::FrameFacts facts;
     facts.fps = static_cast<float>(stats.fps);

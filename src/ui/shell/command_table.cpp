@@ -58,6 +58,8 @@ std::vector<Command> studioCommands() {
     add({"file.orb_scene", "Built-in Orb Scene", "File", 2, {}, false, ""});
     add({"file.save_scene_as", "Save Scene As...", "File", 2, {}, false, ""});
     add({"file.auto_director_settings", "Auto-director settings...", "File", 3, {}, false, ""});
+    add({cmd::kSettings, "Settings...", "File", 3, {"Cmd+,"}, false,
+         "appearance, rendering, the assistant and its providers, in any workspace"});
 
     // ---- Edit (labels come from the edit system: "Undo Move 3 objects") ----
     add({cmd::kUndo, "Undo", "Edit", 0, {"Cmd+Z"}, false, "take back the last edit, whoever made it"});

@@ -109,7 +109,24 @@ void StudioShell::draw(ShellHost& host, const FrameFacts& frame) {
     drawWorkspaces(host);
     drawToasts(host);
     drawNotificationCentre(host);
+    drawSettings(host);
     drawPalette(host);
+}
+
+void StudioShell::drawSettings(ShellHost& host) {
+    if (!settingsOpen_ || !host.drawSettings) {
+        return;
+    }
+    // A window of the shell's, not a docked panel: Settings is reachable from every workspace, never only Advanced.
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f),
+                            ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(560.0f, 520.0f), ImGuiCond_FirstUseEver);
+    if (ImGui::Begin("Settings###studio-settings", &settingsOpen_, ImGuiWindowFlags_NoDocking |
+                                                                         ImGuiWindowFlags_NoCollapse)) {
+        host.drawSettings();
+    }
+    ImGui::End();
 }
 
 void StudioShell::switchTo(ShellHost& host, WorkspaceId id) {

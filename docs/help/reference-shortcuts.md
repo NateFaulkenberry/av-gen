@@ -10,7 +10,7 @@ tags: shortcuts, keys, keyboard, reference
 keywords: keyboard shortcuts; what keys are there; hotkeys; key bindings; is there a shortcut for
 related: reference/menus, audio/input, gaps/world-editor
 features: subsystem.shortcuts
-shortcuts: file.new-project, file.open-project, file.save-project, file.save-project-as, workspace.overview, workspace.create, workspace.inspect, workspace.edit, workspace.render, workspace.advanced, view.go-to, view.perform, edit.redo-shift, edit.cut, edit.select-none, editor.gizmo-rotate, transport.play, transport.step-back, transport.step-forward, transport.return-to-start, transport.go-to-end, transport.previous-marker, transport.next-marker, transport.toggle-loop, edit.undo, edit.redo, edit.duplicate, edit.group, edit.copy, edit.paste, edit.select-all, editor.mode-select, editor.mode-place, editor.gizmo-move, editor.gizmo-scale, editor.toggle-space, edit.delete, edit.delete-back, edit.nudge-forward, edit.nudge-back, editor.frame-selection
+shortcuts: studio.settings, file.new-project, file.open-project, file.save-project, file.save-project-as, workspace.overview, workspace.create, workspace.inspect, workspace.edit, workspace.render, workspace.advanced, view.go-to, view.perform, edit.redo-shift, edit.cut, edit.select-none, editor.gizmo-rotate, transport.play, transport.step-back, transport.step-forward, transport.return-to-start, transport.go-to-end, transport.previous-marker, transport.next-marker, transport.toggle-loop, edit.undo, edit.redo, edit.duplicate, edit.group, edit.copy, edit.paste, edit.select-all, editor.mode-select, editor.mode-place, editor.gizmo-move, editor.gizmo-scale, editor.toggle-space, edit.delete, edit.delete-back, edit.nudge-forward, edit.nudge-back, editor.frame-selection
 ---
 
 # Keyboard Shortcuts
@@ -29,6 +29,7 @@ reason, whichever way you reach it.
 | `Cmd+O` | open a project |
 | `Cmd+S` | save the project (Save As when it has no path yet) |
 | `Cmd+Shift+S` | save the project at a new path |
+| `Cmd+,` | Settings, in any workspace |
 | `Cmd+1` ... `Cmd+6` | Overview, Create, Inspect, Edit, Render, Advanced |
 | `Cmd+K` | Go to Anything: commands, workspaces, recent projects and Help (`>` commands only, `?` Help only) |
 | `Cmd+Shift+L` | Perform (listed and disabled until performance mode is built) |
