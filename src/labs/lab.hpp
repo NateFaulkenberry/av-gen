@@ -54,6 +54,9 @@ enum class LabId {
     // 115 (ADR-2229): where a navigated crowd walked, and why -- the first lab whose subject is a
     // simulation rather than a frame or a latency.
     Crowd,
+    // The seventeenth (ADR-2257): the hybrid renderer's. Whether the path tracer draws the scene the raster draws, and
+    // whether the two meet without a seam when the raster composites around a traced frame.
+    RayTracing,
 };
 
 // How much of the lab exists today. This field is the reason the registry can ship complete while

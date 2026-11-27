@@ -1,0 +1,257 @@
+{
+ "format": "avgen-scene",
+ "version": 1,
+ "name": "Ray Tracing Lab: complex geometry",
+ "camera": {
+  "mode": 1,
+  "position": [
+   2.0,
+   4.0,
+   9.0
+  ],
+  "target": [
+   0.0,
+   0.8,
+   -0.5
+  ],
+  "fov": 50.0,
+  "orbitSpeed": 0.0,
+  "near": 0.1,
+  "far": 5000.0
+ },
+ "environment": {
+  "background": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "skyIntensity": 0.0,
+  "skybox": false,
+  "lightFromEnvironment": false,
+  "intensity": 0.0,
+  "volumeDensity": 0.0,
+  "sky": {
+   "enabled": false
+  }
+ },
+ "lights": [
+  {
+   "name": "key",
+   "type": "directional",
+   "color": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "castsShadow": true,
+   "direction": [
+    -0.4,
+    -0.8,
+    -0.45
+   ],
+   "intensity": 2.0
+  }
+ ],
+ "nodes": [
+  {
+   "name": "ground",
+   "kind": "procedural",
+   "position": [
+    0.0,
+    -0.05,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      30.0,
+      0.1,
+      30.0
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.5,
+      0.5,
+      0.5
+     ],
+     "roughness": 0.9,
+     "metallic": 0.0
+    }
+   }
+  },
+  {
+   "name": "scatter",
+   "kind": "procedural",
+   "position": [
+    1.5,
+    0.0,
+    -2.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.6,
+      1.2,
+      0.6
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "grid",
+     "gridCount": [
+      5,
+      1,
+      4
+     ],
+     "gridSpacing": [
+      1.1,
+      1.0,
+      1.3
+     ]
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.8,
+      0.4,
+      0.2
+     ],
+     "roughness": 0.6,
+     "metallic": 0.0
+    }
+   },
+   "rotation": [
+    0.0,
+    33.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.4,
+    0.8
+   ]
+  },
+  {
+   "name": "tilted-rings",
+   "kind": "procedural",
+   "position": [
+    -3.0,
+    1.5,
+    -1.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "torus",
+     "majorRadius": 0.8,
+     "minorRadius": 0.2,
+     "majorSegments": 48,
+     "minorSegments": 16
+    },
+    "distribution": {
+     "kind": "grid",
+     "gridCount": [
+      1,
+      3,
+      1
+     ],
+     "gridSpacing": [
+      1.0,
+      0.6,
+      1.0
+     ]
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.3,
+      0.6,
+      0.9
+     ],
+     "roughness": 0.4,
+     "metallic": 0.0
+    }
+   },
+   "rotation": [
+    35.0,
+    10.0,
+    60.0
+   ]
+  },
+  {
+   "name": "overlap-a",
+   "kind": "procedural",
+   "position": [
+    0.0,
+    0.8,
+    1.5
+   ],
+   "procedural": {
+    "source": {
+     "kind": "sphere",
+     "radius": 0.8,
+     "segments": 48,
+     "rings": 24
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.9,
+      0.9,
+      0.9
+     ],
+     "roughness": 0.3,
+     "metallic": 0.0
+    }
+   }
+  },
+  {
+   "name": "overlap-b",
+   "kind": "procedural",
+   "position": [
+    0.5,
+    0.8,
+    1.7
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      1.2,
+      1.2,
+      1.2
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.2,
+      0.7,
+      0.3
+     ],
+     "roughness": 0.5,
+     "metallic": 0.0
+    }
+   },
+   "rotation": [
+    20.0,
+    45.0,
+    0.0
+   ]
+  }
+ ]
+}

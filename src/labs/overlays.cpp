@@ -145,6 +145,10 @@ rendering::DebugViewOptions overlaysFor(LabId id) {
         // to every frame it times. The Rendering Lab must not draw into a frame it grades; this one
         // must not draw into a frame it clocks.
         break;
+    case LabId::RayTracing:
+        // Nothing: every check compares a traced frame with a raster one pixel by pixel (depth, ids, luminance), and
+        // an overlay drawn into the raster frame is a difference the lab would then report (ADR-2257).
+        break;
     }
     return o;
 }

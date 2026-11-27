@@ -1,0 +1,3474 @@
+{
+ "format": "avgen-scene",
+ "version": 1,
+ "name": "Ray Tracing Lab: multiple lights",
+ "camera": {
+  "mode": 1,
+  "position": [
+   0.0,
+   9.0,
+   12.0
+  ],
+  "target": [
+   0.0,
+   0.0,
+   -2.0
+  ],
+  "fov": 55.0,
+  "orbitSpeed": 0.0,
+  "near": 0.1,
+  "far": 5000.0
+ },
+ "environment": {
+  "background": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "skyIntensity": 0.0,
+  "skybox": false,
+  "lightFromEnvironment": false,
+  "intensity": 0.0,
+  "volumeDensity": 0.0,
+  "sky": {
+   "enabled": false
+  }
+ },
+ "lights": [
+  {
+   "name": "p000",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -9.5,
+    1.2,
+    -9.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p001",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -8.5,
+    1.2,
+    -9.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p002",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -7.5,
+    1.2,
+    -9.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p003",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -6.5,
+    1.2,
+    -9.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p004",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -5.5,
+    1.2,
+    -9.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p005",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -4.5,
+    1.2,
+    -9.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p006",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -3.5,
+    1.2,
+    -9.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p007",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -2.5,
+    1.2,
+    -9.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p008",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -1.5,
+    1.2,
+    -9.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p009",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -0.5,
+    1.2,
+    -9.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p010",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    0.5,
+    1.2,
+    -9.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p011",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    1.5,
+    1.2,
+    -9.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p012",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    2.5,
+    1.2,
+    -9.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p013",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    3.5,
+    1.2,
+    -9.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p014",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    4.5,
+    1.2,
+    -9.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p015",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    5.5,
+    1.2,
+    -9.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p016",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    6.5,
+    1.2,
+    -9.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p017",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    7.5,
+    1.2,
+    -9.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p018",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    8.5,
+    1.2,
+    -9.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p019",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    9.5,
+    1.2,
+    -9.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p020",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -9.5,
+    1.2,
+    -7.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p021",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -8.5,
+    1.2,
+    -7.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p022",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -7.5,
+    1.2,
+    -7.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p023",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -6.5,
+    1.2,
+    -7.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p024",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -5.5,
+    1.2,
+    -7.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p025",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -4.5,
+    1.2,
+    -7.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p026",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -3.5,
+    1.2,
+    -7.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p027",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -2.5,
+    1.2,
+    -7.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p028",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -1.5,
+    1.2,
+    -7.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p029",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -0.5,
+    1.2,
+    -7.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p030",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    0.5,
+    1.2,
+    -7.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p031",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    1.5,
+    1.2,
+    -7.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p032",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    2.5,
+    1.2,
+    -7.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p033",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    3.5,
+    1.2,
+    -7.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p034",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    4.5,
+    1.2,
+    -7.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p035",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    5.5,
+    1.2,
+    -7.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p036",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    6.5,
+    1.2,
+    -7.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p037",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    7.5,
+    1.2,
+    -7.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p038",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    8.5,
+    1.2,
+    -7.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p039",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    9.5,
+    1.2,
+    -7.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p040",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -9.5,
+    1.2,
+    -5.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p041",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -8.5,
+    1.2,
+    -5.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p042",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -7.5,
+    1.2,
+    -5.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p043",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -6.5,
+    1.2,
+    -5.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p044",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -5.5,
+    1.2,
+    -5.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p045",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -4.5,
+    1.2,
+    -5.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p046",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -3.5,
+    1.2,
+    -5.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p047",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -2.5,
+    1.2,
+    -5.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p048",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -1.5,
+    1.2,
+    -5.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p049",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -0.5,
+    1.2,
+    -5.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p050",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    0.5,
+    1.2,
+    -5.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p051",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    1.5,
+    1.2,
+    -5.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p052",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    2.5,
+    1.2,
+    -5.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p053",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    3.5,
+    1.2,
+    -5.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p054",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    4.5,
+    1.2,
+    -5.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p055",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    5.5,
+    1.2,
+    -5.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p056",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    6.5,
+    1.2,
+    -5.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p057",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    7.5,
+    1.2,
+    -5.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p058",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    8.5,
+    1.2,
+    -5.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p059",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    9.5,
+    1.2,
+    -5.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p060",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -9.5,
+    1.2,
+    -3.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p061",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -8.5,
+    1.2,
+    -3.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p062",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -7.5,
+    1.2,
+    -3.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p063",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -6.5,
+    1.2,
+    -3.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p064",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -5.5,
+    1.2,
+    -3.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p065",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -4.5,
+    1.2,
+    -3.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p066",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -3.5,
+    1.2,
+    -3.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p067",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -2.5,
+    1.2,
+    -3.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p068",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -1.5,
+    1.2,
+    -3.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p069",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -0.5,
+    1.2,
+    -3.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p070",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    0.5,
+    1.2,
+    -3.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p071",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    1.5,
+    1.2,
+    -3.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p072",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    2.5,
+    1.2,
+    -3.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p073",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    3.5,
+    1.2,
+    -3.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p074",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    4.5,
+    1.2,
+    -3.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p075",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    5.5,
+    1.2,
+    -3.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p076",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    6.5,
+    1.2,
+    -3.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p077",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    7.5,
+    1.2,
+    -3.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p078",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    8.5,
+    1.2,
+    -3.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p079",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    9.5,
+    1.2,
+    -3.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p080",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -9.5,
+    1.2,
+    -1.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p081",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -8.5,
+    1.2,
+    -1.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p082",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -7.5,
+    1.2,
+    -1.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p083",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -6.5,
+    1.2,
+    -1.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p084",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -5.5,
+    1.2,
+    -1.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p085",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -4.5,
+    1.2,
+    -1.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p086",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -3.5,
+    1.2,
+    -1.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p087",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -2.5,
+    1.2,
+    -1.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p088",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -1.5,
+    1.2,
+    -1.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p089",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -0.5,
+    1.2,
+    -1.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p090",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    0.5,
+    1.2,
+    -1.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p091",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    1.5,
+    1.2,
+    -1.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p092",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    2.5,
+    1.2,
+    -1.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p093",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    3.5,
+    1.2,
+    -1.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p094",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    4.5,
+    1.2,
+    -1.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p095",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    5.5,
+    1.2,
+    -1.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p096",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    6.5,
+    1.2,
+    -1.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p097",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    7.5,
+    1.2,
+    -1.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p098",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    8.5,
+    1.2,
+    -1.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p099",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    9.5,
+    1.2,
+    -1.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p100",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -9.5,
+    1.2,
+    0.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p101",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -8.5,
+    1.2,
+    0.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p102",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -7.5,
+    1.2,
+    0.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p103",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -6.5,
+    1.2,
+    0.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p104",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -5.5,
+    1.2,
+    0.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p105",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -4.5,
+    1.2,
+    0.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p106",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -3.5,
+    1.2,
+    0.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p107",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -2.5,
+    1.2,
+    0.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p108",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -1.5,
+    1.2,
+    0.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p109",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -0.5,
+    1.2,
+    0.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p110",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    0.5,
+    1.2,
+    0.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p111",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    1.5,
+    1.2,
+    0.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p112",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    2.5,
+    1.2,
+    0.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p113",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    3.5,
+    1.2,
+    0.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p114",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    4.5,
+    1.2,
+    0.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p115",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    5.5,
+    1.2,
+    0.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p116",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    6.5,
+    1.2,
+    0.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p117",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    7.5,
+    1.2,
+    0.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p118",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    8.5,
+    1.2,
+    0.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p119",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    9.5,
+    1.2,
+    0.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p120",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -9.5,
+    1.2,
+    2.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p121",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -8.5,
+    1.2,
+    2.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p122",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -7.5,
+    1.2,
+    2.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p123",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -6.5,
+    1.2,
+    2.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p124",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -5.5,
+    1.2,
+    2.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p125",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -4.5,
+    1.2,
+    2.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p126",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -3.5,
+    1.2,
+    2.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p127",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -2.5,
+    1.2,
+    2.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p128",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -1.5,
+    1.2,
+    2.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p129",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -0.5,
+    1.2,
+    2.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p130",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    0.5,
+    1.2,
+    2.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p131",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    1.5,
+    1.2,
+    2.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p132",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    2.5,
+    1.2,
+    2.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p133",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    3.5,
+    1.2,
+    2.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p134",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    4.5,
+    1.2,
+    2.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p135",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    5.5,
+    1.2,
+    2.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p136",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    6.5,
+    1.2,
+    2.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p137",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    7.5,
+    1.2,
+    2.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p138",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    8.5,
+    1.2,
+    2.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p139",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    9.5,
+    1.2,
+    2.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p140",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -9.5,
+    1.2,
+    4.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p141",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -8.5,
+    1.2,
+    4.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p142",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -7.5,
+    1.2,
+    4.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p143",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -6.5,
+    1.2,
+    4.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p144",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -5.5,
+    1.2,
+    4.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p145",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -4.5,
+    1.2,
+    4.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p146",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -3.5,
+    1.2,
+    4.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p147",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -2.5,
+    1.2,
+    4.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p148",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -1.5,
+    1.2,
+    4.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p149",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -0.5,
+    1.2,
+    4.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p150",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    0.5,
+    1.2,
+    4.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p151",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    1.5,
+    1.2,
+    4.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p152",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    2.5,
+    1.2,
+    4.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p153",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    3.5,
+    1.2,
+    4.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p154",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    4.5,
+    1.2,
+    4.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p155",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    5.5,
+    1.2,
+    4.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p156",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    6.5,
+    1.2,
+    4.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p157",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    7.5,
+    1.2,
+    4.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p158",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    8.5,
+    1.2,
+    4.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p159",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    9.5,
+    1.2,
+    4.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p160",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -9.5,
+    1.2,
+    6.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p161",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -8.5,
+    1.2,
+    6.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p162",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -7.5,
+    1.2,
+    6.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p163",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -6.5,
+    1.2,
+    6.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p164",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -5.5,
+    1.2,
+    6.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p165",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -4.5,
+    1.2,
+    6.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p166",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -3.5,
+    1.2,
+    6.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p167",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -2.5,
+    1.2,
+    6.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p168",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -1.5,
+    1.2,
+    6.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p169",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -0.5,
+    1.2,
+    6.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p170",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    0.5,
+    1.2,
+    6.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p171",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    1.5,
+    1.2,
+    6.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p172",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    2.5,
+    1.2,
+    6.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p173",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    3.5,
+    1.2,
+    6.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p174",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    4.5,
+    1.2,
+    6.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p175",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    5.5,
+    1.2,
+    6.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p176",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    6.5,
+    1.2,
+    6.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p177",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    7.5,
+    1.2,
+    6.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p178",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    8.5,
+    1.2,
+    6.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p179",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    9.5,
+    1.2,
+    6.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p180",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -9.5,
+    1.2,
+    8.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p181",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -8.5,
+    1.2,
+    8.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p182",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -7.5,
+    1.2,
+    8.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p183",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -6.5,
+    1.2,
+    8.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p184",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -5.5,
+    1.2,
+    8.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p185",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -4.5,
+    1.2,
+    8.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p186",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -3.5,
+    1.2,
+    8.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p187",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -2.5,
+    1.2,
+    8.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p188",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -1.5,
+    1.2,
+    8.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p189",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    -0.5,
+    1.2,
+    8.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p190",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    0.5,
+    1.2,
+    8.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p191",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    1.5,
+    1.2,
+    8.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p192",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    2.5,
+    1.2,
+    8.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p193",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    3.5,
+    1.2,
+    8.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p194",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    4.5,
+    1.2,
+    8.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p195",
+   "type": "point",
+   "color": [
+    1.0,
+    0.6,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    5.5,
+    1.2,
+    8.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p196",
+   "type": "point",
+   "color": [
+    1.0,
+    0.8,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    6.5,
+    1.2,
+    8.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p197",
+   "type": "point",
+   "color": [
+    1.0,
+    1.0,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    7.5,
+    1.2,
+    8.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p198",
+   "type": "point",
+   "color": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    8.5,
+    1.2,
+    8.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  },
+  {
+   "name": "p199",
+   "type": "point",
+   "color": [
+    1.0,
+    0.9,
+    0.5
+   ],
+   "castsShadow": false,
+   "position": [
+    9.5,
+    1.2,
+    8.5
+   ],
+   "intensity": 1.5,
+   "range": 4.0
+  }
+ ],
+ "nodes": [
+  {
+   "name": "street",
+   "kind": "procedural",
+   "position": [
+    0.0,
+    -0.05,
+    -0.5
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      24.0,
+      0.1,
+      24.0
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.6,
+      0.6,
+      0.6
+     ],
+     "roughness": 0.95,
+     "metallic": 0.0
+    }
+   }
+  }
+ ]
+}

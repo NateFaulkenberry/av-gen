@@ -1,0 +1,545 @@
+{
+ "format": "avgen-lab-cases",
+ "version": 1,
+ "lab": "raytracing",
+ "_note": "The Ray Tracing Lab (ADR-2257; spec 02 section 6, AUDIT.md section 6, plus case 16 for binding condition 4). Each fixture is a small generated project (build.py, byte-checked by build.py --check); tools/rt_lab.py renders each case through the arms it names (traced, raster, hybrid) and checks the numbers in its notes. The camera here is the scene file's, repeated for --lab-case. References are numbers in rt_lab's result.json; images go to review media, never to git.",
+ "cases": [
+  {
+   "lab": "raytracing",
+   "number": 1,
+   "title": "The roughness ladder",
+   "question": "Does a highlight widen as roughness rises, on metal and dielectric alike, and does the mirror reflect the checker?",
+   "expectation": "Seven dielectric and seven metal spheres at roughness 0, 0.1, 0.2, 0.35, 0.5, 0.75 and 1 under one small sphere lamp, on a checker floor. In the trace the lamp's highlight on the dielectric row widens monotonically from roughness 0.1 to 1 (the mirror reflects the lamp as a point and is left out); the mirror spheres show the checker. Geometry agrees with the raster.",
+   "fixture": "examples/labs/raytracing/01-roughness/project.json",
+   "timeSeconds": 0.0,
+   "size": [
+    480,
+    270
+   ],
+   "fps": 30.0,
+   "seed": 7,
+   "camera": {
+    "eye": [
+     0.0,
+     3.2,
+     8.5
+    ],
+    "aim": [
+     0.0,
+     0.4,
+     -1.0
+    ]
+   },
+   "notes": "rt_lab check 1: the share of each dielectric sphere's pixels above half its 99.5th-percentile luminance is non-decreasing (0.01 slack); raster vs traced depth: at least 98% of both-hit pixels within 1%. Reproduce: python3 tools/rt_lab.py run --cases 1 --out <dir> (traced arm: avgen --project <fixture> --pathtrace <out.exr> --pt-seconds 0 --size 480x270 --pt-aovs).",
+   "rt": {
+    "arms": [
+     "traced",
+     "raster"
+    ]
+   }
+  },
+  {
+   "lab": "raytracing",
+   "number": 2,
+   "title": "Metal and dielectric in a white furnace",
+   "question": "Does the BRDF conserve energy, and does it gain it where ADR-352 says the glTF model does?",
+   "expectation": "Two white spheres, one dielectric and one metal, lit only by a uniform white background (every escaped ray sees radiance 1). The metal reflects at most what arrives: its mean radiance is at most 1. The dielectric may exceed 1 by the glTF model's documented grazing gain (ADR-352), up to 1.68. Traced only: the raster has no furnace (its background lights nothing).",
+   "fixture": "examples/labs/raytracing/02-furnace/project.json",
+   "timeSeconds": 0.0,
+   "size": [
+    480,
+    270
+   ],
+   "fps": 30.0,
+   "seed": 7,
+   "camera": {
+    "eye": [
+     0.0,
+     1.0,
+     6.0
+    ],
+    "aim": [
+     0.0,
+     1.0,
+     0.0
+    ]
+   },
+   "notes": "rt_lab check 2: metal mean radiance in [0.8, 1.02], dielectric in [0.9, 1.70]. Reproduce: python3 tools/rt_lab.py run --cases 2 --out <dir> (traced arm: avgen --project <fixture> --pathtrace <out.exr> --pt-seconds 0 --size 480x270 --pt-aovs).",
+   "rt": {
+    "arms": [
+     "traced"
+    ]
+   }
+  },
+  {
+   "lab": "raytracing",
+   "number": 3,
+   "title": "Direct light and soft shadows",
+   "question": "Is a rect light's penumbra as wide as its geometry says?",
+   "expectation": "A 1 m square rect light 4 m above the ground and a 2 m square occluder 1 m above it, seen from straight above. Similar triangles put the penumbra at L*h/(H-h) = 1/3 m beside the occluder's edge; its 10-90% part is 0.267 m. Direct light only (one bounce).",
+   "fixture": "examples/labs/raytracing/03-penumbra/project.json",
+   "timeSeconds": 0.0,
+   "size": [
+    480,
+    270
+   ],
+   "fps": 30.0,
+   "seed": 7,
+   "camera": {
+    "eye": [
+     0.0,
+     12.0,
+     0.001
+    ],
+    "aim": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "notes": "rt_lab check 3: the traced 10-90% width along the centre row is within 15% of 0.267 m. Reproduce: python3 tools/rt_lab.py run --cases 3 --out <dir> (traced arm: avgen --project <fixture> --pathtrace <out.exr> --pt-seconds 0 --size 480x270 --pt-aovs).",
+   "rt": {
+    "arms": [
+     "traced"
+    ]
+   }
+  },
+  {
+   "lab": "raytracing",
+   "number": 4,
+   "title": "Two hundred lights",
+   "question": "Do 200 unshadowed point lights light a street as the raster lights it?",
+   "expectation": "Two hundred point lights 1.2 m above a matte street, each with a 4 m range. The tracer transcribes the raster's range window and falloff (lighting.wgsl), so direct light agrees; the hybrid carries the traced radiance through the raster's post chain, so it is compared with the raster frame. Many-light importance sampling is deferred (ADR-2248): this case measures correctness, not variance.",
+   "fixture": "examples/labs/raytracing/04-many-lights/project.json",
+   "timeSeconds": 0.0,
+   "size": [
+    480,
+    270
+   ],
+   "fps": 30.0,
+   "seed": 7,
+   "camera": {
+    "eye": [
+     0.0,
+     9.0,
+     12.0
+    ],
+    "aim": [
+     0.0,
+     0.0,
+     -2.0
+    ]
+   },
+   "notes": "rt_lab check 4: the street's mean luminance, hybrid against raster, within 10%. Reproduce: python3 tools/rt_lab.py run --cases 4 --out <dir> (traced arm: avgen --project <fixture> --pathtrace <out.exr> --pt-seconds 0 --size 480x270 --pt-aovs).",
+   "rt": {
+    "arms": [
+     "raster",
+     "hybrid"
+    ]
+   }
+  },
+  {
+   "lab": "raytracing",
+   "number": 5,
+   "title": "Indirect illumination: the Cornell box",
+   "question": "Does light bounce, and take the colour of what it bounced off?",
+   "expectation": "A white box with a red left wall and a green right wall, lit by a ceiling panel. The back wall is redder near the red wall and greener near the green wall: colour bleeding, which the raster (no GI) does not have.",
+   "fixture": "examples/labs/raytracing/05-cornell/project.json",
+   "timeSeconds": 0.0,
+   "size": [
+    480,
+    270
+   ],
+   "fps": 30.0,
+   "seed": 7,
+   "camera": {
+    "eye": [
+     0.0,
+     2.0,
+     7.4
+    ],
+    "aim": [
+     0.0,
+     2.0,
+     0.0
+    ]
+   },
+   "notes": "rt_lab check 5: on the traced back wall, R/G at least 1.10 in the tenth nearest the red wall and G/R at least 1.10 in the tenth nearest the green wall. Reproduce: python3 tools/rt_lab.py run --cases 5 --out <dir> (traced arm: avgen --project <fixture> --pathtrace <out.exr> --pt-seconds 0 --size 480x270 --pt-aovs).",
+   "rt": {
+    "arms": [
+     "traced"
+    ]
+   }
+  },
+  {
+   "lab": "raytracing",
+   "number": 6,
+   "title": "Complex and overlapping geometry under real transforms",
+   "question": "Do the tracer and the raster put every object in the same place?",
+   "expectation": "A grid scatter under a rotated, non-uniformly scaled node, a tilted stack of tori, and a sphere and a box that interpenetrate. ADR-2241 was a double-composed distributionTransform that moved exactly this kind of node; this case keeps it fixed.",
+   "fixture": "examples/labs/raytracing/06-geometry/project.json",
+   "timeSeconds": 0.0,
+   "size": [
+    480,
+    270
+   ],
+   "fps": 30.0,
+   "seed": 7,
+   "camera": {
+    "eye": [
+     2.0,
+     4.0,
+     9.0
+    ],
+    "aim": [
+     0.0,
+     0.8,
+     -0.5
+    ]
+   },
+   "notes": "rt_lab check 6: raster vs traced depth: at least 99% of both-hit pixels within 1%; raster-only and traced-only pixels at most 0.5% each. Reproduce: python3 tools/rt_lab.py run --cases 6 --out <dir> (traced arm: avgen --project <fixture> --pathtrace <out.exr> --pt-seconds 0 --size 480x270 --pt-aovs).",
+   "rt": {
+    "arms": [
+     "traced",
+     "raster"
+    ]
+   }
+  },
+  {
+   "lab": "raytracing",
+   "number": 7,
+   "title": "Textured materials",
+   "question": "Are base-colour, emissive and normal textures read as the raster reads them?",
+   "expectation": "Three glTF quads: an sRGB checker base colour, an emissive pattern on black, a sine normal map. The emissive quad's emission matches the raster's (sRGB decode, UV set, sampler); the normal-mapped quad shows its bumps relit.",
+   "fixture": "examples/labs/raytracing/07-textured/project.json",
+   "timeSeconds": 0.0,
+   "size": [
+    480,
+    270
+   ],
+   "fps": 30.0,
+   "seed": 7,
+   "camera": {
+    "eye": [
+     0.0,
+     1.0,
+     5.5
+    ],
+    "aim": [
+     0.0,
+     1.0,
+     0.0
+    ]
+   },
+   "notes": "rt_lab check 7: the emissive quad's mean emission, traced against the raster's emission target, within 5%. Reproduce: python3 tools/rt_lab.py run --cases 7 --out <dir> (traced arm: avgen --project <fixture> --pathtrace <out.exr> --pt-seconds 0 --size 480x270 --pt-aovs).",
+   "rt": {
+    "arms": [
+     "traced",
+     "raster"
+    ]
+   }
+  },
+  {
+   "lab": "raytracing",
+   "number": 8,
+   "title": "Normal and scale configurations",
+   "question": "Does a mirrored, a back-facing double-sided or a stretched object shade as a surface, never black?",
+   "expectation": "A box under a negative x scale (its winding flips), a double-sided card turned to show its back, and a sphere scaled 0.6 x 1.6 x 1. Normals take the inverse transpose; a double-sided back face shades with the flipped normal.",
+   "fixture": "examples/labs/raytracing/08-normals/project.json",
+   "timeSeconds": 0.0,
+   "size": [
+    480,
+    270
+   ],
+   "fps": 30.0,
+   "seed": 7,
+   "camera": {
+    "eye": [
+     0.0,
+     2.0,
+     6.0
+    ],
+    "aim": [
+     0.0,
+     0.9,
+     0.0
+    ]
+   },
+   "notes": "rt_lab check 8: on each object, at most 2% of its traced pixels darker than 1% of its mean. Reproduce: python3 tools/rt_lab.py run --cases 8 --out <dir> (traced arm: avgen --project <fixture> --pathtrace <out.exr> --pt-seconds 0 --size 480x270 --pt-aovs).",
+   "rt": {
+    "arms": [
+     "traced"
+    ]
+   }
+  },
+  {
+   "lab": "raytracing",
+   "number": 9,
+   "title": "Environment lighting",
+   "question": "Does the HDR map light a grey ball as the raster's IBL does, at the map's rotation?",
+   "expectation": "A rough grey ball on a grey floor under a generated HDR sky (a sun spot and a gradient) rotated 40 degrees. The map is importance-sampled at environmentIntensity and rotation (ADR-2240); the raster lights from the prefiltered cube of the same map.",
+   "fixture": "examples/labs/raytracing/09-environment/project.json",
+   "timeSeconds": 0.0,
+   "size": [
+    480,
+    270
+   ],
+   "fps": 30.0,
+   "seed": 7,
+   "camera": {
+    "eye": [
+     0.0,
+     1.5,
+     5.0
+    ],
+    "aim": [
+     0.0,
+     1.0,
+     0.0
+    ]
+   },
+   "notes": "rt_lab check 9: the ball's mean luminance, hybrid against raster, within 10% (the raster's prefiltered IBL is an approximation of the same integral). Reproduce: python3 tools/rt_lab.py run --cases 9 --out <dir> (traced arm: avgen --project <fixture> --pathtrace <out.exr> --pt-seconds 0 --size 480x270 --pt-aovs).",
+   "rt": {
+    "arms": [
+     "raster",
+     "hybrid"
+    ]
+   }
+  },
+  {
+   "lab": "raytracing",
+   "number": 10,
+   "title": "Transparency and the cases the tracer does not own",
+   "question": "Are alpha-masked leaves cut where the raster cuts them, and is what is not traced said?",
+   "expectation": "Three alpha-masked leaf cards, a blended glass pane and a back wall. The mask is traced (ADR-2251): leaf coverage matches the raster's. Alpha blend is not traced: the trace reports it unsupported (and draws it opaque); the hybrid passes it through and the raster composites it (ADR-2252), and both reports say so.",
+   "fixture": "examples/labs/raytracing/10-transparency/project.json",
+   "timeSeconds": 0.0,
+   "size": [
+    480,
+    270
+   ],
+   "fps": 30.0,
+   "seed": 7,
+   "camera": {
+    "eye": [
+     0.0,
+     1.2,
+     5.5
+    ],
+    "aim": [
+     0.0,
+     1.0,
+     0.0
+    ]
+   },
+   "notes": "rt_lab check 10: leaf pixel count, traced against raster, within 2%; the trace's report lists the mask as full; the hybrid's lists the pane as a composited raster-owned surface. Reproduce: python3 tools/rt_lab.py run --cases 10 --out <dir> (traced arm: avgen --project <fixture> --pathtrace <out.exr> --pt-seconds 0 --size 480x270 --pt-aovs).",
+   "rt": {
+    "arms": [
+     "traced",
+     "raster",
+     "hybrid"
+    ]
+   }
+  },
+  {
+   "lab": "raytracing",
+   "number": 11,
+   "title": "Skinned geometry",
+   "question": "Is a skinned mesh posed where the raster poses it?",
+   "expectation": "A two-bone bar bent by its clip (a generated glTF), at 0.5 s. The tracer skins on the CPU from the rig's palette; the offline detail limits (ADR-2244) keep it posed.",
+   "fixture": "examples/labs/raytracing/11-skinned/project.json",
+   "timeSeconds": 0.5,
+   "size": [
+    480,
+    270
+   ],
+   "fps": 30.0,
+   "seed": 7,
+   "camera": {
+    "eye": [
+     0.0,
+     1.2,
+     4.5
+    ],
+    "aim": [
+     0.0,
+     1.1,
+     0.0
+    ]
+   },
+   "notes": "rt_lab check 11: raster vs traced depth: at least 98% of both-hit pixels within 1%. Reproduce: python3 tools/rt_lab.py run --cases 11 --out <dir> (traced arm: avgen --project <fixture> --pathtrace <out.exr> --pt-seconds 0.5 --size 480x270 --pt-aovs).",
+   "rt": {
+    "arms": [
+     "traced",
+     "raster"
+    ]
+   }
+  },
+  {
+   "lab": "raytracing",
+   "number": 12,
+   "title": "Camera movement and BVH reuse",
+   "question": "Does a moving camera trace the same images whether the acceleration structure is kept or rebuilt?",
+   "expectation": "The roughness ladder, the camera dollied 6 m across 1 s, traced as a 10-frame range twice: once keeping the BVH between frames (ADR-583), once rebuilding it every frame. Nothing in the scene moves but the camera, so reuse must change no pixel.",
+   "fixture": "examples/labs/raytracing/12-camera-move/project.json",
+   "timeSeconds": 0.0,
+   "size": [
+    480,
+    270
+   ],
+   "fps": 30.0,
+   "seed": 7,
+   "camera": {
+    "eye": [
+     -3.0,
+     3.2,
+     8.5
+    ],
+    "aim": [
+     0.0,
+     0.4,
+     -1.0
+    ]
+   },
+   "notes": "rt_lab check 12: the two ranges' sequence hashes are identical. Reproduce: python3 tools/rt_lab.py run --cases 12 --out <dir> (traced arm: avgen --project <fixture> --pathtrace <out.exr> --pt-seconds 0 --size 480x270 --pt-aovs).",
+   "rt": {
+    "arms": [
+     "traced"
+    ]
+   }
+  },
+  {
+   "lab": "raytracing",
+   "number": 13,
+   "title": "Sample counts and convergence",
+   "question": "Does the noise fall as one over the square root of the sample count?",
+   "expectation": "The Cornell box traced at 4, 16 and 64 samples per pixel against a 256-sample reference. Without a denoiser (H5) the RMSE should fall about as spp^-0.5. Denoised comparisons wait for OIDN.",
+   "fixture": "examples/labs/raytracing/13-samples/project.json",
+   "timeSeconds": 0.0,
+   "size": [
+    480,
+    270
+   ],
+   "fps": 30.0,
+   "seed": 7,
+   "camera": {
+    "eye": [
+     0.0,
+     2.0,
+     7.4
+    ],
+    "aim": [
+     0.0,
+     2.0,
+     0.0
+    ]
+   },
+   "notes": "rt_lab check 13: the slope of log RMSE against log spp is -0.5 within 0.15. Reproduce: python3 tools/rt_lab.py run --cases 13 --out <dir> (traced arm: avgen --project <fixture> --pathtrace <out.exr> --pt-seconds 0 --size 480x270 --pt-aovs).",
+   "rt": {
+    "arms": []
+   }
+  },
+  {
+   "lab": "raytracing",
+   "number": 14,
+   "title": "Hybrid composite: clouds and particles around a traced tower",
+   "question": "Does the raster composite clouds and particles over a traced surface without a seam?",
+   "expectation": "An unlit tower (so the trace and the raster shade it identically), a cloud bank behind it and one in front, and particles in front of and behind it. The hybrid's traced depth hides what is behind the tower and lets what is in front cover it, exactly as the raster's own depth does: no halo at the tower's edge.",
+   "fixture": "examples/labs/raytracing/14-composite/project.json",
+   "timeSeconds": 0.0,
+   "size": [
+    480,
+    270
+   ],
+   "fps": 30.0,
+   "seed": 7,
+   "camera": {
+    "eye": [
+     0.0,
+     6.0,
+     22.0
+    ],
+    "aim": [
+     0.0,
+     6.0,
+     0.0
+    ]
+   },
+   "notes": "rt_lab check 14: over a 5-pixel band at the tower's edge, mean |hybrid - raster| / raster below 2%; inside the tower below 1%. Reproduce: python3 tools/rt_lab.py run --cases 14 --out <dir> (traced arm: avgen --project <fixture> --pathtrace <out.exr> --pt-seconds 0 --size 480x270 --pt-aovs).",
+   "rt": {
+    "arms": [
+     "raster",
+     "hybrid"
+    ]
+   }
+  },
+  {
+   "lab": "raytracing",
+   "number": 15,
+   "title": "Material programs: a lit facade",
+   "question": "Does a window program light the same windows in the trace as in the raster?",
+   "expectation": "A facade with 45 windows a program lights by instance random (one in three). The tracer runs the program through the engine's CPU twin (ADR-2246).",
+   "fixture": "examples/labs/raytracing/15-programs/project.json",
+   "timeSeconds": 0.0,
+   "size": [
+    480,
+    270
+   ],
+   "fps": 30.0,
+   "seed": 7,
+   "camera": {
+    "eye": [
+     0.0,
+     3.0,
+     9.0
+    ],
+    "aim": [
+     0.0,
+     3.0,
+     0.0
+    ]
+   },
+   "notes": "rt_lab check 15: per window pixel, lit or dark (emission above 0.05) agrees between the trace and the raster on at least 98%. Reproduce: python3 tools/rt_lab.py run --cases 15 --out <dir> (traced arm: avgen --project <fixture> --pathtrace <out.exr> --pt-seconds 0 --size 480x270 --pt-aovs).",
+   "rt": {
+    "arms": [
+     "traced",
+     "raster"
+    ]
+   }
+  },
+  {
+   "lab": "raytracing",
+   "number": 16,
+   "title": "Surface fog on the traced colour (binding condition 4)",
+   "question": "Does the hybrid fog a traced surface exactly as the raster fogs its own?",
+   "expectation": "Seven identical unlit slabs from 10 m to 2 km in a uniform fog, each the same angular size. The raster shades each applyFog(baseColor, p); the hybrid hands traced_inject.wgsl the same colour at the traced depth, and it applies the same applyFog. Unlit slabs isolate the fog from the lighting.",
+   "fixture": "examples/labs/raytracing/16-far-fog/project.json",
+   "timeSeconds": 0.0,
+   "size": [
+    480,
+    270
+   ],
+   "fps": 30.0,
+   "seed": 7,
+   "camera": {
+    "eye": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "aim": [
+     0.0,
+     0.0,
+     -1.0
+    ]
+   },
+   "notes": "rt_lab check 16: per slab, hybrid mean luminance against raster within 3%. Reproduce: python3 tools/rt_lab.py run --cases 16 --out <dir> (traced arm: avgen --project <fixture> --pathtrace <out.exr> --pt-seconds 0 --size 480x270 --pt-aovs).",
+   "rt": {
+    "arms": [
+     "raster",
+     "hybrid"
+    ]
+   }
+  }
+ ]
+}
