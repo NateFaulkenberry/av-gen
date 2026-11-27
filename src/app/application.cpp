@@ -1381,6 +1381,14 @@ Application::~Application() {
     // The control plane goes first of all: it cancels the running task and waits for it, and both
     // the panel (a raw pointer) and the engine (a reference) outlive it only if it goes now.
     saveMidiRig(true); // ADR-1705: an edit made in the last second
+    // ADR-2268: the operator's client first (its runner thread is joined; a call still queued is withdrawn), then its
+    // session (an open gesture is rolled back while the host queue still runs), all before the control plane.
+    operatorPoller_.reset();
+    operatorClient_.reset();
+    jobFeed_ = ui::session::JobFeed{};
+    operator_.reset();
+    store_.reset();
+    step("operator_");
     ai_.reset();
     step("ai_");
     panel_.reset();
@@ -1465,6 +1473,59 @@ void Application::initControlPlane(api::SessionOptions session) {
         // Not an error: "no provider configured" is the ordinary state (ADR-065), and saying so at
         // info level is the difference between a feature that is off and a feature that is broken.
         log::info("ai: {}", r.error().message);
+    }
+}
+
+void Application::initOperatorSession(const std::vector<std::filesystem::path>& readRoots) {
+    // ADR-2268 (decision O1): the person's session, beside the assistant's, on the same host and the same history.
+    // Writes: the open project's folder and the default projects folder (made when something is first created in
+    // it). A folder the person picks in a dialog needs the engine's grant (U-2) and is not writable yet.
+    ui::session::OperatorRoots roots;
+    roots.readRoots = readRoots;
+    std::error_code ec;
+    if (const std::filesystem::path projects = ui::session::defaultProjectsFolder(); !projects.empty()) {
+        roots.projectsFolder = std::filesystem::absolute(projects, ec).lexically_normal();
+    }
+    roots.liveControl = liveControlAllowed_;
+    auto made = ui::session::OperatorSession::create(*host_, *engine_, edits_, ui::session::operatorSessionOptions(roots));
+    if (!made) {
+        log::error("studio: no operator session: {}", made.error().message);
+        return;
+    }
+    operator_ = std::move(*made);
+    operatorClient_ = std::make_unique<ui::session::SessionClient>(operator_->session());
+    operatorPoller_ = std::make_unique<ui::session::InfoPoller>(*operatorClient_);
+    store_ = std::make_unique<ui::studio::StudioStore>();
+    store_->availability = ui::session::AvailabilityCache(operator_->session());
+    jobFeed_.add(ui::session::sessionJobSource(ui::session::JobOrigin::Operator, "You", operator_->session()));
+    if (ai_ != nullptr) {
+        jobFeed_.add(ui::session::sessionJobSource(ui::session::JobOrigin::Assistant, "Assistant", ai_->session()));
+    }
+    jobFeed_.add(ui::session::legacyJobSource(studioJobs_));
+    apiLevel_ = ui::session::checkApiLevel(api::kApiLevel);
+    if (!apiLevel_.accepted) {
+        log::error("studio: {}", apiLevel_.message);
+    }
+    if (const auto missing = ui::session::unsupportedTools(operator_->session()); !missing.empty()) {
+        log::error("studio: {} tool id(s) the UI names are not in this engine's registry (first: {})", missing.size(),
+                   missing.front());
+    }
+    log::info("studio: operator session '{}' ready; projects folder {}", ui::session::kOperatorClientName,
+              roots.projectsFolder.empty() ? std::string("(none)") : roots.projectsFolder.string());
+}
+
+void Application::serviceOperatorSession() {
+    if (operatorClient_ == nullptr || store_ == nullptr) {
+        return;
+    }
+    operatorClient_->beginFrame();
+    const bool polled = operatorPoller_->tick(std::chrono::steady_clock::now(), store_->jobs.unfinished > 0);
+    if (polled && operatorPoller_->latest()) {
+        (void)store_->applyInfo(*operatorPoller_->latest());
+    }
+    (void)store_->noteEngineGeneration(engine_->projectGeneration());
+    if (jobFeed_.refresh(/*relistAll=*/polled)) {
+        store_->applyJobs(jobFeed_);
     }
 }
 
@@ -1965,6 +2026,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
                 }
             }
             initControlPlane(std::move(session));
+            initOperatorSession(roots);
         }
         // Owner decision 3: while a show runs, a client other than the editor's own assistant is refused
         // structural edits, jobs, project calls and seeks. ADR-2176: the show is an output or projection window,
@@ -5998,6 +6060,8 @@ int Application::runLive() {
             // No touch is recorded here: every assistant call is a Session call, which bumps the
             // project revisions itself (ADR-2154), and ADR-101 routes its edits into `edits_`.
         }
+        // ADR-2268: the operator session's frame, after the host queue it shares with the assistant has been pumped.
+        serviceOperatorSession();
 
         // ADR-186's limits in the viewport. Set every frame rather than on the checkbox's edge:
         // loading a project rebuilds the composition, and a policy applied once at the click would

@@ -45,6 +45,12 @@
 #include "ui/editor_layout.hpp"
 #include "ui/output_preview.hpp"
 #include "ui/unsaved_changes.hpp"
+#include "ui/session/api_level.hpp"
+#include "ui/session/info_poller.hpp"
+#include "ui/session/job_feed.hpp"
+#include "ui/session/operator_session.hpp"
+#include "ui/session/session_client.hpp"
+#include "ui/studio/store.hpp"
 #include "share/texture_share.hpp"
 
 #include <webgpu/webgpu_cpp.h>
@@ -725,6 +731,16 @@ private:
     // Bridges the AI control plane's transactions into the one history (ADR-101). Declared after
     // `edits_` and before `ai_`, so it outlives the control plane that points at it.
     std::unique_ptr<EditHistoryTransactionSink> aiEditSink_;
+    // ---- the operator session (ADR-2268, Studio UI overhaul decision O1) ----
+    // The person's own Session on `host_`, beside the assistant's, with its own history sink over the same `edits_`:
+    // one undo history. Every new panel calls the engine through `operatorClient_`; `store_` is the state they share.
+    // Built with the window (a headless run has no person at it); torn down before the control plane.
+    std::unique_ptr<ui::session::OperatorSession> operator_;
+    std::unique_ptr<ui::session::SessionClient> operatorClient_;
+    std::unique_ptr<ui::session::InfoPoller> operatorPoller_;
+    ui::session::JobFeed jobFeed_;
+    std::unique_ptr<ui::studio::StudioStore> store_;
+    ui::session::ApiLevelCheck apiLevel_;
     std::unique_ptr<ui::ControlPanel> panel_;
 
     // ---- viewport interaction (ADR-068) --------------------------------------------------------
@@ -922,6 +938,10 @@ private:
     // `lodIndex` buffer. Empty unless the overlay is on: it is a blocking readback per scattered
     // object and it belongs to the frame owner to decide when that is worth paying for.
     void initControlPlane(api::SessionOptions session);
+    // ADR-2268: the operator session, its client, poller, job feed and the shared store. `readRoots`: what it may read.
+    void initOperatorSession(const std::vector<std::filesystem::path>& readRoots);
+    // Once a frame, after the host queue is pumped: deliver results, poll session.info, refresh the jobs, the store.
+    void serviceOperatorSession();
     // ADR-1562: one frame of the startup "compiling shaders" screen (the pipeline wait hook).
     void drawCompilingScreen(const gpu::PipelineCompileProgress& progress);
     bool bootQuitRequested_ = false;
