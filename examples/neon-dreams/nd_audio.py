@@ -51,7 +51,8 @@ def _session_bpm(default=83.0):
     """The tempo label Logic writes into the stems (LIST/adtl/labl "Tempo: N"); `default` without the stems."""
     import re
     import struct
-    path = os.path.expanduser("~/Desktop/sabertooth/Kick.wav")
+    # 115 Stage B: from the repository's gitignored stems folder (build.py SABERTOOTH), not a home folder
+    path = os.path.join(HERE, "..", "..", "assets", "audio", "stems", "sabertooth", "Kick.wav")
     try:
         with open(path, "rb") as f:
             f.seek(12)

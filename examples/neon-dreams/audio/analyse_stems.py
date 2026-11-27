@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Neon Dreams: the Sabertooth stems' events, for build.py's palette arc and the reactivity sheet.
 
-    /usr/bin/python3 examples/neon-dreams/audio/analyse_stems.py [--audio ~/Desktop/sabertooth]
+    /usr/bin/python3 examples/neon-dreams/audio/analyse_stems.py [--audio DIR]   (default assets/audio/stems/sabertooth)
 
 Writes sabertooth_events.json beside this file: per stem the onsets (time, strength) picked from a 10 ms RMS envelope
 (rise over an adaptive floor), and per stem a 30 fps level envelope (dB-scaled 0..1) for the plots. Needs numpy and
@@ -71,7 +71,8 @@ def onsets(env, rel, gap):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--audio", default=os.path.expanduser("~/Desktop/sabertooth"))
+    ap.add_argument("--audio", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..",
+                                                    "assets", "audio", "stems", "sabertooth"))
     a = ap.parse_args()
     res = {"source": "Sabertooth stems", "hop": HOP, "fps": 30, "stems": {},
            "note": "it13 (msg 178): exact 10 ms hop at 24 kHz; onsets at each attack's leading edge"}

@@ -1,0 +1,43 @@
+{
+ "format": "avgen-render-configs",
+ "version": 1,
+ "_note": "115 Stage B: Neon Dreams' named views and ranges, the reproducible render configurations of the reference project (Stage A report, section 4.3). Every view is the baked journey camera at a frame of the film's 30 fps; `pose` is that camera at that frame (eye, target, vertical fov in degrees, roll in degrees, near plane in metres), recorded so a view can be rendered from its pose once render.capture takes a camera (ADR-2206), and so an edit to the journey that moves a view is caught: build.py checks every pose against the camera it bakes and warns when one moved. The first five are the hybrid ray tracing evaluation's views (spec 02, section 7). Ranges are seconds, end exclusive, as --range. Nothing in the engine reads this file yet.",
+ "fps": 30,
+ "views": [
+  {"name": "nd-establish", "frame": 600, "time": 20.0, "role": "wide establishing", "rt": true,
+   "shows": "the Pier, the city skyline across the cloud sea, the harbour lighthouse beam",
+   "pose": {"position": [-210.982, 133.3, 98.261], "target": [-161.682, 133.296, 64.062], "fov": 52.0, "roll": -0.004, "near": 0.3}},
+  {"name": "nd-quay", "frame": 975, "time": 32.5, "role": "close architecture with reflective materials", "rt": true,
+   "shows": "the wet Quay deck, neon signs, lantern strings, walkers",
+   "pose": {"position": [-72.451, 139.057, -2.212], "target": [-12.968, 136.136, -9.509], "fov": 52.0, "roll": 1.252, "near": 0.3}},
+  {"name": "nd-beams", "frame": 1230, "time": 41.0, "role": "atmosphere with volumetric light shafts", "rt": true,
+   "shows": "down the Steps toward the band's rig: sky searchlights, the halo, the garden haze",
+   "pose": {"position": [89.249, 130.32, 14.986], "target": [145.154, 125.377, 36.204], "fov": 52.0, "roll": -0.696, "near": 0.3}},
+  {"name": "nd-band", "frame": 1350, "time": 45.0, "role": "performance area with the musicians and the crowd", "rt": true,
+   "shows": "the stage, the two astronauts, the 12 spots, the audience",
+   "pose": {"position": [127.484, 126.633, 30.284], "target": [185.059, 124.885, 47.078], "fov": 52.0, "roll": -0.011, "near": 0.3}},
+  {"name": "nd-reveal", "frame": 1769, "time": 58.9667, "role": "complex composition: several lights, geometry, atmosphere, reflections", "rt": true,
+   "shows": "the Drowned Moon, the Condensery's stacks and plumes, a lighthouse beam, fireworks, the sea, the vortex glow",
+   "pose": {"position": [409.097, 225.997, -51.008], "target": [468.949, 226.427, -55.194], "fov": 34.215, "roll": 0.049, "near": 4.0}},
+  {"name": "nd-rise", "frame": 84, "time": 2.8, "role": "supplementary", "rt": false,
+   "shows": "the first crash: a firework and the Drowned Moon over the Pier",
+   "pose": {"position": [-329.073, 127.439, 185.137], "target": [-283.668, 135.731, 146.801], "fov": 52.0, "roll": 0.99, "near": 0.3}},
+  {"name": "nd-veil", "frame": 1605, "time": 53.5, "role": "supplementary", "rt": false,
+   "shows": "inside the Veil's cloud",
+   "pose": {"position": [162.797, 136.231, 19.263], "target": [216.421, 155.432, 0.401], "fov": 51.978, "roll": -0.301, "near": 0.3}},
+  {"name": "nd-dive", "frame": 2055, "time": 68.5, "role": "supplementary", "rt": false,
+   "shows": "the vortex throat during the fade",
+   "pose": {"position": [1222.827, 141.046, -25.747], "target": [1276.978, 115.561, -21.489], "fov": 38.663, "roll": 13.601, "near": 4.0}}
+ ],
+ "ranges": [
+  {"name": "r-pier", "range": [11.0, 22.0], "shows": "the Pier run"},
+  {"name": "r-quay", "range": [27.0, 38.0], "shows": "the Quay, the densest readable crowd"},
+  {"name": "r-band", "range": [43.6, 51.2], "shows": "the band dwell, the held breath and its release"},
+  {"name": "r-veil", "range": [51.0, 57.0], "shows": "the Veil"},
+  {"name": "r-reveal", "range": [56.85, 66.0], "shows": "the reveal over the open sea"},
+  {"name": "r-full", "range": [0.0, 70.2], "shows": "the whole film"},
+  {"name": "r-regress-a", "range": [8.0, 9.0], "regression": true, "shows": "bit-identical regression range"},
+  {"name": "r-regress-b", "range": [25.0, 26.5], "regression": true, "shows": "bit-identical regression range"},
+  {"name": "r-regress-c", "range": [45.0, 46.5], "regression": true, "shows": "bit-identical regression range"}
+ ]
+}
