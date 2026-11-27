@@ -77,6 +77,7 @@ json AppSettings::toJson() const {
         {"titleSafe", preview.guides.safe.titleFraction},
         {"toolbar", preview.toolbar},
     };
+    doc["studio"] = json{{"projectsLocation", studio.projectsLocation}, {"manualOnly", studio.manualOnly}};
     doc["live"] = json{{"audioInput", live.audioInput}, {"midiInput", live.midiInput}, {"smoothing", live.smoothing}};
     if (!live.midiDisabled.empty()) {
         doc["live"]["midiDisabled"] = live.midiDisabled; // ADR-1704
@@ -173,6 +174,15 @@ Result<AppSettings> AppSettings::fromJson(const json& doc) {
             if (!appearance->is_string() || !appearanceThemeFromName(appearance->get<std::string>(), out.appearance)) {
                 return fail("general.appearance must be System, Dark or Light");
             }
+        }
+    }
+    // ADR-2276. A wrong type keeps the default rather than losing the rest of the file.
+    if (const auto st = doc.find("studio"); st != doc.end() && st->is_object()) {
+        if (const auto loc = st->find("projectsLocation"); loc != st->end() && loc->is_string()) {
+            out.studio.projectsLocation = loc->get<std::string>();
+        }
+        if (const auto manual = st->find("manualOnly"); manual != st->end() && manual->is_boolean()) {
+            out.studio.manualOnly = manual->get<bool>();
         }
     }
     if (const auto lv = doc.find("live"); lv != doc.end() && lv->is_object()) {
