@@ -811,7 +811,9 @@ Result<void> RenderJob::renderOne() {
                                   nullptr, &lodLevels, renderer_->shadows().views());
     if (const scene::Composition* crowdHost = engine_->composition()) {
         rendering::buildCrowdDebug(renderer_->debugDraw(), debug_, crowdHost->crowdDebugPoints(),
-                                   crowdHost->crowdDebugColors()); // ADR-2228: the render path, where --debug-draw is reached
+                                   crowdHost->crowdDebugColors()); // ADR-2228
+        rendering::buildCrowdDebug(renderer_->debugDraw(), debug_, crowdHost->navDebugPoints(),
+                                   crowdHost->navDebugColors()); // ADR-2221: the navmesh's edges
     }
     // The same clock the live path uses, so frame f lands in the same place either way.
     // The frame's passes and its readback copy go into one command buffer; the ring submits it

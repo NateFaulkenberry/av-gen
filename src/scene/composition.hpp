@@ -51,6 +51,7 @@
 #include "crowd/crowd_world.hpp"
 #include "entity/entity.hpp"
 #include "nav/grid_surface.hpp"
+#include "nav/navmesh.hpp"
 #include "entity/obstacles.hpp"
 #include "scene/scene_controller.hpp"
 #include "world/city.hpp"
@@ -844,6 +845,10 @@ public:
     // here rather than in `Scene`: they are a debug layer's input, not something any renderer draws.
     [[nodiscard]] const std::vector<glm::vec3>& crowdDebugPoints() const { return crowdDebugPoints_; }
     [[nodiscard]] const std::vector<glm::vec4>& crowdDebugColors() const { return crowdDebugColors_; }
+    // ADR-2221: the navigation mesh (null unless the crowd block's surface is `navmesh`) and its edges.
+    [[nodiscard]] const nav::NavMesh* navMesh() const { return navMesh_.get(); }
+    [[nodiscard]] const std::vector<glm::vec3>& navDebugPoints() const { return navDebugPoints_; }
+    [[nodiscard]] const std::vector<glm::vec4>& navDebugColors() const { return navDebugColors_; }
 
     // Re-parents `name` under `parent` ("" = root). Errors: unknown node, a cycle.
     Result<void> setParent(const std::string& name, const std::string& parent);
@@ -2181,7 +2186,11 @@ private:
     std::vector<glm::vec3> crowdDebugPoints_; // ADR-2228: a, b, a, b, ... (the `crowd` debug layer)
     std::vector<glm::vec4> crowdDebugColors_; // one per segment
     crowd::CrowdWorld crowd_;
-    std::unique_ptr<nav::GridNavSurface> crowdSurface_;
+    std::unique_ptr<nav::INavSurface> crowdSurface_;
+    std::shared_ptr<nav::NavMesh> navMesh_;          // ADR-2221: when the crowd block asks for a navmesh
+    std::uint64_t navMeshKey_ = 0;
+    std::vector<glm::vec3> navDebugPoints_;           // the navmesh's polygon edges, built once per install
+    std::vector<glm::vec4> navDebugColors_;
     std::vector<std::string> crowdNodes_;
     void installCrowd();
     void driveNavigatedCrowd(double seconds);

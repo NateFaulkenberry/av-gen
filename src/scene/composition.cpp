@@ -9058,6 +9058,42 @@ void Composition::addCrowdWalls(spatial::ObstacleField& field) const {
 
 void Composition::installCrowd() {
     crowdNodes_.clear();
+    // ADR-2221: a navigation mesh when the block asks for one -- even with no groups yet, so an author can
+    // look at what the crowd would walk on (the `crowd` debug layer draws its polygon edges).
+    if (crowdDesc_.surface.backend == "navmesh") {
+        const auto g0 = std::chrono::steady_clock::now();
+        nav::NavGeometry geometry = nav::gatherNavGeometry(scene_, crowdDesc_.surface.bounds);
+        const double gatherMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - g0).count();
+        // Rebuilt only when the geometry or the settings changed: a flatten that moved nothing walkable keeps it.
+        const std::uint64_t key = geometry.hash() ^ crowdDesc_.surface.navmesh.hash();
+        if (navMesh_ == nullptr || navMeshKey_ != key) {
+            auto mesh = std::make_shared<nav::NavMesh>();
+            if (mesh->build(geometry, crowdDesc_.surface.navmesh)) {
+                navMesh_ = std::move(mesh);
+                navMeshKey_ = key;
+                navDebugPoints_.clear();
+                navDebugColors_.clear();
+                std::vector<std::uint8_t> boundary;
+                navMesh_->edges(navDebugPoints_, boundary);
+                for (const std::uint8_t b : boundary) {
+                    navDebugColors_.push_back(b != 0 ? glm::vec4(1.0f, 0.55f, 0.1f, 1.0f) : glm::vec4(0.25f, 0.8f, 0.9f, 0.5f));
+                }
+                for (glm::vec3& p : navDebugPoints_) {
+                    p.y += 0.06f;
+                }
+            }
+            const nav::NavMeshStats& st = navMesh_ != nullptr ? navMesh_->stats() : nav::NavMeshStats{};
+            log::info("navmesh: {} triangles -> {} polygons in {} tiles; gather {:.0f} ms, {} {:.0f} ms (tile CPU sum "
+                      "{:.0f} ms, median {:.1f} p95 {:.1f} max {:.1f}), {:.1f} MB, key {:016x}",
+                      st.triangles, st.polygons, st.tilesBuilt, gatherMs, st.fromCache ? "cache load" : "build",
+                      st.fromCache ? st.cacheLoadMs : st.buildMs, st.tileCpuMs, st.tileMedianMs, st.tileP95Ms,
+                      st.tileMaxMs, static_cast<double>(st.dataBytes) / 1e6, st.key);
+        }
+    } else {
+        navMesh_.reset();
+        navDebugPoints_.clear();
+        navDebugColors_.clear();
+    }
     if (crowdDesc_.groups.empty()) {
         crowd_.clear();
         crowdSurface_.reset();
@@ -9078,6 +9114,7 @@ void Composition::installCrowd() {
         a.node = node.name;
         a.group = static_cast<int>(g - crowdDesc_.groups.begin());
         a.position = glm::vec2(node.transform.position.x, node.transform.position.z);
+        a.y = node.transform.position.y;
         {
             // The authored facing about +Y, measured as the crowd measures yaw (forward = (sin, cos)).
             const glm::vec3 fwd = node.transform.rotation * glm::vec3(0.0f, 0.0f, 1.0f);
@@ -9086,10 +9123,15 @@ void Composition::installCrowd() {
         agents.push_back(std::move(a));
         crowdNodes_.push_back(node.name);
     }
-    auto surface = std::make_unique<nav::GridNavSurface>(buildNavigator());
+    std::unique_ptr<nav::INavSurface> surface;
+    if (navMesh_ != nullptr) {
+        surface = std::make_unique<nav::NavMeshSurface>(navMesh_);
+    } else {
+        surface = std::make_unique<nav::GridNavSurface>(buildNavigator());
+    }
     const nav::INavSurface* use = surface->valid() ? surface.get() : nullptr;
     if (use == nullptr) {
-        log::warn("crowd: no navigation surface (a navigated crowd needs a terrain node with a grid); "
+        log::warn("crowd: no navigation surface (a terrain node with a grid, or crowd.surface.backend navmesh over walkable geometry); "
                   "agents avoid one another and the authored walls, and walk straight lines");
     }
     crowd_.configure(crowdDesc_, std::move(agents), use);

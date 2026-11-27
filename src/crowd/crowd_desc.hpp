@@ -15,6 +15,7 @@
 // agent is also a listening member: its head can turn to the Lantern while its feet walk.
 #include "core/error.hpp"
 #include "entity/gait.hpp"
+#include "nav/navmesh.hpp"
 
 #include <glm/glm.hpp>
 #include <nlohmann/json.hpp>
@@ -85,13 +86,22 @@ struct GroupDesc {
     std::string runClip = "Run";
 };
 
+// ADR-2221: which navigation surface the crowd walks on. `grid` (the default) is the terrain's NavGrid;
+// `navmesh` builds a Recast navigation mesh from the flattened scene's static geometry (cached).
+struct SurfaceDesc {
+    std::string backend = "grid";
+    float bounds = 0.0f; // navmesh: only geometry within this XZ half-size of the origin (0 = all)
+    nav::NavMeshSettings navmesh{};
+};
+
 struct CrowdDesc {
+    SurfaceDesc surface;
     std::vector<WallDesc> walls;
     std::vector<GroupDesc> groups;
     std::vector<ScheduleEntry> schedule;
     int pathsPerStep = 8; // path queries served per step, a COUNT (never a time budget: ADR-2223)
     int threads = 1;      // Jacobi avoidance threads; any value gives the same bits
-    [[nodiscard]] bool empty() const { return groups.empty() && walls.empty(); }
+    [[nodiscard]] bool empty() const { return groups.empty() && walls.empty() && surface.backend == "grid"; }
 };
 
 [[nodiscard]] Result<CrowdDesc> crowdFromJson(const nlohmann::json& j);
