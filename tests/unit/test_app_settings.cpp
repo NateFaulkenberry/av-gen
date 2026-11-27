@@ -314,3 +314,32 @@ TEST_CASE("Settings remember each device's input channel map by device id (ADR-1
     REQUIRE(lenient->live.inputSources["x"].size() == 1);
     CHECK(lenient->live.inputSources["x"][0].channel == 2);
 }
+
+TEST_CASE("Studio's project settings are remembered", "[settings][studio]") {
+    // ADR-2276: where New project puts projects, and manual-only mode. The defaults are "" and off, so the values
+    // that have to survive are a folder and ON.
+    app::AppSettings settings;
+    REQUIRE(settings.studio.projectsLocation.empty());
+    REQUIRE_FALSE(settings.studio.manualOnly);
+    settings.studio.projectsLocation = "/Volumes/Work/Shows";
+    settings.studio.manualOnly = true;
+    const auto first = app::AppSettings::fromJson(settings.toJson());
+    REQUIRE(first.has_value());
+    const auto second = app::AppSettings::fromJson(first->toJson());
+    REQUIRE(second.has_value());
+    CHECK(second->studio.projectsLocation == "/Volumes/Work/Shows");
+    CHECK(second->studio.manualOnly);
+
+    // A file from before the section keeps the defaults; a wrong type keeps the default too.
+    auto older = settings.toJson();
+    older.erase("studio");
+    const auto fromOlder = app::AppSettings::fromJson(older);
+    REQUIRE(fromOlder.has_value());
+    CHECK(fromOlder->studio.projectsLocation.empty());
+    CHECK_FALSE(fromOlder->studio.manualOnly);
+    auto wrong = settings.toJson();
+    wrong["studio"]["manualOnly"] = "yes";
+    const auto fromWrong = app::AppSettings::fromJson(wrong);
+    REQUIRE(fromWrong.has_value());
+    CHECK_FALSE(fromWrong->studio.manualOnly);
+}
