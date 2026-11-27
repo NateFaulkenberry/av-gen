@@ -112,6 +112,14 @@ What was genuinely wrong with emissive textures, found while proving the above:
 - **Fixing the prepass culling here.** Rejected: see Consequences; it is outside emissive textures and moves every
   inside-out mesh in every project.
 
+## Owner decision on culling (2026-11-27)
+
+Keep the current behaviour. A single-sided mesh whose triangles are wound inside out still draws nothing: the depth
+prepass does not cull, while the colour pass culls back faces. A mirrored (negative-determinant) transform still does
+not flip the front face. The cure stays on the asset side, as `docs/api/gltf-export.md` (Winding) states: export with
+the normals pointing outward, or mark the material `doubleSided`. Changing the culling would alter every such mesh in
+every project, so it is not done here.
+
 ## Revisit triggers
 
 - An asset that needs two UV sets in one material (a lightmap-style emissive on `TEXCOORD_1` beside a base colour on
