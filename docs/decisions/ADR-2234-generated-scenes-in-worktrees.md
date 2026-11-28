@@ -30,6 +30,18 @@ even from the primary checkout.
    - A link from before this change that points into the owner's checkout is replaced, loudly.
    - It never replaces something the worktree generated itself, and it names what is absent everywhere, with its
      recipe.
+   - **Only generated text is ever copied** (JSON, .txt, .csv, .md). An output holding a mesh, texture, image or
+     audio file, or anything under a third-party or commercial folder (`assets/aliens`, `musicians`, `_thirdparty`,
+     `treeisle`, `imported`), is **not linked**: such a file may only be read in place, and a link to it would let a
+     generator write through into the owner's file. That refuses Rainbow World's scene (123 GLBs and 5 PNGs); a
+     worktree that needs it generates it. `--self-check` lists each output by type and size and what would be
+     refused, without copying anything. Today: Neon Dreams' scene 3 .json (24.3 MB), Musical Geography's 2 .json
+     (2.5 MB), the Rift 1 .json (13.5 MB) -- copied; Rainbow World refused; Aurora absent.
+   - `--prune [N]` keeps the newest N snapshots of each output (default 2). A snapshot is identified by the
+     `.avgen-generated-output` marker at its root, never by its path existing: a snapshot's shadow links every
+     sibling back to the primary, so every output's path resolves inside every snapshot.
+   - `tools/labs/run.py` records a bench or noise arm whose generated scene a worktree does not have as NOT RUN, with
+     the reason.
 2. **Tests tag such an input `[generated]`.** Neon Dreams is also tagged `[neon]`: it can never run in public CI.
    - `AVGEN_REQUIRE_GENERATED(path, recipe)` / `AVGEN_REQUIRE_NEON_DREAMS()` skip with the path and the recipe.
    - A skip is not a pass: a run in which every `[generated]` case skipped did not run them, and the runner reports
