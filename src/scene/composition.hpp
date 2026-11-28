@@ -2188,7 +2188,25 @@ private:
     crowd::CrowdWorld crowd_;
     std::unique_ptr<nav::INavSurface> crowdSurface_;
     std::shared_ptr<nav::NavMesh> navMesh_;          // ADR-2221: when the crowd block asks for a navmesh
-    std::uint64_t navMeshKey_ = 0;
+    std::uint64_t navMeshSignature_ = 0;
+public:
+    // ADR-2221: what the last navmesh install cost, by part. `viaSignature`: the mesh came from the cache by the
+    // composition's own signature, with no gather.
+    struct NavInstallStats {
+        double signatureMs = 0.0;
+        double gatherMs = 0.0;
+        double buildOrLoadMs = 0.0;
+        bool viaSignature = false;
+        bool kept = false; // the mesh already installed was kept (same signature)
+    };
+    [[nodiscard]] const NavInstallStats& navInstallStats() const { return navInstall_; }
+    // A hash of everything the navmesh is a function of that the composition already holds: the nodes as
+    // written (assets, transforms, distributions, seeds, terrain recipes, bob names), every node's world
+    // transform as flattened now (a bobbing isle where it stands), the loaded mesh data, the surface
+    // settings and bounds, and -- through the settings hash -- the builder, Recast and engine versions.
+    [[nodiscard]] std::uint64_t navGeometrySignature() const;
+private:
+    NavInstallStats navInstall_;
     std::vector<glm::vec3> navDebugPoints_;           // the navmesh's polygon edges, built once per install
     std::vector<glm::vec4> navDebugColors_;
     std::vector<std::string> crowdNodes_;

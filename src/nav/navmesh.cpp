@@ -1,5 +1,6 @@
 #include "nav/navmesh.hpp"
 
+#include "avgen_build_info.hpp"
 #include "core/log.hpp"
 #include <fmt/format.h>
 #include "pathtrace/snapshot.hpp"
@@ -192,11 +193,20 @@ std::uint64_t NavGeometry::hash() const {
     return wordHash(h, indices.data(), indices.size() * sizeof(std::uint32_t));
 }
 
+// What a cached mesh depends on beyond geometry and settings: the builder (this file's version), Recast's
+// version, and the engine build (its procedural generators and loaders make the geometry). A new build
+// therefore rebuilds once; a stale mesh is a silent correctness bug, a rebuild costs a second.
+constexpr const char* kNavBuilderVersion = "avgen-navmesh 2; recastnavigation 1.6.0; " AVGEN_GIT_REVISION;
+
+std::uint64_t navBuilderSalt() {
+    return wordHash(0x3F84D5B5B5470917ull, kNavBuilderVersion, std::strlen(kNavBuilderVersion));
+}
+
 std::uint64_t NavMeshSettings::hash() const {
     const float f[] = {cellSize, cellHeight, agentHeight, agentRadius, agentClimb, maxSlopeDegrees, static_cast<float>(tileCells),
                        maxEdgeLength, maxSimplificationError, minRegionArea, mergeRegionArea, detailSampleDistance,
                        detailSampleMaxError};
-    return wordHash(0x13198A2E03707344ull ^ kCacheVersion, f, sizeof f);
+    return wordHash(0x13198A2E03707344ull ^ kCacheVersion ^ navBuilderSalt(), f, sizeof f);
 }
 
 NavGeometry gatherNavGeometry(const scene::Scene& scene, float boundsHalfSize) {
@@ -481,6 +491,47 @@ bool NavMesh::loadCache(const std::filesystem::path& file) {
         ++stats_.tilesBuilt;
         tileData_.emplace_back(data, data + n);
     }
+    return true;
+}
+
+bool NavMesh::readSignature(std::uint64_t signature, std::uint64_t& key) {
+    std::ifstream in(cacheDirectory() / fmt::format("{:016x}.signature", signature));
+    std::string text;
+    if (!(in >> text) || text.size() != 16) {
+        return false;
+    }
+    key = std::stoull(text, nullptr, 16);
+    return true;
+}
+
+void NavMesh::writeSignature(std::uint64_t signature, std::uint64_t key) {
+    std::error_code ec;
+    std::filesystem::create_directories(cacheDirectory(), ec);
+    const std::filesystem::path file = cacheDirectory() / fmt::format("{:016x}.signature", signature);
+    const std::filesystem::path tmp = file.string() + ".tmp";
+    {
+        std::ofstream out(tmp);
+        out << fmt::format("{:016x}\n", key);
+    }
+    std::filesystem::rename(tmp, file, ec);
+}
+
+bool NavMesh::loadByKey(std::uint64_t key, const NavMeshSettings& settings) {
+    settings_ = settings;
+    stats_ = {};
+    tileData_.clear();
+    stats_.key = key;
+    const std::filesystem::path file = cacheDirectory() / fmt::format("{:016x}.navmesh", key);
+    stats_.cacheFile = file.string();
+    if (!std::filesystem::exists(file)) {
+        return false;
+    }
+    const auto c0 = std::chrono::steady_clock::now();
+    if (!loadCache(file)) {
+        return false;
+    }
+    stats_.cacheLoadMs = msSince(c0);
+    stats_.fromCache = true;
     return true;
 }
 

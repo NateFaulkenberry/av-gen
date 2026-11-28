@@ -63,7 +63,8 @@ struct NavMeshSettings {
     float mergeRegionArea = 20.0f;
     float detailSampleDistance = 6.0f;
     float detailSampleMaxError = 1.0f;
-    int threads = 8;
+    int threads = 8; // not in the hash: any thread count builds the same mesh
+    // Every field above but `threads`, the builder and Recast versions and the engine build revision.
     [[nodiscard]] std::uint64_t hash() const;
 };
 
@@ -115,6 +116,15 @@ public:
     void edges(std::vector<glm::vec3>& points, std::vector<std::uint8_t>& boundary) const;
 
     static std::filesystem::path cacheDirectory();
+
+    // ADR-2221: the cheap path to a cached mesh. A caller that can name its geometry without gathering it
+    // (the composition: a hash of its nodes and loaded mesh data) records which geometry key that
+    // signature produced; next time it loads the mesh by that key and never gathers. A sidecar file per
+    // signature, beside the meshes.
+    [[nodiscard]] static bool readSignature(std::uint64_t signature, std::uint64_t& key);
+    static void writeSignature(std::uint64_t signature, std::uint64_t key);
+    // Loads the cached mesh whose key is `key`; false when there is none (the caller then gathers and builds).
+    bool loadByKey(std::uint64_t key, const NavMeshSettings& settings);
 
 private:
     bool initDetour(const glm::vec3& origin, float tileWorld, int maxTiles);
