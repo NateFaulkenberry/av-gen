@@ -393,7 +393,7 @@ std::string usageText() {
            "                      forensic isolation:\n"
            "                      shadows,ao,volume,post,shadowmask,\n"
            "                      water,transparency,particles,animation,cameramotion,fxaa\n"
-           "  --view <v>          the live renderer's view: full (default) or draft (ADR-2200)\n"
+           "  --view <v>          the view drawn: full (default) or draft; a --render in draft is never a final (ADR-2206)\n"
            "  --draft-feature <f>=<t>  in draft, one feature's treatment: full|reduced|standin|hidden\n"
            "  --ab <phase>        headless A/B: run baseline and <phase>-disabled interleaved in\n"
            "                      this one process (A/B/A/B) and report the paired difference.\n"
@@ -7175,6 +7175,7 @@ RenderSettings Application::renderSettingsFromOptions() const {
     // on a `--render` produced a byte-identical sequence -- an attribution arm that cannot fail.
     s.disablePasses = options_.disablePasses;
     s.qualityArms = options_.qualityArms;
+    s.view = rendering::viewModeFromName(options_.viewMode).value_or(rendering::ViewMode::Full); // ADR-2206
     // ADR-521: and the warm-up, for the same reason. See RenderSettings::particleWarmUpFrames.
     s.particleWarmUpFrames = options_.particleWarmUpFrames;
     s.simCheckpointMb = options_.simCheckpointMb; // ADR-1119, for the same reason

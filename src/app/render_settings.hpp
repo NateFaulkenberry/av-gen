@@ -5,6 +5,7 @@
 // overridable from the CLI. GPU-free; the RenderJob executes it.
 
 #include "core/error.hpp"
+#include "rendering/draft.hpp"
 #include "scene/detail_limits.hpp"
 
 #include <nlohmann/json_fwd.hpp>
@@ -172,6 +173,9 @@ struct RenderSettings {
     // ADR-2231: the camera this render looks through. Film unless asked; not written to a project's `render` block
     // (a pinned camera is a property of one request, like `--range`, not of the project).
     RenderCamera camera;
+    // ADR-2206: the view this render is drawn in. Full unless a request names Draft (a fast look-see still, never a
+    // final); like `camera`, a property of one request, not written to a project's `render` block.
+    rendering::ViewMode view = rendering::ViewMode::Full;
 
     // ---- AOV export (ADR-242) ----------------------------------------------------------------
     //

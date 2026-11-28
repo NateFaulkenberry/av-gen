@@ -2,6 +2,7 @@
 // live renderer (tests/rendering/test_draft_view_gpu.cpp, A7b): the renderers' headers need the GPU headers.
 
 #include "rendering/draft.hpp"
+#include "app/render_settings.hpp"
 #include "rendering/quality_policy.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -65,4 +66,10 @@ TEST_CASE("the Preview tier no longer answers to 'editor'", "[draft][adr2205]") 
     CHECK(t == QualityTier::High); // untouched on a refusal
     CHECK(qualityTierFromName("preview", t));
     CHECK(t == QualityTier::Preview);
+}
+
+TEST_CASE("a render is Full unless its request names Draft", "[draft][adr2206]") {
+    avgen::app::RenderSettings settings;
+    CHECK(settings.view == ViewMode::Full);
+    CHECK(settings.camera.film());
 }
