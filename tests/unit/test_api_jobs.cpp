@@ -367,6 +367,17 @@ TEST_CASE("gpu lock: interoperates with tools/gpu-lock.sh in both directions", "
     CHECK(a == api::GpuLockAttempt::Acquired);
 }
 
+TEST_CASE("gpu lock: the script's ticket queue grants in arrival order and never shares the GPU", "[api][jobs][gpulock]") {
+    // tools/gpu-lock.sh "FIRST COME, FIRST SERVED": the queue's own checks live in a shell test that runs in a
+    // private TMPDIR (it never touches the machine's lock). Its exit code is the verdict; its output says which check.
+    const fs::path test = fs::path(AVGEN_SOURCE_DIR) / "tests" / "tools" / "test_gpu_lock_queue.sh";
+    REQUIRE(fs::exists(test));
+    const std::string line = fmt::format("/bin/bash '{}' >/dev/null 2>&1", test.string());
+    const int status = std::system(line.c_str());
+    REQUIRE(WIFEXITED(status));
+    CHECK(WEXITSTATUS(status) == 0);
+}
+
 // ---- the job table -------------------------------------------------------------------------------------
 
 TEST_CASE("job table: states, cancel, wait and the listener", "[api][jobs]") {
