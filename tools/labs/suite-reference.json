@@ -1,12 +1,9 @@
 {
  "format": "avgen-suite-reference",
  "version": 1,
- "_note": "The skip counts a full run of each test binary has on the owner's machine with the assets linked (tools/labs/run.py suite compares against these; ADR-2232). Raise one only with the reason, in the same commit as the change that adds the skip.",
+ "_note": "The skip counts a full run of each test binary has on the owner's machine with the assets linked (tools/labs/run.py suite compares against these; ADR-2232). Raise one only with the reason, in the same commit as the change that adds the skip. A case that always skips until a feature lands is not a skip to budget for: make it hidden ([.dormant]) instead, so a full run does not count it.",
  "skips": {
-  "avgen_tests": 30,
+  "avgen_tests": 29,
   "avgen_render_tests": 1
- },
- "reasons": {
-  "avgen_tests 29 -> 30 (2026-11-28, ADR-2230)": "tests/integration/test_scene_block_roundtrip.cpp's fogVolume case skips until the scene schema names the fogVolume effect kind (Agent 2, volumetrics B2); the commit that lands fogVolume lowers this back to 29."
  }
 }

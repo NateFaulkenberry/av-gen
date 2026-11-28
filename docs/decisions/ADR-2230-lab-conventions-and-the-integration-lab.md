@@ -31,8 +31,9 @@
    - its authored values survive;
    - absent stays absent.
 
-   The template is written now for `crowd`, and for `environment.volumetricLight` and a `fogVolume` effect. Those
-   two skip with a reason until the schema names them.
+   It runs for `crowd` and `environment.volumetricLight` (on the Volumetric Lighting Lab's committed e01). The
+   `fogVolume` effect's case is written and **hidden** (`[.dormant]`): a case that always skips until a feature lands
+   is what the gate's skip-count rule catches, so it is not budgeted for. The commit that lands the kind un-hides it.
 7. **The Integration Lab's e01, "crowd in light"**, built from what is on main:
    - volumetric lighting (ADR-2210..2213): the moon's in-scatter shadowed, the four spots' scattered and unshadowed
      until volumetrics B2; height fog;
