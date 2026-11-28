@@ -19,11 +19,17 @@ even from the primary checkout.
 
 ## Decision
 
-1. **`tools/link-generated-scenes.sh <worktree>`** symlinks each generated scene that the primary checkout has.
-   - It never replaces something the worktree already has.
-   - It names what is absent everywhere, with its recipe.
-   - `--unlink` removes the links. The links are read-only **by convention**: they point into the owner's checkout,
-     so never regenerate a linked scene in a worktree. Unlink first.
+1. **`tools/link-generated-scenes.sh <worktree>`** links each generated OUTPUT the primary checkout has (input
+   assets, like Neon Dreams' `meshes/_thirdparty`, are `tools/link-worktree-assets.sh`'s). **Safe by design**
+   (labs-3, at the orchestrator's request): the worktree never links into the owner's checkout.
+   - Each output is copied once into a read-only snapshot under `~/Library/Caches/avgen/generated-scenes/<content
+     key>/`. The output is copied and `chmod a-w`; every sibling on its path is a symlink back to the primary, so the
+     scene's relative references still resolve (the engine canonicalises a scene's path through the link).
+   - A generator run in the worktree that would write through the link fails with "Permission denied" instead of
+     writing into the owner's checkout. To regenerate there, `--unlink` first.
+   - A link from before this change that points into the owner's checkout is replaced, loudly.
+   - It never replaces something the worktree generated itself, and it names what is absent everywhere, with its
+     recipe.
 2. **Tests tag such an input `[generated]`.** Neon Dreams is also tagged `[neon]`: it can never run in public CI.
    - `AVGEN_REQUIRE_GENERATED(path, recipe)` / `AVGEN_REQUIRE_NEON_DREAMS()` skip with the path and the recipe.
    - A skip is not a pass: a run in which every `[generated]` case skipped did not run them, and the runner reports
