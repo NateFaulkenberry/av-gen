@@ -375,7 +375,7 @@ def run(cmd, log, env=None, nice=False):
     return rc
 
 
-def render_case(c, out, avgen, only=None, held=False, denoise=False):
+def render_case(c, out, avgen, only=None, held=False, denoise=False, threads=4):
     rt = c.get('rt', {})
     d = os.path.join(out, '%02d' % c['number'])
     os.makedirs(d, exist_ok=True)
@@ -396,7 +396,7 @@ def render_case(c, out, avgen, only=None, held=False, denoise=False):
         extra = [x for x in extra if 'traced' in only]
     # --held: the caller holds the GPU lock (a gpu-lock.sh hold around the whole run); gpu-lock.sh is not re-entrant
     wrap = [] if held else [lock]
-    spp = [] if 'spp' not in rt else ['--pt-samples', str(rt['spp'])]
+    spp = ([] if 'spp' not in rt else ['--pt-samples', str(rt['spp'])]) + ['--pt-threads', str(threads)]
     rcs = {}
     if 'traced' in arms:
         rcs['traced'] = run([avgen, '--project', project, '--pathtrace', os.path.join(d, 'traced.exr'), '--pt-seconds',
@@ -415,21 +415,21 @@ def render_case(c, out, avgen, only=None, held=False, denoise=False):
                                  os.path.join(d, 'traced-open.log'), env, nice=True)
     if 'sequence' in extra:
         seq = [avgen, '--project', project, '--pathtrace', os.path.join(d, 'seq'), '--range', '0:1', '--fps', '10',
-               '--size', size, '--pt-samples', '4']
+               '--size', size, '--pt-samples', '4', '--pt-threads', str(threads)]
         rcs['sequence'] = run(seq, os.path.join(d, 'sequence.log'), env, nice=True)
         rcs['sequence-rebuild'] = run(seq[:4] + [os.path.join(d, 'seq-rebuild')] + seq[5:] + ['--pt-rebuild-bvh'],
                                       os.path.join(d, 'sequence-rebuild.log'), env, nice=True)
     if 'samples' in extra and denoise:
         rcs['spp16-denoised'] = run([avgen, '--project', project, '--pathtrace', os.path.join(d, 'spp16-denoised.exr'),
-                                     '--pt-seconds', str(t), '--size', size, '--pt-samples', '16', '--pt-denoise'],
+                                     '--pt-seconds', str(t), '--size', size, '--pt-samples', '16', '--pt-denoise', '--pt-threads', str(threads)],
                                     os.path.join(d, 'spp16-denoised.log'), env, nice=True)
         rcs['spp1024'] = run([avgen, '--project', project, '--pathtrace', os.path.join(d, 'spp1024.exr'),
-                              '--pt-seconds', str(t), '--size', size, '--pt-samples', '1024'],
+                              '--pt-seconds', str(t), '--size', size, '--pt-samples', '1024', '--pt-threads', str(threads)],
                              os.path.join(d, 'spp1024.log'), env, nice=True)
     if 'samples' in extra:
         for s in (4, 16, 64, 256):
             rcs['spp%d' % s] = run([avgen, '--project', project, '--pathtrace', os.path.join(d, 'spp%d.exr' % s),
-                                    '--pt-seconds', str(t), '--size', size, '--pt-samples', str(s)],
+                                    '--pt-seconds', str(t), '--size', size, '--pt-samples', str(s), '--pt-threads', str(threads)],
                                    os.path.join(d, 'spp%d.log' % s), env, nice=True)
     return rcs
 
@@ -457,6 +457,7 @@ def main():
     ap.add_argument('--cases', default='')
     ap.add_argument('--avgen', default=os.path.join(ROOT, 'build', 'release', 'src', 'avgen'))
     ap.add_argument('--arms', default='', help='only these arms (traced,raster,hybrid); traced includes 12/13 extras')
+    ap.add_argument('--pt-threads', type=int, default=4, help='trace threads (the coordinator caps unlocked traces at 4)')
     ap.add_argument('--denoise', action='store_true', help='case 13 also traces 16 spp denoised and a 1,024 spp reference '
                     '(a build with -DAVGEN_PATHTRACE_DENOISE=ON)')
     ap.add_argument('--held', action='store_true', help='the caller holds the GPU lock: do not wrap in gpu-lock.sh')
@@ -473,7 +474,7 @@ def main():
     results = []
     for c in cases:
         if a.cmd == 'run':
-            rcs = render_case(c, a.out, a.avgen, set(a.arms.split(',')) if a.arms else None, a.held, a.denoise)
+            rcs = render_case(c, a.out, a.avgen, set(a.arms.split(',')) if a.arms else None, a.held, a.denoise, a.pt_threads)
             print('case %2d rendered: %s' % (c['number'], rcs), flush=True)
         results.append(check_case(c, a.out))
     print()
