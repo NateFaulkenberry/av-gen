@@ -29,6 +29,8 @@ A seeded 2% exposure change is DIFFERS on every frame; a clean re-capture of the
 1 level; docs/testing.md).
 `capture --labs <key,...>` (ADR-2233) also captures one frame per runnable lab case through `avgen --lab-case` -- the
 case's own fixture, time, size, tier and camera -- under `lab-<key>/case-<n>.png`; `compare` treats them as frames.
+`capture --held`: the caller already holds the GPU lock (a batch under one tools/gpu-lock.sh hold); without it each
+render takes the lock itself, and gpu-lock.sh is not re-entrant.
 `--heatmaps` writes a difference image beside each DIFFERS frame in the store (white = the largest change).
 """
 import argparse
@@ -54,6 +56,12 @@ OFFSETS = (7.0, 20.0, 33.0)
 FPS = 30.0
 WITHIN_SHARE = 0.001   # 0.1% of pixels
 WITHIN_MEAN = 0.1      # levels
+
+
+def lock_prefix(a):
+    """Each render takes the machine's GPU lock through tools/gpu-lock.sh -- unless the caller already holds it
+    (`--held`): gpu-lock.sh is not re-entrant, so a capture run inside a held batch would wait on its own lock."""
+    return [] if getattr(a, "held", False) else [os.path.join(ROOT, "tools", "gpu-lock.sh")]
 
 
 def store_dir(a):
@@ -109,7 +117,7 @@ def capture(a):
                 args += ["--quality-arm", a.quality_arm] # e.g. the "before" of a change behind an arm, same binary
             log = os.path.join(out, scene, "t%06.2f.log" % t)
             with open(log, "w") as f:
-                rc = subprocess.run([os.path.join(ROOT, "tools", "gpu-lock.sh"), avgen] + args, cwd=ROOT, env=env,
+                rc = subprocess.run(lock_prefix(a) + [avgen] + args, cwd=ROOT, env=env,
                                     stdout=f, stderr=subprocess.STDOUT).returncode
             pngs = sorted(p for p in os.listdir(tmp) if p.endswith(".png"))
             dest = os.path.join(out, scene, "t%06.2f.png" % t)
@@ -138,7 +146,7 @@ def capture(a):
             tmp = tempfile.mkdtemp(prefix="avgen-picture-")
             log = os.path.join(out, "lab-" + key, "case-%d.log" % n)
             with open(log, "w") as f:
-                rc = subprocess.run([os.path.join(ROOT, "tools", "gpu-lock.sh"), avgen, "--headless", "--lab-case",
+                rc = subprocess.run(lock_prefix(a) + [avgen, "--headless", "--lab-case",
                                      "%s:%d" % (key, n), "--render", tmp + "/"], cwd=ROOT, env=env, stdout=f,
                                     stderr=subprocess.STDOUT).returncode
             pngs = sorted(p for p in os.listdir(tmp) if p.endswith(".png"))
@@ -262,6 +270,7 @@ def main():
     c.add_argument("--tier", help="render tier (default: each project's own render settings)")
     c.add_argument("--quality-arm", help="quality arms (the --ab names, comma separated) applied to every render")
     c.add_argument("--store", default=DEFAULT_STORE)
+    c.add_argument("--held", action="store_true", help="the caller holds the GPU lock (gpu-lock.sh is not re-entrant)")
     d = sub.add_parser("compare")
     d.add_argument("a")
     d.add_argument("b")
