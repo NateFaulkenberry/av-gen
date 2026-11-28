@@ -281,6 +281,15 @@ Result<void> RenderJob::start() {
         renderer_->setQualitySettings(quality);
         log::warn("render: this is a DIAGNOSTIC render -- quality arm(s): {}", applied);
     }
+    // ADR-2206: a render draws Full unless its request names Draft. Draft is applied after the tier and the arms
+    // (its ceilings sit on whatever they chose) and is logged as what it is: a look-see, not a final.
+    if (settings_.view == rendering::ViewMode::Draft) {
+        renderer_->setDraft(rendering::DraftRequest{rendering::ViewMode::Draft, {}});
+        log::warn("render: DRAFT view -- not a final; heavy features draw their declared treatments (ADR-2200)");
+    } else if (renderer_->viewMode() != rendering::ViewMode::Full) {
+        // ADR-2200 invariant 1, checked where a render starts: a Full render on a renderer in Draft is a defect.
+        return std::unexpected(Error{"render: a Full render was asked for and the renderer is in Draft"});
+    }
     // The diagnostic arms, which used to stop at the interactive renderer (ADR-182). Applied after
     // the tier, because a tier is a policy and this is a removal from whatever policy chose.
     if (!settings_.disablePasses.empty()) {
