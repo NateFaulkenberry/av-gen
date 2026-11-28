@@ -49,3 +49,13 @@ Putting that in the tier table would make the rule untrue, so it is its own axis
 - Agent 2's volumetric lighting and Agent 3's crowd implement this interface; their declarations go in their own
   classes.
 - A switch restarts the screen-space history (a few noisy frames, accepted by the addendum).
+
+## Amendment (2026-11-28): volumetric lighting, and the volume's StandIn beside the froxel apply
+
+- **`volumetricLight`** (ADR-2210) declares Full and Reduced. Reduced is the default, and it is a ceiling on the
+  frame's settings at the Preview tier's grid (ADR-2213): 24 px froxels, 32 slices, one sample a froxel and 4 local
+  lights, which is 80x45x32 at 1080p. Its state row, shown when the scene's grid is on, reads "preview grid".
+  Agent 2's B4 may refine it (a StandIn, for example).
+- **The volume's StandIn** still skips the march. When the froxel grid is on, the volume composite still runs, for
+  the grid's air alone (`VolumeRenderer::setMarchSkipped`), because that composite is where the grid is applied
+  (ADR-2217). Without this, a Draft StandIn would also have removed volumetric lighting, which has its own treatment.

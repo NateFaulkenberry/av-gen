@@ -2324,7 +2324,7 @@ namespace {
 // ADR-2200: the Draft ceilings on the settings the caller asked for. Only ever lowers a lever; in Full it returns `s`
 // unchanged, which is what keeps a Full frame bit-identical.
 QualitySettings applyDraftCeilings(const QualitySettings& s, DraftTreatment shadows, DraftTreatment volume,
-                                   DraftTreatment motionBlurDof) {
+                                   DraftTreatment motionBlurDof, DraftTreatment volumetricLight) {
     QualitySettings q = s;
     if (shadows == DraftTreatment::Reduced) {
         q.cascadeCount = std::min(q.cascadeCount, 1u);
@@ -2336,6 +2336,12 @@ QualitySettings applyDraftCeilings(const QualitySettings& s, DraftTreatment shad
     if (volume == DraftTreatment::Reduced) {
         q.volumeResolutionScale = std::min(q.volumeResolutionScale, 0.25f);
         q.volumeStepScale = std::min(q.volumeStepScale, 0.5f);
+    }
+    if (volumetricLight == DraftTreatment::Reduced) { // the Preview tier's grid (ADR-2213)
+        q.volumetricLightTile = std::max(q.volumetricLightTile, 24.0f);
+        q.volumetricLightSlices = std::min(q.volumetricLightSlices, 32u);
+        q.volumetricLightSubsamples = std::min(q.volumetricLightSubsamples, 1u);
+        q.volumetricLightLocalLights = std::min(q.volumetricLightLocalLights, 4u);
     }
     if (motionBlurDof == DraftTreatment::Hidden) {
         q.motionBlur = false;
@@ -2351,6 +2357,7 @@ std::vector<DraftDeclaration> SceneRenderer::draftDeclarations() const {
         out.push_back(env->draftDeclaration());
     }
     out.push_back(VolumeRenderer::draftDeclaration());
+    out.push_back(VolumetricLightRenderer::draftDeclaration());
     out.push_back(ShadowRenderer::draftDeclaration());
     out.push_back(PostProcessor::motionBlurDofDraftDeclaration());
     out.push_back(SkinningRenderer::draftDeclaration());
@@ -2410,6 +2417,9 @@ std::vector<DraftFeatureState> SceneRenderer::draftState(const scene::Scene& sce
         }
     }
     row(VolumeRenderer::draftDeclaration(), "quarter resolution, half the steps");
+    if (VolumetricLightRenderer::active(scene)) {
+        row(VolumetricLightRenderer::draftDeclaration(), "preview grid");
+    }
     row(ShadowRenderer::draftDeclaration(), "1 cascade, 1024, plain filtering");
     row(PostProcessor::motionBlurDofDraftDeclaration(), "");
     if (!scene.rigs.empty()) {
@@ -2430,7 +2440,7 @@ void SceneRenderer::setQualitySettings(const QualitySettings& requested) {
         draft_.mode == ViewMode::Full
             ? requested
             : applyDraftCeilings(requested, draftTreatment("shadows"), draftTreatment("volume"),
-                                 draftTreatment("motionBlurDof"));
+                                 draftTreatment("motionBlurDof"), draftTreatment("volumetricLight"));
     const float before = qualitySettings_.renderScale;
     qualitySettings_ = settings;
     // Only when it actually moved, and only when there is something to re-size. `resize()` is
