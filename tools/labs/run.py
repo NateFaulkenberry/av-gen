@@ -225,7 +225,10 @@ def append(out_dir, row):
 # test fails on them: the crowd's drawn pose or position, 0.5-1% of pixels, reported to Agent 3 on 2026-11-28). Their
 # cases are rendered by PLAYING from 0 -- `--range 0:t`, keeping the last frame -- until that is fixed, so a case's
 # reference does not depend on the bug. Remove a lab from here in the commit that makes its seek equal its play.
-PLAY_FROM_ZERO = {"crowd", "integration"}
+# lighting and shadow (2026-11-28, labs-2 gate): their fixtures' frame at t also depends on the path -- lighting 0.045%
+# of pixels (max 42 levels), shadow 0.59% (max 43) -- root cause not investigated (exposure metering and shadow/AO
+# history are the suspects), reported to the coordinator.
+PLAY_FROM_ZERO = {"crowd", "integration", "lighting", "shadow"}
 
 
 def cmd_cases(args):
