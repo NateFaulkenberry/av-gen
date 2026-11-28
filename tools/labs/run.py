@@ -781,6 +781,24 @@ def self_test():
             bad.append(("full_run", spec, want))
     for k, got, want in bad:
         print(f"exclude_hidden({k!r}) = {got!r}, want {want!r}")
+    # The Draft harness reads rows 60..259 of a --profile-csv: a warm-up of 60 slow frames must not reach the median.
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        csvp = os.path.join(d, "p.csv")
+        with open(csvp, "w") as f:
+            f.write("group,frame_ms,gpu.frame ms (GPU)\n")
+            for i in range(260):
+                f.write(f"0,{500.0 if i < 60 else 40.0},{400.0 if i < 60 else 30.0}\n")
+        st_ = profile_csv_stats(csvp)
+        if not (st_ and st_["frames"] == 200 and st_["frameP50"] == 40.0 and st_["gpuP50"] == 30.0):
+            bad.append(("profile_csv_stats", st_, "200 frames, 40 / 30 ms"))
+        with open(os.path.join(d, "x"), "w") as f:
+            f.write("a")
+        before = prefs_listing(d)
+        with open(os.path.join(d, "x"), "w") as f:
+            f.write("b")
+        if prefs_listing(d) == before:
+            bad.append(("prefs_listing", "unchanged", "a changed file must change the listing"))
     print("run.py self-test: " + ("FAILED" if bad else f"{len(cases)} cases passed"))
     return 1 if bad else 0
 
