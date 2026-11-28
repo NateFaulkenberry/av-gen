@@ -18,7 +18,8 @@ not the JSON. A CPU test runs `build.py --check`.
 **What it contains:**
 - a 60 m plaza of flat procedural terrain;
 - a colonnade with a 2.6 m gate (navigation reads it from the `crowd` block's walls);
-- 32 CC0 aliens in two crowd groups;
+- 32 copies of the tracked CC0 stylized alien (`assets/imported/alien.gltf`, duendeds, CC0 1.0; never the commercial
+  cast in `assets/aliens`) in two crowd groups;
 - a moon key with shadows;
 - `environment.volumetricLight`, the moon's scattering shadowed;
 - four sweeping spot lights that scatter (unshadowed until volumetrics B2);
