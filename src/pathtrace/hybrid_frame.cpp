@@ -1,5 +1,6 @@
 #include "pathtrace/hybrid_frame.hpp"
 
+#include "pathtrace/denoise.hpp"
 #include "scene/scene_types.hpp"
 
 namespace avgen::pathtrace {
@@ -29,6 +30,39 @@ rendering::TracedFrame tracedFrameFrom(const Framebuffer& fb) {
         out.ids[i] = rendering::packTracedIds(static_cast<float>(pick), material);
     }
     return out;
+}
+
+Result<void> denoiseHoldout(Framebuffer& fb) {
+    const std::size_t n = static_cast<std::size_t>(fb.width) * fb.height;
+    const float samples = static_cast<float>(fb.sampleCount);
+    if (samples <= 0.0f || fb.coverage.size() != n || fb.albedo.size() != n || fb.normal.size() != n) {
+        return fail("hybrid: denoising needs a holdout trace with its feature buffers (captureFeatures, holdout)");
+    }
+    std::vector<glm::vec3> colour(n, glm::vec3(0.0f));
+    std::vector<glm::vec3> albedo(n, glm::vec3(0.0f));
+    std::vector<glm::vec3> normal(n, glm::vec3(0.0f));
+    for (std::size_t i = 0; i < n; ++i) {
+        const float hits = fb.coverage[i];
+        if (hits < 0.5f * samples) continue; // the raster draws this pixel; the filter sees nothing there
+        colour[i] = fb.radiance[i] / hits;
+        albedo[i] = fb.albedo[i] / hits;
+        const float nl = glm::length(fb.normal[i]);
+        normal[i] = nl > 1e-6f ? fb.normal[i] / nl : glm::vec3(0.0f);
+    }
+    DenoiseInput in;
+    in.width = fb.width;
+    in.height = fb.height;
+    in.color = &colour;
+    in.albedo = &albedo;
+    in.normal = &normal;
+    std::vector<glm::vec3> out;
+    if (auto ok = denoise(in, out); !ok) return ok;
+    for (std::size_t i = 0; i < n; ++i) {
+        const float hits = fb.coverage[i];
+        if (hits < 0.5f * samples) continue;
+        fb.radiance[i] = glm::max(out[i], glm::vec3(0.0f)) * hits;
+    }
+    return {};
 }
 
 } // namespace avgen::pathtrace

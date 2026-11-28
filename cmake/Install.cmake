@@ -46,12 +46,24 @@ install(CODE [[
 set(AVGEN_THIRD_PARTY_FILE "${CMAKE_BINARY_DIR}/THIRD-PARTY.md")
 file(READ "${CMAKE_SOURCE_DIR}/CREDITS.md" _avgen_credits)
 file(READ "${CMAKE_SOURCE_DIR}/cmake/third-party-notices.md" _avgen_notices)
+# Open Image Denoise (ADR-353, optional, -DAVGEN_PATHTRACE_DENOISE=ON): dynamically linked from its prebuilt archive,
+# so its licence and its bundled oneTBB's are listed when it is in the build (ADR-2259). A package does not ship it yet:
+# the build links it by an absolute rpath into the CPM cache, which a package cannot carry.
+if(AVGEN_HAVE_OIDN)
+    set(_avgen_oidn_sentence "`bin/avgen` also links Open Image Denoise 2.3.3 dynamically (its licence and oneTBB's below).")
+    if(NOT AVGEN_DEV_SOURCE_PATHS)
+        message(FATAL_ERROR "avgen: a package build does not ship Open Image Denoise yet (its dylibs are linked by an "
+                            "absolute rpath into the CPM cache); configure the package with AVGEN_PATHTRACE_DENOISE=OFF")
+    endif()
+else()
+    set(_avgen_oidn_sentence "Open Image Denoise is not in this build.")
+endif()
 string(CONCAT _avgen_tp "# Third-party notices for this AV Gen package\n\n"
     "This file has three parts: AV Gen's credits (CREDITS.md, verbatim), the licence of each library linked "
     "into `bin/avgen`, and the notices for the components whose fetched sources carry no licence file.\n\n"
     "`bin/avgen` links every library below statically. It links no other third-party code: NDI and ffmpeg are "
-    "loaded or started only if the user has installed them, and their licences stay the user's. Open Image "
-    "Denoise is not in this build. No third-party assets (models, textures, audio, motion data) are in this "
+    "loaded or started only if the user has installed them, and their licences stay the user's. "
+    "${_avgen_oidn_sentence} No third-party assets (models, textures, audio, motion data) are in this "
     "package. The interface fonts (Inter, JetBrains Mono, Lucide icons) are compiled into `bin/avgen`; their "
     "licences are below.\n\n---\n\n${_avgen_credits}\n\n---\n\n# Library licences\n\n")
 set(_avgen_tp_missing "")
@@ -93,6 +105,10 @@ _avgen_licence("Inter (interface font)" "OFL-1.1" "4.1" "${CMAKE_SOURCE_DIR}/src
 _avgen_licence("JetBrains Mono (interface font)" "OFL-1.1" "2.304" "${CMAKE_SOURCE_DIR}/src/ui/kit/fonts"
                LICENSE-JetBrainsMono.txt)
 _avgen_licence("Lucide (interface icons)" "ISC" "0.460.0" "${CMAKE_SOURCE_DIR}/src/ui/kit/fonts" LICENSE-Lucide.txt)
+if(AVGEN_HAVE_OIDN)
+    _avgen_licence("Open Image Denoise (prebuilt, dynamically linked)" "Apache-2.0" "2.3.3" "${oidn_prebuilt_SOURCE_DIR}"
+                   doc/LICENSE.txt doc/third-party-programs-oneTBB.txt)
+endif()
 if(APPLE)
     _avgen_licence("Syphon-Framework" "BSD-2-Clause" "71351d4" "${syphon_SOURCE_DIR}" License.txt)
 endif()

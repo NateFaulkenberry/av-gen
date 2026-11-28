@@ -2,6 +2,7 @@
 // through, the held-out background and the coverage it counts, the raster's identifiers -- and emitters chosen by
 // their power.
 
+#include "pathtrace/denoise.hpp"
 #include "pathtrace/hybrid_frame.hpp"
 #include "pathtrace/path_tracer.hpp"
 #include "pathtrace/snapshot.hpp"
@@ -348,4 +349,72 @@ TEST_CASE("the raster's fallback hemisphere is reported, not silently missing fr
     s.environment.fallbackAmbient = true;
     s.environment.sky.enabled = true; // with an IBL the raster has no fallback either
     CHECK(row(pathtrace::buildSnapshot(s), "fallback ambient") == nullptr);
+}
+
+TEST_CASE("a denoised holdout trace changes colour only, and only where the trace owns the pixel",
+          "[unit][pathtrace][hybrid][denoise][adr2259]") {
+    // A lit card in a held-out sky, traced at few samples so there is noise to remove.
+    scene::Scene s;
+    s.environment.sky.enabled = false;
+    s.environment.backgroundColor = glm::vec3(0.3f, 0.5f, 0.7f);
+    scene::Entity& card = s.addEntity("card", s.addMesh(scene::makeQuad(0.6f)));
+    card.material.baseColor = glm::vec3(0.8f, 0.4f, 0.2f);
+    card.material.roughness = 0.7f;
+    scene::PunctualLight key;
+    key.name = "key";
+    key.type = scene::PunctualLight::Type::Sphere;
+    key.position = glm::vec3(1.0f, 1.0f, 2.0f);
+    key.radius = 0.3f;
+    key.intensity = 20.0f;
+    key.enabled = true;
+    s.lights.push_back(key);
+    s.camera.position = glm::vec3(0.0f, 0.0f, 3.0f);
+    s.camera.target = glm::vec3(0.0f);
+    s.camera.lens.useExplicitFov = true;
+    s.camera.fovYRadians = 0.6f;
+    pathtrace::TraceSettings t;
+    t.width = 48;
+    t.height = 32;
+    t.samplesPerPixel = 4;
+    t.maxDepth = 2;
+    t.captureFeatures = true;
+    t.holdout = true;
+    pathtrace::PathTracer tracer;
+    pathtrace::Framebuffer fb;
+    REQUIRE(tracer.render(pathtrace::buildSnapshot(s), t, fb).has_value());
+    if (!pathtrace::denoiseAvailable()) {
+        // The control in a build without OIDN: a refusal, never the image passed through.
+        CHECK_FALSE(pathtrace::denoiseHoldout(fb).has_value());
+        return;
+    }
+    const pathtrace::Framebuffer before = fb;
+    REQUIRE(pathtrace::denoiseHoldout(fb).has_value());
+    CHECK(fb.depth == before.depth);
+    CHECK(fb.objectId == before.objectId);
+    CHECK(fb.coverage == before.coverage);
+    CHECK(fb.emission == before.emission);
+    const rendering::TracedFrame a = pathtrace::tracedFrameFrom(before);
+    const rendering::TracedFrame b = pathtrace::tracedFrameFrom(fb);
+    std::size_t surface = 0;
+    std::size_t changed = 0;
+    for (std::size_t i = 0; i < a.pixels(); ++i) {
+        CHECK(a.radianceDepth[i].w == b.radianceDepth[i].w); // depth, and which pixels are the trace's
+        if (a.radianceDepth[i].w <= 0.0f) {
+            CHECK(b.radianceDepth[i] == a.radianceDepth[i]); // the raster's pixels are never touched
+            continue;
+        }
+        ++surface;
+        changed += glm::vec3(b.radianceDepth[i]) != glm::vec3(a.radianceDepth[i]) ? 1 : 0;
+    }
+    REQUIRE(surface > 100);
+    CHECK(changed > surface / 2); // the live arm: the filter did act on the surface
+    // and it keeps the energy: the surface's mean radiance within 5%
+    double ma = 0.0;
+    double mb = 0.0;
+    for (std::size_t i = 0; i < a.pixels(); ++i) {
+        if (a.radianceDepth[i].w <= 0.0f) continue;
+        ma += a.radianceDepth[i].x + a.radianceDepth[i].y + a.radianceDepth[i].z;
+        mb += b.radianceDepth[i].x + b.radianceDepth[i].y + b.radianceDepth[i].z;
+    }
+    CHECK(mb == Approx(ma).epsilon(0.05));
 }

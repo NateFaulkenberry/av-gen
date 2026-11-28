@@ -89,6 +89,20 @@ def lum(rgb):
     return 0.2126 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.0722 * rgb[..., 2]
 
 
+def ssim(a, b, k=8):
+    """Mean SSIM of two luminance images over k x k blocks (Wang et al. 2004 constants, dynamic range from b)."""
+    L = max(float(b.max()), 1e-6)
+    c1, c2 = (0.01 * L) ** 2, (0.03 * L) ** 2
+    h, w = (a.shape[0] // k) * k, (a.shape[1] // k) * k
+    A = a[:h, :w].reshape(h // k, k, w // k, k)
+    B = b[:h, :w].reshape(h // k, k, w // k, k)
+    ma, mb = A.mean((1, 3)), B.mean((1, 3))
+    va, vb = A.var((1, 3)), B.var((1, 3))
+    cov = ((A - ma[:, None, :, None]) * (B - mb[:, None, :, None])).mean((1, 3))
+    s = ((2 * ma * mb + c1) * (2 * cov + c2)) / ((ma ** 2 + mb ** 2 + c1) * (va + vb + c2))
+    return float(s.mean())
+
+
 class Frames:
     """The three renders of one case, read on demand."""
 
@@ -279,14 +293,23 @@ def check_12(f):
 
 
 def check_13(f):
-    ref = lum(np.stack([read_exr(os.path.join(f.d, 'spp256.exr'))[c] for c in 'RGB'], -1))
+    def img(name):
+        ch = read_exr(os.path.join(f.d, name))
+        return lum(np.stack([ch[c] for c in 'RGB'], -1))
+    ref = img('spp256.exr')
     xs, ys = [], []
     for spp in (4, 16, 64):
-        img = lum(np.stack([read_exr(os.path.join(f.d, 'spp%d.exr' % spp))[c] for c in 'RGB'], -1))
         xs.append(math.log(spp))
-        ys.append(math.log(math.sqrt(float(np.mean((img - ref) ** 2)))))
+        ys.append(math.log(math.sqrt(float(np.mean((img('spp%d.exr' % spp) - ref) ** 2)))))
     slope = float(np.polyfit(xs, ys, 1)[0])
-    return [('log RMSE vs log spp (against 256 spp)', slope, '-0.5 +/- 0.15', abs(slope + 0.5) <= 0.15)]
+    out = [('log RMSE vs log spp (against 256 spp)', slope, '-0.5 +/- 0.15', abs(slope + 0.5) <= 0.15)]
+    # ADR-2259: the denoised arm, when the run asked for it (--denoise; a build with OIDN)
+    if os.path.exists(os.path.join(f.d, 'spp16-denoised.exr')):
+        ref1k = img('spp1024.exr')
+        raw = ssim(img('spp16.exr'), ref1k)
+        den = ssim(img('spp16-denoised.exr'), ref1k)
+        out.append(('SSIM vs 1,024 spp: 16 spp raw %.3f, denoised' % raw, den, '>= 0.95', den >= 0.95))
+    return out
 
 
 def check_14(f):
@@ -352,7 +375,7 @@ def run(cmd, log, env=None, nice=False):
     return rc
 
 
-def render_case(c, out, avgen, only=None, held=False):
+def render_case(c, out, avgen, only=None, held=False, denoise=False):
     rt = c.get('rt', {})
     d = os.path.join(out, '%02d' % c['number'])
     os.makedirs(d, exist_ok=True)
@@ -396,6 +419,13 @@ def render_case(c, out, avgen, only=None, held=False):
         rcs['sequence'] = run(seq, os.path.join(d, 'sequence.log'), env, nice=True)
         rcs['sequence-rebuild'] = run(seq[:4] + [os.path.join(d, 'seq-rebuild')] + seq[5:] + ['--pt-rebuild-bvh'],
                                       os.path.join(d, 'sequence-rebuild.log'), env, nice=True)
+    if 'samples' in extra and denoise:
+        rcs['spp16-denoised'] = run([avgen, '--project', project, '--pathtrace', os.path.join(d, 'spp16-denoised.exr'),
+                                     '--pt-seconds', str(t), '--size', size, '--pt-samples', '16', '--pt-denoise'],
+                                    os.path.join(d, 'spp16-denoised.log'), env, nice=True)
+        rcs['spp1024'] = run([avgen, '--project', project, '--pathtrace', os.path.join(d, 'spp1024.exr'),
+                              '--pt-seconds', str(t), '--size', size, '--pt-samples', '1024'],
+                             os.path.join(d, 'spp1024.log'), env, nice=True)
     if 'samples' in extra:
         for s in (4, 16, 64, 256):
             rcs['spp%d' % s] = run([avgen, '--project', project, '--pathtrace', os.path.join(d, 'spp%d.exr' % s),
@@ -427,6 +457,8 @@ def main():
     ap.add_argument('--cases', default='')
     ap.add_argument('--avgen', default=os.path.join(ROOT, 'build', 'release', 'src', 'avgen'))
     ap.add_argument('--arms', default='', help='only these arms (traced,raster,hybrid); traced includes 12/13 extras')
+    ap.add_argument('--denoise', action='store_true', help='case 13 also traces 16 spp denoised and a 1,024 spp reference '
+                    '(a build with -DAVGEN_PATHTRACE_DENOISE=ON)')
     ap.add_argument('--held', action='store_true', help='the caller holds the GPU lock: do not wrap in gpu-lock.sh')
     a = ap.parse_args()
     cases = json.load(open(os.path.join(LAB, 'cases.json')))['cases']
@@ -441,7 +473,7 @@ def main():
     results = []
     for c in cases:
         if a.cmd == 'run':
-            rcs = render_case(c, a.out, a.avgen, set(a.arms.split(',')) if a.arms else None, a.held)
+            rcs = render_case(c, a.out, a.avgen, set(a.arms.split(',')) if a.arms else None, a.held, a.denoise)
             print('case %2d rendered: %s' % (c['number'], rcs), flush=True)
         results.append(check_case(c, a.out))
     print()
