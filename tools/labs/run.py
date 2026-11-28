@@ -423,7 +423,14 @@ def cmd_paths(args):
     rc, sec = run_avgen([avgen_binary(args)] + film_flags(case) + ["--render", d], d + ".log")
     pngs = sorted(f for f in os.listdir(d) if f.endswith(".png")) if os.path.isdir(d) else []
     results["cli-seek"] = {"exit": rc, "seconds": sec, "md5": png_md5(os.path.join(d, pngs[0])) if pngs else None}
-    # 2, 3. the API through `avgen call`, seeking and playing
+    # 2, 3. the API through `avgen call`, seeking and playing. The API opens projects only, so a composition fixture is
+    # wrapped in a one-line project that names it (absolute path; nothing else set).
+    api_project = fx
+    if fx.endswith(".scene.json"):
+        api_project = os.path.join(out, tag + ".project.json")
+        with open(api_project, "w") as f:
+            json.dump({"format": "avgen-project", "version": 4,
+                       "assets": {"scene": {"kind": "composition", "path": fx}}}, f)
     for history in ("seek", "play"):
         png = os.path.join(out, f"{tag}-api-{history}.png")
         calls = os.path.join(out, f"{tag}-api-{history}.calls.json")
@@ -431,7 +438,8 @@ def cmd_paths(args):
             json.dump([{"tool": "render.capture", "arguments": {"time": t, "fps": fps, "width": w, "height": h,
                                                                 "history": history, "path": png}},
                        {"tool": "job.wait", "arguments": {"id": "job-1", "timeoutMs": 1800000}}], f)
-        rc, sec = run_avgen([avgen_binary(args), "call", "--calls", calls, "--project", fx, "--write-root", out],
+        rc, sec = run_avgen([avgen_binary(args), "call", "--calls", calls, "--project", api_project, "--write-root", out,
+                             "--read-root", os.path.dirname(fx)],
                             os.path.join(out, f"{tag}-api-{history}.log"))
         results["api-" + history] = {"exit": rc, "seconds": sec, "md5": png_md5(png) if os.path.exists(png) else None}
     # 4. the live profile, headless (live quality levels: a different image, run for its exit code and its errors)
