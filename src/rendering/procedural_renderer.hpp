@@ -102,6 +102,7 @@ struct ProceduralStats {
     std::uint32_t refractiveObjects = 0;
     std::uint32_t refractiveDraws = 0;
     std::uint32_t unlitFastDraws = 0;   // ADR-1673: lit-pass draws taken by the unlit fast path (fs_proc_unlit)
+    std::uint32_t plainDraws = 0;       // ADR-2237: draws, every pass, given the plain-mesh vertex variant
     // Pipeline, bind-group and buffer binds this renderer recorded, over every pass. It tracks what
     // it has bound and skips the rest, so `redundantBindsAvoided` is what that tracking saved.
     StateChangeCounters state;
@@ -435,6 +436,9 @@ public:
     void setRefractionPhase(bool on) { refractionPhase_ = on; }
     // ADR-1673: the unlit fast path (on by default). Off draws every unlit surface through the full fs_proc, as before.
     void setUnlitFastPath(bool on);
+    // ADR-2237: the plain-mesh vertex variant for draws with no enabled deformer (on by default). Off draws every
+    // procedural through the general vertex program, as before.
+    void setPlainVertexPath(bool on);
     // ADR-1805: live editor only. The pipelines built on first need (the unlit fast path, refraction) compile in the
     // background instead of on the frame that first needs them, which on a cold shader cache held the main thread for
     // 14-17 s when a set switched scenes. Until they land the surfaces draw their fallback: the full lit path (the
