@@ -305,9 +305,15 @@ def bench_rows(args, purpose):
                      "--warmup-frames", "10" if warm else str(args.warmup_frames),
                      "--measure", "1" if warm else f"{measure:.4f}", "--quality", args.quality, "--no-audio",
                      "--no-text", "--json", record, "--trace", trace]
+            load_before = load_average()
             rc, seconds = run_avgen(argv, os.path.join(args.out, tag + ".log"))
+            load_after = load_average()
+            # Timing on a loaded machine is not acceptance evidence (coordinator, 2026-11-28): the 1-minute load either
+            # side of the run must be at or under --max-load, or the rep is recorded and marked.
+            load_ok = all(l is not None and l[0] <= args.max_load for l in (load_before, load_after))
             row = {"format": FORMAT, "kind": purpose, "arm": name, "rep": rep, "argv": argv[1:], "exit": rc,
-                   "seconds": seconds, **hdr, "loadAfter": load_average()}
+                   "seconds": seconds, **hdr, "loadBefore": load_before, "loadAfter": load_after,
+                   "maxLoad": args.max_load, "loadOk": load_ok}
             if warm:
                 row.update({"available": False, "reason": "the pipeline-compile run, discarded by design"})
             elif rc != 0:
@@ -321,9 +327,12 @@ def bench_rows(args, purpose):
                                                     {"available": False, "reason": "a record from before ADR-2232"})
                 except (OSError, ValueError) as e:
                     row["unwrittenSlots"] = {"available": False, "reason": str(e)}
-                row["valid"] = row.get("compilesInWindow", 1) == 0
-                if not row["valid"]:
+                row["valid"] = row.get("compilesInWindow", 1) == 0 and load_ok
+                if row.get("compilesInWindow", 1) != 0:
                     row["reason"] = f"{row.get('compilesInWindow')} pipeline(s) compiled inside the measured window"
+                elif not load_ok:
+                    row["reason"] = (f"1-minute load {load_before and load_before[0]} -> {load_after and load_after[0]} "
+                                     f"above --max-load {args.max_load}: not acceptance evidence")
             append(args.out, row)
             rows.append(row)
             print(f"{tag}: exit {rc}, gpu p50 {row.get('gpuP50')}, p95 {row.get('gpuP95')}, "
@@ -346,6 +355,8 @@ def summarise(rows, out_dir):
                         "repSpreadMs": round(spread, 3), "repSpreadPct": round(100.0 * spread / med, 1) if med else None,
                         "noChangeBandMs": round(2.0 * spread, 3),
                         "allValid": all(r.get("valid") for r in rs),
+                        "loadRange": [min(r["loadBefore"][0] for r in rs if r.get("loadBefore")),
+                                      max(r["loadAfter"][0] for r in rs if r.get("loadAfter"))],
                         "gpuP95OfReps": round(statistics.median([r["gpuP95"] for r in rs]), 3)})
     for s in summary:
         append(out_dir, s)
@@ -575,6 +586,8 @@ def main(argv=None):
         b.add_argument("--quality", default="ultra")
         b.add_argument("--start", type=float, help="piece time to measure from (default: the case's time, else 0)")
         b.add_argument("--camera", help="a named camera for every arm")
+        b.add_argument("--max-load", type=float, default=8.0,
+                       help="a rep with the 1-minute load above this, before or after it, is invalid (default 8)")
         b.add_argument("--out", required=True)
         b.set_defaults(func=func)
     t = sub.add_parser("suite", help="run avgen_tests and/or avgen_render_tests under the lock, exit codes recorded")
