@@ -83,14 +83,20 @@ TEST_CASE("An iteration's status follows its task, and every terminal state read
                                     IterationStatus::Declined, IterationStatus::NoOutcome}) {
         CHECK(isTerminal(s));
         for (const bool back : {false, true}) {
+            // Built as agentsProjection builds it: the store's active() reads the explicit flag
+            // (AgentTask::finished), so a terminal iteration must carry it.
+            ui::studio::AgentTask t{"x", "#1 x", std::string(agentStateName(s, back)), "Assistant", 0};
+            t.finished = isTerminal(s);
             ui::studio::AgentsSlice agents;
-            agents.tasks.push_back({"x", "#1 x", std::string(agentStateName(s, back)), "Assistant", 0});
+            agents.tasks.push_back(t);
             CHECK(agents.active() == nullptr); // the status bar never shows a finished iteration as active
         }
     }
     for (const IterationStatus s : {IterationStatus::Working, IterationStatus::NeedsDecision}) {
         ui::studio::AgentsSlice agents;
-        agents.tasks.push_back({"x", "#1 x", std::string(agentStateName(s, false)), "Assistant", 0});
+        ui::studio::AgentTask t{"x", "#1 x", std::string(agentStateName(s, false)), "Assistant", 0};
+        t.finished = isTerminal(s);
+        agents.tasks.push_back(t);
         CHECK(agents.active() != nullptr);
     }
     // The journal's names round-trip.
