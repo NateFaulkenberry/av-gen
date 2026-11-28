@@ -18,7 +18,9 @@
 # when it is absent (tests/support/generated_input.hpp). A run in which every such test skipped did not run them.
 set -euo pipefail
 
-primary="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# The primary checkout is git's first worktree, not this script's folder: the script is run from a worktree as often
+# as from the primary (it was first run that way, and called the worktree primary).
+primary="$(git -C "$(dirname "${BASH_SOURCE[0]}")" worktree list --porcelain | awk '/^worktree /{print $2; exit}')"
 unlink=false
 if [[ "${1:-}" == "--unlink" ]]; then unlink=true; shift; fi
 wt="${1:?usage: tools/link-generated-scenes.sh [--unlink] <worktree-path>}"
