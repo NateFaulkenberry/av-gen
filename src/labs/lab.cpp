@@ -147,12 +147,15 @@ constexpr std::array<LabDescriptor, 17> kLabs{{
      "tools/quality-lab/report/vector.cpp", "docs/quality-lab/README.md",
      "examples/quality/aliasing.json", "examples/labs/rendering/cases.json"},
 
-    {LabId::Integration, "integration", "Integration / Stress Lab", LabStatus::Planned,
-     "Does the whole thing still hold up at production scale?",
-     "the scenes where every subsystem runs at once, and the counters they are certified against",
+    // ADR-2230: e01 "crowd in light" (115, Agent 4) -- a crowd, light in a medium, moving lights and one audio signal
+    // reaching both, built from what is on main; the cases that need volumetric lighting or the Draft view are blocked.
+    {LabId::Integration, "integration", "Integration / Stress Lab", LabStatus::InProgress,
+     "Does the whole thing still hold up at production scale, and with every new system running at once?",
+     "the scenes where every subsystem runs at once, the interactions isolated labs miss (light around a crowd, one "
+     "signal driving two systems, their combined budget), and the counters they are certified against",
      "any single subsystem's behaviour -- isolate it in that subsystem's lab first",
-     "tests/rendering/test_phase_g_certification.cpp", "docs/engineering-labs.md",
-     "examples/stress/stress.json", ""},
+     "tests/rendering/test_phase_g_certification.cpp", "docs/integration-lab/README.md",
+     "examples/labs/integration/e01-crowd-in-light.json", "examples/labs/integration/cases.json"},
 
     {LabId::Interaction, "interaction", "Interaction Latency Lab", LabStatus::Built,
      "How long after a person acts does the application answer?",

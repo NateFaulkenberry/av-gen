@@ -119,6 +119,17 @@
    "notes": "examples/sonic-garden/notes/morph.mid",
    "purpose": "Sonic Garden POC test material (docs/prototypes/sonic-garden)",
    "sha256": "1d3841dc21952e2320243224040e10e6d78bca8650f95f77b732cb5b7cd8b738"
+  },
+  {
+   "name": "lab-groove-120",
+   "file": "audio/lab-groove-120.wav",
+   "command": "python3 tools/make_test_audio.py assets/audio/lab-groove-120.wav --seconds 60",
+   "seconds": 60.0,
+   "rate": 48000,
+   "channels": 2,
+   "bpm": 120.0,
+   "purpose": "the labs' synthetic groove (115 Integration Lab e01; ADR-2230): kick, snare, hats, bass, pad",
+   "sha256": "7ecb00bea98089ff890fa96c12ce46a06eb56d33b98fdd005b341047acc87e73"
   }
  ]
 }
