@@ -299,6 +299,15 @@ def bench_rows(args, purpose):
     reps = ["warm"] + [f"rep{r}" for r in range(1, args.reps + 1)]
     for rep in reps:  # interleaved: every arm once, then every arm again
         for name, target, spec_start in specs:
+            if not re.fullmatch(r"[a-z0-9-]+:\d+", target) and not os.path.exists(os.path.join(ROOT, target)):
+                # A generated scene a worktree does not have (Rainbow World's GLBs are never linked: ADR-2234) is NOT
+                # RUN, with the reason -- never a failure, and never a number.
+                if rep == "warm":
+                    row = {"format": FORMAT, "kind": purpose, "arm": name, "available": False, **hdr,
+                           "reason": f"{target} is absent (generated; tools/link-generated-scenes.sh or its build.py)"}
+                    append(args.out, row)
+                    print(f"{name}: NOT RUN ({row['reason']})")
+                continue
             argv = [avgen_binary(args), "--live-profile", "--mode", "headless"]
             if re.fullmatch(r"[a-z0-9-]+:\d+", target):
                 lab, n = target.split(":")
