@@ -36,6 +36,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import statistics
 import subprocess
 import sys
@@ -229,6 +230,8 @@ def append(out_dir, row):
 # of pixels (max 42 levels), shadow 0.59% (max 43) -- root cause not investigated (exposure metering and shadow/AO
 # history are the suspects), reported to the coordinator.
 PLAY_FROM_ZERO = {"crowd", "integration", "lighting", "shadow"}
+# Single cases, "<lab>:<n>", for a lab whose other cases seek cleanly (raytracing 14 has particles: by design).
+PLAY_FROM_ZERO_CASES = {"raytracing:14"}
 
 
 def cmd_cases(args):
@@ -249,7 +252,8 @@ def cmd_cases(args):
             continue
         frames = os.path.join(args.out, tag)
         argv = [avgen_binary(args), "--headless", "--lab-case", f"{args.lab}:{n}", "--render", frames]
-        play = args.lab in PLAY_FROM_ZERO and case.get("timeSeconds", 0.0) > 0.0
+        play = (args.lab in PLAY_FROM_ZERO or f"{args.lab}:{n}" in PLAY_FROM_ZERO_CASES) and \
+            case.get("timeSeconds", 0.0) > 0.0
         if play:
             fps = case.get("fps", 60.0)
             t = case["timeSeconds"]
@@ -429,6 +433,11 @@ def cmd_paths(args):
     os.makedirs(args.out, exist_ok=True)
     lab, n, case = case_by_spec(args.case)
     tag = f"{lab}-{n}"
+    if lab == "raytracing" and n in RT_PATHS_EXCLUDED:
+        append(args.out, {"format": FORMAT, "kind": "paths", "case": args.case, "available": False,
+                          "reason": RT_PATHS_EXCLUDED[n], **header()})
+        print(f"{args.case}: not a paths case ({RT_PATHS_EXCLUDED[n]})")
+        return 0
     hdr = header()
     w, h = case["size"]
     fps = case.get("fps", 60)
@@ -541,6 +550,207 @@ def cmd_gate(args):
         append(args.out, row)
         print(f"{name}: {row['verdict']} ({row['frames']} frames), exits ref {row['exitRef']} new {row['exitNew']}")
     return 0 if ok else 1
+
+
+# ---- the Ray Tracing Lab: tools/rt_lab.py under this runner's rules (ADR-2257 owns the lab; agreed with hybrid RT) ----
+#
+# rt_lab.py owns the arms (traced, raster, hybrid) and every assertion; this wraps a run of it in what every lab run gets
+# -- the header with the lock holder, the ancestor-lock check (its raster/hybrid arms are GPU work; `--held` tells it
+# the lock is ours, since tools/gpu-lock.sh is not re-entrant), the load either side (the traced arm's seconds are CPU
+# timings) -- and folds each case's result.json into a row. rt_lab's own exit code is the verdict: 0 only when every
+# check passed.
+RT_PATHS_EXCLUDED = {12: "a camera dolly: the case's subject is BVH reuse, not one frame",
+                     13: "sample counts only"}
+RT_PLAY_FROM_ZERO = {14}  # particles: a seek and a play differ by design
+
+
+def cmd_rt(args):
+    require_lock(args)
+    os.makedirs(args.out, exist_ok=True)
+    hdr = header()
+    rt_out = os.path.join(os.path.abspath(args.out), "rt")
+    argv = [sys.executable, os.path.join(ROOT, "tools", "rt_lab.py"), "run", "--out", rt_out, "--avgen",
+            avgen_binary(args), "--held"]
+    if args.cases:
+        argv += ["--cases", args.cases]
+    if args.arms:
+        argv += ["--arms", args.arms]
+    load_before = load_average()
+    rc, sec = run_avgen(argv, os.path.join(args.out, "rt_lab.log"))
+    load_after = load_average()
+    load_ok = all(l is not None and l[0] <= args.max_load for l in (load_before, load_after))
+    n = 0
+    for root, _dirs, files in os.walk(rt_out):
+        if "result.json" in files:
+            with open(os.path.join(root, "result.json")) as f:
+                r = json.load(f)
+            append(args.out, {"format": FORMAT, "kind": "rt-case", "case": f"raytracing:{r.get('case')}",
+                              "title": r.get("title"), "passed": r.get("passed"), "error": r.get("error"),
+                              "checks": r.get("checks"), **hdr, "loadBefore": load_before, "loadAfter": load_after,
+                              "timingsValid": load_ok})
+            n += 1
+    append(args.out, {"format": FORMAT, "kind": "rt-run", "exit": rc, "seconds": sec, "cases": n, **hdr,
+                      "loadBefore": load_before, "loadAfter": load_after, "timingsValid": load_ok,
+                      "note": None if load_ok else "load above --max-load: rt_lab's timings are not acceptance evidence"})
+    print(f"rt_lab: exit {rc} over {n} case(s), {sec} s, load {load_before} -> {load_after}"
+          + ("" if load_ok else " (timings not evidence)"))
+    return rc
+
+
+# ---- the Draft view's acceptance numbers (115 Draft addendum section 5.4, A1-A5; Agent 1's ADR-2200 family) -----------
+#
+# Scaffolded before Draft is on main: every measurement asks the binary whether the interface it needs exists and,
+# when it does not, records `available: false` with the reason -- never a number from a path that cannot show it.
+#   A1  Neon Dreams, Draft, PARKED, canvas 3600x1914: frame median <= 33 ms, p95 <= 50, GPU median <= 28
+#   A2  the same, PLAYING: frame median >= 24 fps (soft)
+#   A3  1920x1080, playing: >= 30 fps median
+#   A4  Full <-> Draft switch: next frame, no frame over 250 ms after warm-up, no compile on the switch
+#   A5  "Render this view" at 1080p, offline, history seek: <= 15 s
+# The instrument is Agent 1's Stage A recipe (10-stage-a/01-ui-readiness/measure/batch*.sh), so the numbers are
+# comparable with its baseline (GPU median 120.1 ms in Full at 3600x1914, parked): the GUI editor, the canvas set by an
+# ImGui layout (tools/labs/draft-layouts/canvas-<size>.ini), `--frames 260 --live-quality emergency --live-target 30
+# --parked-clock frozen` (`--play` for the playing arms), `--profile-csv`, rows 60..259 (200 measured after 60).
+# The editor writes its preferences, so every run is isolated with AVGEN_PREFS_DIR (ADR-2260) in a scratch folder
+# seeded with the layout -- never the owner's -- and the owner's preferences folder is listed (size, mtime, md5)
+# before and after to prove it. A binary without AVGEN_PREFS_DIR is refused: it would write the owner's layout.
+DRAFT_TARGETS = {"A1": {"frameP50Max": 33.0, "frameP95Max": 50.0, "gpuP50Max": 28.0},
+                 "A2": {"fpsMedianMin": 24.0}, "A3": {"fpsMedianMin": 30.0},
+                 "A4": {"maxFrameMsAfterSwitch": 250.0, "compilesOnSwitch": 0}, "A5": {"secondsMax": 15.0}}
+DRAFT_ARMS = [("A1", "3600x1914", "parked"), ("A2", "3600x1914", "playing"), ("A3", "1920x1080", "playing")]
+OWNER_PREFS = os.path.expanduser("~/Library/Application Support/avgen/avgen")
+
+
+def binary_supports(args, needle):
+    """Whether the avgen binary knows `needle`: a flag in --help, or a string compiled into it (an env var)."""
+    out = subprocess.run([avgen_binary(args), "--help"], capture_output=True, text=True)
+    if needle in (out.stdout + out.stderr):
+        return True
+    try:
+        with open(avgen_binary(args), "rb") as f:
+            return needle.encode() in f.read()
+    except OSError:
+        return False
+
+
+def api_has_tool(args, tool):
+    out = subprocess.run([avgen_binary(args), "call", "capability.list_tools", "{}"], capture_output=True, text=True)
+    return tool in out.stdout
+
+
+def prefs_listing(folder):
+    out = {}
+    if os.path.isdir(folder):
+        for name in sorted(os.listdir(folder)):
+            p = os.path.join(folder, name)
+            if os.path.isfile(p):
+                st_ = os.stat(p)
+                with open(p, "rb") as f:
+                    out[name] = {"bytes": st_.st_size, "mtime": int(st_.st_mtime), "md5": hashlib.md5(f.read()).hexdigest()}
+    return out
+
+
+def profile_csv_stats(path):
+    with open(path) as f:
+        rows = list(csv.DictReader(f))[60:260]
+    if not rows:
+        return None
+    def col(r, c):
+        try:
+            return float(r.get(c) or 0.0)
+        except ValueError:
+            return 0.0
+    fr = [col(r, "frame_ms") for r in rows]
+    gpu = [col(r, "gpu.frame ms (GPU)") for r in rows if col(r, "gpu.frame ms (GPU)") > 0]
+    p50 = percentile(fr, 0.5)
+    return {"frames": len(rows), "frameP50": round(p50, 2), "frameP95": round(percentile(fr, 0.95), 2),
+            "gpuP50": round(percentile(gpu, 0.5), 2) if gpu else None,
+            "gpuP95": round(percentile(gpu, 0.95), 2) if gpu else None,
+            "fpsMedian": round(1000.0 / p50, 2) if p50 else None}
+
+
+def cmd_draft(args):
+    require_lock(args)
+    os.makedirs(args.out, exist_ok=True)
+    hdr = header()
+    rows = []
+
+    def record(row):
+        row = {"format": FORMAT, "kind": "draft", **hdr, **row}
+        append(args.out, row)
+        rows.append(row)
+        status = "n/a: " + row["reason"] if row.get("available") is False else \
+            ("PASS" if row.get("pass") else ("REF" if row.get("pass") is None else "FAIL")) + " " + \
+            json.dumps(row.get("measured", {}))
+        print(f"{row['criterion']} {row.get('arm', '')}: {status}")
+
+    has_view = binary_supports(args, "--view")
+    has_prefs = binary_supports(args, "AVGEN_PREFS_DIR")
+    layouts = os.path.join(ROOT, "tools", "labs", "draft-layouts")
+    for criterion, size, state in DRAFT_ARMS:
+        for view in ("full", "draft"):
+            base = {"criterion": criterion, "arm": f"{view}-{state}", "size": size}
+            if not has_prefs:
+                record({**base, "available": False,
+                        "reason": "this build has no AVGEN_PREFS_DIR (ADR-2260, the UI programme): the editor would "
+                                  "write the owner's preferences, so the editor arms are not run"})
+                continue
+            if view == "draft" and not has_view:
+                record({**base, "available": False,
+                        "reason": "this build has no --view (the Draft view is on eng/115-draft-renderer, not main)"})
+                continue
+            tag = f"{criterion}-{view}-{state}-{size}"
+            prefs = os.path.join(os.path.abspath(args.out), "prefs-" + tag)
+            shutil.rmtree(prefs, ignore_errors=True)
+            os.makedirs(prefs)
+            shutil.copy(os.path.join(layouts, f"canvas-{size}.ini"), os.path.join(prefs, "editor-layout.ini"))
+            argv = [avgen_binary(args), "--project", args.project, "--frames", "260", "--live-quality", "emergency",
+                    "--live-target", "30", "--parked-clock", "frozen", "--profile-csv",
+                    os.path.join(os.path.abspath(args.out), tag + ".csv")]
+            if state == "playing":
+                argv += ["--play", "--start-at", f"{args.start:g}"]
+            if view == "draft":
+                argv += ["--view", "draft"]
+            owner_before = prefs_listing(OWNER_PREFS)
+            load_before = load_average()
+            env = dict(os.environ, AVGEN_PREFS_DIR=prefs)
+            start = time.time()
+            with open(os.path.join(args.out, tag + ".log"), "w") as log:
+                rc = subprocess.run(argv, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, env=env).returncode
+            load_after = load_average()
+            owner_after = prefs_listing(OWNER_PREFS)
+            load_ok = all(l is not None and l[0] <= args.max_load for l in (load_before, load_after))
+            row = {**base, "exit": rc, "seconds": round(time.time() - start, 1), "loadBefore": load_before,
+                   "loadAfter": load_after, "loadOk": load_ok, "ownerPrefsUnchanged": owner_before == owner_after,
+                   "ownerPrefsBefore": owner_before, "ownerPrefsAfter": owner_after}
+            stats = profile_csv_stats(os.path.join(args.out, tag + ".csv")) if rc == 0 else None
+            if stats is None:
+                record({**row, "available": False, "reason": f"no profile (exit {rc})"})
+                continue
+            row["measured"] = stats
+            t = DRAFT_TARGETS[criterion]
+            if view == "full":
+                row["pass"] = None  # the reference arm: comparable with Stage A's 120.1 ms baseline (parked, 3600)
+            elif criterion == "A1":
+                row["pass"] = load_ok and stats["frameP50"] <= t["frameP50Max"] and stats["frameP95"] <= \
+                    t["frameP95Max"] and (stats["gpuP50"] or 1e9) <= t["gpuP50Max"]
+            else:
+                row["pass"] = load_ok and (stats["fpsMedian"] or 0.0) >= t["fpsMedianMin"]
+            row["target"] = t
+            if not load_ok:
+                row["reason"] = "load above --max-load: recorded, not acceptance evidence"
+            if not row["ownerPrefsUnchanged"]:
+                row["pass"] = False
+                row["reason"] = "THE OWNER'S PREFERENCES CHANGED during this run"
+            record(row)
+    # A4 / A5 need the runtime view switch and the viewport camera input.
+    for criterion, tool, what in (("A4", "view.set_mode", "a runtime Full <-> Draft switch"),
+                                  ("A5", "view.get_state", "render.capture {camera: viewport}")):
+        ok = api_has_tool(args, tool)
+        record({"criterion": criterion, "available": False,
+                "reason": (f"{what} is not in this build's API (Agent 1, ADR-2206, after API level 3)" if not ok else
+                           f"{what} exists but this harness's {criterion} arm is not written yet")})
+    failed = [r for r in rows if r.get("available") is not False and r.get("pass") is False]
+    return 1 if failed else 0
 
 
 MIDI_WILDCARD = "MidiInput with a wildcard filter auto-connects sources that appear later"
@@ -713,6 +923,19 @@ def main(argv=None):
     g.add_argument("--require-all", action="store_true", help="an absent generated scene fails the gate")
     g.add_argument("--out", required=True)
     g.set_defaults(func=cmd_gate)
+    rt = sub.add_parser("rt", help="the Ray Tracing Lab through tools/rt_lab.py, under this runner's rules")
+    rt.add_argument("--cases", default="", help="rt_lab's --cases (e.g. 1,2,16)")
+    rt.add_argument("--arms", default="", help="rt_lab's --arms (traced,raster,hybrid)")
+    rt.add_argument("--max-load", type=float, default=8.0)
+    rt.add_argument("--out", required=True)
+    rt.set_defaults(func=cmd_rt)
+    dr = sub.add_parser("draft", help="the Draft view's acceptance numbers A1-A5 (scaffold; see DRAFT_TARGETS)")
+    dr.add_argument("--project", default="examples/neon-dreams/scene/neon-dreams.json")
+    dr.add_argument("--start", type=float, default=45.0)
+    dr.add_argument("--quality", default="ultra")
+    dr.add_argument("--max-load", type=float, default=8.0)
+    dr.add_argument("--out", required=True)
+    dr.set_defaults(func=cmd_draft)
     s = sub.add_parser("stats", help="re-read a results.json")
     s.add_argument("results")
     s.set_defaults(func=cmd_stats)

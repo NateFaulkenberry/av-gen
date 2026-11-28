@@ -45,6 +45,26 @@ profile reported their 0 ms as the passes' cost.
    line naming them; the headless trace gains a last column `unwrittenSlots` (the count). The pass's 0 ms stays in the
    pass medians, because the intervals still partition the frame, and the limit says it is not a measurement.
 
+3. **`run.py rt`: the Ray Tracing Lab under the runner's rules** (labs-3, agreed with the hybrid-RT agent, which owns
+   the lab's content and every assertion). It runs `tools/rt_lab.py run --held` as a subprocess under the runner's
+   lock check, records the load either side (the traced arm's seconds are CPU timings; above `--max-load` they are not
+   evidence), folds each case's `result.json` into an `avgen-lab-run/1` row, and returns rt_lab's own exit code, 0 only
+   when every check passed. `paths` skips cases 12 (a dolly; its subject is BVH reuse) and 13 (sample counts);
+   `cases` plays case 14 from 0 (particles).
+4. **`run.py draft`: the Draft view's acceptance numbers** (the Draft addendum §5.4), on Agent 1's Stage A instrument
+   so they compare with its baseline. That means:
+   - the GUI editor;
+   - a committed layout fixing the canvas at 3600x1914 or 1920x1080 (`tools/labs/draft-layouts/`);
+   - `--frames 260 --live-quality emergency --live-target 30 --parked-clock frozen`, plus `--play` for the playing
+     arms;
+   - `--profile-csv`, with rows 60-259 measured.
+
+   The arms are A1 (parked, 3600), A2 (playing, 3600) and A3 (playing, 1080), each in Full and Draft, under the load
+   check. Every run isolates the editor's preferences with `AVGEN_PREFS_DIR` in a scratch folder, and the owner's
+   folder is listed (size, mtime, md5) before and after: any change fails the arm. A binary without
+   `AVGEN_PREFS_DIR` (ADR-2260) or without `--view` records `available: false` with the reason; so do A4 (the switch
+   hitch) and A5 ("Render this view") until `view.set_mode` and the viewport camera input land (ADR-2206).
+
 ## Consequences
 
 - A compute pass is budgeted by amplification or a frame A/B, never by its own label (plan rule 8), and the record
