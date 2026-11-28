@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <set>
 #include <string>
 
@@ -108,4 +109,25 @@ TEST_CASE("generated inputs: Neon Dreams, where it exists, loads offline with it
     CHECK(engine.requireProjectScene().has_value());
     REQUIRE(engine.composition() != nullptr);
     CHECK_FALSE(engine.cameraNames().empty());
+}
+
+TEST_CASE("integration lab: e01 references only tracked CC0 assets, never the commercial cast",
+          "[labs][integration][adr2230]") {
+    // The repository is public and the aliens in assets/aliens are commercial (never committed). e01's characters are
+    // the CC0 stylized alien in assets/imported (duendeds, CC0 1.0; assets/imported/ATTRIBUTION.md), which is tracked.
+    std::ifstream in(kLab / "e01-crowd-in-light.scene.json");
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    REQUIRE_FALSE(text.empty());
+    CHECK(text.find("assets/aliens") == std::string::npos);
+    CHECK(text.find("_thirdparty") == std::string::npos);
+    CHECK(text.find("musicians") == std::string::npos);
+    std::size_t refs = 0;
+    for (std::size_t at = text.find(".gltf\""); at != std::string::npos; at = text.find(".gltf\"", at + 1)) {
+        const std::size_t open = text.rfind('"', at - 1);
+        const std::string ref = text.substr(open + 1, at + 5 - open - 1);
+        INFO(ref);
+        CHECK(ref == "../../../assets/imported/alien.gltf");
+        ++refs;
+    }
+    CHECK(refs == 32); // the control: the scan saw the characters it is about
 }
