@@ -1430,7 +1430,20 @@ fn fs_clouds_standin(in: VsOut) -> MarchOut {
         let s = seaSurface(p.xz, 1u);
         cover = clamp(0.5 + (s - height) / max(cu.sea3.x, 1e-3), 0.0, 1.0) * cu.sea.z * 2.0;
     }
-    let alpha = clamp(cover, 0.0, 1.0) * (1.0 - smoothstep(0.6 * cu.march2.z, cu.march2.z, t));
+    let farFade = 1.0 - smoothstep(0.6 * cu.march2.z, cu.march2.z, t);
+    // The deck has depth: geometry behind the layer and below its top is hidden the way the march's extinction hides
+    // it -- the sea's density (ramped in over the march's first metres below the surface) times the ray's length
+    // inside the deck, at the authored coverage (the one-octave relief breaks the surface, not the body).
+    var occlude = 0.0;
+    if (sceneT < cu.march2.z) {
+        let below = height - (ro.y + rd.y * sceneT);
+        if (below > 0.0) {
+            let ramp = clamp(below / (4.0 + 0.25 * cu.sea3.z), 0.0, 1.0);
+            occlude = (1.0 - exp(-cu.ambientTop.w * cu.sea2.x * ramp * (sceneT - t))) * clamp(cu.sea.z, 0.0, 1.0);
+        }
+    }
+    let surfaceAlpha = clamp(cover, 0.0, 1.0);
+    let alpha = (1.0 - (1.0 - surfaceAlpha) * (1.0 - occlude)) * farFade;
     // The march's own light terms, evaluated once at the hit with no self-shadowing: the key through its phase, the
     // ambient, the glows (their falloff, unoccluded) and the haze. No light march, so a lit layer reads at roughly the
     // march's value, which is what keeps the composition's brightness.

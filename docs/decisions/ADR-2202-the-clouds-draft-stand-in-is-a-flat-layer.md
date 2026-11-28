@@ -16,10 +16,16 @@
 2. **Hidden** records nothing: the frame is the scene without clouds ("a skip that is not delete the block").
 3. Both are compiled with the march at load (`createPipelines`), so the first switch compiles nothing.
 4. A change of treatment drops the cloud history once (the march and the stand-in must not blend).
-5. It is a pure function of the scene, the time and the camera. Full is unchanged (the same pipeline, the same
+5. The deck has depth. Geometry behind the layer and below its top is hidden the way the march's extinction hides
+   it: `1 - exp(-extinction * sea density * ramp * length inside the deck)`, at the authored coverage. The ramp brings
+   the density in over the march's first metres below the surface. Without it, the pilings under Neon Dreams' quay
+   and the undersides of the isles stood out through the layer, where Full hides them.
+6. It is a pure function of the scene, the time and the camera. Full is unchanged (the same pipeline, the same
    uniforms).
 
 ## Consequences
 
 - The stand-in keeps the composition, not the look: lobes and the vortex column are not drawn. The badge says
   "Clouds: flat cloud layer". Lobes as height-fog tints are left for later.
+- Its tone is a touch warmer and pinker than Full's near-camera cloud, which is bluer and whiter, because there is
+  no light march and no multiple scattering. That is accepted for a stand-in.
