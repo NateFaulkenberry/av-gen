@@ -291,3 +291,84 @@ TEST_CASE("the clouds' stand-in and Hidden treatment draw what they say, compile
     CHECK(gpu::hashImage(*back) == gpu::hashImage(*full));
     CHECK(ctx->errorCount() == 0);
 }
+
+// ---- A7 on the crowd: the Crowd Lab's navigated agents are ordinary glTF nodes, flattened to entities on a rig, so the
+// crowd's Draft treatment must take their shadows away (and say so) without touching what the crowd simulates.
+#include "assets/asset_registry.hpp"
+#include "params/modulation.hpp"
+#include "params/parameter_set.hpp"
+#include "scene/composition.hpp"
+#include "signals/signal_bus.hpp"
+
+#include <fstream>
+#include <nlohmann/json.hpp>
+
+TEST_CASE("the crowd's Draft treatment removes the Crowd Lab agents' shadows and reports it",
+          "[gpu][renderer][draft][crowd][adr2201]") {
+    const fs::path lab = fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "crowd";
+    if (!fs::is_regular_file(fs::path(AVGEN_SOURCE_DIR) / "assets" / "imported" / "alien.gltf")) {
+        SKIP("the crowd lab's cast is not linked into this checkout (tools/link-worktree-assets.sh)");
+    }
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SOURCE_DIR) / "shaders"});
+    std::ifstream in(lab / "e01-flat-plaza.scene.json");
+    nlohmann::json doc = nlohmann::json::parse(in);
+    assets::AssetRegistry registry{lab};
+    auto loaded = scene::Composition::fromJson(doc, registry);
+    REQUIRE(loaded.has_value());
+    auto composition = std::move(*loaded);
+    params::ParameterSet parameters;
+    params::Modulator modulator;
+    composition->attach(parameters, modulator);
+    composition->setViewport(320, 180);
+    REQUIRE_FALSE(composition->navigatedCrowd().empty());
+    signals::SignalBus bus;
+    FrameTime t{};
+    for (int f = 0; f <= 120; ++f) { // two seconds of walking
+        t.frameIndex = static_cast<std::uint64_t>(f);
+        t.renderTime = f / 60.0;
+        t.deltaTime = 1.0 / 60.0;
+        parameters.resetFinals();
+        composition->updateBehaviour(t, bus);
+        composition->update(t);
+    }
+    scene::Scene s = composition->scene();
+    for (auto& light : s.lights) {
+        light.castsShadow = true;
+    }
+    std::size_t onRig = 0;
+    for (const auto& e : s.entities) {
+        if (e.rig != scene::kInvalidRig && e.castsShadow && e.importance != scene::Importance::Hero) {
+            ++onRig;
+        }
+    }
+    REQUIRE(onRig > 0);
+    const std::vector<glm::vec2> before(composition->navigatedCrowd().state().pos.begin(),
+                                        composition->navigatedCrowd().state().pos.end());
+
+    rendering::SceneRenderer r(*ctx, shaders);
+    REQUIRE(r.init().has_value());
+    auto full = r.renderToImage(s, t, 320, 180);
+    REQUIRE(full.has_value());
+    const std::uint32_t all = r.stats().shadowCasters;
+
+    rendering::DraftRequest draft;
+    draft.mode = rendering::ViewMode::Draft;
+    draft.overrides = {{"shadows", rendering::DraftTreatment::Full}, {"volume", rendering::DraftTreatment::Full},
+                       {"motionBlurDof", rendering::DraftTreatment::Full}}; // the crowd's treatment alone
+    r.setDraft(draft);
+    auto inDraft = r.renderToImage(s, t, 320, 180);
+    REQUIRE(inDraft.has_value());
+    INFO("casters full " << all << ", draft " << r.stats().shadowCasters << ", agent entities on a rig " << onRig);
+    CHECK(r.stats().shadowCasters + onRig <= all);              // every crowd caster left the shadow views
+    CHECK(gpu::hashImage(*inDraft) != gpu::hashImage(*full)); // the picture says so
+    const auto state = r.draftState(s);
+    CHECK(std::any_of(state.begin(), state.end(), [](const auto& f) {
+        return f.feature == "crowd" && f.treatment == rendering::DraftTreatment::Reduced;
+    }));
+    // and nothing the crowd simulates moved: rendering in Draft does not step or touch the crowd
+    const auto& after = composition->navigatedCrowd().state().pos;
+    REQUIRE(after.size() == before.size());
+    CHECK(std::equal(before.begin(), before.end(), after.begin()));
+    CHECK(ctx->errorCount() == 0);
+}
