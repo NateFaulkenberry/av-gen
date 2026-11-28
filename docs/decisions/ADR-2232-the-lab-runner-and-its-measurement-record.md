@@ -32,6 +32,9 @@ profile reported their 0 ms as the passes' cost.
      (coordinator, 2026-11-27, reversing a one-day exemption): `avgen_tests` encodes video through the frameworks the
      GPU work uses, and run beside it has crashed and failed determinism falsely (docs/testing.md 29). `--no-lock-check`
      never applies to `suite`. An exit 0 with no verdict line is recorded as not a pass.
+     Every tag filter it passes ends in `~[.]` on each alternative (`[labs],[crowd]` -> `[labs]~[.],[crowd]~[.]`):
+     Catch2 runs a hidden case whenever a filter names one of its tags, and a gate that ran an `[.investigate]` case
+     read a false exit 42 (coordinator, 2026-11-28). `run.py --self-test` checks it; a CPU test runs that.
 2. **Unwritten slots are reported as unwritten.** Each live-profile frame carries `unwritten` (the labels); the record
    carries `unwrittenSlots` (label, frames) in its JSON (always present, so an empty list is a statement) and a limits
    line naming them; the headless trace gains a last column `unwrittenSlots` (the count). The pass's 0 ms stays in the
