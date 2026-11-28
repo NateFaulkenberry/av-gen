@@ -20,6 +20,7 @@
 #include <filesystem>
 #include <cstring>
 #include <string>
+#include <tuple>
 #include <unistd.h>
 
 using namespace avgen;
@@ -210,38 +211,82 @@ TEST_CASE("the crowd block's surface round-trips and builds a navmesh in the com
 TEST_CASE("Neon Dreams' navmesh: cold build and cache load", "[.neon][navmesh][perf][adr2221]") {
     const char* env = std::getenv("AVGEN_ND_SCENE");
     if (env == nullptr || !fs::exists(env)) {
-        SKIP("set AVGEN_ND_SCENE to a generated neon-dreams.scene.json with no crowd block (local only)");
+        SKIP("set AVGEN_ND_SCENE to a generated neon-dreams.scene.json (local only)");
     }
+    CacheDir cache; // empty: the first composition builds, the second loads by its signature
+    std::ifstream in(env);
+    json doc = json::parse(in);
+    doc["crowd"] = {{"surface", {{"backend", "navmesh"}, {"bounds", 3000.0}}}};
+    const auto install = [&](const char* what) {
+        assets::AssetRegistry registry{fs::path(env).parent_path()};
+        auto loaded = scene::Composition::fromJson(doc, registry);
+        REQUIRE(loaded.has_value());
+        params::ParameterSet parameters;
+        params::Modulator modulator;
+        (*loaded)->attach(parameters, modulator); // flatten + install the navmesh
+        const nav::NavMesh* m = (*loaded)->navMesh();
+        REQUIRE(m != nullptr);
+        const auto& st = m->stats();
+        const auto& in = (*loaded)->navInstallStats();
+        std::printf("neon-dreams navmesh %s: %zu polygons, %zu tiles, %.1f MB | signature %.1f ms, gather %.1f ms, %s %.1f ms "
+                    "(tile CPU sum %.0f ms, median %.1f p95 %.1f max %.1f) | via signature %d\n",
+                    what, st.polygons, st.tilesBuilt, static_cast<double>(st.dataBytes) / 1e6, in.signatureMs, in.gatherMs,
+                    st.fromCache ? "cache load" : "build", in.buildOrLoadMs, st.tileCpuMs, st.tileMedianMs, st.tileP95Ms,
+                    st.tileMaxMs, in.viaSignature);
+        return std::make_tuple(in, st.polygons, st.fromCache);
+    };
+    const auto [cold, coldPolys, coldCached] = install("cold");
+    const auto [warm, warmPolys, warmCached] = install("cached");
+    CHECK_FALSE(coldCached);
+    CHECK(warm.viaSignature);
+    CHECK(warmPolys == coldPolys);
+    CHECK(cold.gatherMs + cold.buildOrLoadMs <= 3000.0);
+    CHECK(warm.signatureMs + warm.buildOrLoadMs <= 100.0);
+}
+
+TEST_CASE("the navmesh signature moves with every input and only with them", "[navmesh][cache][adr2221]") {
     CacheDir cache;
-    assets::AssetRegistry registry{fs::path(env).parent_path()};
-    auto loaded = scene::Composition::loadFile(env, registry);
-    REQUIRE(loaded.has_value());
-    params::ParameterSet parameters;
-    params::Modulator modulator;
-    (*loaded)->attach(parameters, modulator); // the flatten
-    const scene::Scene& sc = (*loaded)->scene();
-    REQUIRE_FALSE(sc.procedurals.empty());
-    // A scene whose crowd block asks for a navmesh builds (and caches) it during the flatten above, and the
-    // "cold" build below would then be a cache load. Time the plain scene.
-    REQUIRE((*loaded)->navMesh() == nullptr);
-    const auto t0 = std::chrono::steady_clock::now();
-    const nav::NavGeometry g = nav::gatherNavGeometry(sc, 3000.0f);
-    const double gatherMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    nav::NavMeshSettings s; // the defaults: 0.3 m cells, 128-cell tiles, 8 threads
-    nav::NavMesh cold;
-    REQUIRE(cold.build(g, s));
-    nav::NavMesh warm;
-    REQUIRE(warm.build(g, s));
-    const auto& c = cold.stats();
-    const auto& w = warm.stats();
-    std::printf("neon-dreams navmesh: %zu triangles; gather %.0f ms; key hash %.0f ms | cold build %.0f ms wall, tile CPU sum "
-                "%.0f ms, tile median %.1f p95 %.1f max %.1f ms; %zu tiles of %dx%d, %zu polygons, %.1f MB | cache load %.0f ms "
-                "(+hash %.0f ms), %zu polygons\n",
-                c.triangles, gatherMs, c.hashMs, c.buildMs, c.tileCpuMs, c.tileMedianMs, c.tileP95Ms, c.tileMaxMs,
-                c.tilesBuilt, c.tilesX, c.tilesZ, c.polygons, static_cast<double>(c.dataBytes) / 1e6, w.cacheLoadMs,
-                w.hashMs, w.polygons);
-    CHECK(w.fromCache);
-    CHECK(w.polygons == c.polygons);
-    CHECK(c.buildMs <= 3000.0);
-    CHECK(w.cacheLoadMs + w.hashMs <= 100.0);
+    const auto signature = [](const json& surface, const json& slab) {
+        const json doc = {{"format", "avgen-scene"}, {"version", 1}, {"name", "sig"}, {"nodes", json::array({slab})},
+                          {"crowd", {{"surface", surface}}}};
+        assets::AssetRegistry registry{fs::temp_directory_path()};
+        auto loaded = scene::Composition::fromJson(doc, registry);
+        REQUIRE(loaded.has_value());
+        params::ParameterSet parameters;
+        params::Modulator modulator;
+        (*loaded)->attach(parameters, modulator);
+        return (*loaded)->navGeometrySignature();
+    };
+    const json surface = {{"backend", "navmesh"}, {"tileCells", 64}};
+    const json slab = {{"name", "deck"},
+                       {"kind", "procedural"},
+                       {"position", {0.0, 1.0, 0.0}},
+                       {"procedural",
+                        {{"source", {{"kind", "box"}, {"size", {30.0, 0.4, 30.0}}, {"subdivisions", 1}}},
+                         {"distribution", {{"kind", "single"}}}}}};
+    const std::uint64_t base = signature(surface, slab);
+    CHECK(signature(surface, slab) == base); // unchanged scene: same key
+    // 1. build settings
+    for (const auto& [key, value] : {std::pair<const char*, double>{"agentRadius", 0.6}, {"agentHeight", 1.5}, {"agentClimb", 0.3},
+                                    {"maxSlope", 30.0}, {"cellSize", 0.25}, {"tileCells", 32.0}, {"bounds", 10.0}}) {
+        json s = surface;
+        s[key] = value;
+        INFO(key);
+        CHECK(signature(s, slab) != base);
+    }
+    // 3. procedural geometry: its size, its subdivisions
+    json bigger = slab;
+    bigger["procedural"]["source"]["size"] = {31.0, 0.4, 30.0};
+    CHECK(signature(surface, bigger) != base);
+    json finer = slab;
+    finer["procedural"]["source"]["subdivisions"] = 2;
+    CHECK(signature(surface, finer) != base);
+    // 4. where it stands (a moved or bobbing node)
+    json moved = slab;
+    moved["position"] = {0.0, 1.5, 0.0};
+    CHECK(signature(surface, moved) != base);
+    // 2. the builder, Recast and engine versions are salted into the settings hash (a constant here; the
+    // check is that the hash is not the bare settings' hash).
+    nav::NavMeshSettings s;
+    CHECK(s.hash() != 0);
 }

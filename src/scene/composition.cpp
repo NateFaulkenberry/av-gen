@@ -9056,21 +9056,77 @@ void Composition::addCrowdWalls(spatial::ObstacleField& field) const {
     }
 }
 
+std::uint64_t Composition::navGeometrySignature() const {
+    // 64-bit word hash (the same mixing the navmesh key uses; cheap: tens of MB in milliseconds).
+    const auto mixBytes = [](std::uint64_t h, const void* data, std::size_t bytes) {
+        const auto* p = static_cast<const unsigned char*>(data);
+        std::size_t i = 0;
+        for (; i + 8 <= bytes; i += 8) {
+            std::uint64_t w;
+            std::memcpy(&w, p + i, 8);
+            h = (h ^ w) * 0x9E3779B97F4A7C15ull;
+            h ^= h >> 29;
+        }
+        for (; i < bytes; ++i) {
+            h = (h ^ p[i]) * 1099511628211ull;
+        }
+        return h;
+    };
+    std::uint64_t h = 0x452821E638D01377ull;
+    // The nodes as written: what is placed where, by which distribution, on which terrain recipe.
+    const nlohmann::json all = toJson();
+    if (all.contains("nodes")) {
+        const std::string nodes = all.at("nodes").dump();
+        h = mixBytes(h, nodes.data(), nodes.size());
+    }
+    // Where every node stands as flattened now (a bobbing formation moves; a parent moves its children).
+    for (const auto& nodePtr : nodes_) {
+        const glm::mat4 m = nodeWorldTransform(*nodePtr).matrix();
+        h = mixBytes(h, &m, sizeof m);
+    }
+    // The loaded mesh data the procedurals and entities instance (an edited asset file changes it).
+    for (const MeshData& m : scene_.meshes) {
+        h = mixBytes(h, m.vertices.data(), m.vertices.size() * sizeof(m.vertices[0]));
+        h = mixBytes(h, m.indices.data(), m.indices.size() * sizeof(m.indices[0]));
+    }
+    const std::uint64_t settings = crowdDesc_.surface.navmesh.hash();
+    h = mixBytes(h, &settings, sizeof settings);
+    return mixBytes(h, &crowdDesc_.surface.bounds, sizeof crowdDesc_.surface.bounds);
+}
+
 void Composition::installCrowd() {
     crowdNodes_.clear();
     // ADR-2221: a navigation mesh when the block asks for one -- even with no groups yet, so an author can
     // look at what the crowd would walk on (the `crowd` debug layer draws its polygon edges).
     if (crowdDesc_.surface.backend == "navmesh") {
-        const auto g0 = std::chrono::steady_clock::now();
-        nav::NavGeometry geometry = nav::gatherNavGeometry(scene_, crowdDesc_.surface.bounds);
-        const double gatherMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - g0).count();
-        // Rebuilt only when the geometry or the settings changed: a flatten that moved nothing walkable keeps it.
-        const std::uint64_t key = geometry.hash() ^ crowdDesc_.surface.navmesh.hash();
-        if (navMesh_ == nullptr || navMeshKey_ != key) {
+        navInstall_ = {};
+        const auto s0 = std::chrono::steady_clock::now();
+        const std::uint64_t signature = navGeometrySignature();
+        navInstall_.signatureMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - s0).count();
+        if (navMesh_ != nullptr && navMeshSignature_ == signature) {
+            navInstall_.kept = true; // a flatten that moved nothing walkable keeps the mesh
+        } else {
             auto mesh = std::make_shared<nav::NavMesh>();
-            if (mesh->build(geometry, crowdDesc_.surface.navmesh)) {
+            std::uint64_t key = 0;
+            bool ok = false;
+            const auto b0 = std::chrono::steady_clock::now();
+            if (nav::NavMesh::readSignature(signature, key) && mesh->loadByKey(key, crowdDesc_.surface.navmesh)) {
+                ok = true; // the cheap path: no gather
+                navInstall_.viaSignature = true;
+            } else {
+                const auto g0 = std::chrono::steady_clock::now();
+                nav::NavGeometry geometry = nav::gatherNavGeometry(scene_, crowdDesc_.surface.bounds);
+                navInstall_.gatherMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - g0).count();
+                ok = mesh->build(geometry, crowdDesc_.surface.navmesh);
+                if (ok) {
+                    nav::NavMesh::writeSignature(signature, mesh->stats().key);
+                }
+            }
+            navInstall_.buildOrLoadMs =
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - b0).count() - navInstall_.gatherMs;
+            if (ok) {
                 navMesh_ = std::move(mesh);
-                navMeshKey_ = key;
+                navMeshSignature_ = signature;
                 navDebugPoints_.clear();
                 navDebugColors_.clear();
                 std::vector<std::uint8_t> boundary;
@@ -9083,11 +9139,11 @@ void Composition::installCrowd() {
                 }
             }
             const nav::NavMeshStats& st = navMesh_ != nullptr ? navMesh_->stats() : nav::NavMeshStats{};
-            log::info("navmesh: {} triangles -> {} polygons in {} tiles; gather {:.0f} ms, {} {:.0f} ms (tile CPU sum "
-                      "{:.0f} ms, median {:.1f} p95 {:.1f} max {:.1f}), {:.1f} MB, key {:016x}",
-                      st.triangles, st.polygons, st.tilesBuilt, gatherMs, st.fromCache ? "cache load" : "build",
-                      st.fromCache ? st.cacheLoadMs : st.buildMs, st.tileCpuMs, st.tileMedianMs, st.tileP95Ms,
-                      st.tileMaxMs, static_cast<double>(st.dataBytes) / 1e6, st.key);
+            log::info("navmesh: {} polygons in {} tiles; signature {:.0f} ms, {} (gather {:.0f} ms, {} {:.0f} ms), {:.1f} MB, key {:016x}",
+                      st.polygons, st.tilesBuilt, navInstall_.signatureMs,
+                      navInstall_.viaSignature ? "cache by signature" : "gathered", navInstall_.gatherMs,
+                      st.fromCache ? "cache load" : "build", navInstall_.buildOrLoadMs,
+                      static_cast<double>(st.dataBytes) / 1e6, st.key);
         }
     } else {
         navMesh_.reset();
