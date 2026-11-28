@@ -23,6 +23,8 @@ profile reported their 0 ms as the passes' cost.
      `--warmup-frames 60`, 200 measured frames, with a discarded compile run first and the arms **interleaved** rep by
      rep; a rep that compiled a pipeline inside the window is `valid: false`;
    - the noise floor of an arm is the spread of its rep medians; a difference within twice it is no change;
+   - a rep is valid only if the 1-minute load before and after it is at or under `--max-load` (default 8; coordinator,
+     2026-11-28: timing on a loaded machine is not acceptance evidence), and every row records both loads;
    - every row is `avgen-lab-run/1` with pwd, HEAD, dirty count and load before and after, in `<out>/results.json`;
    - it refuses GPU work unless the machine lock's holder is itself or an ancestor (`src/api/gpu_lock.hpp`'s rule),
      so it runs under one `tools/gpu-lock.sh` hold per batch, and every row records the holder (`gpuLock`);
