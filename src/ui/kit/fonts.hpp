@@ -10,6 +10,9 @@ struct ImFont;
 
 namespace avgen::ui::kit {
 
+// The name each face's source is given in the atlas ("Lucide" for the icons): the atlas test reads it back.
+inline constexpr const char* kIconSourceName = "Lucide";
+
 // Adds the faces to the current ImGui context's atlas. The first is the default font. False if a face failed to load,
 // in which case ImGui's own font is the default and the others fall back to it.
 bool loadFonts();
