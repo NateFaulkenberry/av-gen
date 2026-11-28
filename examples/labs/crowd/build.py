@@ -5,7 +5,7 @@
     python3 examples/labs/crowd/build.py --check    # compare with the committed files byte for byte (a CPU test runs this)
 
 Edit this script, not the JSON. Every environment is a flat procedural terrain (the navigation grid's
-heightfield world), authored walls from the scene's `crowd` block, and the CC0 Mixamo alien
+heightfield world), authored walls from the scene's `crowd` block, and the CC0 stylized alien by duendeds
 (`assets/imported/alien.gltf`, tracked) as every agent. No third-party or commercial content.
 
 Environments (the spec's list order, 115 spec section 2, "Crowd navigation test lab"):

@@ -550,3 +550,32 @@ TEST_CASE("crowd lab 804: one seek lands entities and crowd where a play does, m
     CHECK(seen.count(crowd::AgentMode::Moving) == 1);
     CHECK(seen.count(crowd::AgentMode::Dwelling) == 1);
 }
+
+TEST_CASE("the Crowd Lab references only CC0 assets that are recorded as such", "[crowd][lab][assets]") {
+    // The repository is public: a lab may use procedural content and tracked CC0 assets only (115 plan
+    // section 2.9). Every asset a crowd environment names must exist beside an ATTRIBUTION.md that lists it
+    // as CC0 -- so a commercial or unrecorded file cannot slip into a lab unnoticed.
+    std::set<fs::path> assets;
+    for (const auto& f : fs::directory_iterator(labDir())) {
+        if (f.path().extension() != ".json" || f.path().filename().string().find(".scene.") == std::string::npos) {
+            continue;
+        }
+        const json scene = readJson(f.path());
+        for (const json& n : scene.at("nodes")) {
+            if (n.contains("asset")) {
+                assets.insert(fs::weakly_canonical(labDir() / n.at("asset").get<std::string>()));
+            }
+        }
+    }
+    REQUIRE_FALSE(assets.empty());
+    for (const fs::path& a : assets) {
+        INFO(a.string());
+        CHECK(fs::exists(a));
+        std::ifstream in(a.parent_path() / "ATTRIBUTION.md");
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const auto row = text.find("`" + a.filename().string() + "`");
+        REQUIRE(row != std::string::npos);
+        const auto end = text.find('\n', row);
+        CHECK(text.substr(row, end - row).find("CC0") != std::string::npos);
+    }
+}
