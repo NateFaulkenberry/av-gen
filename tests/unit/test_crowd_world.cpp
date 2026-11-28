@@ -571,6 +571,9 @@ TEST_CASE("the Crowd Lab references only CC0 assets that are recorded as such", 
     for (const fs::path& a : assets) {
         INFO(a.string());
         CHECK(fs::exists(a));
+        for (const char* forbidden : {"assets/aliens", "_thirdparty", "musicians"}) { // commercial or untracked
+            CHECK(a.string().find(forbidden) == std::string::npos);
+        }
         std::ifstream in(a.parent_path() / "ATTRIBUTION.md");
         const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         const auto row = text.find("`" + a.filename().string() + "`");
