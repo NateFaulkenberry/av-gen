@@ -105,6 +105,7 @@ void StudioShell::draw(ShellHost& host, const FrameFacts& frame) {
 
     drawMenuBar(host);
     drawProjectBar(host);
+    drawBannerStrip(host); // after the project bar and before the workspaces: it takes their space
     drawStatusBar(host, frame);
     drawWorkspaces(host);
     drawToasts(host);
@@ -308,6 +309,48 @@ void StudioShell::drawProjectBar(ShellHost& host) {
                                                       : session::Gate{session::GateState::Disabled, "Not in this build", {}};
     if (kit::gatedButton(perform.c_str(), performGate)) {
         (void)host.commands->invoke(cmd::kPerform, host.gates);
+    }
+    ImGui::End();
+}
+
+// ---- the banner strip ------------------------------------------------------------------------------------------------
+
+void StudioShell::drawBannerStrip(ShellHost& host) {
+    if (host.banners.empty()) {
+        return;
+    }
+    const kit::Metrics& m = kit::metrics();
+    const Palette& p = palette();
+    // A viewport side bar, like the project bar: ImGui takes its height out of the work area, so the workspace's
+    // dockspace starts below it. One row per banner.
+    const float height = m.rowPitch() * static_cast<float>(host.banners.size()) + m.windowPadY;
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, p.raised);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(m.windowPadX * 1.5f, m.windowPadY * 0.5f));
+    const bool open = ImGui::BeginViewportSideBar("##studio-banner-strip", ImGui::GetMainViewport(), ImGuiDir_Up,
+                                                  height, kBarFlags);
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+    if (open) {
+        for (std::size_t i = 0; i < host.banners.size(); ++i) {
+            const ShellBanner& b = host.banners[i];
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::AlignTextToFramePadding();
+            const bool warn = b.tone == ShellBanner::Tone::Warning;
+            ImGui::PushStyleColor(ImGuiCol_Text, warn ? p.warning : p.accent);
+            ImGui::TextUnformatted(warn ? kit::icon::kWarning : kit::icon::kInfo);
+            ImGui::PopStyleColor();
+            ImGui::SameLine();
+            ImGui::TextUnformatted(b.text.c_str());
+            for (std::size_t a = 0; a < b.actions.size(); ++a) {
+                ImGui::SameLine();
+                ImGui::PushID(static_cast<int>(a));
+                if (ImGui::SmallButton(b.actions[a].label.c_str()) && b.actions[a].run) {
+                    b.actions[a].run();
+                }
+                ImGui::PopID();
+            }
+            ImGui::PopID();
+        }
     }
     ImGui::End();
 }

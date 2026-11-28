@@ -49,6 +49,19 @@ struct FrameFacts {
     std::string message;    // the legacy status line's latest message, if any
 };
 
+// A banner across the top of the workspace area (A1's: example, read-only, scratch, degraded). The shell lays the
+// strip out between the project bar and the workspace, so a banner pushes the workspace down and never covers it.
+struct ShellBanner {
+    enum class Tone : std::uint8_t { Info, Warning };
+    Tone tone = Tone::Info;
+    std::string text;
+    struct Action {
+        std::string label;
+        std::function<void()> run;
+    };
+    std::vector<Action> actions;
+};
+
 // What the shell needs from its host each frame.
 struct ShellHost {
     studio::StudioStore* store = nullptr;
@@ -69,6 +82,8 @@ struct ShellHost {
     std::function<void(const std::filesystem::path&)> openRecent;
     std::function<void(const std::string& topic)> openHelp;
     AssetRootFacts assets; // unknown until the engine reports them
+    // The banners to show this frame, in order (empty: no strip, and the workspace takes the space).
+    std::vector<ShellBanner> banners;
     std::chrono::steady_clock::time_point now{};
 };
 
@@ -98,6 +113,7 @@ private:
     void drawMenuBar(ShellHost& host);
     void drawProjectBar(ShellHost& host);
     void drawStatusBar(ShellHost& host, const FrameFacts& frame);
+    void drawBannerStrip(ShellHost& host);
     void drawWorkspaces(ShellHost& host);
     void drawToasts(ShellHost& host);
     void drawNotificationCentre(ShellHost& host);
