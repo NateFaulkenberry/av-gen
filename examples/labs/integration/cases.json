@@ -7,9 +7,9 @@
   {
    "lab": "integration",
    "number": 101,
-   "title": "Shafts, characters and shadows agree",
-   "question": "Does a character occlude the in-scattered light, so the beam behind each agent is darker than the beam beside it?",
-   "expectation": "Behind an agent standing in a spot's beam the in-scatter falls by a stated factor against the beam beside it (the ratio is the assertion, measured on cam-gate's beam region); with volumetric lighting off the region holds no beam at all, which is the control.",
+   "title": "The moon's shafts, the colonnade and the crowd agree",
+   "question": "Do the characters at the gate occlude the moon's in-scattered light, so the shaft behind each agent is darker than the shaft beside it?",
+   "expectation": "In the moon's shafts between the pillars (cam-gate), the in-scatter behind an agent falls against the shaft beside it by a stated factor (the ratio is the assertion); with environment.volumetricLight off the region holds no shaft at all, which is the control.",
    "fixture": "examples/labs/integration/e01-crowd-in-light.json",
    "timeSeconds": 14.0,
    "size": [
@@ -19,8 +19,7 @@
    "fps": 30.0,
    "seed": 0,
    "camera": "cam-gate",
-   "notes": "Needs shadowed in-scattering: the current march's spot `volumetric` term is unshadowed.",
-   "blockedBy": "Agent 2: volumetric lighting with shadowed in-scattering (ADR-2210..2219)"
+   "notes": "Volumetrics B0/B1 on main shadow only the directional light's in-scatter; the spots scatter unshadowed (case 108)."
   },
   {
    "lab": "integration",
@@ -126,6 +125,24 @@
    "camera": "cam-overview",
    "notes": "Waits for the Draft view contract and the crowd's and volumetrics' declarations.",
    "blockedBy": "Agent 1: the Draft view contract (ADR-2200..2209) and the features' declarations"
+  },
+  {
+   "lab": "integration",
+   "number": 108,
+   "title": "The spots' beams, shadowed by the crowd",
+   "question": "Does a character in a spot's beam cast a shadow in the beam's in-scatter?",
+   "expectation": "Behind an agent in a spot's beam the in-scatter falls by a stated factor against the beam beside it (cam-gate); the same frame with the spot's volumetric term at 0 is the control.",
+   "fixture": "examples/labs/integration/e01-crowd-in-light.json",
+   "timeSeconds": 14.0,
+   "size": [
+    960,
+    540
+   ],
+   "fps": 30.0,
+   "seed": 0,
+   "camera": "cam-gate",
+   "notes": "Local lights' in-scatter is unshadowed on main (volumetrics B0/B1).",
+   "blockedBy": "Agent 2: shadowed local-light in-scattering (volumetrics B2)"
   }
  ]
 }

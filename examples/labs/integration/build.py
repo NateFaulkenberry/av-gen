@@ -10,8 +10,9 @@ only; the audio is the synthetic 120 BPM groove `assets/audio/lab-groove-120.wav
 committed). No third-party or commercial content.
 
 e01 "crowd in light": the combined environment the 115 spec asks Agent 4 for -- a crowd, light in a medium, moving
-lights and one audio signal reaching both systems -- built from what is on main today: the existing volume march
-(`environment.volumeDensity`, height fog, the spot lights' `volumetric` term) and the crowd core (ADR-2223/2225:
+lights and one audio signal reaching both systems -- built from what is on main today: volumetric lighting
+(`environment.volumetricLight`, ADR-2210..2213; the directional light's in-scatter shadowed, the spots' scattered and
+unshadowed until volumetrics B2), the height fog, and the crowd core (ADR-2223/2225:
 the scene's `crowd` block, groups, walls and a time-keyed schedule). It proves the harness (cases, named cameras,
 the runner, the headless paths) before volumetric lighting lands; the cases that need what has not landed are written
 down and blocked, never faked (ADR-275).
@@ -105,13 +106,15 @@ def e01_scene():
                   "area": {"center": [0.0, -18.0], "halfExtents": [5.0, 2.5]}, "stagger": 1.0, "face": [0.0, -24.0]},
                  {"at": 3.0, "group": "east", "command": "goto",
                   "area": {"center": [-18.0, -11.0], "halfExtents": [3.0, 3.0]}, "stagger": 1.0}]}
-    lights = [{"id": "moon", "name": "moon", "type": "directional", "direction": [0.35, -0.8, 0.5],
-               "color": [0.7, 0.78, 1.0], "intensity": 1.2, "castsShadow": True}]
+    # The moon casts shadows and scatters: on main (volumetrics B0/B1, ADR-2210..2213) only the directional light's
+    # in-scatter is shadowed, so its shafts between the pillars -- and the characters' shadows in them -- are case 101.
+    lights = [{"id": "moon", "name": "moon", "type": "directional", "direction": [0.35, -0.55, 0.75],
+               "color": [0.7, 0.78, 1.0], "intensity": 2.0, "castsShadow": True, "volumetric": 1.0}]
     palette = [[1.0, 0.45, 0.25], [0.3, 0.7, 1.0], [1.0, 0.85, 0.4], [0.75, 0.35, 1.0]]
     for (sid, sx), col in zip(SPOTS, palette):
         lights.append({"id": sid, "name": sid, "type": "spot", "position": [sx, 11.0, -6.0],
                        "direction": [0.0, -1.0, 0.45], "color": col, "intensity": 900.0, "range": 30.0,
-                       "innerCone": 10.0, "outerCone": 16.0, "castsShadow": False, "volumetric": 0.4})
+                       "innerCone": 10.0, "outerCone": 16.0, "castsShadow": False, "volumetric": 1.0})
     cams = [{"id": 1, "name": "Main", "autoDirector": False},
             camera(2, "cam-overview", [0.0, 30.0, 34.0], [0.0, 0.0, -2.0], 50.0),
             camera(3, "cam-gate", [-2.0, 1.6, -9.0], [0.0, 2.0, 6.0], 55.0),
@@ -124,7 +127,8 @@ def e01_scene():
                             "fogColor": [0.4, 0.45, 0.6], "volumeDensity": 0.012, "fogHeightAmount": 1.0,
                             "fogHeight": 0.0, "fogHeightFalloff": 0.12, "volumeScattering": 1.0,
                             "volumeAbsorption": 0.4, "volumeAnisotropy": 0.35, "volumeMaxDistance": 120.0,
-                            "volumeSteps": 48, "shadowCascades": 2},
+                            "volumeSteps": 48, "shadowCascades": 2, "shadowRange": 80.0,
+                            "volumetricLight": {"enabled": True, "distance": 120.0}},
             "lights": lights, "navCellSize": 0.5, "navBodyRadius": 0.3,
             "cameraDirection": {"cameras": cams, "shots": [], "default": 1, "nextId": 6},
             "nodes": nodes, "crowd": crowd}

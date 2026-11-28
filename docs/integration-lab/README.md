@@ -20,7 +20,8 @@ not the JSON. A CPU test runs `build.py --check`.
 - a colonnade with a 2.6 m gate (navigation reads it from the `crowd` block's walls);
 - 32 CC0 aliens in two crowd groups;
 - a moon key with shadows;
-- four sweeping spot lights with the march's `volumetric` term;
+- `environment.volumetricLight`, the moon's scattering shadowed;
+- four sweeping spot lights that scatter (unshadowed until volumetrics B2);
 - global fog with a height falloff.
 
 **What drives it:** the synthetic groove `assets/audio/lab-groove-120.wav`.
@@ -37,18 +38,20 @@ not the JSON. A CPU test runs `build.py --check`.
 | `cam-perf` | static, the worst case |
 | `cam-journey` | keyed: it travels with the north group through the gate and looks where it travels |
 
-It uses only what is on main: the volume march and the crowd core (ADR-2223/2225). Cases that need what has not
+It uses only what is on main: volumetric lighting (ADR-2210..2213; the directional light's in-scatter is shadowed, the
+spots' is scattered but unshadowed until volumetrics B2), the height fog and the crowd core (ADR-2223/2225). Cases that need what has not
 landed are blocked and name what they wait for. `avgen --lab-case` refuses them (ADR-275).
 
 | Case | Question | Status |
 |---|---|---|
-| 101 | do characters occlude the in-scatter? | blocked: shadowed volumetric lighting (Agent 2) |
+| 101 | do characters occlude the moon's shafts? | runnable (the directional light's in-scatter is shadowed on main) |
 | 102 | do the moving lights flicker anything they do not explain? | runnable |
 | 103 | is the crowd readable in the fog at the gate? | runnable |
 | 104 | the combined budget at 1080p30 | runnable (`tools/labs/run.py bench`) |
 | 105 | one audio signal, both systems | blocked: a crowd parameter routes can drive (Agent 3, B3) |
 | 106 | determinism, and seek = play | runnable (`[gpu][headless-paths]`) |
 | 107 | both features' Draft treatments | blocked: the Draft contract (Agent 1) |
+| 108 | do characters occlude a spot's beam? | blocked: shadowed local-light scattering (volumetrics B2) |
 
 ## Running it
 

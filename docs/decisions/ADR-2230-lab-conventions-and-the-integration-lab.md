@@ -34,13 +34,14 @@
    The template is written now for `crowd`, and for `environment.volumetricLight` and a `fogVolume` effect. Those
    two skip with a reason until the schema names them.
 7. **The Integration Lab's e01, "crowd in light"**, built from what is on main:
-   - the volume march, height fog and the spots' `volumetric` term;
+   - volumetric lighting (ADR-2210..2213): the moon's in-scatter shadowed, the four spots' scattered and unshadowed
+     until volumetrics B2; height fog;
    - the crowd core (ADR-2223/2225);
    - four named cameras;
    - one groove driving the spots, through `beat.pulse`, and the fog, through `audio.bass`.
 
-   Cases 101-107. Case 101 waits on shadowed volumetric lighting (Agent 2), 105 on a crowd parameter a route can
-   drive (Agent 3), and 107 on the Draft contract (Agent 1).
+   Cases 101-108. Case 105 waits on a crowd parameter a route can drive (Agent 3), 107 on the Draft contract
+   (Agent 1), and 108 on shadowed local-light scattering (volumetrics B2). 101 runs on the directional light.
 
 ## Consequences
 
