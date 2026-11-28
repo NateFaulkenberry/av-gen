@@ -547,26 +547,73 @@ def self_test():
              "a crowd under orders costs*": "a crowd under orders costs*", "~" + "x": "~x",
              "[a]~[.],[b]": "[a]~[.],[b]~[.]"}
     bad = [(k, exclude_hidden(k), v) for k, v in cases.items() if exclude_hidden(k) != v]
+    for spec, want in ((None, True), ("", True), ("~MidiInput with a wildcard*", True), ("[labs]~[.]", False),
+                       ("~a,~b", True), ("~a,[b]", False)):
+        if full_run(spec) != want:
+            bad.append(("full_run", spec, want))
     for k, got, want in bad:
         print(f"exclude_hidden({k!r}) = {got!r}, want {want!r}")
     print("run.py self-test: " + ("FAILED" if bad else f"{len(cases)} cases passed"))
     return 1 if bad else 0
 
 
+REFERENCE = os.path.join(ROOT, "tools", "labs", "suite-reference.json")
+
+
+def skipped_cases(junit_path):
+    """(case name, reason) for every skipped case in a Catch2 JUnit report."""
+    import xml.etree.ElementTree as ET
+    out = []
+    try:
+        root = ET.parse(junit_path).getroot()
+    except (OSError, ET.ParseError):
+        return None
+    for case in root.iter("testcase"):
+        sk = case.find("skipped")
+        if sk is not None:
+            out.append((case.get("name"), (sk.get("message") or (sk.text or "")).strip()[:300]))
+    return out
+
+
+def full_run(spec):
+    """A run the skip reference describes: the whole binary, or the whole binary minus named exclusions."""
+    return not spec or all(part.strip().startswith("~") for part in spec.split(","))
+
+
 def suite_run(args, binary, spec, tag):
     log = os.path.join(args.out, tag + ".log")
+    junit = os.path.join(args.out, tag + ".junit.xml")
     spec = exclude_hidden(spec)
-    argv = [os.path.join(ROOT, args.bin, "tests", binary)] + ([spec] if spec else [])
+    argv = [os.path.join(ROOT, args.bin, "tests", binary)] + ([spec] if spec else []) + \
+        ["--reporter", "console", "--reporter", "junit::out=" + junit]
     rc, seconds = run_avgen(argv, log)
     verdict = [m.group(0) for m in grep_log(log, r"^(test cases:.*|All tests passed.*)$")]
     row = {"format": FORMAT, "kind": "suite", "binary": binary, "spec": spec, "exit": rc, "seconds": seconds,
            "verdict": verdict[-1] if verdict else None, **header(), "loadAfter": load_average(), "log": log}
+    # The skip count is a result (coordinator gate rule, 2026-11-28): on a full run it must equal the committed
+    # reference, and every skip is listed with its reason. More skips than the reference fail the run until explained.
+    skips = skipped_cases(junit)
+    m = re.search(r"(\d+) skipped", row["verdict"] or "")
+    row["skipped"] = int(m.group(1)) if m else 0
+    row["skippedCases"] = [{"name": n, "reason": r} for n, r in skips] if skips is not None else \
+        {"available": False, "reason": "no JUnit report"}
+    if full_run(spec):
+        ref = json.load(open(REFERENCE))["skips"].get(binary)
+        row["skipReference"] = ref
+        if ref is not None and row["skipped"] > ref:
+            row["skipExcess"] = row["skipped"] - ref
+            row["note"] = f"{row['skipped']} skipped against the reference {ref}: the gate fails until each is explained"
+            rc = rc or 3
     # An exit code with no verdict line is a crash; a verdict that disagrees with the exit code is a tooling fault.
     # Neither is a pass (docs/testing.md 11, 18).
     if verdict == [] and rc == 0:
         row["note"] = "exit 0 with no verdict line: not a pass"
     append(args.out, row)
-    print(f"{tag}: exit {rc}, {row['verdict']}, {seconds} s, lock {row['gpuLock']}")
+    print(f"{tag}: exit {rc}, {row['verdict']}, {seconds} s, lock {row['gpuLock']}"
+          + (f", SKIPS {row['skipped']} > reference {row['skipReference']}" if row.get("skipExcess") else ""))
+    if row.get("skipExcess") and isinstance(row["skippedCases"], list):
+        for c in row["skippedCases"]:
+            print(f"   skipped: {c['name']} -- {c['reason']}")
     return rc
 
 
@@ -575,6 +622,15 @@ def cmd_suite(args):
     require_lock(args, cpu_suite=True)
     os.makedirs(args.out, exist_ok=True)
     rcs = []
+    # The merge gate builds avgen_world_preview with the test binaries: test_rift generates the Rift with it, and without
+    # it those cases skip -- an excess skip that looks like a pass (coordinator gate rule, 2026-11-28).
+    preview = os.path.join(ROOT, args.bin, "tools", "avgen_world_preview")
+    if not os.path.isfile(preview):
+        print(f"run.py suite: {preview} is missing; build it with the test binaries "
+              f"(cmake --build {args.bin} --target avgen_world_preview)")
+        append(args.out, {"format": FORMAT, "kind": "suite", "exit": 4, "note": "avgen_world_preview missing",
+                          **header()})
+        return 4
     if args.which in ("cpu", "both"):
         if args.midi_protocol:
             # The CoreMIDI wildcard flake protocol: the suite without it, then it alone three times; all must pass.

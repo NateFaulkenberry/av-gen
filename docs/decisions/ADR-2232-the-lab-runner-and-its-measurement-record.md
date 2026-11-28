@@ -35,6 +35,11 @@ profile reported their 0 ms as the passes' cost.
      Every tag filter it passes ends in `~[.]` on each alternative (`[labs],[crowd]` -> `[labs]~[.],[crowd]~[.]`):
      Catch2 runs a hidden case whenever a filter names one of its tags, and a gate that ran an `[.investigate]` case
      read a false exit 42 (coordinator, 2026-11-28). `run.py --self-test` checks it; a CPU test runs that.
+   - `suite` is the merge gate's runner (coordinator, 2026-11-28): it refuses to start without
+     `build/<preset>/tools/avgen_world_preview` (test_rift generates the Rift with it; without it those cases skip),
+     writes a JUnit report beside the console log, and on a full run (the whole binary, or the binary minus named
+     exclusions) compares the skip count with `tools/labs/suite-reference.json` (29 CPU, 1 GPU today). More skips than
+     the reference fail the run, and every skipped case is listed with its reason.
 2. **Unwritten slots are reported as unwritten.** Each live-profile frame carries `unwritten` (the labels); the record
    carries `unwrittenSlots` (label, frames) in its JSON (always present, so an empty list is a statement) and a limits
    line naming them; the headless trace gains a last column `unwrittenSlots` (the count). The pass's 0 ms stays in the

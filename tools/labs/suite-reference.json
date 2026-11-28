@@ -1,0 +1,9 @@
+{
+ "format": "avgen-suite-reference",
+ "version": 1,
+ "_note": "The skip counts a full run of each test binary has on the owner's machine with the assets linked (tools/labs/run.py suite compares against these; ADR-2232). Raise one only with the reason, in the same commit as the change that adds the skip.",
+ "skips": {
+  "avgen_tests": 29,
+  "avgen_render_tests": 1
+ }
+}
