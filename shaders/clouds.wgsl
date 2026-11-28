@@ -1431,8 +1431,28 @@ fn fs_clouds_standin(in: VsOut) -> MarchOut {
         cover = clamp(0.5 + (s - height) / max(cu.sea3.x, 1e-3), 0.0, 1.0) * cu.sea.z * 2.0;
     }
     let alpha = clamp(cover, 0.0, 1.0) * (1.0 - smoothstep(0.6 * cu.march2.z, cu.march2.z, t));
+    // The march's own light terms, evaluated once at the hit with no self-shadowing: the key through its phase, the
+    // ambient, the glows (their falloff, unoccluded) and the haze. No light march, so a lit layer reads at roughly the
+    // march's value, which is what keeps the composition's brightness.
+    let cosT = dot(rd, cu.light.xyz);
+    let phase = mix(cPhase(cosT, cu.lightColor.w), cPhase(cosT, -0.25), 0.25) * 12.566371;
+    var glow = vec3<f32>(0.0);
+    let glowCount = u32(cu.boxMax.w + 0.5);
+    for (var g = 0u; g < glowCount; g = g + 1u) {
+        let gp = cu.glows[2u * g];
+        let v = gp.xyz - p;
+        let d2 = dot(v, v);
+        let r2 = gp.w * gp.w;
+        if (d2 >= 16.0 * r2) {
+            continue;
+        }
+        let fall = max(1.0 / (1.0 + d2 / r2) - 0.0588, 0.0) * 1.0625;
+        glow = glow + cu.glows[2u * g + 1u].rgb * fall;
+    }
+    glow = glow * cu.grid2.z;
     let ambient = mix(cu.ambientBottom.rgb, cu.ambientTop.rgb, select(0.35, 0.75, ro.y > height));
-    let lit = ambient + cu.lightColor.rgb * cu.light.w * max(cu.light.y, 0.0) * 0.35;
+    var lit = cu.lightColor.rgb * cu.light.w * phase + ambient + glow;
+    lit = mix(lit, cu.haze.rgb, 1.0 - exp(-t / max(cu.haze.w, 1.0)));
     out.colour = vec4<f32>(lit * alpha + sky * (1.0 - alpha), alpha);
     out.depth = vec4<f32>(t, axial, 0.0, 0.0);
     return out;
