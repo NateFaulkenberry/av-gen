@@ -23,6 +23,7 @@
 
 #include "core/error.hpp"
 #include "core/time.hpp"
+#include "rendering/draft.hpp"
 #include "rendering/render_quality.hpp"
 #include "rendering/volumetric_light_medium.hpp"
 
@@ -93,6 +94,14 @@ public:
 
     [[nodiscard]] Result<void> init();
     [[nodiscard]] Result<void> reload();
+
+    // ADR-2200: volumetric lighting in Draft. Reduced = the Preview tier's froxel grid (24 px froxels, 32 slices,
+    // one sample a froxel, 4 local lights: 80x45x32 at 1080p, ADR-2213), applied as a ceiling on the frame's
+    // quality settings, so it changes how finely the air is sampled and never what it is.
+    [[nodiscard]] static constexpr DraftDeclaration draftDeclaration() {
+        return {"volumetricLight", "Volumetric light", DraftTreatment::Reduced, "",
+                static_cast<std::uint8_t>(draftBit(DraftTreatment::Full) | draftBit(DraftTreatment::Reduced))};
+    }
 
     // Whether this scene's air is carried by the froxel grid, and if not, why.
     [[nodiscard]] static VolumetricLightDecline decline(const scene::Scene& scene) {

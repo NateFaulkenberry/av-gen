@@ -7,6 +7,7 @@
 #include "gpu/readback.hpp"
 #include "gpu/shader_library.hpp"
 #include "rendering/scene_renderer.hpp"
+#include "rendering/volumetric_light_renderer.hpp"
 #include "scene/scene.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -62,8 +63,8 @@ TEST_CASE("every heavy feature on a live renderer declares a valid Draft treatme
     rendering::SceneRenderer r(*ctx, shaders);
     REQUIRE(r.init().has_value());
     const auto decls = r.draftDeclarations();
-    // the Environments first (one each: a new one cannot compile without its declaration), then the four others
-    REQUIRE(decls.size() == r.environments().size() + 4);
+    // the Environments first (one each: a new one cannot compile without its declaration), then the five others
+    REQUIRE(decls.size() == r.environments().size() + 5);
     std::set<std::string> ids;
     for (std::size_t i = 0; i < decls.size(); ++i) {
         INFO("declaration " << i << ": " << std::string(decls[i].feature));
@@ -74,7 +75,7 @@ TEST_CASE("every heavy feature on a live renderer declares a valid Draft treatme
         }
     }
     CHECK(ids.size() == decls.size()); // ids are unique
-    for (const char* id : {"clouds", "volume", "shadows", "motionBlurDof", "crowd"}) {
+    for (const char* id : {"clouds", "volume", "volumetricLight", "shadows", "motionBlurDof", "crowd"}) {
         CHECK(ids.count(id) == 1);
     }
     CHECK(ctx->errorCount() == 0);
@@ -355,7 +356,8 @@ TEST_CASE("the crowd's Draft treatment removes the Crowd Lab agents' shadows and
     rendering::DraftRequest draft;
     draft.mode = rendering::ViewMode::Draft;
     draft.overrides = {{"shadows", rendering::DraftTreatment::Full}, {"volume", rendering::DraftTreatment::Full},
-                       {"motionBlurDof", rendering::DraftTreatment::Full}}; // the crowd's treatment alone
+                       {"motionBlurDof", rendering::DraftTreatment::Full},
+                       {"volumetricLight", rendering::DraftTreatment::Full}}; // the crowd's treatment alone
     r.setDraft(draft);
     auto inDraft = r.renderToImage(s, t, 320, 180);
     REQUIRE(inDraft.has_value());
@@ -370,5 +372,83 @@ TEST_CASE("the crowd's Draft treatment removes the Crowd Lab agents' shadows and
     const auto& after = composition->navigatedCrowd().state().pos;
     REQUIRE(after.size() == before.size());
     CHECK(std::equal(before.begin(), before.end(), after.begin()));
+    CHECK(ctx->errorCount() == 0);
+}
+
+// ---- A7 on volumetric lighting: Reduced is the Preview tier's froxel grid, a ceiling on the frame's settings; the
+// Volumetric Lab's dense-atmosphere case draws differently and says so, and Full gives the frame back.
+TEST_CASE("volumetric light's Draft treatment draws the preview grid and reports it",
+          "[gpu][renderer][draft][volumetric][adr2200]") {
+    const fs::path lab = fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "volumetric";
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SOURCE_DIR) / "shaders"});
+    std::ifstream in(lab / "e02-dense-atmosphere.scene.json");
+    nlohmann::json doc = nlohmann::json::parse(in);
+    assets::AssetRegistry registry{lab};
+    auto loaded = scene::Composition::fromJson(doc, registry);
+    REQUIRE(loaded.has_value());
+    auto composition = std::move(*loaded);
+    params::ParameterSet parameters;
+    params::Modulator modulator;
+    composition->attach(parameters, modulator);
+    composition->setViewport(320, 180);
+    signals::SignalBus bus;
+    FrameTime t{};
+    parameters.resetFinals();
+    composition->updateBehaviour(t, bus);
+    composition->update(t);
+    const scene::Scene s = composition->scene();
+    REQUIRE(rendering::VolumetricLightRenderer::active(s));
+
+    rendering::SceneRenderer r(*ctx, shaders);
+    REQUIRE(r.init().has_value());
+    r.setQualitySettings(rendering::QualitySettings::forTier(rendering::QualityTier::High));
+    auto full = r.renderToImage(s, t, 320, 180);
+    REQUIRE(full.has_value());
+
+    rendering::DraftRequest draft;
+    draft.mode = rendering::ViewMode::Draft;
+    draft.overrides = {{"shadows", rendering::DraftTreatment::Full}, {"volume", rendering::DraftTreatment::Full},
+                       {"motionBlurDof", rendering::DraftTreatment::Full}}; // volumetric light's treatment alone
+    CHECK(r.setDraft(draft).empty());
+    CHECK(r.draftTreatment("volumetricLight") == rendering::DraftTreatment::Reduced);
+    const rendering::QualitySettings& eff = r.effectiveQualitySettings();
+    CHECK(eff.volumetricLightTile >= 24.0f);
+    CHECK(eff.volumetricLightSlices <= 32u);
+    CHECK(eff.volumetricLightSubsamples == 1u);
+    auto reduced = r.renderToImage(s, t, 320, 180);
+    REQUIRE(reduced.has_value());
+    CHECK(gpu::hashImage(*reduced) != gpu::hashImage(*full)); // the picture says so
+    const auto state = r.draftState(s);
+    const auto row =
+        std::find_if(state.begin(), state.end(), [](const auto& f) { return f.feature == "volumetricLight"; });
+    REQUIRE(row != state.end());
+    CHECK(row->treatment == rendering::DraftTreatment::Reduced);
+    CHECK(row->detail == "preview grid");
+
+    // Full for it alone: the row goes and the frame is the High one again
+    draft.overrides.push_back({"volumetricLight", rendering::DraftTreatment::Full});
+    r.setDraft(draft);
+    const auto none = r.draftState(s);
+    CHECK(std::none_of(none.begin(), none.end(), [](const auto& f) { return f.feature == "volumetricLight"; }));
+
+    // the volume's StandIn beside the froxel apply: the march goes, the grid's air is still composited (the frame is
+    // not the one with volumetric lighting off), and Full is the frame again
+    draft.overrides = {{"shadows", rendering::DraftTreatment::Full}, {"volume", rendering::DraftTreatment::StandIn},
+                       {"motionBlurDof", rendering::DraftTreatment::Full},
+                       {"volumetricLight", rendering::DraftTreatment::Full}};
+    CHECK(r.setDraft(draft).empty());
+    auto standIn = r.renderToImage(s, t, 320, 180);
+    REQUIRE(standIn.has_value());
+    CHECK(r.stats().volume.steps == 0u); // no march
+    scene::Scene off = s;
+    off.environment.volumetricLight.enabled = false;
+    auto standInNoGrid = r.renderToImage(off, t, 320, 180);
+    REQUIRE(standInNoGrid.has_value());
+    CHECK(gpu::hashImage(*standIn) != gpu::hashImage(*standInNoGrid));
+    r.setDraft({});
+    auto back = r.renderToImage(s, t, 320, 180);
+    REQUIRE(back.has_value());
+    CHECK(gpu::hashImage(*back) == gpu::hashImage(*full));
     CHECK(ctx->errorCount() == 0);
 }
