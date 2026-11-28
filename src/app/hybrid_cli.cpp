@@ -8,6 +8,7 @@
 #include "app/render_settings.hpp"
 #include "core/log.hpp"
 #include "gpu/context.hpp"
+#include "pathtrace/denoise.hpp"
 #include "pathtrace/hybrid_frame.hpp"
 #include "pathtrace/snapshot.hpp"
 #include "rendering/scene_renderer.hpp"
@@ -78,8 +79,11 @@ int runHybridCommand(const AppOptions& options, const std::filesystem::path& exe
     if (options.ptDepth) trace.maxDepth = *options.ptDepth;
     if (options.ptSeed) trace.seed = *options.ptSeed;
     if (options.ptThreads) trace.threads = *options.ptThreads;
-    if (options.ptDenoise && *options.ptDenoise) {
-        log::error("hybrid: --pt-denoise is not available in a hybrid job yet (H5)");
+    // ADR-2259: denoise the traced surfaces (OIDN, ADR-353) before they are handed to the raster.
+    const bool denoise = options.ptDenoise ? *options.ptDenoise : trace.denoise;
+    if (denoise && !pathtrace::denoiseAvailable()) {
+        log::error("hybrid: denoising was asked for and this build has no denoiser; configure with "
+                   "-DAVGEN_PATHTRACE_DENOISE=ON (ADR-353)");
         return 2;
     }
 
@@ -174,15 +178,22 @@ int runHybridCommand(const AppOptions& options, const std::filesystem::path& exe
         }
         pathtrace::Framebuffer fb;
         if (auto r = tracer.render(snapshot, traceSettings, fb); !r) return r;
+        double denoiseSeconds = 0.0;
+        if (denoise) {
+            const auto d0 = std::chrono::steady_clock::now();
+            if (auto r = pathtrace::denoiseHoldout(fb); !r) return r;
+            denoiseSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - d0).count();
+        }
         auto frame = std::make_shared<const rendering::TracedFrame>(pathtrace::tracedFrameFrom(fb));
         const double traced = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         double w = 0.0;
         if (!acquire(lock, w)) return fail("hybrid: the GPU lock was not re-acquired within AVGEN_GPU_LOCK_TIMEOUT");
         traceSeconds += traced;
         waitSeconds += w;
-        log::info("hybrid: frame {} t={:.4f}s traced in {:.2f}s (bvh {:.0f} ms, render {:.0f} ms), lock wait {:.1f}s",
+        log::info("hybrid: frame {} t={:.4f}s traced in {:.2f}s (bvh {:.0f} ms, render {:.0f} ms, denoise {:.0f} ms), "
+                  "lock wait {:.1f}s",
                   frameIndex, time.renderTime, traced, tracer.stats().buildSeconds * 1000.0,
-                  tracer.stats().renderSeconds * 1000.0, w);
+                  tracer.stats().renderSeconds * 1000.0, denoiseSeconds * 1000.0, w);
         ++frameIndex;
         return renderer.setTracedFrame(std::move(frame));
     });
