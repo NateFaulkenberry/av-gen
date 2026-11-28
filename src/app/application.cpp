@@ -1666,6 +1666,9 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
             shell_.pendingLanding = *landing; // a project the person just created lands in Create (Edit, manual-only)
         }
     }
+    if (projectUi_ != nullptr) {
+        host.banners = ui::studio::projectBanners(*projectUi_, *store_, projectSurfaces_); // the shell's strip
+    }
     host.recentProjects = panel_->recentProjects;
     for (const auto& [topic, title] : {std::pair{"start/welcome", "Help Contents"},
                                        std::pair{"start/how-it-works", "How AV Gen Works"},

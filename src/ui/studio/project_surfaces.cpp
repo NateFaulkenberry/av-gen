@@ -523,65 +523,42 @@ void drawFailure(ProjectController& c, const AppState& state, const SurfaceHost&
     }
 }
 
-// ---- banners: a strip across the top of the workspace area ----
+// ---- banners: handed to the shell's strip between the project bar and the workspace ----
+// The shell (ADR-2293) lays the strip out so it takes its height from the work area: a banner pushes the
+// workspace down and never covers it. This builds the rows and their actions; it draws nothing itself.
 
-void drawBanners(ProjectController& c, StudioStore& store, const AppState& state, SurfaceState& ui) {
+} // namespace
+
+std::vector<shell::ShellBanner> projectBanners(ProjectController& c, StudioStore& store, SurfaceState& ui) {
+    std::vector<shell::ShellBanner> out;
+    const AppState state = c.appState();
     if (state.banners.empty() || state.phase != AppPhase::Project) {
-        return;
+        return out;
     }
-    const Palette& p = palette();
-    const ImGuiViewport* vp = ImGui::GetMainViewport();
-    const float row = ImGui::GetFrameHeightWithSpacing();
-    const float width = std::min(vp->WorkSize.x - 32.0f, 960.0f);
-    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + (vp->WorkSize.x - width) * 0.5f, vp->WorkPos.y + 6.0f));
-    ImGui::SetNextWindowSize(ImVec2(width, row * static_cast<float>(state.banners.size()) + 10.0f));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, p.raised);
-    ImGui::PushStyleColor(ImGuiCol_Border, p.borderStrong);
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-                                   ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
-                                   ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoNav;
-    if (ImGui::Begin("##studio-banners", nullptr, flags)) {
-        if (!ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
-            ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+    for (const Banner& b : state.banners) {
+        shell::ShellBanner row;
+        const bool warn = b.kind == BannerKind::Degraded || b.kind == BannerKind::ReadOnly;
+        row.tone = warn ? shell::ShellBanner::Tone::Warning : shell::ShellBanner::Tone::Info;
+        row.text = b.text;
+        switch (b.kind) {
+        case BannerKind::Example:
+        case BannerKind::ReadOnly:
+            row.actions.push_back({"Save a Copy...", [&c] { (void)c.save(); }});
+            break;
+        case BannerKind::Scratch:
+            row.actions.push_back({"Save as a Project...", [&ui] { openSaveAsSheet(ui, "Untitled"); }});
+            break;
+        case BannerKind::Degraded:
+            row.actions.push_back({"Review", [&store] { (void)store.setWorkspace(shell::WorkspaceId::Overview); }});
+            row.actions.push_back({"Dismiss", [&c] { c.dismissDegraded(); }});
+            break;
         }
-        for (const Banner& b : state.banners) {
-            ImGui::PushID(static_cast<int>(b.kind));
-            ImGui::AlignTextToFramePadding();
-            const bool warn = b.kind == BannerKind::Degraded || b.kind == BannerKind::ReadOnly;
-            ImGui::PushStyleColor(ImGuiCol_Text, warn ? p.warning : p.accent);
-            ImGui::TextUnformatted(warn ? kit::icon::kWarning : kit::icon::kInfo);
-            ImGui::PopStyleColor();
-            ImGui::SameLine();
-            ImGui::TextUnformatted(b.text.c_str());
-            ImGui::SameLine();
-            switch (b.kind) {
-            case BannerKind::Example:
-            case BannerKind::ReadOnly:
-                if (ImGui::SmallButton("Save a Copy...")) {
-                    (void)c.save();
-                }
-                break;
-            case BannerKind::Scratch:
-                if (ImGui::SmallButton("Save as a Project...")) {
-                    openSaveAsSheet(ui, "Untitled");
-                }
-                break;
-            case BannerKind::Degraded:
-                if (ImGui::SmallButton("Review")) {
-                    (void)store.setWorkspace(shell::WorkspaceId::Overview);
-                }
-                ImGui::SameLine();
-                if (ImGui::SmallButton("Dismiss")) {
-                    c.dismissDegraded();
-                }
-                break;
-            }
-            ImGui::PopID();
-        }
+        out.push_back(std::move(row));
     }
-    ImGui::End();
-    ImGui::PopStyleColor(2);
+    return out;
 }
+
+namespace {
 
 // ---- Opening ----
 
@@ -732,7 +709,6 @@ void drawProjectSurfaces(ProjectController& controller, StudioStore& store, Surf
     if (state.phase == AppPhase::Home && store.workspace.current == shell::WorkspaceId::Home) {
         drawHome(controller, state, ui, host);
     }
-    drawBanners(controller, store, state, ui);
     drawOpening(state);
     drawNewProjectSheet(controller, ui, host);
     drawSaveAsSheet(controller, ui, host);

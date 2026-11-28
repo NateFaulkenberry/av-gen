@@ -7,6 +7,7 @@
 // Sheets are app-modal through the shell's one ModalPolicy.
 
 #include "ui/kit/kit_logic.hpp"
+#include "ui/shell/shell.hpp"
 #include "ui/shell/workspaces.hpp"
 #include "ui/studio/home_model.hpp"
 #include "ui/studio/project_controller.hpp"
@@ -18,6 +19,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace avgen::ui::studio {
 
@@ -50,7 +52,10 @@ struct SurfaceState {
     bool saveAsSheet = false;
 };
 
-// Home, the banners, the Opening overlay and the sheets: after the shell has drawn, every frame.
+// The project banners (example, read-only, scratch, degraded) as rows for the shell's banner strip.
+std::vector<shell::ShellBanner> projectBanners(ProjectController& controller, StudioStore& store, SurfaceState& ui);
+
+// Home, the Opening overlay and the sheets: after the shell has drawn, every frame.
 void drawProjectSurfaces(ProjectController& controller, StudioStore& store, SurfaceState& ui, const SurfaceHost& host);
 
 // The shell's drawWorkspace hook for A1's workspaces (Overview). False when `id` is not one of them.
