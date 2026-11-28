@@ -1,0 +1,2126 @@
+{
+ "format": "avgen-scene",
+ "version": 1,
+ "name": "Integration Lab e01: crowd in light",
+ "camera": {
+  "mode": 1,
+  "position": [
+   0.0,
+   30.0,
+   34.0
+  ],
+  "target": [
+   0.0,
+   0.0,
+   -2.0
+  ],
+  "fov": 50.0,
+  "orbitSpeed": 0.0
+ },
+ "environment": {
+  "background": [
+   0.012,
+   0.014,
+   0.025
+  ],
+  "skyIntensity": 0.0,
+  "lightFromEnvironment": false,
+  "fogColor": [
+   0.4,
+   0.45,
+   0.6
+  ],
+  "volumeDensity": 0.012,
+  "fogHeightAmount": 1.0,
+  "fogHeight": 0.0,
+  "fogHeightFalloff": 0.12,
+  "volumeScattering": 1.0,
+  "volumeAbsorption": 0.4,
+  "volumeAnisotropy": 0.35,
+  "volumeMaxDistance": 120.0,
+  "volumeSteps": 48,
+  "shadowCascades": 2
+ },
+ "lights": [
+  {
+   "id": "moon",
+   "name": "moon",
+   "type": "directional",
+   "direction": [
+    0.35,
+    -0.8,
+    0.5
+   ],
+   "color": [
+    0.7,
+    0.78,
+    1.0
+   ],
+   "intensity": 1.2,
+   "castsShadow": true
+  },
+  {
+   "id": "spot-a",
+   "name": "spot-a",
+   "type": "spot",
+   "position": [
+    -14.0,
+    11.0,
+    -6.0
+   ],
+   "direction": [
+    0.0,
+    -1.0,
+    0.45
+   ],
+   "color": [
+    1.0,
+    0.45,
+    0.25
+   ],
+   "intensity": 900.0,
+   "range": 30.0,
+   "innerCone": 10.0,
+   "outerCone": 16.0,
+   "castsShadow": false,
+   "volumetric": 0.4
+  },
+  {
+   "id": "spot-b",
+   "name": "spot-b",
+   "type": "spot",
+   "position": [
+    -5.0,
+    11.0,
+    -6.0
+   ],
+   "direction": [
+    0.0,
+    -1.0,
+    0.45
+   ],
+   "color": [
+    0.3,
+    0.7,
+    1.0
+   ],
+   "intensity": 900.0,
+   "range": 30.0,
+   "innerCone": 10.0,
+   "outerCone": 16.0,
+   "castsShadow": false,
+   "volumetric": 0.4
+  },
+  {
+   "id": "spot-c",
+   "name": "spot-c",
+   "type": "spot",
+   "position": [
+    5.0,
+    11.0,
+    -6.0
+   ],
+   "direction": [
+    0.0,
+    -1.0,
+    0.45
+   ],
+   "color": [
+    1.0,
+    0.85,
+    0.4
+   ],
+   "intensity": 900.0,
+   "range": 30.0,
+   "innerCone": 10.0,
+   "outerCone": 16.0,
+   "castsShadow": false,
+   "volumetric": 0.4
+  },
+  {
+   "id": "spot-d",
+   "name": "spot-d",
+   "type": "spot",
+   "position": [
+    14.0,
+    11.0,
+    -6.0
+   ],
+   "direction": [
+    0.0,
+    -1.0,
+    0.45
+   ],
+   "color": [
+    0.75,
+    0.35,
+    1.0
+   ],
+   "intensity": 900.0,
+   "range": 30.0,
+   "innerCone": 10.0,
+   "outerCone": 16.0,
+   "castsShadow": false,
+   "volumetric": 0.4
+  }
+ ],
+ "navCellSize": 0.5,
+ "navBodyRadius": 0.3,
+ "cameraDirection": {
+  "cameras": [
+   {
+    "id": 1,
+    "name": "Main",
+    "autoDirector": false
+   },
+   {
+    "id": 2,
+    "name": "cam-overview",
+    "slug": "camoverview",
+    "placement": "free",
+    "position": [
+     0.0,
+     30.0,
+     34.0
+    ],
+    "target": [
+     0.0,
+     0.0,
+     -2.0
+    ],
+    "fov": 50.0,
+    "autoDirector": false
+   },
+   {
+    "id": 3,
+    "name": "cam-gate",
+    "slug": "camgate",
+    "placement": "free",
+    "position": [
+     -2.0,
+     1.6,
+     -9.0
+    ],
+    "target": [
+     0.0,
+     2.0,
+     6.0
+    ],
+    "fov": 55.0,
+    "autoDirector": false
+   },
+   {
+    "id": 4,
+    "name": "cam-perf",
+    "slug": "camperf",
+    "placement": "free",
+    "position": [
+     26.0,
+     18.0,
+     26.0
+    ],
+    "target": [
+     -2.0,
+     0.0,
+     -6.0
+    ],
+    "fov": 60.0,
+    "autoDirector": false
+   },
+   {
+    "id": 5,
+    "name": "cam-journey",
+    "slug": "camjourney",
+    "placement": "free",
+    "position": [
+     0.0,
+     2.2,
+     18.0
+    ],
+    "target": [
+     0.0,
+     1.8,
+     8.0
+    ],
+    "fov": 55.0,
+    "autoDirector": false
+   }
+  ],
+  "shots": [],
+  "default": 1,
+  "nextId": 6
+ },
+ "nodes": [
+  {
+   "name": "ground",
+   "kind": "terrain",
+   "position": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "terrain": {
+    "chunkSize": 32.0,
+    "resolution": 16,
+    "lodLevels": 2,
+    "lodDistance": 120.0,
+    "viewDistance": 400.0,
+    "shadowDistance": 120.0,
+    "skirtDepth": 0.5,
+    "groundMottle": false,
+    "groundGlow": 0.0
+   },
+   "world": {
+    "name": "integration-e01",
+    "seed": 2230,
+    "size": [
+     100.0,
+     100.0
+    ],
+    "baseHeight": 0.0,
+    "erosion": 0.0,
+    "seaLevel": -1000.0,
+    "layers": [
+     {
+      "frequency": 0.004,
+      "amplitude": 0.0
+     }
+    ],
+    "features": []
+   },
+   "material": {
+    "baseColor": [
+     0.16,
+     0.16,
+     0.18
+    ],
+    "roughness": 0.95,
+    "metallic": 0.0
+   }
+  },
+  {
+   "name": "pillar00",
+   "kind": "procedural",
+   "position": [
+    -29.4,
+    2.0,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.6,
+      4.0,
+      0.6
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.5,
+      0.48,
+      0.45
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "pillar01",
+   "kind": "procedural",
+   "position": [
+    -27.0,
+    2.0,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.6,
+      4.0,
+      0.6
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.5,
+      0.48,
+      0.45
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "pillar02",
+   "kind": "procedural",
+   "position": [
+    -24.6,
+    2.0,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.6,
+      4.0,
+      0.6
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.5,
+      0.48,
+      0.45
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "pillar03",
+   "kind": "procedural",
+   "position": [
+    -22.2,
+    2.0,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.6,
+      4.0,
+      0.6
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.5,
+      0.48,
+      0.45
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "pillar04",
+   "kind": "procedural",
+   "position": [
+    -19.8,
+    2.0,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.6,
+      4.0,
+      0.6
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.5,
+      0.48,
+      0.45
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "pillar05",
+   "kind": "procedural",
+   "position": [
+    -17.4,
+    2.0,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.6,
+      4.0,
+      0.6
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.5,
+      0.48,
+      0.45
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "pillar06",
+   "kind": "procedural",
+   "position": [
+    -15.0,
+    2.0,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.6,
+      4.0,
+      0.6
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.5,
+      0.48,
+      0.45
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "pillar07",
+   "kind": "procedural",
+   "position": [
+    -12.6,
+    2.0,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.6,
+      4.0,
+      0.6
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.5,
+      0.48,
+      0.45
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "pillar08",
+   "kind": "procedural",
+   "position": [
+    -10.2,
+    2.0,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.6,
+      4.0,
+      0.6
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.5,
+      0.48,
+      0.45
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "pillar09",
+   "kind": "procedural",
+   "position": [
+    -7.8,
+    2.0,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.6,
+      4.0,
+      0.6
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.5,
+      0.48,
+      0.45
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "pillar10",
+   "kind": "procedural",
+   "position": [
+    -5.4,
+    2.0,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.6,
+      4.0,
+      0.6
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.5,
+      0.48,
+      0.45
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "pillar11",
+   "kind": "procedural",
+   "position": [
+    -3.0,
+    2.0,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.6,
+      4.0,
+      0.6
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.5,
+      0.48,
+      0.45
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "pillar12",
+   "kind": "procedural",
+   "position": [
+    1.8,
+    2.0,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.6,
+      4.0,
+      0.6
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.5,
+      0.48,
+      0.45
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "pillar13",
+   "kind": "procedural",
+   "position": [
+    4.2,
+    2.0,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.6,
+      4.0,
+      0.6
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.5,
+      0.48,
+      0.45
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "pillar14",
+   "kind": "procedural",
+   "position": [
+    6.6,
+    2.0,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.6,
+      4.0,
+      0.6
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.5,
+      0.48,
+      0.45
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "pillar15",
+   "kind": "procedural",
+   "position": [
+    9.0,
+    2.0,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.6,
+      4.0,
+      0.6
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.5,
+      0.48,
+      0.45
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "pillar16",
+   "kind": "procedural",
+   "position": [
+    11.4,
+    2.0,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.6,
+      4.0,
+      0.6
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.5,
+      0.48,
+      0.45
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "pillar17",
+   "kind": "procedural",
+   "position": [
+    13.8,
+    2.0,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.6,
+      4.0,
+      0.6
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.5,
+      0.48,
+      0.45
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "pillar18",
+   "kind": "procedural",
+   "position": [
+    16.2,
+    2.0,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.6,
+      4.0,
+      0.6
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.5,
+      0.48,
+      0.45
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "pillar19",
+   "kind": "procedural",
+   "position": [
+    18.6,
+    2.0,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.6,
+      4.0,
+      0.6
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.5,
+      0.48,
+      0.45
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "pillar20",
+   "kind": "procedural",
+   "position": [
+    21.0,
+    2.0,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.6,
+      4.0,
+      0.6
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.5,
+      0.48,
+      0.45
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "pillar21",
+   "kind": "procedural",
+   "position": [
+    23.4,
+    2.0,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.6,
+      4.0,
+      0.6
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.5,
+      0.48,
+      0.45
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "pillar22",
+   "kind": "procedural",
+   "position": [
+    25.8,
+    2.0,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.6,
+      4.0,
+      0.6
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.5,
+      0.48,
+      0.45
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "pillar23",
+   "kind": "procedural",
+   "position": [
+    28.2,
+    2.0,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.6,
+      4.0,
+      0.6
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.5,
+      0.48,
+      0.45
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "lintel-w",
+   "kind": "procedural",
+   "position": [
+    -15.65,
+    4.2,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      28.7,
+      0.4,
+      0.8
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.5,
+      0.48,
+      0.45
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "lintel-e",
+   "kind": "procedural",
+   "position": [
+    15.65,
+    4.2,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      28.7,
+      0.4,
+      0.8
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.5,
+      0.48,
+      0.45
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "stage",
+   "kind": "procedural",
+   "position": [
+    0.0,
+    0.5,
+    -24.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      12.0,
+      1.0,
+      5.0
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.3,
+      0.3,
+      0.34
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "n00",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -3.0,
+    0.0,
+    10.0
+   ],
+   "rotation": [
+    0.0,
+    180.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "north"
+   }
+  },
+  {
+   "name": "n01",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -1.6,
+    0.0,
+    10.0
+   ],
+   "rotation": [
+    0.0,
+    180.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "north"
+   }
+  },
+  {
+   "name": "n02",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -0.2,
+    0.0,
+    10.0
+   ],
+   "rotation": [
+    0.0,
+    180.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "north"
+   }
+  },
+  {
+   "name": "n03",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    1.2,
+    0.0,
+    10.0
+   ],
+   "rotation": [
+    0.0,
+    180.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "north"
+   }
+  },
+  {
+   "name": "n04",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -3.0,
+    0.0,
+    11.4
+   ],
+   "rotation": [
+    0.0,
+    180.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "north"
+   }
+  },
+  {
+   "name": "n05",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -1.6,
+    0.0,
+    11.4
+   ],
+   "rotation": [
+    0.0,
+    180.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "north"
+   }
+  },
+  {
+   "name": "n06",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -0.2,
+    0.0,
+    11.4
+   ],
+   "rotation": [
+    0.0,
+    180.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "north"
+   }
+  },
+  {
+   "name": "n07",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    1.2,
+    0.0,
+    11.4
+   ],
+   "rotation": [
+    0.0,
+    180.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "north"
+   }
+  },
+  {
+   "name": "n08",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -3.0,
+    0.0,
+    12.8
+   ],
+   "rotation": [
+    0.0,
+    180.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "north"
+   }
+  },
+  {
+   "name": "n09",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -1.6,
+    0.0,
+    12.8
+   ],
+   "rotation": [
+    0.0,
+    180.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "north"
+   }
+  },
+  {
+   "name": "n10",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -0.2,
+    0.0,
+    12.8
+   ],
+   "rotation": [
+    0.0,
+    180.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "north"
+   }
+  },
+  {
+   "name": "n11",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    1.2,
+    0.0,
+    12.8
+   ],
+   "rotation": [
+    0.0,
+    180.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "north"
+   }
+  },
+  {
+   "name": "n12",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -3.0,
+    0.0,
+    14.2
+   ],
+   "rotation": [
+    0.0,
+    180.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "north"
+   }
+  },
+  {
+   "name": "n13",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -1.6,
+    0.0,
+    14.2
+   ],
+   "rotation": [
+    0.0,
+    180.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "north"
+   }
+  },
+  {
+   "name": "n14",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -0.2,
+    0.0,
+    14.2
+   ],
+   "rotation": [
+    0.0,
+    180.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "north"
+   }
+  },
+  {
+   "name": "n15",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    1.2,
+    0.0,
+    14.2
+   ],
+   "rotation": [
+    0.0,
+    180.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "north"
+   }
+  },
+  {
+   "name": "e00",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    18.0,
+    0.0,
+    -9.0
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "east"
+   }
+  },
+  {
+   "name": "e01",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    19.4,
+    0.0,
+    -9.0
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "east"
+   }
+  },
+  {
+   "name": "e02",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    20.8,
+    0.0,
+    -9.0
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "east"
+   }
+  },
+  {
+   "name": "e03",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    22.2,
+    0.0,
+    -9.0
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "east"
+   }
+  },
+  {
+   "name": "e04",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    18.0,
+    0.0,
+    -10.4
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "east"
+   }
+  },
+  {
+   "name": "e05",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    19.4,
+    0.0,
+    -10.4
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "east"
+   }
+  },
+  {
+   "name": "e06",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    20.8,
+    0.0,
+    -10.4
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "east"
+   }
+  },
+  {
+   "name": "e07",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    22.2,
+    0.0,
+    -10.4
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "east"
+   }
+  },
+  {
+   "name": "e08",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    18.0,
+    0.0,
+    -11.8
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "east"
+   }
+  },
+  {
+   "name": "e09",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    19.4,
+    0.0,
+    -11.8
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "east"
+   }
+  },
+  {
+   "name": "e10",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    20.8,
+    0.0,
+    -11.8
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "east"
+   }
+  },
+  {
+   "name": "e11",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    22.2,
+    0.0,
+    -11.8
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "east"
+   }
+  },
+  {
+   "name": "e12",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    18.0,
+    0.0,
+    -13.2
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "east"
+   }
+  },
+  {
+   "name": "e13",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    19.4,
+    0.0,
+    -13.2
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "east"
+   }
+  },
+  {
+   "name": "e14",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    20.8,
+    0.0,
+    -13.2
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "east"
+   }
+  },
+  {
+   "name": "e15",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    22.2,
+    0.0,
+    -13.2
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "east"
+   }
+  }
+ ],
+ "crowd": {
+  "walls": [
+   {
+    "points": [
+     [
+      -30.0,
+      0.0
+     ],
+     [
+      -1.3,
+      0.0
+     ]
+    ],
+    "thickness": 0.6,
+    "height": 4.0
+   },
+   {
+    "points": [
+     [
+      1.3,
+      0.0
+     ],
+     [
+      30.0,
+      0.0
+     ]
+    ],
+    "thickness": 0.6,
+    "height": 4.0
+   }
+  ],
+  "groups": [
+   {
+    "name": "north",
+    "radius": 0.3,
+    "speed": [
+     0.95,
+     1.15
+    ],
+    "speedBuckets": 3,
+    "maxSpeed": 1.6,
+    "neighbourDist": 3.0,
+    "maxNeighbours": 10,
+    "timeHorizon": 2.0,
+    "turnRate": 6.0,
+    "seed": 2301,
+    "gait": {
+     "walkSpeed": 1.0624,
+     "runSpeed": 2.2854,
+     "matchRate": true,
+     "rateMin": 0.5,
+     "rateMax": 1.6,
+     "blend": 0.2
+    },
+    "clips": {
+     "idle": "Idle",
+     "walk": "Walk",
+     "run": "Run"
+    }
+   },
+   {
+    "name": "east",
+    "radius": 0.3,
+    "speed": [
+     0.95,
+     1.15
+    ],
+    "speedBuckets": 3,
+    "maxSpeed": 1.6,
+    "neighbourDist": 3.0,
+    "maxNeighbours": 10,
+    "timeHorizon": 2.0,
+    "turnRate": 6.0,
+    "seed": 2302,
+    "gait": {
+     "walkSpeed": 1.0624,
+     "runSpeed": 2.2854,
+     "matchRate": true,
+     "rateMin": 0.5,
+     "rateMax": 1.6,
+     "blend": 0.2
+    },
+    "clips": {
+     "idle": "Idle",
+     "walk": "Walk",
+     "run": "Run"
+    }
+   }
+  ],
+  "schedule": [
+   {
+    "at": 1.0,
+    "group": "north",
+    "command": "goto",
+    "area": {
+     "center": [
+      0.0,
+      -18.0
+     ],
+     "halfExtents": [
+      5.0,
+      2.5
+     ]
+    },
+    "stagger": 1.0,
+    "face": [
+     0.0,
+     -24.0
+    ]
+   },
+   {
+    "at": 3.0,
+    "group": "east",
+    "command": "goto",
+    "area": {
+     "center": [
+      -18.0,
+      -11.0
+     ],
+     "halfExtents": [
+      3.0,
+      3.0
+     ]
+    },
+    "stagger": 1.0
+   }
+  ]
+ }
+}

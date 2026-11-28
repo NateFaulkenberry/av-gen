@@ -1,0 +1,635 @@
+{
+ "format": "avgen-project",
+ "version": 4,
+ "app": {
+  "name": "Integration Lab e01: crowd in light"
+ },
+ "assets": {
+  "scene": {
+   "kind": "composition",
+   "path": "e01-crowd-in-light.scene.json"
+  },
+  "audio": {
+   "path": "../../../assets/audio/lab-groove-120.wav"
+  }
+ },
+ "parameters": {},
+ "sources": [],
+ "routes": [
+  {
+   "source": "beat.pulse",
+   "target": "lights/spot-a/intensity",
+   "amount": 600.0,
+   "op": "add",
+   "polarity": "unipolar",
+   "chain": {
+    "attackMs": 0,
+    "decayMs": 250
+   }
+  },
+  {
+   "source": "beat.pulse",
+   "target": "lights/spot-b/intensity",
+   "amount": 600.0,
+   "op": "add",
+   "polarity": "unipolar",
+   "chain": {
+    "attackMs": 0,
+    "decayMs": 250
+   }
+  },
+  {
+   "source": "beat.pulse",
+   "target": "lights/spot-c/intensity",
+   "amount": 600.0,
+   "op": "add",
+   "polarity": "unipolar",
+   "chain": {
+    "attackMs": 0,
+    "decayMs": 250
+   }
+  },
+  {
+   "source": "beat.pulse",
+   "target": "lights/spot-d/intensity",
+   "amount": 600.0,
+   "op": "add",
+   "polarity": "unipolar",
+   "chain": {
+    "attackMs": 0,
+    "decayMs": 250
+   }
+  },
+  {
+   "source": "audio.bass",
+   "target": "scene/volumeDensity",
+   "amount": 0.01,
+   "op": "add",
+   "polarity": "unipolar",
+   "chain": {
+    "attackMs": 20,
+    "decayMs": 400
+   }
+  }
+ ],
+ "presets": [],
+ "timeline": {
+  "enabled": true,
+  "tracks": [
+   {
+    "target": "lights/spot-a/position",
+    "component": -1,
+    "enabled": true,
+    "timeBase": "seconds",
+    "mode": "replace",
+    "loopLength": 0.0,
+    "keys": [
+     {
+      "time": 0.0,
+      "value": [
+       -11.0,
+       11.0,
+       -2.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 4.0,
+      "value": [
+       -17.0,
+       11.0,
+       -10.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 8.0,
+      "value": [
+       -11.0,
+       11.0,
+       -2.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 12.0,
+      "value": [
+       -17.0,
+       11.0,
+       -10.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 16.0,
+      "value": [
+       -11.0,
+       11.0,
+       -2.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 20.0,
+      "value": [
+       -17.0,
+       11.0,
+       -10.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 24.0,
+      "value": [
+       -11.0,
+       11.0,
+       -2.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 28.0,
+      "value": [
+       -17.0,
+       11.0,
+       -10.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 32.0,
+      "value": [
+       -11.0,
+       11.0,
+       -2.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 36.0,
+      "value": [
+       -17.0,
+       11.0,
+       -10.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 40.0,
+      "value": [
+       -11.0,
+       11.0,
+       -2.0
+      ],
+      "interp": "linear"
+     }
+    ]
+   },
+   {
+    "target": "lights/spot-b/position",
+    "component": -1,
+    "enabled": true,
+    "timeBase": "seconds",
+    "mode": "replace",
+    "loopLength": 0.0,
+    "keys": [
+     {
+      "time": 0.0,
+      "value": [
+       -8.0,
+       11.0,
+       -2.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 4.0,
+      "value": [
+       -2.0,
+       11.0,
+       -10.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 8.0,
+      "value": [
+       -8.0,
+       11.0,
+       -2.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 12.0,
+      "value": [
+       -2.0,
+       11.0,
+       -10.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 16.0,
+      "value": [
+       -8.0,
+       11.0,
+       -2.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 20.0,
+      "value": [
+       -2.0,
+       11.0,
+       -10.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 24.0,
+      "value": [
+       -8.0,
+       11.0,
+       -2.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 28.0,
+      "value": [
+       -2.0,
+       11.0,
+       -10.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 32.0,
+      "value": [
+       -8.0,
+       11.0,
+       -2.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 36.0,
+      "value": [
+       -2.0,
+       11.0,
+       -10.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 40.0,
+      "value": [
+       -8.0,
+       11.0,
+       -2.0
+      ],
+      "interp": "linear"
+     }
+    ]
+   },
+   {
+    "target": "lights/spot-c/position",
+    "component": -1,
+    "enabled": true,
+    "timeBase": "seconds",
+    "mode": "replace",
+    "loopLength": 0.0,
+    "keys": [
+     {
+      "time": 0.0,
+      "value": [
+       8.0,
+       11.0,
+       -2.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 4.0,
+      "value": [
+       2.0,
+       11.0,
+       -10.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 8.0,
+      "value": [
+       8.0,
+       11.0,
+       -2.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 12.0,
+      "value": [
+       2.0,
+       11.0,
+       -10.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 16.0,
+      "value": [
+       8.0,
+       11.0,
+       -2.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 20.0,
+      "value": [
+       2.0,
+       11.0,
+       -10.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 24.0,
+      "value": [
+       8.0,
+       11.0,
+       -2.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 28.0,
+      "value": [
+       2.0,
+       11.0,
+       -10.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 32.0,
+      "value": [
+       8.0,
+       11.0,
+       -2.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 36.0,
+      "value": [
+       2.0,
+       11.0,
+       -10.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 40.0,
+      "value": [
+       8.0,
+       11.0,
+       -2.0
+      ],
+      "interp": "linear"
+     }
+    ]
+   },
+   {
+    "target": "lights/spot-d/position",
+    "component": -1,
+    "enabled": true,
+    "timeBase": "seconds",
+    "mode": "replace",
+    "loopLength": 0.0,
+    "keys": [
+     {
+      "time": 0.0,
+      "value": [
+       11.0,
+       11.0,
+       -2.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 4.0,
+      "value": [
+       17.0,
+       11.0,
+       -10.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 8.0,
+      "value": [
+       11.0,
+       11.0,
+       -2.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 12.0,
+      "value": [
+       17.0,
+       11.0,
+       -10.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 16.0,
+      "value": [
+       11.0,
+       11.0,
+       -2.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 20.0,
+      "value": [
+       17.0,
+       11.0,
+       -10.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 24.0,
+      "value": [
+       11.0,
+       11.0,
+       -2.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 28.0,
+      "value": [
+       17.0,
+       11.0,
+       -10.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 32.0,
+      "value": [
+       11.0,
+       11.0,
+       -2.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 36.0,
+      "value": [
+       17.0,
+       11.0,
+       -10.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 40.0,
+      "value": [
+       11.0,
+       11.0,
+       -2.0
+      ],
+      "interp": "linear"
+     }
+    ]
+   },
+   {
+    "target": "cameras/camjourney/position",
+    "component": -1,
+    "enabled": true,
+    "timeBase": "seconds",
+    "mode": "replace",
+    "loopLength": 0.0,
+    "keys": [
+     {
+      "time": 0.0,
+      "value": [
+       0.0,
+       2.2,
+       18.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 12.0,
+      "value": [
+       0.0,
+       2.2,
+       8.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 22.0,
+      "value": [
+       0.0,
+       2.2,
+       1.5
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 32.0,
+      "value": [
+       0.0,
+       2.4,
+       -8.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 40.0,
+      "value": [
+       0.0,
+       2.6,
+       -12.0
+      ],
+      "interp": "linear"
+     }
+    ]
+   },
+   {
+    "target": "cameras/camjourney/target",
+    "component": -1,
+    "enabled": true,
+    "timeBase": "seconds",
+    "mode": "replace",
+    "loopLength": 0.0,
+    "keys": [
+     {
+      "time": 0.0,
+      "value": [
+       0.0,
+       1.8,
+       8.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 12.0,
+      "value": [
+       0.0,
+       1.8,
+       -2.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 22.0,
+      "value": [
+       0.0,
+       1.6,
+       -8.5
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 32.0,
+      "value": [
+       0.0,
+       1.2,
+       -18.0
+      ],
+      "interp": "linear"
+     },
+     {
+      "time": 40.0,
+      "value": [
+       0.0,
+       1.2,
+       -22.0
+      ],
+      "interp": "linear"
+     }
+    ]
+   }
+  ],
+  "cues": []
+ },
+ "render": {
+  "width": 960,
+  "height": 540,
+  "fps": 30,
+  "output": "sequence",
+  "duration": 40.0
+ }
+}
