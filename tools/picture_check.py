@@ -27,6 +27,8 @@ mean absolute channel change (in levels), the largest change and where the chang
   DIFFERS  anything more. Exit 1 if any frame DIFFERS, 0 otherwise, 2 if the captures do not match up.
 A seeded 2% exposure change is DIFFERS on every frame; a clean re-capture of the same build is SAME (Rift: WITHIN,
 1 level; docs/testing.md).
+`capture --labs <key,...>` (ADR-2233) also captures one frame per runnable lab case through `avgen --lab-case` -- the
+case's own fixture, time, size, tier and camera -- under `lab-<key>/case-<n>.png`; `compare` treats them as frames.
 `--heatmaps` writes a difference image beside each DIFFERS frame in the store (white = the largest change).
 """
 import argparse
@@ -75,7 +77,7 @@ def capture(a):
     out = os.path.join(store, a.label)
     if os.path.exists(out):
         sys.exit("%s already exists; pick another --label or delete it" % out)
-    names = list(SCENES) if not a.scenes else a.scenes.split(",")
+    names = (list(SCENES) if not a.scenes else a.scenes.split(",")) if (a.scenes or not a.labs) else []
     avgen = os.path.join(os.path.abspath(a.bin), "src", "avgen")
     if not os.path.exists(avgen):
         sys.exit("no avgen at %s" % avgen)
@@ -118,6 +120,36 @@ def capture(a):
                 shutil.move(os.path.join(tmp, pngs[0]), dest)
                 manifest["frames"].setdefault(scene, []).append(os.path.basename(dest))
                 print("   %s %.2f s -> %s" % (scene, t, dest))
+            shutil.rmtree(tmp, ignore_errors=True)
+    # ADR-2233: lab cases. One frame per runnable case through `--lab-case` (its fixture, time, size, tier and camera),
+    # stored under `lab-<key>/case-<n>.png` and compared exactly like a scene's frames.
+    for key in (a.labs.split(",") if a.labs else []):
+        cases_file = os.path.join(ROOT, "examples", "labs", key, "cases.json")
+        if not os.path.exists(cases_file):
+            print("-- lab %s SKIPPED: no %s" % (key, cases_file))
+            failed.append("lab-" + key)
+            continue
+        os.makedirs(os.path.join(out, "lab-" + key), exist_ok=True)
+        for case in json.load(open(cases_file))["cases"]:
+            n = case["number"]
+            if case.get("blockedBy"):
+                print("   lab %s case %d: blocked (%s), not captured" % (key, n, case["blockedBy"]))
+                continue
+            tmp = tempfile.mkdtemp(prefix="avgen-picture-")
+            log = os.path.join(out, "lab-" + key, "case-%d.log" % n)
+            with open(log, "w") as f:
+                rc = subprocess.run([os.path.join(ROOT, "tools", "gpu-lock.sh"), avgen, "--headless", "--lab-case",
+                                     "%s:%d" % (key, n), "--render", tmp + "/"], cwd=ROOT, env=env, stdout=f,
+                                    stderr=subprocess.STDOUT).returncode
+            pngs = sorted(p for p in os.listdir(tmp) if p.endswith(".png"))
+            dest = os.path.join(out, "lab-" + key, "case-%d.png" % n)
+            if rc != 0 or len(pngs) != 1:
+                print("   lab %s case %d: FAILED (exit %d, %d frame(s)); see %s" % (key, n, rc, len(pngs), log))
+                failed.append("%s:%d" % (key, n))
+            else:
+                shutil.move(os.path.join(tmp, pngs[0]), dest)
+                manifest["frames"].setdefault("lab-" + key, []).append(os.path.basename(dest))
+                print("   lab %s case %d -> %s" % (key, n, dest))
             shutil.rmtree(tmp, ignore_errors=True)
     manifest["failed"] = failed
     with open(os.path.join(out, "manifest.json"), "w") as f:
@@ -224,6 +256,8 @@ def main():
     c.add_argument("--label", required=True)
     c.add_argument("--bin", default=os.path.join(ROOT, "build", "release"))
     c.add_argument("--scenes", help="comma-separated subset of: " + ", ".join(SCENES))
+    c.add_argument("--labs", help="comma-separated lab keys: capture each runnable case's frame (ADR-2233); "
+                                   "without --scenes, only the labs")
     c.add_argument("--size", default="960x540")
     c.add_argument("--tier", help="render tier (default: each project's own render settings)")
     c.add_argument("--quality-arm", help="quality arms (the --ab names, comma separated) applied to every render")

@@ -6,6 +6,9 @@
         lab=volumetric:3 --reps 3 --out <dir>                                       # interleaved GPU benchmark
     python3 tools/labs/run.py noise <specs...> --reps 3 --out <dir>                 # the same, read as a noise floor
     python3 tools/labs/run.py stats <dir>/results.json                              # re-read a run
+    python3 tools/labs/run.py paths integration:106 --out <dir>                     # every headless path (ADR-2233)
+    python3 tools/labs/run.py gate --ref <main build>/src/avgen --out <dir>          # set R md5s: the Stage C gate
+    python3 tools/labs/run.py noise $(python3 tools/labs/run.py --print-set-r-noise) --reps 3 --out <dir>
 
 Every row is `avgen-lab-run/1`, appended to <out>/results.json with the run's header (pwd, HEAD, dirty count, load).
 
@@ -366,6 +369,143 @@ def cmd_noise(args):
     return 1 if any(r["exit"] != 0 for r in rows) else 0
 
 
+def case_by_spec(spec):
+    lab, n = spec.split(":")
+    case = next((c for c in load_cases(lab) if c["number"] == int(n)), None)
+    if case is None:
+        sys.exit(f"run.py: no case {spec}")
+    return lab, int(n), case
+
+
+def film_flags(case):
+    """The case as flags, WITHOUT its camera: the frame every path can draw today (the API's camera input is ADR-2206)."""
+    fx = case["fixture"]
+    argv = ["--headless", "--composition" if fx.endswith(".scene.json") else "--project", fx,
+            "--size", f"{case['size'][0]}x{case['size'][1]}", "--fps", f"{case.get('fps', 60):g}",
+            "--range", f"{case['timeSeconds']:g}:{case['timeSeconds']:g}"]
+    if case.get("tier"):
+        argv += ["--tier", case["tier"]]
+    return argv
+
+
+def png_md5(path):
+    with open(path, "rb") as f:
+        return hashlib.md5(f.read()).hexdigest()
+
+
+def cmd_paths(args):
+    """ADR-2233: one lab case through every public headless path. The offline paths must agree byte for byte (the CLI's
+    seek, the API's seek and its play); the live paths are another image by design and must run clean."""
+    require_lock(args)
+    os.makedirs(args.out, exist_ok=True)
+    lab, n, case = case_by_spec(args.case)
+    tag = f"{lab}-{n}"
+    hdr = header()
+    w, h = case["size"]
+    fps = case.get("fps", 60)
+    t = case["timeSeconds"]
+    fx = os.path.join(ROOT, case["fixture"])
+    out = os.path.abspath(args.out)
+    results = {}
+    # 1. the CLI's render job (it seeks), film camera
+    d = os.path.join(out, tag + "-cli")
+    rc, sec = run_avgen([avgen_binary(args)] + film_flags(case) + ["--render", d], d + ".log")
+    pngs = sorted(f for f in os.listdir(d) if f.endswith(".png")) if os.path.isdir(d) else []
+    results["cli-seek"] = {"exit": rc, "seconds": sec, "md5": png_md5(os.path.join(d, pngs[0])) if pngs else None}
+    # 2, 3. the API through `avgen call`, seeking and playing
+    for history in ("seek", "play"):
+        png = os.path.join(out, f"{tag}-api-{history}.png")
+        calls = os.path.join(out, f"{tag}-api-{history}.calls.json")
+        with open(calls, "w") as f:
+            json.dump([{"tool": "render.capture", "arguments": {"time": t, "fps": fps, "width": w, "height": h,
+                                                                "history": history, "path": png}},
+                       {"tool": "job.wait", "arguments": {"id": "job-1", "timeoutMs": 1800000}}], f)
+        rc, sec = run_avgen([avgen_binary(args), "call", "--calls", calls, "--project", fx, "--write-root", out],
+                            os.path.join(out, f"{tag}-api-{history}.log"))
+        results["api-" + history] = {"exit": rc, "seconds": sec, "md5": png_md5(png) if os.path.exists(png) else None}
+    # 4. the live profile, headless (live quality levels: a different image, run for its exit code and its errors)
+    live = os.path.join(out, tag + "-live.png")
+    argv = [avgen_binary(args), "--live-profile", "--mode", "headless",
+            "--composition" if fx.endswith(".scene.json") else "--project", fx, "--size", f"{w}x{h}",
+            "--target-fps", "30", "--start", f"{t:g}", "--warmup-frames", "10", "--measure", "1", "--quality", "low",
+            "--no-audio", "--no-text", "--capture", live]
+    log = os.path.join(out, tag + "-live.log")
+    rc, sec = run_avgen(argv, log)
+    results["live-profile-low"] = {"exit": rc, "seconds": sec,
+                                   "gpuValidationErrors": sum(1 for _ in grep_log(log, r"wgpu validation"))}
+    offline = [results[k]["md5"] for k in ("cli-seek", "api-seek", "api-play")]
+    row = {"format": FORMAT, "kind": "paths", "case": args.case, "camera": "film (the API's camera input is ADR-2206)",
+           **hdr, "paths": results, "offlineAgree": offline[0] is not None and len(set(offline)) == 1,
+           "seekEqualsPlay": results["api-seek"]["md5"] is not None and
+                             results["api-seek"]["md5"] == results["api-play"]["md5"],
+           "liveClean": results["live-profile-low"]["exit"] == 0 and
+                        results["live-profile-low"]["gpuValidationErrors"] == 0}
+    append(args.out, row)
+    print(f"{args.case}: offline paths agree {row['offlineAgree']} (seek = play {row['seekEqualsPlay']}), "
+          f"live clean {row['liveClean']}: {json.dumps(results)}")
+    return 0 if row["offlineAgree"] and row["liveClean"] else 1
+
+
+# ---- set R: the Stage C merge gate's reference scenes (Stage A report 3.8) ---------------------------------------------
+#
+# Film md5s, main against branch, at 960x540 and 30 fps: Neon Dreams over three ranges plus Liminal, Cel Dream and the
+# Audio Response Lab (the Draft addendum's A6 set). `[generated]` entries are skipped with a reason when absent.
+SET_R = [
+    ("nd-8", "examples/neon-dreams/scene/neon-dreams.json", "8:9", True),
+    ("nd-25", "examples/neon-dreams/scene/neon-dreams.json", "25:26.5", True),
+    ("nd-45", "examples/neon-dreams/scene/neon-dreams.json", "45:46.5", True),
+    ("liminal", "examples/liminal/liminal.json", "10:12", False),
+    ("cel", "examples/sonic-abstract/cel-dream.json", "10:12", False),
+    ("arl", "examples/audio-response-lab/audio-response-lab.json", "2:4", False),
+]
+# The noise-floor set: name=project@start, as `noise` takes them.
+SET_R_NOISE = ["nd=examples/neon-dreams/scene/neon-dreams.json@45", "liminal=examples/liminal/liminal.json@20",
+               "arl=examples/audio-response-lab/audio-response-lab.json@20",
+               "cel=examples/sonic-abstract/cel-dream.json@20", "glowmere=examples/world/terrain.json@20",
+               "rainbow=examples/rainbow-world/rainbow-world.json@60",
+               "mg=examples/musical-geography/musical-geography-live.json@60"]
+
+
+def frame_md5s(folder):
+    return [d["md5"] for d in file_digests(folder) if d["file"].endswith(".png")]
+
+
+def cmd_gate(args):
+    """Set R, film md5s: every frame the branch draws must equal main's. Exit 0 only if every scene is IDENTICAL."""
+    require_lock(args)
+    os.makedirs(args.out, exist_ok=True)
+    hdr = header()
+    ref = os.path.abspath(args.ref)
+    if not os.path.isfile(ref):
+        sys.exit(f"run.py gate: no reference binary at {ref}; build main and point --ref at its src/avgen")
+    ok = True
+    for name, project, rng, generated in SET_R:
+        row = {"format": FORMAT, "kind": "gate-md5", "scene": name, "project": project, "range": rng, **hdr,
+               "ref": ref, "refVersion": subprocess.run([ref, "--version"], capture_output=True, text=True).stdout.strip()}
+        if not os.path.exists(os.path.join(ROOT, project)):
+            row.update({"available": False, "verdict": "NOT RUN",
+                        "reason": f"{project} is absent (generated: tools/link-generated-scenes.sh)"})
+            append(args.out, row)
+            print(f"{name}: NOT RUN ({row['reason']})")
+            ok = ok and not args.require_all
+            continue
+        md5 = {}
+        for arm, binary in (("ref", ref), ("new", avgen_binary(args))):
+            d = os.path.join(os.path.abspath(args.out), f"{name}-{arm}")
+            rc, sec = run_avgen([binary, "--headless", "--project", project, "--render", d, "--format", "png",
+                                 "--range", rng, "--size", "960x540", "--fps", "30"], d + ".log")
+            row[f"exit{arm.title()}"] = rc
+            md5[arm] = frame_md5s(d)
+        same = bool(md5["new"]) and md5["new"] == md5["ref"]
+        row.update({"frames": len(md5["new"]), "verdict": "IDENTICAL" if same else "DIFFERENT",
+                    "firstDifferentFrame": next((i for i, (a, b) in enumerate(zip(md5["ref"], md5["new"])) if a != b),
+                                                None)})
+        ok = ok and same and row["exitRef"] == 0 and row["exitNew"] == 0
+        append(args.out, row)
+        print(f"{name}: {row['verdict']} ({row['frames']} frames), exits ref {row['exitRef']} new {row['exitNew']}")
+    return 0 if ok else 1
+
+
 MIDI_WILDCARD = "MidiInput with a wildcard filter auto-connects sources that appear later"
 
 
@@ -443,9 +583,23 @@ def main(argv=None):
     t.add_argument("--filter", help="a Catch2 spec (tags are safer than names: a comma splits a name)")
     t.add_argument("--out", required=True)
     t.set_defaults(func=cmd_suite)
+    pa = sub.add_parser("paths", help="one lab case through every public headless path (ADR-2233)")
+    pa.add_argument("case", help="<lab>:<number>")
+    pa.add_argument("--out", required=True)
+    pa.set_defaults(func=cmd_paths)
+    g = sub.add_parser("gate", help="set R film md5s, main (--ref) against this build (the Stage C merge gate)")
+    g.add_argument("--ref", required=True, help="main's avgen binary")
+    g.add_argument("--require-all", action="store_true", help="an absent generated scene fails the gate")
+    g.add_argument("--out", required=True)
+    g.set_defaults(func=cmd_gate)
     s = sub.add_parser("stats", help="re-read a results.json")
     s.add_argument("results")
     s.set_defaults(func=cmd_stats)
+    if argv is None:
+        argv = sys.argv[1:]
+    if "--print-set-r-noise" in argv:  # the noise-floor set, for a shell
+        print(" ".join(SET_R_NOISE))
+        return 0
     args = p.parse_args(argv)
     return args.func(args)
 
