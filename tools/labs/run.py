@@ -520,8 +520,34 @@ def cmd_gate(args):
 MIDI_WILDCARD = "MidiInput with a wildcard filter auto-connects sources that appear later"
 
 
+def exclude_hidden(spec):
+    """Every TAG filter excludes hidden cases (coordinator rule, 2026-11-28).
+
+    Catch2 runs a hidden case (`[.]`, `[.perf]`, `[.investigate]`) whenever a filter names one of its tags: Agent 2's
+    `[particles]` filter ran the `[.investigate]` particle seek case, which fails by design, and the gate read a false
+    exit 42. A comma is OR between test specs and juxtaposition is AND within one, so `~[.]` goes on every alternative:
+    `[labs],[crowd]` -> `[labs]~[.],[crowd]~[.]`. A name filter (no `[`) and an empty filter (the full run, which never
+    runs hidden cases) are left alone, and an alternative that already says `~[.]` is not doubled."""
+    if not spec or "[" not in spec:
+        return spec
+    return ",".join(part if "~[.]" in part.replace(" ", "") else part + "~[.]" for part in spec.split(","))
+
+
+def self_test():
+    cases = {"[labs]": "[labs]~[.]", "[labs],[crowd]": "[labs]~[.],[crowd]~[.]", "[gpu][headless-paths]":
+             "[gpu][headless-paths]~[.]", "[particles]~[.]": "[particles]~[.]", "": "", None: None,
+             "a crowd under orders costs*": "a crowd under orders costs*", "~" + "x": "~x",
+             "[a]~[.],[b]": "[a]~[.],[b]~[.]"}
+    bad = [(k, exclude_hidden(k), v) for k, v in cases.items() if exclude_hidden(k) != v]
+    for k, got, want in bad:
+        print(f"exclude_hidden({k!r}) = {got!r}, want {want!r}")
+    print("run.py self-test: " + ("FAILED" if bad else f"{len(cases)} cases passed"))
+    return 1 if bad else 0
+
+
 def suite_run(args, binary, spec, tag):
     log = os.path.join(args.out, tag + ".log")
+    spec = exclude_hidden(spec)
     argv = [os.path.join(ROOT, args.bin, "tests", binary)] + ([spec] if spec else [])
     rc, seconds = run_avgen(argv, log)
     verdict = [m.group(0) for m in grep_log(log, r"^(test cases:.*|All tests passed.*)$")]
@@ -610,6 +636,8 @@ def main(argv=None):
     s.set_defaults(func=cmd_stats)
     if argv is None:
         argv = sys.argv[1:]
+    if "--self-test" in argv:  # the pure helpers, for tests/unit/test_lab_runner.cpp
+        return self_test()
     if "--print-set-r-noise" in argv:  # the noise-floor set, for a shell
         print(" ".join(SET_R_NOISE))
         return 0
