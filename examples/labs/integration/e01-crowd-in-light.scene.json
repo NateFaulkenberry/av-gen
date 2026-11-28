@@ -39,7 +39,12 @@
   "volumeAnisotropy": 0.35,
   "volumeMaxDistance": 120.0,
   "volumeSteps": 48,
-  "shadowCascades": 2
+  "shadowCascades": 2,
+  "shadowRange": 80.0,
+  "volumetricLight": {
+   "enabled": true,
+   "distance": 120.0
+  }
  },
  "lights": [
   {
@@ -48,16 +53,17 @@
    "type": "directional",
    "direction": [
     0.35,
-    -0.8,
-    0.5
+    -0.55,
+    0.75
    ],
    "color": [
     0.7,
     0.78,
     1.0
    ],
-   "intensity": 1.2,
-   "castsShadow": true
+   "intensity": 2.0,
+   "castsShadow": true,
+   "volumetric": 1.0
   },
   {
    "id": "spot-a",
@@ -83,7 +89,7 @@
    "innerCone": 10.0,
    "outerCone": 16.0,
    "castsShadow": false,
-   "volumetric": 0.4
+   "volumetric": 1.0
   },
   {
    "id": "spot-b",
@@ -109,7 +115,7 @@
    "innerCone": 10.0,
    "outerCone": 16.0,
    "castsShadow": false,
-   "volumetric": 0.4
+   "volumetric": 1.0
   },
   {
    "id": "spot-c",
@@ -135,7 +141,7 @@
    "innerCone": 10.0,
    "outerCone": 16.0,
    "castsShadow": false,
-   "volumetric": 0.4
+   "volumetric": 1.0
   },
   {
    "id": "spot-d",
@@ -161,7 +167,7 @@
    "innerCone": 10.0,
    "outerCone": 16.0,
    "castsShadow": false,
-   "volumetric": 0.4
+   "volumetric": 1.0
   }
  ],
  "navCellSize": 0.5,

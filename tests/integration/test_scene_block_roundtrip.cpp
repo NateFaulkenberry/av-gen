@@ -105,14 +105,13 @@ TEST_CASE("scene block round trip: crowd (the Integration Lab's e01 block)", "[s
                               {"/schedule/1/at", 3.0}});
 }
 
-TEST_CASE("scene block round trip: environment.volumetricLight (Agent 2; runs when the block lands)",
+TEST_CASE("scene block round trip: environment.volumetricLight (volumetrics B0/B1, ADR-2210)",
           "[scene][roundtrip][volumetrics][adr2230]") {
-    // The shape Agent 2's research report section 6.4 names. When the block lands, its author replaces this sample with
-    // the committed lab fixture's block (examples/labs/volumetric) and the values that must survive.
-    json doc = {{"format", "avgen-scene"}, {"version", 1}, {"name", "rt"}, {"nodes", json::array()},
-                {"environment", {{"volumetricLight", {{"enabled", true}, {"density", 120.0}, {"anisotropy", 0.4}}}}}};
-    checkSceneBlockRoundTrip("volumetricLight", "/environment/volumetricLight", doc, fs::path(AVGEN_SOURCE_DIR),
-                             {{"/density", 120.0}, {"/anisotropy", 0.4}});
+    // The committed Volumetric Lighting Lab's first environment, as authored: its block must survive a save untouched.
+    const fs::path dir = fs::path(AVGEN_SOURCE_DIR) / "examples/labs/volumetric";
+    const json doc = readJson(dir / "e01-light-shafts.scene.json");
+    checkSceneBlockRoundTrip("volumetricLight", "/environment/volumetricLight", doc, dir,
+                             {{"/enabled", true}, {"/distance", 160.0}});
 }
 
 TEST_CASE("scene block round trip: a fogVolume effect (Agent 2; runs when the kind lands)",

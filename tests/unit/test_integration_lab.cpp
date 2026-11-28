@@ -83,8 +83,8 @@ TEST_CASE("integration lab: every case names a fixture camera, and the blocked o
         CHECK(!c.cameraName.empty());
         blocked += c.runnable() ? 0 : 1;
     }
-    CHECK(numbers == std::set<int>{101, 102, 103, 104, 105, 106, 107});
-    CHECK(blocked == 3); // 101 (shadowed volumetric lighting), 105 (a routable crowd parameter), 107 (the Draft view)
+    CHECK(numbers == std::set<int>{101, 102, 103, 104, 105, 106, 107, 108});
+    CHECK(blocked == 3); // 105 (a routable crowd parameter), 107 (the Draft view), 108 (shadowed local-light scattering)
 }
 
 TEST_CASE("integration lab: with the groove present, the project hears it", "[labs][integration][adr2230][generated]") {
