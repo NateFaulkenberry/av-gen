@@ -210,7 +210,7 @@ TEST_CASE("the crowd block's surface round-trips and builds a navmesh in the com
 TEST_CASE("Neon Dreams' navmesh: cold build and cache load", "[.neon][navmesh][perf][adr2221]") {
     const char* env = std::getenv("AVGEN_ND_SCENE");
     if (env == nullptr || !fs::exists(env)) {
-        SKIP("set AVGEN_ND_SCENE to a generated neon-dreams.scene.json (local only)");
+        SKIP("set AVGEN_ND_SCENE to a generated neon-dreams.scene.json with no crowd block (local only)");
     }
     CacheDir cache;
     assets::AssetRegistry registry{fs::path(env).parent_path()};
@@ -221,6 +221,9 @@ TEST_CASE("Neon Dreams' navmesh: cold build and cache load", "[.neon][navmesh][p
     (*loaded)->attach(parameters, modulator); // the flatten
     const scene::Scene& sc = (*loaded)->scene();
     REQUIRE_FALSE(sc.procedurals.empty());
+    // A scene whose crowd block asks for a navmesh builds (and caches) it during the flatten above, and the
+    // "cold" build below would then be a cache load. Time the plain scene.
+    REQUIRE((*loaded)->navMesh() == nullptr);
     const auto t0 = std::chrono::steady_clock::now();
     const nav::NavGeometry g = nav::gatherNavGeometry(sc, 3000.0f);
     const double gatherMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
