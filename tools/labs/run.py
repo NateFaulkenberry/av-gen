@@ -221,6 +221,13 @@ def append(out_dir, row):
 
 # ---- commands --------------------------------------------------------------------------------------------------------
 
+# Labs whose frame at t still depends on whether the engine played or sought there (ADR-2233's [gpu][headless-paths]
+# test fails on them: the crowd's drawn pose or position, 0.5-1% of pixels, reported to Agent 3 on 2026-11-28). Their
+# cases are rendered by PLAYING from 0 -- `--range 0:t`, keeping the last frame -- until that is fixed, so a case's
+# reference does not depend on the bug. Remove a lab from here in the commit that makes its seek equal its play.
+PLAY_FROM_ZERO = {"crowd", "integration"}
+
+
 def cmd_cases(args):
     require_lock(args)
     os.makedirs(args.out, exist_ok=True)
@@ -239,14 +246,22 @@ def cmd_cases(args):
             continue
         frames = os.path.join(args.out, tag)
         argv = [avgen_binary(args), "--headless", "--lab-case", f"{args.lab}:{n}", "--render", frames]
+        play = args.lab in PLAY_FROM_ZERO and case.get("timeSeconds", 0.0) > 0.0
+        if play:
+            fps = case.get("fps", 60.0)
+            t = case["timeSeconds"]
+            argv += ["--range", f"0:{t + 0.5 / fps:.6f}"]  # every frame from 0 up to and including t; the last is t
         if args.camera:
             argv += ["--camera", args.camera]
         rc, seconds = run_avgen(argv, os.path.join(args.out, tag + ".log"))
         hashes = [m.group(1) for m in grep_log(os.path.join(args.out, tag + ".log"), r"sequence hash ([0-9a-f]{16})")]
         camera = [m.group(1) for m in grep_log(os.path.join(args.out, tag + ".log"), r"render: through (.*)$")]
+        digests = file_digests(frames)
+        if play:
+            digests = [d for d in digests if d["file"].endswith(".png")][-1:]  # the frame at t
         row.update({"argv": argv[1:], "exit": rc, "seconds": seconds, "sequenceHash": hashes[-1] if hashes else None,
-                    "camera": camera[-1] if camera else "film", "frames": file_digests(frames),
-                    "loadAfter": load_average()})
+                    "camera": camera[-1] if camera else "film", "frames": digests,
+                    "history": "play from 0 (PLAY_FROM_ZERO)" if play else "seek", "loadAfter": load_average()})
         failures += rc != 0
         append(args.out, row)
         print(f"{tag}: exit {rc}, hash {row['sequenceHash']}, through {row['camera']}, {seconds} s")
