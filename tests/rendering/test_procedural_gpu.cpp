@@ -4,7 +4,9 @@
 // CPU-side distribution/rebuild code; the source mesh itself comes from scene::makeSourceMesh.
 #include "core/log.hpp"
 #include "gpu/context.hpp"
+#include "gpu/pipeline_compile.hpp"
 #include "gpu/readback.hpp"
+#include "gpu/resource_stats.hpp"
 #include "gpu/shader_library.hpp"
 #include "rendering/scene_renderer.hpp"
 #include "scene/scene.hpp"
@@ -1110,5 +1112,123 @@ TEST_CASE("Blocks deformer: amount 0 is the identity, a share of displaced cells
     b.amount = 0.6f;
     moved.procedurals[0].deformers.push_back(b);
     CHECK(gpu::hashImage(renderOnce(*ctx, moved, 0.0)) != gpu::hashImage(base));
+    CHECK(ctx->errorCount() == 0);
+}
+
+namespace {
+
+// ADR-2237: one render with the plain-mesh vertex variant on or off, and how many draws took it.
+struct PlainFrame {
+    gpu::Image8 image;
+    std::uint32_t plainDraws = 0;
+};
+
+PlainFrame renderPlain(rendering::SceneRenderer& renderer, const scene::Scene& s, bool plain) {
+    renderer.procedurals().setPlainVertexPath(plain);
+    FrameTime t{};
+    t.renderTime = 0.75;
+    auto img = renderer.renderToImage(s, t, 192, 192);
+    REQUIRE(img.has_value());
+    return {*img, renderer.stats().procedural.plainDraws};
+}
+
+PlainFrame renderPlainFresh(gpu::Context& ctx, const scene::Scene& s, bool plain) {
+    auto shaders = makeShaders(ctx);
+    rendering::SceneRenderer renderer(ctx, shaders);
+    REQUIRE(renderer.init().has_value());
+    return renderPlain(renderer, s, plain);
+}
+
+// The column field with its instances turned, scaled and (for `mirror`) turned inside out, so the plain chain's
+// instance transform is exercised on every axis it has.
+scene::Scene plainCaseScene(const std::string& which) {
+    scene::Scene s = columnScene(24);
+    auto& inst = s.procedurals[0].instances;
+    for (std::size_t i = 0; i < inst.size(); ++i) {
+        const float a = 0.37f * static_cast<float>(i);
+        if (which == "rotated" || which == "scaled" || which == "mirrored") {
+            const glm::quat q = glm::angleAxis(a, glm::normalize(glm::vec3(0.3f, 1.0f, 0.2f)));
+            inst[i].rotation = {q.x, q.y, q.z, q.w};
+        }
+        if (which == "scaled") {
+            inst[i].scale = {0.6f + 0.05f * static_cast<float>(i % 7), 1.4f, 0.8f, inst[i].scale.w};
+        }
+        if (which == "mirrored") {
+            inst[i].scale = {-1.0f, 1.0f, i % 2 == 0 ? 1.0f : -1.0f, inst[i].scale.w};
+        }
+    }
+    if (which == "object-transform") { // the object matrix (the arrangement's transform) and the source transform
+        s.procedurals[0].distributionTransform.position = {0.4f, 0.2f, -0.3f};
+        s.procedurals[0].distributionTransform.rotation = glm::angleAxis(0.4f, glm::vec3(0.0f, 1.0f, 0.0f));
+        s.procedurals[0].distributionTransform.scale = {1.2f, 0.9f, 1.1f};
+        s.procedurals[0].sourceTransform.scale = {1.0f, 0.7f, 1.0f};
+    }
+    if (which == "disabled-deformer") { // a stack whose every slot is disabled draws plain
+        auto d = twist(2.0f, scene::DeformSpace::Local);
+        d.enabled = false;
+        s.procedurals[0].deformers.push_back(d);
+    }
+    return s;
+}
+
+} // namespace
+
+TEST_CASE("Plain-mesh vertex variant: a procedural with no enabled deformer draws through it, bit-identical "
+          "(ADR-2237)",
+          "[gpu][procedural][adr2237]") {
+    auto ctx = makeContext();
+    for (const std::string which : {"identity", "rotated", "scaled", "mirrored", "object-transform", "disabled-deformer"}) {
+        INFO(which);
+        const scene::Scene s = plainCaseScene(which);
+        const PlainFrame plain = renderPlainFresh(*ctx, s, true);
+        const PlainFrame general = renderPlainFresh(*ctx, s, false);
+        CHECK(plain.plainDraws > 0);    // the variant is actually taken ...
+        CHECK(general.plainDraws == 0); // ... and the comparison arm does not take it
+        CHECK(coverage(plain.image).pixels > 500);
+        CHECK(gpu::hashImage(plain.image) == gpu::hashImage(general.image));
+    }
+    // the unlit fast path's plain pair
+    const scene::Scene unlit = unlitProgramScene(true);
+    const PlainFrame plain = renderPlainFresh(*ctx, unlit, true);
+    const PlainFrame general = renderPlainFresh(*ctx, unlit, false);
+    CHECK(plain.plainDraws > 0);
+    CHECK(gpu::hashImage(plain.image) == gpu::hashImage(general.image));
+    CHECK(ctx->errorCount() == 0);
+}
+
+TEST_CASE("Plain-mesh vertex variant: enabling a deformer mid-run takes the general path, disabling it returns, "
+          "and no pipeline is built on a frame (ADR-2237)",
+          "[gpu][procedural][adr2237]") {
+    auto ctx = makeContext();
+    scene::Scene s = plainCaseScene("rotated");
+    s.procedurals[0].deformers.push_back(twist(2.0f, scene::DeformSpace::Local));
+    s.procedurals[0].deformers[0].enabled = false;
+    scene::Scene twisted = s;
+    twisted.procedurals[0].deformers[0].enabled = true;
+    const PlainFrame twistedReference = renderPlainFresh(*ctx, twisted, false); // the general path, fresh
+
+    auto shaders = makeShaders(*ctx);
+    rendering::SceneRenderer renderer(*ctx, shaders);
+    REQUIRE(renderer.init().has_value());
+    const PlainFrame first = renderPlain(renderer, s, true);
+    CHECK(first.plainDraws > 0);
+    const gpu::PipelineCounters before = gpu::pipelineCounters();
+    const std::uint64_t startedBefore = gpu::pipelineCompileProgress().started;
+
+    s.procedurals[0].deformers[0].enabled = true; // the toggle, on the same renderer
+    const PlainFrame on = renderPlain(renderer, s, true);
+    CHECK(on.plainDraws == 0);
+    CHECK(gpu::hashImage(on.image) == gpu::hashImage(twistedReference.image)); // the deformer's pixels
+    CHECK(gpu::hashImage(on.image) != gpu::hashImage(first.image));
+
+    s.procedurals[0].deformers[0].enabled = false;
+    const PlainFrame off = renderPlain(renderer, s, true);
+    CHECK(off.plainDraws > 0);
+    CHECK(gpu::hashImage(off.image) == gpu::hashImage(first.image));
+
+    const gpu::PipelineCounters after = gpu::pipelineCounters();
+    CHECK(after.renderPipelines == before.renderPipelines);
+    CHECK(after.shaderModules == before.shaderModules);
+    CHECK(gpu::pipelineCompileProgress().started == startedBefore);
     CHECK(ctx->errorCount() == 0);
 }

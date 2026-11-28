@@ -442,8 +442,20 @@ fn deformerCode(d: DeformerUniform) -> i32 {
 // deformers in order, then the instance and the object (`model`), then the world deformers in order. `fromWorld`
 // true: the world deformers alone, on a point already in world space (`model` and `nLocal` unread). The arithmetic,
 // and its order, is what the two separate loops did.
+//
+// ADR-2237: PROC_DEFORMERS false is the plain-mesh variant, for a draw with no enabled deformer (chosen per draw on the
+// CPU). Its chain is what the loop computes when every slot is disabled -- the instance, then the object, the same
+// expressions in the same order -- without the loop and every deformer kind compiled into the vertex program.
+override PROC_DEFORMERS: bool = true;
+
 fn deformRun(pIn: vec3<f32>, nLocal: vec3<f32>, nWorld: vec3<f32>, inst: InstanceRecord, t: f32,
              model: mat4x4<f32>, fromWorld: bool) -> vec3<f32> {
+    if (!PROC_DEFORMERS) {
+        if (fromWorld) {
+            return pIn;
+        }
+        return (model * vec4<f32>(instancePoint(inst, pIn), 1.0)).xyz;
+    }
     let count = u32(proc.timeInfo.y + 0.5);
     var p = pIn;
     var world = fromWorld;

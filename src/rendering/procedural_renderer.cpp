@@ -198,6 +198,14 @@ glm::mat3 rotationOf(const glm::mat4& m) {
     return r;
 }
 
+// ADR-2237: the vertex-stage constant that selects the plain-mesh variant (procedural.wgsl PROC_DEFORMERS).
+wgpu::ConstantEntry plainVertexConstant() {
+    wgpu::ConstantEntry e{};
+    e.key = "PROC_DEFORMERS";
+    e.value = 0.0;
+    return e;
+}
+
 } // namespace
 
 // The culling maths this file used to define -- frustumPlanes, cullProjScale, cullLodLevel,
@@ -351,6 +359,8 @@ struct ProceduralRenderer::Impl {
         const WireMesh* wire = nullptr;
         // ADR-1959: level 0 is the slab mesh and draws with the slab pipelines.
         bool slab = false;
+        // ADR-2237: no enabled deformer, so the plain-mesh vertex variant (PROC_DEFORMERS false) draws it the same.
+        bool plain = false;
     };
     struct ComputeItem {
         const ObjectState* state;
@@ -410,11 +420,11 @@ struct ProceduralRenderer::Impl {
                                                 bool depthOnly = false, wgpu::RenderPipeline* startInto = nullptr,
                                                 const char* fragmentEntry = nullptr,
                                                 std::shared_ptr<gpu::BackgroundPipeline> background = nullptr,
-                                                const char* vertexEntry = nullptr);
+                                                const char* vertexEntry = nullptr, bool plain = false);
     // ADR-1805: the live editor compiles the on-demand pipelines (unlit fast path, refraction) in the background; the
     // surfaces draw their fallback until they land. Off (offline renders, tests): created where first needed.
     bool deferPipelines = false;
-    std::array<std::shared_ptr<gpu::BackgroundPipeline>, 2> unlitBackground;
+    std::array<std::shared_ptr<gpu::BackgroundPipeline>, 4> unlitBackground; // ADR-2237: [2], [3] the plain pair
     std::array<std::shared_ptr<gpu::BackgroundPipeline>, 3> refractBackground;
     bool backgroundFailed = false;
     // Starts `slots` the first time, then reports whether all landed; on a failure, warns and gives up for this module.
@@ -427,6 +437,8 @@ struct ProceduralRenderer::Impl {
     // ADR-1673: the unlit fast path's pipelines, built the first time a frame has a draw that can take it.
     wgpu::RenderPipeline pipelineUnlitCull;
     wgpu::RenderPipeline pipelineUnlitNoCull;
+    wgpu::RenderPipeline pipelineUnlitCullPlain;   // ADR-2237
+    wgpu::RenderPipeline pipelineUnlitNoCullPlain; // ADR-2237
     bool unlitFastEnabled = true; // tests turn it off to compare
     bool ensureUnlitPipelines();
     // ADR-1603: the refractive surfaces' own depth, laid inside the scene pass before they shade (their colour targets
@@ -487,6 +499,11 @@ struct ProceduralRenderer::Impl {
     wgpu::RenderPipeline pipelineSlabDepth;
     wgpu::RenderPipeline pipelineSlabShadow;
     wgpu::RenderPipeline pipelineNoCull;
+    // ADR-2237: the plain-mesh twins of the three above, built beside them at load (no compile on a frame).
+    wgpu::RenderPipeline pipelineCullPlain;
+    wgpu::RenderPipeline pipelineNoCullPlain;
+    wgpu::RenderPipeline pipelineDepthPlain;
+    bool plainEnabled = true; // tests turn it off to compare
     // ADR-1493: the lit pipelines of a compiled-materials variant, built on Dawn's workers.
     struct MaterialVariant {
         std::uint64_t key = 0;
@@ -495,6 +512,11 @@ struct ProceduralRenderer::Impl {
         wgpu::RenderPipeline unlitCull;   // ADR-1673
         wgpu::RenderPipeline unlitNoCull; // ADR-1673
         wgpu::RenderPipeline slab;        // ADR-1959
+        // ADR-2237: the plain-mesh twins (the variant is active only when all nine have landed)
+        wgpu::RenderPipeline cullPlain;
+        wgpu::RenderPipeline noCullPlain;
+        wgpu::RenderPipeline unlitCullPlain;
+        wgpu::RenderPipeline unlitNoCullPlain;
         int pending = 0;
         bool failed = false;
         std::chrono::steady_clock::time_point started{};
@@ -1027,13 +1049,21 @@ void ProceduralRenderer::Impl::buildMaterialVariant(std::span<const scene::Mater
     desc.multisample.count = sampleCount;
     desc.multisample.mask = 0xFFFFFFFFu;
     desc.fragment = &fragment;
-    slot->pending = 5;
+    slot->pending = 9;
+    wgpu::ConstantEntry plainConstant = plainVertexConstant();
     const auto make = [&](wgpu::CullMode cull, const char* label, wgpu::RenderPipeline MaterialVariant::* member) {
         desc.label = label;
         desc.vertex.entryPoint = member == &MaterialVariant::slab ? "vs_slab" : "vs_proc"; // ADR-1959
         // ADR-1673: the unlit fast path's pair is the same descriptor with the slim fragment entry
-        fragment.entryPoint = (member == &MaterialVariant::unlitCull || member == &MaterialVariant::unlitNoCull)
+        fragment.entryPoint = (member == &MaterialVariant::unlitCull || member == &MaterialVariant::unlitNoCull ||
+                               member == &MaterialVariant::unlitCullPlain ||
+                               member == &MaterialVariant::unlitNoCullPlain)
                                   ? "fs_proc_unlit" : "fs_proc";
+        // ADR-2237: the plain twins are the same descriptor with the deformer loop specialised out
+        const bool plain = member == &MaterialVariant::cullPlain || member == &MaterialVariant::noCullPlain ||
+                           member == &MaterialVariant::unlitCullPlain || member == &MaterialVariant::unlitNoCullPlain;
+        desc.vertex.constantCount = plain ? 1 : 0;
+        desc.vertex.constants = plain ? &plainConstant : nullptr;
         desc.primitive.cullMode = cull;
         static_cast<void>(gpu::pipelineCountersNoteAsync());
         context.device().CreateRenderPipelineAsync(
@@ -1058,6 +1088,10 @@ void ProceduralRenderer::Impl::buildMaterialVariant(std::span<const scene::Mater
     make(wgpu::CullMode::Back, "procedural-unlit-compiled", &MaterialVariant::unlitCull);
     make(wgpu::CullMode::None, "procedural-unlit-twosided-compiled", &MaterialVariant::unlitNoCull);
     make(wgpu::CullMode::Back, "procedural-slab-compiled", &MaterialVariant::slab);
+    make(wgpu::CullMode::Back, "procedural-opaque-compiled-plain", &MaterialVariant::cullPlain);
+    make(wgpu::CullMode::None, "procedural-opaque-twosided-compiled-plain", &MaterialVariant::noCullPlain);
+    make(wgpu::CullMode::Back, "procedural-unlit-compiled-plain", &MaterialVariant::unlitCullPlain);
+    make(wgpu::CullMode::None, "procedural-unlit-twosided-compiled-plain", &MaterialVariant::unlitNoCullPlain);
 }
 
 Result<void> ProceduralRenderer::reload() {
@@ -1442,7 +1476,7 @@ bool ProceduralRenderer::Impl::landed(std::array<std::shared_ptr<gpu::Background
 }
 
 bool ProceduralRenderer::Impl::ensureUnlitPipelines() {
-    if (pipelineUnlitCull && pipelineUnlitNoCull) {
+    if (pipelineUnlitCull && pipelineUnlitNoCull && pipelineUnlitCullPlain && pipelineUnlitNoCullPlain) {
         return true;
     }
     if (!litModule) {
@@ -1455,6 +1489,10 @@ bool ProceduralRenderer::Impl::ensureUnlitPipelines() {
             }
             static_cast<void>(createPipeline(litModule, true, false, nullptr, "fs_proc_unlit", unlitBackground[0]));
             static_cast<void>(createPipeline(litModule, false, false, nullptr, "fs_proc_unlit", unlitBackground[1]));
+            static_cast<void>(createPipeline(litModule, true, false, nullptr, "fs_proc_unlit", unlitBackground[2],
+                                             nullptr, true)); // ADR-2237
+            static_cast<void>(createPipeline(litModule, false, false, nullptr, "fs_proc_unlit", unlitBackground[3],
+                                             nullptr, true));
             return false;
         }
         if (!landed(unlitBackground, "unlit fast-path")) {
@@ -1462,18 +1500,26 @@ bool ProceduralRenderer::Impl::ensureUnlitPipelines() {
         }
         pipelineUnlitCull = unlitBackground[0]->pipeline;
         pipelineUnlitNoCull = unlitBackground[1]->pipeline;
+        pipelineUnlitCullPlain = unlitBackground[2]->pipeline;
+        pipelineUnlitNoCullPlain = unlitBackground[3]->pipeline;
         return true;
     }
     auto cull = createPipeline(litModule, true, false, nullptr, "fs_proc_unlit");
     auto noCull = createPipeline(litModule, false, false, nullptr, "fs_proc_unlit");
-    if (!cull || !noCull) {
-        log::warn("procedural: the unlit fast-path pipelines failed ({}); unlit surfaces take the full path",
-                  !cull ? cull.error().message : noCull.error().message);
-        unlitFastEnabled = false;
-        return false;
+    auto cullPlain = createPipeline(litModule, true, false, nullptr, "fs_proc_unlit", nullptr, nullptr, true);
+    auto noCullPlain = createPipeline(litModule, false, false, nullptr, "fs_proc_unlit", nullptr, nullptr, true);
+    for (const auto* r : {&cull, &noCull, &cullPlain, &noCullPlain}) {
+        if (!*r) {
+            log::warn("procedural: the unlit fast-path pipelines failed ({}); unlit surfaces take the full path",
+                      r->error().message);
+            unlitFastEnabled = false;
+            return false;
+        }
     }
     pipelineUnlitCull = *cull;
     pipelineUnlitNoCull = *noCull;
+    pipelineUnlitCullPlain = *cullPlain;
+    pipelineUnlitNoCullPlain = *noCullPlain;
     return true;
 }
 
@@ -1563,13 +1609,20 @@ Result<void> ProceduralRenderer::Impl::createPipelines(const wgpu::ShaderModule&
     backgroundFailed = false;
     pipelineUnlitCull = nullptr; // ADR-1673: likewise
     pipelineUnlitNoCull = nullptr;
+    pipelineUnlitCullPlain = nullptr; // ADR-2237
+    pipelineUnlitNoCullPlain = nullptr;
     pipelineRefractCull = nullptr;
     pipelineRefractNoCull = nullptr;
     pipelineRefractDepth = nullptr;
     if (start) {
         // ADR-1562: the heaviest pipelines in the renderer; compiled in parallel with everything after them.
         for (auto r : {createPipeline(module, true, false, &pipelineCull), createPipeline(module, false, false, &pipelineNoCull),
-                       createPipeline(module, false, true, &pipelineDepth), createWirePipeline(module, true, &pipelineWire),
+                       createPipeline(module, false, true, &pipelineDepth),
+                       // ADR-2237: the plain-mesh twins
+                       createPipeline(module, true, false, &pipelineCullPlain, nullptr, nullptr, nullptr, true),
+                       createPipeline(module, false, false, &pipelineNoCullPlain, nullptr, nullptr, nullptr, true),
+                       createPipeline(module, false, true, &pipelineDepthPlain, nullptr, nullptr, nullptr, true),
+                       createWirePipeline(module, true, &pipelineWire),
                        createWirePipeline(module, false, &pipelineWireXray),
                        createPipeline(module, true, false, &pipelineSlab, nullptr, nullptr, "vs_slab"),
                        createPipeline(module, true, true, &pipelineSlabDepth, nullptr, nullptr, "vs_slab_depth"),
@@ -1587,6 +1640,16 @@ Result<void> ProceduralRenderer::Impl::createPipelines(const wgpu::ShaderModule&
     pipelineCull = *cull;
     pipelineNoCull = *noCull;
     pipelineDepth = *depthOnly;
+    // ADR-2237: the plain-mesh twins
+    auto cullPlain = createPipeline(module, true, false, nullptr, nullptr, nullptr, nullptr, true);
+    if (!cullPlain) return std::unexpected(cullPlain.error());
+    auto noCullPlain = createPipeline(module, false, false, nullptr, nullptr, nullptr, nullptr, true);
+    if (!noCullPlain) return std::unexpected(noCullPlain.error());
+    auto depthPlain = createPipeline(module, false, true, nullptr, nullptr, nullptr, nullptr, true);
+    if (!depthPlain) return std::unexpected(depthPlain.error());
+    pipelineCullPlain = *cullPlain;
+    pipelineNoCullPlain = *noCullPlain;
+    pipelineDepthPlain = *depthPlain;
     auto wire = createWirePipeline(module, true);
     if (!wire) return std::unexpected(wire.error());
     auto xray = createWirePipeline(module, false);
@@ -1752,7 +1815,7 @@ Result<wgpu::RenderPipeline> ProceduralRenderer::Impl::createPipeline(const wgpu
                                                                       wgpu::RenderPipeline* startInto,
                                                                       const char* fragmentEntry,
                                                                       std::shared_ptr<gpu::BackgroundPipeline> background,
-                                                                      const char* vertexEntry) {
+                                                                      const char* vertexEntry, bool plain) {
     VertexLayoutStorage vertex;
     std::array<wgpu::ColorTargetState, kSceneTargetCount> colorTargets{};
     fillSceneTargets(colorTargets, colorFormat, nullptr);
@@ -1772,14 +1835,18 @@ Result<wgpu::RenderPipeline> ProceduralRenderer::Impl::createPipeline(const wgpu
                         : fragmentEntry != nullptr ? (cull ? "procedural-refract" : "procedural-refract-twosided")
                         : depthOnly                ? "procedural-depth"
                         : (cull ? "procedural-opaque" : "procedural-opaque-twosided");
+    const std::string plainLabel = plain ? std::string(label) + "-plain" : std::string(); // ADR-2237
     wgpu::RenderPipelineDescriptor desc{};
-    desc.label = label;
+    desc.label = plain ? plainLabel.c_str() : label;
     desc.layout = pipelineLayout;
     desc.vertex.module = module;
     // ADR-1491: the depth prepass and shadow passes skip the normal's and the velocity's extra chain evaluations.
     desc.vertex.entryPoint = vertexEntry != nullptr ? vertexEntry : (depthOnly ? "vs_proc_depth" : "vs_proc");
     desc.vertex.bufferCount = 1;
     desc.vertex.buffers = &vertex.layout;
+    const wgpu::ConstantEntry plainConstant = plainVertexConstant(); // ADR-2237
+    desc.vertex.constantCount = plain ? 1 : 0;
+    desc.vertex.constants = plain ? &plainConstant : nullptr;
     desc.primitive.topology = wgpu::PrimitiveTopology::TriangleList;
     desc.primitive.frontFace = wgpu::FrontFace::CCW;
     desc.primitive.cullMode = cull ? wgpu::CullMode::Back : wgpu::CullMode::None;
@@ -3279,6 +3346,8 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
             im.items.back().wire = im.ensureWireMesh(object); // ADR-1073
         }
         im.items.back().slab = slabDraw;
+        // ADR-2237: decided every frame from this frame's deformer stack, so a toggle switches the variant with it.
+        im.items.back().plain = im.plainEnabled && enabled == 0;
         ++stats_.objects;
         stats_.sourceVertices += mesh->vertexCount;
         stats_.sourceTriangles += mesh->indexCount / 3;
@@ -3492,6 +3561,10 @@ bool ProceduralRenderer::refractionReady() {
     return impl_->ensureRefractPipelines();
 }
 
+void ProceduralRenderer::setPlainVertexPath(bool on) {
+    impl_->plainEnabled = on;
+}
+
 void ProceduralRenderer::setUnlitFastPath(bool on) {
     impl_->unlitFastEnabled = on;
 }
@@ -3556,6 +3629,18 @@ void ProceduralRenderer::drawImpl(wgpu::RenderPassEncoder& pass, const scene::Sc
     unlitReady = unlitReady || (unlitPass && unlitVariant);
     const wgpu::RenderPipeline& unlitCull = unlitVariant ? variant->unlitCull : im.pipelineUnlitCull;
     const wgpu::RenderPipeline& unlitNoCull = unlitVariant ? variant->unlitNoCull : im.pipelineUnlitNoCull;
+    // ADR-2237: the plain-mesh twins of this pass's five (never in the refraction pass, whose pipelines keep the loop).
+    // A twin that is not there (a failed build) leaves the draw on the general pipeline, which draws it the same.
+    const wgpu::RenderPipeline& depthPlain = im.pipelineDepthPlain;
+    const wgpu::RenderPipeline& litCullPlain = variant != nullptr ? variant->cullPlain : im.pipelineCullPlain;
+    const wgpu::RenderPipeline& litNoCullPlain = variant != nullptr ? variant->noCullPlain : im.pipelineNoCullPlain;
+    const wgpu::RenderPipeline& unlitCullPlain = unlitVariant ? variant->unlitCullPlain : im.pipelineUnlitCullPlain;
+    const wgpu::RenderPipeline& unlitNoCullPlain =
+        unlitVariant ? variant->unlitNoCullPlain : im.pipelineUnlitNoCullPlain;
+    const auto choose = [&](const Impl::DrawItem& it, const wgpu::RenderPipeline& general,
+                            const wgpu::RenderPipeline& plain) -> const wgpu::RenderPipeline& {
+        return it.plain && !refractPass && plain ? plain : general;
+    };
     // ADR-1959: the slab pipeline of this pass (the compiled variant's in the lit pass when one is active).
     const wgpu::RenderPipeline& slabPipeline =
         shadowPass ? im.pipelineSlabShadow
@@ -3644,8 +3729,12 @@ void ProceduralRenderer::drawImpl(wgpu::RenderPassEncoder& pass, const scene::Sc
             if (item.slab) {
                 setPipeline(slabPipeline);
             } else {
-                setPipeline(depthOnly ? im.pipelineDepth
-                                      : (fast ? (twoSided ? unlitNoCull : unlitCull) : (twoSided ? litNoCull : litCull)));
+                setPipeline(depthOnly ? choose(item, im.pipelineDepth, depthPlain)
+                                      : (fast ? (twoSided ? choose(item, unlitNoCull, unlitNoCullPlain)
+                                                          : choose(item, unlitCull, unlitCullPlain))
+                                              : (twoSided ? choose(item, litNoCull, litNoCullPlain)
+                                                          : choose(item, litCull, litCullPlain))));
+                stats_.plainDraws += item.plain && !refractPass ? 1u : 0u;
             }
             const auto& direct = item.state->usesLive ? item.state->groupsLive : item.state->groups;
             pass.SetBindGroup(1, direct[0], 1, &item.offset);
@@ -3689,9 +3778,12 @@ void ProceduralRenderer::drawImpl(wgpu::RenderPassEncoder& pass, const scene::Sc
             if (item.slab && level == 0) {
                 setPipeline(slabPipeline);
             } else {
-                setPipeline(depthOnly ? im.pipelineDepth
-                                      : (fast ? (noCullLevel ? unlitNoCull : unlitCull)
-                                              : (noCullLevel ? litNoCull : litCull)));
+                setPipeline(depthOnly ? choose(item, im.pipelineDepth, depthPlain)
+                                      : (fast ? (noCullLevel ? choose(item, unlitNoCull, unlitNoCullPlain)
+                                                             : choose(item, unlitCull, unlitCullPlain))
+                                              : (noCullLevel ? choose(item, litNoCull, litNoCullPlain)
+                                                             : choose(item, litCull, litCullPlain))));
+                stats_.plainDraws += item.plain && !refractPass ? 1u : 0u;
             }
             pass.SetBindGroup(1, groups[level], 1, &item.offset);
             ++stats_.state.bindGroupBinds;
