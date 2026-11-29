@@ -2164,6 +2164,11 @@ std::span<const SceneRenderer::QualityArm> SceneRenderer::qualityArms() {
         // authored it. `volumepreview` moves both axes at once and so cannot say which one paid;
         // this arm and `volumesteps` are the two halves of it, and they do not divide evenly --
         // see ADR-141.
+        // ADR-2218's reference arm: AO accumulated over 64 frames of history, the converged temporal picture the
+        // stateless Offline resolve is judged against (render a still pose with enough frames before it). Diagnostic:
+        // no tier sets it, and it brings back exactly the history ADR-2218 removed from offline output.
+        {"aohistory64", [](QualitySettings& q) { q.aoHistoryFrames = 64; },
+         "aoHistoryFrames=64 (converged temporal AO, the reference for ADR-2218's stateless resolve)"},
         {"volumequarter", [](QualitySettings& q) { q.volumeResolutionScale = 0.25f; },
          "volumeResolutionScale=0.25 (quarter-resolution march, authored step count)"},
         // Resolution held at the default and only the ray sampling halved: the axis that trades
