@@ -952,6 +952,10 @@ public:
     // Offline only. A renderer is an offline deliverable's when its host says so (app::RenderJob does); any other
     // renderer -- the live view, a show, the editor -- refuses a traced frame with the reason, and is never silently
     // given one (ADR-2255). A renderer in the Draft view refuses as well, with its reason (ADR-2340).
+    //
+    // ADR-2218: it also makes the frame's ambient occlusion stateless, whatever the tier -- no history, a fixed
+    // pattern and a spatial resolve -- so an offline frame depends on that frame alone (a seek, a play, a range and
+    // a full render deliver the same picture). A renderer that is not a deliverable's keeps its AO history.
     void setOfflineDeliverable(bool on) { offlineDeliverable_ = on; }
     [[nodiscard]] bool offlineDeliverable() const { return offlineDeliverable_; }
     // Why this renderer cannot take a traced frame now, or empty when it can.

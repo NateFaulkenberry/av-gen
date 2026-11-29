@@ -189,9 +189,9 @@ TEST_CASE("headless paths: the integration lab's e01 is one frame through the CL
 // e01 at 6 s, the integration lab's e01 at 12 s and the lighting and shadow labs' fixtures drew a different frame
 // after a play than after a seek -- 0.1% to 6% of pixels -- and an offline range render that started mid-film did not
 // match the full render's frame. The cause was GTAO's temporal history alone (with AO off every path was
-// byte-identical). The Offline tier's AO is now stateless (ADR-2218), so these hold at the Offline tier, which is the
-// render job's default and every path here. The live tiers keep AO history and differ by design: see
-// "a Realtime render still carries AO history" below, the control that says this file can see the difference.
+// byte-identical). An offline render job's AO is now stateless at every tier (ADR-2218), and every path here is a
+// render job. The live view and the editor keep AO history and differ by design; the control that a played and a fresh
+// renderer CAN differ is in tests/rendering/test_ao_prepass_normals_gpu.cpp.
 
 TEST_CASE("headless paths: the crowd lab's e01 frame is the same played as sought (ADR-2218)",
           "[gpu][headless-paths][adr2233][adr2218][crowd]") {
@@ -230,41 +230,69 @@ TEST_CASE("headless paths: the shadow lab's fixture is the same frame played as 
     requirePathParity(wrapScene("examples/labs/shadow-lab.scene.json", "shadow-lab"), 0.5, "shadow-play", true, false);
 }
 
-TEST_CASE("headless paths: a range render from mid-film matches the full render's frame at the Offline tier (ADR-2218)",
-          "[gpu][headless-paths][adr2218][lighting]") {
-    // The coordinator's offline rule: a render that starts mid-film delivers the frames a render from 0 would have.
-    // The render job's own path, both ways: frames 0..15 rendered in one job, and frame 15 alone (a seek).
+namespace {
+// The `--render` path: the project's own render block (its tier among it), with the size, frame rate and range on
+// top, exactly as `Application::runRenderToEnd` puts the CLI's flags on top of it. `tier` empty keeps the project's.
+std::string renderJobLastFrame(gpu::Context& ctx, gpu::ShaderLibrary& shaders, const fs::path& project, double start,
+                               double end, const fs::path& out, const std::string& tier) {
+    auto engine = app::makeOfflineRenderEngine(project);
+    REQUIRE(engine.has_value());
+    app::RenderSettings s = (*engine)->renderSettings();
+    s.width = kW;
+    s.height = kH;
+    s.fps = kFps;
+    s.startSeconds = start;
+    s.endSeconds = end;
+    s.outputPath = out;
+    s.encoderThreads = 1;
+    if (!tier.empty()) {
+        s.tier = tier;
+    }
+    app::RenderJob job(ctx, shaders, std::move(*engine), s, project.parent_path());
+    job.setHistory(app::RenderHistory::Seek);
+    const auto ran = job.run();
+    INFO((ran ? std::string() : ran.error().message));
+    REQUIRE(ran.has_value());
+    REQUIRE(ctx.errorCount() == 0);
+    return fmt::format("{:016x}", job.progress().lastFrameHash);
+}
+
+// A render from 0 to t, and the frame at t rendered alone: the last frame of each must be the same picture.
+void requireRangeEqualsFull(const fs::path& project, double t, const std::string& tag, const std::string& tier) {
     auto ctx = makeCtx();
     gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
-    const fs::path project = wrapScene("examples/labs/shadow-lab.scene.json", "shadow-range");
-    const auto frameHashes = [&](double start, double end, const fs::path& out, const std::string& tier) {
-        auto engine = app::makeOfflineRenderEngine(project);
-        REQUIRE(engine.has_value());
-        app::RenderSettings s;
-        s.width = kW;
-        s.height = kH;
-        s.fps = kFps;
-        s.startSeconds = start;
-        s.endSeconds = end;
-        s.outputPath = out;
-        s.encoderThreads = 1;
-        s.tier = tier;
-        app::RenderJob job(*ctx, shaders, std::move(*engine), s, project.parent_path());
-        job.setHistory(app::RenderHistory::Seek);
-        REQUIRE(job.run().has_value());
-        REQUIRE(ctx->errorCount() == 0);
-        return fmt::format("{:016x}", job.progress().lastFrameHash);
-    };
-    const double t = 15.0 / kFps;
-    const std::string full = frameHashes(0.0, t, freshDir("range-full"), "offline");
-    const std::string alone = frameHashes(t, t, freshDir("range-alone"), "offline");
-    INFO("offline: full render's frame 15 " << full << ", frame 15 alone " << alone);
+    // A range's end is exclusive, so the full render runs half a frame past t to make t its last frame.
+    const std::string full =
+        renderJobLastFrame(*ctx, shaders, project, 0.0, t + 0.5 / kFps, freshDir(tag + "-full"), tier);
+    const std::string alone = renderJobLastFrame(*ctx, shaders, project, t, t, freshDir(tag + "-alone"), tier);
+    INFO(tag << " (tier " << (tier.empty() ? std::string("the project's own") : tier) << "): the full render's last "
+             << "frame " << full << ", the frame alone " << alone);
     CHECK(full == alone);
+}
+} // namespace
 
-    SECTION("a Realtime render still carries AO history, so the same two renders differ there (by design)") {
-        const std::string fullRt = frameHashes(0.0, t, freshDir("range-full-rt"), "realtime");
-        const std::string aloneRt = frameHashes(t, t, freshDir("range-alone-rt"), "realtime");
-        INFO("realtime: full " << fullRt << ", alone " << aloneRt);
-        CHECK(fullRt != aloneRt); // the control: this test can see a history difference when there is one
+// The coordinator's offline rule: a render that starts mid-film delivers the frames a render from 0 would have. Through
+// the `--render` path at each project's own tier (every fixture here renders at the default, offline), on the three
+// fixtures whose frames used to depend on the path -- and once at High, because the switch is the render job, not the
+// tier: an owner's project may render at any tier.
+TEST_CASE("headless paths: a range render from mid-film matches the full render's frame, at the project's tier (ADR-2218)",
+          "[gpu][headless-paths][adr2218]") {
+    SECTION("lighting lab") {
+        requireRangeEqualsFull(wrapScene("examples/labs/lighting-lab.scene.json", "lighting-range"), 15.0 / kFps,
+                               "lighting-range", "");
     }
+    SECTION("shadow lab") {
+        requireRangeEqualsFull(wrapScene("examples/labs/shadow-lab.scene.json", "shadow-range"), 15.0 / kFps,
+                               "shadow-range", "");
+    }
+    SECTION("crowd e01 at 6 s") {
+        requireRangeEqualsFull(fs::path(AVGEN_SOURCE_DIR) / "examples/labs/crowd/e01-flat-plaza.json", 6.0,
+                               "crowd-range", "");
+    }
+}
+
+TEST_CASE("headless paths: the range rule holds for a render job at the High tier too (ADR-2218: the job, not the tier)",
+          "[gpu][headless-paths][adr2218]") {
+    requireRangeEqualsFull(wrapScene("examples/labs/shadow-lab.scene.json", "shadow-range-high"), 15.0 / kFps,
+                           "shadow-range-high", "high");
 }

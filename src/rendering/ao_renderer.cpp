@@ -290,7 +290,8 @@ void AoRenderer::update(std::uint32_t width, std::uint32_t height, const wgpu::T
     // into the other history buffer and left the one it read untouched, so there is nothing else to
     // undo.
     // ADR-2218: a history length of 0 is stateless -- no history is read, whatever came before, so the history
-    // bookkeeping below still runs (it is harmless) but `hasHistory` never reaches the shader.
+    // bookkeeping below still runs (it is harmless) but `hasHistory` never reaches the shader. An offline render
+    // job's renderer hands this a length of 0 at every tier (`SceneRenderer::offlineDeliverable`).
     const bool stateless = quality.aoHistoryFrames == 0;
     const bool repeat = im.haveLastFrame && frameIndex == im.lastFrameIndex;
     if (repeat) {

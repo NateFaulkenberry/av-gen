@@ -2167,8 +2167,11 @@ std::span<const SceneRenderer::QualityArm> SceneRenderer::qualityArms() {
         // ADR-2218's reference arm: AO accumulated over 64 frames of history, the converged temporal picture the
         // stateless Offline resolve is judged against (render a still pose with enough frames before it). Diagnostic:
         // no tier sets it, and it brings back exactly the history ADR-2218 removed from offline output.
-        {"aohistory64", [](QualitySettings& q) { q.aoHistoryFrames = 64; },
-         "aoHistoryFrames=64 (converged temporal AO, the reference for ADR-2218's stateless resolve)"},
+        {"aohistory64", [](QualitySettings& q) {
+             q.aoHistoryFrames = 64;
+             q.aoHistoryInRenders = true;
+         },
+         "aoHistoryFrames=64, kept in renders (converged temporal AO, the reference for ADR-2218's stateless resolve)"},
         {"volumequarter", [](QualitySettings& q) { q.volumeResolutionScale = 0.25f; },
          "volumeResolutionScale=0.25 (quarter-resolution march, authored step count)"},
         // Resolution held at the default and only the ray sampling halved: the axis that trades
@@ -3987,6 +3990,11 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                                                 0.15f, 4.0f);
         QualitySettings aoQuality = qualitySettings_;
         aoQuality.ambientOcclusion = aoQuality.ambientOcclusion && toggles_.ao && scene.environment.ambientOcclusion;
+        // ADR-2218: an offline render job's AO is stateless at every tier, so a range render that starts mid-film
+        // delivers the frame the full render does. The live view and the editor keep their history.
+        if (offlineDeliverable_ && !aoQuality.aoHistoryInRenders) {
+            aoQuality.aoHistoryFrames = 0;
+        }
         ao_->update(hdr_.width(), hdr_.height(), linearDepth_.view, prepassNormal_.view, aoQuality, time.frameIndex,
                     time.frameNonce(),
                     scene.camera.effectiveFovY(), aspect, scene.camera.nearPlane, scene.camera.farPlane,
