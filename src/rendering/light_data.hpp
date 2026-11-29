@@ -9,7 +9,9 @@
 
 #include <glm/glm.hpp>
 
+#include <algorithm>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace avgen::rendering {
@@ -49,6 +51,12 @@ enum LightFlagBits : std::uint32_t {
 // nothing, matching `packLight`'s refusal to upload one.
 [[nodiscard]] float lightInfluenceRadius(const scene::PunctualLight& light, float cutoff = 0.004f);
 
+// The light's peak intensity as the shader sees it: the brightest channel of colour x temperature
+// tint x intensity, times the emitter's area for the four area kinds (ADR-272). The numerator of
+// `lightInfluenceRadius`, and the weight a crowded froxel ranks its lights by (ADR-2219). Zero for a
+// directional or non-finite light.
+[[nodiscard]] float lightPeak(const scene::PunctualLight& light);
+
 // Packs one scene light. `colorTemperatureToRgb` is applied here, so the GPU never sees Kelvin.
 // `shadowView` is the index of its first shadow view, or -1.
 [[nodiscard]] GpuLight packLight(const scene::PunctualLight& light, int shadowView = -1,
@@ -66,8 +74,27 @@ constexpr std::uint32_t kClusterX = 16;
 constexpr std::uint32_t kClusterY = 8;
 constexpr std::uint32_t kClusterZ = 24;
 constexpr std::uint32_t kClusterCount = kClusterX * kClusterY * kClusterZ;
-constexpr std::uint32_t kMaxLightsPerCluster = 32;
+// ADR-2219: 64, up from 32. Neon Dreams' froxels reach 36-74 lights (band stage: a fifth of the grid
+// over 32), and the cap is matched by `MAX_PER_CLUSTER` in shaders/clusters.wgsl,
+// `MAX_LIGHTS_PER_CLUSTER` in shaders/shadows.wgsl and `VOLUME_MAX_PER_CLUSTER` in
+// shaders/volume.wgsl (tests/unit/test_cluster_light_cap.cpp holds the four together).
+constexpr std::uint32_t kMaxLightsPerCluster = 64;
 constexpr std::uint32_t kMaxSceneLights = 256;
+
+// ADR-2219: which lights a crowded froxel keeps. A froxel reached by more than
+// `kMaxLightsPerCluster` lights keeps the ones with the largest estimated contribution at the
+// froxel -- `peak / max(d^2, kClusterRankFloor)`, d the distance from the light to the froxel's
+// nearest point -- and breaks a tie by the lower light index. The survivors are written in
+// ascending index order, so a froxel at or under the cap writes exactly the list it always did and
+// every consumer's "first N" (material tiers, volumetric inject, the Draft ceiling) still reads
+// index order. The ranking is a pure function of the frame's inputs: no state, so a seek and a
+// play to the same frame build the same lists. Spot cones are not in the estimate (v1).
+constexpr float kClusterRankFloor = 0.01f; // m^2: a light inside the froxel scores peak / 0.01
+
+// The rank score `cs_build` computes. `distanceSquared` is to the froxel's nearest point.
+[[nodiscard]] inline float clusterRankScore(float peak, float distanceSquared) {
+    return peak / std::max(distanceSquared, kClusterRankFloor);
+}
 
 // The froxel grid of one camera. Depth is sliced exponentially (Olsson et al. 2012) so a slice is
 // a constant ratio of the one before, which keeps cluster volumes roughly cubic across the range.
@@ -113,11 +140,20 @@ struct ClusterGrid {
 
 // CPU reference of `shaders/clusters.wgsl`: for every froxel, the indices of the local lights that
 // reach it, capped at `kMaxLightsPerCluster`. `viewPositions[n]` is local light n in view space,
-// `radii[n]` its influence radius; the returned list is `grid.count()` entries long and each is
-// sorted ascending, exactly as the compute pass writes it.
+// `radii[n]` its influence radius and `peaks[n]` its `lightPeak` (empty: every light weighs 1); the
+// returned list is `grid.count()` entries long and each is sorted ascending, exactly as the compute
+// pass writes it. A froxel over the cap keeps the highest-ranked lights (ADR-2219,
+// `clusterRankScore`, ties to the lower index).
 [[nodiscard]] std::vector<std::vector<std::uint32_t>> assignClusters(const ClusterGrid& grid,
                                                                      const std::vector<glm::vec3>& viewPositions,
-                                                                     const std::vector<float>& radii);
+                                                                     const std::vector<float>& radii,
+                                                                     const std::vector<float>& peaks = {});
+
+// The selection rule on its own, for one froxel: `candidates` are (light index, rank score) in
+// ascending index order; returns the kept indices, ascending. At or under `cap` that is every
+// candidate in order. Over it, the `cap` best by (score descending, index ascending).
+[[nodiscard]] std::vector<std::uint32_t> selectClusterLights(
+    const std::vector<std::pair<std::uint32_t, float>>& candidates, std::uint32_t cap = kMaxLightsPerCluster);
 
 // How many lights actually reach each froxel, and what the 32-light cap does about it (ADR-114).
 //
@@ -142,9 +178,9 @@ struct ClusterGrid {
 //
 // `ClusterOccupancy` answers "is the 32-light cap biting"; it cannot answer "which light is paying
 // for it", and in a scene where one light is the problem that is the only question worth asking.
-// The split matters because the cap is resolved in **light-buffer order** -- `assignClusters` and
-// `shaders/clusters.wgsl` both fill a cluster's list in index order and stop -- so a light late in
-// the buffer is the one dropped, whatever its brightness. `crowdedOut` is that, per light.
+// Before ADR-2219 the cap was resolved in light-buffer order, so the light dropped was the one late
+// in the buffer whatever its brightness; now a crowded froxel keeps its highest-ranked lights, and
+// `crowdedOut` is where this light ranked below the cap.
 struct LightClusterAssignment {
     float radius = 0.0f;           // the influence radius it was offered to the grid with
     std::uint32_t touched = 0;     // froxels its sphere of influence reaches
@@ -157,7 +193,8 @@ struct LightClusterAssignment {
 [[nodiscard]] std::vector<LightClusterAssignment> lightAssignments(const ClusterGrid& grid,
                                                                    const std::vector<glm::vec3>& viewPositions,
                                                                    const std::vector<float>& radii,
-                                                                   std::uint32_t cap = kMaxLightsPerCluster);
+                                                                   std::uint32_t cap = kMaxLightsPerCluster,
+                                                                   const std::vector<float>& peaks = {});
 
 // The clamped-cosine irradiance of a quadrilateral emitter of unit radiance at `point` with
 // surface normal `normal` (Heitz et al.'s polygon form factor, which is what `ltcEvaluate` in

@@ -15,6 +15,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -521,6 +522,140 @@ TEST_CASE("the froxel grid the compute pass builds matches the CPU reference", "
     INFO("populated froxels " << populated << ", mismatches " << mismatches);
     CHECK(populated > 0);
     CHECK(mismatches == 0);
+}
+
+namespace {
+
+// The cluster buffer as lists, one per froxel.
+std::vector<std::vector<std::uint32_t>> readClusterLists(gpu::Context& ctx, rendering::SceneRenderer& renderer) {
+    const std::uint64_t words =
+        static_cast<std::uint64_t>(rendering::kClusterCount) * (1 + rendering::kMaxLightsPerCluster);
+    auto raw = gpu::readBuffer(ctx, renderer.clusterBuffer(), 0, words * sizeof(std::uint32_t));
+    REQUIRE(raw.has_value());
+    std::vector<std::uint32_t> data(static_cast<std::size_t>(words));
+    std::memcpy(data.data(), raw->data(), raw->size());
+    std::vector<std::vector<std::uint32_t>> out(rendering::kClusterCount);
+    for (std::uint32_t c = 0; c < rendering::kClusterCount; ++c) {
+        const std::uint32_t count = std::min(data[c], rendering::kMaxLightsPerCluster);
+        const auto begin = data.begin() + static_cast<std::ptrdiff_t>(rendering::kClusterCount +
+                                                                      c * rendering::kMaxLightsPerCluster);
+        out[c].assign(begin, begin + count);
+    }
+    return out;
+}
+
+// ADR-2219's fixture: 80 point lights at one spot, intensity 1 + n, so in every froxel they reach
+// all 80 are at the same distance and rank purely by peak -- no near-ties for the CPU and the GPU to
+// round differently -- and the 64 that must survive are the brightest, lights 16..79, which buffer
+// order would have dropped.
+scene::Scene crowdedScene() {
+    scene::Scene s = shadowScene(false);
+    for (int n = 0; n < 80; ++n) {
+        scene::PunctualLight l;
+        l.name = "crowd" + std::to_string(n);
+        l.type = scene::PunctualLight::Type::Point;
+        l.position = {0.0f, 2.0f, 0.0f};
+        l.intensity = 1.0f + static_cast<float>(n);
+        l.range = 8.0f;
+        s.addLight(l);
+    }
+    return s;
+}
+
+} // namespace
+
+TEST_CASE("a crowded froxel keeps its brightest lights, on the GPU as in the CPU reference",
+          "[gpu][clusters][adr2219]") {
+    auto ctx = makeContext();
+    auto shaders = makeShaders(*ctx);
+    auto renderer = makeRenderer(*ctx, shaders);
+    const scene::Scene s = crowdedScene();
+    auto image = renderer->renderToImage(s, frameAt(1), kSize, kSize);
+    REQUIRE(image.has_value());
+    REQUIRE(renderer->stats().clusteredLights == 80);
+
+    rendering::ClusterGrid grid;
+    grid.zNear = std::max(s.camera.nearPlane, 0.01f);
+    grid.zFar = std::max(s.camera.farPlane, grid.zNear * 2.0f);
+    grid.tanHalfFovY = std::tan(s.camera.effectiveFovY() * 0.5f);
+    grid.aspect = 1.0f;
+    const glm::mat4 view = s.camera.view();
+    std::vector<glm::vec3> viewPositions;
+    std::vector<float> radii;
+    std::vector<float> peaks;
+    for (const scene::PunctualLight& l : s.lights) {
+        if (l.type == scene::PunctualLight::Type::Directional) {
+            continue;
+        }
+        viewPositions.push_back(glm::vec3(view * glm::vec4(l.position, 1.0f)));
+        radii.push_back(l.range);
+        peaks.push_back(rendering::lightPeak(l));
+    }
+    const auto expected = rendering::assignClusters(grid, viewPositions, radii, peaks);
+    const auto got = readClusterLists(*ctx, *renderer);
+
+    std::vector<std::uint32_t> brightest;
+    for (std::uint32_t n = 16; n < 80; ++n) {
+        brightest.push_back(n);
+    }
+    std::size_t mismatches = 0;
+    std::size_t crowded = 0;
+    std::size_t wrongSurvivors = 0;
+    for (std::uint32_t c = 0; c < rendering::kClusterCount; ++c) {
+        mismatches += got[c] == expected[c] ? 0u : 1u;
+        if (!expected[c].empty()) {
+            ++crowded;
+            wrongSurvivors += got[c] == brightest ? 0u : 1u;
+        }
+    }
+    INFO("crowded froxels " << crowded << ", mismatches " << mismatches << ", wrong survivors " << wrongSurvivors);
+    CHECK(crowded > 0);
+    CHECK(mismatches == 0);
+    CHECK(wrongSurvivors == 0);
+}
+
+TEST_CASE("the cluster lists depend only on the frame drawn: a seek builds what a play builds",
+          "[gpu][clusters][adr2219]") {
+    // The ranking must carry no state from frame to frame (no hysteresis, ADR-2219), or a seek and a
+    // play to the same frame would light it differently -- R3's bug class. So: one renderer plays a
+    // camera move and comes back to the start; a fresh renderer draws only the last frame. The two
+    // must have built the same lists, index for index.
+    auto ctx = makeContext();
+    auto shaders = makeShaders(*ctx);
+    scene::Scene s = crowdedScene();
+    // A second, overlapping crowd at different peaks, so moving the camera changes the ranking.
+    for (int n = 0; n < 40; ++n) {
+        scene::PunctualLight l;
+        l.name = "near" + std::to_string(n);
+        l.type = scene::PunctualLight::Type::Point;
+        l.position = {3.0f * std::sin(static_cast<float>(n)), 1.0f, 3.0f * std::cos(static_cast<float>(n))};
+        l.intensity = 40.0f;
+        l.range = 10.0f;
+        s.addLight(l);
+    }
+    const glm::vec3 start = s.camera.position;
+
+    auto played = makeRenderer(*ctx, shaders);
+    for (std::uint64_t f = 0; f < 12; ++f) {
+        const float a = static_cast<float>(f) / 12.0f * 6.2831853f;
+        s.camera.position = start + glm::vec3(6.0f * std::sin(a), 0.0f, 6.0f * (std::cos(a) - 1.0f));
+        REQUIRE(played->renderToImage(s, frameAt(f), kSize, kSize).has_value());
+    }
+    s.camera.position = start;
+    REQUIRE(played->renderToImage(s, frameAt(12), kSize, kSize).has_value());
+    const auto afterPlay = readClusterLists(*ctx, *played);
+
+    auto sought = makeRenderer(*ctx, shaders);
+    REQUIRE(sought->renderToImage(s, frameAt(12), kSize, kSize).has_value());
+    const auto afterSeek = readClusterLists(*ctx, *sought);
+
+    std::size_t overflowed = 0;
+    for (const auto& list : afterSeek) {
+        overflowed += list.size() == rendering::kMaxLightsPerCluster ? 1u : 0u;
+    }
+    INFO("froxels at the cap " << overflowed);
+    CHECK(overflowed > 0); // the ranking is actually exercised
+    CHECK(afterPlay == afterSeek);
 }
 
 // ---- the half-resolution shadow mask (ADR-087) ---------------------------------------------------
