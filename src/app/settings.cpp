@@ -118,6 +118,7 @@ json AppSettings::toJson() const {
         }
         doc["projection"] = std::move(pj);
     }
+    doc["claude"] = claude.toJson();
     doc["ai"] = ai.toJson();
     return doc;
 }
@@ -300,6 +301,15 @@ Result<AppSettings> AppSettings::fromJson(const json& doc) {
         if (auto r = ui::validatePreviewViewState(out.preview); !r) {
             return fail("outputPreview: {}", r.error().message);
         }
+    }
+    if (const auto cl = doc.find("claude"); cl != doc.end()) {
+        // ADR-2298. A hard failure, like "ai" below: a settings file that carries a credential is told about, never
+        // quietly kept or used.
+        auto parsed = claude::ClaudeSettings::fromJson(*cl);
+        if (!parsed) {
+            return std::unexpected(parsed.error());
+        }
+        out.claude = std::move(*parsed);
     }
     if (const auto ai = doc.find("ai"); ai != doc.end()) {
         auto parsed = ai::AiSettings::fromJson(*ai);

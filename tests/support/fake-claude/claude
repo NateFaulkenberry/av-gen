@@ -1,0 +1,65 @@
+#!/bin/sh
+# A stand-in for Claude Code's `claude`, for the CPU suite and for UI captures (ADR-2298). It never contacts anything.
+#
+# Every run appends one line to $FAKE_CLAUDE_LOG (when set):
+#   argv=<args> | config=<CLAUDE_CONFIG_DIR or <unset>> | apikey=<set|unset> | oauth=<set|unset>
+#
+# Its "login" is a file in the config folder, `fake-auth` (lines of key=value: email, org, expires), so each folder has
+# its own sign-in exactly as Claude Code keys one to each CLAUDE_CONFIG_DIR. `expires` is epoch seconds; a past value
+# is reported the way an expired login is (loggedIn true, loginExpiresAt in the past).
+#
+# Behaviour, from the environment:
+#   FAKE_CLAUDE_LOGIN    ok (default) | fail | hang   what `auth login` does (hang waits until it is killed: Cancel)
+#   FAKE_CLAUDE_EMAIL    the email `auth login` signs in as (default: person@example.com)
+#   FAKE_CLAUDE_LOGOUT   ok (default) | fail
+#   FAKE_CLAUDE_VERSION  what `--version` prints before " (Claude Code)" (default 2.1.330)
+#
+# `auth login` prints a fake token-shaped line on purpose: Studio must never keep a child's output anywhere.
+
+cfg="${CLAUDE_CONFIG_DIR:-<unset>}"
+if [ -n "$FAKE_CLAUDE_LOG" ]; then
+    key=unset; [ -n "$ANTHROPIC_API_KEY" ] && key=set
+    oauth=unset; [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] && oauth=set
+    echo "argv=$* | config=$cfg | apikey=$key | oauth=$oauth" >> "$FAKE_CLAUDE_LOG"
+fi
+
+state="$CLAUDE_CONFIG_DIR/fake-auth"
+field() { sed -n "s/^$1=//p" "$state" 2>/dev/null | head -n 1; }
+
+case "$1 $2" in
+"--version "*)
+    echo "${FAKE_CLAUDE_VERSION:-2.1.330} (Claude Code)"
+    exit 0 ;;
+"auth status")
+    if [ "$cfg" = "<unset>" ]; then echo "fake claude: refusing the default login" >&2; exit 3; fi
+    if [ -f "$state" ]; then
+        email=$(field email); org=$(field org); expires=$(field expires)
+        exp=null; [ -n "$expires" ] && exp=$((expires * 1000))
+        printf '{\n  "loggedIn": true,\n  "authMethod": "claude.ai",\n  "email": "%s",\n  "orgName": "%s",\n  "configDirectory": "%s",\n  "loginExpiresAt": %s\n}\n' \
+            "$email" "$org" "$cfg" "$exp"
+    else
+        printf '{\n  "loggedIn": false,\n  "authMethod": "none",\n  "configDirectory": "%s",\n  "loginExpiresAt": null\n}\n' "$cfg"
+    fi
+    exit 0 ;;
+"auth login")
+    if [ "$cfg" = "<unset>" ]; then echo "fake claude: refusing the default login" >&2; exit 3; fi
+    echo "Opening browser to sign in..."
+    case "${FAKE_CLAUDE_LOGIN:-ok}" in
+    hang) trap 'exit 130' TERM INT; while :; do sleep 1; done ;;
+    fail) echo "Login failed: the authorisation was denied"; exit 1 ;;
+    esac
+    echo "debug: received sk-ant-oat01-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE0123456789"
+    mkdir -p "$CLAUDE_CONFIG_DIR"
+    now=$(date +%s)
+    printf 'email=%s\norg=%s\nexpires=%s\n' "${FAKE_CLAUDE_EMAIL:-person@example.com}" "Example Org" $((now + 30 * 86400)) > "$state"
+    echo "Login successful."
+    exit 0 ;;
+"auth logout")
+    if [ "$cfg" = "<unset>" ]; then echo "fake claude: refusing the default login" >&2; exit 3; fi
+    if [ "${FAKE_CLAUDE_LOGOUT:-ok}" = fail ]; then echo "Logout failed: network unreachable"; exit 1; fi
+    rm -f "$state"
+    echo "Successfully logged out from your Anthropic account."
+    exit 0 ;;
+esac
+echo "fake claude: unsupported: $*" >&2
+exit 2

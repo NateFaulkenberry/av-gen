@@ -13,6 +13,7 @@
 // call of its own: a workspace switch is the store's, and everything else is a command.
 
 #include "ui/kit/kit_logic.hpp"
+#include "ui/shell/account_menu_logic.hpp"
 #include "ui/shell/commands.hpp"
 #include "ui/shell/palette_logic.hpp"
 #include "ui/shell/status_logic.hpp"
@@ -84,6 +85,8 @@ struct ShellHost {
     AssetRootFacts assets; // unknown until the engine reports them
     // The banners to show this frame, in order (empty: no strip, and the workspace takes the space).
     std::vector<ShellBanner> banners;
+    // ADR-2298: the Claude account menu on the project bar (not shown: nothing drawn).
+    AccountMenu accountMenu;
     std::chrono::steady_clock::time_point now{};
 };
 
@@ -99,6 +102,8 @@ public:
     void openPalette() { paletteWanted_ = true; }
     void openSettings() { settingsOpen_ = true; }
     void toggleNotifications() { notificationsOpen_ = !notificationsOpen_; }
+    // Opens the project bar's account menu on the next frame (a capture photographs it this way).
+    void openAccountMenu() { accountMenuWanted_ = true; }
     void resetWorkspace() { resetWanted_ = true; }
     [[nodiscard]] kit::ModalPolicy& modals() { return modals_; }
     // The Advanced dock tree is rebuilt on its next frame (View > Restore Default Layout).
@@ -114,6 +119,7 @@ private:
     void drawProjectBar(ShellHost& host);
     void drawStatusBar(ShellHost& host, const FrameFacts& frame);
     void drawBannerStrip(ShellHost& host);
+    void drawAccountMenu(ShellHost& host);
     void drawWorkspaces(ShellHost& host);
     void drawToasts(ShellHost& host);
     void drawNotificationCentre(ShellHost& host);
@@ -127,6 +133,7 @@ private:
     std::string paletteQuery_;
     int paletteCursor_ = 0;
     bool notificationsOpen_ = false;
+    bool accountMenuWanted_ = false;
     bool settingsOpen_ = false;
     bool resetWanted_ = false;
     bool rebuildAdvanced_ = false;

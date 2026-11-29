@@ -41,14 +41,21 @@ namespace avgen::ai {
 class ControlPlane;
 } // namespace avgen::ai
 
+namespace avgen::app::claude {
+class ClaudeAccounts;
+} // namespace avgen::app::claude
+
 namespace avgen::ui {
 
 class SettingsPanel {
 public:
-    enum class Section : int { General = 0, Rendering, Ai, Advanced, Count };
+    enum class Section : int { General = 0, Rendering, Claude, Ai, Advanced, Count };
 
     // Installed by the host.
     avgen::ai::ControlPlane* plane = nullptr;
+    // ADR-2298: the Claude accounts (Settings > Claude); null in a session with no preferences folder.
+    app::claude::ClaudeAccounts* claude = nullptr;
+    std::function<void(const std::string& url)> openUrl; // the install guide's link
     app::AppSettings* settings = nullptr;
     std::function<void(app::AppearanceTheme)> onAppearanceChanged;
     float* canvasRenderScale = nullptr;
@@ -67,6 +74,7 @@ public:
 private:
     void drawGeneral();
     void drawRendering();
+    void drawClaude();
     void drawAi();
     void drawAdvanced();
 
@@ -79,6 +87,15 @@ private:
     std::array<std::string, kMaxProviders> endpoints_;
     std::array<std::string, kMaxProviders> models_;
     bool fieldsSeeded_ = false;
+    // Settings > Claude's own entry state.
+    std::string claudeAddLabel_;
+    std::string claudePath_;
+    bool claudePathSeeded_ = false;
+    std::string claudeRenameId_;
+    std::string claudeRenameLabel_;
+    std::string claudeRemoveId_;
+    std::string claudeError_;
+    bool claudeChecked_ = false;
     std::string status_;
 };
 
