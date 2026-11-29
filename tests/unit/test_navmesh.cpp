@@ -286,6 +286,11 @@ TEST_CASE("the navmesh signature moves with every input and only with them", "[n
     json moved = slab;
     moved["position"] = {0.0, 1.5, 0.0};
     CHECK(signature(surface, moved) != base);
+    // 4. what is walkable: a node taken out of the scene's drawn set (the nearest thing B1 has to an exclude tag;
+    // there are no walkable tags, regions or links yet -- the surface block is hashed whole for when there are)
+    json hidden = slab;
+    hidden["visible"] = false;
+    CHECK(signature(surface, hidden) != base);
     // 2. the builder, Recast and engine versions are salted into the settings hash (a constant here; the
     // check is that the hash is not the bare settings' hash).
     nav::NavMeshSettings s;
