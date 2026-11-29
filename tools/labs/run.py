@@ -25,8 +25,8 @@ The method it encodes (plan section 2, rule 8, and docs/testing.md), so that nob
 GPU work needs the machine lock, and so does the CPU suite: `avgen_tests` encodes video through the frameworks the GPU
 work uses (docs/testing.md 29). Run this under tools/gpu-lock.sh, one hold for the whole batch. It refuses to run a GPU
 command or a test binary unless the lock's holder is this process or one of its ancestors (src/api/gpu_lock.hpp's
-rule), and every row records the holder. `--no-lock-check` overrides it for renders and benchmarks on a machine with
-no other GPU user, never for `suite`. Standard library only.
+rule), and every row records the holder. There is no exemption: renders and live profiles take the mkdir lock
+themselves, and outside a FIFO hold they would jump the ticket queue. Standard library only.
 
     python3 tools/labs/run.py suite both --midi-protocol --out <dir>              # the merge gate's two suites
 """
@@ -103,16 +103,16 @@ def ancestors():
 
 
 def require_lock(args, cpu_suite=False):
-    # The CPU suite is GPU work too: it encodes video through the frameworks the GPU work uses, and run beside it has
-    # crashed (SIGTRAP) and failed determinism checks falsely (docs/testing.md 29). It is never exempt.
-    if args.no_lock_check and not cpu_suite:
-        return
+    # No exemption, for anything (coordinator, 2026-11-29): every command here renders, profiles or runs a test binary,
+    # and `avgen --render`, `--live-profile`, `call render.start` and the API host take the machine's mkdir lock
+    # themselves -- outside a FIFO hold they jump tools/gpu-lock.sh's ticket queue. The CPU suite is GPU work too
+    # (docs/testing.md 29). So the lock must be held by this process or an ancestor, always.
     try:
         with open(os.path.join(lock_dir(), "pid")) as f:
             holder = int(f.read().strip())
     except (OSError, ValueError):
-        sys.exit("run.py: the GPU lock is not held. Run under tools/gpu-lock.sh (one hold for the batch), or pass "
-                 "--no-lock-check on a machine nobody else is using")
+        sys.exit("run.py: the GPU lock is not held. Run under tools/gpu-lock.sh (one FIFO hold for the batch); there is "
+                 "no exemption")
     if holder not in ancestors():
         sys.exit(f"run.py: the GPU lock is held by pid {holder}, not by this process or its parents; waiting for it is "
                  "tools/gpu-lock.sh's job, so run under it")
@@ -912,7 +912,6 @@ def cmd_stats(args):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--bin", default="build/release", help="the build directory (default build/release)")
-    p.add_argument("--no-lock-check", action="store_true", help="do not require the GPU lock to be ours")
     sub = p.add_subparsers(dest="command", required=True)
     c = sub.add_parser("cases", help="render lab cases and hash them")
     c.add_argument("lab")
