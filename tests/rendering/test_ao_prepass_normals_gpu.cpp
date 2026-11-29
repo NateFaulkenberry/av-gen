@@ -187,7 +187,7 @@ namespace {
 // A renderer that has PLAYED: twelve consecutive frames with the camera moving, back to the start pose, then frame 12.
 // And a FRESH renderer that draws only frame 12. Both read the occlusion view (AuxDebugView::Occlusion).
 std::pair<gpu::Image8, gpu::Image8> playedAndFresh(gpu::Context& ctx, gpu::ShaderLibrary& shaders,
-                                                   rendering::QualityTier tier) {
+                                                   rendering::QualityTier tier, bool deliverable) {
     scene::Scene s = wallScene();
     const glm::vec3 start = s.camera.position;
     const auto frameAt = [](std::uint64_t i) {
@@ -200,6 +200,7 @@ std::pair<gpu::Image8, gpu::Image8> playedAndFresh(gpu::Context& ctx, gpu::Shade
     rendering::SceneRenderer played(ctx, shaders);
     REQUIRE(played.init().has_value());
     played.setQuality(tier);
+    played.setOfflineDeliverable(deliverable);
     played.setAuxDebugView(rendering::AuxDebugView::Occlusion);
     for (std::uint64_t f = 0; f < 12; ++f) {
         s.camera.position = start + glm::vec3(0.0f, 0.0f, 3.0f * std::sin(static_cast<float>(f) * 0.5f));
@@ -212,6 +213,7 @@ std::pair<gpu::Image8, gpu::Image8> playedAndFresh(gpu::Context& ctx, gpu::Shade
     rendering::SceneRenderer fresh(ctx, shaders);
     REQUIRE(fresh.init().has_value());
     fresh.setQuality(tier);
+    fresh.setOfflineDeliverable(deliverable);
     fresh.setAuxDebugView(rendering::AuxDebugView::Occlusion);
     auto b = fresh.renderToImage(s, frameAt(12), kWidth, kHeight);
     REQUIRE(b.has_value());
@@ -228,29 +230,37 @@ std::size_t differingPixels(const gpu::Image8& a, const gpu::Image8& b) {
 }
 } // namespace
 
-TEST_CASE("Offline AO is stateless: a played renderer and a fresh one draw the same occlusion (ADR-2218)",
+TEST_CASE("An offline render job's AO is stateless: a played renderer and a fresh one draw the same occlusion (ADR-2218)",
           "[gpu][ao][adr2218]") {
-    // R3: GTAO's temporal history was the whole of the seek != play difference in offline output. At the Offline tier
-    // the AO carries no history, so what came before a frame cannot change it.
+    // R3: GTAO's temporal history was the whole of the seek != play difference in offline output. A renderer that
+    // draws an offline deliverable (app::RenderJob sets the flag) carries no AO history, at any tier, so what came
+    // before a frame cannot change it. Offline is the render default; High is a tier an owner's project may render at.
     auto ctx = makeContext();
     gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
-    const auto [played, fresh] = playedAndFresh(*ctx, shaders, rendering::QualityTier::Offline);
-    dump(played, "ao-stateless-offline-played");
-    dump(fresh, "ao-stateless-offline-fresh");
-    const std::size_t differ = differingPixels(played, fresh);
-    INFO(differ << " of " << played.width * played.height << " occlusion pixels differ");
-    CHECK(differ == 0);
-    CHECK(played.rgba == fresh.rgba);
+    for (const auto tier : {rendering::QualityTier::Offline, rendering::QualityTier::High}) {
+        INFO("tier " << static_cast<int>(tier));
+        const auto [played, fresh] = playedAndFresh(*ctx, shaders, tier, true);
+        dump(played, "ao-stateless-played-" + std::to_string(static_cast<int>(tier)));
+        dump(fresh, "ao-stateless-fresh-" + std::to_string(static_cast<int>(tier)));
+        const std::size_t differ = differingPixels(played, fresh);
+        INFO(differ << " of " << played.width * played.height << " occlusion pixels differ");
+        CHECK(differ == 0);
+        CHECK(played.rgba == fresh.rgba);
+    }
 }
 
-TEST_CASE("Realtime AO keeps its history, so a played and a fresh renderer differ there (ADR-2218, by design)",
+TEST_CASE("The live view keeps AO history at every tier, so a played and a fresh renderer differ there (ADR-2218, by design)",
           "[gpu][ao][adr2218]") {
-    // The control for the case above: the same comparison at a live tier must see the history, or "identical" above
+    // The control for the case above: the same comparison on a renderer that is not a deliverable's must see the
+    // history -- at Offline as at Realtime, since the switch is the render job, not the tier -- or "identical" above
     // could be a probe that cannot tell.
     auto ctx = makeContext();
     gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
-    const auto [played, fresh] = playedAndFresh(*ctx, shaders, rendering::QualityTier::Realtime);
-    const std::size_t differ = differingPixels(played, fresh);
-    INFO(differ << " occlusion pixels differ");
-    CHECK(differ > 0);
+    for (const auto tier : {rendering::QualityTier::Realtime, rendering::QualityTier::Offline}) {
+        INFO("tier " << static_cast<int>(tier));
+        const auto [played, fresh] = playedAndFresh(*ctx, shaders, tier, false);
+        const std::size_t differ = differingPixels(played, fresh);
+        INFO(differ << " occlusion pixels differ");
+        CHECK(differ > 0);
+    }
 }
