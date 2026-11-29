@@ -9091,6 +9091,12 @@ std::uint64_t Composition::navGeometrySignature() const {
     }
     const std::uint64_t settings = crowdDesc_.surface.navmesh.hash();
     h = mixBytes(h, &settings, sizeof settings);
+    // The whole surface block as written, so a key it gains later (walkable regions, exclusions, links) is in
+    // the signature the day it exists, without anyone remembering to add it here.
+    if (const nlohmann::json block = crowd::crowdToJson(crowdDesc_); block.contains("surface")) {
+        const std::string surface = block.at("surface").dump();
+        h = mixBytes(h, surface.data(), surface.size());
+    }
     return mixBytes(h, &crowdDesc_.surface.bounds, sizeof crowdDesc_.surface.bounds);
 }
 
