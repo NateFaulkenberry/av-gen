@@ -112,7 +112,10 @@ struct QualitySettings {
     std::uint32_t aoStepsPerSlice = 6;
     bool ambientOcclusion = true;
     float aoResolutionScale = 0.5f;        // half resolution + bilateral upsample
-    std::uint32_t aoHistoryFrames = 8;     // temporal accumulation length
+    // Temporal accumulation length. 0 is **stateless** (ADR-2218): no history, a fixed sample pattern and a
+    // depth-aware spatial resolve instead, so a frame's AO depends on that frame alone and a range render that starts
+    // mid-film matches the full render's frame bit for bit. The Offline tier is stateless; the live tiers keep history.
+    std::uint32_t aoHistoryFrames = 8;
     // ADR-410: the fraction of the scene's resolution the temporal history ring is stored at.
     // Placed here beside `aoHistoryFrames` and `volumeResolutionScale` because those two are the
     // existing precedents for exactly this pair -- a temporal accumulation count and a
@@ -502,7 +505,7 @@ struct QualitySettings {
             q.aoStepsPerSlice = 12;
             q.aoResolutionScale = 1.0f;
             q.shadowMaskScale = 1.0f;
-            q.aoHistoryFrames = 16;
+            q.aoHistoryFrames = 0; // ADR-2218: stateless offline AO (was 16 frames of history)
             q.sdfShadowSteps = 48;
             q.sdfShadowScale = 1; // ADR-1165: the offline picture marches every texel
             q.cosmicOctaveScale = 1.5f;  // 4 nebula octaves -> 6

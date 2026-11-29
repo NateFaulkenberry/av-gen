@@ -289,6 +289,9 @@ void AoRenderer::update(std::uint32_t width, std::uint32_t height, const wgpu::T
     // is restored and the same computation runs against the same inputs. The previous render wrote
     // into the other history buffer and left the one it read untouched, so there is nothing else to
     // undo.
+    // ADR-2218: a history length of 0 is stateless -- no history is read, whatever came before, so the history
+    // bookkeeping below still runs (it is harmless) but `hasHistory` never reaches the shader.
+    const bool stateless = quality.aoHistoryFrames == 0;
     const bool repeat = im.haveLastFrame && frameIndex == im.lastFrameIndex;
     if (repeat) {
         im.historyIndex = im.historyIndexAtFrameStart;
@@ -321,10 +324,14 @@ void AoRenderer::update(std::uint32_t width, std::uint32_t height, const wgpu::T
     // different pattern depending on where the render started, and never converges to agreement.
     // The history validity check above is the opposite case and rightly stays on `frameIndex`:
     // accumulation really does care whether this frame follows the last one.
-    u.temporal = glm::vec4(static_cast<float>(frameNonce % 64u), blend, im.hasHistory ? 1.0f : 0.0f,
-                           std::max(worldRadius * 0.5f, 0.05f));
+    //
+    // Stateless (ADR-2218): the pattern is fixed (offset 0) rather than keyed to the timeline -- with nothing to
+    // accumulate, a pattern that moved every frame would only shimmer -- and no history is read. The resolve pass
+    // instead averages the raw occlusion over a depth-aware 5x5 neighbourhood (`fade.z`).
+    u.temporal = glm::vec4(stateless ? 0.0f : static_cast<float>(frameNonce % 64u), blend,
+                           (!stateless && im.hasHistory) ? 1.0f : 0.0f, std::max(worldRadius * 0.5f, 0.05f));
     u.projection = glm::vec4(tanHalf * aspect, tanHalf, nearPlane, farPlane);
-    u.fade = glm::vec4(fadeStart, fadeEnd, 0.0f, 0.0f);
+    u.fade = glm::vec4(fadeStart, fadeEnd, stateless ? 1.0f : 0.0f, 0.0f);
     im.context.queue().WriteBuffer(im.uniforms, 0, &u, sizeof(u));
 
     im.activeThisFrame = true;
