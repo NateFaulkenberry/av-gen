@@ -220,6 +220,23 @@ if(Python3_Interpreter_FOUND)
     add_dependencies(avgen_tests avgen_audio_lab_fixture)
 endif()
 target_compile_definitions(avgen_tests PRIVATE AVGEN_AUDIO_LAB_FIXTURE_DIR="${AVGEN_AUDIO_LAB_FIXTURE_DIR}")
+# ADR-2230: the labs' synthetic groove (assets/audio/lab-groove-120.wav), which the Integration Lab's e01 plays. It is a
+# generated input, listed in assets/audio/manifest.json and never committed; generated here so no checkout -- a fresh
+# worktree, the owner's, CI's build job -- has to remember to make it, and checked against the manifest's sha256.
+# Without a Python 3 it is not made, and the tests that need it skip with the command in the reason.
+set(AVGEN_LAB_GROOVE "${CMAKE_SOURCE_DIR}/assets/audio/lab-groove-120.wav")
+if(Python3_Interpreter_FOUND)
+    add_custom_command(
+        OUTPUT "${AVGEN_LAB_GROOVE}"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/make_test_audio.py" "${AVGEN_LAB_GROOVE}" --seconds 60
+        COMMAND "${CMAKE_COMMAND}" -DFILE=${AVGEN_LAB_GROOVE} -DMANIFEST=${CMAKE_SOURCE_DIR}/assets/audio/manifest.json
+                -DNAME=lab-groove-120 -P "${CMAKE_SOURCE_DIR}/cmake/CheckManifestSha256.cmake"
+        DEPENDS "${CMAKE_SOURCE_DIR}/tools/make_test_audio.py"
+        COMMENT "Generating the labs' synthetic groove (assets/audio/lab-groove-120.wav)"
+        VERBATIM)
+    add_custom_target(avgen_lab_groove DEPENDS "${AVGEN_LAB_GROOVE}")
+    add_dependencies(avgen_tests avgen_lab_groove)
+endif()
 # ADR-2160: test_install_layout reads the install rules CMake generated (cmake_install.cmake) from the build tree.
 target_compile_definitions(avgen_tests PRIVATE AVGEN_BINARY_DIR="${CMAKE_BINARY_DIR}")
 if(TARGET avgen_audio_lab_replay)
