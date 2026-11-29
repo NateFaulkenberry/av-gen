@@ -94,14 +94,29 @@ struct SurfaceDesc {
     nav::NavMeshSettings navmesh{};
 };
 
+// ADR-2224: a doorway the crowd takes turns through. ORCA alone deadlocks when opposing flows meet in a
+// narrow gap (115 Stage A spike: 66 of 100 through a 2 m door in 180 s); a portal admits one direction at a
+// time and holds the other side aside, standing clear of the door, until the admitted side has passed or its
+// time slice is up. Crowd-level, deterministic state (checkpointed with the crowd).
+struct PortalDesc {
+    glm::vec2 a{0.0f};          // the doorway's two jambs, XZ
+    glm::vec2 b{0.0f};
+    float approach = 8.0f;      // metres either side within which agents are managed
+    float slice = 8.0f;         // seconds one direction may keep the door while the other waits
+    float holdBack = 3.5f;      // metres from the door a held agent waits
+};
+
 struct CrowdDesc {
     SurfaceDesc surface;
+    std::vector<PortalDesc> portals;
     std::vector<WallDesc> walls;
     std::vector<GroupDesc> groups;
     std::vector<ScheduleEntry> schedule;
     int pathsPerStep = 8; // path queries served per step, a COUNT (never a time budget: ADR-2223)
     int threads = 1;      // Jacobi avoidance threads; any value gives the same bits
-    [[nodiscard]] bool empty() const { return groups.empty() && walls.empty() && surface.backend == "grid"; }
+    [[nodiscard]] bool empty() const {
+        return groups.empty() && walls.empty() && portals.empty() && surface.backend == "grid";
+    }
 };
 
 [[nodiscard]] Result<CrowdDesc> crowdFromJson(const nlohmann::json& j);

@@ -54,8 +54,12 @@ struct Lab {
 };
 
 // The environment's scene, optionally keeping only the first `keep` agents of every group.
-std::unique_ptr<Lab> loadLab(const std::string& env, int keep = -1, int threads = 0, bool poseEveryFrame = false) {
+std::unique_ptr<Lab> loadLab(const std::string& env, int keep = -1, int threads = 0, bool poseEveryFrame = false,
+                             bool dropPortals = false) {
     json doc = readJson(labDir() / (env + ".scene.json"));
+    if (dropPortals) {
+        doc["crowd"].erase("portals");
+    }
     if (poseEveryFrame) {
         // A rig beyond `nearDistance` is posed at `farHz` (20 Hz): a measurement of the feet frame to
         // frame wants every frame posed.
@@ -99,6 +103,7 @@ struct Metrics {
     std::size_t agents = 0;
     double medianStepUs = 0.0, p95StepUs = 0.0, perAgentUs = 0.0;
     std::uint32_t maxPathsPerStep = 0;
+    double stuckAgentSeconds = 0.0; // moving, not held at a portal, under 0.05 m/s
 };
 
 float distToSegment(glm::vec2 p, glm::vec2 a, glm::vec2 b) {
@@ -121,6 +126,10 @@ Metrics run(crowd::CrowdWorld& w, double seconds) {
         m.maxPathsPerStep = std::max(m.maxPathsPerStep, w.lastStep().pathQueries);
         const auto& pos = w.state().pos;
         for (std::size_t i = 0; i < pos.size(); ++i) {
+            if (w.state().mode[i] == crowd::AgentMode::Moving && w.state().heldAt[i] < 0 &&
+                glm::length(w.state().vel[i]) < 0.05f) {
+                m.stuckAgentSeconds += 1.0 / crowd::kStepsPerSecond;
+            }
             for (std::size_t j = i + 1; j < pos.size(); ++j) {
                 const float d = glm::length(pos[i] - pos[j]);
                 m.maxOverlap = std::max(m.maxOverlap, 2.0f * r - d);
@@ -580,5 +589,55 @@ TEST_CASE("the Crowd Lab references only CC0 assets that are recorded as such", 
         REQUIRE(row != std::string::npos);
         const auto end = text.find('\n', row);
         CHECK(text.substr(row, end - row).find("CC0") != std::string::npos);
+    }
+}
+
+TEST_CASE("crowd lab 401: counter-flow through one 2 m door, taking turns at the portal", "[crowd][lab][portal][adr2224]") {
+    if (!alienPresent()) {
+        SKIP("the CC0 alien is not present");
+    }
+    auto lab = loadLab("e04-intersecting");
+    crowd::CrowdWorld& w = lab->composition->navigatedCrowd();
+    REQUIRE(w.size() == 200);
+    const Metrics m = run(w, 180.0);
+    report("401 counter-flow with portal", m);
+    std::printf("crowd-lab 401: stuck %.1f agent-s, portal switches %u\n", m.stuckAgentSeconds, w.state().portalSwitches.at(0));
+    CHECK(m.arrived == m.agents);
+    CHECK(m.maxOverlap <= 0.03f);
+    CHECK(m.maxWallPenetration <= 0.01f);
+    CHECK(m.stuckAgentSeconds <= 10.0 * static_cast<double>(m.agents) / 100.0);
+    CHECK(w.state().portalSwitches.at(0) >= 1);
+}
+
+TEST_CASE("crowd lab 402: the same counter-flow without the portal is worse (the control)", "[crowd][lab][portal][adr2224]") {
+    if (!alienPresent()) {
+        SKIP("the CC0 alien is not present");
+    }
+    auto with = loadLab("e04-intersecting");
+    auto without = loadLab("e04-intersecting", -1, 0, false, true);
+    const Metrics a = run(with->composition->navigatedCrowd(), 120.0);
+    const Metrics b = run(without->composition->navigatedCrowd(), 120.0);
+    std::printf("crowd-lab 402: at 120 s with portal arrived %zu stuck %.1f agent-s | without arrived %zu stuck %.1f agent-s\n",
+                a.arrived, a.stuckAgentSeconds, b.arrived, b.stuckAgentSeconds);
+    // The teeth: the portal is what makes 401 pass. Without it ORCA jams (Stage A spike: 86 of 200 in 180 s).
+    CHECK(a.arrived > b.arrived);
+}
+
+TEST_CASE("crowd lab 403: a portal's turns are the same on a seek, a replay and any thread count", "[crowd][lab][portal][determinism][adr2224]") {
+    if (!alienPresent()) {
+        SKIP("the CC0 alien is not present");
+    }
+    auto reference = loadLab("e04-intersecting");
+    crowd::CrowdWorld& ref = reference->composition->navigatedCrowd();
+    ref.setCheckpoints(false);
+    auto seeker = loadLab("e04-intersecting", -1, 8);
+    crowd::CrowdWorld& w = seeker->composition->navigatedCrowd();
+    w.advanceTo(60.0);
+    for (const double t : {7.3, 21.9, 38.15, 52.6, 14.0}) {
+        w.advanceTo(t);
+        ref.advanceToStep(0);
+        ref.advanceTo(t);
+        INFO("t = " << t);
+        CHECK(w.stateHash() == ref.stateHash()); // 8 threads + checkpoints vs 1 thread from zero
     }
 }

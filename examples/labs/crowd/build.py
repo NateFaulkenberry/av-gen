@@ -12,8 +12,9 @@ Environments (the spec's list order, 115 spec section 2, "Crowd navigation test 
   e01 flat plaza: two groups crossing between four destination areas, three times (at 0.5, 35 and 70 s)
   e02 obstacles and multiple paths: a block field and a long wall with two openings
   e03 narrow passage / bottleneck: a 24 x 20 m room, a 2.0 m gap, 200 agents (tests take subsets)
+  e04 intersecting groups: 100 out and 100 in through one 2 m door, which is a portal (ADR-2224)
   e08 deterministic replay: wandering groups with staggered departures, for seek = play and threads
-(e04-e07 arrive with Stage B phase B3.)
+(e05-e07 arrive with Stage B phases B3c and B3d.)
 """
 import json
 import math
@@ -159,6 +160,28 @@ def e03():
                  [-6.0, 34.0, 18.0], [-4.0, 0.0, 0.0]), 120.0
 
 
+def e04():
+    """Intersecting groups: 100 leave a room through a 2 m door while 100 come in through it -- the counter-flow
+    that deadlocks plain ORCA -- with the door authored as a portal that takes turns (ADR-2224)."""
+    gap = 1.0 + 0.15
+    walls = [{"points": [[0.0, -10.0], [0.0, -gap]], "thickness": 0.3, "height": 2.5},
+             {"points": [[0.0, gap], [0.0, 10.0]], "thickness": 0.3, "height": 2.5},
+             {"points": [[0.0, -10.0], [-24.0, -10.0], [-24.0, 10.0], [0.0, 10.0]], "thickness": 0.3, "height": 2.5}]
+    nodes = []
+    for i in range(100):
+        cx, cy = i % 10, i // 10
+        nodes.append(agent("o%03d" % i, "outbound", -3.0 - cx * 1.2, -8.0 + cy * 1.6, 90.0))
+        nodes.append(agent("n%03d" % i, "inbound", 4.0 + cx * 1.2, -8.0 + cy * 1.6, -90.0))
+    crowd = {"walls": walls, "portals": [{"a": [0.0, -gap], "b": [0.0, gap], "approach": 8.0, "slice": 8.0, "holdBack": 3.5}],
+             "groups": [group("outbound", 401), group("inbound", 402)],
+             "schedule": [{"at": 0.5, "group": "outbound", "command": "goto",
+                           "area": {"center": [17.0, 0.0], "halfExtents": [6.0, 10.0]}, "stagger": 0.5},
+                          {"at": 0.5, "group": "inbound", "command": "goto",
+                           "area": {"center": [-14.0, 0.0], "halfExtents": [8.0, 8.5]}, "stagger": 0.5}]}
+    return scene("Crowd Lab e04: intersecting groups through one door", 100.0, wall_nodes(walls, "e04") + nodes, crowd,
+                 [-2.0, 34.0, 18.0], [-2.0, 0.0, 0.0]), 180.0
+
+
 def e08():
     nodes = []
     for i, (x, z) in enumerate(lattice(30, -14.0, -6.0, 6, 1.4, 1.4)):
@@ -182,6 +205,7 @@ def e08():
 ENVIRONMENTS = [("e01-flat-plaza", "Crowd Lab e01: flat plaza", e01),
                 ("e02-obstacles", "Crowd Lab e02: obstacles and multiple paths", e02),
                 ("e03-bottleneck", "Crowd Lab e03: bottleneck", e03),
+                ("e04-intersecting", "Crowd Lab e04: intersecting groups through one door", e04),
                 ("e08-replay", "Crowd Lab e08: deterministic replay", e08)]
 
 
