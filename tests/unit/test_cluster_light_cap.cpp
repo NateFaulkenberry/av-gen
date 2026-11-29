@@ -22,6 +22,8 @@
 #include <utility>
 #include <vector>
 
+using namespace avgen;
+
 namespace {
 
 namespace fs = std::filesystem;
