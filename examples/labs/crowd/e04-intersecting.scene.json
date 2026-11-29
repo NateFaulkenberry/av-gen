@@ -1,0 +1,5645 @@
+{
+ "format": "avgen-scene",
+ "version": 1,
+ "name": "Crowd Lab e04: intersecting groups through one door",
+ "camera": {
+  "mode": 1,
+  "position": [
+   -2.0,
+   34.0,
+   18.0
+  ],
+  "target": [
+   -2.0,
+   0.0,
+   0.0
+  ],
+  "fov": 50.0,
+  "orbitSpeed": 0.0
+ },
+ "environment": {
+  "background": [
+   0.03,
+   0.035,
+   0.05
+  ],
+  "skyIntensity": 0.0,
+  "lightFromEnvironment": false,
+  "volumeDensity": 0.0,
+  "shadowCascades": 2
+ },
+ "lights": [
+  {
+   "name": "sun",
+   "type": "directional",
+   "direction": [
+    -0.4,
+    -1.0,
+    -0.3
+   ],
+   "color": [
+    1.0,
+    0.97,
+    0.92
+   ],
+   "intensity": 3.0
+  }
+ ],
+ "navCellSize": 0.5,
+ "navBodyRadius": 0.3,
+ "nodes": [
+  {
+   "name": "ground",
+   "kind": "terrain",
+   "position": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "terrain": {
+    "chunkSize": 32.0,
+    "resolution": 16,
+    "lodLevels": 2,
+    "lodDistance": 120.0,
+    "viewDistance": 400.0,
+    "shadowDistance": 120.0,
+    "skirtDepth": 0.5,
+    "groundMottle": false,
+    "groundGlow": 0.0
+   },
+   "world": {
+    "name": "Crowd Lab e04: intersecting groups through one door",
+    "seed": 2220,
+    "size": [
+     100.0,
+     100.0
+    ],
+    "baseHeight": 0.0,
+    "erosion": 0.0,
+    "seaLevel": -1000.0,
+    "layers": [
+     {
+      "frequency": 0.004,
+      "amplitude": 0.0
+     }
+    ],
+    "features": []
+   },
+   "material": {
+    "baseColor": [
+     0.18,
+     0.19,
+     0.21
+    ],
+    "roughness": 0.95,
+    "metallic": 0.0
+   }
+  },
+  {
+   "name": "e04-wall0-1",
+   "kind": "procedural",
+   "position": [
+    0.0,
+    1.25,
+    -5.575
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.3,
+      2.5,
+      8.85
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.55,
+      0.52,
+      0.48
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "e04-wall1-1",
+   "kind": "procedural",
+   "position": [
+    0.0,
+    1.25,
+    5.575
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.3,
+      2.5,
+      8.85
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.55,
+      0.52,
+      0.48
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "e04-wall2-1",
+   "kind": "procedural",
+   "position": [
+    -12.0,
+    1.25,
+    -10.0
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.3,
+      2.5,
+      24.0
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.55,
+      0.52,
+      0.48
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "e04-wall2-2",
+   "kind": "procedural",
+   "position": [
+    -24.0,
+    1.25,
+    0.0
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.3,
+      2.5,
+      20.0
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.55,
+      0.52,
+      0.48
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "e04-wall2-3",
+   "kind": "procedural",
+   "position": [
+    -12.0,
+    1.25,
+    10.0
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.3,
+      2.5,
+      24.0
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.55,
+      0.52,
+      0.48
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "o000",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -3.0,
+    0.0,
+    -8.0
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n000",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    4.0,
+    0.0,
+    -8.0
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o001",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -4.2,
+    0.0,
+    -8.0
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n001",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    5.2,
+    0.0,
+    -8.0
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o002",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -5.4,
+    0.0,
+    -8.0
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n002",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    6.4,
+    0.0,
+    -8.0
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o003",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -6.6,
+    0.0,
+    -8.0
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n003",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    7.6,
+    0.0,
+    -8.0
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o004",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -7.8,
+    0.0,
+    -8.0
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n004",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    8.8,
+    0.0,
+    -8.0
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o005",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -9.0,
+    0.0,
+    -8.0
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n005",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    10.0,
+    0.0,
+    -8.0
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o006",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -10.2,
+    0.0,
+    -8.0
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n006",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    11.2,
+    0.0,
+    -8.0
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o007",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -11.4,
+    0.0,
+    -8.0
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n007",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    12.4,
+    0.0,
+    -8.0
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o008",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -12.6,
+    0.0,
+    -8.0
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n008",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    13.6,
+    0.0,
+    -8.0
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o009",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -13.8,
+    0.0,
+    -8.0
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n009",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    14.8,
+    0.0,
+    -8.0
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o010",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -3.0,
+    0.0,
+    -6.4
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n010",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    4.0,
+    0.0,
+    -6.4
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o011",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -4.2,
+    0.0,
+    -6.4
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n011",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    5.2,
+    0.0,
+    -6.4
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o012",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -5.4,
+    0.0,
+    -6.4
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n012",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    6.4,
+    0.0,
+    -6.4
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o013",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -6.6,
+    0.0,
+    -6.4
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n013",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    7.6,
+    0.0,
+    -6.4
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o014",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -7.8,
+    0.0,
+    -6.4
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n014",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    8.8,
+    0.0,
+    -6.4
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o015",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -9.0,
+    0.0,
+    -6.4
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n015",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    10.0,
+    0.0,
+    -6.4
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o016",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -10.2,
+    0.0,
+    -6.4
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n016",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    11.2,
+    0.0,
+    -6.4
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o017",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -11.4,
+    0.0,
+    -6.4
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n017",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    12.4,
+    0.0,
+    -6.4
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o018",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -12.6,
+    0.0,
+    -6.4
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n018",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    13.6,
+    0.0,
+    -6.4
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o019",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -13.8,
+    0.0,
+    -6.4
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n019",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    14.8,
+    0.0,
+    -6.4
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o020",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -3.0,
+    0.0,
+    -4.8
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n020",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    4.0,
+    0.0,
+    -4.8
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o021",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -4.2,
+    0.0,
+    -4.8
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n021",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    5.2,
+    0.0,
+    -4.8
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o022",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -5.4,
+    0.0,
+    -4.8
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n022",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    6.4,
+    0.0,
+    -4.8
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o023",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -6.6,
+    0.0,
+    -4.8
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n023",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    7.6,
+    0.0,
+    -4.8
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o024",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -7.8,
+    0.0,
+    -4.8
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n024",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    8.8,
+    0.0,
+    -4.8
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o025",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -9.0,
+    0.0,
+    -4.8
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n025",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    10.0,
+    0.0,
+    -4.8
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o026",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -10.2,
+    0.0,
+    -4.8
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n026",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    11.2,
+    0.0,
+    -4.8
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o027",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -11.4,
+    0.0,
+    -4.8
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n027",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    12.4,
+    0.0,
+    -4.8
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o028",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -12.6,
+    0.0,
+    -4.8
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n028",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    13.6,
+    0.0,
+    -4.8
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o029",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -13.8,
+    0.0,
+    -4.8
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n029",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    14.8,
+    0.0,
+    -4.8
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o030",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -3.0,
+    0.0,
+    -3.2
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n030",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    4.0,
+    0.0,
+    -3.2
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o031",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -4.2,
+    0.0,
+    -3.2
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n031",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    5.2,
+    0.0,
+    -3.2
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o032",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -5.4,
+    0.0,
+    -3.2
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n032",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    6.4,
+    0.0,
+    -3.2
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o033",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -6.6,
+    0.0,
+    -3.2
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n033",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    7.6,
+    0.0,
+    -3.2
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o034",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -7.8,
+    0.0,
+    -3.2
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n034",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    8.8,
+    0.0,
+    -3.2
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o035",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -9.0,
+    0.0,
+    -3.2
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n035",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    10.0,
+    0.0,
+    -3.2
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o036",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -10.2,
+    0.0,
+    -3.2
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n036",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    11.2,
+    0.0,
+    -3.2
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o037",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -11.4,
+    0.0,
+    -3.2
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n037",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    12.4,
+    0.0,
+    -3.2
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o038",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -12.6,
+    0.0,
+    -3.2
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n038",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    13.6,
+    0.0,
+    -3.2
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o039",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -13.8,
+    0.0,
+    -3.2
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n039",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    14.8,
+    0.0,
+    -3.2
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o040",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -3.0,
+    0.0,
+    -1.6
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n040",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    4.0,
+    0.0,
+    -1.6
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o041",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -4.2,
+    0.0,
+    -1.6
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n041",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    5.2,
+    0.0,
+    -1.6
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o042",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -5.4,
+    0.0,
+    -1.6
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n042",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    6.4,
+    0.0,
+    -1.6
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o043",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -6.6,
+    0.0,
+    -1.6
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n043",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    7.6,
+    0.0,
+    -1.6
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o044",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -7.8,
+    0.0,
+    -1.6
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n044",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    8.8,
+    0.0,
+    -1.6
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o045",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -9.0,
+    0.0,
+    -1.6
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n045",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    10.0,
+    0.0,
+    -1.6
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o046",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -10.2,
+    0.0,
+    -1.6
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n046",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    11.2,
+    0.0,
+    -1.6
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o047",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -11.4,
+    0.0,
+    -1.6
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n047",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    12.4,
+    0.0,
+    -1.6
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o048",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -12.6,
+    0.0,
+    -1.6
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n048",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    13.6,
+    0.0,
+    -1.6
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o049",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -13.8,
+    0.0,
+    -1.6
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n049",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    14.8,
+    0.0,
+    -1.6
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o050",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -3.0,
+    0.0,
+    0.0
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n050",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    4.0,
+    0.0,
+    0.0
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o051",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -4.2,
+    0.0,
+    0.0
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n051",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    5.2,
+    0.0,
+    0.0
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o052",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -5.4,
+    0.0,
+    0.0
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n052",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    6.4,
+    0.0,
+    0.0
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o053",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -6.6,
+    0.0,
+    0.0
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n053",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    7.6,
+    0.0,
+    0.0
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o054",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -7.8,
+    0.0,
+    0.0
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n054",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    8.8,
+    0.0,
+    0.0
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o055",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -9.0,
+    0.0,
+    0.0
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n055",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    10.0,
+    0.0,
+    0.0
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o056",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -10.2,
+    0.0,
+    0.0
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n056",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    11.2,
+    0.0,
+    0.0
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o057",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -11.4,
+    0.0,
+    0.0
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n057",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    12.4,
+    0.0,
+    0.0
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o058",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -12.6,
+    0.0,
+    0.0
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n058",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    13.6,
+    0.0,
+    0.0
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o059",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -13.8,
+    0.0,
+    0.0
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n059",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    14.8,
+    0.0,
+    0.0
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o060",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -3.0,
+    0.0,
+    1.6
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n060",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    4.0,
+    0.0,
+    1.6
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o061",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -4.2,
+    0.0,
+    1.6
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n061",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    5.2,
+    0.0,
+    1.6
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o062",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -5.4,
+    0.0,
+    1.6
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n062",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    6.4,
+    0.0,
+    1.6
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o063",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -6.6,
+    0.0,
+    1.6
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n063",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    7.6,
+    0.0,
+    1.6
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o064",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -7.8,
+    0.0,
+    1.6
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n064",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    8.8,
+    0.0,
+    1.6
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o065",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -9.0,
+    0.0,
+    1.6
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n065",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    10.0,
+    0.0,
+    1.6
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o066",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -10.2,
+    0.0,
+    1.6
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n066",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    11.2,
+    0.0,
+    1.6
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o067",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -11.4,
+    0.0,
+    1.6
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n067",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    12.4,
+    0.0,
+    1.6
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o068",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -12.6,
+    0.0,
+    1.6
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n068",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    13.6,
+    0.0,
+    1.6
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o069",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -13.8,
+    0.0,
+    1.6
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n069",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    14.8,
+    0.0,
+    1.6
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o070",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -3.0,
+    0.0,
+    3.2
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n070",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    4.0,
+    0.0,
+    3.2
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o071",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -4.2,
+    0.0,
+    3.2
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n071",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    5.2,
+    0.0,
+    3.2
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o072",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -5.4,
+    0.0,
+    3.2
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n072",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    6.4,
+    0.0,
+    3.2
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o073",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -6.6,
+    0.0,
+    3.2
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n073",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    7.6,
+    0.0,
+    3.2
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o074",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -7.8,
+    0.0,
+    3.2
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n074",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    8.8,
+    0.0,
+    3.2
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o075",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -9.0,
+    0.0,
+    3.2
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n075",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    10.0,
+    0.0,
+    3.2
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o076",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -10.2,
+    0.0,
+    3.2
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n076",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    11.2,
+    0.0,
+    3.2
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o077",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -11.4,
+    0.0,
+    3.2
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n077",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    12.4,
+    0.0,
+    3.2
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o078",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -12.6,
+    0.0,
+    3.2
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n078",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    13.6,
+    0.0,
+    3.2
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o079",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -13.8,
+    0.0,
+    3.2
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n079",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    14.8,
+    0.0,
+    3.2
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o080",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -3.0,
+    0.0,
+    4.8
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n080",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    4.0,
+    0.0,
+    4.8
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o081",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -4.2,
+    0.0,
+    4.8
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n081",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    5.2,
+    0.0,
+    4.8
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o082",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -5.4,
+    0.0,
+    4.8
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n082",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    6.4,
+    0.0,
+    4.8
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o083",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -6.6,
+    0.0,
+    4.8
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n083",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    7.6,
+    0.0,
+    4.8
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o084",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -7.8,
+    0.0,
+    4.8
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n084",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    8.8,
+    0.0,
+    4.8
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o085",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -9.0,
+    0.0,
+    4.8
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n085",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    10.0,
+    0.0,
+    4.8
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o086",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -10.2,
+    0.0,
+    4.8
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n086",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    11.2,
+    0.0,
+    4.8
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o087",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -11.4,
+    0.0,
+    4.8
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n087",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    12.4,
+    0.0,
+    4.8
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o088",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -12.6,
+    0.0,
+    4.8
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n088",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    13.6,
+    0.0,
+    4.8
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o089",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -13.8,
+    0.0,
+    4.8
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n089",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    14.8,
+    0.0,
+    4.8
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o090",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -3.0,
+    0.0,
+    6.4
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n090",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    4.0,
+    0.0,
+    6.4
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o091",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -4.2,
+    0.0,
+    6.4
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n091",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    5.2,
+    0.0,
+    6.4
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o092",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -5.4,
+    0.0,
+    6.4
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n092",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    6.4,
+    0.0,
+    6.4
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o093",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -6.6,
+    0.0,
+    6.4
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n093",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    7.6,
+    0.0,
+    6.4
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o094",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -7.8,
+    0.0,
+    6.4
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n094",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    8.8,
+    0.0,
+    6.4
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o095",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -9.0,
+    0.0,
+    6.4
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n095",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    10.0,
+    0.0,
+    6.4
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o096",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -10.2,
+    0.0,
+    6.4
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n096",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    11.2,
+    0.0,
+    6.4
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o097",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -11.4,
+    0.0,
+    6.4
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n097",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    12.4,
+    0.0,
+    6.4
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o098",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -12.6,
+    0.0,
+    6.4
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n098",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    13.6,
+    0.0,
+    6.4
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  },
+  {
+   "name": "o099",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -13.8,
+    0.0,
+    6.4
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "outbound"
+   }
+  },
+  {
+   "name": "n099",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    14.8,
+    0.0,
+    6.4
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "inbound"
+   }
+  }
+ ],
+ "crowd": {
+  "walls": [
+   {
+    "points": [
+     [
+      0.0,
+      -10.0
+     ],
+     [
+      0.0,
+      -1.15
+     ]
+    ],
+    "thickness": 0.3,
+    "height": 2.5
+   },
+   {
+    "points": [
+     [
+      0.0,
+      1.15
+     ],
+     [
+      0.0,
+      10.0
+     ]
+    ],
+    "thickness": 0.3,
+    "height": 2.5
+   },
+   {
+    "points": [
+     [
+      0.0,
+      -10.0
+     ],
+     [
+      -24.0,
+      -10.0
+     ],
+     [
+      -24.0,
+      10.0
+     ],
+     [
+      0.0,
+      10.0
+     ]
+    ],
+    "thickness": 0.3,
+    "height": 2.5
+   }
+  ],
+  "portals": [
+   {
+    "a": [
+     0.0,
+     -1.15
+    ],
+    "b": [
+     0.0,
+     1.15
+    ],
+    "approach": 8.0,
+    "slice": 8.0,
+    "holdBack": 3.5
+   }
+  ],
+  "groups": [
+   {
+    "name": "outbound",
+    "radius": 0.3,
+    "speed": [
+     0.95,
+     1.15
+    ],
+    "speedBuckets": 3,
+    "maxSpeed": 1.6,
+    "neighbourDist": 3.0,
+    "maxNeighbours": 10,
+    "timeHorizon": 2.0,
+    "turnRate": 6.0,
+    "seed": 401,
+    "gait": {
+     "walkSpeed": 1.0624,
+     "runSpeed": 2.2854,
+     "matchRate": true,
+     "rateMin": 0.5,
+     "rateMax": 1.6,
+     "blend": 0.2
+    },
+    "clips": {
+     "idle": "Idle",
+     "walk": "Walk",
+     "run": "Run"
+    }
+   },
+   {
+    "name": "inbound",
+    "radius": 0.3,
+    "speed": [
+     0.95,
+     1.15
+    ],
+    "speedBuckets": 3,
+    "maxSpeed": 1.6,
+    "neighbourDist": 3.0,
+    "maxNeighbours": 10,
+    "timeHorizon": 2.0,
+    "turnRate": 6.0,
+    "seed": 402,
+    "gait": {
+     "walkSpeed": 1.0624,
+     "runSpeed": 2.2854,
+     "matchRate": true,
+     "rateMin": 0.5,
+     "rateMax": 1.6,
+     "blend": 0.2
+    },
+    "clips": {
+     "idle": "Idle",
+     "walk": "Walk",
+     "run": "Run"
+    }
+   }
+  ],
+  "schedule": [
+   {
+    "at": 0.5,
+    "group": "outbound",
+    "command": "goto",
+    "area": {
+     "center": [
+      17.0,
+      0.0
+     ],
+     "halfExtents": [
+      6.0,
+      10.0
+     ]
+    },
+    "stagger": 0.5
+   },
+   {
+    "at": 0.5,
+    "group": "inbound",
+    "command": "goto",
+    "area": {
+     "center": [
+      -14.0,
+      0.0
+     ],
+     "halfExtents": [
+      8.0,
+      8.5
+     ]
+    },
+    "stagger": 0.5
+   }
+  ]
+ }
+}

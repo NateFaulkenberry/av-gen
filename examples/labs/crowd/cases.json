@@ -96,6 +96,51 @@
   },
   {
    "lab": "crowd",
+   "number": 401,
+   "title": "Counter-flow through one door, with a portal",
+   "question": "Do 100 going out and 100 coming in through one 2 m door all get through?",
+   "expectation": "All 200 arrive within 180 s; overlap at most 0.03 m; wall penetration at most 0.01 m; stuck at most 10 agent-seconds per 100 agents (waiting at the portal is not stuck); the portal switches direction at least once (test 'crowd lab 401').",
+   "fixture": "examples/labs/crowd/e04-intersecting.json",
+   "timeSeconds": 20.0,
+   "size": [
+    960,
+    540
+   ],
+   "fps": 30.0,
+   "seed": 0
+  },
+  {
+   "lab": "crowd",
+   "number": 402,
+   "title": "The same counter-flow without the portal (control)",
+   "question": "Is it the portal that makes 401 pass?",
+   "expectation": "Without the portal fewer arrive by 120 s than with it (test 'crowd lab 402').",
+   "fixture": "examples/labs/crowd/e04-intersecting.json",
+   "timeSeconds": 30.0,
+   "size": [
+    960,
+    540
+   ],
+   "fps": 30.0,
+   "seed": 0
+  },
+  {
+   "lab": "crowd",
+   "number": 403,
+   "title": "A portal's turns on a seek and on any thread count",
+   "question": "Are the turns crowd state that a seek reproduces?",
+   "expectation": "A checkpointed seek with 8 threads equals a 1-thread replay from zero at five seconds (test 'crowd lab 403').",
+   "fixture": "examples/labs/crowd/e04-intersecting.json",
+   "timeSeconds": 38.0,
+   "size": [
+    960,
+    540
+   ],
+   "fps": 30.0,
+   "seed": 0
+  },
+  {
+   "lab": "crowd",
    "number": 801,
    "title": "Checkpointed seek equals the full replay",
    "question": "Does a seek land the crowd exactly where a play from zero does?",

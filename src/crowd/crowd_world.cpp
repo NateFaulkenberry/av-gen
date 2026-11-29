@@ -162,6 +162,10 @@ void CrowdWorld::reset() {
     s.cruise.resize(n);
     s.slowFor.assign(n, 0.0f);
     s.anchor.resize(n);
+    s.heldAt.assign(n, -1);
+    s.portalActive.assign(desc_.portals.size(), 0);
+    s.portalSliceStart.assign(desc_.portals.size(), 0);
+    s.portalSwitches.assign(desc_.portals.size(), 0);
     s.anchorStep.assign(n, 0);
     s.mode.assign(n, AgentMode::Idle);
     s.hasFace.assign(n, 0);
@@ -314,6 +318,63 @@ glm::vec2 CrowdWorld::clearOfStatics(glm::vec2 p, float body) const {
     return p;
 }
 
+void CrowdWorld::updatePortals(std::int64_t k) {
+    const std::size_t n = agents_.size();
+    std::fill(state_.heldAt.begin(), state_.heldAt.end(), static_cast<std::int16_t>(-1));
+    for (std::size_t pi = 0; pi < desc_.portals.size(); ++pi) {
+        const PortalDesc& p = desc_.portals[pi];
+        const glm::vec2 mid = 0.5f * (p.a + p.b);
+        const glm::vec2 t = glm::normalize(p.b - p.a);
+        const glm::vec2 nrm(-t.y, t.x);
+        // Who is approaching to cross, and which way (the travel direction across the normal).
+        int admittedNear = 0, waiting = 0;
+        std::int8_t firstDir = 0;
+        std::vector<std::int8_t> travel(n, 0);
+        for (std::size_t i = 0; i < n; ++i) {
+            if (state_.mode[i] != AgentMode::Moving) {
+                continue;
+            }
+            const glm::vec2 rel = state_.pos[i] - mid;
+            const float across = glm::dot(rel, nrm);
+            if (std::fabs(across) > p.approach || std::fabs(glm::dot(rel, t)) > p.approach) {
+                continue;
+            }
+            const float goalAcross = glm::dot(state_.goal[i] - mid, nrm);
+            const std::int8_t side = across >= 0.0f ? 1 : -1;
+            const std::int8_t goalSide = goalAcross >= 0.0f ? 1 : -1;
+            if (side == goalSide) {
+                continue; // not crossing this portal
+            }
+            travel[i] = static_cast<std::int8_t>(-side);
+            if (firstDir == 0) {
+                firstDir = travel[i];
+            }
+            if (state_.portalActive[pi] == 0 || travel[i] == state_.portalActive[pi]) {
+                ++admittedNear;
+            } else {
+                ++waiting;
+            }
+        }
+        if (state_.portalActive[pi] == 0 && firstDir != 0) {
+            state_.portalActive[pi] = firstDir; // the first to arrive (in agent order) goes first
+            state_.portalSliceStart[pi] = k;
+        }
+        const std::int64_t slice = static_cast<std::int64_t>(std::ceil(p.slice * kStepsPerSecond));
+        if (waiting > 0 && (admittedNear == 0 || k - state_.portalSliceStart[pi] >= slice)) {
+            state_.portalActive[pi] = static_cast<std::int8_t>(-state_.portalActive[pi]);
+            state_.portalSliceStart[pi] = k;
+            ++state_.portalSwitches[pi];
+        }
+        for (std::size_t i = 0; i < n; ++i) {
+            // Held: crossing the other way, and not already in the doorway (a body half through keeps going).
+            if (travel[i] != 0 && travel[i] != state_.portalActive[pi] &&
+                std::fabs(glm::dot(state_.pos[i] - mid, nrm)) > 0.6f) {
+                state_.heldAt[i] = static_cast<std::int16_t>(pi);
+            }
+        }
+    }
+}
+
 void CrowdWorld::servePaths() {
     const std::size_t n = agents_.size();
     if (n == 0) {
@@ -367,6 +428,25 @@ glm::vec2 CrowdWorld::preferredVelocity(std::size_t i) {
         return glm::vec2(0.0f);
     }
     const GroupDesc& g = desc_.groups[static_cast<std::size_t>(agents_[i].group)];
+    if (state_.heldAt[i] >= 0) {
+        // ADR-2224: held at a portal -- stand aside, back from the door and off its axis, until admitted.
+        const PortalDesc& p = desc_.portals[static_cast<std::size_t>(state_.heldAt[i])];
+        const glm::vec2 mid = 0.5f * (p.a + p.b);
+        const glm::vec2 t = glm::normalize(p.b - p.a);
+        const glm::vec2 nrm(-t.y, t.x);
+        const glm::vec2 rel = state_.pos[i] - mid;
+        const float side = glm::dot(rel, nrm) >= 0.0f ? 1.0f : -1.0f;
+        const float along = glm::dot(rel, t);
+        const float halfWidth = 0.5f * glm::length(p.b - p.a);
+        const float lateral = std::max(std::fabs(along), halfWidth + 1.5f) * (along >= 0.0f ? 1.0f : -1.0f);
+        const glm::vec2 hold = mid + nrm * (side * std::max(p.holdBack, std::fabs(glm::dot(rel, nrm)))) + t * lateral;
+        const glm::vec2 to = hold - state_.pos[i];
+        const float d = glm::length(to);
+        if (d < 0.3f) {
+            return glm::vec2(0.0f);
+        }
+        return to * (std::min(state_.cruise[i], d) / d);
+    }
     std::vector<glm::vec2>& path = state_.path[i];
     std::uint16_t& c = state_.cursor[i];
     const glm::vec2 p = state_.pos[i];
@@ -425,6 +505,7 @@ void CrowdWorld::stepOnce() {
         }
     }
     servePaths();
+    updatePortals(k);
 
     // Preferred velocities (serial: they may ask the surface).
     std::vector<glm::vec2> pref(n);
@@ -600,6 +681,10 @@ void CrowdWorld::stepOnce() {
                     state_.mode[i] = AgentMode::Arrived;
                 }
                 state_.slowFor[i] = 0.0f;
+            } else if (state_.heldAt[i] >= 0) {
+                state_.slowFor[i] = 0.0f; // waiting at a portal is not being stuck
+                state_.anchor[i] = state_.pos[i];
+                state_.anchorStep[i] = k;
             } else if (speed < 0.2f) {
                 // Wedged (barely moving): after four seconds, ask for a new route from here (counted, not timed).
                 state_.slowFor[i] += kDtF;
@@ -733,6 +818,9 @@ std::uint64_t CrowdWorld::stateHash() const {
     h = fnvVec(h, s.clipPhase);
     h = fnvVec(h, s.clipRate);
     h = fnvVec(h, s.anchor);
+    h = fnvVec(h, s.heldAt);
+    h = fnvVec(h, s.portalActive);
+    h = fnvVec(h, s.portalSliceStart);
     h = fnvVec(h, s.slowFor);
     for (const auto& p : s.path) {
         h = fnvVec(h, p);

@@ -1,0 +1,29 @@
+{
+ "format": "avgen-project",
+ "version": 4,
+ "app": {
+  "name": "Crowd Lab e04: intersecting groups through one door"
+ },
+ "assets": {
+  "scene": {
+   "kind": "composition",
+   "path": "e04-intersecting.scene.json"
+  }
+ },
+ "parameters": {},
+ "sources": [],
+ "routes": [],
+ "presets": [],
+ "timeline": {
+  "enabled": false,
+  "tracks": [],
+  "cues": []
+ },
+ "render": {
+  "width": 960,
+  "height": 540,
+  "fps": 30,
+  "output": "sequence",
+  "duration": 180.0
+ }
+}

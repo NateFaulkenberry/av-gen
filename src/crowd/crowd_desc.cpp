@@ -74,7 +74,7 @@ Result<CrowdDesc> crowdFromJson(const json& j) {
     if (!j.is_object()) {
         return fail("crowd: the block must be an object");
     }
-    static const char* const kKeys[] = {"surface", "walls", "groups", "schedule", "pathsPerStep", "threads"};
+    static const char* const kKeys[] = {"surface", "portals", "walls", "groups", "schedule", "pathsPerStep", "threads"};
     for (const auto& [key, value] : j.items()) {
         if (std::find_if(std::begin(kKeys), std::end(kKeys), [&](const char* k) { return key == k; }) ==
             std::end(kKeys)) {
@@ -108,6 +108,23 @@ Result<CrowdDesc> crowdFromJson(const json& j) {
     }
     d.pathsPerStep = std::max(1, j.value("pathsPerStep", d.pathsPerStep));
     d.threads = std::clamp(j.value("threads", d.threads), 1, 64);
+    for (const json& p : j.value("portals", json::array())) {
+        PortalDesc portal;
+        auto a = vec2Of(p.value("a", json()), "portals[].a");
+        auto b = vec2Of(p.value("b", json()), "portals[].b");
+        if (!a || !b) {
+            return fail("crowd: a portal needs jambs a and b ([x, z])");
+        }
+        portal.a = *a;
+        portal.b = *b;
+        if (glm::length(portal.b - portal.a) < 0.2f) {
+            return fail("crowd: a portal's jambs are less than 0.2 m apart");
+        }
+        portal.approach = std::max(1.0f, p.value("approach", portal.approach));
+        portal.slice = std::max(0.5f, p.value("slice", portal.slice));
+        portal.holdBack = std::max(0.5f, p.value("holdBack", portal.holdBack));
+        d.portals.push_back(portal);
+    }
     for (const json& w : j.value("walls", json::array())) {
         WallDesc wall;
         auto pts = pointsOf(w.value("points", json::array()), "walls[].points");
@@ -242,6 +259,14 @@ json crowdToJson(const CrowdDesc& d) {
     }
     if (d.threads != defaults.threads) {
         j["threads"] = d.threads;
+    }
+    if (!d.portals.empty()) {
+        json portals = json::array();
+        for (const PortalDesc& p : d.portals) {
+            portals.push_back({{"a", vec2Json(p.a)}, {"b", vec2Json(p.b)}, {"approach", p.approach}, {"slice", p.slice},
+                               {"holdBack", p.holdBack}});
+        }
+        j["portals"] = portals;
     }
     if (!d.walls.empty()) {
         json walls = json::array();

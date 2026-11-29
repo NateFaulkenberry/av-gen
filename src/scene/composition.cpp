@@ -9277,6 +9277,9 @@ void Composition::driveNavigatedCrowd(double seconds) {
         if (mode == crowd::AgentMode::Moving && st.slowFor[i] > 2.0f) {
             colour = glm::vec4(1.0f, 0.5f, 0.0f, 1.0f); // wedged
         }
+        if (mode == crowd::AgentMode::Moving && st.heldAt[i] >= 0) {
+            colour = glm::vec4(1.0f, 0.9f, 0.6f, 1.0f); // ADR-2224: waiting its turn at a portal
+        }
         const auto seg = [&](glm::vec3 a, glm::vec3 b, glm::vec4 c) {
             crowdDebugPoints_.push_back(a);
             crowdDebugPoints_.push_back(b);
@@ -9306,6 +9309,20 @@ void Composition::driveNavigatedCrowd(double seconds) {
             seg(gp - glm::vec3(0.15f, 0.0f, 0.0f), gp + glm::vec3(0.15f, 0.0f, 0.0f), glm::vec4(1.0f, 1.0f, 1.0f, 1.0f));
             seg(gp - glm::vec3(0.0f, 0.0f, 0.15f), gp + glm::vec3(0.0f, 0.0f, 0.15f), glm::vec4(1.0f, 1.0f, 1.0f, 1.0f));
         }
+    }
+    // ADR-2224: each portal, green across the direction it admits (the jamb line, and a tick that way).
+    for (std::size_t pi = 0; pi < crowdDesc_.portals.size(); ++pi) {
+        const crowd::PortalDesc& p = crowdDesc_.portals[pi];
+        const glm::vec2 mid = 0.5f * (p.a + p.b);
+        const glm::vec2 t = glm::normalize(p.b - p.a);
+        const glm::vec2 dir = glm::vec2(-t.y, t.x) * static_cast<float>(st.portalActive[pi]);
+        const glm::vec4 c(0.2f, 1.0f, 0.4f, 1.0f);
+        crowdDebugPoints_.emplace_back(p.a.x, 0.08f, p.a.y);
+        crowdDebugPoints_.emplace_back(p.b.x, 0.08f, p.b.y);
+        crowdDebugColors_.push_back(c);
+        crowdDebugPoints_.emplace_back(mid.x, 0.08f, mid.y);
+        crowdDebugPoints_.emplace_back(mid.x + dir.x * 1.5f, 0.08f, mid.y + dir.y * 1.5f);
+        crowdDebugColors_.push_back(c);
     }
     for (const crowd::OrcaSegment& w : crowd_.walls()) {
         const float y = 0.05f;

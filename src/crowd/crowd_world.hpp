@@ -76,6 +76,11 @@ struct CrowdState {
     std::vector<std::int64_t> activityStep;
     std::vector<double> clipPhase; // clip seconds of the current activity's clip at this step
     std::vector<float> clipRate;
+    // ADR-2224: the portals' controllers, and which portal holds each agent (-1: none).
+    std::vector<std::int8_t> portalActive;       // +1 / -1: the travel direction across the portal's normal admitted; 0 none yet
+    std::vector<std::int64_t> portalSliceStart;  // step the current direction was admitted at
+    std::vector<std::uint32_t> portalSwitches;
+    std::vector<std::int16_t> heldAt;
     std::size_t scheduleCursor = 0;
     std::size_t pathCursor = 0;
     std::uint64_t replans = 0;
@@ -143,6 +148,7 @@ private:
     void applySchedule(std::int64_t k);
     void assignCommand(std::size_t scheduleIndex, std::int64_t k);
     void servePaths();
+    void updatePortals(std::int64_t k);
     [[nodiscard]] glm::vec2 clearOfStatics(glm::vec2 p, float body) const;
     [[nodiscard]] glm::vec2 preferredVelocity(std::size_t i);
     void recordCheckpoint();
