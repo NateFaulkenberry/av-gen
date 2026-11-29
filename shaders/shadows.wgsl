@@ -44,7 +44,7 @@ fn cubeFace(fromLight: vec3<f32>) -> u32 {
     return select(5u, 4u, fromLight.z > 0.0);
 }
 
-const MAX_LIGHTS_PER_CLUSTER: u32 = 32u;
+const MAX_LIGHTS_PER_CLUSTER: u32 = 64u; // = rendering::kMaxLightsPerCluster (ADR-2219)
 
 struct GpuLight {
     positionType: vec4<f32>,   // xyz = world position, w = type code

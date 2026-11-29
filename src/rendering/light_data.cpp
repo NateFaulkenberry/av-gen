@@ -62,9 +62,7 @@ float lightInfluenceRadius(const scene::PunctualLight& light, float cutoff) {
     // `shadeArea` does the same thing geometrically through the polygon form factor; a 6 x 4 m
     // softbox therefore throws 24 times the light a reach computed from its radiance alone
     // expects, and stopped dead at the froxel where that reach ran out.
-    const glm::vec3 tint = scene::colorTemperatureToRgb(light.temperature, light.tint);
-    const glm::vec3 c = light.color * tint * std::max(light.intensity, 0.0f);
-    const float peak = std::max({c.r, c.g, c.b, 0.0f}) * scene::emitterArea(light);
+    const float peak = lightPeak(light);
     if (!(peak > 0.0f)) {
         return 0.0f;
     }
@@ -73,6 +71,20 @@ float lightInfluenceRadius(const scene::PunctualLight& light, float cutoff) {
     // An emitter with size still reaches at least its own extent.
     const float extent = std::max({light.width, light.height, light.radius}) * 0.5f;
     return std::clamp(radius + extent, 0.01f, 10000.0f);
+}
+
+float lightPeak(const scene::PunctualLight& light) {
+    if (light.type == scene::PunctualLight::Type::Directional) {
+        return 0.0f;
+    }
+    if (!std::isfinite(light.intensity) || !std::isfinite(light.color.r) || !std::isfinite(light.color.g) ||
+        !std::isfinite(light.color.b)) {
+        return 0.0f;
+    }
+    const glm::vec3 tint = scene::colorTemperatureToRgb(light.temperature, light.tint);
+    const glm::vec3 c = light.color * tint * std::max(light.intensity, 0.0f);
+    const float peak = std::max({c.r, c.g, c.b, 0.0f}) * scene::emitterArea(light);
+    return std::isfinite(peak) ? peak : 0.0f;
 }
 
 GpuLight packLight(const scene::PunctualLight& light, int shadowView, bool cascaded, bool cube) {
@@ -223,23 +235,73 @@ bool clusterTouchesSphere(const ClusterGrid& grid, std::uint32_t i, std::uint32_
     return glm::dot(delta, delta) <= radius * radius;
 }
 
+namespace {
+// The froxel's nearest point to the light, squared: the same clamp `clusterTouchesSphere` and
+// `cs_build` test against, so the rank and the admission read one distance.
+float froxelDistanceSquared(const ClusterGrid& grid, std::uint32_t i, std::uint32_t j, std::uint32_t k,
+                            const glm::vec3& viewPosition) {
+    glm::vec3 lo;
+    glm::vec3 hi;
+    grid.bounds(i, j, k, lo, hi);
+    const glm::vec3 delta = viewPosition - glm::clamp(viewPosition, lo, hi);
+    return glm::dot(delta, delta);
+}
+
+// A light's rank candidates in one froxel, in index order: every light that reaches it, with its
+// score. Shared by `assignClusters` and `lightAssignments` so the two cannot rank differently.
+std::vector<std::pair<std::uint32_t, float>> froxelCandidates(const ClusterGrid& grid, std::uint32_t i,
+                                                              std::uint32_t j, std::uint32_t k,
+                                                              const std::vector<glm::vec3>& viewPositions,
+                                                              const std::vector<float>& radii,
+                                                              const std::vector<float>& peaks, std::size_t n) {
+    std::vector<std::pair<std::uint32_t, float>> out;
+    for (std::uint32_t l = 0; l < n; ++l) {
+        if (!(radii[l] > 0.0f) || !clusterTouchesSphere(grid, i, j, k, viewPositions[l], radii[l])) {
+            continue;
+        }
+        const float peak = l < peaks.size() ? peaks[l] : 1.0f;
+        out.emplace_back(l, clusterRankScore(peak, froxelDistanceSquared(grid, i, j, k, viewPositions[l])));
+    }
+    return out;
+}
+} // namespace
+
+std::vector<std::uint32_t> selectClusterLights(const std::vector<std::pair<std::uint32_t, float>>& candidates,
+                                               std::uint32_t cap) {
+    std::vector<std::uint32_t> out;
+    if (candidates.size() <= cap) {
+        out.reserve(candidates.size());
+        for (const auto& c : candidates) {
+            out.push_back(c.first);
+        }
+        return out;
+    }
+    std::vector<std::pair<std::uint32_t, float>> ranked = candidates;
+    // A strict total order: higher score first, the lower index on a tie. `cs_build` keeps the same
+    // set by replacing its worst survivor (lowest score, then highest index) only on a strictly
+    // greater score, which is this order because every later candidate has a higher index.
+    std::partial_sort(ranked.begin(), ranked.begin() + cap, ranked.end(), [](const auto& a, const auto& b) {
+        return a.second > b.second || (a.second == b.second && a.first < b.first);
+    });
+    out.reserve(cap);
+    for (std::uint32_t c = 0; c < cap; ++c) {
+        out.push_back(ranked[c].first);
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
 std::vector<std::vector<std::uint32_t>> assignClusters(const ClusterGrid& grid,
                                                        const std::vector<glm::vec3>& viewPositions,
-                                                       const std::vector<float>& radii) {
+                                                       const std::vector<float>& radii,
+                                                       const std::vector<float>& peaks) {
     std::vector<std::vector<std::uint32_t>> out(grid.count());
     const std::size_t n = std::min(viewPositions.size(), radii.size());
     for (std::uint32_t k = 0; k < grid.z; ++k) {
         for (std::uint32_t j = 0; j < grid.y; ++j) {
             for (std::uint32_t i = 0; i < grid.x; ++i) {
-                std::vector<std::uint32_t>& list = out[grid.indexOf(i, j, k)];
-                for (std::uint32_t n2 = 0; n2 < n; ++n2) {
-                    if (list.size() >= kMaxLightsPerCluster) {
-                        break;
-                    }
-                    if (radii[n2] > 0.0f && clusterTouchesSphere(grid, i, j, k, viewPositions[n2], radii[n2])) {
-                        list.push_back(n2);
-                    }
-                }
+                out[grid.indexOf(i, j, k)] =
+                    selectClusterLights(froxelCandidates(grid, i, j, k, viewPositions, radii, peaks, n));
             }
         }
     }
@@ -299,7 +361,8 @@ ClusterOccupancy clusterOccupancy(const ClusterGrid& grid, const std::vector<glm
 
 std::vector<LightClusterAssignment> lightAssignments(const ClusterGrid& grid,
                                                      const std::vector<glm::vec3>& viewPositions,
-                                                     const std::vector<float>& radii, std::uint32_t cap) {
+                                                     const std::vector<float>& radii, std::uint32_t cap,
+                                                     const std::vector<float>& peaks) {
     const std::size_t n = std::min(viewPositions.size(), radii.size());
     std::vector<LightClusterAssignment> out(n);
     for (std::size_t l = 0; l < n; ++l) {
@@ -308,20 +371,17 @@ std::vector<LightClusterAssignment> lightAssignments(const ClusterGrid& grid,
     for (std::uint32_t k = 0; k < grid.z; ++k) {
         for (std::uint32_t j = 0; j < grid.y; ++j) {
             for (std::uint32_t i = 0; i < grid.x; ++i) {
-                // Admission in buffer order, exactly as the pass fills the list: the count is what
-                // decides who is still admitted when the next light arrives, so it cannot be
-                // computed per light independently.
-                std::uint32_t admitted = 0;
-                for (std::uint32_t l = 0; l < n; ++l) {
-                    if (!(radii[l] > 0.0f) || !clusterTouchesSphere(grid, i, j, k, viewPositions[l], radii[l])) {
-                        continue;
-                    }
-                    ++out[l].touched;
-                    if (admitted < cap) {
-                        ++out[l].admitted;
-                        ++admitted;
+                // The same candidates and the same selection the pass makes (ADR-2219): which lights
+                // survive depends on every other light in the froxel, so it cannot be decided per
+                // light independently.
+                const auto candidates = froxelCandidates(grid, i, j, k, viewPositions, radii, peaks, n);
+                const auto kept = selectClusterLights(candidates, cap);
+                for (const auto& c : candidates) {
+                    ++out[c.first].touched;
+                    if (std::binary_search(kept.begin(), kept.end(), c.first)) {
+                        ++out[c.first].admitted;
                     } else {
-                        ++out[l].crowdedOut;
+                        ++out[c.first].crowdedOut;
                     }
                 }
             }

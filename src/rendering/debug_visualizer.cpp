@@ -534,16 +534,18 @@ void buildDebugGeometry(DebugDraw& draw, const scene::Scene& scene, const DebugV
         const glm::mat4 inverseView = glm::inverse(view);
         std::vector<glm::vec3> viewPositions;
         std::vector<float> radii;
+        std::vector<float> peaks;
         for (const scene::PunctualLight& light : scene.lights) {
             if (!light.enabled || light.type == scene::PunctualLight::Type::Directional) {
                 continue; // directional lights reach every fragment and never enter the grid
             }
             viewPositions.emplace_back(view * glm::vec4(light.position, 1.0f));
             radii.push_back(rendering::lightInfluenceRadius(light));
+            peaks.push_back(rendering::lightPeak(light));
         }
         const ClusterOccupancy occupancy = clusterOccupancy(grid, viewPositions, radii, kMaxLightsPerCluster);
         const auto scale = static_cast<float>(std::max(occupancy.max, 1u));
-        const auto lists = assignClusters(grid, viewPositions, radii);
+        const auto lists = assignClusters(grid, viewPositions, radii, peaks);
         for (std::uint32_t k = 0; k < grid.z; ++k) {
             if (options.lightClusterSlice >= 0 && static_cast<std::uint32_t>(options.lightClusterSlice) != k) {
                 continue;
@@ -565,7 +567,8 @@ void buildDebugGeometry(DebugDraw& draw, const scene::Scene& scene, const DebugV
                         glm::vec3(inverseView * glm::vec4(hi.x, hi.y, hi.z, 1.0f)),
                         glm::vec3(inverseView * glm::vec4(lo.x, hi.y, hi.z, 1.0f))};
                     // Blue is one light, red is the busiest froxel in the frame; a froxel at the
-                    // 32-light cap is drawn white, because that is the one that is losing lights.
+                    // light cap (64, ADR-2219) is drawn white, because that is the one that is
+                    // losing lights -- its lowest-ranked ones.
                     const bool capped = count >= kMaxLightsPerCluster;
                     draw.polyline(face,
                                   capped ? glm::vec4(1.0f, 1.0f, 1.0f, 0.9f)

@@ -844,8 +844,9 @@ struct ClusterParamsGpu {
     glm::uvec4 grid;  // x, y, z froxel counts, w = local light count
     glm::vec4 depth;  // near, far, tan(fovY/2) * aspect, tan(fovY/2)
     glm::vec4 lights[kMaxSceneLights]; // xyz = view-space position, w = influence radius
+    glm::vec4 peaks[kMaxSceneLights / 4]; // ADR-2219: light n's lightPeak in peaks[n / 4][n % 4]
 };
-static_assert(sizeof(ClusterParamsGpu) == 32 + 16 * kMaxSceneLights);
+static_assert(sizeof(ClusterParamsGpu) == 32 + 16 * kMaxSceneLights + 4 * kMaxSceneLights);
 constexpr std::uint32_t kClusterBufferWords = kClusterCount * (1 + kMaxLightsPerCluster);
 } // namespace
 
@@ -3200,6 +3201,10 @@ void SceneRenderer::updateLights(wgpu::CommandEncoder& encoder, const scene::Sce
         const scene::PunctualLight& light = *lightOrder_[i];
         const glm::vec3 viewPos = glm::vec3(view * glm::vec4(light.position, 1.0f));
         params.lights[i - directional] = glm::vec4(viewPos, lightInfluenceRadius(light));
+        const std::uint32_t local = i - directional;
+        if (local < kMaxSceneLights) {
+            params.peaks[local / 4][local % 4] = lightPeak(light);
+        }
     }
     context_.queue().WriteBuffer(clusterParams_, 0, &params, sizeof(params));
     // ADR-114: the grid's occupancy, from the same inputs the compute pass is about to be given.

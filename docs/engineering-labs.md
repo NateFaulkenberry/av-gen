@@ -140,7 +140,7 @@ Named by file and symbol, because a category is not an address.
 ### Lighting and materials
 
 * `scene::PunctualLight` → `rendering::GpuLight` (128 B) via `packLight`; clustered forward,
-  froxels 16×8×24, 32 lights per cluster, 256 scene lights. `assignClusters` is the CPU reference
+  froxels 16×8×24, 64 lights per cluster (ranked when crowded, ADR-2219), 256 scene lights. `assignClusters` is the CPU reference
   for the grid's **build**, `shaders/clusters.wgsl` the pass; `ClusterGrid::clusterOf` is the
   reference for its **look-up** (`clusterIndexFor`), which is a different half and had none.
 * **A scene file authors a light with a top-level `"lights"` array** (ADR-278). Five routes into

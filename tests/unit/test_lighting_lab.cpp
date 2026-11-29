@@ -381,23 +381,27 @@ TEST_CASE("the per-light assignment report agrees with the lists it is a summary
     grid.tanHalfFovY = std::tan(0.45f);
     grid.aspect = 16.0f / 9.0f;
 
-    // Deliberately lopsided: one light that reaches nearly everything, several that reach a
-    // little, and one with no reach at all. A set of equal lights cannot show that the cap is
-    // resolved in buffer order.
+    // Deliberately lopsided: one bright light that reaches nearly everything, eighty dim ones that
+    // reach a little (enough to crowd a froxel past the 64-light cap, ADR-2219), and one with no
+    // reach at all. A set of equal lights cannot show which light the cap keeps.
     std::vector<glm::vec3> positions;
     std::vector<float> radii;
+    std::vector<float> peaks;
     positions.emplace_back(0.0f, 0.0f, -40.0f);
     radii.push_back(500.0f); // reaches every froxel
-    for (int n = 0; n < 40; ++n) {
+    peaks.push_back(1.0e6f);
+    for (int n = 0; n < 80; ++n) {
         const auto f = static_cast<float>(n);
-        positions.emplace_back(std::sin(f) * 6.0f, std::cos(f) * 4.0f, -6.0f - f * 0.4f);
+        positions.emplace_back(std::sin(f) * 6.0f, std::cos(f) * 4.0f, -6.0f - f * 0.2f);
         radii.push_back(9.0f);
+        peaks.push_back(1.0f);
     }
     positions.emplace_back(3.0f, 1.0f, -12.0f);
     radii.push_back(0.0f); // reaches nothing, and must be reported as reaching nothing
+    peaks.push_back(1.0f);
 
-    const auto lists = rendering::assignClusters(grid, positions, radii);
-    const auto report = rendering::lightAssignments(grid, positions, radii);
+    const auto lists = rendering::assignClusters(grid, positions, radii, peaks);
+    const auto report = rendering::lightAssignments(grid, positions, radii, rendering::kMaxLightsPerCluster, peaks);
     const auto occupancy = rendering::clusterOccupancy(grid, positions, radii);
     REQUIRE(report.size() == positions.size());
 
@@ -428,8 +432,8 @@ TEST_CASE("the per-light assignment report agrees with the lists it is a summary
     CHECK(report.back().touched == 0);                   // the dark one reaches nothing
     CHECK(report.back().crowdedOut == 0);
     CHECK(occupancy.overflowed > 0);                     // the cap really is biting somewhere
-    // Buffer order decides who is dropped, not brightness: light 0 is first in the buffer and is
-    // never the one crowded out, however many lights pile into a froxel.
+    // Rank decides who is dropped (ADR-2219): the bright light outranks every dim one in every
+    // froxel, however many pile in, so it is never the one crowded out.
     CHECK(report.front().crowdedOut == 0);
 
 }

@@ -86,27 +86,29 @@ otherwise.
 
 ---
 
-## `kMaxLightsPerCluster` — 32 lights per froxel
+## `kMaxLightsPerCluster` — 64 lights per froxel
 
-- **Value:** 32
-- **Source:** `src/rendering/light_data.hpp:62`
+- **Value:** 64 (32 before ADR-2219)
+- **Source:** `src/rendering/light_data.hpp` (`kMaxLightsPerCluster`), matched by `MAX_PER_CLUSTER`
+  (`shaders/clusters.wgsl`), `MAX_LIGHTS_PER_CLUSTER` (`shaders/shadows.wgsl`) and
+  `VOLUME_MAX_PER_CLUSTER` (`shaders/volume.wgsl`); `tests/unit/test_cluster_light_cap.cpp` holds the
+  four together.
 - **Why it exists:** the clustered forward-lighting pass (ADR-033) builds a froxel grid
   (`kClusterX × kClusterY × kClusterZ` = 16×8×24 = 3,072 froxels) and, for each one, a fixed-length
   index list of the local lights that reach it. The cluster buffer is one contiguous allocation of
-  `kClusterCount * (1 + kMaxLightsPerCluster)` `u32`s (`scene_renderer.cpp:579`) — a count plus a
-  fixed-width slot per froxel — so the per-froxel list has to have a compile-time bound the same
-  way a hash table's open-addressing probe sequence does. This is a **quality-setting-shaped**
-  choice (memory for the cluster buffer versus how many overlapping lights a single froxel can
-  represent), not an API or hardware ceiling.
-- **User-visible when hit:** **overflow only** — a froxel that thirty-two lights already reach
-  simply does not gain a thirty-third; `assignClusters`'s CPU reference and the GPU compute pass
-  both stop appending once the per-cluster list is full (`light_data.hpp:93-96`). This only matters
-  where many small lights overlap in a small volume (a chandelier, a wall of practical lights); the
-  scene otherwise never notices.
-- **What would be needed to lift it:** the froxel index list would need to become variable-length
-  (an offset + count into a shared pool, rather than a fixed stride) to raise this without a
-  quadratic blow-up in the cluster buffer's fixed size — 3,072 froxels × 32 lights is already
-  98,304 `u32` slots before the light data itself.
+  `kClusterCount * (1 + kMaxLightsPerCluster)` `u32`s — a count plus a fixed-width slot per froxel,
+  780 KB at 64 — so the per-froxel list has a compile-time bound. A **quality-setting-shaped** choice,
+  not an API or hardware ceiling.
+- **User-visible when hit:** a froxel that more than 64 lights reach keeps the 64 with the largest
+  estimated contribution there (peak intensity over distance squared, a tie to the lower index) and
+  drops the rest (ADR-2219). Before ADR-2219 the cap was 32 and the list filled in light-buffer order,
+  so the light lost was whichever came latest in the scene file — in Neon Dreams, the town's key
+  lights. `--cluster-stats` reports how many froxels overflow and how many light slots are dropped.
+  Measured: Neon Dreams' busiest froxel holds 74 lights (12 s); the band stage has a fifth of the
+  grid between 33 and 36.
+- **What would be needed to lift it:** a variable-length list (an offset and count into a shared
+  pool) instead of a fixed stride, or aggregation of the overflow into one pseudo-light per froxel
+  (deferred to the volumetric B2 work, which needs the same mechanism for its tier subsets).
 
 ---
 

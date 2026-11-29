@@ -54,7 +54,8 @@ authoring metadata. Shading does not read it.
 
 **256 lights** per scene. Beyond that the list is truncated.
 
-Local lights are assigned to a clustered froxel grid — 16 × 8 × 24 cells with up to 32 lights each,
+Local lights are assigned to a clustered froxel grid — 16 × 8 × 24 cells with up to 64 lights each
+(a cell more lights reach keeps the brightest-nearest 64),
 sliced exponentially in depth — so the cost of a pixel scales with the lights that actually reach
 it rather than with the scene total. Directional lights bypass the grid entirely and are always
 shaded.

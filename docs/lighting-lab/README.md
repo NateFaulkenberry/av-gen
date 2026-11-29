@@ -103,7 +103,7 @@ last two factors were added by ADR-272 and are the defect §3.1 is about.
 ### 1.4 The froxel grid
 
 `rendering::ClusterGrid` (CPU reference) and `shaders/clusters.wgsl` (the pass). 16 x 8 x 24 =
-3,072 froxels, at most 32 lights each, at most 256 scene lights. Depth is sliced exponentially
+3,072 froxels, at most 64 lights each (32 before ADR-2219), at most 256 scene lights. Depth is sliced exponentially
 (Olsson et al. 2012) so a slice is a constant ratio of the one before.
 
 The grid has two halves and they are checked separately:
@@ -119,11 +119,15 @@ then reads: a grid whose rows ran the wrong way up would pass that comparison ex
 y runs down from the top-left and the grid's rows run bottom-up in NDC order; the flip between them
 is one line of `clusterIndexFor` and it was the one line nothing could fail on.
 
-**The cap is resolved in light-buffer order.** `assignClusters` and `cs_build` both fill a cluster's
-list in index order and stop at 32, so the light that is dropped from a crowded froxel is the one
-latest in the buffer, whatever its brightness or its distance. `rendering::lightAssignments`
-(**new**) is that measurement per light: how far it was told it reaches, how many froxels it
-touches, how many kept it, and how many dropped it.
+**A crowded froxel keeps its highest-ranked lights (ADR-2219).** Until ADR-2219, `assignClusters`
+and `cs_build` filled a cluster's list in index order and stopped at 32, so the light dropped from a
+crowded froxel was the one latest in the buffer, whatever its brightness. Now the cap is 64 and a
+froxel over it keeps the lights with the largest `peak / max(d², 0.01)` at the froxel (ties to the
+lower index), written back in index order — so a froxel under the cap holds exactly what it always
+did. Case 8 (`examples/labs/lighting/crowded/`) is the repro: the brightest light in the scene, last
+in the buffer, over a rack of 40 lanterns. `rendering::lightAssignments` is the measurement per
+light: how far it was told it reaches, how many froxels it touches, how many kept it, and how many
+ranked it out.
 
 `SceneRenderer::updateLights` (`src/rendering/scene_renderer.cpp`) builds the grid from
 `scene.camera.nearPlane`, `farPlane`, `effectiveFovY()` and the render aspect, writes the uniform,
@@ -407,7 +411,7 @@ Two new switches in `rendering::DebugViewOptions`, drawn by `buildDebugGeometry`
   the floor. A disabled light is drawn grey rather than omitted — "there is no light here" and "the
   light here is switched off" are different answers.
 * **`lightClusters`** — the froxel grid, coloured by how many lights reach each **occupied** froxel,
-  white at the 32-light cap. Near faces only; `lightClusterSlice` restricts it to one depth slice.
+  white at the 64-light cap. Near faces only; `lightClusterSlice` restricts it to one depth slice.
   Deliberately **off** in the lab's profile: it covers exactly the pixels a lighting question is
   about.
 

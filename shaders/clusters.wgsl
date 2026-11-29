@@ -7,10 +7,18 @@
 // [near * (far/near)^(k/z), near * (far/near)^((k+1)/z)] and froxels stay roughly cubic.
 //
 // Output layout, one storage buffer: `count[cluster]` for every cluster, then a fixed block of
-// MAX_LIGHTS_PER_CLUSTER indices per cluster. Indices are local-light indices; the shading pass
+// MAX_PER_CLUSTER indices per cluster. Indices are local-light indices; the shading pass
 // adds the number of directional lights, which are evaluated for every fragment instead.
+//
+// ADR-2219: a froxel reached by more than MAX_PER_CLUSTER lights keeps the ones with the largest
+// estimated contribution at the froxel (peak / max(d^2, RANK_FLOOR), d to the froxel's nearest
+// point), a tie going to the lower index, and writes them in ascending index order -- so a froxel
+// at or under the cap writes exactly the list it always did. Stateless: the same inputs build the
+// same lists, whatever frame came before. `assignClusters` (src/rendering/light_data.cpp) is the
+// CPU reference; `count` stays the stored list length (never above the cap).
 
-const MAX_PER_CLUSTER: u32 = 32u;
+const MAX_PER_CLUSTER: u32 = 64u;  // = rendering::kMaxLightsPerCluster
+const RANK_FLOOR: f32 = 0.01;      // = rendering::kClusterRankFloor
 const MAX_CLUSTER_LIGHTS: u32 = 256u;
 
 struct ClusterParams {
@@ -18,6 +26,8 @@ struct ClusterParams {
     depth: vec4<f32>,  // near, far, tan(fovY/2) * aspect, tan(fovY/2)
     // xyz = the light's position in view space, w = its influence radius.
     lights: array<vec4<f32>, 256>,
+    // ADR-2219: light n's peak (`rendering::lightPeak`) in peaks[n / 4][n % 4].
+    peaks: array<vec4<f32>, 64>,
 };
 
 @group(0) @binding(0) var<uniform> params: ClusterParams;
@@ -51,22 +61,71 @@ fn cs_build(@builtin(global_invocation_id) gid: vec3<u32>) {
     let lo = vec3<f32>(min(min(xs.x, xs.y), min(xs.z, xs.w)), min(min(ys.x, ys.y), min(ys.z, ys.w)), -d1);
     let hi = vec3<f32>(max(max(xs.x, xs.y), max(xs.z, xs.w)), max(max(ys.x, ys.y), max(ys.z, ys.w)), -d0);
 
+    var keepIndex: array<u32, MAX_PER_CLUSTER>;
+    var keepScore: array<f32, MAX_PER_CLUSTER>;
     var count = 0u;
+    var worst = 0u;       // the slot of the lowest-ranked survivor, once the list is full
+    var overflowed = false;
     let lightCount = min(params.grid.w, MAX_CLUSTER_LIGHTS);
     for (var i = 0u; i < lightCount; i = i + 1u) {
-        if (count >= MAX_PER_CLUSTER) {
-            break;
-        }
         let light = params.lights[i];
         if (light.w <= 0.0) {
             continue;
         }
         let closest = clamp(light.xyz, lo, hi);
         let delta = light.xyz - closest;
-        if (dot(delta, delta) <= light.w * light.w) {
-            clusters[clusterCount + cluster * MAX_PER_CLUSTER + count] = i;
+        let d2 = dot(delta, delta);
+        // Written as the old test negated, so a NaN still reaches nothing.
+        if (!(d2 <= light.w * light.w)) {
+            continue;
+        }
+        let score = params.peaks[i / 4u][i % 4u] / max(d2, RANK_FLOOR);
+        if (count < MAX_PER_CLUSTER) {
+            keepIndex[count] = i;
+            keepScore[count] = score;
             count = count + 1u;
+            if (count == MAX_PER_CLUSTER) {
+                worst = worstSlot(&keepIndex, &keepScore);
+            }
+            continue;
+        }
+        // Full. `i` is higher than every survivor's index, so it wins only on a strictly higher
+        // score -- the (score desc, index asc) order, exactly.
+        overflowed = true;
+        if (score > keepScore[worst]) {
+            keepIndex[worst] = i;
+            keepScore[worst] = score;
+            worst = worstSlot(&keepIndex, &keepScore);
         }
     }
+    if (overflowed) {
+        // Replacements broke index order; restore it (insertion sort, at most MAX_PER_CLUSTER).
+        for (var a = 1u; a < count; a = a + 1u) {
+            let v = keepIndex[a];
+            var b = a;
+            while (b > 0u && keepIndex[b - 1u] > v) {
+                keepIndex[b] = keepIndex[b - 1u];
+                b = b - 1u;
+            }
+            keepIndex[b] = v;
+        }
+    }
+    for (var w = 0u; w < count; w = w + 1u) {
+        clusters[clusterCount + cluster * MAX_PER_CLUSTER + w] = keepIndex[w];
+    }
     clusters[cluster] = count;
+}
+
+// The survivor that loses first: the lowest score, and of equal scores the highest index.
+fn worstSlot(index: ptr<function, array<u32, MAX_PER_CLUSTER>>,
+             score: ptr<function, array<f32, MAX_PER_CLUSTER>>) -> u32 {
+    var slot = 0u;
+    for (var s = 1u; s < MAX_PER_CLUSTER; s = s + 1u) {
+        let a = (*score)[s];
+        let b = (*score)[slot];
+        if (a < b || (a == b && (*index)[s] > (*index)[slot])) {
+            slot = s;
+        }
+    }
+    return slot;
 }

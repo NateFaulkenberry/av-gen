@@ -866,7 +866,7 @@ struct VolumeGpuLight {
 };
 @group(0) @binding(1) var<storage, read> volumeLights: array<VolumeGpuLight>;
 @group(0) @binding(2) var<storage, read> volumeClusters: array<u32>;
-const VOLUME_MAX_PER_CLUSTER: u32 = 32u;
+const VOLUME_MAX_PER_CLUSTER: u32 = 64u; // = rendering::kMaxLightsPerCluster (ADR-2219)
 // The march samples at most this many of a froxel's lights. Fog has no detail to resolve: what it
 // needs is the colour and rough strength of the light in the air, and taking every one of 32
 // candidates at every step of every half-res pixel cost more than the whole ecology light field

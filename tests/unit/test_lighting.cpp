@@ -508,7 +508,7 @@ TEST_CASE("The six shadow faces tile every direction around a light", "[shadows]
 
 TEST_CASE("cluster occupancy counts the demand, not what the cap let through",
           "[lighting][clusters]") {
-    // The question the instrumentation exists to answer is whether the 32-light cap is ever
+    // The question the instrumentation exists to answer is whether the light cap is ever
     // reached. A statistic gathered from the capped lists saturates at the cap and can never say
     // so, so the counts here are the *uncapped* demand and the cap's effect is separate.
     rendering::ClusterGrid grid;
@@ -566,7 +566,7 @@ TEST_CASE("cluster occupancy agrees with the assignment the compute pass makes",
     const std::vector<glm::vec3> positions = {
         {0.0f, 0.0f, -10.0f}, {6.0f, 2.0f, -30.0f}, {-20.0f, -8.0f, -80.0f}, {0.0f, 0.0f, -0.6f},
     };
-    // Four lights against a cap of 32: no overflow, so the two must agree exactly.
+    // Four lights against a cap of 64: no overflow, so the two must agree exactly.
     const std::vector<float> radii = {4.0f, 12.0f, 25.0f, 1.0f};
     const auto lists = rendering::assignClusters(grid, positions, radii);
     const auto occupancy = rendering::clusterOccupancy(grid, positions, radii);
