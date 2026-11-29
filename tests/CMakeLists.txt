@@ -255,6 +255,12 @@ if(TARGET avgen_audio_lab_replay)
     add_dependencies(avgen_tests avgen_audio_lab_replay)
     target_compile_definitions(avgen_tests PRIVATE AVGEN_AUDIO_LAB_REPLAY="$<TARGET_FILE:avgen_audio_lab_replay>")
 endif()
+# ADR-2300: one GpuLock waiter, for tests/tools/test_gpu_lock_queue.sh (run by the [gpulock] case). Test-only.
+add_executable(avgen_gpulock_probe tools/gpulock_probe.cpp)
+target_link_libraries(avgen_gpulock_probe PRIVATE avgen_core)
+avgen_set_warnings(avgen_gpulock_probe)
+add_dependencies(avgen_tests avgen_gpulock_probe)
+target_compile_definitions(avgen_tests PRIVATE AVGEN_GPULOCK_PROBE="$<TARGET_FILE:avgen_gpulock_probe>")
 catch_discover_tests(avgen_tests
     TEST_PREFIX "unit."
     PROPERTIES LABELS "unit"
