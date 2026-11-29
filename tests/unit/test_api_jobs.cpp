@@ -373,9 +373,22 @@ TEST_CASE("gpu lock: the script's ticket queue grants in arrival order and never
     // private TMPDIR (it never touches the machine's lock). Its exit code is the verdict; its output says which check.
     const fs::path test = fs::path(AVGEN_SOURCE_DIR) / "tests" / "tools" / "test_gpu_lock_queue.sh";
     REQUIRE(fs::exists(test));
-    const std::string line = fmt::format("/bin/bash '{}' >/dev/null 2>&1", test.string());
+    // Its output goes to a log, and a failure quotes it, so a suite run says WHICH check failed.
+    const fs::path log = freshDir("lock_queue_test") / "out.log";
+    const std::string line = fmt::format("/bin/bash '{}' >'{}' 2>&1", test.string(), log.string());
     const int status = std::system(line.c_str());
     REQUIRE(WIFEXITED(status));
+    std::string out;
+    {
+        std::ifstream in(log);
+        std::string l;
+        while (std::getline(in, l)) {
+            if (l.rfind("FAIL", 0) == 0 || l.rfind("gpu-lock queue:", 0) == 0) {
+                out += l + "\n";
+            }
+        }
+    }
+    INFO(out);
     CHECK(WEXITSTATUS(status) == 0);
 }
 

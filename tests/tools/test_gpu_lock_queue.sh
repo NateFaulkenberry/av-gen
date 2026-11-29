@@ -34,13 +34,17 @@ wait_for() { # condition, seconds
     return 0  # a while loop returns its body's last status, which here is the false `-ge` test
 }
 
+# How many tickets are waiting. Launches below wait for the previous waiter's ticket before starting the next, so
+# arrival order is set by the test, not by how fast a loaded machine starts each bash (the suite runs this under load).
+tickets() { ls "$QUEUE" 2>/dev/null | grep -cE '^[0-9]{10}$'; }
+
 # 1. Arrival order is grant order: one holder, then six waiters arriving 0.3 s apart.
 : > "$T/log"
-AVGEN_AGENT=first /bin/bash "$SCRIPT" "$T/job.sh" first 2 &
+AVGEN_AGENT=first /bin/bash "$SCRIPT" "$T/job.sh" first 4 &
 wait_for '[ -f "$LOCK/pid" ]' 5 || fail "the first job never took the lock"
 for i in 1 2 3 4 5 6; do
     AVGEN_AGENT="w$i" /bin/bash "$SCRIPT" "$T/job.sh" "w$i" 0.3 &
-    sleep 0.3
+    wait_for "[ \$(tickets) -ge $i ]" 10 || fail "waiter w$i never took a ticket"
 done
 wait
 order=$(grep '^start' "$T/log" | awk '{print $2}' | tr '\n' ' ')
@@ -51,13 +55,13 @@ grep -q OVERLAP "$T/log" && fail "two jobs held the GPU at once (FIFO case)"
 
 # 2. A waiter killed while queued: its ticket goes, the next waiter still gets its turn.
 : > "$T/log"
-AVGEN_AGENT=holder /bin/bash "$SCRIPT" "$T/job.sh" holder 2 &
-wait_for '[ -f "$LOCK/pid" ]' 5 || fail "holder never took the lock"
+AVGEN_AGENT=holder /bin/bash "$SCRIPT" "$T/job.sh" holder 5 &
+wait_for '[ -f "$LOCK/pid" ]' 10 || fail "holder never took the lock"
 AVGEN_AGENT=victim /bin/bash "$SCRIPT" "$T/job.sh" victim 0.2 &
 victim=$!
-sleep 0.4
+wait_for '[ $(tickets) -ge 1 ]' 10 || fail "the victim never took a ticket"
 AVGEN_AGENT=after /bin/bash "$SCRIPT" "$T/job.sh" after 0.2 &
-sleep 0.3
+wait_for '[ $(tickets) -ge 2 ]' 10 || fail "the waiter after the victim never took a ticket"
 kill -9 "$victim" 2>/dev/null
 wait
 grep -q 'start after' "$T/log" || fail "the waiter behind a killed waiter never ran"
@@ -78,10 +82,9 @@ AVGEN_AGENT=holder /bin/bash "$SCRIPT" "$T/job.sh" holder 2 &
 wait_for '[ -f "$LOCK/pid" ]' 5 || fail "holder never took the lock (TERM case)"
 AVGEN_AGENT=termed /bin/bash "$SCRIPT" "$T/job.sh" termed 0.1 &
 termed=$!
-sleep 0.4
+wait_for '[ $(tickets) -ge 1 ]' 10 || fail "the TERMed waiter never took a ticket"
 kill -TERM "$termed"
-sleep 0.5
-kill -0 "$termed" 2>/dev/null && fail "a TERMed waiter kept waiting"
+wait_for '! kill -0 "$termed" 2>/dev/null' 10 || fail "a TERMed waiter kept waiting"
 wait
 [ -z "$(ls "$QUEUE" 2>/dev/null)" ] || fail "a TERMed waiter left its ticket: $(ls "$QUEUE")"
 
@@ -127,10 +130,12 @@ wait
 
 # 8. --status: free, then the holder and the queue in order.
 [ "$(/bin/bash "$SCRIPT" --status | head -1)" = "free" ] || fail "--status on a free lock: $(/bin/bash "$SCRIPT" --status)"
-AVGEN_AGENT=busy /bin/bash "$SCRIPT" /bin/sleep 2 &
+AVGEN_AGENT=busy /bin/bash "$SCRIPT" /bin/sleep 6 &
 wait_for '[ -f "$LOCK/holder" ] && [ -s "$LOCK/holder" ]' 5
-AVGEN_AGENT=q1 /bin/bash "$SCRIPT" true & sleep 0.3
-AVGEN_AGENT=q2 /bin/bash "$SCRIPT" true & sleep 0.3
+AVGEN_AGENT=q1 /bin/bash "$SCRIPT" true &
+wait_for '[ $(tickets) -ge 1 ]' 10 || fail "q1 never took a ticket"
+AVGEN_AGENT=q2 /bin/bash "$SCRIPT" true &
+wait_for '[ $(tickets) -ge 2 ]' 10 || fail "q2 never took a ticket"
 status=$(/bin/bash "$SCRIPT" --status)
 echo "$status" | head -1 | grep -q '^held by busy' || fail "--status holder line: $(echo "$status" | head -1)"
 [ "$(echo "$status" | sed -n 2p | awk '{print $2}')" = "q1" ] || fail "--status queue order: $status"
