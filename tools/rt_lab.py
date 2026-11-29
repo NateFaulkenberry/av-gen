@@ -9,7 +9,8 @@ three renderers and checks what the case expects.
 Arms, per case (cases.json `rt.arms`, default all three):
   traced  avgen --pathtrace <out>/traced.exr --pt-aovs        CPU only, niced, no GPU lock
   raster  avgen --render <out>/raster --format exr --aov ...  under tools/gpu-lock.sh
-  hybrid  avgen --hybrid <out>/hybrid --format exr --aov ...  takes the GPU lock itself, for its raster step only
+  hybrid  avgen --hybrid <out>/hybrid --format exr --aov ...  inside a FIFO gpu-lock.sh hold (its in-process lock
+                                                             does not join the ticket queue)
 
 Every GPU arm runs with AVGEN_AGENT (default rt-lab) and AVGEN_GPU_LOCK_TIMEOUT (default 86400). Each case writes
 <out>/<case>/result.json -- the numbers, the threshold and pass or fail -- and the run ends with a table and exit 0
@@ -406,7 +407,8 @@ def render_case(c, out, avgen, only=None, held=False, denoise=False, threads=4):
         rcs['raster'] = run(wrap + [avgen, '--project', project, '--render', os.path.join(d, 'raster'), '--format', 'exr',
                              '--range', rng, '--size', size, '--fps', str(fps)] + aovs, os.path.join(d, 'raster.log'), env)
     if 'hybrid' in arms:
-        rcs['hybrid'] = run([avgen, '--project', project, '--hybrid', os.path.join(d, 'hybrid'), '--format', 'exr',
+        # the coordinator's interim rule: an in-process GPU lock runs only inside a FIFO hold, so the hybrid is wrapped
+        rcs['hybrid'] = run(wrap + [avgen, '--project', project, '--hybrid', os.path.join(d, 'hybrid'), '--format', 'exr',
                              '--pt-seconds', str(t), '--size', size, '--fps', str(fps)] + spp + aovs,
                             os.path.join(d, 'hybrid.log'), env, nice=True)
     if c['number'] == 3 and (only is None or 'traced' in only):
