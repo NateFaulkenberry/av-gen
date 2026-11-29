@@ -310,6 +310,13 @@ void EngineHost::ensureLock() {
     }
 }
 
+void EngineHost::cancelJobTicket() {
+    // A job's ticket only: an interactive one is the show's.
+    if (lock_ && lock_->priority() == GpuLock::Priority::Normal) {
+        lock_->cancel();
+    }
+}
+
 void EngineHost::releaseJobLock() {
     jobHoldsLock_ = false;
     if (!lock_) {
@@ -503,6 +510,8 @@ bool EngineHost::stepJobs() {
         }
         if (p.lockTaken) {
             releaseJobLock();
+        } else if (p.lockWaited) {
+            cancelJobTicket(); // ADR-2300: it stops waiting, so it leaves the queue
         }
         p.table->update(p.id(), [](JobRecord& r) {
             r.state = JobState::Cancelled;
@@ -582,6 +591,7 @@ bool EngineHost::stepJobs() {
             if (!lock_->ownsDirectory()) {
                 lock_->setHolderName(GpuLock::defaultHolder()); // a job's own name, not a past show's
             }
+            lock_->setPriority(GpuLock::Priority::Normal); // ADR-2300: a job is never interactive
             const GpuLockAttempt attempt = lock_->tryAcquire();
             p.lockPath = lock_->path().string();
             if (attempt == GpuLockAttempt::Busy) {
@@ -599,6 +609,7 @@ bool EngineHost::stepJobs() {
                                                     waited, p.lockPath, p.lockHolderSeen),
                                         "retry when the GPU is free (tools/gpu-lock.sh serialises GPU work)",
                                         json{{"field", "gpuLock"}, {"path", p.lockPath}}));
+                    cancelJobTicket();
                     drop();
                     return !pending_.empty();
                 }
@@ -838,6 +849,8 @@ const ShowLockState& EngineHost::updateShow() {
             } else {
                 lock_->release();
             }
+        } else if (lock_ && lock_->priority() == GpuLock::Priority::Interactive) {
+            lock_->cancel(); // ADR-2300: a show that never got the lock leaves the interactive lane
         }
         log::info("show: ended; the machine GPU lock {} ({} attempt(s), the dearest {:.2f} ms{})",
                   held ? "released" : "was never ours", ended.attempts, ended.maxAttemptMs,
@@ -851,6 +864,8 @@ const ShowLockState& EngineHost::updateShow() {
     ensureLock();
     const auto t0 = Clock::now();
     lock_->setHolderName(options_.showLockHolder); // written by the acquire, or in place over a paused job's
+    // ADR-2300: the one interactive lane. Next after the holder, ahead of queued jobs; never pre-empting the holder.
+    lock_->setPriority(GpuLock::Priority::Interactive);
     const GpuLockAttempt attempt = lock_->tryAcquire();
     const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
     ++showLock_.attempts;

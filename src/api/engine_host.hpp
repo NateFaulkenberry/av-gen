@@ -33,7 +33,8 @@
 //     show active") and resumes when the show stops;
 //   - `updateShow` -- called once per frame by the host that has a show (Studio) -- holds the machine GPU lock,
 //     taking it with `tryAcquire` only, never waiting. If another process holds it the show runs anyway; the
-//     contention is logged, reported (`showLock`) and retried about once a second.
+//     contention is logged, reported (`showLock`) and retried about once a second. Its retries hold the queue's one
+//     interactive ticket (ADR-2300): the show is served next after the holder, ahead of queued jobs and suites.
 //
 // Threads: the thread that calls `run` (or, for a one-shot client, `bindHostThread`) is the host thread. It is
 // the only one that touches the engine. `stop` and `wake` are safe from any thread.
@@ -181,6 +182,8 @@ private:
     void ensureLock();
     // The job's GPU work is over: release the lock unless a show holds it.
     void releaseJobLock();
+    // ADR-2300: a job that stops waiting for the lock leaves the queue (its Normal ticket; never the show's).
+    void cancelJobTicket();
     // While a show runs: mark every waiting job held and the running one paused, once; and back again after.
     void holdForShow(const ShowState& show);
     void resumeAfterShow();

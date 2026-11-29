@@ -17,6 +17,7 @@
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <csignal>
@@ -25,6 +26,7 @@
 #include <functional>
 #include <sstream>
 #include <thread>
+#include <vector>
 
 #include <sys/time.h>
 #include <sys/wait.h>
@@ -64,6 +66,57 @@ struct Child {
     }
     ~Child() { kill(); }
 };
+
+// A child under a name of our choosing (argv[0]), which is what a ticket's liveness reads: "avgen-..." passes for an
+// engine ticket, "gpu-lock-..." for a script's. Constructed only once the exec has happened, so the command line read
+// is the child's own, never the forked copy of ours (which says avgen_tests).
+struct NamedChild {
+    pid_t pid = 0;
+    explicit NamedChild(const std::string& name) {
+        pid = ::fork();
+        if (pid == 0) {
+            ::execl("/bin/sleep", name.c_str(), "60", static_cast<char*>(nullptr));
+            ::_exit(127);
+        }
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (std::chrono::steady_clock::now() < until) {
+            const auto cmd = api::processCommand(pid);
+            if (cmd && cmd->rfind(name, 0) == 0) {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+    }
+    void kill() {
+        if (pid > 0) {
+            ::kill(pid, SIGKILL);
+            int status = 0;
+            ::waitpid(pid, &status, 0);
+            pid = 0;
+        }
+    }
+    ~NamedChild() { kill(); }
+};
+
+// A ticket made the way gpu-lock.sh (plain name) or another engine (.e/.i) makes it.
+fs::path queueTicket(const fs::path& queue, const std::string& name, long pid, const std::string& holder) {
+    fs::create_directories(queue / name);
+    if (pid > 0) {
+        std::ofstream(queue / name / "pid") << pid << "\n";
+    }
+    std::ofstream(queue / name / "holder") << holder << "\n";
+    return queue / name;
+}
+
+std::vector<std::string> queueNames(const fs::path& queue) {
+    std::vector<std::string> out;
+    std::error_code ec;
+    for (fs::directory_iterator it(queue, ec), end; !ec && it != end; it.increment(ec)) {
+        out.push_back(it->path().filename().string());
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
 
 // A lock directory made the way gpu-lock.sh makes it.
 void scriptStyleLock(const fs::path& dir, long pid, const std::string& holder) {
@@ -375,7 +428,11 @@ TEST_CASE("gpu lock: the script's ticket queue grants in arrival order and never
     REQUIRE(fs::exists(test));
     // Its output goes to a log, and a failure quotes it, so a suite run says WHICH check failed.
     const fs::path log = freshDir("lock_queue_test") / "out.log";
-    const std::string line = fmt::format("/bin/bash '{}' >'{}' 2>&1", test.string(), log.string());
+    // ADR-2300: its checks 9-13 drive the engine's own lock through avgen_gpulock_probe, built with this suite.
+    const fs::path probe = AVGEN_GPULOCK_PROBE;
+    REQUIRE(fs::exists(probe));
+    const std::string line = fmt::format("AVGEN_GPULOCK_PROBE='{}' /bin/bash '{}' >'{}' 2>&1", probe.string(),
+                                         test.string(), log.string());
     const int status = std::system(line.c_str());
     REQUIRE(WIFEXITED(status));
     std::string out;
@@ -390,6 +447,217 @@ TEST_CASE("gpu lock: the script's ticket queue grants in arrival order and never
     }
     INFO(out);
     CHECK(WEXITSTATUS(status) == 0);
+}
+
+// ---- ADR-2300: the engine's lock takes a ticket ------------------------------------------------------------
+
+TEST_CASE("gpu lock queue: a ticket's command line is read the way ps reads it", "[api][jobs][gpulock][adr2300]") {
+    const auto self = api::processCommand(static_cast<long>(::getpid()));
+    REQUIRE(self.has_value());
+    CHECK(self->find("avgen") != std::string::npos);
+    NamedChild child("gpu-lock-sleeper");
+    const auto cmd = api::processCommand(child.pid);
+    REQUIRE(cmd.has_value());
+    CHECK(*cmd == "gpu-lock-sleeper 60");
+    const long gone = child.pid;
+    child.kill();
+    CHECK_FALSE(api::processCommand(gone).has_value());
+    // The names a ticket may have, and nothing else.
+    CHECK(api::parseGpuTicket("q/0000000007")->kind == api::GpuTicketKind::Script);
+    CHECK(api::parseGpuTicket("q/0000000007.e")->kind == api::GpuTicketKind::Engine);
+    CHECK(api::parseGpuTicket("q/0000000007.i")->number == 7);
+    CHECK_FALSE(api::parseGpuTicket("q/0000000007.x").has_value());
+    CHECK_FALSE(api::parseGpuTicket("q/000000007").has_value());
+    CHECK_FALSE(api::parseGpuTicket("q/pid.123").has_value());
+}
+
+TEST_CASE("gpu lock queue: the first Busy takes one engine ticket; Acquired drops it", "[api][jobs][gpulock][adr2300]") {
+    const fs::path root = freshDir("queue_first");
+    const fs::path dir = root / "avgen-gpu.lock";
+    const fs::path queue = root / "avgen-gpu.queue";
+    CHECK(api::GpuLock::queuePathFor(dir) == queue);
+    Child holder;
+    scriptStyleLock(dir, holder.pid, "another-agent");
+    api::GpuLock lock(dir, "tester");
+    CHECK(lock.ticket().empty());
+    REQUIRE(lock.tryAcquire() == api::GpuLockAttempt::Busy);
+    REQUIRE_FALSE(lock.ticket().empty());
+    CHECK(lock.ticket() == queue / "0000000001.e");
+    CHECK(queueNames(queue) == std::vector<std::string>{"0000000001.e"});
+    CHECK(api::readLockPid(lock.ticket()) == static_cast<long>(::getpid()));
+    CHECK_FALSE(fs::exists(lock.ticket() / fmt::format("pid.{}", ::getpid()))); // renamed into place
+    {
+        std::ifstream h(lock.ticket() / "holder");
+        std::string name;
+        std::getline(h, name);
+        CHECK(name == "tester");
+    }
+    CHECK(fs::exists(lock.ticket() / "since"));
+    // Later rounds keep the one ticket.
+    CHECK(lock.tryAcquire() == api::GpuLockAttempt::Busy);
+    CHECK(lock.tryAcquire() == api::GpuLockAttempt::Busy);
+    CHECK(queueNames(queue) == std::vector<std::string>{"0000000001.e"});
+    // The holder dies; we are head; the stale lock is reclaimed and the ticket goes.
+    holder.kill();
+    CHECK(lock.tryAcquire() == api::GpuLockAttempt::Acquired);
+    CHECK(lock.ticket().empty());
+    CHECK(queueNames(queue).empty());
+    // The next number is above every ticket of every kind.
+    lock.release();
+    NamedChild script("gpu-lock-waiter");
+    queueTicket(queue, "0000000041", script.pid, "script");
+    queueTicket(queue, "0000000042.i", static_cast<long>(::getpid()), "show");
+    Child other;
+    scriptStyleLock(dir, other.pid, "another-agent");
+    api::GpuLock second(dir, "tester");
+    CHECK(second.tryAcquire() == api::GpuLockAttempt::Busy);
+    CHECK(second.ticket() == queue / "0000000043.e");
+}
+
+TEST_CASE("gpu lock queue: a waiter whose ticket is not head makes no attempt", "[api][jobs][gpulock][adr2300]") {
+    const fs::path root = freshDir("queue_not_head");
+    const fs::path dir = root / "avgen-gpu.lock";
+    const fs::path queue = root / "avgen-gpu.queue";
+    NamedChild ahead("avgen-ahead");
+    queueTicket(queue, "0000000001.e", ahead.pid, "ahead");
+    api::GpuLock lock(dir, "tester");
+    // The lock is free, but somebody live is queued ahead: a newcomer queues without racing them.
+    CHECK(lock.tryAcquire() == api::GpuLockAttempt::Busy);
+    CHECK_FALSE(fs::exists(dir));
+    CHECK(lock.ticket() == queue / "0000000002.e");
+    REQUIRE(lock.lastHolder().has_value());
+    CHECK(lock.lastHolder()->pid == ahead.pid);
+    CHECK(lock.lastHolder()->holder == "queued: ahead");
+    CHECK(lock.tryAcquire() == api::GpuLockAttempt::Busy);
+    CHECK_FALSE(fs::exists(dir)); // still no mkdir
+    // The one ahead goes: its dead ticket is pruned, ours is head, and we take the lock.
+    ahead.kill();
+    CHECK(lock.tryAcquire() == api::GpuLockAttempt::Acquired);
+    CHECK(api::readLockPid(dir) == static_cast<long>(::getpid()));
+    CHECK(queueNames(queue).empty());
+}
+
+TEST_CASE("gpu lock queue: release, cancel and the destructor drop the ticket", "[api][jobs][gpulock][adr2300]") {
+    const fs::path root = freshDir("queue_drop");
+    const fs::path dir = root / "avgen-gpu.lock";
+    const fs::path queue = root / "avgen-gpu.queue";
+    Child holder;
+    scriptStyleLock(dir, holder.pid, "another-agent");
+    {
+        api::GpuLock lock(dir, "tester");
+        REQUIRE(lock.tryAcquire() == api::GpuLockAttempt::Busy);
+        REQUIRE(fs::exists(lock.ticket()));
+        lock.release();
+        CHECK(lock.ticket().empty());
+        CHECK(queueNames(queue).empty());
+    }
+    {
+        api::GpuLock lock(dir, "tester");
+        REQUIRE(lock.tryAcquire() == api::GpuLockAttempt::Busy);
+        lock.cancel();
+        CHECK(queueNames(queue).empty());
+        // Cancelled, then asked again: a newcomer once more, with a new ticket.
+        REQUIRE(lock.tryAcquire() == api::GpuLockAttempt::Busy);
+        CHECK(queueNames(queue).size() == 1);
+        // A lane change drops a ticket taken in the other lane.
+        lock.setPriority(api::GpuLock::Priority::Interactive);
+        CHECK(queueNames(queue).empty());
+        REQUIRE(lock.tryAcquire() == api::GpuLockAttempt::Busy);
+        REQUIRE(queueNames(queue).size() == 1);
+        CHECK(queueNames(queue)[0].ends_with(".i"));
+    }
+    CHECK(queueNames(queue).empty()); // the destructor
+    CHECK(api::readLockPid(dir) == holder.pid); // and nobody touched the holder's lock
+}
+
+TEST_CASE("gpu lock queue: a lock held by an ancestor takes no ticket", "[api][jobs][gpulock][adr2300]") {
+    const fs::path root = freshDir("queue_ancestor");
+    const fs::path dir = root / "avgen-gpu.lock";
+    const fs::path queue = root / "avgen-gpu.queue";
+    scriptStyleLock(dir, static_cast<long>(::getppid()), "gpu-lock.sh");
+    NamedChild ahead("avgen-ahead");
+    queueTicket(queue, "0000000001.e", ahead.pid, "ahead"); // even with somebody queued
+    for (const auto priority : {api::GpuLock::Priority::Normal, api::GpuLock::Priority::Interactive}) {
+        api::GpuLock lock(dir, "tester", priority);
+        CHECK(lock.tryAcquire() == api::GpuLockAttempt::HeldByAncestor);
+        CHECK(lock.ticket().empty());
+        CHECK(queueNames(queue) == std::vector<std::string>{"0000000001.e"});
+    }
+    CHECK(api::readLockPid(dir) == static_cast<long>(::getppid()));
+}
+
+TEST_CASE("gpu lock queue: dead, recycled and long pid-less tickets are pruned; live ones of each kind stay",
+          "[api][jobs][gpulock][adr2300]") {
+    const fs::path queue = freshDir("queue_prune") / "avgen-gpu.queue";
+    pid_t dead = 0;
+    {
+        Child c;
+        dead = c.pid;
+    } // killed and reaped
+    Child sleeper;                        // alive, but neither an avgen binary nor a gpu-lock script
+    NamedChild engine("avgen-engine");
+    NamedChild script("gpu-lock-script");
+    queueTicket(queue, "0000000001.e", dead, "dead");
+    queueTicket(queue, "0000000002.e", sleeper.pid, "recycled");
+    queueTicket(queue, "0000000003", engine.pid, "plain-but-avgen"); // a plain ticket must be a gpu-lock process
+    queueTicket(queue, "0000000004.i", sleeper.pid, "recycled-interactive");
+    const fs::path young = queueTicket(queue, "0000000005.e", 0, "young"); // between its mkdir and its pid
+    const fs::path old = queueTicket(queue, "0000000006.e", 0, "old");
+    struct timeval times[2];
+    ::gettimeofday(&times[0], nullptr);
+    times[0].tv_sec -= api::GpuLock::kUnownedGraceSeconds + 5;
+    times[1] = times[0];
+    REQUIRE(::utimes(old.c_str(), times) == 0);
+    queueTicket(queue, "0000000007.e", engine.pid, "engine");
+    queueTicket(queue, "0000000008", script.pid, "script");
+    const api::GpuQueueHeads heads = api::scanGpuQueue(queue);
+    CHECK(queueNames(queue) == std::vector<std::string>{"0000000005.e", "0000000007.e", "0000000008"});
+    REQUIRE(heads.head().has_value());
+    CHECK(heads.head()->path == young); // a young pid-less ticket keeps its place
+    CHECK_FALSE(heads.interactive.has_value());
+    // The young one goes: the next live ticket is head.
+    fs::remove_all(young);
+    CHECK(api::scanGpuQueue(queue).head()->path == queue / "0000000007.e");
+}
+
+TEST_CASE("gpu lock queue: interactive is head over earlier normal tickets, behind an earlier interactive one",
+          "[api][jobs][gpulock][adr2300]") {
+    const fs::path root = freshDir("queue_interactive");
+    const fs::path dir = root / "avgen-gpu.lock";
+    const fs::path queue = root / "avgen-gpu.queue";
+    Child holder;
+    scriptStyleLock(dir, holder.pid, "suite");
+    NamedChild script("gpu-lock-waiter");
+    NamedChild engine("avgen-render");
+    queueTicket(queue, "0000000001", script.pid, "suite-2");
+    queueTicket(queue, "0000000002.e", engine.pid, "render");
+    api::GpuLock show(dir, "show", api::GpuLock::Priority::Interactive);
+    CHECK(show.tryAcquire() == api::GpuLockAttempt::Busy);
+    CHECK(show.ticket() == queue / "0000000003.i");
+    CHECK(api::scanGpuQueue(queue).head()->path == show.ticket()); // ahead of the earlier normal ones
+    CHECK(api::readLockPid(dir) == holder.pid);                     // and the holder keeps the lock
+    // A second show arriving later queues behind the first.
+    api::GpuLock later(dir, "show-2", api::GpuLock::Priority::Interactive);
+    CHECK(later.tryAcquire() == api::GpuLockAttempt::Busy);
+    CHECK(later.ticket() == queue / "0000000004.i");
+    CHECK(api::scanGpuQueue(queue).head()->path == show.ticket());
+    // The holder ends (dies): the later show is not head, so it does not take it; the first does.
+    const long holderPid = holder.pid;
+    holder.kill();
+    CHECK(later.tryAcquire() == api::GpuLockAttempt::Busy);
+    CHECK(api::readLockPid(dir) == holderPid); // not head: it did not even reclaim the stale lock
+    CHECK(show.tryAcquire() == api::GpuLockAttempt::Acquired);
+    CHECK(show.ticket().empty());
+    CHECK(api::scanGpuQueue(queue).head()->path == later.ticket());
+    // A normal newcomer, with the lock held by another process and an interactive ticket queued, queues behind
+    // everyone. (Not under our own show's lock: a lock this process holds counts as ours, HeldByAncestor.)
+    show.release();
+    Child other;
+    scriptStyleLock(dir, other.pid, "suite-3");
+    api::GpuLock job(dir, "job");
+    CHECK(job.tryAcquire() == api::GpuLockAttempt::Busy);
+    CHECK(job.ticket() == queue / "0000000005.e");
+    CHECK(api::scanGpuQueue(queue).head()->path == later.ticket());
 }
 
 // ---- the job table -------------------------------------------------------------------------------------
