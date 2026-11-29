@@ -66,6 +66,8 @@
 #include "ui/unsaved_changes.hpp"
 
 #include <SDL3/SDL.h>
+
+extern char** environ; // NOLINT(readability-redundant-declaration): ADR-2298, the Claude accounts' children
 #include <glm/gtx/quaternion.hpp>
 #include <imgui.h>
 
@@ -371,6 +373,8 @@ std::string usageText() {
            "                            render or advanced (advanced works without a project)\n"
            "  --capture-ui-panel <a,b>  open and raise these panels first, so a closed or\n"
            "                      tab-buried panel can be photographed; last named ends up on top\n"
+           "  --capture-ui-open <a,b>  open Studio surfaces first: settings:<section> (general,\n"
+           "                      rendering, claude, ai, advanced), account-menu, sign-in:<label>\n"
            "  --capture-ui-stay   keep running after the capture instead of quitting\n"
            "  --open-sequence <a;b;...>  open these in turn, every --open-every <n> frames (60):\n"
            "                      lab:<key>, example:<menu name> or a path; logs process memory\n"
@@ -967,6 +971,19 @@ Result<AppOptions> parseArgsImpl(int argc, char** argv) {
             auto v = need(i, "--open-every");
             if (!v) return std::unexpected(v.error());
             options.openEvery = std::max(2, std::atoi(v->c_str()));
+            ++i;
+        } else if (arg == "--capture-ui-open") {
+            auto v = need(i, "--capture-ui-open");
+            if (!v) return std::unexpected(v.error());
+            for (std::size_t start = 0; start <= v->size();) {
+                const std::size_t comma = v->find(',', start);
+                std::string one = v->substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+                if (!one.empty()) {
+                    options.captureUiOpen.push_back(std::move(one));
+                }
+                if (comma == std::string::npos) break;
+                start = comma + 1;
+            }
             ++i;
         } else if (arg == "--capture-ui-stay") {
             options.captureUiQuit = false;
@@ -1664,6 +1681,20 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
         return;
     }
     ui::shell::ShellHost host = shellHost();
+    serviceClaudeAccounts();
+    if (claudeAccounts_ != nullptr) {
+        host.accountMenu = ui::shell::accountMenuFrom(*claudeAccounts_, store_->prefs.manualOnly);
+        host.accountMenu.choose = [this](const std::string& id) {
+            if (claudeAccounts_->setActive(id)) {
+                saveSettings();
+            }
+        };
+        host.accountMenu.manage = [this] {
+            panel_->settings.show(ui::SettingsPanel::Section::Claude);
+            shell_.openSettings();
+        };
+        host.accountMenu.opened = [this] { claudeAccounts_->checkAll(); };
+    }
     host.menuExtension = [this](std::string_view menu, int section) { panel_->drawMenuExtension(menu, section); };
     host.drawAdvanced = [this, &stats](ImGuiID dockspace, bool rebuild) {
         panel_->drawAdvanced(*engine_, stats, dockspace, rebuild);
@@ -2006,6 +2037,46 @@ void Application::syncDirectorSettings() {
     if (cameraDirection_.settings != lastDirectorSync_) {
         saved = cameraDirection_.settings;
         lastDirectorSync_ = cameraDirection_.settings;
+    }
+}
+
+void Application::serviceClaudeAccounts() {
+    ++shellFrames_;
+    if (claudeAccounts_ != nullptr && claudeAccounts_->poll()) {
+        saveSettings();
+    }
+    // --capture-ui-open: Settings and a sign-in at the first frame; the account menu shortly before the capture, so
+    // nothing that lands later (the workspace, a sheet) takes its focus away.
+    if (!options_.captureUi || options_.captureUiOpen.empty()) {
+        return;
+    }
+    const std::uint64_t menuFrame =
+        static_cast<std::uint64_t>(std::max(2, options_.captureUiFrame - 12));
+    for (const std::string& what : options_.captureUiOpen) {
+        if (what.starts_with("settings:") && shellFrames_ == 1) {
+            const std::string section = what.substr(9);
+            static const std::pair<const char*, ui::SettingsPanel::Section> kSections[] = {
+                {"general", ui::SettingsPanel::Section::General}, {"rendering", ui::SettingsPanel::Section::Rendering},
+                {"claude", ui::SettingsPanel::Section::Claude},   {"ai", ui::SettingsPanel::Section::Ai},
+                {"advanced", ui::SettingsPanel::Section::Advanced}};
+            for (const auto& [name, id] : kSections) {
+                if (section == name) {
+                    panel_->settings.show(id);
+                    shell_.openSettings();
+                }
+            }
+        } else if (what.starts_with("sign-in:") && shellFrames_ == 1 && claudeAccounts_ != nullptr) {
+            const std::string label = what.substr(8);
+            for (const claude::AccountRecord& a : claudeAccounts_->settings().accounts) {
+                if (a.label == label) {
+                    if (auto r = claudeAccounts_->signIn(a.id); !r) {
+                        log::warn("--capture-ui-open: {}", r.error().message);
+                    }
+                }
+            }
+        } else if (what == "account-menu" && shellFrames_ == menuFrame) {
+            shell_.openAccountMenu();
+        }
     }
 }
 
@@ -2532,6 +2603,21 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         };
         panel_->settings.plane = ai_.get();
         panel_->settings.settings = &settings_;
+        // ADR-2298: the Claude accounts. Each account is a Claude Code folder under the preferences directory
+        // (AVGEN_PREFS_DIR overrides it); no preferences folder, no accounts.
+        if (!prefs.empty()) {
+            std::vector<std::string> environment;
+            for (char** e = environ; e != nullptr && *e != nullptr; ++e) {
+                environment.emplace_back(*e);
+            }
+            const char* home = std::getenv("HOME");
+            claudeAccounts_ = std::make_unique<claude::ClaudeAccounts>(
+                prefs, settings_.claude, std::move(environment), home != nullptr ? std::filesystem::path(home)
+                                                                                 : std::filesystem::path{});
+            claudeAccounts_->refresh();
+        }
+        panel_->settings.claude = claudeAccounts_.get();
+        panel_->settings.openUrl = [](const std::string& url) { (void)SDL_OpenURL(url.c_str()); };
         panel_->settings.onAppearanceChanged = [this](app::AppearanceTheme theme) {
             if (imgui_) {
                 imgui_->applyTheme(theme);

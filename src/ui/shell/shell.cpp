@@ -10,6 +10,7 @@
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include <cfloat>
 #include <cstdio>
 #include <cstring>
 #include <limits>
@@ -64,6 +65,22 @@ const char* severityIcon(studio::Severity s) {
     case studio::Severity::Error: return kit::icon::kError;
     }
     return kit::icon::kInfo;
+}
+
+ImU32 toneColour(AccountTone t) {
+    const Palette& p = palette();
+    switch (t) {
+    case AccountTone::Good: return p.success;
+    case AccountTone::Warning: return p.warning;
+    case AccountTone::Error: return p.error;
+    case AccountTone::Busy: return p.processing;
+    case AccountTone::Muted: return p.textMuted;
+    }
+    return p.textMuted;
+}
+
+std::string accountButtonText(const AccountMenu& m) {
+    return std::string(kit::icon::kDot) + " " + m.label + "  " + m.state + "  " + kit::icon::kChevronDown;
 }
 
 // A bar's single line, vertically centred.
@@ -283,10 +300,17 @@ void StudioShell::drawProjectBar(ShellHost& host) {
     const std::string perform = std::string(kit::icon::kPerform) + " Perform";
     float right = ImGui::CalcTextSize(goTo.c_str()).x + ImGui::CalcTextSize(perform.c_str()).x + m.framePadX * 4.0f +
                   m.itemSpacingX * 2.0f;
+    if (host.accountMenu.shown) {
+        right += ImGui::CalcTextSize(accountButtonText(host.accountMenu).c_str()).x + m.framePadX * 2.0f + m.itemSpacingX;
+    }
     if (!show.empty()) {
         right += ImGui::CalcTextSize(show.c_str()).x + 12.0f + m.itemSpacingX;
     }
     ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 16.0f, barWidth - right - m.windowPadX * 1.5f));
+    if (host.accountMenu.shown) {
+        drawAccountMenu(host);
+        ImGui::SameLine();
+    }
     if (ImGui::Button(goTo.c_str())) {
         openPalette();
     }
@@ -311,6 +335,86 @@ void StudioShell::drawProjectBar(ShellHost& host) {
         (void)host.commands->invoke(cmd::kPerform, host.gates);
     }
     ImGui::End();
+}
+
+// ---- the account menu (ADR-2298) -------------------------------------------------------------------------------------
+
+void StudioShell::drawAccountMenu(ShellHost& host) {
+    const AccountMenu& menu = host.accountMenu;
+    const Palette& p = palette();
+    // The button: the tone's dot, then the active account and its state.
+    const ImVec2 start = ImGui::GetCursorScreenPos();
+    const std::string text = accountButtonText(menu);
+    ImGui::PushStyleColor(ImGuiCol_Button, static_cast<ImU32>(0)); // the bar shows through: text, not a block
+    const bool clicked = ImGui::Button("##account-menu-button",
+                                       ImVec2(ImGui::CalcTextSize(text.c_str()).x + kit::metrics().framePadX * 2.0f,
+                                              ImGui::GetFrameHeight()));
+    ImGui::PopStyleColor();
+    {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImGuiStyle& st = ImGui::GetStyle();
+        ImVec2 at(start.x + st.FramePadding.x, start.y + st.FramePadding.y);
+        const std::string dot = kit::icon::kDot;
+        dl->AddText(at, toneColour(menu.tone), dot.c_str());
+        at.x += ImGui::CalcTextSize((dot + " ").c_str()).x;
+        dl->AddText(at, p.text, menu.label.c_str());
+        at.x += ImGui::CalcTextSize((menu.label + "  ").c_str()).x;
+        const std::string rest = menu.state + "  " + kit::icon::kChevronDown;
+        dl->AddText(at, p.textMuted, rest.c_str());
+    }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal) && !ImGui::IsPopupOpen("##account-menu")) {
+        ImGui::SetTooltip("Claude account: %s (%s)", menu.label.c_str(), menu.state.c_str());
+    }
+    if (clicked || accountMenuWanted_) {
+        accountMenuWanted_ = false;
+        ImGui::SetNextWindowPos(ImVec2(start.x, start.y + ImGui::GetFrameHeight() + 4.0f));
+        ImGui::OpenPopup("##account-menu");
+        if (menu.opened) {
+            menu.opened();
+        }
+    }
+    ImGui::SetNextWindowSizeConstraints(ImVec2(300.0f, 0.0f), ImVec2(460.0f, FLT_MAX));
+    if (!ImGui::BeginPopup("##account-menu")) {
+        return;
+    }
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(p.textMuted), "Claude accounts");
+    ImGui::Separator();
+    if (!menu.note.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, p.warning);
+        ImGui::TextUnformatted((std::string(kit::icon::kWarning) + " " + menu.note).c_str());
+        ImGui::PopStyleColor();
+    }
+    if (menu.rows.empty()) {
+        ImGui::TextDisabled("No accounts yet.");
+    }
+    const float width = ImGui::GetContentRegionAvail().x;
+    for (const AccountMenu::Row& row : menu.rows) {
+        ImGui::PushID(row.id.c_str());
+        const ImVec2 rowStart = ImGui::GetCursorScreenPos();
+        const float h = ImGui::GetTextLineHeight() * (row.detail.empty() ? 1.0f : 2.0f) + 4.0f;
+        if (ImGui::Selectable("##row", row.active, 0, ImVec2(width, h)) && menu.choose) {
+            menu.choose(row.id);
+        }
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const std::string dot = kit::icon::kDot;
+        ImVec2 at(rowStart.x + 2.0f, rowStart.y + 2.0f);
+        dl->AddText(at, toneColour(row.tone), dot.c_str());
+        const float indent = ImGui::CalcTextSize((dot + "  ").c_str()).x;
+        dl->AddText(ImVec2(at.x + indent, at.y), p.text, row.label.c_str());
+        const float stateW = ImGui::CalcTextSize(row.state.c_str()).x;
+        dl->AddText(ImVec2(rowStart.x + width - stateW - 2.0f, at.y), toneColour(row.tone), row.state.c_str());
+        if (!row.detail.empty()) {
+            dl->AddText(ImVec2(at.x + indent, at.y + ImGui::GetTextLineHeight()), p.textMuted, row.detail.c_str());
+        }
+        ImGui::PopID();
+    }
+    // The usage meter's slot (C0.3) is not drawn until there is usage to show.
+    ImGui::Separator();
+    ImGui::TextDisabled("%s", menu.footer.c_str());
+    if (ImGui::MenuItem("Manage accounts...") && menu.manage) {
+        menu.manage();
+    }
+    ImGui::EndPopup();
 }
 
 // ---- the banner strip ------------------------------------------------------------------------------------------------
@@ -459,7 +563,7 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
     }
 
     ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 8.0f, ImGui::GetWindowWidth() - rightWidth));
-    ImGui::PushStyleColor(ImGuiCol_Button, 0);
+    ImGui::PushStyleColor(ImGuiCol_Button, static_cast<ImU32>(0)); // the bar shows through: text, not a block
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, 0.0f));
     if (ImGui::Button(bell.c_str())) {
         toggleNotifications();
@@ -639,7 +743,7 @@ void StudioShell::drawToasts(ShellHost& host) {
             ImGui::TextUnformatted(n.title.c_str());
         }
         ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - 28.0f));
-        ImGui::PushStyleColor(ImGuiCol_Button, 0);
+        ImGui::PushStyleColor(ImGuiCol_Button, static_cast<ImU32>(0)); // the bar shows through: text, not a block
         if (ImGui::SmallButton(kit::icon::kClose)) {
             dismiss = n.id;
         }

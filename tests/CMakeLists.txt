@@ -9,6 +9,7 @@ target_link_libraries(avgen_tests PRIVATE tinyexr::tinyexr PRIVATE avgen_quality
 # Integration tests drive app::Engine, which lives in the app sources; compile the GPU-free part in.
 target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/app/settings.cpp"
+    "${CMAKE_SOURCE_DIR}/src/app/claude_accounts.cpp" # ADR-2298: the Claude accounts model (settings.cpp reads it)
     "${CMAKE_SOURCE_DIR}/src/app/engine.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/engine_project.cpp" # QA pass 2: engine.cpp's project persistence
     # ADR-902: `avgen --audit-routes` -- an offline engine and a report, no GPU, so it is checked here.
@@ -167,6 +168,7 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/ui/shell/command_table.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/shell/palette_logic.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/shell/status_logic.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/shell/account_menu_logic.cpp" # ADR-2298
     # ADR-2277..2279 (A2): the Create workspace's journal and its ImGui-free model.
     "${CMAKE_SOURCE_DIR}/src/app/workspace_journal.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/create_logic.cpp"

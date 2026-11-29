@@ -47,6 +47,7 @@ set(AVGEN_TOOL_ENGINE_APP_SOURCES
     "${CMAKE_SOURCE_DIR}/src/app/interactive_resolution.cpp" # ADR-1100: the engine's live block
     "${CMAKE_SOURCE_DIR}/src/app/transport.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/settings.cpp"
+    "${CMAKE_SOURCE_DIR}/src/app/claude_accounts.cpp" # ADR-2298: settings.cpp reads its section
     "${CMAKE_SOURCE_DIR}/src/app/recent_files.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/render_settings.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/frame_range.cpp"

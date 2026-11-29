@@ -28,6 +28,7 @@
 // you use, and cannot carry a key.
 
 #include "ai/control_plane.hpp"
+#include "app/claude_accounts.hpp"
 #include "audio/input_source.hpp"
 #include "core/error.hpp"
 #include "ui/output_preview.hpp"
@@ -159,6 +160,12 @@ struct AppSettings {
         // Manual-only: no agents. Create leaves the workspace bar, and a new project lands in Edit.
         bool manualOnly = false;
     } studio;
+
+    // ---- claude (ADR-2298) ----
+    // The Claude accounts: Claude Code's path, the account ids and labels, and the active one. Ids and labels only:
+    // each account's sign-in is Claude Code's own, in its folder under the preferences directory, and the reader
+    // refuses anything token-shaped. The assistant does not use the active account until C0.3.
+    claude::ClaudeSettings claude;
 
     // ---- ai ----
     ai::AiSettings ai;

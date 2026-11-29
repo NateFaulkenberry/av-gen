@@ -4,7 +4,12 @@
 #include "ai/control_plane.hpp"
 #include "app/engine.hpp"
 #include "app/interactive_resolution.hpp"
+#include "app/claude_accounts.hpp"
 #include "app/settings.hpp"
+#include "ui/kit/fonts.hpp"
+#include "ui/kit/icons.hpp"
+#include "ui/kit/widgets.hpp"
+#include "ui/shell/account_menu_logic.hpp"
 #include "ui/theme.hpp"
 
 #include <imgui.h>
@@ -16,7 +21,7 @@ namespace avgen::ui {
 namespace {
 
 constexpr std::array<const char*, static_cast<std::size_t>(SettingsPanel::Section::Count)>
-    kSectionNames{{"General", "Rendering", "AI", "Advanced"}};
+    kSectionNames{{"General", "Rendering", "Claude", "AI", "Advanced"}};
 
 void resizableBuffer(std::string& buffer, std::size_t capacity) {
     if (buffer.size() < capacity) {
@@ -76,6 +81,7 @@ void SettingsPanel::draw(app::Engine& engine) {
         switch (section_) {
         case Section::General: drawGeneral(); break;
         case Section::Rendering: drawRendering(); break;
+        case Section::Claude: drawClaude(); break;
         case Section::Ai: drawAi(); break;
         case Section::Advanced: drawAdvanced(); break;
         default: break;
@@ -280,6 +286,274 @@ void SettingsPanel::drawRendering() {
             "while a render goes -- which is what this application did before the option existed, "
             "and is still the right answer when you are iterating rather than delivering.");
     }
+}
+
+// ---- Claude (ADR-2298) -----------------------------------------------------------------------------------------------
+
+namespace {
+
+ImU32 toneColour(shell::AccountTone t) {
+    const Palette& p = palette();
+    switch (t) {
+    case shell::AccountTone::Good: return p.success;
+    case shell::AccountTone::Warning: return p.warning;
+    case shell::AccountTone::Error: return p.error;
+    case shell::AccountTone::Busy: return p.processing;
+    case shell::AccountTone::Muted: return p.textMuted;
+    }
+    return p.textMuted;
+}
+
+void colouredText(ImU32 colour, const std::string& text) {
+    ImGui::PushStyleColor(ImGuiCol_Text, colour);
+    ImGui::TextWrapped("%s", text.c_str());
+    ImGui::PopStyleColor();
+}
+
+} // namespace
+
+void SettingsPanel::drawClaude() {
+    namespace cl = app::claude;
+    if (claude == nullptr) {
+        ImGui::TextDisabled("This session has no preferences folder, so it keeps no Claude accounts.");
+        return;
+    }
+    const Palette& p = palette();
+    if (!claudeChecked_) {
+        claude->checkAll(); // opening the section reads each account's state again
+        claudeChecked_ = true;
+    }
+    auto saved = [this] {
+        if (onChanged) {
+            onChanged();
+        }
+    };
+
+    // ---- Claude Code itself ----
+    sectionHeading("Claude Code", "The assistant runs the Claude Code installed on this Mac");
+    const cl::BinaryInfo& bin = claude->binary();
+    if (!bin.installed()) {
+        colouredText(p.warning, std::string(kit::icon::kWarning) + "  Claude Code is not installed.");
+        if (!bin.location.problem.empty()) {
+            ImGui::TextWrapped("%s", bin.location.problem.c_str());
+        }
+        ImGui::TextWrapped("Install it from Anthropic's guide, then come back here. Studio never downloads it.");
+        if (ImGui::Button("Open the install guide") && openUrl) {
+            openUrl(cl::kInstallDocsUrl);
+        }
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", cl::kInstallDocsUrl);
+    } else {
+        propertyLabel("Installed", bin.location.configured ? "From the path below" : "Found on PATH");
+        kit::monoText(bin.version.empty() ? (bin.checking ? std::string("checking...") : std::string("version unknown"))
+                                          : bin.version);
+        ImGui::SameLine();
+        kit::monoText(bin.location.path.string(), p.textMuted);
+        if (bin.tooOld()) {
+            colouredText(p.warning, std::string("Studio needs Claude Code ") + cl::kMinimumVersion +
+                                        " or later. Run `claude update` in Terminal.");
+        }
+    }
+    if (!claudePathSeeded_) {
+        claudePath_ = claude->settings().executable;
+        claudePathSeeded_ = true;
+    }
+    resizableBuffer(claudePath_, 1024);
+    propertyLabel("Path", "Empty: find claude on PATH");
+    ImGui::SetNextItemWidth(-90.0f);
+    ImGui::InputTextWithHint("##claude-path", "found on PATH", claudePath_.data(), claudePath_.size());
+    const bool pathDone = ImGui::IsItemDeactivatedAfterEdit();
+    ImGui::SameLine();
+    if (ImGui::Button("Check again") || pathDone) {
+        if (settings != nullptr) {
+            settings->claude.executable = std::string(claudePath_.c_str());
+            saved();
+        }
+        claude->refresh();
+    }
+
+    // ---- accounts ----
+    sectionHeading("Accounts", "Each account is its own Claude Code sign-in");
+    const cl::ClaudeSettings& cs = claude->settings();
+    if (cs.accounts.empty()) {
+        ImGui::TextWrapped("No accounts yet. Add one below, then sign in with Claude in your browser.");
+    }
+    std::string chooseId;
+    std::string signInId;
+    std::string cancelId;
+    std::string signOutId;
+    std::string removeId;
+    bool removeForce = false;
+    for (const cl::AccountRecord& a : cs.accounts) {
+        ImGui::PushID(a.id.c_str());
+        const cl::AccountStatus st = claude->status(a.id);
+        const shell::AccountTone tone = bin.installed() ? shell::accountTone(st.state) : shell::AccountTone::Warning;
+        const char* stateText = bin.installed() ? cl::accountStateText(st.state) : "Claude Code not installed";
+        // Row 1: active, the label, the state.
+        if (ImGui::RadioButton("##active", cs.activeAccount == a.id)) {
+            chooseId = a.id;
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Make %s the active account", a.label.c_str());
+        }
+        ImGui::SameLine();
+        if (claudeRenameId_ == a.id) {
+            resizableBuffer(claudeRenameLabel_, 64);
+            ImGui::SetNextItemWidth(220.0f);
+            const bool enter = ImGui::InputText("##rename", claudeRenameLabel_.data(), claudeRenameLabel_.size(),
+                                                ImGuiInputTextFlags_EnterReturnsTrue);
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Save") || enter) {
+                if (auto r = claude->rename(a.id, claudeRenameLabel_.c_str()); !r) {
+                    claudeError_ = r.error().message;
+                } else {
+                    claudeRenameId_.clear();
+                    claudeError_.clear();
+                    saved();
+                }
+            }
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Cancel##rename")) {
+                claudeRenameId_.clear();
+            }
+        } else {
+            {
+                kit::StrongScope strong;
+                ImGui::TextUnformatted(a.label.c_str());
+            }
+            ImGui::SameLine();
+            kit::chip("state", stateText, 0, toneColour(tone));
+        }
+        // Row 2: who it is (read live from Claude Code, never stored) and the expiry.
+        ImGui::Indent(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x);
+        std::string who = st.email;
+        if (!st.organisation.empty()) {
+            who += (who.empty() ? "" : " · ") + st.organisation;
+        }
+        if (const std::string exp = cl::expiryText(st); !exp.empty()) {
+            who += (who.empty() ? "" : " · ") + exp;
+        }
+        if (!who.empty()) {
+            ImGui::TextDisabled("%s", who.c_str());
+        }
+        if (st.state == cl::AccountState::SigningIn) {
+            colouredText(p.processing, "Signing in... complete it in your browser.");
+        }
+        if (st.state == cl::AccountState::Expired) {
+            colouredText(p.warning, "This sign-in has expired. Sign in again to use the account.");
+        }
+        if (!st.detail.empty()) {
+            colouredText(st.state == cl::AccountState::Error ? p.error : p.warning, st.detail);
+        }
+        // Row 3: the actions.
+        const bool busy = st.state == cl::AccountState::Checking || st.state == cl::AccountState::SigningOut ||
+                          st.state == cl::AccountState::Removing;
+        if (claudeRemoveId_ == a.id) {
+            const bool canSignOut = bin.installed();
+            ImGui::TextWrapped(canSignOut ? "Remove %s? Studio signs it out first, then deletes its folder."
+                                          : "Claude Code is not installed, so %s cannot be signed out first. Remove "
+                                            "it anyway? Its sign-in may remain where Claude Code kept it.",
+                               a.label.c_str());
+            if (ImGui::Button(canSignOut ? "Sign out and remove" : "Remove anyway")) {
+                removeId = a.id;
+                removeForce = !canSignOut;
+                claudeRemoveId_.clear();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Keep it")) {
+                claudeRemoveId_.clear();
+            }
+            if (st.state == cl::AccountState::Error && canSignOut) {
+                ImGui::SameLine();
+                if (ImGui::Button("Remove without signing out")) {
+                    removeId = a.id;
+                    removeForce = true;
+                    claudeRemoveId_.clear();
+                }
+            }
+        } else {
+            ImGui::BeginDisabled(!bin.installed() || busy);
+            if (st.state == cl::AccountState::SigningIn) {
+                ImGui::EndDisabled();
+                if (ImGui::Button("Cancel sign-in")) {
+                    cancelId = a.id;
+                }
+                ImGui::BeginDisabled(true);
+            } else if (st.state == cl::AccountState::SignedIn) {
+                if (ImGui::Button("Sign out")) {
+                    signOutId = a.id;
+                }
+            } else {
+                if (ImGui::Button(st.state == cl::AccountState::Expired ? "Sign in again" : "Sign in")) {
+                    signInId = a.id;
+                }
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            ImGui::BeginDisabled(busy);
+            if (ImGui::Button("Rename")) {
+                claudeRenameId_ = a.id;
+                claudeRenameLabel_ = a.label;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Remove")) {
+                claudeRemoveId_ = a.id;
+            }
+            ImGui::EndDisabled();
+        }
+        ImGui::Unindent(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x);
+        ImGui::Spacing();
+        ImGui::PopID();
+    }
+    // Act after the loop: each of these can change the list being drawn.
+    auto report = [this](const Result<void>& r) { claudeError_ = r ? std::string{} : r.error().message; };
+    if (!chooseId.empty()) {
+        report(claude->setActive(chooseId));
+        saved();
+    }
+    if (!signInId.empty()) report(claude->signIn(signInId));
+    if (!cancelId.empty()) claude->cancelSignIn(cancelId);
+    if (!signOutId.empty()) report(claude->signOut(signOutId));
+    if (!removeId.empty()) {
+        report(claude->remove(removeId, removeForce));
+        saved();
+    }
+
+    // Add an account.
+    ImGui::Separator();
+    resizableBuffer(claudeAddLabel_, 64);
+    ImGui::SetNextItemWidth(220.0f);
+    const bool enter = ImGui::InputTextWithHint("##claude-add", "Account name (Personal, Studio...)",
+                                                claudeAddLabel_.data(), claudeAddLabel_.size(),
+                                                ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::SameLine();
+    const char* addLabel = bin.installed() ? "Add and sign in" : "Add";
+    if (ImGui::Button(addLabel) || enter) {
+        if (auto id = claude->add(claudeAddLabel_.c_str()); !id) {
+            claudeError_ = id.error().message;
+        } else {
+            claudeError_.clear();
+            std::fill(claudeAddLabel_.begin(), claudeAddLabel_.end(), '\0');
+            saved();
+            if (bin.installed()) {
+                report(claude->signIn(*id));
+            }
+        }
+    }
+    if (!claudeError_.empty()) {
+        colouredText(p.error, claudeError_);
+    } else if (!claude->message().empty()) {
+        ImGui::TextDisabled("%s", claude->message().c_str());
+    }
+
+    ImGui::Spacing();
+    if (const cl::AccountRecord* active = cs.find(cs.activeAccount); active != nullptr) {
+        ImGui::TextWrapped("Active: %s. %s", active->label.c_str(), cl::kActiveNotUsedYet);
+    } else {
+        ImGui::TextDisabled("No active account. %s", cl::kActiveNotUsedYet);
+    }
+    ImGui::TextDisabled("Signing in happens in your browser, with Anthropic. Studio never sees or keeps your password "
+                        "or a token: Claude Code keeps each account's sign-in in that account's own folder.");
 }
 
 void SettingsPanel::drawAi() {

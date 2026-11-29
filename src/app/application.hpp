@@ -256,6 +256,9 @@ struct AppOptions {
     // Focus rather than a layout change: a panel raised this way is the panel the user would see
     // after clicking its tab, in the layout they actually have, rather than one torn out of it.
     std::vector<std::string> captureUiPanels;
+    // ADR-2298: Studio surfaces to open before the capture: `settings:<section>` (general, rendering, claude, ai,
+    // advanced), `account-menu`, and `sign-in:<label>` (starts that account's sign-in, as its button does).
+    std::vector<std::string> captureUiOpen;
     // ADR-2293: the workspace to land in once the project opens ("overview" ... "advanced"); empty: the landing rules.
     // `advanced` with no project works in scratch mode. A capture with --capture-ui-panel implies `advanced`.
     std::string startWorkspace;
@@ -942,6 +945,11 @@ private:
     AppSettings settings_;
     std::filesystem::path settingsPath_;
     void saveSettings();
+    // ADR-2298: the Claude accounts (Settings > Claude and the project bar's menu). After `settings_`, whose `claude`
+    // section it edits, so it goes first; its destructor ends any child it started. Null in a headless run.
+    std::unique_ptr<claude::ClaudeAccounts> claudeAccounts_;
+    std::uint64_t shellFrames_ = 0; // frames the Studio shell has drawn (for --capture-ui-open's timing)
+    void serviceClaudeAccounts();
     // ADR-1705: the MIDI rig's file (`<preferences>/midi-rig.json`; empty in a headless run: no rig) and the hub's rig
     // revision it last saved. serviceLiveScenes saves the rig when the hub's revision moves on.
     std::filesystem::path midiRigPath_;
