@@ -82,6 +82,15 @@
 # once older than the same grace as an ownerless lock. `tools/gpu-lock.sh --status` prints the holder
 # and the queue in order. Tested by tests/tools/test_gpu_lock_queue.sh ([gpulock] in the CPU suite).
 #
+# THE ENGINE'S LOCK QUEUES TOO, AND A SHOW IS THE ONE INTERACTIVE LANE (2026-11-29, ADR-2300). The C++ lock takes
+# tickets named `NNNNNNNNNN.e` (engine: render jobs, `--render`, `--hybrid`) and `NNNNNNNNNN.i` (interactive: a Studio
+# show's hold, and nothing else), numbered in the one space every kind shares. Head is the lowest live `.i` ticket,
+# else the lowest live plain or `.e` one: a show is served next after the holder, ahead of queued suites, and never
+# pre-empts the holder. A `.e`/`.i` ticket is live while its pid is alive and its command line contains `avgen`; a plain
+# one, as before, while its pid is a `gpu-lock` process. A copy of this script from before this change ignores the
+# suffixed names (its filter is `^[0-9]{10}$`), so against it the engine races exactly as it did, and the mutex is the
+# same `mkdir` either way. `--status` marks them `engine` and `interactive`.
+#
 # THE PID IS WRITTEN WHOLE, AND A HOLDER RELEASES ONLY ITS OWN LOCK. On 2026-09-27 at 13:00:24
 # a waiter read `pid` in the instant between `echo` creating the file and filling it, took
 # `kill -0 ""` for a dead holder, and reclaimed a live lock. Every holder's trap then removed
@@ -102,6 +111,24 @@ POLLS_PER_5S=$(awk -v p="$POLL" 'BEGIN { n = int(5 / p + 0.5); print (n < 1 ? 1 
 POLLS=0
 QUEUE="${TMPDIR:-/tmp}/avgen-gpu.queue"
 
+# Every ticket of every kind, in number order: plain NNNNNNNNNN (this script's), NNNNNNNNNN.e and NNNNNNNNNN.i (the
+# engine's lock, src/api/gpu_lock.cpp). C collation, so a plain ticket sorts before a suffixed one of its number.
+tickets() { ls "$QUEUE" 2>/dev/null | grep -E '^[0-9]{10}(\.[ei])?$' | LC_ALL=C sort; }
+
+# A ticket's pid is live only while it is still what the ticket says it is -- a gpu-lock.sh for a plain ticket, an
+# avgen binary for `.e`/`.i` -- so a recycled pid must not stall the queue.
+# (No `ps | grep -q` here: under pipefail, grep's early exit SIGPIPEs ps and the pipeline reports false.)
+ticket_alive() { # ticket-name pid
+    kill -0 "$2" 2>/dev/null || return 1
+    local cmd
+    cmd=$(ps -o command= -p "$2" 2>/dev/null)
+    case "$1" in
+        *.e|*.i) case "$cmd" in *avgen*) return 0 ;; esac ;;
+        *) case "$cmd" in *gpu-lock*) return 0 ;; esac ;;
+    esac
+    return 1
+}
+
 if [ "${1:-}" = "--status" ]; then
     now=$(date +%s)
     if [ -d "$LOCK" ]; then
@@ -110,23 +137,27 @@ if [ "${1:-}" = "--status" ]; then
     else
         echo "free"
     fi
-    for t in $(ls "$QUEUE" 2>/dev/null | grep -E '^[0-9]{10}$' | sort); do
+    # In the order they are served: interactive tickets first, then plain and engine ones by number.
+    for t in $(tickets | grep -E '\.i$') $(tickets | grep -vE '\.i$'); do
         tp=$(cat "$QUEUE/$t/pid" 2>/dev/null)
         ts=$(cat "$QUEUE/$t/since" 2>/dev/null || echo "$now")
         state=waiting
         if [ -n "$tp" ]; then
-            case "$(ps -o command= -p "$tp" 2>/dev/null)" in *gpu-lock*) ;; *) state=dead ;; esac
+            ticket_alive "$t" "$tp" || state=dead
         fi
-        echo "  #$((10#$t)) $(cat "$QUEUE/$t/holder" 2>/dev/null || echo '?') (pid ${tp:-?}, $(( (now - ts) / 60 )) min, $state)"
+        case "$t" in *.e) kind=", engine" ;; *.i) kind=", interactive" ;; *) kind="" ;; esac
+        echo "  #$((10#${t%%.*})) $(cat "$QUEUE/$t/holder" 2>/dev/null || echo '?') (pid ${tp:-?}, $(( (now - ts) / 60 )) min, $state$kind)"
     done
     exit 0
 fi
 
-# The ticket: the next number above every live one, made with `mkdir` (atomic), its pid arriving whole.
+# The ticket: the next number above every ticket of every kind, made with `mkdir` (atomic), its pid arriving whole.
 mkdir -p "$QUEUE" 2>/dev/null
-last=$(ls "$QUEUE" 2>/dev/null | grep -E '^[0-9]{10}$' | sort | tail -1)
+last=$(tickets | tail -1)
+last=${last%%.*}
 n=$(( ${last:+10#$last} + 1 ))
-while ! mkdir "$QUEUE/$(printf '%010d' "$n")" 2>/dev/null; do n=$((n + 1)); done
+while [ -e "$QUEUE/$(printf '%010d' "$n").e" ] || [ -e "$QUEUE/$(printf '%010d' "$n").i" ] ||
+      ! mkdir "$QUEUE/$(printf '%010d' "$n")" 2>/dev/null; do n=$((n + 1)); done
 TICKET="$QUEUE/$(printf '%010d' "$n")"
 echo "${AVGEN_AGENT:-$(basename "$PWD")}" > "$TICKET/holder"
 date +%s > "$TICKET/since"
@@ -136,26 +167,29 @@ trap 'drop_ticket' EXIT
 trap 'drop_ticket; exit 130' INT
 trap 'drop_ticket; exit 143' TERM
 
-# A ticket's pid is live only while it is still a gpu-lock.sh: a recycled pid must not stall the queue.
-# (No `ps | grep -q` here: under pipefail, grep's early exit SIGPIPEs ps and the pipeline reports false.)
-waiter_alive() {
-    kill -0 "$1" 2>/dev/null || return 1
-    case "$(ps -o command= -p "$1" 2>/dev/null)" in *gpu-lock*) return 0 ;; *) return 1 ;; esac
-}
-
-# The lowest live ticket, pruning dead and long-ownerless ones on the way.
+# Who is served next: the lowest live interactive ticket, else the lowest live plain or engine one. Dead, recycled
+# and long-ownerless tickets are pruned on the way.
 head_ticket() {
-    local t tp age
-    for t in $(ls "$QUEUE" 2>/dev/null | grep -E '^[0-9]{10}$' | sort); do
+    local t tp age first=""
+    for t in $(tickets); do
         tp=$(cat "$QUEUE/$t/pid" 2>/dev/null)
         if [ -n "$tp" ]; then
-            if waiter_alive "$tp"; then echo "$QUEUE/$t"; return; fi
-            [ "$(cat "$QUEUE/$t/pid" 2>/dev/null)" = "$tp" ] && rm -rf "$QUEUE/$t"
+            if ! ticket_alive "$t" "$tp"; then
+                [ "$(cat "$QUEUE/$t/pid" 2>/dev/null)" = "$tp" ] && rm -rf "$QUEUE/$t"
+                continue
+            fi
         elif [ -d "$QUEUE/$t" ]; then
             age=$(( $(date +%s) - $(stat -f %m "$QUEUE/$t" 2>/dev/null || date +%s) ))
-            if [ "$age" -gt "$UNOWNED_GRACE" ]; then rm -rf "$QUEUE/$t"; else echo "$QUEUE/$t"; return; fi
+            if [ "$age" -gt "$UNOWNED_GRACE" ]; then rm -rf "$QUEUE/$t"; continue; fi
+        else
+            continue
         fi
+        case "$t" in
+            *.i) echo "$QUEUE/$t"; return ;;
+            *) [ -z "$first" ] && first="$QUEUE/$t" ;;
+        esac
     done
+    if [ -n "$first" ]; then echo "$first"; fi
 }
 
 while [ "$(head_ticket)" != "$TICKET" ] || ! mkdir "$LOCK" 2>/dev/null; do

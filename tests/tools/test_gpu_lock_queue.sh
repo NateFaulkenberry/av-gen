@@ -3,10 +3,15 @@
 # never touches the machine's real lock. Exit 0 = every check passed; the failing check is printed otherwise.
 #
 #   tests/tools/test_gpu_lock_queue.sh            (the CPU suite runs it as "[gpulock]")
+#
+# Checks 9-13 (ADR-2300) mix in the engine's own lock through avgen_gpulock_probe, one api::GpuLock waiter built with
+# the tests (AVGEN_GPULOCK_PROBE, or build/release/tests/), and a frozen phase-1 copy of the script.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 SCRIPT="$ROOT/tools/gpu-lock.sh"
+PHASE1="$ROOT/tests/tools/fixtures/gpu-lock-phase1.sh"
+PROBE="${AVGEN_GPULOCK_PROBE:-$ROOT/build/release/tests/avgen_gpulock_probe}"
 T="$(mktemp -d "${TMPDIR:-/tmp}/gpulockq.XXXXXX")"
 export TMPDIR="$T" AVGEN_GPU_LOCK_POLL=0.1 AVGEN_GPU_LOCK_TIMEOUT=120
 LOCK="$T/avgen-gpu.lock"
@@ -140,6 +145,88 @@ status=$(/bin/bash "$SCRIPT" --status)
 echo "$status" | head -1 | grep -q '^held by busy' || fail "--status holder line: $(echo "$status" | head -1)"
 [ "$(echo "$status" | sed -n 2p | awk '{print $2}')" = "q1" ] || fail "--status queue order: $status"
 [ "$(echo "$status" | sed -n 3p | awk '{print $2}')" = "q2" ] || fail "--status queue order: $status"
+wait
+
+# ---- ADR-2300: the engine's lock in the queue ----------------------------------------------------------------------
+[ -x "$PROBE" ] || { fail "no avgen_gpulock_probe at '$PROBE' (build the tests, or set AVGEN_GPULOCK_PROBE)"; PROBE=/usr/bin/false; }
+probe() { "$PROBE" "$1" "$2" 100 "$T/job.sh" "$2" "$3"; } # lane name job-seconds
+starts() { grep '^start' "$T/log" | awk '{print $2}' | tr '\n' ' '; }
+
+# 9. Script and engine waiters, staggered: granted in arrival order across kinds, one number space.
+: > "$T/log"
+AVGEN_AGENT=h0 /bin/bash "$SCRIPT" "$T/job.sh" h0 1.5 &
+wait_for '[ -f "$LOCK/pid" ]' 5 || fail "h0 never took the lock"
+AVGEN_AGENT=s1 /bin/bash "$SCRIPT" "$T/job.sh" s1 0.3 & sleep 0.3
+probe normal c1 0.3 & sleep 0.3
+AVGEN_AGENT=s2 /bin/bash "$SCRIPT" "$T/job.sh" s2 0.3 & sleep 0.3
+probe normal c2 0.3 &
+wait
+[ "$(starts)" = "h0 s1 c1 s2 c2 " ] || fail "mixed grant order was '$(starts)', expected h0 s1 c1 s2 c2"
+grep -q OVERLAP "$T/log" && fail "two jobs held the GPU at once (mixed kinds)"
+[ -z "$(ls "$QUEUE" 2>/dev/null)" ] || fail "tickets left behind (mixed kinds): $(ls "$QUEUE")"
+
+# 10. Interactive engine waiters arriving last are served next, in their own order, and never pre-empt the holder.
+: > "$T/log"
+AVGEN_AGENT=h /bin/bash "$SCRIPT" "$T/job.sh" h 2 &
+wait_for '[ -f "$LOCK/pid" ]' 5 || fail "h never took the lock (interactive case)"
+AVGEN_AGENT=n1 /bin/bash "$SCRIPT" "$T/job.sh" n1 0.3 & sleep 0.3
+probe normal n2 0.3 & sleep 0.3
+probe interactive i1 0.3 & sleep 0.3
+probe interactive i2 0.3 &
+wait
+[ "$(starts)" = "h i1 i2 n1 n2 " ] || fail "interactive grant order was '$(starts)', expected h i1 i2 n1 n2"
+[ "$(sed -n 2p "$T/log")" = "end h" ] || fail "the holder was pre-empted: $(tr '\n' ',' < "$T/log")"
+grep -q OVERLAP "$T/log" && fail "two jobs held the GPU at once (interactive case)"
+[ -z "$(ls "$QUEUE" 2>/dev/null)" ] || fail "tickets left behind (interactive case): $(ls "$QUEUE")"
+
+# 11. An engine waiter killed with -9 while queued: its ticket is pruned and the queue moves on.
+: > "$T/log"
+AVGEN_AGENT=h /bin/bash "$SCRIPT" "$T/job.sh" h 1.5 &
+wait_for '[ -f "$LOCK/pid" ]' 5 || fail "h never took the lock (kill case)"
+"$PROBE" normal victim 100 "$T/job.sh" victim 0.2 &
+victim=$!
+sleep 0.4
+AVGEN_AGENT=after /bin/bash "$SCRIPT" "$T/job.sh" after 0.2 &
+sleep 0.3
+ls "$QUEUE" | grep -qE '^[0-9]{10}\.e$' || fail "the engine waiter took no .e ticket: $(ls "$QUEUE")"
+kill -9 "$victim" 2>/dev/null
+wait
+grep -q 'start after' "$T/log" || fail "the waiter behind a killed engine waiter never ran"
+grep -q 'start victim' "$T/log" && fail "the killed engine waiter ran"
+[ -z "$(ls "$QUEUE" 2>/dev/null)" ] || fail "a killed engine waiter's ticket was not pruned: $(ls "$QUEUE")"
+
+# 12. A phase-1 copy of the script mixed in (it ignores .e/.i tickets): still never two on the GPU, sampled every
+#     50 ms besides the jobs' own check.
+: > "$T/log"
+( while :; do
+    n=$(pgrep -f "^/bin/bash $T/job.sh" | wc -l | tr -d ' ')
+    [ "$n" -gt 1 ] && echo "SHARED $n" >> "$T/log"
+    sleep 0.05
+  done ) &
+sampler=$!
+AVGEN_AGENT=p1 /bin/bash "$PHASE1" "$T/job.sh" p1 0.4 & sleep 0.1
+probe normal e1 0.4 & sleep 0.1
+AVGEN_AGENT=s1 /bin/bash "$SCRIPT" "$T/job.sh" s1 0.4 & sleep 0.1
+AVGEN_AGENT=p2 /bin/bash "$PHASE1" "$T/job.sh" p2 0.4 & sleep 0.1
+probe interactive i1 0.4 & sleep 0.1
+probe normal e2 0.4 & sleep 0.1
+AVGEN_AGENT=s2 /bin/bash "$SCRIPT" "$T/job.sh" s2 0.4 &
+wait_for '[ "$(grep -c "^end" "$T/log")" -ge 7 ]' 30 || fail "not every job ran with a phase-1 copy mixed in: $(starts)"
+kill "$sampler" 2>/dev/null
+wait
+grep -qE 'OVERLAP|SHARED' "$T/log" && fail "the GPU was shared with a phase-1 copy mixed in: $(grep -E 'OVERLAP|SHARED' "$T/log" | head -3)"
+[ -z "$(ls "$QUEUE" 2>/dev/null)" ] || fail "tickets left behind (phase-1 mix): $(ls "$QUEUE")"
+
+# 13. --status names each kind, in the order they are served.
+AVGEN_AGENT=busy /bin/bash "$SCRIPT" /bin/sleep 3 &
+wait_for '[ -f "$LOCK/holder" ] && [ -s "$LOCK/holder" ]' 5
+AVGEN_AGENT=q1 /bin/bash "$SCRIPT" true & sleep 0.3
+"$PROBE" normal q2 100 true & sleep 0.3
+"$PROBE" interactive q3 100 true & sleep 0.3
+status=$(/bin/bash "$SCRIPT" --status)
+echo "$status" | sed -n 2p | grep -qE '^  #[0-9]+ q3 \(pid [0-9]+, 0 min, waiting, interactive\)$' || fail "--status interactive line: $status"
+echo "$status" | sed -n 3p | grep -qE '^  #[0-9]+ q1 \(pid [0-9]+, 0 min, waiting\)$' || fail "--status script line: $status"
+echo "$status" | sed -n 4p | grep -qE '^  #[0-9]+ q2 \(pid [0-9]+, 0 min, waiting, engine\)$' || fail "--status engine line: $status"
 wait
 
 if [ "$FAILS" -eq 0 ]; then echo "gpu-lock queue: all checks passed"; exit 0; fi
