@@ -1,6 +1,7 @@
-// INVESTIGATION (115, Agent 4's finding): render play != seek inside the crowd's screen box though the crowd's
-// STATE hashes equal. Compares, at the same t, after a 30 fps play and after a seek: node finals, the rig's
-// player (state, start, speed, fade) and the palette. Hidden: it prints, it does not gate.
+// The crowd's drawn inputs are the same after a play and after a seek (115, Agent 4's finding; R3/ADR-2218 found the
+// rendered difference was GTAO history). Compares, at the same t, after a 30 fps play and after a seek: the crowd
+// state, every agent's node world position and its rig palette -- with authored rig rates and with every rig posed
+// every frame. Asserting: a crowd change that makes the drawn crowd depend on how the engine reached t fails here.
 #include "assets/asset_registry.hpp"
 #include "params/modulation.hpp"
 #include "params/parameter_set.hpp"
@@ -56,7 +57,7 @@ void frame(Lab& lab, double t, double dt, std::uint64_t f) {
 }
 } // namespace
 
-TEST_CASE("INVESTIGATE crowd play vs seek drawn pose", "[.investigate][crowd]") {
+TEST_CASE("crowd play and seek draw the same crowd: node positions and rig palettes", "[crowd][determinism][adr2225]") {
     for (const bool offline : {false, true}) {
         const int frames = 30 * 6; // t = 6 s at 30 fps
         const double t = frames / 30.0;
@@ -71,6 +72,7 @@ TEST_CASE("INVESTIGATE crowd play vs seek drawn pose", "[.investigate][crowd]") 
         const auto& a = play->composition->navigatedCrowd();
         const auto& b = seek->composition->navigatedCrowd();
         std::printf("[%s] crowd state equal: %d\n", offline ? "every frame posed" : "authored rates", a.stateHash() == b.stateHash());
+        CHECK(a.stateHash() == b.stateHash());
         int differ = 0;
         for (std::size_t i = 0; i < a.size(); ++i) {
             const std::string& node = a.agents()[i].node;
@@ -97,5 +99,7 @@ TEST_CASE("INVESTIGATE crowd play vs seek drawn pose", "[.investigate][crowd]") 
         }
         std::printf("[%s] agents whose palette or position differ: %d of %zu\n", offline ? "every frame posed" : "authored rates", differ,
                     a.size());
+        CHECK(differ == 0);
+        CHECK(a.size() == 50);
     }
 }
