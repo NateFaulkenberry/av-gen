@@ -27,6 +27,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <utility>
 
 using namespace avgen;
 namespace fs = std::filesystem;
@@ -180,4 +181,76 @@ TEST_CASE("GTAO's prepass normals do not draw fins along long, thin triangles (A
     // prepass normal is not the visible surface's and GTAO falls back.
     CHECK(after.meanDarkness < 0.7 * before.meanDarkness);
     CHECK(after.darkPixels * 3 < before.darkPixels);
+}
+
+namespace {
+// A renderer that has PLAYED: twelve consecutive frames with the camera moving, back to the start pose, then frame 12.
+// And a FRESH renderer that draws only frame 12. Both read the occlusion view (AuxDebugView::Occlusion).
+std::pair<gpu::Image8, gpu::Image8> playedAndFresh(gpu::Context& ctx, gpu::ShaderLibrary& shaders,
+                                                   rendering::QualityTier tier) {
+    scene::Scene s = wallScene();
+    const glm::vec3 start = s.camera.position;
+    const auto frameAt = [](std::uint64_t i) {
+        FrameTime t{};
+        t.frameIndex = i;
+        t.renderTime = static_cast<double>(i) / 30.0;
+        t.deltaTime = 1.0 / 30.0;
+        return t;
+    };
+    rendering::SceneRenderer played(ctx, shaders);
+    REQUIRE(played.init().has_value());
+    played.setQuality(tier);
+    played.setAuxDebugView(rendering::AuxDebugView::Occlusion);
+    for (std::uint64_t f = 0; f < 12; ++f) {
+        s.camera.position = start + glm::vec3(0.0f, 0.0f, 3.0f * std::sin(static_cast<float>(f) * 0.5f));
+        REQUIRE(played.renderToImage(s, frameAt(f), kWidth, kHeight).has_value());
+    }
+    s.camera.position = start;
+    auto a = played.renderToImage(s, frameAt(12), kWidth, kHeight);
+    REQUIRE(a.has_value());
+
+    rendering::SceneRenderer fresh(ctx, shaders);
+    REQUIRE(fresh.init().has_value());
+    fresh.setQuality(tier);
+    fresh.setAuxDebugView(rendering::AuxDebugView::Occlusion);
+    auto b = fresh.renderToImage(s, frameAt(12), kWidth, kHeight);
+    REQUIRE(b.has_value());
+    return {std::move(*a), std::move(*b)};
+}
+
+std::size_t differingPixels(const gpu::Image8& a, const gpu::Image8& b) {
+    REQUIRE(a.rgba.size() == b.rgba.size());
+    std::size_t n = 0;
+    for (std::size_t i = 0; i < a.rgba.size(); i += 4) {
+        n += (a.rgba[i] != b.rgba[i] || a.rgba[i + 1] != b.rgba[i + 1] || a.rgba[i + 2] != b.rgba[i + 2]) ? 1u : 0u;
+    }
+    return n;
+}
+} // namespace
+
+TEST_CASE("Offline AO is stateless: a played renderer and a fresh one draw the same occlusion (ADR-2218)",
+          "[gpu][ao][adr2218]") {
+    // R3: GTAO's temporal history was the whole of the seek != play difference in offline output. At the Offline tier
+    // the AO carries no history, so what came before a frame cannot change it.
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    const auto [played, fresh] = playedAndFresh(*ctx, shaders, rendering::QualityTier::Offline);
+    dump(played, "ao-stateless-offline-played");
+    dump(fresh, "ao-stateless-offline-fresh");
+    const std::size_t differ = differingPixels(played, fresh);
+    INFO(differ << " of " << played.width * played.height << " occlusion pixels differ");
+    CHECK(differ == 0);
+    CHECK(played.rgba == fresh.rgba);
+}
+
+TEST_CASE("Realtime AO keeps its history, so a played and a fresh renderer differ there (ADR-2218, by design)",
+          "[gpu][ao][adr2218]") {
+    // The control for the case above: the same comparison at a live tier must see the history, or "identical" above
+    // could be a probe that cannot tell.
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    const auto [played, fresh] = playedAndFresh(*ctx, shaders, rendering::QualityTier::Realtime);
+    const std::size_t differ = differingPixels(played, fresh);
+    INFO(differ << " occlusion pixels differ");
+    CHECK(differ > 0);
 }

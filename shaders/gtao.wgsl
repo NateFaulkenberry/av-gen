@@ -3,7 +3,8 @@
 //   fs_gtao     horizon search over the linear depth target in `slices` directions, giving the
 //               ground-truth visibility integral and a bent normal;
 //   fs_temporal reprojects the previous result with the camera motion, clamps it to the
-//               neighbourhood of the new one and blends.
+//               neighbourhood of the new one and blends -- or, stateless (ADR-2218, the Offline
+//               tier), reads no history and resolves the raw occlusion spatially instead.
 //
 // Output: rg = octahedral bent normal (world space), b = visibility, a = view depth (which the
 // shading pass uses to weight its bilateral upsample).
@@ -18,7 +19,7 @@ struct AoUniforms {
     params: vec4<f32>,     // world radius, strength, slice count, steps per slice
     temporal: vec4<f32>,   // frame index, history blend, 1 when a history exists, thickness
     projection: vec4<f32>, // tan(fovY/2) * aspect, tan(fovY/2), near, far
-    fade: vec4<f32>,       // distance fade: start, end (view depth, metres; end <= start = off)
+    fade: vec4<f32>,       // distance fade: start, end (view depth, metres; end <= start = off); z = 1 stateless
 };
 
 @group(1) @binding(0) var<uniform> ao: AoUniforms;
@@ -247,11 +248,45 @@ fn fs_gtao(in: FsIn) -> @location(0) vec4<f32> {
     return vec4<f32>(octEncode(bentWorld), visibility, depth);
 }
 
+// ADR-2218: the stateless resolve. A 5x5 neighbourhood of the raw occlusion, each tap kept only when it is on the
+// same surface (the history pass's own depth test), visibility averaged and bent normals summed and renormalised.
+// It reads this frame's raw AO and nothing else, so the result is a function of the frame alone.
+fn spatialResolve(texel: vec2<i32>, current: vec4<f32>) -> vec4<f32> {
+    let depth = current.a;
+    if (depth <= 0.0) {
+        return current;
+    }
+    let tolerance = max(depth * 0.06, ao.temporal.w);
+    var visibility = 0.0;
+    var bent = vec3<f32>(0.0);
+    var weight = 0.0;
+    for (var y = -2; y <= 2; y = y + 1) {
+        for (var x = -2; x <= 2; x = x + 1) {
+            let c = clamp(texel + vec2<i32>(x, y), vec2<i32>(0), vec2<i32>(ao.sizes.xy) - vec2<i32>(1));
+            let s = textureLoad(aoRaw, c, 0);
+            if (s.a <= 0.0 || abs(s.a - depth) > tolerance) {
+                continue;
+            }
+            visibility = visibility + s.b;
+            bent = bent + octDecode(s.rg);
+            weight = weight + 1.0;
+        }
+    }
+    if (weight <= 0.0) {
+        return current;
+    }
+    let n = select(octDecode(current.rg), normalize(bent), dot(bent, bent) > 1e-12);
+    return vec4<f32>(octEncode(n), visibility / weight, depth);
+}
+
 @fragment
 fn fs_temporal(in: FsIn) -> @location(0) vec4<f32> {
     let uv = in.uv;
     let texel = vec2<i32>(clamp(uv * ao.sizes.xy, vec2<f32>(0.0), ao.sizes.xy - vec2<f32>(1.0)));
     let current = textureLoad(aoRaw, texel, 0);
+    if (ao.fade.z > 0.5) {
+        return spatialResolve(texel, current);
+    }
     if (ao.temporal.z < 0.5) {
         return current;
     }

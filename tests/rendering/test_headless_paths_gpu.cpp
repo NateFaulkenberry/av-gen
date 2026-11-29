@@ -34,6 +34,7 @@
 #include <nlohmann/json.hpp>
 
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 
@@ -139,9 +140,10 @@ struct ApiRig {
     }
 };
 
-// `play`: also require the API's play-from-0 frame to equal the seek. Off in the default run for the crowd fixtures
-// while their seek differs from their play (see the [.investigate] cases at the end of this file).
-void requirePathParity(const fs::path& project, double t, const std::string& tag, bool play) {
+// `play`: also require the API's play-from-0 frame to equal the seek. `moving`: the fixture changes over 2 s, so the
+// "2 s later" control applies; a still fixture (the lighting and shadow labs) has no motion to show, and its control is
+// instead that the picture has ambient occlusion in it at all (ADR-2218: what used to differ was the AO history).
+void requirePathParity(const fs::path& project, double t, const std::string& tag, bool play, bool moving = true) {
     auto ctx = makeCtx();
     gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
     const fs::path out = freshDir(tag);
@@ -150,7 +152,9 @@ void requirePathParity(const fs::path& project, double t, const std::string& tag
     const std::string later = cliFrame(*ctx, shaders, project, t + 2.0, out / "later");
     INFO(tag << " at " << t << " s: cli " << a << ", fresh engine " << again << ", 2 s later " << later);
     CHECK(a == again);   // determinism across fresh engines
-    CHECK(later != a);   // the control: the frame moves, so equality above is not a still picture agreeing
+    if (moving) {
+        CHECK(later != a); // the control: the frame moves, so equality above is not a still picture agreeing
+    }
     ApiRig rig(project, tag + "-api");
     const std::string seek = rig.capture(t, "seek", "seek.png");
     INFO("api seek " << seek);
@@ -179,24 +183,88 @@ TEST_CASE("headless paths: the integration lab's e01 is one frame through the CL
                       "integration-e01", false);
 }
 
-// ---- KNOWN-FAILING, hidden: the crowd draws a different frame at t after a play than after a seek -------------------
+// ---- ADR-2218: an offline frame does not depend on how the engine reached the time ---------------------------------
 //
-// Found by this file on 2026-11-28 (115 labs-2 dev hold): crowd e01 at 6 s differs in 0.52% of pixels (max 80 levels),
-// integration e01 at 12 s in 0.99% (max 49), both inside the crowd. The crowd's STATE tests assert seek = play; the
-// drawn frame does not agree. Root cause and fix: Agent 3, branch fix/115-crowd-seek-pose. **That branch removes the
-// [.investigate] tag from both cases as part of its own gate** (coordinator, 2026-11-28); until then they are hidden so
-// main's full GPU suite keeps its exit-0 rule, and every labs gate runs them alone, expecting them to fail, so the log
-// shows the defect still reproduces. `tools/labs/run.py cases` plays the crowd and integration labs from 0 meanwhile.
+// Found on 2026-11-28 (115 labs-2 gate; R3 bisect, 11-stage-b/02-volumetrics/04-r3-seekplay/VERDICT.md): the crowd's
+// e01 at 6 s, the integration lab's e01 at 12 s and the lighting and shadow labs' fixtures drew a different frame
+// after a play than after a seek -- 0.1% to 6% of pixels -- and an offline range render that started mid-film did not
+// match the full render's frame. The cause was GTAO's temporal history alone (with AO off every path was
+// byte-identical). The Offline tier's AO is now stateless (ADR-2218), so these hold at the Offline tier, which is the
+// render job's default and every path here. The live tiers keep AO history and differ by design: see
+// "a Realtime render still carries AO history" below, the control that says this file can see the difference.
 
-TEST_CASE("headless paths: the crowd lab's e01 frame is the same played as sought (fix/115-crowd-seek-pose)",
-          "[gpu][headless-paths][adr2233][crowd][.investigate]") {
+TEST_CASE("headless paths: the crowd lab's e01 frame is the same played as sought (ADR-2218)",
+          "[gpu][headless-paths][adr2233][adr2218][crowd]") {
     requirePathParity(fs::path(AVGEN_SOURCE_DIR) / "examples/labs/crowd/e01-flat-plaza.json", 6.0, "crowd-e01-play", true);
 }
 
-TEST_CASE("headless paths: the integration lab's e01 frame is the same played as sought (fix/115-crowd-seek-pose)",
-          "[gpu][headless-paths][adr2233][generated][.investigate]") {
+TEST_CASE("headless paths: the integration lab's e01 frame is the same played as sought (ADR-2218)",
+          "[gpu][headless-paths][adr2233][adr2218][generated]") {
     AVGEN_REQUIRE_GENERATED(testsupport::generatedInput("assets/audio/lab-groove-120.wav"),
                             "python3 tools/make_test_audio.py assets/audio/lab-groove-120.wav --seconds 60");
     requirePathParity(fs::path(AVGEN_SOURCE_DIR) / "examples/labs/integration/e01-crowd-in-light.json", 12.0,
                       "integration-e01-play", true);
+}
+
+namespace {
+// The lighting and shadow labs' fixtures are scene files; a render path opens a project, so wrap one.
+fs::path wrapScene(const char* scene, const std::string& tag) {
+    const fs::path dir = freshDir(tag + "-project");
+    const fs::path project = dir / (tag + ".json");
+    json p = {{"format", "avgen-project"},
+              {"version", 4},
+              {"assets", {{"scene", {{"kind", "composition"}, {"path", (fs::path(AVGEN_SOURCE_DIR) / scene).string()}}}}}};
+    std::ofstream(project) << p.dump(1);
+    return project;
+}
+} // namespace
+
+TEST_CASE("headless paths: the lighting lab's fixture is the same frame played as sought (ADR-2218)",
+          "[gpu][headless-paths][adr2218][lighting]") {
+    requirePathParity(wrapScene("examples/labs/lighting-lab.scene.json", "lighting-lab"), 0.5, "lighting-play", true,
+                      false);
+}
+
+TEST_CASE("headless paths: the shadow lab's fixture is the same frame played as sought (ADR-2218)",
+          "[gpu][headless-paths][adr2218][shadow]") {
+    requirePathParity(wrapScene("examples/labs/shadow-lab.scene.json", "shadow-lab"), 0.5, "shadow-play", true, false);
+}
+
+TEST_CASE("headless paths: a range render from mid-film matches the full render's frame at the Offline tier (ADR-2218)",
+          "[gpu][headless-paths][adr2218][lighting]") {
+    // The coordinator's offline rule: a render that starts mid-film delivers the frames a render from 0 would have.
+    // The render job's own path, both ways: frames 0..15 rendered in one job, and frame 15 alone (a seek).
+    auto ctx = makeCtx();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    const fs::path project = wrapScene("examples/labs/shadow-lab.scene.json", "shadow-range");
+    const auto frameHashes = [&](double start, double end, const fs::path& out, const std::string& tier) {
+        auto engine = app::makeOfflineRenderEngine(project);
+        REQUIRE(engine.has_value());
+        app::RenderSettings s;
+        s.width = kW;
+        s.height = kH;
+        s.fps = kFps;
+        s.startSeconds = start;
+        s.endSeconds = end;
+        s.outputPath = out;
+        s.encoderThreads = 1;
+        s.tier = tier;
+        app::RenderJob job(*ctx, shaders, std::move(*engine), s, project.parent_path());
+        job.setHistory(app::RenderHistory::Seek);
+        REQUIRE(job.run().has_value());
+        REQUIRE(ctx->errorCount() == 0);
+        return fmt::format("{:016x}", job.progress().lastFrameHash);
+    };
+    const double t = 15.0 / kFps;
+    const std::string full = frameHashes(0.0, t, freshDir("range-full"), "offline");
+    const std::string alone = frameHashes(t, t, freshDir("range-alone"), "offline");
+    INFO("offline: full render's frame 15 " << full << ", frame 15 alone " << alone);
+    CHECK(full == alone);
+
+    SECTION("a Realtime render still carries AO history, so the same two renders differ there (by design)") {
+        const std::string fullRt = frameHashes(0.0, t, freshDir("range-full-rt"), "realtime");
+        const std::string aloneRt = frameHashes(t, t, freshDir("range-alone-rt"), "realtime");
+        INFO("realtime: full " << fullRt << ", alone " << aloneRt);
+        CHECK(fullRt != aloneRt); // the control: this test can see a history difference when there is one
+    }
 }
