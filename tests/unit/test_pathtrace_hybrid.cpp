@@ -408,13 +408,20 @@ TEST_CASE("a denoised holdout trace changes colour only, and only where the trac
     }
     REQUIRE(surface > 100);
     CHECK(changed > surface / 2); // the live arm: the filter did act on the surface
-    // and it keeps the energy: the surface's mean radiance within 5%
-    double ma = 0.0;
+    // and it keeps the energy: the denoised surface's mean radiance within 5% of a converged (256 spp) holdout trace
+    // of the same pixels. Not of the 4 spp input: a 4 spp mean carries the fireflies the filter is there to remove.
+    pathtrace::TraceSettings refSettings = t;
+    refSettings.samplesPerPixel = 256;
+    pathtrace::PathTracer refTracer;
+    pathtrace::Framebuffer refFb;
+    REQUIRE(refTracer.render(pathtrace::buildSnapshot(s), refSettings, refFb).has_value());
+    const rendering::TracedFrame ref = pathtrace::tracedFrameFrom(refFb);
+    double mr = 0.0;
     double mb = 0.0;
     for (std::size_t i = 0; i < a.pixels(); ++i) {
-        if (a.radianceDepth[i].w <= 0.0f) continue;
-        ma += a.radianceDepth[i].x + a.radianceDepth[i].y + a.radianceDepth[i].z;
+        if (a.radianceDepth[i].w <= 0.0f || ref.radianceDepth[i].w <= 0.0f) continue;
+        mr += ref.radianceDepth[i].x + ref.radianceDepth[i].y + ref.radianceDepth[i].z;
         mb += b.radianceDepth[i].x + b.radianceDepth[i].y + b.radianceDepth[i].z;
     }
-    CHECK(mb == Approx(ma).epsilon(0.05));
+    CHECK(mb == Approx(mr).epsilon(0.05));
 }
