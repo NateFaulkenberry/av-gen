@@ -4,16 +4,16 @@
 // level it was not written for").
 //
 // The UI binds field names through typed views (views.hpp). A level it was not written for may have renamed or
-// removed one, so the shell shows a blocking banner instead of running against it. Today that is level 2 only.
-// API level 3 adds its level to `kUiApiLevels` IN ITS OWN MERGE COMMIT, together with the views it changes; nothing
-// accepts it before then.
+// removed one, so the shell shows a blocking banner instead of running against it. Today that is level 3 only: it
+// replaced level 2 in the commit that rebased Studio onto API level 3, with the tool ids regenerated beside it. Level 2
+// is not kept (no compatibility shims).
 
 #include <array>
 #include <string>
 
 namespace avgen::ui::session {
 
-inline constexpr std::array<int, 1> kUiApiLevels = {2};
+inline constexpr std::array<int, 1> kUiApiLevels = {3};
 
 struct ApiLevelCheck {
     bool accepted = false;
