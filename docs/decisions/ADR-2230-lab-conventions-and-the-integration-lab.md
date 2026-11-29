@@ -22,6 +22,11 @@
 4. **Content: procedural geometry, tracked CC0 assets, and synthetic audio only.**
    - The labs' groove is `assets/audio/lab-groove-120.wav`, made by `tools/make_test_audio.py`. It is listed with
      its command and sha256 in `assets/audio/manifest.json`, and never committed.
+   - The build makes it (`tests/CMakeLists.txt`, target `avgen_lab_groove`, a dependency of `avgen_tests`) and checks
+     it against the manifest's sha256 (`cmake/CheckManifestSha256.cmake`), so no checkout has to remember it. Without
+     a Python 3 it is not made: the project counts as one with a generated input missing in the D5 sweep
+     (`test_api_documents.cpp`), and the tests that play it skip with the command in the reason. A test never fails
+     for a missing generated input (found 2026-11-29: main's CPU suite failed for anyone without the groove).
 5. **What is committed:** numbers, hashes, state snapshots and fixtures. Never images: those go to review media,
    and `tools/picture_check.py --labs` keeps them in its local store.
 6. **The round-trip template** (`checkSceneBlockRoundTrip`). Every new scene block owes five things:

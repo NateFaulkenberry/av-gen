@@ -621,6 +621,7 @@ const std::set<std::string> kMissingAssetsAllowed = {
     "examples/chronos/singularity/singularity-d.json",
     "examples/chronos/singularity/singularity-e.json",
     "examples/chronos/singularity/singularity-f.json",
+    "examples/labs/integration/e01-crowd-in-light.json",      // assets/audio/lab-groove-120.wav, generated (ADR-2230)
     "examples/musical-geography/musical-geography-live.json", // scene/release-live.scene.json, generated
     "examples/musical-geography/musical-geography.json",      // scene/release-offline.scene.json, generated
     "examples/rainbow-world/rainbow-world-offline.json",      // scene/rainbow-world-offline.scene.json, generated
