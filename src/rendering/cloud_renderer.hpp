@@ -79,9 +79,12 @@ public:
     // ADR-2202: in Draft the march is replaced by a flat cloud layer (one evaluation of the sea's surface per pixel at
     // its mean height, no light march), or not drawn at all. Both are compiled with the march, at load.
     [[nodiscard]] DraftDeclaration draftDeclaration() const override {
-        return {"clouds", "Clouds", DraftTreatment::StandIn, "flat cloud layer",
-                static_cast<std::uint8_t>(draftBit(DraftTreatment::Full) | draftBit(DraftTreatment::StandIn) |
-                                          draftBit(DraftTreatment::Hidden))};
+        // Reduced (the default, coordinator ruling 2026-11-29): the real march on the live ladder's cheap cloud arms.
+        // StandIn is an explicit opt-in until the stand-in hides what lies below the deck (the first B-item).
+        return {"clouds", "Clouds", DraftTreatment::Reduced,
+                "stand-in, does not hide geometry below the deck; brightness approximate",
+                static_cast<std::uint8_t>(draftBit(DraftTreatment::Full) | draftBit(DraftTreatment::Reduced) |
+                                          draftBit(DraftTreatment::StandIn) | draftBit(DraftTreatment::Hidden))};
     }
     [[nodiscard]] bool wants(const scene::Scene& scene) const override;
     void encode(const EnvironmentFrame& frame) override;
