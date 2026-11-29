@@ -2324,7 +2324,8 @@ namespace {
 // ADR-2200: the Draft ceilings on the settings the caller asked for. Only ever lowers a lever; in Full it returns `s`
 // unchanged, which is what keeps a Full frame bit-identical.
 QualitySettings applyDraftCeilings(const QualitySettings& s, DraftTreatment shadows, DraftTreatment volume,
-                                   DraftTreatment motionBlurDof, DraftTreatment volumetricLight) {
+                                   DraftTreatment motionBlurDof, DraftTreatment volumetricLight,
+                                   DraftTreatment clouds) {
     QualitySettings q = s;
     if (shadows == DraftTreatment::Reduced) {
         q.cascadeCount = std::min(q.cascadeCount, 1u);
@@ -2342,6 +2343,12 @@ QualitySettings applyDraftCeilings(const QualitySettings& s, DraftTreatment shad
         q.volumetricLightSlices = std::min(q.volumetricLightSlices, 32u);
         q.volumetricLightSubsamples = std::min(q.volumetricLightSubsamples, 1u);
         q.volumetricLightLocalLights = std::min(q.volumetricLightLocalLights, 4u);
+    }
+    if (clouds == DraftTreatment::Reduced) { // the live ladder's cheap cloud arms (ADR-2134), all four
+        q.cloudResolutionScale = std::min(q.cloudResolutionScale, 0.6f);
+        q.cloudStepScale = std::min(q.cloudStepScale, 0.5f);
+        q.cloudLightStepScale = std::min(q.cloudLightStepScale, 0.5f);
+        q.cloudErosionOctaves = std::min(q.cloudErosionOctaves, 2u);
     }
     if (motionBlurDof == DraftTreatment::Hidden) {
         q.motionBlur = false;
@@ -2440,7 +2447,8 @@ void SceneRenderer::setQualitySettings(const QualitySettings& requested) {
         draft_.mode == ViewMode::Full
             ? requested
             : applyDraftCeilings(requested, draftTreatment("shadows"), draftTreatment("volume"),
-                                 draftTreatment("motionBlurDof"), draftTreatment("volumetricLight"));
+                                 draftTreatment("motionBlurDof"), draftTreatment("volumetricLight"),
+                                 draftTreatment("clouds"));
     const float before = qualitySettings_.renderScale;
     qualitySettings_ = settings;
     // Only when it actually moved, and only when there is something to re-size. `resize()` is

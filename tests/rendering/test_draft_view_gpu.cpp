@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 
@@ -242,7 +243,8 @@ TEST_CASE("in Draft the crowd casts no shadow, a hero still does, and Full is un
     CHECK(ctx->errorCount() == 0);
 }
 
-TEST_CASE("the clouds' stand-in and Hidden treatment draw what they say, compile nothing on a switch, and Full is the march",
+TEST_CASE("the clouds' Draft treatments: Reduced (the default) is the cheap ladder, StandIn and Hidden on request, "
+          "a switch compiles nothing, and Full is the march",
           "[gpu][renderer][draft][clouds][adr2202]") {
     auto ctx = makeContext();
     gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
@@ -260,30 +262,59 @@ TEST_CASE("the clouds' stand-in and Hidden treatment draw what they say, compile
     none.clouds.sea.enabled = false;
     auto bare = r.renderToImage(none, t, W, H);
     REQUIRE(bare.has_value());
+    const auto rowOf = [&](const scene::Scene& sc) {
+        const auto state = r.draftState(sc);
+        const auto it = std::find_if(state.begin(), state.end(), [](const auto& f) { return f.feature == "clouds"; });
+        return it == state.end() ? std::optional<rendering::DraftFeatureState>{} : std::optional(*it);
+    };
 
     const std::uint64_t compiledBefore = gpu::pipelineCompileProgress().started;
     rendering::DraftRequest draft;
     draft.mode = rendering::ViewMode::Draft;
-    r.setDraft(draft);
-    CHECK(r.draftTreatment("clouds") == rendering::DraftTreatment::StandIn);
+    // the other features at Full, so the frame differs by the clouds' treatment alone
+    const std::vector<std::pair<std::string, rendering::DraftTreatment>> others = {
+        {"shadows", rendering::DraftTreatment::Full}, {"volume", rendering::DraftTreatment::Full},
+        {"motionBlurDof", rendering::DraftTreatment::Full}, {"volumetricLight", rendering::DraftTreatment::Full}};
+    draft.overrides = others;
+    CHECK(r.setDraft(draft).empty());
+    // Reduced, the default: the real march on the cheap cloud ladder
+    CHECK(r.draftTreatment("clouds") == rendering::DraftTreatment::Reduced);
+    const rendering::QualitySettings& eff = r.effectiveQualitySettings();
+    CHECK(eff.cloudResolutionScale <= 0.6f);
+    CHECK(eff.cloudStepScale <= 0.5f);
+    CHECK(eff.cloudLightStepScale <= 0.5f);
+    CHECK(eff.cloudErosionOctaves <= 2u);
+    auto reduced = r.renderToImage(s, t, W, H);
+    REQUIRE(reduced.has_value());
+    CHECK(gpu::hashImage(*reduced) != gpu::hashImage(*full)); // features[] says "clouds: reduced", and it is
+    CHECK(gpu::hashImage(*reduced) != gpu::hashImage(*bare));
+    auto row = rowOf(s);
+    REQUIRE(row.has_value());
+    CHECK(row->treatment == rendering::DraftTreatment::Reduced);
+    CHECK(row->standIn.empty());
+
+    // StandIn, on request: the flat layer, and its badge says what it does not do
+    draft.overrides = others;
+    draft.overrides.push_back({"clouds", rendering::DraftTreatment::StandIn});
+    CHECK(r.setDraft(draft).empty());
     auto standIn = r.renderToImage(s, t, W, H);
     REQUIRE(standIn.has_value());
-    const auto state = r.draftState(s);
-    const auto row = std::find_if(state.begin(), state.end(), [](const auto& f) { return f.feature == "clouds"; });
-    REQUIRE(row != state.end());
+    row = rowOf(s);
+    REQUIRE(row.has_value());
     CHECK(row->treatment == rendering::DraftTreatment::StandIn);
-    CHECK(row->standIn == "flat cloud layer");
-    // a layer is drawn (not the bare frame) and it is not the march
+    CHECK(row->standIn == "stand-in, does not hide geometry below the deck; brightness approximate");
     CHECK(gpu::hashImage(*standIn) != gpu::hashImage(*full));
     CHECK(gpu::hashImage(*standIn) != gpu::hashImage(*bare));
+    CHECK(gpu::hashImage(*standIn) != gpu::hashImage(*reduced));
 
-    draft.overrides = {{"clouds", rendering::DraftTreatment::Hidden}};
+    draft.overrides = others;
+    draft.overrides.push_back({"clouds", rendering::DraftTreatment::Hidden});
     r.setDraft(draft);
     auto hidden = r.renderToImage(s, t, W, H);
     REQUIRE(hidden.has_value());
     CHECK(gpu::hashImage(*hidden) != gpu::hashImage(*standIn));
     CHECK(gpu::hashImage(*hidden) != gpu::hashImage(*full));
-    // the stand-in was compiled at load: switching treatments created no pipeline
+    // the stand-in was compiled at load and the ladder is uniforms: switching treatments created no pipeline
     CHECK(gpu::pipelineCompileProgress().started == compiledBefore);
 
     r.setDraft({});
