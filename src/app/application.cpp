@@ -1796,9 +1796,13 @@ void Application::serviceInspectCapture() {
     if (!options_.captureUi || options_.captureUiOpen.empty() || inspect_ == nullptr) {
         return;
     }
+    const std::uint64_t paletteFrame = static_cast<std::uint64_t>(std::max(2, options_.captureUiFrame - 90));
     static const std::array<std::string_view, 6> kStages{"outline", "search", "asset", "select-all", "node", "reveal"};
     for (const std::string& what : options_.captureUiOpen) {
-        if (what == "inspect-bottom:stems" && store_->session.projectOpen() && shellFrames_ % 30 == 0) {
+        if (what.starts_with("palette:") && shellFrames_ == paletteFrame) {
+            shell_.openPalette(what.substr(8));
+            log::info("inspect-demo: Go to Anything opened with '{}'", what.substr(8));
+        } else if (what == "inspect-bottom:stems" && store_->session.projectOpen() && shellFrames_ % 30 == 0) {
             inspect_->showBottom(ui::inspect::InspectWorkspace::Bottom::Stems);
         } else if (what.starts_with("inspect-demo:")) {
             const std::string_view until = std::string_view(what).substr(13);
@@ -1979,6 +1983,36 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     if (inspect_ != nullptr) {
         inspect_->update(std::chrono::steady_clock::now());
         serviceInspectCapture();
+        host.find = [this](char prefix, const std::string& text) {
+            inspect_->find(prefix, text, std::chrono::steady_clock::now());
+        };
+        host.found = [this] {
+            ui::shell::PaletteFound f;
+            const ui::inspect::InspectModel& m = inspect_->model();
+            f.available = store_->session.projectOpen();
+            f.pending = m.findPending();
+            f.prefix = m.foundPrefix();
+            f.forText = m.foundFor();
+            f.matched = m.foundMatched();
+            for (const ui::inspect::FoundItem& item : m.found()) {
+                ui::shell::PaletteItem row;
+                row.kind = f.prefix == '@' ? ui::shell::PaletteKind::Node : ui::shell::PaletteKind::Asset;
+                row.id = item.id;
+                row.label = item.label;
+                row.detail = item.detail;
+                f.items.push_back(std::move(row));
+            }
+            return f;
+        };
+        host.choose = [this](const ui::shell::PaletteItem& item) {
+            if (item.kind == ui::shell::PaletteKind::Node) {
+                inspect_->revealNode(item.id);
+                log::info("inspect: go to node '{}'", item.id);
+            } else if (item.kind == ui::shell::PaletteKind::Asset) {
+                inspect_->openAsset(item.id);
+                log::info("inspect: go to asset '{}'", item.id);
+            }
+        };
     }
     host.drawAdvanced = [this, &stats](ImGuiID dockspace, bool rebuild) {
         panel_->drawAdvanced(*engine_, stats, dockspace, rebuild);

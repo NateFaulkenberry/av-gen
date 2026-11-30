@@ -1,5 +1,7 @@
 #include "ui/shell/palette_logic.hpp"
 
+#include <fmt/format.h>
+
 #include <algorithm>
 #include <cctype>
 
@@ -59,11 +61,44 @@ PaletteQuery parsePaletteQuery(std::string_view raw) {
 std::vector<PaletteItem> paletteItems(std::string_view raw, const PaletteSources& src, std::size_t limit) {
     const PaletteQuery q = parsePaletteQuery(raw);
     std::vector<PaletteItem> out;
+    if ((q.prefix == '@' || q.prefix == '#') && src.found.available && !src.perform) {
+        const char* what = q.prefix == '@' ? "nodes" : "assets";
+        if (src.found.prefix == q.prefix) {
+            for (const PaletteItem& item : src.found.items) {
+                if (out.size() >= limit) {
+                    break;
+                }
+                out.push_back(item);
+            }
+        }
+        const bool current = src.found.prefix == q.prefix && src.found.forText == q.text;
+        if (src.found.pending || !current) {
+            PaletteItem row;
+            row.kind = PaletteKind::Info;
+            row.label = std::string("Searching ") + what + "...";
+            row.gate = session::Gate{session::GateState::Disabled, row.label, {}};
+            out.insert(out.begin(), row);
+        } else if (out.empty()) {
+            PaletteItem row;
+            row.kind = PaletteKind::Info;
+            row.label = q.text.empty() ? std::string("Type to search ") + what : std::string("No ") + what + " match";
+            row.gate = session::Gate{session::GateState::Disabled, row.label, {}};
+            out.push_back(row);
+        } else if (src.found.matched > out.size()) {
+            PaletteItem row;
+            row.kind = PaletteKind::Info;
+            row.label = fmt::format("{} of {} {} shown: type more to narrow", out.size(), src.found.matched, what);
+            row.gate = session::Gate{session::GateState::Disabled, row.label, {}};
+            out.push_back(row);
+        }
+        return out;
+    }
     if (q.prefix == '@' || q.prefix == '#' || q.prefix == '/') {
         PaletteItem row;
         row.kind = PaletteKind::NotYet;
         row.label = q.prefix == '@' ? "Scene nodes" : q.prefix == '#' ? "Assets" : "Parameters";
-        row.detail = "Not in this build: searching them arrives with the Inspect workspace";
+        row.detail = q.prefix == '/' ? "Not in this build: searching parameters arrives with the Edit workspace"
+                                     : "Open a project to search its nodes and assets";
         row.gate = session::Gate{session::GateState::Disabled, row.detail, {}};
         out.push_back(row);
         return out;
