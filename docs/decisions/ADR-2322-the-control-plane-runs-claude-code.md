@@ -2,7 +2,7 @@
 
 - Status: Accepted (2026-11-29), eng/claude-control-plane (U-20; plan `114-studio-ui-overhaul/05-claude-accounts/PLAN.md`
   §2.2-2.6, §5, §8)
-- Code: `ai/claude_env.*` (`claudeChildEnvironment`, `claudeScrubbedVariable`), `ai/claude_stream.*` (`parseStreamLine`,
+- Code: `ai/claude_env.*` (`claude_env::accountEnvironment`, `scrubbedVariables`, `isScrubbed`), `ai/claude_stream.*` (`parseStreamLine`,
   `classifyInterruption`, `userMessageLine`, `parseCliVersion`), `ai/claude_session.*` (`ClaudeSession`,
   `claudeArguments`, `claudeMcpConfig`, `claudeProjectKey`), `ai/tool_runner.*` (`ToolRunner`), `ai/control_plane.*`
   (`ControlPlane`, `ClaudeSettings`, `ClaudeSetup`, `findClaudeExecutable`), `ai/agent_task.*` (was
@@ -47,7 +47,7 @@ Option 3, with no shims.
    with AV Gen's ninety-odd tools, Claude Code 2.1.330 defers MCP tools behind its tool search, and without the tool
    they cannot be loaded at all. A new child's tool calls are held until its init line has been read and its version
    accepted.
-2. **The environment** comes from one place, `claudeChildEnvironment`, which the account flows (Studio's
+2. **The environment** comes from one place, `claude_env::accountEnvironment` (the accounts branch's API, with a session overload), which the account flows (Studio's
    `claude_accounts`) use too: the parent's environment minus `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
    `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDECODE`, every `CLAUDE_CODE_*`, `CLAUDE_CONFIG_DIR` and `AVGEN_ATTACH_TICKET`; plus
    `CLAUDE_CONFIG_DIR` (the account's folder, always) and `CLAUDE_CODE_PROJECT_DIR_NAME` (the project key, a hash of
