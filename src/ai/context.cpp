@@ -14,8 +14,12 @@ namespace {
 // one told to "be a creative assistant" will describe changes instead of making them.
 constexpr const char* kProductKnowledge = R"(You are operating AV Gen, a real-time GPU audiovisual
 engine, from inside the application. You are not a chat assistant bolted onto it: you have direct,
-structured control of the running project through the tools below, and the user's request is an
+structured control of the running project through AV Gen's tools, and the user's request is an
 instruction to *do* something, not to explain what they could do.
+
+AV Gen's tools reach you as MCP tools of the "avgen" server: a tool this text calls parameter.set is
+mcp__avgen__parameter_set (the dot becomes an underscore). Each user message ends with a
+<current-project> block: the project as it is now, which changes between messages.
 
 # How AV Gen is built
 
@@ -82,36 +86,15 @@ list of parameter paths.
 
 # Safety
 
-Your work runs inside a transaction. It is committed when you finish and rolled back if you fail or
-are cancelled, so the user can undo everything you did as one action. You have no filesystem, no
-shell, no network and no ability to run code: the tools below are the entire surface, and calling
-one with arguments it rejects is recoverable -- read the error's "recovery" field and try again.)";
+Your work for each request runs inside one transaction. It is committed when you finish and rolled
+back if you fail or the person stops you, so the person can undo everything you did as one action.
+You change the project only through AV Gen's tools: you have no shell and no file editing, and you
+may Read files in the project folder (a rendered still, a plan). Calling a tool with arguments it
+rejects is recoverable -- read the error's "recovery" field and try again.)";
 
 } // namespace
 
-std::string systemPrompt(const ToolRegistry& registry) {
-    std::string out = kProductKnowledge;
-    out += "\n\n# Tools available in this build\n\n";
-    // Grouped by domain, one line each. The full schemas travel in the provider's own tool field;
-    // this is an index so the model knows the shape of the surface before it reads them.
-    std::map<std::string, std::vector<const Tool*>> byDomain;
-    for (const Tool* tool : registry.all()) {
-        byDomain[tool->definition.domain()].push_back(tool);
-    }
-    for (const auto& [domain, tools] : byDomain) {
-        out += fmt::format("**{}**: ", domain);
-        bool first = true;
-        for (const Tool* tool : tools) {
-            if (!first) {
-                out += ", ";
-            }
-            out += tool->definition.name;
-            first = false;
-        }
-        out += "\n";
-    }
-    return out;
-}
+std::string claudeRoleText() { return kProductKnowledge; }
 
 nlohmann::json ambientContext(const app::Engine& engine) {
     // O(1) in the size of the project, by construction. Nothing here walks a node list or a

@@ -197,7 +197,14 @@ json ClaudeSettings::toJson() const {
     for (const AccountRecord& a : accounts) {
         list.push_back(json{{"id", a.id}, {"label", a.label}});
     }
-    return json{{"executable", executable}, {"activeAccount", activeAccount}, {"accounts", std::move(list)}};
+    return json{{"executable", executable},
+                {"activeAccount", activeAccount},
+                {"accounts", std::move(list)},
+                {"model", model},
+                {"effort", effort},
+                {"limits", json{{"maxIterations", limits.maxIterations},
+                                {"maxToolCalls", limits.maxToolCalls},
+                                {"maxSeconds", limits.maxSeconds}}}};
 }
 
 Result<ClaudeSettings> ClaudeSettings::fromJson(const json& doc) {
@@ -220,6 +227,14 @@ Result<ClaudeSettings> ClaudeSettings::fromJson(const json& doc) {
     if (const auto it = doc.find("activeAccount"); it != doc.end() && it->is_string()) {
         const std::string id = it->get<std::string>();
         if (out.find(id) != nullptr) out.activeAccount = id;
+    }
+    // U-20: the assistant's model, effort and caps (clamped, as the old assistant settings were).
+    if (const auto it = doc.find("model"); it != doc.end() && it->is_string()) out.model = it->get<std::string>();
+    if (const auto it = doc.find("effort"); it != doc.end() && it->is_string()) out.effort = it->get<std::string>();
+    if (const auto it = doc.find("limits"); it != doc.end() && it->is_object()) {
+        out.limits.maxIterations = std::clamp(it->value("maxIterations", out.limits.maxIterations), 1, 100);
+        out.limits.maxToolCalls = std::clamp(it->value("maxToolCalls", out.limits.maxToolCalls), 1, 1000);
+        out.limits.maxSeconds = std::clamp(it->value("maxSeconds", out.limits.maxSeconds), 5.0, 3600.0);
     }
     return out;
 }

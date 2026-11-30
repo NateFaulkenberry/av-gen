@@ -1,7 +1,7 @@
 // The Director's evaluation loop through the AI control plane (ADR-931): propose -> evaluate ->
 // Modify -> compare, with the approval gate met once per proposal and never per evaluation.
 //
-// The ScriptedProvider plays the model and a stub evaluator plays the Critic (the suite never depends
+// The fake `claude` (tests/tools/fake_claude.cpp) plays the model and a stub evaluator plays the Critic (the suite never depends
 // on a real model or a running Critic); every tool, the orchestrator's deferred-answer path, the
 // main-thread settle that keeps each report, the Modify brief and the approval are real. The stub
 // judges the candidate it is handed the way the brief's owner would: an abduction flown at the height
@@ -10,7 +10,7 @@
 
 #include "ai/control_plane.hpp"
 #include "ai/director_tools.hpp"
-#include "ai/scripted_provider.hpp"
+#include "integration/fake_claude_rig.hpp"
 #include "app/ai_edit_sink.hpp"
 #include "app/edit_system.hpp"
 #include "app/engine.hpp"
@@ -35,8 +35,8 @@ namespace fs = std::filesystem;
 
 namespace {
 
-ai::ToolCall call(std::string id, std::string name, json args) {
-    return ai::ToolCall{std::move(id), std::move(name), std::move(args)};
+fake::Call call(std::string id, std::string name, json args) {
+    return fake::Call{std::move(id), std::move(name), std::move(args)};
 }
 
 json riverPlan(float hoverHeight, float bearing) {
@@ -114,13 +114,13 @@ struct Session {
     ai::ControlPlane plane{engine, &jobs};
     app::EditSystem edits;
     std::unique_ptr<app::EditHistoryTransactionSink> sink;
-    std::shared_ptr<ai::ScriptedProvider> provider;
+    fake::Rig rig;
     std::vector<ai::EvaluationRequest> requests;
 
     Session() {
-        plane.setCredentialStore(std::make_unique<ai::MemoryCredentialStore>());
         sink = std::make_unique<app::EditHistoryTransactionSink>(engine, edits, plane.transactionSink());
         plane.setTransactionSink(sink.get());
+        rig.apply(plane);
         plane.setEvaluationHook([this](app::Engine&, const ai::EvaluationRequest& request)
                                     -> Result<std::shared_ptr<ai::DeferredResult>> {
             requests.push_back(request);
@@ -129,18 +129,7 @@ struct Session {
     }
     ~Session() { plane.shutdown(); }
 
-    json resultOf(std::string_view id) const {
-        for (const ai::CompletionRequest& r : provider->received()) {
-            for (const ai::Message& m : r.messages) {
-                for (const ai::ToolCallResult& t : m.toolResults) {
-                    if (t.id == id) {
-                        return t.content;
-                    }
-                }
-            }
-        }
-        return json{};
-    }
+    json resultOf(const std::string& id) const { return rig.resultOf(id); }
 
     bool runUntil(const std::shared_ptr<ai::AgentTask>& task, ai::TaskState state, double seconds = 60.0) {
         REQUIRE(task != nullptr);
@@ -173,26 +162,21 @@ TEST_CASE("the Director evaluates a candidate, proposes it, is asked to vary it,
     REQUIRE(s.engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "tests/data/setpieces/setpiece-lab.json").has_value());
     const json first = riverPlan(23.0f, 180.0f);
     const json varied = riverPlan(40.0f, 90.0f);
-    s.provider = std::make_shared<ai::ScriptedProvider>(std::vector<ai::ScriptedTurn>{
+    s.rig.script(std::vector<fake::Turn>{
         // The request: evaluate the candidate in scratch before putting it in front of anybody.
-        ai::ScriptedTurn{"Trying an abduction by the river, then asking the evaluator about it.",
+        fake::Turn{"Trying an abduction by the river, then asking the evaluator about it.",
                          {call("e1", "director.evaluate",
-                               json{{"plan", first}, {"from", 55}, {"until", 70}, {"label", "river, first try"}})},
-                         ai::StopReason::EndTurn, {}},
-        ai::ScriptedTurn{"It works; proposing it.", {call("p1", "director.propose_plan", json{{"plan", first}})},
-                         ai::StopReason::EndTurn, {}},
-        ai::ScriptedTurn{"Proposed; approve to apply.", {}, ai::StopReason::EndTurn, {}},
+                               json{{"plan", first}, {"from", 55}, {"until", 70}, {"label", "river, first try"}})}},
+        fake::Turn{"It works; proposing it.", {call("p1", "director.propose_plan", json{{"plan", first}})}},
+        fake::Turn{"Proposed; approve to apply.", {}},
         // Modify: vary it, evaluate the revision, compare, and propose only the winner.
-        ai::ScriptedTurn{"Lower and from the east this time; evaluating.",
+        fake::Turn{"Lower and from the east this time; evaluating.",
                          {call("e2", "director.evaluate",
-                               json{{"plan", varied}, {"from", 55}, {"until", 70}, {"label", "river, varied"}})},
-                         ai::StopReason::EndTurn, {}},
-        ai::ScriptedTurn{"Comparing the two.", {call("c1", "director.compare", json{{"planId", "ufo"}})},
-                         ai::StopReason::EndTurn, {}},
-        ai::ScriptedTurn{"The repetition is resolved; proposing the varied one.",
-                         {call("p2", "director.propose_plan", json{{"plan", varied}})}, ai::StopReason::EndTurn, {}},
-        ai::ScriptedTurn{"Revised; approve to apply.", {}, ai::StopReason::EndTurn, {}}});
-    s.plane.setProvider(s.provider);
+                               json{{"plan", varied}, {"from", 55}, {"until", 70}, {"label", "river, varied"}})}},
+        fake::Turn{"Comparing the two.", {call("c1", "director.compare", json{{"planId", "ufo"}})}},
+        fake::Turn{"The repetition is resolved; proposing the varied one.",
+                         {call("p2", "director.propose_plan", json{{"plan", varied}})}},
+        fake::Turn{"Revised; approve to apply.", {}}});
 
     auto task = s.plane.submit("Add a UFO abduction of two cows by the river at 1:00");
     REQUIRE(s.runUntil(task, ai::TaskState::AwaitingApproval));

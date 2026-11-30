@@ -1,85 +1,22 @@
 #include "ai/control_plane.hpp"
 
+#include "ai/context.hpp"
 #include "api/version.hpp"
 #include "app/engine.hpp"
 #include "app/job_system.hpp"
 #include "core/log.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <cctype>
 #include <chrono>
 #include <thread>
 
+#include <unistd.h>
+
 namespace avgen::ai {
-
-// ---- settings ------------------------------------------------------------------------------------
-
-nlohmann::json AiSettings::toJson() const {
-    nlohmann::json j;
-    j["activeProvider"] = activeProvider;
-    nlohmann::json list = nlohmann::json::array();
-    for (const ProviderConfig& config : providers) {
-        list.push_back(config.toJson());
-    }
-    j["providers"] = std::move(list);
-    j["limits"] = nlohmann::json{{"maxIterations", limits.maxIterations},
-                                 {"maxToolCalls", limits.maxToolCalls},
-                                 {"maxSeconds", limits.maxSeconds}};
-    return j;
-}
-
-Result<AiSettings> AiSettings::fromJson(const nlohmann::json& j) {
-    if (!j.is_object()) {
-        return fail("'ai' settings must be an object");
-    }
-    AiSettings out;
-    out.activeProvider = j.value("activeProvider", std::string{});
-    if (const auto list = j.find("providers"); list != j.end()) {
-        if (!list->is_array()) {
-            return fail("'ai.providers' must be an array");
-        }
-        for (const nlohmann::json& entry : *list) {
-            auto config = ProviderConfig::fromJson(entry);
-            if (!config) {
-                return std::unexpected(config.error());
-            }
-            out.providers.push_back(std::move(*config));
-        }
-    }
-    if (const auto limits = j.find("limits"); limits != j.end() && limits->is_object()) {
-        out.limits.maxIterations = std::clamp(limits->value("maxIterations", 12), 1, 100);
-        out.limits.maxToolCalls = std::clamp(limits->value("maxToolCalls", 64), 1, 1000);
-        out.limits.maxSeconds = std::clamp(limits->value("maxSeconds", 300.0), 5.0, 3600.0);
-    }
-    return out;
-}
-
-ProviderConfig* AiSettings::find(std::string_view id) {
-    const auto it = std::find_if(providers.begin(), providers.end(),
-                                 [&](const ProviderConfig& c) { return c.id == id; });
-    return it == providers.end() ? nullptr : &*it;
-}
-
-const ProviderConfig* AiSettings::find(std::string_view id) const {
-    const auto it = std::find_if(providers.begin(), providers.end(),
-                                 [&](const ProviderConfig& c) { return c.id == id; });
-    return it == providers.end() ? nullptr : &*it;
-}
-
-void AiSettings::reconcileWith(const ProviderRegistry& registry) {
-    for (const ProviderRegistry::Entry& entry : registry.entries()) {
-        if (find(entry.id) != nullptr) {
-            continue;
-        }
-        ProviderConfig config;
-        config.id = entry.id;
-        config.displayName = entry.displayName;
-        config.credentialAccount = entry.id;
-        config.endpoint = entry.defaultEndpoint;
-        config.model = entry.defaultModel;
-        config.enabled = false;
-        providers.push_back(std::move(config));
-    }
-}
+namespace fs = std::filesystem;
+using nlohmann::json;
 
 // ---- the plane ------------------------------------------------------------------------------------
 
@@ -98,41 +35,53 @@ std::unique_ptr<api::Session> makeSession(api::SessionOptions options, api::Host
     if (session) {
         return std::move(*session);
     }
-    // Only a relative root refuses; the assistant still works, with no roots at all (every path tool then
-    // says how to give it one).
+    // Only a relative root refuses; the assistant still works, with no roots at all.
     log::error("ai: {}; the assistant's session has no roots", session.error().message);
-    api::SessionOptions fallback = studioSessionOptions();
-    return std::move(*api::Session::create(std::move(fallback), host));
+    return std::move(*api::Session::create(studioSessionOptions(), host));
 }
+
+constexpr auto kPoll = std::chrono::milliseconds{50};
+
+// A non-owning handle: the plane's current task outlives its iteration's runner binding.
+std::shared_ptr<AgentTask> borrowed(AgentTask& task) { return std::shared_ptr<AgentTask>(&task, [](AgentTask*) {}); }
 
 } // namespace
 
+// One iteration's progress, kept across a pause.
+struct ControlPlane::Drive {
+    std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
+    TaskOutcome outcome;
+    std::string message;        // the next user message
+    std::string finalText;      // the model's last words
+    std::string pendingText;    // text not yet known to be a plan or a note
+    std::string pendingMessage; // its assistant message id
+    bool sawPlan = false;
+    int turn = 0;
+    std::atomic<bool> budget{false}; // a cap was reached (the runner's or the wall clock's)
+    bool interrupted = false;        // the budget's SIGINT was sent
+};
+
 ControlPlane::ControlPlane(app::Engine& engine, app::JobSystem* jobs, api::SessionOptions options)
-    : jobs_(jobs), credentials_(makeSystemCredentialStore()),
-      ownedHost_(std::make_unique<api::EngineHost>(engine, api::EngineHostOptions{})), host_(ownedHost_.get()),
-      session_(makeSession(std::move(options), *host_)), orchestrator_(*session_) {
-    registerBuiltinProviders(providerRegistry_);
-    settings_.reconcileWith(providerRegistry_);
-    orchestrator_.setLimits(settings_.limits);
-    log::info("ai: control plane ready -- {} tool(s) across {} domain(s), {} provider(s) available",
-              tools().size(), tools().domains().size(), providerRegistry_.entries().size());
+    : jobs_(jobs), ownedHost_(std::make_unique<api::EngineHost>(engine, api::EngineHostOptions{})), host_(ownedHost_.get()),
+      session_(makeSession(std::move(options), *host_)), runner_(std::make_unique<ToolRunner>(*session_)) {
+    log::info("ai: control plane ready -- {} tool(s) across {} domain(s)", tools().size(), tools().domains().size());
 }
 
 ControlPlane::ControlPlane(api::EngineHost& host, app::JobSystem* jobs, api::SessionOptions options)
-    : jobs_(jobs), credentials_(makeSystemCredentialStore()), host_(&host),
-      session_(makeSession(std::move(options), *host_)), orchestrator_(*session_) {
-    registerBuiltinProviders(providerRegistry_);
-    settings_.reconcileWith(providerRegistry_);
-    orchestrator_.setLimits(settings_.limits);
-    log::info("ai: control plane ready -- {} tool(s) across {} domain(s), {} provider(s) available",
-              tools().size(), tools().domains().size(), providerRegistry_.entries().size());
+    : jobs_(jobs), host_(&host), session_(makeSession(std::move(options), *host_)),
+      runner_(std::make_unique<ToolRunner>(*session_)) {
+    log::info("ai: control plane ready -- {} tool(s) across {} domain(s)", tools().size(), tools().domains().size());
 }
 
-ControlPlane::~ControlPlane() { shutdown(); }
-
-void ControlPlane::setCredentialStore(std::unique_ptr<CredentialStore> store) {
-    if (store) {
-        credentials_ = std::move(store);
+ControlPlane::~ControlPlane() {
+    shutdown();
+    {
+        const std::lock_guard lock(claudeMutex_);
+        claude_.reset();
+    }
+    if (!scratch_.empty()) {
+        std::error_code ec;
+        fs::remove_all(scratch_, ec);
     }
 }
 
@@ -142,129 +91,172 @@ void ControlPlane::setTransactionSink(TransactionSink* sink) {
     }
 }
 
-void ControlPlane::setProvider(std::shared_ptr<Provider> provider) {
-    unconfiguredReason_ = provider ? std::string{} : std::string("no provider configured");
-    if (provider) {
-        orchestrator_.setModel(provider->defaultModel());
-    }
-    orchestrator_.setProvider(std::move(provider));
+void ControlPlane::setClaude(ClaudeSetup setup) {
+    const std::lock_guard lock(configMutex_);
+    setup_ = std::move(setup);
 }
 
-Result<void> ControlPlane::applySettings() {
-    orchestrator_.setLimits(settings_.limits);
-    settings_.reconcileWith(providerRegistry_);
+ClaudeSetup ControlPlane::claude() const {
+    const std::lock_guard lock(configMutex_);
+    return setup_;
+}
 
-    if (settings_.activeProvider.empty()) {
-        orchestrator_.setProvider(nullptr);
-        unconfiguredReason_ = "no provider selected";
-        return fail("{}", unconfiguredReason_);
+void ControlPlane::setRelay(fs::path executable, std::vector<std::string> arguments) {
+    const std::lock_guard lock(configMutex_);
+    relay_ = std::move(executable);
+    relayArguments_ = std::move(arguments);
+}
+
+void ControlPlane::setLimits(TaskLimits limits) {
+    const std::lock_guard lock(configMutex_);
+    limits_ = limits;
+}
+
+TaskLimits ControlPlane::limits() const {
+    const std::lock_guard lock(configMutex_);
+    return limits_;
+}
+
+bool ControlPlane::configured() const { return unconfiguredReason().empty(); }
+
+std::string ControlPlane::unconfiguredReason() const {
+    const std::lock_guard lock(configMutex_);
+    if (setup_.executable.empty()) {
+        return "Claude Code is not installed: see code.claude.com";
     }
-    const ProviderConfig* config = settings_.find(settings_.activeProvider);
-    if (config == nullptr) {
-        orchestrator_.setProvider(nullptr);
-        unconfiguredReason_ =
-            fmt::format("'{}' is not a provider this build knows about", settings_.activeProvider);
-        return fail("{}", unconfiguredReason_);
+    if (setup_.configDir.empty()) {
+        return "no Claude account is signed in";
     }
-    if (!config->enabled) {
-        orchestrator_.setProvider(nullptr);
-        unconfiguredReason_ = fmt::format("{} is not enabled", config->displayName.empty()
-                                                                   ? config->id
-                                                                   : config->displayName);
-        return fail("{}", unconfiguredReason_);
+    if (relay_.empty()) {
+        return "this session cannot reach the engine from Claude Code";
     }
-    // The secret lives on this stack frame and inside the provider, and nowhere else. It is never
-    // held on the ControlPlane, never copied into settings, never logged.
-    std::string secret =
-        credentials_->resolve(config->credentialAccount.empty() ? config->id
-                                                                : config->credentialAccount)
-            .value_or(std::string{});
-    auto provider = providerRegistry_.create(*config, std::move(secret));
-    if (!provider) {
-        orchestrator_.setProvider(nullptr);
-        unconfiguredReason_ = provider.error().message;
-        return std::unexpected(provider.error());
-    }
-    orchestrator_.setModel(config->model.empty() ? (*provider)->defaultModel() : config->model);
-    orchestrator_.setTemperature(config->temperature);
-    orchestrator_.setProvider(std::shared_ptr<Provider>(std::move(*provider)));
-    unconfiguredReason_.clear();
-    log::info("ai: provider '{}' active", config->id);
     return {};
 }
 
-std::vector<ProviderStatus> ControlPlane::providerStatus() const {
-    std::vector<ProviderStatus> out;
-    for (const ProviderRegistry::Entry& entry : providerRegistry_.entries()) {
-        ProviderStatus status;
-        status.id = entry.id;
-        status.displayName = entry.displayName;
-        status.requiresCredential = entry.requiresCredential;
-        status.requiresEndpoint = entry.requiresEndpoint;
-        status.defaultModel = entry.defaultModel;
-        status.credentialHint = entry.credentialHint;
-        status.endpoint = entry.defaultEndpoint;
-        if (const ProviderConfig* config = settings_.find(entry.id)) {
-            status.enabled = config->enabled;
-            if (!config->endpoint.empty()) {
-                status.endpoint = config->endpoint;
-            }
-            status.model = config->model;
-        }
-        status.active = settings_.activeProvider == entry.id;
-        // Status, never the value.
-        status.credential = credentials_->status(entry.id);
-        const auto test = std::find_if(testResults_.begin(), testResults_.end(),
-                                       [&](const auto& e) { return e.first == entry.id; });
-        if (test != testResults_.end()) {
-            status.lastTestOk = test->second.first;
-            status.lastTestResult = test->second.second;
-        }
-        out.push_back(std::move(status));
-    }
-    return out;
-}
-
-void ControlPlane::recordTestResult(std::string_view id, bool ok, std::string message) {
-    const auto it = std::find_if(testResults_.begin(), testResults_.end(),
-                                 [&](const auto& e) { return e.first == id; });
-    if (it != testResults_.end()) {
-        it->second = {ok, std::move(message)};
+void ControlPlane::setProject(fs::path folder, std::string resumeSession) {
+    const std::lock_guard lock(configMutex_);
+    if (folder != project_) {
+        project_ = std::move(folder);
+        resume_ = std::move(resumeSession);
         return;
     }
-    testResults_.emplace_back(std::string(id), std::make_pair(ok, std::move(message)));
+    if (!resumeSession.empty()) {
+        resume_ = std::move(resumeSession);
+    }
 }
 
-Result<std::string> ControlPlane::testProvider(std::string_view id) {
-    const ProviderConfig* config = settings_.find(id);
-    if (config == nullptr) {
-        return fail("no provider '{}'", id);
+ClaudeConversation ControlPlane::conversation() const {
+    const std::lock_guard lock(taskMutex_);
+    return conversation_;
+}
+
+std::map<std::string, RateLimitInfo> ControlPlane::rateLimits() const {
+    const std::lock_guard lock(taskMutex_);
+    return rateLimits_;
+}
+
+bool ControlPlane::taskActive() const {
+    const std::lock_guard lock(taskMutex_);
+    return current_ != nullptr && !current_->finished() && current_->state() != TaskState::AwaitingApproval;
+}
+
+Result<void> ControlPlane::ensureClaude() {
+    ClaudeSessionConfig cfg;
+    std::string resume;
+    {
+        const std::lock_guard lock(configMutex_);
+        if (project_.empty() && scratch_.empty()) {
+            static std::atomic<int> counter{0};
+            std::error_code ec;
+            fs::path scratch = fs::temp_directory_path(ec) / fmt::format("avgen-assistant-{}-{}", ::getpid(), counter.fetch_add(1));
+            fs::create_directories(scratch, ec);
+            scratch_ = fs::weakly_canonical(scratch, ec);
+        }
+        cfg.executable = setup_.executable;
+        cfg.configDir = setup_.configDir;
+        cfg.account = setup_.account;
+        cfg.transcriptsDir = setup_.transcriptsDir;
+        cfg.projectDir = project_.empty() ? scratch_ : project_;
+        cfg.model = setup_.model;
+        cfg.effort = setup_.effort;
+        cfg.maxTurns = limits_.maxIterations;
+        cfg.relayExecutable = relay_;
+        cfg.relayArguments = relayArguments_;
+        cfg.extraEnvironment = setup_.extraEnvironment;
+        resume = resume_;
     }
-    std::string secret =
-        credentials_->resolve(config->credentialAccount.empty() ? config->id
-                                                                : config->credentialAccount)
-            .value_or(std::string{});
-    auto provider = providerRegistry_.create(*config, std::move(secret));
-    if (!provider) {
-        return std::unexpected(provider.error());
+    cfg.projectKey = claudeProjectKey(cfg.projectDir);
+    cfg.roleText = claudeRoleText();
+    std::error_code ec;
+    cfg.runParentDir = fs::temp_directory_path(ec);
+    if (auto valid = cfg.validate(); !valid) {
+        return valid;
     }
-    return (*provider)->testConnection();
+    const std::lock_guard lock(claudeMutex_);
+    std::string conversationId = resume;
+    std::optional<fs::path> transcript;
+    if (claude_) {
+        const ClaudeSessionConfig& old = claude_->config();
+        const bool sameProject = old.projectDir == cfg.projectDir;
+        const bool same = sameProject && old.executable == cfg.executable && old.configDir == cfg.configDir &&
+                          old.transcriptsDir == cfg.transcriptsDir && old.model == cfg.model && old.effort == cfg.effort &&
+                          old.maxTurns == cfg.maxTurns && old.relayExecutable == cfg.relayExecutable &&
+                          old.relayArguments == cfg.relayArguments && old.extraEnvironment == cfg.extraEnvironment;
+        if (same && (resume.empty() || resume == claude_->conversation())) {
+            return {};
+        }
+        if (sameProject && resume.empty()) {
+            // The same project on another account (or other settings): the same conversation, resumed from its
+            // transcript's absolute path wherever that is (the Claude accounts plan, section 4 (b), V5).
+            conversationId = claude_->conversation();
+            transcript = claude_->transcriptFor(conversationId);
+        }
+        claude_->stop();
+        claude_.reset();
+    }
+    claude_ = std::make_unique<ClaudeSession>(*session_, runner_->hook(), std::move(cfg));
+    claude_->setConversation(conversationId);
+    if (transcript) {
+        claude_->rememberTranscript(*transcript);
+    }
+    {
+        const std::lock_guard config(configMutex_);
+        resume_.clear(); // taken
+    }
+    return {};
+}
+
+void ControlPlane::endChildIfDue() {
+    std::unique_lock lock(claudeMutex_, std::try_to_lock);
+    if (!lock.owns_lock() || !claude_ || !claude_->running() || taskActive()) {
+        return;
+    }
+    bool due = std::chrono::steady_clock::now() - claude_->lastActivity() > idleClose_;
+    {
+        const std::lock_guard config(configMutex_);
+        const fs::path folder = project_.empty() ? scratch_ : project_;
+        due = due || claude_->config().projectDir != folder || claude_->config().configDir != setup_.configDir;
+    }
+    if (due) {
+        // Non-blocking: the child finishes and exits; the next message resumes (or another project starts afresh).
+        claude_->closeInput();
+    }
 }
 
 std::shared_ptr<AgentTask> ControlPlane::submit(std::string prompt) {
+    return start(std::make_shared<AgentTask>(std::move(prompt)), false);
+}
+
+std::shared_ptr<AgentTask> ControlPlane::start(std::shared_ptr<AgentTask> task, bool resume) {
     if (jobs_ == nullptr) {
         log::warn("ai: no job system, so a task cannot be submitted from here");
         return nullptr;
     }
-    {
+    if (!resume) {
         const std::lock_guard lock(taskMutex_);
         if (current_ && !current_->finished()) {
-            return nullptr; // one task at a time; the panel disables Send while one runs
+            return nullptr; // one task at a time; a paused one holds the place
         }
-    }
-    auto task = std::make_shared<AgentTask>(std::move(prompt));
-    {
-        const std::lock_guard lock(taskMutex_);
         current_ = task;
         history_.push_back(task);
     }
@@ -272,33 +264,30 @@ std::shared_ptr<AgentTask> ControlPlane::submit(std::string prompt) {
     request.type = "ai.task";
     request.name = task->prompt().substr(0, 60);
     request.cancellable = true;
-    // The whole agent loop lives inside this body, on a worker. That is the structural reason
-    // nothing in it can touch the render or audio thread: the only thing it can reach on the main
-    // thread is `MainThreadQueue`, and that is a queue, not a call.
-    request.body = [this, task](app::JobContext& jobCtx) -> Result<void> {
+    // The iteration is driven inside this body, on a worker: the only things it reaches on the main thread are the
+    // session's queue and the Claude child's pipes.
+    request.body = [this, task, resume](app::JobContext& jobCtx) -> Result<void> {
         jobCtx.setStages({"Preparing", "Thinking", "Working", "Validating"});
         jobCtx.beginStage(0);
-        // The job system's own cancel and the task's token are two views of one intent.
-        std::thread watcher;
         std::atomic<bool> watching{true};
-        watcher = std::thread([&] {
+        std::thread watcher([&] {
             while (watching.load(std::memory_order_relaxed)) {
                 if (jobCtx.shouldCancel()) {
                     task->requestCancel();
                     return;
                 }
-                std::this_thread::sleep_for(std::chrono::milliseconds{50});
+                std::this_thread::sleep_for(kPoll);
             }
         });
-        runTaskBlocking(*task);
+        runIteration(*task, resume);
         watching.store(false, std::memory_order_relaxed);
-        if (watcher.joinable()) {
-            watcher.join();
-        }
-        const TaskOutcome outcome = task->outcome();
-        jobCtx.log(outcome.success ? "completed" : ("failed: " + outcome.error));
-        if (!outcome.success && !outcome.cancelled) {
-            return fail("{}", outcome.error);
+        watcher.join();
+        if (task->finished()) {
+            const TaskOutcome outcome = task->outcome();
+            jobCtx.log(outcome.success ? "completed" : ("failed: " + outcome.error));
+            if (!outcome.success && !outcome.cancelled && !outcome.rejected) {
+                return fail("{}", outcome.error);
+            }
         }
         return {};
     };
@@ -306,7 +295,387 @@ std::shared_ptr<AgentTask> ControlPlane::submit(std::string prompt) {
     return task;
 }
 
-void ControlPlane::runTaskBlocking(AgentTask& task) { orchestrator_.run(task); }
+void ControlPlane::runTaskBlocking(AgentTask& task) {
+    {
+        const std::lock_guard lock(taskMutex_);
+        if (!current_ || current_.get() != &task) {
+            current_ = borrowed(task); // a caller driving a task it made itself
+        }
+    }
+    runIteration(task, false);
+}
+
+void ControlPlane::runIteration(AgentTask& task, bool resume) {
+    std::shared_ptr<Drive> d;
+    if (resume) {
+        const std::lock_guard lock(driveMutex_);
+        if (const auto it = drives_.find(&task); it != drives_.end()) {
+            d = it->second;
+        }
+    }
+    if (!d) {
+        d = std::make_shared<Drive>();
+        const auto failNow = [&](std::string message, bool cancelled) {
+            TaskOutcome outcome;
+            outcome.cancelled = cancelled;
+            outcome.error = std::move(message);
+            Activity a;
+            a.kind = ActivityKind::TaskFinished;
+            a.title = cancelled ? "Cancelled" : "Failed";
+            a.detail = outcome.error;
+            a.success = false;
+            task.append(std::move(a));
+            task.finish(std::move(outcome));
+        };
+        if (!configured()) {
+            // Section 46: the "not configured" path is a clean, informative stop.
+            task.setState(TaskState::Failed);
+            failNow(fmt::format("AI assistant is not configured: {}. Open Settings -> Claude to sign in to a Claude "
+                                "account.",
+                                unconfiguredReason()),
+                    false);
+            return;
+        }
+        task.setState(TaskState::Preparing);
+        Activity started;
+        started.kind = ActivityKind::TaskStarted;
+        started.title = "Task started";
+        started.detail = task.prompt();
+        task.append(std::move(started));
+        // The ambient context, gathered on the host thread because it reads engine state (section 38). It changes,
+        // so it goes in each user message; the role text is fixed and Claude Code records it once.
+        json ambient = json::object();
+        if (!session_->onHost([&](app::Engine& engine) { ambient = ambientContext(engine); }, task.cancel())) {
+            failNow("cancelled before the task started", true);
+            return;
+        }
+        d->message = composeUserTurn(task.briefing().empty() ? task.prompt() : task.prompt() + "\n\n" + task.briefing(),
+                                     ambient);
+        Drive* raw = d.get();
+        runner_->setBudgetHandler([raw](const std::string&) { raw->budget.store(true); });
+        runner_->begin(borrowed(task), limits());
+    }
+    drive(task, *d);
+    const std::lock_guard lock(driveMutex_);
+    if (task.state() == TaskState::Paused) {
+        drives_[&task] = d;
+    } else {
+        drives_.erase(&task);
+    }
+}
+
+void ControlPlane::drive(AgentTask& task, Drive& d) {
+    const auto finishFailed = [&](std::string message, bool cancelled) {
+        d.outcome.success = false;
+        d.outcome.cancelled = cancelled;
+        d.outcome.error = std::move(message);
+        d.outcome.summary = d.finalText;
+        Activity a;
+        a.kind = ActivityKind::TaskFinished;
+        a.title = cancelled ? "Cancelled" : "Failed";
+        a.detail = d.outcome.error;
+        a.success = false;
+        task.append(std::move(a));
+        task.finish(d.outcome);
+    };
+    const auto rollBackAndFail = [&](std::string message, const std::string& why) {
+        task.setState(TaskState::RollingBack);
+        runner_->close(false, d.outcome, why);
+        finishFailed(std::move(message), false);
+    };
+    const auto flushText = [&](bool plan) {
+        if (d.pendingText.empty()) {
+            return;
+        }
+        Activity a;
+        // The model's first text before its first tool call is its plan (section 9), shown as such.
+        a.kind = plan && !d.sawPlan ? ActivityKind::Plan : ActivityKind::ModelText;
+        a.title = a.kind == ActivityKind::Plan ? "Plan" : "Note";
+        a.detail = d.pendingText;
+        d.sawPlan = d.sawPlan || plan;
+        task.append(std::move(a));
+        d.finalText = d.pendingText;
+        d.pendingText.clear();
+        d.pendingMessage.clear();
+    };
+
+    if (auto ready = ensureClaude(); !ready) {
+        rollBackAndFail(ready.error().message, "Claude Code could not start, so nothing was left half-applied");
+        return;
+    }
+    ClaudeSession* claude = nullptr;
+    {
+        const std::lock_guard lock(claudeMutex_);
+        claude = claude_.get();
+    }
+    claude->discardEvents();
+    task.setState(TaskState::WaitingForModel);
+    if (!claude->running()) {
+        runner_->expectInit(); // a new child: its calls wait until its init line is read and accepted
+    }
+    if (auto sent = claude->send(d.message); !sent) {
+        rollBackAndFail(sent.error().message, "Claude Code could not start, so nothing was left half-applied");
+        return;
+    }
+    const std::uint64_t launch = claude->launches();
+    const std::string account = claude->config().account;
+    {
+        const std::lock_guard lock(taskMutex_);
+        if (conversation_.claudeSession != claude->conversation() || conversation_.account != account) {
+            conversation_.claudeSession = claude->conversation();
+            conversation_.account = account;
+            ++conversation_.generation;
+        }
+    }
+    const TaskLimits limits = this->limits();
+    std::optional<Interruption> pending;
+    StreamEvent pendingEvent;
+
+    const auto cancelPath = [&] {
+        // Stop: the running call is cancelled (the task's token reaches it), the iteration rolls back, then SIGINT
+        // ends the child's turn; a child that does not answer within seconds is stopped (the next message resumes).
+        task.setState(TaskState::RollingBack);
+        runner_->close(false, d.outcome, "cancelled, so every change made by this task was undone together");
+        claude->interrupt();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+        bool ended = false;
+        while (!ended && std::chrono::steady_clock::now() < deadline) {
+            if (auto e = claude->nextEvent(kPoll); e && e->child == launch) {
+                ended = e->kind == ClaudeSessionEvent::Kind::Exited || e->stream.kind == StreamKind::Result;
+            }
+        }
+        if (!ended) {
+            claude->stop();
+        }
+        finishFailed("cancelled", true);
+    };
+    const auto pausePath = [&](Interruption why, const StreamEvent& event) {
+        runner_->hold();
+        TaskPause p;
+        p.reason = why == Interruption::SignIn ? TaskPause::Reason::SignIn : TaskPause::Reason::UsageLimit;
+        p.account = account;
+        p.message = !event.resultText.empty()     ? event.resultText
+                    : !event.text.empty()         ? event.text
+                    : why == Interruption::SignIn ? std::string("Claude Code is not signed in on this account")
+                                                  : std::string("the Claude account reached its usage limit");
+        {
+            const std::lock_guard lock(taskMutex_);
+            if (const auto rl = rateLimits_.find(account); rl != rateLimits_.end()) {
+                p.resetsAt = rl->second.resetsAt;
+                p.rateLimitType = rl->second.rateLimitType;
+            }
+        }
+        p.cutOff = runner_->takeCutOff();
+        Activity a;
+        a.kind = ActivityKind::Note;
+        a.title = why == Interruption::SignIn ? "Paused: sign in needed" : "Paused: usage limit";
+        a.detail = p.message;
+        a.success = false;
+        task.append(std::move(a));
+        task.setPause(std::move(p));
+        // The child's input closes and it ends. The transaction stays open in Studio, on the assistant's session, so
+        // the iteration can continue on another account and still be one undo.
+        claude->closeInput();
+        task.holdOutcome(d.outcome);
+        task.setState(TaskState::Paused);
+    };
+
+    bool done = false;
+    while (!done) {
+        if (task.cancel().cancelled()) {
+            cancelPath();
+            return;
+        }
+        if (!d.interrupted) {
+            const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - d.began).count();
+            if (elapsed > limits.maxSeconds && !d.budget.load()) {
+                Activity a;
+                a.kind = ActivityKind::Note;
+                a.title = "Time budget reached";
+                a.detail = fmt::format("stopped after {:.0f}s", elapsed);
+                a.success = false;
+                task.append(std::move(a));
+                d.budget.store(true);
+            }
+            if (d.budget.load()) {
+                // A cap ends the turn with a report of what was done, not silently, and what was done is kept.
+                d.interrupted = true;
+                claude->interrupt();
+            }
+        }
+        auto event = claude->nextEvent(kPoll);
+        if (!event || event->child != launch) {
+            continue;
+        }
+        if (event->kind == ClaudeSessionEvent::Kind::Exited) {
+            if (pending) {
+                pausePath(*pending, pendingEvent);
+                return;
+            }
+            if (d.interrupted) {
+                break; // the budget's interrupt ended the process rather than the turn: commit what was done
+            }
+            std::string tail = claude->stderrTail();
+            if (tail.size() > 600) {
+                tail = tail.substr(tail.size() - 600);
+            }
+            rollBackAndFail(fmt::format("Claude Code stopped before it answered (exit {}){}{}", event->exitStatus,
+                                        tail.empty() ? "" : ": ", tail),
+                            "Claude Code stopped part-way through, so nothing was left half-applied");
+            return;
+        }
+        const StreamEvent& e = event->stream;
+        if (const Interruption i = classifyInterruption(e); i != Interruption::None && !pending) {
+            pending = i;
+            pendingEvent = e;
+        }
+        switch (e.kind) {
+        case StreamKind::Init: {
+            if (const auto v = parseCliVersion(e.version); !v || *v < kMinimumClaudeVersion) {
+                claude->stop();
+                rollBackAndFail(fmt::format("Claude Code {} is older than {}.{}.{}, the oldest AV Gen runs: update it",
+                                            e.version.empty() ? std::string("(unknown version)") : e.version,
+                                            kMinimumClaudeVersion.major, kMinimumClaudeVersion.minor,
+                                            kMinimumClaudeVersion.patch),
+                                "Claude Code is too old, so nothing was changed");
+                return;
+            }
+            runner_->admit();
+            {
+                std::string servers;
+                for (const auto& [name, status] : e.mcpServers) {
+                    servers += (servers.empty() ? "" : ", ") + name + " " + status;
+                }
+                const auto ours = std::count_if(e.tools.begin(), e.tools.end(), [](const std::string& t) {
+                    return t.starts_with(std::string("mcp__") + kClaudeMcpServer + "__");
+                });
+                log::info("claude: Claude Code {} ({}): {} tool(s), {} of them AV Gen's; MCP: {}", e.version, e.model,
+                          e.tools.size(), ours, servers.empty() ? std::string("none") : servers);
+            }
+            for (const auto& [name, status] : e.mcpServers) {
+                if (name == kClaudeMcpServer && status != "connected") {
+                    Activity a;
+                    a.kind = ActivityKind::Note;
+                    a.title = "AV Gen's tools did not connect";
+                    a.detail = fmt::format("Claude Code reports the '{}' server as {}", name, status);
+                    a.success = false;
+                    task.append(std::move(a));
+                }
+            }
+            if (!e.sessionId.empty()) {
+                const std::lock_guard lock(taskMutex_);
+                if (conversation_.claudeSession != e.sessionId) {
+                    conversation_.claudeSession = e.sessionId;
+                    ++conversation_.generation;
+                }
+            }
+            break;
+        }
+        case StreamKind::Assistant:
+            if (e.parentToolUseId.empty()) {
+                if (e.messageId.empty() || e.messageId != d.pendingMessage) {
+                    // A new top-level message: held text is a note, unless this message is its tool calls.
+                    flushText(false);
+                    ++d.turn;
+                    runner_->setTurn(d.turn);
+                }
+                if (!e.text.empty()) {
+                    flushText(false);
+                    d.pendingText = e.text;
+                    d.pendingMessage = e.messageId;
+                }
+                if (!e.toolUses.empty()) {
+                    flushText(true);
+                }
+            }
+            break;
+        case StreamKind::RateLimit: {
+            const std::lock_guard lock(taskMutex_);
+            rateLimits_[account] = e.rateLimit;
+            break;
+        }
+        case StreamKind::ApiRetry: {
+            Activity a;
+            a.kind = ActivityKind::Note;
+            a.title = "Claude Code is retrying";
+            a.detail = e.retryError.empty() ? std::string("a request to Claude failed") : e.retryError;
+            task.append(std::move(a));
+            break;
+        }
+        case StreamKind::PermissionDenied: {
+            Activity a;
+            a.kind = ActivityKind::Note;
+            a.title = "A tool was refused";
+            a.detail = e.raw.dump().substr(0, 300);
+            a.success = false;
+            task.append(std::move(a));
+            break;
+        }
+        case StreamKind::Result: {
+            flushText(false);
+            d.outcome.usage.inputTokens += e.usage.inputTokens;
+            d.outcome.usage.outputTokens += e.usage.outputTokens;
+            d.outcome.usage.cachedInputTokens += e.usage.cachedInputTokens;
+            d.outcome.iterations += e.numTurns;
+            if (pending && !d.interrupted) {
+                // A usage limit or a needed sign-in is a pause, never a failure (plan section 6).
+                pausePath(*pending, e.resultText.empty() ? pendingEvent : e);
+                return;
+            }
+            if (e.subtype == "error_max_turns") {
+                Activity a;
+                a.kind = ActivityKind::Note;
+                a.title = "Turn budget reached";
+                a.detail = fmt::format("stopped after {} model turn(s)", e.numTurns);
+                a.success = false;
+                task.append(std::move(a));
+            } else if (e.isError && !d.interrupted) {
+                for (const json& denial : e.permissionDenials) {
+                    log::warn("claude: a tool was refused: {}", denial.dump().substr(0, 300));
+                }
+                rollBackAndFail(e.resultText.empty() ? std::string("Claude Code reported an error") : e.resultText,
+                                "Claude Code failed part-way through, so nothing was left half-applied");
+                return;
+            } else if (!e.isError && !e.resultText.empty()) {
+                d.finalText = e.resultText;
+            }
+            done = true;
+            break;
+        }
+        default: break;
+        }
+    }
+
+    // Success, or a budget stop: read the resulting state back and commit (sections 18 and 33).
+    task.setState(TaskState::Validating);
+    runner_->close(true, d.outcome, {});
+    d.outcome.success = true;
+    d.outcome.summary =
+        d.finalText.empty() ? fmt::format("Finished after {} tool call(s).", d.outcome.toolCalls) : d.finalText;
+    {
+        Activity a;
+        a.kind = ActivityKind::TaskFinished;
+        a.title = "Done";
+        a.detail = d.outcome.summary;
+        task.append(std::move(a));
+    }
+    log::info("ai: {} finished: {} tool call(s), {} turn(s), {} parameter(s) changed, {} in / {} out tokens", task.id(),
+              d.outcome.toolCalls, d.outcome.iterations, d.outcome.changedTargets.size(), d.outcome.usage.inputTokens,
+              d.outcome.usage.outputTokens);
+    if (const auto proposal = task.proposal()) {
+        // A plan is proposed: the task waits for the person, having changed nothing the plan describes. The state is
+        // published LAST (release), so a reader that sees AwaitingApproval also sees the proposal and the outcome.
+        task.holdOutcome(d.outcome);
+        Activity a;
+        a.kind = ActivityKind::Plan;
+        a.title = "Proposed: " + proposal->planId;
+        a.detail = proposal->diff;
+        task.append(std::move(a));
+        task.setState(TaskState::AwaitingApproval);
+        return;
+    }
+    task.finish(d.outcome);
+}
 
 std::shared_ptr<AgentTask> ControlPlane::currentTask() const {
     const std::lock_guard lock(taskMutex_);
@@ -315,7 +684,12 @@ std::shared_ptr<AgentTask> ControlPlane::currentTask() const {
 
 bool ControlPlane::approveCurrentTask() {
     std::shared_ptr<AgentTask> task = currentTask();
-    return task != nullptr && orchestrator_.approve(*task);
+    return task != nullptr && runner_->approve(*task);
+}
+
+bool ControlPlane::rejectCurrentTask() {
+    std::shared_ptr<AgentTask> task = currentTask();
+    return task != nullptr && runner_->reject(*task);
 }
 
 bool ControlPlane::reviseCurrentProposal(ToolContext::Proposal proposal, std::string note) {
@@ -341,21 +715,17 @@ std::shared_ptr<AgentTask> ControlPlane::modifyCurrentTask(std::string followUp)
     if (!proposal) {
         return nullptr;
     }
-    const std::string briefing = fmt::format(
+    auto task = std::make_shared<AgentTask>(followUp);
+    task->setBriefing(fmt::format(
         "This modifies the proposal waiting for approval. Revise that plan -- keep its id '{}' -- and "
         "propose it again with director.propose_plan; change only what the request above asks.\n"
         "The original request: {}\nThe waiting plan:\n{}",
-        proposal->planId, waiting->originalRequest(), proposal->plan.dump());
-    const std::string original = waiting->originalRequest();
-    if (!orchestrator_.reject(*waiting, "superseded: modified by \"" + followUp + "\"")) {
+        proposal->planId, waiting->originalRequest(), proposal->plan.dump()));
+    task->setOriginalRequest(waiting->originalRequest());
+    if (!runner_->reject(*waiting, "superseded: modified by \"" + followUp + "\"")) {
         return nullptr;
     }
-    auto task = submit(std::move(followUp));
-    if (task != nullptr) {
-        task->setBriefing(briefing);
-        task->setOriginalRequest(original);
-    }
-    return task;
+    return start(std::move(task), false);
 }
 
 std::shared_ptr<AgentTask> ControlPlane::regenerateCurrentTask() {
@@ -363,77 +733,143 @@ std::shared_ptr<AgentTask> ControlPlane::regenerateCurrentTask() {
     if (waiting == nullptr || waiting->state() != TaskState::AwaitingApproval) {
         return nullptr;
     }
-    const std::string original = waiting->originalRequest();
     const std::string declined = waiting->proposal() ? waiting->proposal()->planId : std::string();
-    if (!orchestrator_.reject(*waiting, "superseded: regenerated")) {
+    auto task = std::make_shared<AgentTask>(waiting->originalRequest());
+    task->setBriefing(fmt::format("The person asked for this again: the last proposal ('{}') was not what they wanted. "
+                                  "Propose afresh.",
+                                  declined));
+    if (!runner_->reject(*waiting, "superseded: regenerated")) {
         return nullptr;
     }
-    auto task = submit(original);
-    if (task != nullptr) {
-        task->setBriefing(fmt::format("The person asked for this again: the last proposal ('{}') was not what they "
-                                      "wanted. Propose afresh.",
-                                      declined));
-    }
-    return task;
+    return start(std::move(task), false);
 }
 
-bool ControlPlane::rejectCurrentTask() {
+bool ControlPlane::resumeCurrentTask() {
     std::shared_ptr<AgentTask> task = currentTask();
-    return task != nullptr && orchestrator_.reject(*task);
+    if (task == nullptr || task->state() != TaskState::Paused) {
+        return false;
+    }
+    std::shared_ptr<Drive> d;
+    {
+        const std::lock_guard lock(driveMutex_);
+        if (const auto it = drives_.find(task.get()); it != drives_.end()) {
+            d = it->second;
+        }
+    }
+    if (!d) {
+        return false;
+    }
+    const std::optional<TaskPause> pause = task->pause();
+    std::vector<std::string> cut = pause ? pause->cutOff : std::vector<std::string>{};
+    for (std::string& c : runner_->takeCutOff()) {
+        cut.push_back(std::move(c));
+    }
+    std::string list;
+    for (const std::string& c : cut) {
+        list += (list.empty() ? "" : ", ") + c;
+    }
+    const bool signIn = pause && pause->reason == TaskPause::Reason::SignIn;
+    d->message = fmt::format("{}; continue the request.{}",
+                             signIn ? "The Claude account was signed in again" : "Your account changed after a usage limit",
+                             cut.empty() ? std::string(" No tool calls were cut off.")
+                                         : " These tool calls were cut off: " + list + ".");
+    d->interrupted = false;
+    task->setPause(std::nullopt);
+    runner_->release();
+    Activity a;
+    a.kind = ActivityKind::Note;
+    a.title = "Resumed";
+    const std::string account = claude().account;
+    a.detail = account.empty() ? std::string("on the current account") : "on account " + account;
+    task->append(std::move(a));
+    task->setState(TaskState::WaitingForModel);
+    return start(task, true) != nullptr;
+}
+
+bool ControlPlane::stopCurrentTask(bool keepChanges) {
+    std::shared_ptr<AgentTask> task = currentTask();
+    if (task == nullptr || task->state() != TaskState::Paused) {
+        return false;
+    }
+    std::shared_ptr<Drive> d;
+    {
+        const std::lock_guard lock(driveMutex_);
+        if (const auto it = drives_.find(task.get()); it != drives_.end()) {
+            d = it->second;
+            drives_.erase(it);
+        }
+    }
+    TaskOutcome outcome = d ? d->outcome : task->outcome();
+    runner_->close(keepChanges, outcome, "stopped after a usage limit, and undone as one");
+    outcome.success = keepChanges;
+    outcome.cancelled = !keepChanges;
+    outcome.summary = d ? d->finalText : std::string();
+    if (!keepChanges) {
+        outcome.error = "stopped and undone after a usage limit";
+    } else if (outcome.summary.empty()) {
+        outcome.summary = fmt::format("Stopped after a usage limit; {} tool call(s) kept.", outcome.toolCalls);
+    }
+    Activity a;
+    a.kind = ActivityKind::TaskFinished;
+    a.title = keepChanges ? "Stopped, changes kept" : "Stopped, undone";
+    a.detail = keepChanges ? outcome.summary : outcome.error;
+    task->append(std::move(a));
+    task->finish(std::move(outcome));
+    return true;
 }
 
 void ControlPlane::cancelCurrentTask() {
-    // Cancelling a task that is waiting for approval is declining it: its loop has already ended,
-    // so a cancel token would reach nothing.
-    if (std::shared_ptr<AgentTask> task = currentTask();
-        task != nullptr && task->state() == TaskState::AwaitingApproval) {
-        (void)orchestrator_.reject(*task, "cancelled while awaiting approval");
+    std::shared_ptr<AgentTask> task = currentTask();
+    if (task == nullptr) {
         return;
     }
-    const std::lock_guard lock(taskMutex_);
-    if (current_ && !current_->finished()) {
-        current_->requestCancel();
+    // Cancelling a task that waits for approval declines it; one that is Paused is stopped, undone.
+    if (task->state() == TaskState::AwaitingApproval) {
+        (void)runner_->reject(*task, "cancelled while awaiting approval");
+        return;
+    }
+    if (task->state() == TaskState::Paused) {
+        (void)stopCurrentTask(false);
+        return;
+    }
+    if (!task->finished()) {
+        task->requestCancel();
     }
 }
 
 void ControlPlane::clearHistory() {
     const std::lock_guard lock(taskMutex_);
-    // The running task is kept: clearing a conversation must not orphan a worker that is still
-    // mutating the project.
+    // The running task is kept: clearing a conversation must not orphan a worker still mutating the project.
     history_.erase(std::remove_if(history_.begin(), history_.end(),
-                                  [](const std::shared_ptr<AgentTask>& t) {
-                                      return t && t->finished();
-                                  }),
+                                  [](const std::shared_ptr<AgentTask>& t) { return t && t->finished(); }),
                    history_.end());
 }
 
-std::size_t ControlPlane::pump(double budgetMs) { return session_->pump(budgetMs); }
+std::size_t ControlPlane::pump(double budgetMs) {
+    const std::size_t ran = session_->pump(budgetMs);
+    endChildIfDue();
+    return ran;
+}
 
 void ControlPlane::shutdown() {
-    cancelCurrentTask();
-    // Release every worker waiting on the main thread before the engine goes away, or one will
-    // wait for a pump that is never coming and take the shutdown with it.
+    std::shared_ptr<AgentTask> running = currentTask();
+    cancelCurrentTask(); // a paused task is stopped and undone: its transaction is the session's, which is closing
+    // Release every worker waiting on the main thread before the engine goes away, or one will wait for a pump that
+    // is never coming and take the shutdown with it.
     host_->queue().shutdown();
-    // Then *wait* for the running task, bounded. The job body captures `this`, so returning while
-    // it is still inside the agent loop would leave a worker running over a destroyed control
-    // plane. Cancellation plus a shut-down queue makes this prompt: the HTTP client polls the
-    // token and unwinds, and every queued tool call has already been released.
-    std::shared_ptr<AgentTask> running;
-    {
-        const std::lock_guard lock(taskMutex_);
-        running = current_;
+    // Then wait for the running task, bounded: the job body captures `this`.
+    if (running && !running->finished() && running->state() != TaskState::AwaitingApproval) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{15};
+        while (!running->finished() && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds{5});
+        }
+        if (!running->finished()) {
+            log::error("ai: task {} did not stop within 15s of shutdown", running->id());
+        }
     }
-    if (!running || running->finished()) {
-        return;
-    }
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{10};
-    while (!running->finished() && std::chrono::steady_clock::now() < deadline) {
-        std::this_thread::sleep_for(std::chrono::milliseconds{5});
-    }
-    if (!running->finished()) {
-        // Said out loud rather than hidden. If this ever fires it is a bug in cancellation, and a
-        // silent ten-second pause on quit is exactly the kind of thing nobody tracks down.
-        log::error("ai: task {} did not stop within 10s of shutdown", running->id());
+    const std::lock_guard lock(claudeMutex_);
+    if (claude_) {
+        claude_->stop(); // the child ends on quit
     }
 }
 

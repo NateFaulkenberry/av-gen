@@ -165,11 +165,11 @@ struct AppOptions {
     int uiAbBlocks = 4;    // passes over the whole arm list
     int uiAbSettle = 12;   // frames discarded after each switch: an arm must not be charged for
                            // the deferral, the resize or the first-use pipeline of its predecessor
-    // The AI control plane (ADR-094). `--ai-prompt` runs one task at start-up against whatever
-    // provider Settings has configured; `--ai-script` swaps in a scripted provider so the whole
-    // path -- context, agent loop, main-thread dispatch, transaction, validation -- can be run and
-    // diffed deterministically without a key or a network. The script replaces only the model's
-    // judgement: every tool it calls is the real tool against the real engine.
+    // The AI control plane (ADR-094, U-20). `--ai-prompt` runs one task at start-up with Claude Code on
+    // the signed-in account; `--ai-script` runs the test build's fake `claude` with a script, so the
+    // whole path -- the child, the attach endpoint, the relay, the tool runner, the transaction -- can
+    // be run and diffed deterministically without an account or a network. The script replaces only
+    // the model's judgement: every tool it calls is the real tool against the real engine.
     std::string aiPrompt;
     std::optional<std::filesystem::path> aiScript;
     float canvasScale = 1.0f; // --canvas-scale: the world's share of the canvas's pixels
@@ -256,7 +256,7 @@ struct AppOptions {
     // Focus rather than a layout change: a panel raised this way is the panel the user would see
     // after clicking its tab, in the layout they actually have, rather than one torn out of it.
     std::vector<std::string> captureUiPanels;
-    // ADR-2298: Studio surfaces to open before the capture: `settings:<section>` (general, rendering, claude, ai,
+    // ADR-2298: Studio surfaces to open before the capture: `settings:<section>` (general, rendering, claude,
     // advanced), `account-menu`, and `sign-in:<label>` (starts that account's sign-in, as its button does).
     std::vector<std::string> captureUiOpen;
     // ADR-2293: the workspace to land in once the project opens ("overview" ... "advanced"); empty: the landing rules.
@@ -965,6 +965,8 @@ private:
     // `lodIndex` buffer. Empty unless the overlay is on: it is a blocking readback per scattered
     // object and it belongs to the frame owner to decide when that is worth paying for.
     void initControlPlane(api::SessionOptions session);
+    // U-20: points the control plane at Claude Code and the active account from `settings_.claude`.
+    void applyClaudeSettings();
     // ADR-2268: the operator session, its client, poller, job feed and the shared store. `readRoots`: what it may read.
     void initOperatorSession(const std::vector<std::filesystem::path>& readRoots);
     // Once a frame, after the host queue is pumped: deliver results, poll session.info, refresh the jobs, the store.

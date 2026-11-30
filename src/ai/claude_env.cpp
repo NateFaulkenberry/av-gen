@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+extern char** environ; // NOLINT
+
 namespace avgen::ai::claude_env {
 
 const std::vector<std::string>& scrubbedVariables() {
@@ -43,6 +45,56 @@ Result<std::vector<std::string>> accountEnvironment(const std::filesystem::path&
     }
     env.push_back("CLAUDE_CONFIG_DIR=" + configDir.string());
     return env;
+}
+
+namespace {
+
+std::string_view nameOf(std::string_view entry) {
+    const std::size_t eq = entry.find('=');
+    return eq == std::string_view::npos ? entry : entry.substr(0, eq);
+}
+
+} // namespace
+
+Result<std::vector<std::string>> accountEnvironment(const std::filesystem::path& configDir,
+                                                    const std::vector<std::string>& baseEnv,
+                                                    const SessionVariables& session) {
+    const std::string& project = session.projectDirName;
+    if (!project.empty() && (project.find('/') != std::string::npos || project == "." || project == "..")) {
+        return fail("claude: the project name '{}' is not one path component", project);
+    }
+    auto env = accountEnvironment(configDir, baseEnv);
+    if (!env) {
+        return env;
+    }
+    if (!project.empty()) {
+        env->push_back("CLAUDE_CODE_PROJECT_DIR_NAME=" + project);
+    }
+    for (const auto& [name, value] : session.extra) {
+        if (name.empty() || name.find('=') != std::string::npos || isScrubbed(name)) {
+            continue;
+        }
+        std::erase_if(*env, [&](const std::string& e) { return nameOf(e) == name; });
+        env->push_back(name + "=" + value);
+    }
+    return env;
+}
+
+std::vector<std::string> processEnvironment() {
+    std::vector<std::string> out;
+    for (char** e = environ; e != nullptr && *e != nullptr; ++e) {
+        out.emplace_back(*e);
+    }
+    return out;
+}
+
+std::string environmentValue(const std::vector<std::string>& env, std::string_view name) {
+    for (const std::string& entry : env) {
+        if (nameOf(entry) == name) {
+            return entry.substr(name.size() + 1);
+        }
+    }
+    return {};
 }
 
 } // namespace avgen::ai::claude_env

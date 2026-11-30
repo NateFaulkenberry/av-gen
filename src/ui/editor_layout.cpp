@@ -91,7 +91,7 @@ constexpr std::array<EditorPanel, 23> kPanels{{
     {"Director", "Director", DockRegion::Right, false,
      "a proposed plan: what can and cannot be done, what it would change, and Preview / Accept / Reject"},
     {"Settings", "Settings", DockRegion::Right, false,
-     "application settings: rendering, AI providers and credentials"},
+     "application settings: rendering and the Claude account the assistant runs on"},
     // The Dear ImGui widget gallery used to be listed here. Removed at the owner's request: it is a
     // demo of the UI toolkit rather than a part of this application, it is the one panel in the View
     // menu that does nothing for the work, and a floating window of unrelated widgets turning up in

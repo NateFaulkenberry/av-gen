@@ -197,7 +197,7 @@ void CreateWorkspace::send() {
 
 void CreateWorkspace::stop() {
     if (plane != nullptr && stopGate(composerFacts()).enabled()) {
-        // Reaches the provider request and the queued tool calls; what the task changed is rolled back together.
+        // Reaches the running tool call and Claude Code's turn; what the task changed is rolled back together.
         plane->cancelCurrentTask();
         status_ = "Stopping; what it changed so far is rolled back";
     }
@@ -354,7 +354,7 @@ void CreateWorkspace::drawNotConfigured(bool compact) {
         ImGui::TextUnformatted(kit::icon::kAgent);
         ImGui::PopStyleColor();
         ImGui::SameLine();
-        ImGui::TextUnformatted("Connect an AI provider to send requests.");
+        ImGui::TextUnformatted("Sign in to a Claude account to send requests.");
         ImGui::SameLine();
         muted(reason.empty() ? std::string_view{} : std::string_view(reason));
         if (plane != nullptr) {
@@ -365,10 +365,10 @@ void CreateWorkspace::drawNotConfigured(bool compact) {
         }
         return;
     }
-    kit::emptyState(kit::icon::kAgent, "Connect an AI provider",
+    kit::emptyState(kit::icon::kAgent, "Sign in to Claude",
                     "Create sends your requests to an assistant that changes the project for you, one iteration at "
-                    "a time. Add a provider and its key in Settings > AI; nothing is sent until you do. You can "
-                    "still edit by hand in Edit and Advanced.");
+                    "a time. It runs Claude Code on your own Claude account: sign in under Settings > Claude; "
+                    "nothing is sent until you do. You can still edit by hand in Edit and Advanced.");
     const float w = 200.0f;
     ImGui::SetCursorPosX(std::max(0.0f, (ImGui::GetWindowWidth() - w) * 0.5f));
     if (plane != nullptr) {
@@ -642,9 +642,9 @@ void CreateWorkspace::drawComposer() {
         muted(status_);
     } else if (facts.taskRunning) {
         muted("An iteration is running. Your next request is kept here until it finishes.");
-    } else if (const auto& s = plane->settings(); const ai::ProviderConfig* active = s.find(s.activeProvider)) {
-        muted(fmt::format("{}{}{}", active->displayName.empty() ? s.activeProvider : active->displayName,
-                          active->model.empty() ? "" : " \xc2\xb7 ", active->model));
+    } else if (const ai::ClaudeSetup setup = plane->claude(); !setup.account.empty()) {
+        muted(fmt::format("Runs Claude Code on {}{}{}", setup.account, setup.model.empty() ? "" : " \xc2\xb7 ",
+                          setup.model));
     }
     ImGui::End();
 }

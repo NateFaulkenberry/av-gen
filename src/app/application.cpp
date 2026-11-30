@@ -22,7 +22,6 @@
 #include "pathtrace/trace_job.hpp"
 #include "labs/overlays.hpp"
 
-#include "ai/scripted_provider.hpp"
 
 #include "app/asset_browser.hpp"
 #include "app/camera_director.hpp"
@@ -291,9 +290,10 @@ std::string usageText() {
            "                      (a diagnostic; headless runs use --range)\n"
            "  --frames <n>        exit after n frames\n"
            "  --stress <seed>     apply random slider-like actions every frame (seek, params, routes, volume)\n"
-           "  --ai-prompt <text>  run one AI task at start-up against the configured provider\n"
-           "  --ai-script <file>  run the AI control plane against a scripted provider (JSON with a\n"
-           "                      'turns' array). Deterministic: no key, no network, real tools\n"
+           "  --ai-prompt <text>  run one AI task at start-up with Claude Code, on the signed-in account\n"
+           "  --ai-script <file>  run the AI control plane against the test build's fake claude, which\n"
+           "                      plays a script (JSON with a 'turns' array). Deterministic: no account,\n"
+           "                      no network, real tools\n"
            "  --ui-script <arms>  drive the editor with a repeatable interaction: comma-separated from\n"
            "                      hover,sliders,panels,select,scrub,camera,tabs,edit,strip,gizmo,box,\n"
            "                      star,click,drag,\n"
@@ -374,7 +374,7 @@ std::string usageText() {
            "  --capture-ui-panel <a,b>  open and raise these panels first, so a closed or\n"
            "                      tab-buried panel can be photographed; last named ends up on top\n"
            "  --capture-ui-open <a,b>  open Studio surfaces first: settings:<section> (general,\n"
-           "                      rendering, claude, ai, advanced), account-menu, sign-in:<label>\n"
+           "                      rendering, claude, advanced), account-menu, sign-in:<label>\n"
            "  --capture-ui-stay   keep running after the capture instead of quitting\n"
            "  --open-sequence <a;b;...>  open these in turn, every --open-every <n> frames (60):\n"
            "                      lab:<key>, example:<menu name> or a path; logs process memory\n"
@@ -1524,12 +1524,55 @@ void Application::initControlPlane(api::SessionOptions session) {
     // ADR-1106/1113: the performance tools run this executable's --live-profile on a scratch copy. Installed in every
     // session (a headless --ai-script run too), so the tools are reachable wherever the control plane is.
     ai_->setProfileHook(makeProfileHook(executablePath_, std::filesystem::temp_directory_path() / "avgen-liveprofile"));
-    ai_->settings() = settings_.ai;
-    if (auto r = ai_->applySettings(); !r) {
-        // Not an error: "no provider configured" is the ordinary state (ADR-065), and saying so at
-        // info level is the difference between a feature that is off and a feature that is broken.
-        log::info("ai: {}", r.error().message);
+    // U-20: the assistant is Claude Code, which reaches this engine through the attach endpoint and the relay this
+    // executable runs (`avgen mcp --attach`).
+    {
+        // Absolute: Claude Code starts the relay from the project folder, not from here.
+        std::error_code ec;
+        ai_->setRelay(std::filesystem::absolute(executablePath_, ec).lexically_normal(), {"mcp", "--attach"});
     }
+    applyClaudeSettings();
+    if (!ai_->configured()) {
+        // Not an error: no Claude account is the ordinary state (ADR-065), and saying so at info level is the
+        // difference between a feature that is off and a feature that is broken.
+        log::info("ai: {}", ai_->unconfiguredReason());
+    }
+}
+
+void Application::applyClaudeSettings() {
+    if (ai_ == nullptr) {
+        return;
+    }
+    // U-20 (ADR-2322): the assistant runs on the active account of Studio's Claude accounts (ADR-2298): that account's
+    // own CLAUDE_CONFIG_DIR under the preferences, made and signed in by ClaudeAccounts. This only points the plane at
+    // it. Never the Mac's default ~/.claude login, and never a credential. Called again whenever the settings are
+    // saved, so a switch of account applies to the next message.
+    const claude::ClaudeSettings& c = settings_.claude;
+    const std::filesystem::path prefs = platform::preferencesDirectory();
+    ai::ClaudeSetup setup;
+    const char* path = std::getenv("PATH");
+    const char* home = std::getenv("HOME");
+    setup.executable = claude::locateClaude(c.executable, path != nullptr ? path : "",
+                                            home != nullptr ? std::filesystem::path(home) : std::filesystem::path{})
+                           .path;
+    if (!c.activeAccount.empty() && c.find(c.activeAccount) != nullptr && !prefs.empty()) {
+        const std::filesystem::path folder = claude::accountDir(prefs, c.activeAccount);
+        std::error_code ec;
+        if (std::filesystem::is_directory(folder, ec)) {
+            setup.configDir = folder;
+            setup.account = c.activeAccount;
+        }
+    }
+    if (!prefs.empty()) {
+        setup.transcriptsDir = claude::transcriptsDir(prefs);
+    }
+    setup.model = c.model;
+    setup.effort = c.effort;
+    if (const ai::ClaudeSetup now = ai_->claude(); now.executable.filename() == "avgen_fake_claude") {
+        return; // an --ai-script run keeps its stand-in
+    }
+    ai_->setClaude(std::move(setup));
+    ai_->setLimits(ai::TaskLimits{c.limits.maxIterations, c.limits.maxToolCalls, c.limits.maxSeconds});
 }
 
 void Application::initOperatorSession(const std::vector<std::filesystem::path>& readRoots) {
@@ -1950,17 +1993,53 @@ int Application::runAiTask() {
         log::error("ai: no control plane in this session");
         return 7;
     }
+    struct ScratchFolder {
+        std::filesystem::path path;
+        ~ScratchFolder() {
+            std::error_code ec;
+            if (!path.empty()) {
+                std::filesystem::remove_all(path, ec);
+            }
+        }
+    } scriptConfig;
     if (options_.aiScript) {
-        // The scripted provider (§52's one permitted mock). Every tool it calls is the real tool
-        // against the real engine; only the model's judgement is replaced, which is what makes a
-        // run of this repeatable and diffable.
-        auto turns = ai::ScriptedProvider::loadScript(*options_.aiScript);
-        if (!turns) {
-            log::error("ai script: {}", turns.error().message);
+        // U-20: the scripted run drives the real bridge -- a `claude` child, the attach endpoint, the relay, the tool
+        // runner, the transaction -- with the test build's fake `claude` (tests/tools/fake_claude.cpp) playing the
+        // script in place of the model. Every tool it calls is the real tool against the real engine; only the
+        // model's judgement is replaced. The fake is found from AVGEN_FAKE_CLAUDE, or in the build's tests/ folder.
+        std::error_code ec;
+        const std::filesystem::path script = std::filesystem::absolute(*options_.aiScript, ec);
+        if (!std::filesystem::is_regular_file(script, ec)) {
+            log::error("ai script: cannot open '{}'", options_.aiScript->string());
             return 7;
         }
-        ai_->setProvider(std::make_shared<ai::ScriptedProvider>(std::move(*turns)));
-        log::info("ai: scripted provider from {}", options_.aiScript->string());
+        std::filesystem::path fake;
+        if (const char* env = std::getenv("AVGEN_FAKE_CLAUDE"); env != nullptr && *env != '\0') {
+            fake = env;
+        } else {
+            std::filesystem::path dir = executablePath_.parent_path();
+            for (int up = 0; up < 4 && !dir.empty() && fake.empty(); ++up, dir = dir.parent_path()) {
+                if (const auto candidate = dir / "tests" / "avgen_fake_claude"; std::filesystem::is_regular_file(candidate, ec)) {
+                    fake = candidate;
+                }
+            }
+        }
+        fake = std::filesystem::absolute(fake, ec).lexically_normal();
+        if (fake.empty() || !std::filesystem::is_regular_file(fake, ec)) {
+            log::error("ai script: the test build's fake claude (avgen_fake_claude) was not found; build the tests, or "
+                       "set AVGEN_FAKE_CLAUDE");
+            return 7;
+        }
+        // A throwaway account folder: the fake needs no account, and no run of it touches a real one.
+        scriptConfig.path = std::filesystem::temp_directory_path(ec) / fmt::format("avgen-ai-script-{}", ::getpid());
+        std::filesystem::create_directories(scriptConfig.path, ec);
+        ai::ClaudeSetup setup;
+        setup.executable = fake;
+        setup.configDir = scriptConfig.path;
+        setup.account = "script";
+        setup.extraEnvironment = {{"AVGEN_FAKE_CLAUDE_SCRIPT", script.string()}};
+        ai_->setClaude(std::move(setup));
+        log::info("ai: scripted run of {} through {}", script.string(), fake.string());
     }
     const std::string prompt =
         options_.aiPrompt.empty() ? std::string("follow the script") : options_.aiPrompt;
@@ -1973,13 +2052,14 @@ int Application::runAiTask() {
     // This thread is the main thread, so it is the one that must service the queue -- exactly as
     // the frame loop does. Blocking here is correct for a batch flag and is why the flag exists.
     const auto deadline = std::chrono::steady_clock::now() +
-                          std::chrono::duration<double>(ai_->settings().limits.maxSeconds + 30.0);
+                          std::chrono::duration<double>(ai_->limits().maxSeconds + 30.0);
     std::size_t reported = 0;
     // A Director proposal waits for the person (ADR-757) and is not a terminal state: a batch run
     // stops there and hands the proposal to the session -- the Director panel shows it, and
     // `--capture-ui` photographs it -- rather than waiting out the deadline and cancelling it.
     const auto waiting = [&] { return task->state() == ai::TaskState::AwaitingApproval; };
-    while (!task->finished() && !waiting()) {
+    const auto paused = [&] { return task->state() == ai::TaskState::Paused; };
+    while (!task->finished() && !waiting() && !paused()) {
         ai_->pump();
         const std::vector<ai::Activity> activities = task->activities();
         for (std::size_t i = reported; i < activities.size(); ++i) {
@@ -2002,6 +2082,13 @@ int Application::runAiTask() {
     if (waiting()) {
         log::info("ai: a plan is proposed and waiting for approval; nothing has been changed");
         return 0;
+    }
+    if (paused()) {
+        // A usage limit or a needed sign-in: a batch run has nobody to resume it, so it stops and undoes.
+        const auto pause = task->pause();
+        log::error("ai: paused: {}; the request is undone", pause ? pause->message : std::string("usage limit"));
+        (void)ai_->stopCurrentTask(false);
+        return 7;
     }
     const ai::TaskOutcome outcome = task->outcome();
     for (const std::string& target : outcome.changedTargets) {
@@ -2059,7 +2146,7 @@ void Application::serviceClaudeAccounts() {
             const std::string section = what.substr(9);
             static const std::pair<const char*, ui::SettingsPanel::Section> kSections[] = {
                 {"general", ui::SettingsPanel::Section::General}, {"rendering", ui::SettingsPanel::Section::Rendering},
-                {"claude", ui::SettingsPanel::Section::Claude},   {"ai", ui::SettingsPanel::Section::Ai},
+                {"claude", ui::SettingsPanel::Section::Claude},
                 {"advanced", ui::SettingsPanel::Section::Advanced}};
             for (const auto& [name, id] : kSections) {
                 if (section == name) {
@@ -2083,11 +2170,9 @@ void Application::serviceClaudeAccounts() {
 }
 
 void Application::saveSettings() {
+    applyClaudeSettings(); // U-20: an account switch, a new path or a sign-in applies to the assistant's next message
     if (settingsPath_.empty()) {
         return;
-    }
-    if (ai_) {
-        settings_.ai = ai_->settings();
     }
     if (panel_) {
         settings_.canvasRenderScale = panel_->canvasRenderScale;
@@ -2368,10 +2453,9 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
     }
     if (options.headless) {
         // A headless run gets a control plane too, so `--ai-script` and `--ai-prompt` work without
-        // a window. It *reads* the settings file -- an operator who configured a provider in the
-        // app expects a batch run to use it -- and never writes one, because a render has no
-        // business changing the user's configuration. The credential still comes from the keychain
-        // or, on a machine where that cannot be read, from AVGEN_AI_<PROVIDER>_KEY.
+        // a window. It *reads* the settings file -- an operator who signed in to a Claude account in
+        // the app expects a batch run to use it -- and never writes one, because a render has no
+        // business changing the user's configuration.
         settingsPath_ = AppSettings::pathIn(platform::preferencesDirectory());
         jobs_ = std::make_unique<JobSystem>(2);
         // Today's headless roots: none. The open project's folder is the one place it reads and writes
@@ -2603,7 +2687,6 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             panel_->director.stills.note = "rendering stills...";
             panel_->director.stills.task = task;
         };
-        panel_->settings.plane = ai_.get();
         panel_->settings.settings = &settings_;
         // ADR-2298: the Claude accounts. Each account is a Claude Code folder under the preferences directory
         // (AVGEN_PREFS_DIR overrides it); no preferences folder, no accounts.
@@ -2629,9 +2712,9 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         panel_->settings.settingsFile = settingsPath_.generic_string();
         panel_->settings.onChanged = [this] { saveSettings(); };
         panel_->ai.onOpenSettings = [this] {
-            // Open the Settings panel on the AI section, which is the navigation §46 asks for when
+            // Open the Settings panel on the Claude section, which is the navigation section 46 asks for when
             // nothing is configured.
-            panel_->settings.show(ui::SettingsPanel::Section::Ai);
+            panel_->settings.show(ui::SettingsPanel::Section::Claude);
             if (bool* slot = panel_->layout().slot("Settings"); slot != nullptr) {
                 *slot = true;
             }

@@ -5,10 +5,11 @@
 // The rule §29 sets is: do not send the entire project on every request. The layering it asks for
 // is implemented here as two functions with different lifetimes:
 //
-//   - **`systemPrompt`** is *static product knowledge*: what AV Gen is, how its pipeline is
+//   - **`claudeRoleText`** is *static product knowledge*: what AV Gen is, how its pipeline is
 //     arranged, what a parameter is, how modulation and the timeline relate, what the agent is
-//     expected to do and not do. It changes only when the tool surface changes, which makes it the
-//     stable prefix a provider's prompt cache can hold.
+//     expected to do and not do. U-20: it is Claude Code's --append-system-prompt, which Claude
+//     Code records on a session's first request and reuses on resume, so it never changes; the
+//     tools themselves reach the model through MCP's tools/list.
 //
 //   - **`ambientContext`** is *dynamic state provided automatically*: the handful of facts the
 //     agent would otherwise waste a turn asking for -- scene kind, node count, parameter count,
@@ -32,15 +33,14 @@ class Engine;
 
 namespace avgen::ai {
 
-// The stable half. Generated from the registry rather than written out by hand, so a tool added to
-// `engine_tools.cpp` is described to the model from its own definition and there is no second copy
-// of its description to drift (§24).
-[[nodiscard]] std::string systemPrompt(const ToolRegistry& registry);
+// The stable half: AV Gen's role text for Claude Code's --append-system-prompt. Fixed (the tool
+// descriptions come from the registry through MCP, so there is no second copy to drift, section 24).
+[[nodiscard]] std::string claudeRoleText();
 
-// The volatile half, small and bounded. Sent with the first user turn of a task.
+// The volatile half, small and bounded. Sent with every user message (U-20: the briefing).
 [[nodiscard]] nlohmann::json ambientContext(const app::Engine& engine);
 
-// The first user message: the prompt, plus the ambient context as a compact block.
+// A user message: the request (and its briefing), plus the ambient context as a compact block.
 [[nodiscard]] std::string composeUserTurn(const std::string& prompt,
                                           const nlohmann::json& ambient);
 

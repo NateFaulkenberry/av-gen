@@ -94,6 +94,15 @@ nlohmann::json outcomeRecord(const JournalOutcome& o) {
     return j;
 }
 
+nlohmann::json sessionRecord(const JournalSession& session) {
+    nlohmann::json j{{"v", kJournalVersion}, {"type", "session"}, {"claudeSession", session.claudeSession}};
+    if (!session.account.empty()) {
+        j["account"] = session.account;
+    }
+    j["at"] = session.at;
+    return j;
+}
+
 std::optional<JournalOutcome> parseOutcome(const nlohmann::json& j) {
     if (!j.is_object() || stringOr(j, "type") != "outcome") {
         return std::nullopt;
@@ -180,6 +189,18 @@ JournalState foldJournal(std::string_view text) {
             } else {
                 state.iterations.push_back(std::move(it));
             }
+            ++r.records;
+        } else if (type == "session") {
+            // U-20: the Claude Code conversation this project's assistant continues. The last one wins.
+            JournalSession session;
+            session.claudeSession = stringOr(j, "claudeSession");
+            session.account = stringOr(j, "account");
+            session.at = stringOr(j, "at");
+            if (session.claudeSession.empty()) {
+                ++r.invalid;
+                continue;
+            }
+            state.session = std::move(session);
             ++r.records;
         } else if (type == "outcome") {
             auto o = parseOutcome(j);

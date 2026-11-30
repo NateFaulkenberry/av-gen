@@ -8,7 +8,7 @@
 // claims to restore, and that the AI path now records every domain rather than parameters only.
 
 #include "ai/control_plane.hpp"
-#include "ai/scripted_provider.hpp"
+#include "integration/fake_claude_rig.hpp"
 #include "app/ai_edit_sink.hpp"
 #include "app/edit_capture.hpp"
 #include "app/edit_system.hpp"
@@ -257,8 +257,8 @@ TEST_CASE("a camera that only moved is a parameter edit, not a new camera collec
 
 namespace {
 
-ai::ToolCall call(std::string id, std::string name, json args) {
-    return ai::ToolCall{std::move(id), std::move(name), std::move(args)};
+fake::Call call(std::string id, std::string name, json args) {
+    return fake::Call{std::move(id), std::move(name), std::move(args)};
 }
 
 } // namespace
@@ -273,23 +273,22 @@ TEST_CASE("an AI task that adds a shot, a marker and a keyframe is one undo on t
     engine.params().add(
         params::ParamDesc<float>{.path = "test/gain", .defaultValue = 1.0f, .hardMin = 0.0f, .hardMax = 10.0f});
     app::JobSystem jobs{2};
+    fake::Rig rig;
     ai::ControlPlane plane{engine, &jobs};
-    plane.setCredentialStore(std::make_unique<ai::MemoryCredentialStore>());
+    rig.apply(plane);
     app::EditSystem edits;
     app::EditHistoryTransactionSink sink(engine, edits, plane.transactionSink());
     plane.setTransactionSink(&sink);
     const Documents before = Documents::of(engine);
 
-    plane.setProvider(std::make_shared<ai::ScriptedProvider>(std::vector<ai::ScriptedTurn>{
-        ai::ScriptedTurn{"Adding the shot, its peak marker and a gain ramp.",
+    rig.script(std::vector<fake::Turn>{
+        fake::Turn{"Adding the shot, its peak marker and a gain ramp.",
                          {call("c1", "sequence.add_shot", json{{"name", "rook-umbra"}, {"start", 90.0}, {"duration", 5.0}}),
                           call("c2", "sequence.add_marker",
                                json{{"name", "rook.jump_peak"}, {"time", 92.55}, {"kind", "cue"}}),
-                          call("c3", "sequencer.add_keyframe", json{{"target", "test/gain"}, {"time", 92.0}, {"value", 3.0}})},
-                         ai::StopReason::EndTurn,
-                         {}},
-        ai::ScriptedTurn{"Done.", {}, ai::StopReason::EndTurn, {}},
-    }));
+                          call("c3", "sequencer.add_keyframe", json{{"target", "test/gain"}, {"time", 92.0}, {"value", 3.0}})}},
+        fake::Turn{"Done.", {}},
+    });
     auto task = plane.submit("at 1:30 add the rook shot");
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
     while (!task->finished() && std::chrono::steady_clock::now() < deadline) {

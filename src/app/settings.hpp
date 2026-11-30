@@ -18,14 +18,15 @@
 //
 // ## The storage rule that matters
 //
-// §35: conversation history belongs to a project or session; credentials belong to global
-// settings; **never mix those storage domains**. This file is the global half, and it is also
-// where the "no secrets in files" rule is finally enforced -- `ai::ProviderConfig` has no field
-// for a secret and `ProviderConfig::fromJson` refuses a document that carries one, so a settings
-// file cannot acquire a credential even by hand-editing without the load failing loudly.
+// Section 35: conversation history belongs to a project or session; configuration belongs to global
+// settings; **never mix those storage domains**. This file is the global half, and it is also where
+// the "no secrets in files" rule is enforced -- AV Gen holds no credential at all (Claude Code keeps
+// its own sign-in, per account folder), `claude::ClaudeSettings` has no field for one, and its
+// `fromJson` refuses a document that carries one, so a settings file cannot acquire a credential even
+// by hand-editing without the load failing loudly.
 //
-// A project file carries none of this. Opening someone else's project cannot change which provider
-// you use, and cannot carry a key.
+// A project file carries none of this. Opening someone else's project cannot change which account
+// you use, and cannot carry a credential.
 
 #include "ai/control_plane.hpp"
 #include "app/claude_accounts.hpp"
@@ -161,14 +162,12 @@ struct AppSettings {
         bool manualOnly = false;
     } studio;
 
-    // ---- claude (ADR-2298) ----
-    // The Claude accounts: Claude Code's path, the account ids and labels, and the active one. Ids and labels only:
-    // each account's sign-in is Claude Code's own, in its folder under the preferences directory, and the reader
-    // refuses anything token-shaped. The assistant does not use the active account until C0.3.
+    // ---- claude (ADR-2298; U-20, ADR-2322) ----
+    // The Claude accounts: Claude Code's path, the account ids and labels, and the active one, plus the assistant's
+    // model, effort and limits. Ids and labels only: each account's sign-in is Claude Code's own, in its folder under
+    // the preferences directory, and the reader refuses anything token-shaped. The assistant runs on the active
+    // account. The old `ai` provider section is dropped on read with a log line (no compatibility, ADR-441's rule).
     claude::ClaudeSettings claude;
-
-    // ---- ai ----
-    ai::AiSettings ai;
 
     [[nodiscard]] nlohmann::json toJson() const;
     [[nodiscard]] static Result<AppSettings> fromJson(const nlohmann::json& doc);

@@ -1,82 +1,50 @@
 #pragma once
 
-// The agent loop (ADR-094, spec §3/§9/§10/§26/§27/§28, addendum §15).
+// An assistant task, as the UI reads it (ADR-094; U-20).
 //
-// ## The loop, made explicit
+// A task is one request the person made: one Create iteration. Since U-20 the model's loop is Claude Code's (a
+// `claude -p` child, ai/claude_session), the tool calls run through Studio's ToolRunner (ai/tool_runner), and the
+// ControlPlane drives the iteration between them. What the UI sees is unchanged: a state, a stream of structured
+// activities, and an outcome -- never the model's private reasoning, and never parsed prose (spec section 9).
 //
-//   GatherContext -> ModelTurn -> tool calls? -> (yes: ExecuteTools -> ToolResults -> ModelTurn
-//                                                 no:  Validate -> Commit -> FinalResponse)
+// ## Transactions
 //
-// Addendum §15 asks for the state machine to be explicit rather than buried in a large function,
-// and `TaskState` is that: every transition is published as an `Activity`, so the panel shows
-// structured progress rather than a spinner, and shows it *without parsing model text*. §9 is
-// specific that the UI must not scrape prose to find out what is happening, and this is why.
-//
-// ## What the user is shown, and what they are not
-//
-// Shown: the state, the plan the model wrote as its first text, every tool call with its
-// human-readable description, duration and outcome, and a final summary of what changed. Not
-// shown: private model reasoning. Addendum §14 is explicit -- expose structured execution state,
-// not raw chain-of-thought -- and building the UI on the latter would make it depend on a thing
-// providers are entitled to stop returning.
-//
-// ## Transactions and the loop
-//
-// The orchestrator is a client of `api::Session` like any other (ADR-2153): every tool call is
-// `session.call`, and the task's transaction is the session's explicit transaction --
-// `transaction.begin` on the first mutating tool, `transaction.commit` or `transaction.rollback` at
-// the end. Its calls pass `Irreversible::Accept`, because an assistant task has always been able to mix
-// a parameter edit with a save or an import; the transaction is then partial, and says so.
-//
-// One transaction per task, opened before the first tool that mutates anything and closed once.
-// Not one per tool call: the user asked for one thing, and undoing "make the scene cinematic"
-// halfway is not an outcome anybody wants. It is opened lazily so a purely inspective task ("what
-// is in this scene?") takes no snapshot at all.
-//
-// Rollback happens on: a provider error after mutations, cancellation, budget exhaustion with work
-// in flight, and an unhandled failure. It does **not** happen because a single tool returned an
-// error -- a structured tool error is information the agent is expected to recover from, and
-// rolling back the whole task because one call had a typo in a parameter path would make the agent
-// unable to correct itself (§25, §42's failure case).
+// One transaction per iteration, opened lazily before the first tool that mutates anything (an inspection costs
+// nothing), committed when the iteration's `result` arrives, rolled back on Stop or failure. A single tool error does
+// not roll anything back: it is information the agent recovers from. A usage limit does not either: the iteration is
+// Paused with its transaction still open, and the person decides (resume on another account, keep, or undo).
 //
 // ## Budgets
 //
-// §55: the agent must never silently make unlimited modifications. Iterations, tool calls and wall
-// time are all capped; hitting a cap ends the task with a report of what was done, not silently.
+// Section 55: the agent must never silently make unlimited modifications. Tool calls and wall time are capped by the
+// ToolRunner and the ControlPlane; model turns by Claude Code's --max-turns. Hitting a cap ends the iteration with a
+// report of what was done.
 
-#include "ai/context.hpp"
-#include "ai/main_thread_queue.hpp"
-#include "ai/provider.hpp"
 #include "ai/tool_api.hpp"
 #include "ai/tool_context.hpp"
-#include "ai/transaction.hpp"
+
+#include <nlohmann/json.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
-#include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
-namespace avgen::app {
-class Engine;
-} // namespace avgen::app
-
-namespace avgen::api {
-class Session;
-} // namespace avgen::api
-
 namespace avgen::ai {
 
-// addendum §15's states, and the Director's approval gate (spec §19, ADR-757):
+// addendum section 15's states, and the Director's approval gate (spec section 19, ADR-757):
 //
 //   Preparing -> WaitingForModel <-> ExecutingTools -> Validating -> Completed
-//                                                    \-> AwaitingApproval -> Committing -> Completed
-//                                                                        \-> Rejected
+//                         \                          \-> AwaitingApproval -> Committing -> Completed
+//                          \-> Paused (a usage limit, a sign-in)          \-> Rejected
 //
-// A task whose model proposed a plan (`director.propose_plan`) does not finish: it waits, having
-// changed nothing, until the person approves -- the commit then runs on the main thread in one
-// transaction and is verified -- or rejects, which changes nothing at all.
+// A task whose model proposed a plan (`director.propose_plan`) does not finish: it waits, having changed nothing,
+// until the person approves -- the commit then runs on the main thread in one transaction and is verified -- or
+// rejects, which changes nothing at all. A Paused task is not finished either: its transaction is open and the
+// person resumes it or stops it (ControlPlane::resumeCurrentTask, stopCurrentTask).
 enum class TaskState : std::uint8_t {
     Idle,
     Preparing,        // gathering context
@@ -90,9 +58,32 @@ enum class TaskState : std::uint8_t {
     Failed,
     Cancelled,
     Rejected,         // the person said no; the project is as it was
+    Paused,           // U-20: a usage limit or a needed sign-in; the transaction stays open
 };
 [[nodiscard]] const char* taskStateName(TaskState state);
 [[nodiscard]] bool taskStateIsTerminal(TaskState state);
+
+// Token counts, as Claude Code's `result` reports them.
+struct Usage {
+    std::uint64_t inputTokens = 0;
+    std::uint64_t outputTokens = 0;
+    std::uint64_t cachedInputTokens = 0;
+
+    Usage& operator+=(const Usage& other);
+    [[nodiscard]] nlohmann::json toJson() const;
+};
+
+// Why a task is Paused (U-20; the Claude accounts plan, section 6).
+struct TaskPause {
+    enum class Reason : std::uint8_t { UsageLimit, SignIn };
+    Reason reason = Reason::UsageLimit;
+    std::string account;       // the account that hit it
+    std::string message;       // Claude Code's own words ("You've hit your weekly limit · resets 3am ...")
+    std::optional<double> resetsAt; // seconds since the epoch, when the stream said
+    std::string rateLimitType; // "seven_day", ...
+    std::vector<std::string> cutOff; // tool calls refused or cut short by the pause
+};
+[[nodiscard]] const char* taskPauseReasonName(TaskPause::Reason reason);
 
 enum class ActivityKind : std::uint8_t {
     TaskStarted,
@@ -121,10 +112,13 @@ struct Activity {
     bool success = true;
     int iteration = 0;
     float progress = -1.0f; // < 0 when the step cannot measure itself (app::JobStatus's rule)
+    // U-20: the agent role whose connection made the call ("avgen"; one MCP server entry per role). Empty for the
+    // iteration's own steps.
+    std::string agent;
 };
 
 struct TaskLimits {
-    int maxIterations = 12;   // model turns
+    int maxIterations = 12;   // model turns: Claude Code's --max-turns
     int maxToolCalls = 64;
     double maxSeconds = 300.0;
 };
@@ -199,6 +193,9 @@ public:
     // The model phase's outcome, kept while the task waits for approval: `finish` would publish a
     // terminal state, which a waiting task is not.
     void holdOutcome(TaskOutcome outcome);
+    // U-20: why the task is Paused; empty unless it is (or was, until resumed).
+    [[nodiscard]] std::optional<TaskPause> pause() const;
+    void setPause(std::optional<TaskPause> pause);
 
 private:
     std::string id_;
@@ -212,51 +209,13 @@ private:
     std::string original_;
     std::string briefing_;
     std::optional<ToolContext::Proposal> proposal_;
+    std::optional<TaskPause> pause_;
     nlohmann::json observation_; // ADR-767: the last watch's observation, for the tools that follow it
 public:
     [[nodiscard]] nlohmann::json observation() const;
     void setObservation(nlohmann::json observation);
 private:
     std::chrono::steady_clock::time_point started_ = std::chrono::steady_clock::now();
-};
-
-class Orchestrator {
-public:
-    // Every engine access goes through `session`: tool calls through `call`, the ambient context and
-    // the approval install through `onHost`.
-    explicit Orchestrator(api::Session& session);
-
-    void setProvider(std::shared_ptr<Provider> provider) { provider_ = std::move(provider); }
-    [[nodiscard]] const std::shared_ptr<Provider>& provider() const { return provider_; }
-    void setLimits(TaskLimits limits) { limits_ = limits; }
-    [[nodiscard]] const TaskLimits& limits() const { return limits_; }
-    void setModel(std::string model) { model_ = std::move(model); }
-    void setTemperature(double temperature) { temperature_ = temperature; }
-
-    // Runs a whole task on the calling thread, to completion or to `AwaitingApproval`. **Worker
-    // threads only** -- it blocks on the network and on the host thread's queue. `task` is written
-    // throughout so a UI can watch.
-    void run(AgentTask& task);
-
-    // The person's decision on a task in `AwaitingApproval`. **Main (host) thread only**: approving
-    // installs the plan's content, which is the engine's to change. Approving re-compiles the plan
-    // against the project as it is NOW and refuses if the result differs from what was shown (the
-    // project changed underneath the proposal); otherwise it installs it inside one transaction --
-    // one undo, through the history sink -- and verifies the installed content against the plan's
-    // fingerprints before committing. Anything short of that rolls back. Rejecting changes nothing.
-    // False when the task is not awaiting approval.
-    bool approve(AgentTask& task);
-    bool reject(AgentTask& task, std::string reason = "rejected");
-
-private:
-    [[nodiscard]] ToolResult invoke(const ToolCall& call, AgentTask& task, ChangeLog& changes,
-                                    const std::string& transaction);
-
-    api::Session* session_;
-    std::shared_ptr<Provider> provider_;
-    TaskLimits limits_;
-    std::string model_;
-    double temperature_ = 0.4;
 };
 
 } // namespace avgen::ai

@@ -17,8 +17,8 @@
 // the CPU suite drives it against a fake `claude` (tests/support/fake-claude/claude). It depends on nothing in src/ai,
 // so it can move there unchanged if programme 113 asks for it.
 //
-// Not here (C0.3): the assistant's use of the active account, transcripts, usage. The active account is stored now and
-// the assistant does not read it yet.
+// The assistant (U-20, ai/control_plane) runs on the active account's folder; Application::applyClaudeSettings points
+// it there.
 
 #include "core/error.hpp"
 
@@ -41,8 +41,8 @@ namespace avgen::app::claude {
 inline constexpr const char* kInstallDocsUrl = "https://code.claude.com/docs/en/setup";
 // The first version whose `auth status` reports `loginExpiresAt` (PLAN section 3).
 inline constexpr const char* kMinimumVersion = "2.1.318";
-// What the UI says about the active account until the assistant uses it (C0.3).
-inline constexpr const char* kActiveNotUsedYet = "Used by the assistant from the next update.";
+// What the UI says about the active account (U-20: the assistant runs on it).
+inline constexpr const char* kActiveNotUsedYet = "The assistant runs on this account.";
 
 // ---- the settings section (`AppSettings::claude`) --------------------------------------------------------------------
 
@@ -52,10 +52,23 @@ struct AccountRecord {
     friend bool operator==(const AccountRecord&, const AccountRecord&) = default;
 };
 
+// U-20 (ADR-2322): the assistant's caps. Tool calls and wall time are the ToolRunner's; turns are Claude Code's
+// --max-turns. Mirrors `ai::TaskLimits` without depending on src/ai.
+struct AssistantLimits {
+    int maxIterations = 12;
+    int maxToolCalls = 64;
+    double maxSeconds = 300.0;
+    friend bool operator==(const AssistantLimits&, const AssistantLimits&) = default;
+};
+
 struct ClaudeSettings {
     std::string executable;    // "" = find `claude` on PATH (then ~/.local/bin)
     std::string activeAccount; // an id, or "" for none
     std::vector<AccountRecord> accounts;
+    // U-20: what the assistant passes Claude Code (--model, --effort; global, OQ7), and its caps.
+    std::string model = "opus";
+    std::string effort = "high";
+    AssistantLimits limits;
 
     [[nodiscard]] nlohmann::json toJson() const;
     // Refuses a document with any token-shaped key or value (a hard failure, as `ai::AiSettings` does), and a label
