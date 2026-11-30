@@ -1002,17 +1002,10 @@
               "type": "string"
             },
             "features": {
-              "additionalProperties": {
-                "enum": [
-                  "full",
-                  "reduced",
-                  "standin",
-                  "hidden"
-                ],
-                "type": "string"
-              },
-              "description": "Per heavy feature (clouds, astral, ecosystem, volume, volumetricLight, shadows, motionBlurDof, crowd): its treatment in the editor's Draft view. An unknown id or treatment is one load warning and is left out.",
-              "type": "object"
+              "additionalProperties": true,
+              "description": "Per heavy feature id (clouds, astral, ecosystem, volume, volumetricLight, shadows, motionBlurDof, crowd), its treatment in the editor's Draft view: full, reduced, standin or hidden. An unknown id or treatment is one load warning and is left out.",
+              "type": "object",
+              "x-avgen-unknownKeys": "drop"
             }
           },
           "type": "object",

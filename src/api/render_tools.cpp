@@ -30,6 +30,7 @@
 #include "scene/composition.hpp"
 
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -270,14 +271,32 @@ std::optional<ToolResult> cameraAndView(const json& args, ai::ToolContext& ctx, 
     if (c.contains("name")) {
         const std::string name = c.at("name").get<std::string>();
         const std::vector<std::string> names = ctx.engine().cameraNames();
-        if (std::find(names.begin(), names.end(), name) == names.end()) {
-            // Engine::pinCamera also takes a slug; let the job resolve that, and refuse here only when there is
-            // nothing to pin to at all.
-            if (names.empty()) {
-                return ToolResult::failure(ToolErrorCode::NotFound,
-                                           fmt::format("no authored camera '{}': this project has none", name),
-                                           "use camera: \"shot\" or a pose", json{{"field", "camera"}});
+        // By display name, or by its slug (lower case, runs of anything else as one '-'), as Engine::pinCamera
+        // resolves it. An unknown name is refused now, with the names, rather than when the job starts.
+        const auto slug = [](std::string_view s) {
+            std::string out;
+            for (const char ch : s) {
+                const auto c = static_cast<unsigned char>(ch);
+                if (std::isalnum(c) != 0) {
+                    out.push_back(static_cast<char>(std::tolower(c)));
+                } else if (!out.empty() && out.back() != '-') {
+                    out.push_back('-');
+                }
             }
+            while (!out.empty() && out.back() == '-') {
+                out.pop_back();
+            }
+            return out;
+        };
+        const bool known = std::any_of(names.begin(), names.end(), [&](const std::string& n) {
+            return n == name || slug(n) == slug(name);
+        });
+        if (!known) {
+            return ToolResult::failure(ToolErrorCode::NotFound, fmt::format("no authored camera '{}'", name),
+                                       names.empty() ? std::string("this project has none; use camera: \"shot\" "
+                                                                   "or a pose")
+                                                     : fmt::format("one of: {}", fmt::join(names, ", ")),
+                                       json{{"field", "camera"}});
         }
         request.camera = app::RenderCamera::named(name);
         request.cameraSource = "named";
