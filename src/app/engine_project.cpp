@@ -1134,6 +1134,18 @@ nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bo
         doc["sequence"] = sequence_.toJson();
     }
     doc["render"] = render_.toJson();
+    // ADR-2203: the editor's Draft view for this project, only when it says something (the defaults need no block).
+    if (!editorDraft_.empty()) {
+        nlohmann::json features = nlohmann::json::object();
+        for (const auto& [id, t] : editorDraft_.features) {
+            features[id] = rendering::draftTreatmentName(t);
+        }
+        nlohmann::json draft{{"features", std::move(features)}};
+        if (editorDraft_.frozenClock) {
+            draft["clock"] = *editorDraft_.frozenClock ? "frozen" : "ambient";
+        }
+        doc["editor"] = {{"draft", std::move(draft)}};
+    }
     // ADR-366. Written unconditionally, beside "render" and for the same reason: a block
     // that is only emitted when it differs from the default is a writer gated on its own
     // subject, which is the half of ADR-350's defect that survived the first fix of it.
@@ -1334,7 +1346,7 @@ constexpr std::string_view kProjectKeys[] = {
     "parkedDirector", "effects",        "heroes",        "sceneNodes",    "lights",         "cameraDirection",
     "staging",       "states",          "palette",       "director",      "worldMacros",    "composition",
     "sequence",      "render",          "pathtrace",     "transport",     "feeds",          "sonic",
-    "live",          "control",         "outputs",       "worldEffects",  "atmosphericEffects",
+    "live",          "control",         "outputs",       "worldEffects",  "atmosphericEffects", "editor",
 };
 
 } // namespace
@@ -2706,6 +2718,38 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
     } else {
         render_ = RenderSettings{};
     }
+    // ADR-2203: the editor's Draft view. A project with no block gets the defaults; a bad entry is one warning and is
+    // left out, never a failed load (it changes the editor's view, never the picture).
+    editorDraft_ = {};
+    if (const auto e = doc.find("editor"); e != doc.end() && e->is_object()) {
+        if (const auto d = e->find("draft"); d != e->end() && d->is_object()) {
+            if (const auto f = d->find("features"); f != d->end() && f->is_object()) {
+                for (const auto& [id, t] : f->items()) {
+                    const bool known = std::find(std::begin(rendering::kDraftFeatureIds),
+                                                 std::end(rendering::kDraftFeatureIds),
+                                                 id) != std::end(rendering::kDraftFeatureIds);
+                    const auto treatment =
+                        t.is_string() ? rendering::draftTreatmentFromName(t.get<std::string>()) : std::nullopt;
+                    if (!known) {
+                        warn(fmt::format("editor.draft: '{}' is not a heavy feature; ignored", id));
+                    } else if (!treatment) {
+                        warn(fmt::format("editor.draft.features.{}: {} is not full, reduced, standin or hidden; "
+                                         "the default is kept",
+                                         id, t.dump()));
+                    } else {
+                        editorDraft_.features.emplace_back(id, *treatment);
+                    }
+                }
+            }
+            if (const auto c = d->find("clock"); c != d->end()) {
+                if (c->is_string() && (*c == "frozen" || *c == "ambient")) {
+                    editorDraft_.frozenClock = *c == "frozen";
+                } else {
+                    warn(fmt::format("editor.draft.clock: {} is not frozen or ambient; frozen is kept", c->dump()));
+                }
+            }
+        }
+    }
     // A project with no "pathtrace" block gets the defaults rather than inheriting the trace
     // settings of whatever was open before -- the same rule the transport's loop follows, and for
     // the same reason: 512 samples set for one piece must not silently govern the next.
@@ -2905,6 +2949,7 @@ void Engine::newProject() {
     exposure_ = scene::ExposureSettings{};
     focus_ = scene::FocusSettings{};
     render_ = RenderSettings{};
+    editorDraft_ = {}; // ADR-2203
     controlHub_.setMap(control::ControlMap{});
     outputs_ = nlohmann::json::array();
     setTempoSource(TempoSource::Analysis);

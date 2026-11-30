@@ -63,6 +63,20 @@ void rootEntries(std::vector<TypingEntry>& e) {
         add(e, std::string("/") + key, untyped());
     }
     add(e, "/render", ref("render"));
+    {
+        json treatments = oneOfNames(std::vector<std::string>{"full", "reduced", "standin", "hidden"});
+        json features = described({{"type", "object"}, {"additionalProperties", treatments}},
+                                  "Per heavy feature (clouds, astral, ecosystem, volume, volumetricLight, shadows, "
+                                  "motionBlurDof, crowd): its treatment in the editor's Draft view. An unknown id "
+                                  "or treatment is one load warning and is left out.");
+        add(e, "/editor",
+            described(object({{"draft", object({{"features", features},
+                                                {"clock", oneOfNames(std::vector<std::string>{"frozen", "ambient"},
+                                                                     "The parked clock in Draft (default frozen).")}},
+                                               "drop")}},
+                             "drop"),
+                      "ADR-2203: how the editor's Draft view treats this project. Never part of a final render."));
+    }
     add(e, "/pathtrace", untyped("ADR-366."));
     add(e, "/transport", untyped());
     add(e, "/feeds", untyped("ADR-1580: which sources feed analysis."));

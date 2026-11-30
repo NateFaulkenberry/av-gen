@@ -7430,6 +7430,66 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "camera": {
+            "anyOf": [
+              {
+                "description": "shot (the film's director; the default) or viewport (the pose the host's viewport is drawing now, held for the whole render)",
+                "enum": [
+                  "shot",
+                  "viewport"
+                ],
+                "type": "string"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "description": "An authored camera (cameraDirection.cameras), by display name or slug; pinned for the whole render",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "aim": {
+                    "description": "What it looks at",
+                    "items": {
+                      "type": "number"
+                    },
+                    "maxItems": 3,
+                    "minItems": 3,
+                    "type": "array"
+                  },
+                  "eye": {
+                    "description": "Where the camera is",
+                    "items": {
+                      "type": "number"
+                    },
+                    "maxItems": 3,
+                    "minItems": 3,
+                    "type": "array"
+                  },
+                  "fovDegrees": {
+                    "description": "Vertical field of view; 0 or absent keeps the film's",
+                    "maximum": 179.0,
+                    "minimum": 0.0,
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "eye",
+                  "aim"
+                ],
+                "type": "object"
+              }
+            ],
+            "description": "What the render looks through (default shot). A pose or a name is held for every frame of the range"
+          },
           "fps": {
             "description": "Frames per second (default: the project's render fps)",
             "minimum": 0.001,
@@ -7473,6 +7533,14 @@
             "minimum": 0.0,
             "type": "number"
           },
+          "view": {
+            "description": "full (default): the final picture; draft: the Draft view (ADR-2200), fast look-see frames whose result says final: false",
+            "enum": [
+              "full",
+              "draft"
+            ],
+            "type": "string"
+          },
           "width": {
             "description": "Pixels (default: the project's render width)",
             "maximum": 16384.0,
@@ -7490,9 +7558,16 @@
       "outputSchema": {
         "additionalProperties": true,
         "properties": {
+          "camera": {
+            "description": "ADR-2206: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}"
+          },
           "end": {
             "description": "Range end, seconds (exclusive)",
             "type": "number"
+          },
+          "final": {
+            "description": "ADR-2206: false for a Draft render -- never a deliverable",
+            "type": "boolean"
           },
           "format": {
             "description": "png, exr or video",
@@ -7556,7 +7631,7 @@
                 "description": "{file (null when never saved), revision, sceneRevision, dirty} at submit"
               },
               "render": {
-                "description": "{tier (the effective one), tierSource: project | request, history}"
+                "description": "{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}, final (false for a Draft render)}"
               },
               "session": {
                 "description": "{uid, client {kind, name, version}}"
@@ -7585,6 +7660,14 @@
             "description": "queued",
             "enum": [
               "queued"
+            ],
+            "type": "string"
+          },
+          "view": {
+            "description": "ADR-2206: the view it draws",
+            "enum": [
+              "full",
+              "draft"
             ],
             "type": "string"
           },
@@ -7636,6 +7719,66 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "camera": {
+            "anyOf": [
+              {
+                "description": "shot (the film's director; the default) or viewport (the pose the host's viewport is drawing now, held for the whole render)",
+                "enum": [
+                  "shot",
+                  "viewport"
+                ],
+                "type": "string"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "description": "An authored camera (cameraDirection.cameras), by display name or slug; pinned for the whole render",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "aim": {
+                    "description": "What it looks at",
+                    "items": {
+                      "type": "number"
+                    },
+                    "maxItems": 3,
+                    "minItems": 3,
+                    "type": "array"
+                  },
+                  "eye": {
+                    "description": "Where the camera is",
+                    "items": {
+                      "type": "number"
+                    },
+                    "maxItems": 3,
+                    "minItems": 3,
+                    "type": "array"
+                  },
+                  "fovDegrees": {
+                    "description": "Vertical field of view; 0 or absent keeps the film's",
+                    "maximum": 179.0,
+                    "minimum": 0.0,
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "eye",
+                  "aim"
+                ],
+                "type": "object"
+              }
+            ],
+            "description": "What the render looks through (default shot). A pose or a name is held for every frame of the range"
+          },
           "fps": {
             "description": "Frames per second (default: the project's render fps)",
             "minimum": 0.001,
@@ -7682,6 +7825,14 @@
             ],
             "type": "string"
           },
+          "view": {
+            "description": "full (default): the final picture; draft: the Draft view (ADR-2200), fast look-see frames whose result says final: false",
+            "enum": [
+              "full",
+              "draft"
+            ],
+            "type": "string"
+          },
           "width": {
             "description": "Pixels (default: the project's render width)",
             "maximum": 16384.0,
@@ -7701,9 +7852,16 @@
       "outputSchema": {
         "additionalProperties": true,
         "properties": {
+          "camera": {
+            "description": "ADR-2206: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}"
+          },
           "end": {
             "description": "Range end, seconds (exclusive)",
             "type": "number"
+          },
+          "final": {
+            "description": "ADR-2206: false for a Draft render -- never a deliverable",
+            "type": "boolean"
           },
           "format": {
             "description": "png, exr or video",
@@ -7767,7 +7925,7 @@
                 "description": "{file (null when never saved), revision, sceneRevision, dirty} at submit"
               },
               "render": {
-                "description": "{tier (the effective one), tierSource: project | request, history}"
+                "description": "{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}, final (false for a Draft render)}"
               },
               "session": {
                 "description": "{uid, client {kind, name, version}}"
@@ -7796,6 +7954,14 @@
             "description": "queued",
             "enum": [
               "queued"
+            ],
+            "type": "string"
+          },
+          "view": {
+            "description": "ADR-2206: the view it draws",
+            "enum": [
+              "full",
+              "draft"
             ],
             "type": "string"
           },
@@ -7924,7 +8090,7 @@
                 "description": "{file (null when never saved), revision, sceneRevision, dirty} at submit"
               },
               "render": {
-                "description": "{tier (the effective one), tierSource: project | request, history}"
+                "description": "{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}, final (false for a Draft render)}"
               },
               "session": {
                 "description": "{uid, client {kind, name, version}}"
@@ -7949,7 +8115,7 @@
             "description": "The normalised request: time range, size, fps, format, history, output path"
           },
           "result": {
-            "description": "When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, gpuErrors; null before"
+            "description": "When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?}, final; null before"
           },
           "state": {
             "description": "Where it is in its life",
@@ -8100,7 +8266,7 @@
                 "description": "{file (null when never saved), revision, sceneRevision, dirty} at submit"
               },
               "render": {
-                "description": "{tier (the effective one), tierSource: project | request, history}"
+                "description": "{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}, final (false for a Draft render)}"
               },
               "session": {
                 "description": "{uid, client {kind, name, version}}"
@@ -8125,7 +8291,7 @@
             "description": "The normalised request: time range, size, fps, format, history, output path"
           },
           "result": {
-            "description": "When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, gpuErrors; null before"
+            "description": "When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?}, final; null before"
           },
           "state": {
             "description": "Where it is in its life",
@@ -8276,7 +8442,7 @@
                 "description": "{file (null when never saved), revision, sceneRevision, dirty} at submit"
               },
               "render": {
-                "description": "{tier (the effective one), tierSource: project | request, history}"
+                "description": "{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}, final (false for a Draft render)}"
               },
               "session": {
                 "description": "{uid, client {kind, name, version}}"
@@ -8301,7 +8467,7 @@
             "description": "The normalised request: time range, size, fps, format, history, output path"
           },
           "result": {
-            "description": "When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, gpuErrors; null before"
+            "description": "When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?}, final; null before"
           },
           "state": {
             "description": "Where it is in its life",
@@ -8568,7 +8734,7 @@
                       "description": "{file (null when never saved), revision, sceneRevision, dirty} at submit"
                     },
                     "render": {
-                      "description": "{tier (the effective one), tierSource: project | request, history}"
+                      "description": "{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}, final (false for a Draft render)}"
                     },
                     "session": {
                       "description": "{uid, client {kind, name, version}}"
@@ -8593,7 +8759,7 @@
                   "description": "The normalised request: time range, size, fps, format, history, output path"
                 },
                 "result": {
-                  "description": "When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, gpuErrors; null before"
+                  "description": "When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?}, final; null before"
                 },
                 "state": {
                   "description": "Where it is in its life",
@@ -8639,6 +8805,370 @@
       },
       "since": 3,
       "title": "List jobs"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [
+          "viewport"
+        ],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "What the host's viewport draws: Full (the final picture) or Draft (ADR-2200: heavy features reduced, drawn as a stand-in or hidden, so the editor stays responsive), why, and every treatment in force -- the badge reads `features` verbatim, so a feature never silently disappears. `declared` lists every heavy feature with the treatments it implements. Session state: it never touches the project.",
+      "domain": "view",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": null,
+        "type": "object"
+      },
+      "mcpName": "view_get_state",
+      "name": "view.get_state",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "available": {
+            "description": "The modes view.set_mode accepts",
+            "items": {
+              "description": "mode",
+              "enum": [
+                "full",
+                "draft"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "clock": {
+            "description": "The parked clock",
+            "enum": [
+              "frozen",
+              "ambient",
+              "running"
+            ],
+            "type": "string"
+          },
+          "declared": {
+            "description": "Every heavy feature's declaration, for an override menu",
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultTreatment": {
+                  "description": "What Draft does unless asked",
+                  "enum": [
+                    "full",
+                    "reduced",
+                    "standin",
+                    "hidden"
+                  ],
+                  "type": "string"
+                },
+                "feature": {
+                  "description": "The feature's stable id",
+                  "type": "string"
+                },
+                "label": {
+                  "description": "Its badge label",
+                  "type": "string"
+                },
+                "supported": {
+                  "description": "Every treatment it implements",
+                  "items": {
+                    "description": "treatment",
+                    "enum": [
+                      "full",
+                      "reduced",
+                      "standin",
+                      "hidden"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "features": {
+            "description": "The treatments in force: only features the scene uses, only rows not at full; [] in Full. The badge reads this",
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "detail": {
+                  "description": "What Reduced keeps, e.g. 1 cascade, 1024",
+                  "type": "string"
+                },
+                "feature": {
+                  "description": "The feature's stable id, e.g. clouds",
+                  "type": "string"
+                },
+                "label": {
+                  "description": "Its badge label",
+                  "type": "string"
+                },
+                "standIn": {
+                  "description": "What the stand-in draws (when treatment is standin)",
+                  "type": "string"
+                },
+                "treatment": {
+                  "description": "What Draft does to it now",
+                  "enum": [
+                    "full",
+                    "reduced",
+                    "standin",
+                    "hidden"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "mode": {
+            "description": "What the viewport draws",
+            "enum": [
+              "full",
+              "draft"
+            ],
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "Why",
+                "enum": [
+                  "requested",
+                  "output open",
+                  "share open",
+                  "performance mode"
+                ],
+                "type": "string"
+              }
+            ],
+            "description": "Why the view is what it is: null in the default Full, requested, or the show reason that forced Full"
+          }
+        },
+        "type": "object"
+      },
+      "since": 3,
+      "title": "View state"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "session",
+        "expensive": false,
+        "idempotent": true,
+        "mutatesProject": false,
+        "mutatesSession": true,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [
+          "viewport"
+        ],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "Switch the host's viewport between Full and Draft (ADR-2200), with optional per-feature treatments for this session (`features`, e.g. {\"clouds\": \"standin\"}) and the parked clock while in Draft (`clock`: frozen, the default, or ambient). Applies on the next frame; compiles nothing. Draft is refused (FAILED_PRECONDITION, field show) while an output, a share or performance mode is open -- the audience sees the final picture; and opening one while in Draft forces Full. Full is always accepted. Never changes the project, its revisions or its dirty flag. Returns the state view.get_state reports.",
+      "domain": "view",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "clock": {
+            "description": "The parked clock while in Draft (default frozen)",
+            "enum": [
+              "frozen",
+              "ambient"
+            ],
+            "type": "string"
+          },
+          "features": {
+            "additionalProperties": {
+              "description": "treatment",
+              "enum": [
+                "full",
+                "reduced",
+                "standin",
+                "hidden"
+              ],
+              "type": "string"
+            },
+            "description": "Per-feature treatments for this session, by feature id (view.get_state's declared): full, reduced, standin or hidden",
+            "type": "object"
+          },
+          "mode": {
+            "description": "full or draft",
+            "enum": [
+              "full",
+              "draft"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "type": "object"
+      },
+      "mcpName": "view_set_mode",
+      "name": "view.set_mode",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "available": {
+            "description": "The modes view.set_mode accepts",
+            "items": {
+              "description": "mode",
+              "enum": [
+                "full",
+                "draft"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "clock": {
+            "description": "The parked clock",
+            "enum": [
+              "frozen",
+              "ambient",
+              "running"
+            ],
+            "type": "string"
+          },
+          "declared": {
+            "description": "Every heavy feature's declaration, for an override menu",
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "defaultTreatment": {
+                  "description": "What Draft does unless asked",
+                  "enum": [
+                    "full",
+                    "reduced",
+                    "standin",
+                    "hidden"
+                  ],
+                  "type": "string"
+                },
+                "feature": {
+                  "description": "The feature's stable id",
+                  "type": "string"
+                },
+                "label": {
+                  "description": "Its badge label",
+                  "type": "string"
+                },
+                "supported": {
+                  "description": "Every treatment it implements",
+                  "items": {
+                    "description": "treatment",
+                    "enum": [
+                      "full",
+                      "reduced",
+                      "standin",
+                      "hidden"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "features": {
+            "description": "The treatments in force: only features the scene uses, only rows not at full; [] in Full. The badge reads this",
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "detail": {
+                  "description": "What Reduced keeps, e.g. 1 cascade, 1024",
+                  "type": "string"
+                },
+                "feature": {
+                  "description": "The feature's stable id, e.g. clouds",
+                  "type": "string"
+                },
+                "label": {
+                  "description": "Its badge label",
+                  "type": "string"
+                },
+                "standIn": {
+                  "description": "What the stand-in draws (when treatment is standin)",
+                  "type": "string"
+                },
+                "treatment": {
+                  "description": "What Draft does to it now",
+                  "enum": [
+                    "full",
+                    "reduced",
+                    "standin",
+                    "hidden"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "mode": {
+            "description": "What the viewport draws",
+            "enum": [
+              "full",
+              "draft"
+            ],
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "Why",
+                "enum": [
+                  "requested",
+                  "output open",
+                  "share open",
+                  "performance mode"
+                ],
+                "type": "string"
+              }
+            ],
+            "description": "Why the view is what it is: null in the default Full, requested, or the show reason that forced Full"
+          }
+        },
+        "type": "object"
+      },
+      "since": 3,
+      "title": "Set the view"
     },
     {
       "annotations": {

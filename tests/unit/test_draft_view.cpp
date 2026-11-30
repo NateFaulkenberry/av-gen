@@ -73,3 +73,60 @@ TEST_CASE("a render is Full unless its request names Draft", "[draft][adr2206]")
     CHECK(settings.view == ViewMode::Full);
     CHECK(settings.camera.film());
 }
+
+// ---- ADR-2203: the project's editor.draft block ---------------------------------------------------------------
+#include "app/engine.hpp"
+#include "support/temp_dir.hpp"
+
+#include <fstream>
+#include <nlohmann/json.hpp>
+
+TEST_CASE("editor.draft: parsed with one warning per bad entry, kept out of a default project, and round-tripped",
+          "[draft][adr2203]") {
+    namespace fs = std::filesystem;
+    const fs::path dir = avgen::testsupport::processTempDir() / "editor_draft_block";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    // a default project writes no block
+    {
+        avgen::app::Engine engine(avgen::app::EngineMode::Offline);
+        REQUIRE(engine.saveProject(dir / "plain.json").has_value());
+        std::ifstream in(dir / "plain.json");
+        CHECK_FALSE(nlohmann::json::parse(in).contains("editor"));
+    }
+    // a block with one good entry and three bad ones
+    {
+        avgen::app::Engine engine(avgen::app::EngineMode::Offline);
+        REQUIRE(engine.saveProject(dir / "p.json").has_value());
+        std::ifstream in(dir / "p.json");
+        nlohmann::json doc = nlohmann::json::parse(in);
+        doc["editor"] = {{"draft",
+                          {{"features", {{"clouds", "standin"}, {"nosuch", "hidden"}, {"crowd", "sideways"}}},
+                           {"clock", "melted"}}}};
+        std::ofstream(dir / "p.json") << doc.dump(2);
+    }
+    avgen::app::Engine loaded(avgen::app::EngineMode::Offline);
+    REQUIRE(loaded.loadProject(dir / "p.json").has_value());
+    const auto& w = loaded.projectWarnings();
+    const auto count = [&](std::string_view needle) {
+        return std::count_if(w.begin(), w.end(), [&](const std::string& m) { return m.find(needle) != std::string::npos; });
+    };
+    CHECK(count("editor.draft: 'nosuch'") == 1);
+    CHECK(count("editor.draft.features.crowd") == 1);
+    CHECK(count("editor.draft.clock") == 1);
+    REQUIRE(loaded.editorDraft().features.size() == 1);
+    CHECK(loaded.editorDraft().features[0].first == "clouds");
+    CHECK(loaded.editorDraft().features[0].second == DraftTreatment::StandIn);
+    CHECK_FALSE(loaded.editorDraft().frozenClock.has_value());
+
+    // round trip: what is kept is written back, the bad entries are not
+    avgen::rendering::EditorDraft d = loaded.editorDraft();
+    d.frozenClock = false;
+    loaded.setEditorDraft(d);
+    REQUIRE(loaded.saveProject(dir / "q.json").has_value());
+    avgen::app::Engine again(avgen::app::EngineMode::Offline);
+    REQUIRE(again.loadProject(dir / "q.json").has_value());
+    CHECK(again.editorDraft() == d);
+    CHECK(again.projectWarnings().empty());
+    fs::remove_all(dir);
+}

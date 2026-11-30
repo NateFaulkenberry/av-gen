@@ -21,7 +21,9 @@
 #include "ai/tool_context.hpp"
 #include "api/jobs.hpp"
 #include "api/session.hpp"
+#include "api/schema_types.hpp"
 #include "api/version.hpp"
+#include "api/view_host.hpp"
 #include "app/engine.hpp"
 #include "app/render_settings.hpp"
 #include "core/hash.hpp"
@@ -117,7 +119,7 @@ json jobRecordSchema(bool withTimedOut) {
         {"outputs", schema::array(anything("{path, frame?, bytes, sha256}"),
                                   "The files written, partial ones too when it failed or was cancelled")},
         {"result", anything("When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, "
-                            "gpuErrors; null before")},
+                            "gpuErrors, view {mode, features[]}, camera {source, name?, pose?}, final; null before")},
         {"cancelRequested", schema::boolean("job.cancel was called")},
         {"created", schema::string("UTC, ISO 8601")},
         {"finished", anything("UTC, ISO 8601, or null")},
@@ -142,7 +144,9 @@ json provenanceSchema() {
          {"documents", anything("{scene, project}: the content hashes document.get reports, at submit")},
          {"snapshot", anything("{path, sha256, bytes}: the project copy the job loaded (the path lives with the "
                                "session)")},
-         {"render", anything("{tier (the effective one), tierSource: project | request, history}")}},
+         {"render", anything("{tier (the effective one), tierSource: project | request, history, view: full | draft, "
+                             "camera: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}, "
+                             "final (false for a Draft render)}")}},
         {"engine", "session", "project", "documents", "render"}, true);
 }
 
@@ -161,6 +165,9 @@ json submittedSchema() {
          {"history", schema::string("play or seek", {"play", "seek"})},
          {"historyFrames", schema::integer("history: play -- frames rendered and discarded before the range")},
          {"path", schema::string("Where the output goes (absolute)")},
+         {"view", schema::string("ADR-2206: the view it draws", {"full", "draft"})},
+         {"camera", anything("ADR-2206: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}")},
+         {"final", schema::boolean("ADR-2206: false for a Draft render -- never a deliverable")},
          {"provenance", provenanceSchema()}},
         {"job", "state", "kind", "frames", "path", "provenance"}, true);
 }
@@ -213,6 +220,96 @@ std::uint64_t framesIn(double start, double end, double fps) {
 
 // The shared half of both render tools: the size, rate and tier (the project's render block unless the call says
 // otherwise), the snapshot, the record and the submission.
+// ---- ADR-2206: camera and view on render.capture / render.start ------------------------------------------------
+
+json cameraInputSchema() {
+    return typing::anyOf(
+        {schema::string("shot (the film's director; the default) or viewport (the pose the host's viewport is drawing "
+                        "now, held for the whole render)",
+                        {"shot", "viewport"}),
+         schema::object({{"name", schema::string("An authored camera (cameraDirection.cameras), by display name or "
+                                                 "slug; pinned for the whole render")}},
+                        {"name"}),
+         schema::object({{"eye", typing::vec3("Where the camera is")},
+                         {"aim", typing::vec3("What it looks at")},
+                         {"fovDegrees", schema::number("Vertical field of view; 0 or absent keeps the film's", 0.0,
+                                                       179.0)}},
+                        {"eye", "aim"})},
+        "What the render looks through (default shot). A pose or a name is held for every frame of the range");
+}
+
+json viewInputSchema() {
+    return schema::string("full (default): the final picture; draft: the Draft view (ADR-2200), fast look-see "
+                          "frames whose result says final: false",
+                          {"full", "draft"});
+}
+
+// Fills request.camera / cameraSource / view from the arguments; a refusal when they cannot be honoured.
+std::optional<ToolResult> cameraAndView(const json& args, ai::ToolContext& ctx, RenderRequest& request) {
+    request.view = rendering::viewModeFromName(args.value("view", std::string("full"))).value_or(rendering::ViewMode::Full);
+    if (!args.contains("camera")) {
+        return std::nullopt;
+    }
+    const json& c = args.at("camera");
+    if (c.is_string()) {
+        if (c.get<std::string>() == "shot") {
+            return std::nullopt;
+        }
+        // viewport
+        ViewHost* view = ctx.session() != nullptr ? ctx.session()->host().view() : nullptr;
+        const std::optional<ViewportPose> pose = view != nullptr ? view->viewportCamera() : std::nullopt;
+        if (!pose) {
+            return ToolResult::failure(ToolErrorCode::Unavailable, "this host has no viewport to look through",
+                                       "give a pose {eye, aim} or an authored camera {name}",
+                                       json{{"field", "camera"}});
+        }
+        request.camera = app::RenderCamera::pose(pose->eye, pose->aim, pose->fovDegrees);
+        request.cameraSource = "viewport";
+        return std::nullopt;
+    }
+    if (c.contains("name")) {
+        const std::string name = c.at("name").get<std::string>();
+        const std::vector<std::string> names = ctx.engine().cameraNames();
+        if (std::find(names.begin(), names.end(), name) == names.end()) {
+            // Engine::pinCamera also takes a slug; let the job resolve that, and refuse here only when there is
+            // nothing to pin to at all.
+            if (names.empty()) {
+                return ToolResult::failure(ToolErrorCode::NotFound,
+                                           fmt::format("no authored camera '{}': this project has none", name),
+                                           "use camera: \"shot\" or a pose", json{{"field", "camera"}});
+            }
+        }
+        request.camera = app::RenderCamera::named(name);
+        request.cameraSource = "named";
+        return std::nullopt;
+    }
+    float eye[3];
+    float aim[3];
+    for (int i = 0; i < 3; ++i) {
+        eye[i] = c.at("eye").at(i).get<float>();
+        aim[i] = c.at("aim").at(i).get<float>();
+    }
+    request.camera = app::RenderCamera::pose(eye, aim, c.value("fovDegrees", 0.0f));
+    request.cameraSource = "pose";
+    return std::nullopt;
+}
+
+} // namespace
+
+json renderCameraJson(const RenderRequest& q) {
+    json camera{{"source", q.cameraSource}};
+    if (q.camera.kind == app::RenderCamera::Kind::Named) {
+        camera["name"] = q.camera.name;
+    } else if (q.camera.kind == app::RenderCamera::Kind::Pose) {
+        camera["pose"] = json{{"eye", {q.camera.eye[0], q.camera.eye[1], q.camera.eye[2]}},
+                              {"aim", {q.camera.aim[0], q.camera.aim[1], q.camera.aim[2]}},
+                              {"fovDegrees", q.camera.fovDegrees}};
+    }
+    return camera;
+}
+
+namespace {
+
 ToolResult submit(const json& args, ai::ToolContext& ctx, const std::string& tool, RenderRequest request,
                   const fs::path& reported) {
     Session* session = ctx.session();
@@ -229,6 +326,10 @@ ToolResult submit(const json& args, ai::ToolContext& ctx, const std::string& too
     if (!(request.fps > 0.0) || request.width == 0 || request.height == 0) {
         return ToolResult::failure(ToolErrorCode::InvalidArguments, "fps, width and height must be positive");
     }
+    if (auto refused = cameraAndView(args, ctx, request)) {
+        return std::move(*refused);
+    }
+    const bool final = request.view == rendering::ViewMode::Full;
     auto scratch = session->scratchDir();
     if (!scratch) {
         return ToolResult::failure(ToolErrorCode::Internal, scratch.error().message);
@@ -254,6 +355,8 @@ ToolResult submit(const json& args, ai::ToolContext& ctx, const std::string& too
                     {"format", renderFormatName(request.format)},
                     {"history", renderHistoryName(request.history)},
                     {"tier", request.tier.empty() ? json(nullptr) : json(request.tier)},
+                    {"view", rendering::viewModeName(request.view)},
+                    {"camera", renderCameraJson(request)},
                     {"path", reported.string()}};
     // ADR-2163: what this job renders, fixed now: the documents as document.get hashes them, the revisions, the
     // engine, the session, the effective tier and the snapshot's own hash.
@@ -280,7 +383,10 @@ ToolResult submit(const json& args, ai::ToolContext& ctx, const std::string& too
                           {"bytes", static_cast<std::uint64_t>(fs::file_size(snapshot, ec))}}},
         {"render", json{{"tier", request.tier.empty() ? project.tier : request.tier},
                         {"tierSource", request.tier.empty() ? "project" : "request"},
-                        {"history", renderHistoryName(request.history)}}}};
+                        {"history", renderHistoryName(request.history)},
+                        {"view", rendering::viewModeName(request.view)},
+                        {"camera", renderCameraJson(request)},
+                        {"final", final}}}};
     JobTable& table = session->jobs();
     const std::string id = table.create(tool, request.capture ? "capture" : "sequence", normalised, snapshot.string());
     request.jobId = id;
@@ -312,6 +418,9 @@ ToolResult submit(const json& args, ai::ToolContext& ctx, const std::string& too
              {"history", renderHistoryName(request.history)},
              {"historyFrames", historyFrames},
              {"path", reported.string()},
+             {"view", rendering::viewModeName(request.view)},
+             {"camera", renderCameraJson(request)},
+             {"final", final},
              {"provenance", std::move(provenance)}};
     return ToolResult::ok(std::move(out), fmt::format("{} queued: {} frame(s) at {}x{} -> {}", id, frames,
                                                       request.width, request.height, reported.string()));
@@ -481,7 +590,9 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                                                 {"preview", "realtime", "high", "offline"})},
                         {"history", schema::string("play (default): render from 0 and keep the last frame; seek: "
                                                    "jump to the frame",
-                                                   {"play", "seek"})}},
+                                                   {"play", "seek"})},
+                        {"camera", cameraInputSchema()},
+                        {"view", viewInputSchema()}},
                        {"path"}),
         renderAnnotations(), submittedSchema(),
         [](const json& args, ai::ToolContext& ctx) -> ToolResult {
@@ -538,7 +649,9 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                         {"tier", schema::string("Quality tier (default: the project's, normally offline)",
                                                 {"preview", "realtime", "high", "offline"})},
                         {"history", schema::string("play (default) or seek, for a range that starts after 0",
-                                                   {"play", "seek"})}},
+                                                   {"play", "seek"})},
+                        {"camera", cameraInputSchema()},
+                        {"view", viewInputSchema()}},
                        {"range", "output", "path"}),
         renderAnnotations(), submittedSchema(),
         [](const json& args, ai::ToolContext& ctx) -> ToolResult {
