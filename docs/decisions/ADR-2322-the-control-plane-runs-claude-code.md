@@ -5,7 +5,7 @@
 - Code: `ai/claude_env.*` (`claude_env::accountEnvironment`, `scrubbedVariables`, `isScrubbed`), `ai/claude_stream.*` (`parseStreamLine`,
   `classifyInterruption`, `userMessageLine`, `parseCliVersion`), `ai/claude_session.*` (`ClaudeSession`,
   `claudeArguments`, `claudeMcpConfig`, `claudeProjectKey`), `ai/tool_runner.*` (`ToolRunner`), `ai/control_plane.*`
-  (`ControlPlane`, `ClaudeSettings`, `ClaudeSetup`, `findClaudeExecutable`), `ai/agent_task.*` (was
+  (`ControlPlane`, `ClaudeSetup`), `app/claude_accounts.*` (ADR-2298's `ClaudeSettings`, extended), `ai/agent_task.*` (was
   `ai/orchestrator.*`: `AgentTask`, `TaskState`, `Activity`, `TaskOutcome`, `Usage`, `TaskPause`), `ai/context.*`
   (`claudeRoleText`), `app/workspace_journal.*` (`JournalSession`, `sessionRecord`), `ui/workspace/create_logic.*`
 - Tests: `tests/unit/test_claude_env.cpp`, `tests/integration/test_claude_control_plane.cpp`, the ported
@@ -80,15 +80,17 @@ Option 3, with no shims.
    `setProject(folder, resumeSession)` and `conversation()` carry the project and its Claude session.
 7. **The journal** gains a `session` record `{claudeSession, account}`, written when the conversation or its account
    changes; a reopened project's Create passes it back to `setProject`, so the conversation continues.
-8. **Settings** replace the `ai` section with `claude`: executable, model, effort, active account, accounts (ids and
-   labels only), limits. The reader refuses any credential-shaped field anywhere in the section; an old `ai` section
-   is dropped on read with a log line. The account folders are `<prefs>/claude/accounts/<id>` and the shared
-   transcripts `<prefs>/claude/transcripts`; the account screen that makes and signs them in is Studio's (114).
+8. **Settings.** ADR-2298's one `claude::ClaudeSettings` (Claude Code's path, the accounts as ids and labels, the
+   active one; its reader refuses anything credential-shaped) gains the assistant's `model`, `effort` and `limits`.
+   The old `ai` section is dropped on read with a log line. `Application::applyClaudeSettings` points the plane at the
+   active account's folder (`claude::accountDir`), the shared transcripts (`claude::transcriptsDir`) and the binary
+   `claude::locateClaude` finds, and runs again on every settings save, so an account switch in the account menu or
+   Settings > Claude applies to the next message.
 9. **Removed, no shims:** `ai/provider.*`, `ai/providers.cpp`, `ai/http.*`, `ai/http_darwin.mm`, `ai/http_portable.cpp`,
    `ai/credentials.*`, `ai/scripted_provider.*`, the loop in `orchestrator.cpp` (`Orchestrator`), `ProviderConfig`,
    `ProviderStatus`, `AiSettings`, `setProviderTransportForTesting`, the `AVGEN_AI_<ID>_KEY` overrides, the Settings
    provider rows, endpoints, model fields and key field, the Keychain backend and the Security framework link, and
-   `tests/unit/test_ai_provider.cpp`. Settings > AI is Settings > Claude, showing what the plane runs.
+   `tests/unit/test_ai_provider.cpp`. Settings > Claude is ADR-2298's account section.
 10. **Tests.** The fake `claude` (built only with the tests) takes Studio's real argv and refuses anything else,
     checks the environment, starts the relay from `mcp.json` exactly as Claude Code starts a stdio MCP server, plays a
     script in the old ScriptedProvider turn format (plus scripted rate_limit_event, api_retry, a 429 result and a
