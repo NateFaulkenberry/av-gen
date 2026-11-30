@@ -227,18 +227,18 @@ target_compile_definitions(avgen_tests PRIVATE AVGEN_AUDIO_LAB_FIXTURE_DIR="${AV
 # worktree, the owner's, CI's build job -- has to remember to make it, and checked against the manifest's sha256.
 # Without a Python 3 it is not made, and the tests that need it skip with the command in the reason.
 set(AVGEN_LAB_GROOVE "${CMAKE_SOURCE_DIR}/assets/audio/lab-groove-120.wav")
+# A target (runs every build), not an OUTPUT rule: an OUTPUT that is a link to the owner's copy looks up to date, and
+# a rule that does run writes through it. cmake/GenerateManifestInput.cmake removes such a link and makes a real file.
 if(Python3_Interpreter_FOUND)
-    add_custom_command(
-        OUTPUT "${AVGEN_LAB_GROOVE}"
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/make_test_audio.py" "${AVGEN_LAB_GROOVE}" --seconds 60
+    add_custom_target(avgen_lab_groove
         COMMAND "${CMAKE_COMMAND}" -DFILE=${AVGEN_LAB_GROOVE} -DMANIFEST=${CMAKE_SOURCE_DIR}/assets/audio/manifest.json
-                -DNAME=lab-groove-120 -P "${CMAKE_SOURCE_DIR}/cmake/CheckManifestSha256.cmake"
-        DEPENDS "${CMAKE_SOURCE_DIR}/tools/make_test_audio.py"
-        COMMENT "Generating the labs' synthetic groove (assets/audio/lab-groove-120.wav)"
+                -DNAME=lab-groove-120 -DPYTHON=${Python3_EXECUTABLE} -DGENERATOR=${CMAKE_SOURCE_DIR}/tools/make_test_audio.py
+                -DSECONDS=60 -P "${CMAKE_SOURCE_DIR}/cmake/GenerateManifestInput.cmake"
         VERBATIM)
-    add_custom_target(avgen_lab_groove DEPENDS "${AVGEN_LAB_GROOVE}")
     add_dependencies(avgen_tests avgen_lab_groove)
 endif()
+# [hygiene] runs the generator script and tools/link-worktree-assets.sh against scratch folders (test_repo_hygiene.cpp).
+target_compile_definitions(avgen_tests PRIVATE AVGEN_CMAKE_COMMAND="${CMAKE_COMMAND}")
 # ADR-2160: test_install_layout reads the install rules CMake generated (cmake_install.cmake) from the build tree.
 target_compile_definitions(avgen_tests PRIVATE AVGEN_BINARY_DIR="${CMAKE_BINARY_DIR}")
 # ADR-2321: the attach endpoint's stand-in process tree (the relay, a "claude" parent, a sleeper). Tests only.

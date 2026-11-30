@@ -26,19 +26,57 @@ if [[ ${#targets[@]} -eq 0 ]]; then
     done < <(git -C "$primary" worktree list --porcelain | awk '/^worktree /{print $2}')
 fi
 
+# Generated inputs are never linked (115, 2026-11-30). A manifest entry with a "command" is made by the build
+# (tests/CMakeLists.txt; assets/audio/lab-groove-120.wav today), so each worktree builds its own. A link to the
+# primary's copy is a write-through: the build, or anything else that writes that path in a worktree, rewrites the
+# OWNER'S file. Listed from every assets/**/manifest.json, so the next generated input is covered without an edit here.
+generated=()
+while IFS= read -r rel; do
+    [[ -n "$rel" ]] && generated+=("$rel")
+done < <(python3 - "$src" <<'PY' 2>/dev/null || echo "audio/lab-groove-120.wav"
+import json, os, sys
+root = sys.argv[1]
+for d, _, files in os.walk(root):
+    if "manifest.json" not in files:
+        continue
+    try:
+        doc = json.load(open(os.path.join(d, "manifest.json")))
+    except (OSError, ValueError):
+        continue
+    for v in doc.values() if isinstance(doc, dict) else [doc]:
+        for e in v if isinstance(v, list) else []:
+            if isinstance(e, dict) and e.get("command") and e.get("file"):
+                print(os.path.relpath(os.path.join(root, e["file"]), root))
+PY
+)
+is_generated() {
+    local g
+    for g in ${generated[@]+"${generated[@]}"}; do [[ "$1" == "$g" ]] && return 0; done
+    return 1
+}
+
 for wt in "${targets[@]}"; do
     if [[ ! -d "$wt/assets" ]]; then
         echo "skip $wt (no assets/ -- not a checkout of this repository?)" >&2
         continue
     fi
     linked=0
+    # An older run's link to a generated input is removed (only a link, never a real file): the build makes its own.
+    for rel in ${generated[@]+"${generated[@]}"}; do
+        dest="$wt/assets/$rel"
+        if [[ -L "$dest" ]]; then
+            rm "$dest"
+            echo "$wt: removed the link to generated assets/$rel (the worktree's build makes its own)"
+        fi
+    done
     while read -r rel; do
+        is_generated "$rel" && continue
         dest="$wt/assets/$rel"
         # Only ever fills a gap. A file the worktree genuinely has of its own is left alone, so
         # running this twice is a no-op and it can never overwrite work.
         [[ -e "$dest" || -L "$dest" ]] && continue
         mkdir -p "$(dirname "$dest")"
-        ln -s "$src/$rel" "$dest"
+        [ -e "$dest" ] || [ -L "$dest" ] || ln -s "$src/$rel" "$dest"
         linked=$((linked + 1))
     done < <(cd "$src" && find . -type f -not -type l | sed 's|^\./||')
     echo "$wt: linked $linked asset file(s)"
@@ -48,7 +86,7 @@ for wt in "${targets[@]}"; do
     for rel in examples/neon-dreams/meshes/_thirdparty; do
         dest="$wt/$rel"
         if [[ -e "$primary/$rel" && ! -e "$dest" && ! -L "$dest" && -d "$(dirname "$dest")" ]]; then
-            ln -s "$primary/$rel" "$dest"
+            [ -e "$dest" ] || [ -L "$dest" ] || ln -s "$primary/$rel" "$dest"
             echo "$wt: linked $rel"
         fi
     done

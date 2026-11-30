@@ -6,9 +6,13 @@
 // evidence that the tree is clean, and neither suite would have failed: conflict markers are legal
 // text inside a Markdown table.
 
+#include "support/generated_input.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -244,4 +248,75 @@ TEST_CASE("every AVGEN environment variable the source reads is documented", "[h
         INFO(name << " is read in src/ and missing from docs/help/reference-command-line.md");
         CHECK(doc.find("`" + name) != std::string::npos);
     }
+}
+
+// 2026-11-30: tools/link-worktree-assets.sh linked the owner's GENERATED assets/audio/lab-groove-120.wav into every
+// worktree, and a worktree's build that wrote that path wrote through into the owner's checkout (same bytes, new
+// mtime). Both halves are checked against scratch folders, never a checkout: the link script must not link a
+// generated input (and must remove an old link to one), and the build's generator must replace a link with a real
+// file without touching what the link pointed at.
+namespace {
+
+std::filesystem::path hygieneScratch(const std::string& name) {
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    auto dir = std::filesystem::temp_directory_path() / ("avgen-hygiene-" + name + "-" + std::to_string(stamp));
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    return dir;
+}
+
+std::string quoted(const std::filesystem::path& p) { return "'" + p.string() + "'"; }
+
+} // namespace
+
+TEST_CASE("the worktree asset linker never links a generated input, and removes an old link to one", "[hygiene]") {
+    const std::filesystem::path root(AVGEN_SOURCE_DIR);
+    const auto scratch = hygieneScratch("linker");
+    const auto wt = scratch / "wt";
+    std::filesystem::create_directories(wt / "assets" / "audio");
+    // The owner's file, as an older run of the script linked it: the link must go and the file must be untouched.
+    const auto owners = scratch / "owners-groove.wav";
+    { std::ofstream(owners) << "the owner's bytes"; }
+    const auto before = std::filesystem::last_write_time(owners);
+    const auto groove = wt / "assets" / "audio" / "lab-groove-120.wav";
+    std::filesystem::create_symlink(owners, groove);
+    const std::string cmd = "bash " + quoted(root / "tools" / "link-worktree-assets.sh") + " " + quoted(wt) + " > " +
+                            quoted(scratch / "out.txt") + " 2>&1";
+    REQUIRE(std::system(cmd.c_str()) == 0);
+    CHECK_FALSE(std::filesystem::is_symlink(groove));
+    CHECK_FALSE(std::filesystem::exists(groove));
+    CHECK((std::filesystem::last_write_time(owners) == before)); // (parenthesised: the clock rep is __int128, which Catch cannot print)
+    // The premise: the script did link something, so "nothing generated was linked" is not "nothing was linked".
+    CHECK(std::filesystem::is_symlink(wt / "assets" / "audio" / "manifest.json"));
+    std::filesystem::remove_all(scratch);
+}
+
+TEST_CASE("the build's generated-input rule replaces a link with a real file and never writes through it", "[hygiene]") {
+    const std::filesystem::path root(AVGEN_SOURCE_DIR);
+    const auto real = ::avgen::testsupport::generatedInput("assets/audio/lab-groove-120.wav");
+    AVGEN_REQUIRE_GENERATED(real, "cmake --build (the avgen_lab_groove target makes it)");
+    REQUIRE_FALSE(std::filesystem::is_symlink(real)); // this checkout's own copy is a real file
+    const auto scratch = hygieneScratch("generate");
+    // The stand-in generator copies the checkout's groove (the real one takes ~30 s and the build already runs it);
+    // what is under test is the rule around it: the link, the sha check, the real file left behind.
+    const auto stub = scratch / "copy_groove.py";
+    { std::ofstream(stub) << "import shutil, sys\nshutil.copyfile(" << quoted(real) << ", sys.argv[1])\n"; }
+    const auto target = scratch / "elsewhere.wav"; // what a link into the owner's checkout would point at
+    { std::ofstream(target) << "the owner's bytes"; }
+    const auto before = std::filesystem::last_write_time(target);
+    const auto out = scratch / "lab-groove-120.wav";
+    std::filesystem::create_symlink(target, out);
+    const std::string cmd = std::string("'") + AVGEN_CMAKE_COMMAND + "' -DFILE=" + quoted(out) +
+                            " -DMANIFEST=" + quoted(root / "assets" / "audio" / "manifest.json") +
+                            " -DNAME=lab-groove-120 -DPYTHON=python3 -DGENERATOR=" + quoted(stub) + " -DSECONDS=60 -P " +
+                            quoted(root / "cmake" / "GenerateManifestInput.cmake") + " > " + quoted(scratch / "out.txt") +
+                            " 2>&1";
+    REQUIRE(std::system(cmd.c_str()) == 0);
+    CHECK_FALSE(std::filesystem::is_symlink(out));
+    CHECK(std::filesystem::file_size(out) == std::filesystem::file_size(real));
+    CHECK((std::filesystem::last_write_time(target) == before));
+    std::ifstream t(target);
+    const std::string kept((std::istreambuf_iterator<char>(t)), std::istreambuf_iterator<char>());
+    CHECK(kept == "the owner's bytes");
+    std::filesystem::remove_all(scratch);
 }
