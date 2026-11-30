@@ -1,5 +1,7 @@
 #include "ui/studio/overview_model.hpp"
 
+#include <algorithm>
+
 #include "ui/studio/home_model.hpp"
 
 #include <utility>
@@ -52,7 +54,9 @@ OverviewModel buildOverview(const AppState& state, const json& ps, const std::fi
     if (ps.is_object()) {
         if (const auto w = ps.find("warnings"); w != ps.end() && w->is_array()) {
             for (const json& line : *w) {
-                if (line.is_string()) {
+                // The open's warnings (state.issues) and the project state's warnings are the engine's one list
+                // seen twice; a line already shown is not shown again (owner report, 2026-11-30).
+                if (line.is_string() && std::ranges::find(m.attention, line.get<std::string>()) == m.attention.end()) {
                     m.attention.push_back(line.get<std::string>());
                 }
             }
