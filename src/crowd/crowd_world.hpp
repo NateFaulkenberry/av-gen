@@ -81,7 +81,6 @@ struct CrowdState {
     std::vector<std::int64_t> portalSliceStart;  // step the current direction was admitted at
     std::vector<std::uint32_t> portalSwitches;
     std::vector<std::int16_t> heldAt;
-    std::vector<float> portalSpeedCap; // ADR-2224 headway: this step's speed cap for an admitted agent near a door (-1: none)
     std::size_t scheduleCursor = 0;
     std::size_t pathCursor = 0;
     std::uint64_t replans = 0;
