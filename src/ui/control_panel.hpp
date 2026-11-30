@@ -26,6 +26,7 @@
 #include "pathtrace/trace_job.hpp"
 #include "rendering/scene_renderer.hpp"
 #include "rendering/sdf_renderer.hpp"
+#include "ui/load_indicator.hpp"
 #include "ui/composition_panel.hpp"
 #include "ui/ai_panel.hpp"
 #include "ui/director_panel.hpp"
@@ -529,14 +530,8 @@ public:
     // Which is worth stating plainly rather than dressing up: the freeze is the same length. What
     // changed is that it stops being a mystery -- and separately, `world::scatter` being threaded
     // made it about a third shorter, which is the part that is actually a fix.
-    struct Loading {
-        bool active = false;
-        std::string what;   // "glowmere-stylized.json"
-        std::string stage;  // the last stage the loader reported
-        int index = 0;
-        int count = 1;
-    };
-    Loading loading;
+    // The state, its owner and the rule that clears it are in ui/load_indicator.hpp (ADR-2297).
+    LoadIndicator loading;
 
 private:
     void drawTransport(app::Engine& engine);

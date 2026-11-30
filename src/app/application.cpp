@@ -2848,10 +2848,8 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             if (panel_ == nullptr) {
                 return;
             }
-            panel_->loading.active = true;
-            panel_->loading.stage.assign(at.name);
-            panel_->loading.index = at.index;
-            panel_->loading.count = at.count;
+            // Every project load, whoever started it; cleared at the top of the next frame (ADR-2297).
+            panel_->loading.reported(at.name, at.index, at.count);
         });
         // ---- asset browser (ADR-031): the example directories plus the current project's folder
         const auto assetDirs = [executablePath]() { return exampleSearchDirs(executablePath); };
@@ -3569,8 +3567,7 @@ void Application::saveMidiRig(bool force) {
 
 void Application::beginOpen(const std::filesystem::path& path) {
     pendingOpen_ = path;
-    panel_->loading = ui::ControlPanel::Loading{
-        .active = true, .what = path.filename().string(), .stage = {}, .index = 0, .count = 1};
+    panel_->loading.requested(path.filename().string());
     panel_->setStatus(fmt::format("Opening {}...", path.filename().string()));
 }
 
@@ -3849,12 +3846,8 @@ void Application::servicePendingOpen() {
     const std::filesystem::path path = *pendingOpen_;
     pendingOpen_.reset();
     performOpen(path);
-    if (panel_ != nullptr) {
-        // Cleared on every path out of the load, success or failure. A loading state that survives
-        // its own failure is the "stuck forever" the brief's section 20 asks to be tested for, and
-        // the one place it could happen is here.
-        panel_->loading = ui::ControlPanel::Loading{};
-    }
+    // The pill is cleared at the top of the next frame for this load as for every other (ADR-2297), not here: a
+    // clear beside one caller is what left every other caller's load stuck on "Finishing (9/9)".
 }
 
 void Application::performOpen(const std::filesystem::path& path) {
@@ -6007,6 +6000,11 @@ int Application::runLive() {
         // Before anything else in the frame: a request made last frame is honoured now, so the
         // "Opening ..." frame it set up has already been presented. See `loadAny`.
         servicePendingOpen();
+        // ADR-2297: no load can be running at the top of a frame (loads own the main thread), so the "Opening" pill
+        // survives only while a deferred open is still waiting for its frame. Every open path ends here.
+        if (panel_ != nullptr) {
+            panel_->loading.frameStarted(pendingOpen_.has_value());
+        }
         serviceOpenSequence(framesRendered);
         serviceProjectSwitch();
         const auto eventsStart = std::chrono::steady_clock::now();

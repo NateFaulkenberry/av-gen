@@ -1226,10 +1226,7 @@ void ControlPanel::drawCanvasActivity(app::Engine& engine, const CanvasRect& rec
     // A load outranks everything: it is the only one of these that owns the main thread, so
     // nothing else can be running while it is.
     if (loading.active) {
-        scratch = loading.stage.empty()
-                      ? fmt::format("Opening {}", loading.what)
-                      : fmt::format("Opening {} -- {} ({}/{})", loading.what, loading.stage,
-                                    loading.index + 1, loading.count);
+        scratch = loading.text();
         stage = scratch.c_str();
     } else if (jobs != nullptr) {
         // A world-generation job. `progressKnown` is the job system's own honesty flag (ADR-064):
