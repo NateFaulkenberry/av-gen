@@ -37,7 +37,7 @@ cannot run now is greyed with the reason in its tooltip. Go to Anything (`Cmd+K`
 | Built-in Orb Scene | | the default scene, with its routes already wired |
 | Save Scene As... | | write the current scene |
 | Auto-director settings... | | the Auto-director panel, when the scene has one |
-| Settings... | `Cmd+,` | appearance, rendering, the assistant and its providers, in any workspace |
+| Settings... | `Cmd+,` | appearance, rendering, and the Claude account the assistant runs on, in any workspace |
 
 ## Edit
 

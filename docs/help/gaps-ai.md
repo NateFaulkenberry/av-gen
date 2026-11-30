@@ -14,9 +14,10 @@ related: gaps/world-editor, start/how-it-works
 
 **This area is not documented yet, and this page will not guess.**
 
-The AI control plane — the prompt panel, the provider abstraction, the tool registry and the
-transaction model — is being built right now, in parallel with this Help system. There is no tool
-list to document, so none is invented here.
+The AI control plane — the prompt panel, the tool registry and the transaction model — is being
+built right now, in parallel with this Help system. The assistant runs Claude Code, signed in with
+your own Claude account through Claude Code's own sign-in; AV Gen never asks for or stores a key or
+a token. There is no tool list to document, so none is invented here.
 
 ## What is missing
 
@@ -25,7 +26,7 @@ list to document, so none is invented here.
 - Which tools exist, what each does, and when it is useful
 - What "working" means, how plans work, and how to cancel one
 - How to undo an AI-generated modification
-- Choosing a model and where credentials live
+- Signing in to Claude accounts, switching between them, and what happens at a usage limit
 - Which operations are destructive
 - How the AI discovers what AV Gen supports
 
