@@ -157,6 +157,8 @@ target_sources(avgen_tests PRIVATE
 # every file ImGui-free by rule), the shared store and the shell's registries. Globbed for session/ so a file added
 # there is tested without touching this list; the shell's drawing halves (M2) are not on it.
 file(GLOB AVGEN_UI_SESSION_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/ui/session/*.cpp")
+file(GLOB AVGEN_UI_INSPECT_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/ui/inspect/*_logic.cpp"
+     "${CMAKE_SOURCE_DIR}/src/ui/inspect/*_model.cpp")
 target_sources(avgen_tests PRIVATE
     ${AVGEN_UI_SESSION_SOURCES}
     "${CMAKE_SOURCE_DIR}/src/platform/preferences_path.cpp"
@@ -172,7 +174,9 @@ target_sources(avgen_tests PRIVATE
     # ADR-2277..2279 (A2): the Create workspace's journal and its ImGui-free model.
     "${CMAKE_SOURCE_DIR}/src/app/workspace_journal.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/create_logic.cpp"
-    "${CMAKE_SOURCE_DIR}/src/ui/workspace/change_set_logic.cpp")
+    "${CMAKE_SOURCE_DIR}/src/ui/workspace/change_set_logic.cpp"
+    # ADR-2364..2369 (D1): Inspect's ImGui-free halves (the one selection's readers, the inspection model).
+    ${AVGEN_UI_INSPECT_SOURCES})
 target_link_libraries(avgen_tests PRIVATE avgen_core Catch2::Catch2WithMain)
 avgen_set_warnings(avgen_tests)
 # The stem-analysis fixture (stems-multichannel M1): generated into the build tree by tools/make_stem_fixture.py before

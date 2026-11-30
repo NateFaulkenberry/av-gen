@@ -686,7 +686,8 @@ TEST_CASE("a node that is deleted and undone saves the transform it had, not the
 TEST_CASE("the editor's own commands go through the history") {
     Fixture f;
     app::EditSystem edits;
-    ui::WorldEditor editor;
+    ui::Selection selection; // ADR-2364: the editor edits a selection it does not own
+    ui::WorldEditor editor{selection};
     editor.attachEdits(edits);
     const std::string a = f.add("a", glm::vec3(-2.0f, 0.0f, 0.0f));
     const std::string b = f.add("b", glm::vec3(2.0f, 0.0f, 0.0f));
@@ -732,7 +733,8 @@ TEST_CASE("the editor's own commands go through the history") {
 TEST_CASE("copy and paste leave the original alone") {
     Fixture f;
     app::EditSystem edits;
-    ui::WorldEditor editor;
+    ui::Selection selection; // ADR-2364: the editor edits a selection it does not own
+    ui::WorldEditor editor{selection};
     editor.attachEdits(edits);
     const std::string a = f.add("a", glm::vec3(0.0f));
     editor.selection.set(a);
@@ -1019,7 +1021,8 @@ TEST_CASE("rotating an object inside a turned group turns it about the world axi
     ui::setNodeRotation(f.engine, group, glm::vec3(90.0f, 0.0f, 0.0f));
 
     app::EditSystem edits;
-    ui::WorldEditor editor;
+    ui::Selection selection; // ADR-2364: the editor edits a selection it does not own
+    ui::WorldEditor editor{selection};
     editor.attachEdits(edits);
     editor.gizmoMode = ui::GizmoMode::Rotate;
     editor.localSpace = false; // the world's Y, which is the axis the handle stands for
@@ -1085,7 +1088,8 @@ TEST_CASE("A drag that began on a panel does not open a selection box", "[ui][ed
     f.add("b", glm::vec3(2.0f, 0.0f, 0.0f));
 
     app::EditSystem edits;
-    ui::WorldEditor editor;
+    ui::Selection selection; // ADR-2364: the editor edits a selection it does not own
+    ui::WorldEditor editor{selection};
     editor.attachEdits(edits);
     const scene::Camera camera = lookingDown();
     const float aspect = 16.0f / 9.0f;
@@ -1235,7 +1239,8 @@ TEST_CASE("What you copied is still yours after deleting it", "[ui][editor][clip
     // anything. A person who copies something expects to still have it after deleting the original.
     Fixture f;
     app::EditSystem edits;
-    ui::WorldEditor editor;
+    ui::Selection selection; // ADR-2364: the editor edits a selection it does not own
+    ui::WorldEditor editor{selection};
     editor.attachEdits(edits);
 
     const std::string a = f.add("rock", glm::vec3(1.0f, 0.0f, 0.0f));
@@ -1263,7 +1268,8 @@ TEST_CASE("What you copied is still yours after deleting it", "[ui][editor][clip
 TEST_CASE("Paste gives new objects, never a second name for an old one", "[ui][editor][clipboard]") {
     Fixture f;
     app::EditSystem edits;
-    ui::WorldEditor editor;
+    ui::Selection selection; // ADR-2364: the editor edits a selection it does not own
+    ui::WorldEditor editor{selection};
     editor.attachEdits(edits);
 
     const std::string a = f.add("rock", glm::vec3(0.0f));
@@ -1295,7 +1301,8 @@ TEST_CASE("Cut is one step, and undoing it brings the objects back", "[ui][edito
     // took back a copy.
     Fixture f;
     app::EditSystem edits;
-    ui::WorldEditor editor;
+    ui::Selection selection; // ADR-2364: the editor edits a selection it does not own
+    ui::WorldEditor editor{selection};
     editor.attachEdits(edits);
 
     const std::string a = f.add("rock", glm::vec3(0.0f));
@@ -1405,7 +1412,8 @@ TEST_CASE("A locked object does not answer the pointer", "[ui][editor][lock]") {
     const std::string a = f.add("a", glm::vec3(-2.0f, 0.0f, 0.0f));
     const std::string b = f.add("b", glm::vec3(2.0f, 0.0f, 0.0f));
     app::EditSystem edits;
-    ui::WorldEditor editor;
+    ui::Selection selection; // ADR-2364: the editor edits a selection it does not own
+    ui::WorldEditor editor{selection};
     editor.attachEdits(edits);
 
     // The control first, and it is the important half: every check below has to be able to fail.
@@ -1477,7 +1485,8 @@ TEST_CASE("Hiding is an edit and locking is not", "[ui][editor][lock]") {
     Fixture f;
     const std::string a = f.add("a", glm::vec3(-2.0f, 0.0f, 0.0f));
     app::EditSystem edits;
-    ui::WorldEditor editor;
+    ui::Selection selection; // ADR-2364: the editor edits a selection it does not own
+    ui::WorldEditor editor{selection};
     editor.attachEdits(edits);
     const std::vector<std::string> one{a};
 
@@ -1540,7 +1549,8 @@ TEST_CASE("A lock is saved with the scene, and a scene with no locks is written 
 TEST_CASE("designating an object measures the hero from the object") {
     Fixture f;
     app::EditSystem edits;
-    ui::WorldEditor editor;
+    ui::Selection selection; // ADR-2364: the editor edits a selection it does not own
+    ui::WorldEditor editor{selection};
     editor.attachEdits(edits);
     const std::string a = f.add("tower", glm::vec3(3.0f, 0.0f, -4.0f));
     auto* composition = f.engine.composition();
@@ -1578,7 +1588,8 @@ TEST_CASE("designating an object measures the hero from the object") {
 TEST_CASE("undesignating a hero is undoable and gives the authored one back") {
     Fixture f;
     app::EditSystem edits;
-    ui::WorldEditor editor;
+    ui::Selection selection; // ADR-2364: the editor edits a selection it does not own
+    ui::WorldEditor editor{selection};
     editor.attachEdits(edits);
     const std::string a = f.add("elder", glm::vec3(0.0f, 0.0f, 0.0f));
     auto* composition = f.engine.composition();
@@ -1612,7 +1623,8 @@ TEST_CASE("undesignating a hero is undoable and gives the authored one back") {
 TEST_CASE("heroes stay ranked, so the director's subject is the most important one") {
     Fixture f;
     app::EditSystem edits;
-    ui::WorldEditor editor;
+    ui::Selection selection; // ADR-2364: the editor edits a selection it does not own
+    ui::WorldEditor editor{selection};
     editor.attachEdits(edits);
     const std::string small = f.add("lamp", glm::vec3(-5.0f, 0.0f, 0.0f));
     const std::string big = f.add("spire", glm::vec3(5.0f, 0.0f, 0.0f));
@@ -1637,7 +1649,8 @@ TEST_CASE("heroes stay ranked, so the director's subject is the most important o
 TEST_CASE("a designated hero survives a save and a load") {
     Fixture f;
     app::EditSystem edits;
-    ui::WorldEditor editor;
+    ui::Selection selection; // ADR-2364: the editor edits a selection it does not own
+    ui::WorldEditor editor{selection};
     editor.attachEdits(edits);
     const std::string a = f.add("monument", glm::vec3(1.0f, 0.0f, 2.0f));
     editor.setNodesHero(f.engine, std::vector<std::string>{a}, true);
@@ -1663,7 +1676,8 @@ TEST_CASE("a designated hero survives a save and a load") {
 TEST_CASE("a hero whose object is missing can still be undeclared") {
     Fixture f;
     app::EditSystem edits;
-    ui::WorldEditor editor;
+    ui::Selection selection; // ADR-2364: the editor edits a selection it does not own
+    ui::WorldEditor editor{selection};
     editor.attachEdits(edits);
     f.add("elder-crown", glm::vec3(0.0f, 0.0f, 0.0f));
     auto* composition = f.engine.composition();
@@ -1690,7 +1704,8 @@ TEST_CASE("a hero whose object is missing can still be undeclared") {
 TEST_CASE("the overlay is told about every hero, and which one is the subject") {
     Fixture f;
     app::EditSystem edits;
-    ui::WorldEditor editor;
+    ui::Selection selection; // ADR-2364: the editor edits a selection it does not own
+    ui::WorldEditor editor{selection};
     editor.attachEdits(edits);
     const std::string a = f.add("lamp", glm::vec3(-5.0f, 0.0f, 0.0f));
     const std::string b = f.add("spire", glm::vec3(5.0f, 0.0f, 0.0f));
@@ -1746,7 +1761,8 @@ TEST_CASE("the overlay is told about every hero, and which one is the subject") 
 TEST_CASE("a hero follows the object it describes") {
     Fixture f;
     app::EditSystem edits;
-    ui::WorldEditor editor;
+    ui::Selection selection; // ADR-2364: the editor edits a selection it does not own
+    ui::WorldEditor editor{selection};
     editor.attachEdits(edits);
     const std::string a = f.add("arch", glm::vec3(0.0f, 0.0f, 0.0f));
     auto* composition = f.engine.composition();
@@ -1809,7 +1825,8 @@ TEST_CASE("a hero follows the object it describes") {
 TEST_CASE("a hero's move reaches the director once, when the object stops") {
     Fixture f;
     app::EditSystem edits;
-    ui::WorldEditor editor;
+    ui::Selection selection; // ADR-2364: the editor edits a selection it does not own
+    ui::WorldEditor editor{selection};
     editor.attachEdits(edits);
     const std::string a = f.add("arch", glm::vec3(0.0f, 0.0f, 0.0f));
     auto* composition = f.engine.composition();
@@ -1857,7 +1874,8 @@ TEST_CASE("a hero's move reaches the director once, when the object stops") {
 TEST_CASE("a hero's importance, aim and stand-off can be edited and undone") {
     Fixture f;
     app::EditSystem edits;
-    ui::WorldEditor editor;
+    ui::Selection selection; // ADR-2364: the editor edits a selection it does not own
+    ui::WorldEditor editor{selection};
     editor.attachEdits(edits);
     const std::string a = f.add("arch", glm::vec3(2.0f, 0.0f, -3.0f));
     auto* composition = f.engine.composition();
@@ -1930,7 +1948,8 @@ TEST_CASE("a route is collected for the selected walker and for nothing else",
           "[ui][editor][navigation]") {
     Fixture f;
     app::EditSystem edits;
-    ui::WorldEditor editor;
+    ui::Selection selection; // ADR-2364: the editor edits a selection it does not own
+    ui::WorldEditor editor{selection};
     editor.attachEdits(edits);
     const std::string walker = f.add("wanderer", glm::vec3(0.0f, 0.0f, 0.0f));
     const std::string rock = f.add("rock", glm::vec3(8.0f, 0.0f, 0.0f));
@@ -1988,7 +2007,8 @@ TEST_CASE("a route is collected for the selected walker and for nothing else",
 TEST_CASE("the navigation overlay says why it is drawing nothing", "[ui][editor][navigation]") {
     Fixture f;
     app::EditSystem edits;
-    ui::WorldEditor editor;
+    ui::Selection selection; // ADR-2364: the editor edits a selection it does not own
+    ui::WorldEditor editor{selection};
     editor.attachEdits(edits);
     f.add("rock", glm::vec3(0.0f, 0.0f, 0.0f));
     const scene::Camera camera = lookingDown();
@@ -2008,7 +2028,8 @@ TEST_CASE("the nav grid overlay collects the cells near the view and counts what
           "[ui][editor][navigation]") {
     Fixture f;
     app::EditSystem edits;
-    ui::WorldEditor editor;
+    ui::Selection selection; // ADR-2364: the editor edits a selection it does not own
+    ui::WorldEditor editor{selection};
     editor.attachEdits(edits);
     f.add("rock", glm::vec3(0.0f, 0.0f, 0.0f));
 

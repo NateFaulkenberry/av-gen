@@ -880,7 +880,6 @@ private:
     // when the button went up. Shift adds to the selection; alt reaches inside a group.
     bool viewportPickAdditive_ = false;
     bool viewportPickInsideGroup_ = false;
-    std::string viewportSelectedNode_;
     glm::vec3 viewportPickPosition_{0.0f};
     bool viewportFreeModeAnnounced_ = false;
 

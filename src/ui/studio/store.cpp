@@ -39,9 +39,15 @@ int AgentsSlice::needsYou() const {
 }
 
 void StudioStore::resetProjectState() {
-    workspace.project = ProjectWorkspaceState{};
+    // Field by field rather than `= ProjectWorkspaceState{}`: the selection is cleared in place, because the world
+    // editor holds a reference to it (ADR-2364).
+    ProjectWorkspaceState& p = workspace.project;
+    p.selection.clear();
+    p.subject = {};
+    p.view = ViewChoice::Full;
+    seenSelection_ = p.selection.version();
     workspace.generation = session.generation;
-    ++workspace.project.selectionVersion;
+    ++p.selectionVersion;
 }
 
 bool StudioStore::applyInfo(const session::SessionInfoView& info) {
@@ -171,8 +177,12 @@ bool StudioStore::setWorkspace(shell::WorkspaceId id) {
 
 void StudioStore::selectionChanged() {
     ProjectWorkspaceState& p = workspace.project;
+    seenSelection_ = p.selection.version();
     if (p.selection.empty()) {
-        if (p.subject.kind == InspectedSubject::Kind::Scene) {
+        // An emptied scene selection takes a scene subject with it; an element of the flattened scene too, because
+        // that is the legacy World panel's scene selection (a click on the sky cleared it). An asset, a stem or a
+        // result stays: they were opened, not selected.
+        if (p.subject.kind == InspectedSubject::Kind::Scene || p.subject.kind == InspectedSubject::Kind::Element) {
             p.subject = {};
         }
     } else {
@@ -200,6 +210,14 @@ void StudioStore::toggleSelected(SelectionRef ref) {
 void StudioStore::clearSelection() {
     workspace.project.selection.clear();
     selectionChanged();
+}
+
+bool StudioStore::syncSelection() {
+    if (workspace.project.selection.version() == seenSelection_) {
+        return false;
+    }
+    selectionChanged();
+    return true;
 }
 
 void StudioStore::inspect(InspectedSubject subject) {

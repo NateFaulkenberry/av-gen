@@ -86,7 +86,11 @@ public:
     [[nodiscard]] const SelectionRef& primaryRef() const;
     [[nodiscard]] const std::string& primary() const;
 
-    void clear() { refs_.clear(); nodeNames_.clear(); }
+    void clear() {
+        refs_.clear();
+        nodeNames_.clear();
+        ++version_;
+    }
     void set(std::string name);
     void set(std::vector<std::string> names);
     void set(SelectionRef ref);
@@ -105,11 +109,19 @@ public:
     // it points at -- which for a camera is reachable from the Cameras panel's Delete button.
     bool retainOnly(const scene::Composition& composition); // drops entries that no longer exist
 
+    // ADR-2364: moves on every call that can change the selection (and on a `retainOnly` that did). The selection is
+    // ONE object, the Studio store's (`StudioStore::workspace.project.selection`), written in place by every publisher:
+    // the viewport pick and the world editor, the legacy World panel, Inspect's outline and Go to, and an undo. The
+    // store derives the inspected subject from it when this moves (`StudioStore::syncSelection`), so a publisher that
+    // writes the selection directly cannot leave the subject behind. Never reset, so a cleared selection still moves.
+    [[nodiscard]] std::uint64_t version() const { return version_; }
+
 private:
     void rebuildNodeNames();
 
     std::vector<SelectionRef> refs_;
     std::vector<std::string> nodeNames_; // the Kind::Node members, in order
+    std::uint64_t version_ = 0;
 };
 
 // ---- group navigation --------------------------------------------------------------------------

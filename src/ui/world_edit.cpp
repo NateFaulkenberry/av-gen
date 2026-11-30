@@ -104,6 +104,7 @@ void Selection::set(std::string name) {
 
 void Selection::set(std::vector<std::string> names) {
     refs_.clear();
+    ++version_;
     for (std::string& name : names) {
         add(std::move(name));
     }
@@ -112,6 +113,7 @@ void Selection::set(std::vector<std::string> names) {
 
 void Selection::set(SelectionRef ref) {
     refs_.clear();
+    ++version_;
     if (!ref.name.empty()) {
         refs_.push_back(std::move(ref));
     }
@@ -120,6 +122,7 @@ void Selection::set(SelectionRef ref) {
 
 void Selection::set(std::vector<SelectionRef> refs) {
     refs_.clear();
+    ++version_;
     for (SelectionRef& ref : refs) {
         add(std::move(ref));
     }
@@ -136,6 +139,7 @@ void Selection::add(SelectionRef ref) {
     }
     const bool isNode = ref.kind == SelectionRef::Kind::Node;
     refs_.push_back(std::move(ref));
+    ++version_;
     if (isNode) {
         rebuildNodeNames();
     }
@@ -148,6 +152,7 @@ void Selection::remove(const std::string& name) {
 void Selection::remove(const SelectionRef& ref) {
     refs_.erase(std::remove(refs_.begin(), refs_.end(), ref), refs_.end());
     rebuildNodeNames();
+    ++version_;
 }
 
 void Selection::toggle(std::string name) {
@@ -203,6 +208,9 @@ bool Selection::retainOnly(const scene::Composition& composition) {
                                }),
                 refs_.end());
     rebuildNodeNames();
+    if (refs_.size() != before) {
+        ++version_;
+    }
     return refs_.size() != before;
 }
 

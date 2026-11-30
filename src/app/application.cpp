@@ -1455,7 +1455,6 @@ Application::~Application() {
     operatorClient_.reset();
     jobFeed_ = ui::session::JobFeed{};
     operator_.reset();
-    store_.reset();
     step("operator_");
     ai_.reset();
     step("ai_");
@@ -1465,6 +1464,8 @@ Application::~Application() {
     }
     panel_.reset();
     step("panel_");
+    store_.reset(); // ADR-2364: after the panel, whose world editor holds a reference to the store's selection
+    step("store_");
     worldBuilder_.reset();
     step("worldBuilder_");
     jobs_.reset();
@@ -1605,6 +1606,9 @@ void Application::initOperatorSession(const std::vector<std::filesystem::path>& 
         roots.projectsFolder = std::filesystem::absolute(projects, ec).lexically_normal();
     }
     roots.liveControl = liveControlAllowed_;
+    // ADR-2364: the store first, whatever happens to the session below. It holds THE selection, which the control
+    // panel's world editor (made after this, with the window) binds to by reference.
+    store_ = std::make_unique<ui::studio::StudioStore>();
     auto made = ui::session::OperatorSession::create(*host_, *engine_, edits_, ui::session::operatorSessionOptions(roots));
     if (!made) {
         log::error("studio: no operator session: {}", made.error().message);
@@ -1613,7 +1617,6 @@ void Application::initOperatorSession(const std::vector<std::filesystem::path>& 
     operator_ = std::move(*made);
     operatorClient_ = std::make_unique<ui::session::SessionClient>(operator_->session());
     operatorPoller_ = std::make_unique<ui::session::InfoPoller>(*operatorClient_);
-    store_ = std::make_unique<ui::studio::StudioStore>();
     store_->availability = ui::session::AvailabilityCache(operator_->session());
     jobFeed_.add(ui::session::sessionJobSource(ui::session::JobOrigin::Operator, "You", operator_->session()));
     if (ai_ != nullptr) {
@@ -1642,6 +1645,7 @@ void Application::serviceOperatorSession() {
         (void)store_->applyInfo(*operatorPoller_->latest());
     }
     (void)store_->noteEngineGeneration(engine_->projectGeneration());
+    (void)store_->syncSelection(); // ADR-2364: last frame's direct writes (the pick, the editor, an undo)
     if (jobFeed_.refresh(/*relistAll=*/polled)) {
         store_->applyJobs(jobFeed_);
     }
@@ -1650,7 +1654,7 @@ void Application::serviceOperatorSession() {
 // ---- the Studio shell (ADR-2293, ADR-2294) ---------------------------------------------------------------------------
 
 void Application::initStudioShell() {
-    if (panel_ == nullptr || store_ == nullptr) {
+    if (panel_ == nullptr || store_ == nullptr || operator_ == nullptr) {
         return;
     }
     if (auto r = ui::shell::registerStudioCommands(commands_); !r) {
@@ -1741,7 +1745,7 @@ ui::shell::ShellHost Application::shellHost() {
 }
 
 void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
-    if (store_ == nullptr || panel_ == nullptr) {
+    if (store_ == nullptr || panel_ == nullptr || operator_ == nullptr) {
         return;
     }
     ui::shell::ShellHost host = shellHost();
@@ -2658,7 +2662,10 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             return snapshot;
         });
 
-        panel_ = std::make_unique<ui::ControlPanel>();
+        if (store_ == nullptr) {
+            store_ = std::make_unique<ui::studio::StudioStore>(); // ADR-2364: the panels' selection lives in it
+        }
+        panel_ = std::make_unique<ui::ControlPanel>(*store_);
         panel_->world.debug = cliDebug_; // `--debug-draw` seeds the panel; the panel then owns them
         // ...for one project. ADR-1390: the next project opens with this set again, not whatever the last one had on.
         projectSwitch_ = ProjectSwitch(cliDebug_);
@@ -3870,7 +3877,7 @@ void Application::resetProjectViewState(rendering::DebugViewOptions overlays, bo
         // What was selected, picked or being pointed at named objects in the project that is gone. A name can recur
         // in the next one ("ground", "hero"), which makes a stale selection worse than an empty one: it is wrong
         // *and* plausible.
-        panel_->world.selection = ui::WorldSelection{};
+        panel_->world.select({});
         panel_->world.generatorPick.reset();
         panel_->world.focusRouteSource.clear();
         panel_->world.focusRouteTarget.clear();
@@ -3891,7 +3898,6 @@ void Application::resetProjectViewState(rendering::DebugViewOptions overlays, bo
     // ADR-1106: an Undo of "apply the optimizer's settings" restores the PREVIOUS project's live block. Applied to
     // this one it would write another scene's ceilings into it.
     optimizationUndo_.reset();
-    viewportSelectedNode_.clear();
     viewportPickPending_ = false;
     viewportGesture_ = ViewportGesture::None;
     // Camera ids are per composition and small integers, so "look through camera 2" would look through a different
@@ -5633,12 +5639,9 @@ void Application::serviceViewportPick() {
         // The sky. Deselecting is what a click on nothing means everywhere else, so it means it
         // here too rather than leaving the previous selection stuck -- unless this was a shift
         // click, which is an addition and must not throw away what is already chosen.
-        viewportSelectedNode_.clear();
+        // ADR-2364: the editor clears THE selection; the World panel and Inspect read the same one.
         if (panel_ != nullptr) {
             panel_->editor.applyPick(*engine_, {}, viewportPickAdditive_, viewportPickInsideGroup_);
-            if (!viewportPickAdditive_) {
-                panel_->world.selection = ui::WorldSelection{};
-            }
         }
         return;
     }
@@ -5666,12 +5669,10 @@ void Application::serviceViewportPick() {
     if (node == nullptr) {
         // Geometry no node owns -- terrain chunks, an SDF, a procedural the composition did not
         // emit. The position is still useful.
-        viewportSelectedNode_.clear();
         log::info("pick: surface at ({:.2f}, {:.2f}, {:.2f})", result->position.x,
                   result->position.y, result->position.z);
         return;
     }
-    viewportSelectedNode_ = node->name;
     // ADR-1117: a click on a generated world resolves to one element through the generator's CPU
     // mirror -- the depth buffer said where the click landed; the mirror says which cell's element is
     // there. No GPU readback of records, and no records to read.
@@ -5695,13 +5696,9 @@ void Application::serviceViewportPick() {
     }
     if (panel_ != nullptr) {
         // The editor decides what a click on this node *means* -- whether it selects the node or
-        // the group it is in, and whether it replaces the selection or adds to it (ADR-092). The
-        // World panel's single selection follows it so the inspector still shows what is in hand.
+        // the group it is in, and whether it replaces the selection or adds to it (ADR-092). It writes
+        // THE selection (ADR-2364), which the World panel and Inspect both read.
         panel_->editor.applyPick(*engine_, node->name, viewportPickAdditive_, viewportPickInsideGroup_);
-        panel_->world.selection.kind = ui::WorldSelection::Kind::Node;
-        panel_->world.selection.name = panel_->editor.selection.empty()
-                                           ? node->name
-                                           : panel_->editor.selection.primary();
     }
     log::info("pick: '{}' at ({:.2f}, {:.2f}, {:.2f})", node->name, result->position.x,
               result->position.y, result->position.z);

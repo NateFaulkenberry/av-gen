@@ -108,20 +108,13 @@ void drawFrameEcho(app::Engine& engine) {
 
 } // namespace
 
-std::string WorldSelection::parameterPrefix() const {
-    switch (kind) {
-    case Kind::Node: return "nodes/" + name + "/";
-    case Kind::Procedural: return "procedural/" + name + "/";
-    case Kind::Field: return "field/" + name + "/";
-    case Kind::Spline: return "spline/" + name + "/";
-    case Kind::Sdf: return "sdf/" + name + "/";
-    case Kind::Particles: return "particles/" + name + "/";
-    case Kind::Material: return "material/" + name + "/";
-    case Kind::Environment: return "scene/";
-    case Kind::Camera: return "camera/";
-    case Kind::None: break;
-    }
-    return {};
+WorldSelection WorldPanel::selection() const {
+    store_->syncSelection(); // a write the world editor made this frame is seen this frame
+    return worldSelectionOf(store_->workspace.project);
+}
+
+void WorldPanel::select(const WorldSelection& choice) {
+    selectWorld(*store_, choice);
 }
 
 namespace {
@@ -378,12 +371,12 @@ void WorldPanel::drawLayerSelector() {
 
 void WorldPanel::drawOverview(app::Engine& engine) {
     const scene::Scene& s = engine.scene();
+    const WorldSelection selection = this->selection(); // ADR-2364: the store's, read once a frame
     const auto select = [&](WorldSelection::Kind kind, const std::string& name, const char* label, std::size_t extra) {
         const bool selected = selection.kind == kind && selection.name == name;
         ImGui::PushID(label);
         if (ImGui::Selectable(label, selected)) {
-            selection.kind = kind;
-            selection.name = name;
+            this->select(WorldSelection{kind, name});
         }
         if (extra > 0) {
             ImGui::SameLine();
@@ -468,6 +461,7 @@ void WorldPanel::drawOverview(app::Engine& engine) {
 }
 
 void WorldPanel::drawInspector(app::Engine& engine, EditHistory* history) {
+    const WorldSelection selection = this->selection(); // ADR-2364: the store's
     if (selection.kind == WorldSelection::Kind::None) {
         ImGui::TextDisabled("Select an object in the World overview.");
         return;
