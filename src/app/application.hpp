@@ -173,6 +173,9 @@ struct AppOptions {
     std::string aiPrompt;
     std::optional<std::filesystem::path> aiScript;
     float canvasScale = 1.0f; // --canvas-scale: the world's share of the canvas's pixels
+    // --canvas-size WxH (ADR-2363): the editor canvas's render target pinned to exactly these pixels, whatever the
+    // window and the dock layout; the picture is letterboxed into the canvas at that aspect. For measurement.
+    std::optional<std::pair<std::uint32_t, std::uint32_t>> canvasSize;
     // --parked-clock ambient|frozen (ADR-2154): what Studio's world clock does while the transport is
     // parked. Ambient (the default) is the editor's behaviour before ADR-2154, byte for byte: the world
     // keeps breathing on the wall clock. Frozen holds renderTime, so a parked frame costs a static

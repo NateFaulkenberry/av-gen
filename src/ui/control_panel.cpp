@@ -187,6 +187,15 @@ void ControlPanel::drawAdvanced(app::Engine& engine, const FrameStats& stats, Im
     const float pixelScale = std::max(ImGui::GetIO().DisplayFramebufferScale.x, 1.0f);
 
     CanvasPlacement placement;
+    if (!framed && pinnedCanvas) {
+        // ADR-2363: the pinned render target, letterboxed at its own aspect. Every coordinate conversion divides by
+        // this frame, so a click resolves to the pixel under it exactly as in the output preview.
+        const std::uint32_t pinW = pinnedCanvas->first;
+        const std::uint32_t pinH = pinnedCanvas->second;
+        placement = [pinW, pinH, pixelScale](const CanvasRect& rect) {
+            return fitOutputFrame(rect, pinW, pinH, PreviewZoom{}, pixelScale);
+        };
+    }
     if (framed) {
         placement = [&](const CanvasRect& rect) {
             // The pan is clamped against the *unpanned* frame every frame rather than only when a

@@ -311,6 +311,8 @@ std::string usageText() {
            "                      '+seeknow' (the playhead's re-simulation back inside the gesture),\n"
            "                      so each fix has a before arm in the same process\n"
            "  --canvas-scale <f>  render the world at this fraction of the canvas's pixels (0.25-1)\n"
+           "  --canvas-size <w>x<h>  pin the editor canvas's render target to exactly these pixels (for\n"
+           "                      measurement); the picture is letterboxed into the canvas. Opens on the main display\n"
            "  --parked-clock <ambient|frozen>  the editor's world clock while the transport is parked:\n"
            "                      ambient (default) keeps the world moving on the wall clock; frozen\n"
            "                      holds it, so a parked frame costs a static one. Never a render (ADR-2154)\n"
@@ -1244,6 +1246,18 @@ Result<AppOptions> parseArgsImpl(int argc, char** argv) {
             auto v = need(i, "--post-stages");
             if (!v) return std::unexpected(v.error());
             options.postStages = std::filesystem::path(*v);
+            ++i;
+        } else if (arg == "--canvas-size") {
+            // ADR-2363: a measurement can name the render target it needs, instead of hoping the window and the
+            // dock layout produce it.
+            auto v = need(i, "--canvas-size");
+            if (!v) return std::unexpected(v.error());
+            unsigned w = 0;
+            unsigned h = 0;
+            if (std::sscanf(v->c_str(), "%ux%u", &w, &h) != 2 || w < 16 || h < 16 || w > 16384 || h > 16384) {
+                return fail("--canvas-size expects <w>x<h> in pixels, each 16 to 16384, got '{}'", *v);
+            }
+            options.canvasSize = std::make_pair(static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h));
             ++i;
         } else if (arg == "--canvas-scale") {
             auto v = need(i, "--canvas-scale");
@@ -2480,6 +2494,15 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         // The world is the canvas, and a canvas the size of a dialogue box is not one. An explicit
         // --size still wins: that flag exists so a run can be reproduced at a stated size.
         wdesc.maximised = !options.sizeGiven;
+        // ADR-2363: a run that states a size (a measurement, a capture) opens on the main display, so a window
+        // restored on another screen cannot change the scale it measures at.
+        if (options.sizeGiven || options.canvasSize) {
+            for (const platform::DisplayInfo& d : platform::Window::displays()) {
+                if (d.primary) {
+                    wdesc.displayIndex = d.index;
+                }
+            }
+        }
         auto window = platform::Window::create(wdesc);
         if (!window) {
             return std::unexpected(window.error());
@@ -2636,6 +2659,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         panel_->editor.attachEdits(edits_);
         panel_->edits = &edits_;
         edits_.addContext(panel_->editor);
+        panel_->pinnedCanvas = options_.canvasSize; // ADR-2363
         panel_->canvasRenderScale =
             options_.canvasScale != 1.0f ? options_.canvasScale : settings_.canvasRenderScale;
         // §15-§17. Configured here, inside the `panel_ != nullptr` branch, which is the live
@@ -6178,6 +6202,12 @@ int Application::runLive() {
             cw = previewExtent.width;
             ch = previewExtent.height;
         }
+        // ADR-2363: a pinned canvas is exactly what it says, whatever the window, the layout, the render scale or the
+        // output frame. The panel letterboxes the picture at this aspect, so a click still resolves to its pixel.
+        if (options_.canvasSize) {
+            cw = options_.canvasSize->first;
+            ch = options_.canvasSize->second;
+        }
         // While the Live panel is projecting (ADR-1026), the one render this frame makes is for the
         // projector, so it is sized to the projection window's own pixels, not the editor canvas's.
         // The canvas then shows no picture (ControlPanel hides it), so nothing renders "for the
@@ -7303,10 +7333,27 @@ int Application::runLive() {
     // The existing line above is printed at frame 60, before a docked layout has settled, and a
     // rendering-sensitivity arm that cannot say what size its render target was is an arm that
     // cannot fail (ADR-182).
-    log::info("phase2: final canvas {}x{} px ({:.2f} Mpx), {} triangles, {} draw calls",
-              renderWidth_, renderHeight_,
-              static_cast<double>(renderWidth_) * renderHeight_ / 1.0e6, renderer_->stats().triangles,
-              renderer_->stats().drawCalls);
+    // ADR-2363: and the window it was in and the display it was on, so a harness can mark an arm whose canvas, window
+    // or display differs from what it asked for as INVALID rather than averaging it in.
+    {
+        std::string display = "unknown";
+        if (window_ != nullptr) {
+            const int idx = window_->displayIndex();
+            for (const platform::DisplayInfo& d : platform::Window::displays()) {
+                if (d.index == idx) {
+                    display = fmt::format("{} '{}'{} scale {:.2f}", d.index, d.name, d.primary ? " (main)" : "", d.scale);
+                }
+            }
+        }
+        log::info("phase2: final canvas {}x{} px ({:.2f} Mpx), {} triangles, {} draw calls; pinned {}; window {}x{} px; "
+                  "display {}",
+                  renderWidth_, renderHeight_, static_cast<double>(renderWidth_) * renderHeight_ / 1.0e6,
+                  renderer_->stats().triangles, renderer_->stats().drawCalls,
+                  options_.canvasSize ? fmt::format("{}x{}", options_.canvasSize->first, options_.canvasSize->second)
+                                      : std::string("no"),
+                  window_ != nullptr ? window_->pixelWidth() : 0u, window_ != nullptr ? window_->pixelHeight() : 0u,
+                  display);
+    }
     if (!options_.uiScript.empty() || !options_.uiAb.empty()) {
         // ADR-2154's dev assertion, across the scripted arms: anything the arms changed that no revision
         // recorded is a writer that bypasses the edit history and the Session -- a false "clean" at Quit if

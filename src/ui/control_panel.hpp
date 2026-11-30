@@ -56,6 +56,7 @@
 #include <future>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace avgen::ui {
@@ -488,6 +489,9 @@ public:
     // make, and it belongs to the editor rather than the renderer: nothing about the picture
     // changes, only how many pixels of it are computed before it is shown.
     float canvasRenderScale = 1.0f;
+    // ADR-2363: --canvas-size. When set, the canvas shows the picture letterboxed at this pixel size (and the host
+    // renders exactly that many pixels), unless the output frame is showing, which places it itself.
+    std::optional<std::pair<std::uint32_t, std::uint32_t>> pinnedCanvas;
 
     [[nodiscard]] const EditorLayout& layout() const { return layout_; }
     // Writable for the host: the scripted-interaction driver (app/ui_script.hpp) toggles
