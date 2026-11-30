@@ -1,5 +1,13 @@
 # The AI control plane
 
+> **Since U-20 ([ADR-2322](decisions/ADR-2322-the-control-plane-runs-claude-code.md), [ADR-2323](decisions/ADR-2323-a-usage-limit-is-a-pause.md)) the
+> model loop is Claude Code's.** The provider adapters, the HTTP clients, the Keychain credential store, the
+> in-process loop and the scripted provider described below are removed. The assistant is an unmodified `claude -p`
+> child (`src/ai/claude_session.*`), its tool calls arrive through the attach endpoint at the ToolRunner
+> (`src/ai/tool_runner.*`), and the ControlPlane keeps its task API. Scripted runs (`--ai-script`) use the test
+> build's fake `claude` (`tests/tools/fake_claude.cpp`), with the same turn format. The tool API sections below still
+> hold.
+
 How to use the AI subsystem, and how to extend it. The decisions behind it are in
 [ADR-094](decisions/ADR-094-ai-control-plane.md); the research is in
 [`research/ai-control-plane.md`](research/ai-control-plane.md); the original brief is
