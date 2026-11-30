@@ -24,6 +24,7 @@ const char* bannerKindName(BannerKind kind) {
     case BannerKind::ReadOnly: return "readOnly";
     case BannerKind::Example: return "example";
     case BannerKind::Degraded: return "degraded";
+    case BannerKind::Warnings: return "warnings";
     }
     return "scratch";
 }
@@ -137,7 +138,12 @@ AppState deriveAppState(const json& info, const StudioFacts& facts) {
     // Not from unresolvedCount: the contract's draft counts working external references there too, and an external
     // file is not a missing one. The engine's `degraded` and a root that is not "ok" are its own word.
     const bool rootBad = s.assetRootState && *s.assetRootState != "ok";
-    s.degraded = open && (!s.issues.empty() || flag(project, "degraded") || rootBad);
+    // Degraded means files are missing, so it comes only from what can say so: the open's structured unresolved
+    // references, the engine's `degraded` flag, or a root that is not "ok". Free-text warnings (a route that does
+    // nothing, an unknown parameter) are shown as warnings, never as missing files (owner report, 2026-11-30).
+    const bool structuredMissing = facts.lastOpen && facts.lastOpen->unresolved.is_array() &&
+                                   !facts.lastOpen->unresolved.empty() && samePath(facts.lastOpen->file, s.file);
+    s.degraded = open && (structuredMissing || flag(project, "degraded") || rootBad);
     if (open && rootBad) {
         s.issues.insert(s.issues.begin(), *s.assetRootState == "missing"
                                               ? std::string("This project's assets folder is missing")
@@ -200,14 +206,14 @@ AppState deriveAppState(const json& info, const StudioFacts& facts) {
         if (n == 0 && facts.lastOpen && facts.lastOpen->unresolved.is_array()) {
             n = facts.lastOpen->unresolved.size();
         }
-        if (n == 0) {
-            n = s.issues.size();
-        }
         s.banners.push_back(
             {BannerKind::Degraded,
              (n == 0 ? std::string("Some files are missing.")
                      : plural(n, "file is missing.", "files are missing.")) +
                  " The project still opens, and saving keeps the references."});
+    } else if (open && !s.issues.empty() && !facts.degradedDismissed) {
+        s.banners.push_back({BannerKind::Warnings,
+                             plural(s.issues.size(), "warning", "warnings") + " when this project opened."});
     }
 
     // The lifecycle actions.
