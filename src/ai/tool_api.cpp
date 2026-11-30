@@ -565,7 +565,9 @@ nlohmann::json object(nlohmann::json properties, std::vector<std::string> requir
                       bool additionalProperties) {
     nlohmann::json j;
     j["type"] = "object";
-    j["properties"] = std::move(properties);
+    // Never null: an MCP client validates `properties` as an object and refuses the whole tools/list otherwise (Claude
+    // Code 2.1.330 did, for the three tools declared with no arguments; U-20's contract test found it).
+    j["properties"] = properties.is_null() ? nlohmann::json::object() : std::move(properties);
     if (!required.empty()) {
         j["required"] = std::move(required);
     }

@@ -7016,7 +7016,7 @@
       "domain": "project",
       "inputSchema": {
         "additionalProperties": false,
-        "properties": null,
+        "properties": {},
         "type": "object"
       },
       "mcpName": "project_diff_saved",
@@ -7124,7 +7124,7 @@
       "domain": "transport",
       "inputSchema": {
         "additionalProperties": false,
-        "properties": null,
+        "properties": {},
         "type": "object"
       },
       "mcpName": "transport_get_policy",
@@ -8488,7 +8488,7 @@
       "domain": "job",
       "inputSchema": {
         "additionalProperties": false,
-        "properties": null,
+        "properties": {},
         "type": "object"
       },
       "mcpName": "job_list",
