@@ -62,7 +62,9 @@ using CanvasPlacement = std::function<PreviewFrame(const CanvasRect&)>;
 [[nodiscard]] CanvasRect drawCanvasWindow(std::uint64_t texture, std::uint32_t centreNode,
                                           const std::function<void(const CanvasRect&, const PreviewFrame&)>& overlay = {},
                                           const CanvasPlacement& placement = {},
-                                          std::uint32_t outsideColour = 0);
+                                          std::uint32_t outsideColour = 0,
+                                          // ADR-2365: Inspect's canvas is its own window in its own dock tree
+                                          const char* windowName = nullptr);
 
 // Rebuilds the default dock tree under `dockspace`, discarding whatever is there: a column each
 // side, a strip along the foot, and the canvas in the middle. Records the four node ids in
