@@ -9007,16 +9007,7 @@
             "type": "string"
           },
           "features": {
-            "additionalProperties": {
-              "description": "treatment",
-              "enum": [
-                "full",
-                "reduced",
-                "standin",
-                "hidden"
-              ],
-              "type": "string"
-            },
+            "additionalProperties": true,
             "description": "Per-feature treatments for this session, by feature id (view.get_state's declared): full, reduced, standin or hidden",
             "type": "object"
           },

@@ -65,10 +65,11 @@ void rootEntries(std::vector<TypingEntry>& e) {
     add(e, "/render", ref("render"));
     {
         json treatments = oneOfNames(std::vector<std::string>{"full", "reduced", "standin", "hidden"});
-        json features = described({{"type", "object"}, {"additionalProperties", treatments}},
-                                  "Per heavy feature (clouds, astral, ecosystem, volume, volumetricLight, shadows, "
-                                  "motionBlurDof, crowd): its treatment in the editor's Draft view. An unknown id "
-                                  "or treatment is one load warning and is left out.");
+        static_cast<void>(treatments);
+        json features = described(object(json::object(), "drop"),
+                                  "Per heavy feature id (clouds, astral, ecosystem, volume, volumetricLight, shadows, "
+                                  "motionBlurDof, crowd), its treatment in the editor's Draft view: full, reduced, "
+                                  "standin or hidden. An unknown id or treatment is one load warning and is left out.");
         add(e, "/editor",
             described(object({{"draft", object({{"features", features},
                                                 {"clock", oneOfNames(std::vector<std::string>{"frozen", "ambient"},

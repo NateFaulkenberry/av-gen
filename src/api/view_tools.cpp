@@ -240,8 +240,7 @@ void registerViewTools(ai::ToolRegistry& registry) {
                                           {"description", "Per-feature treatments for this session, by feature id "
                                                           "(view.get_state's declared): full, reduced, standin or "
                                                           "hidden"},
-                                          {"additionalProperties",
-                                           schema::string("treatment", {"full", "reduced", "standin", "hidden"})}}},
+                                          {"additionalProperties", true}}}, // values checked by the tool
                         {"clock", schema::string("The parked clock while in Draft (default frozen)",
                                                  {"frozen", "ambient"})}},
                        {"mode"}),
