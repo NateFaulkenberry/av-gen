@@ -220,8 +220,9 @@ void ControlPanel::drawAdvanced(app::Engine& engine, const FrameStats& stats, Im
 }
 
 void ControlPanel::drawInspectCanvas(app::Engine& engine, ImGuiID node,
-                                     const std::function<void(const CanvasRect&)>& overlay) {
+                                     const std::function<bool(const CanvasRect&)>& overlay) {
     const std::uint64_t shownTexture = projection.active ? 0 : canvasTexture;
+    bool overChrome = false;
     canvas_ = drawCanvasWindow(
         shownTexture, node,
         [&](const CanvasRect& rect, const PreviewFrame& frame) {
@@ -234,10 +235,13 @@ void ControlPanel::drawInspectCanvas(app::Engine& engine, ImGuiID node,
             editor.update(engine, worldBuilder.library(), engine.scene().camera, aspect, editorInputFromImGui(image));
             drawViewportOverlay(editor, engine.scene().camera, image, aspect);
             if (overlay) {
-                overlay(image);
+                overChrome = overlay(image);
             }
         },
         {}, 0, "Viewport###inspect.canvas");
+    if (overChrome) {
+        canvas_.hovered = false;
+    }
     previewRender_ = PreviewRender{}; // the canvas's own size: Inspect shows no output frame
     if (projection.active && canvas_.valid()) {
         ImDrawList* list = ImGui::GetForegroundDrawList();
