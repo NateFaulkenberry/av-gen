@@ -374,7 +374,11 @@ Result<void> ClaudeSession::launch() {
     posix_spawn_file_actions_adddup2(&actions, in[0], STDIN_FILENO);
     posix_spawn_file_actions_adddup2(&actions, out[1], STDOUT_FILENO);
     posix_spawn_file_actions_adddup2(&actions, err[1], STDERR_FILENO);
+#if defined(__APPLE__) && defined(__MAC_OS_X_VERSION_MIN_REQUIRED) && __MAC_OS_X_VERSION_MIN_REQUIRED >= 260000
+    posix_spawn_file_actions_addchdir(&actions, config_.projectDir.c_str());
+#else
     posix_spawn_file_actions_addchdir_np(&actions, config_.projectDir.c_str());
+#endif
     posix_spawnattr_t attr;
     posix_spawnattr_init(&attr);
     short flags = POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF;
