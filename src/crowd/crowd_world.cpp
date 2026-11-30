@@ -163,6 +163,7 @@ void CrowdWorld::reset() {
     s.slowFor.assign(n, 0.0f);
     s.anchor.resize(n);
     s.heldAt.assign(n, -1);
+    s.portalSpeedCap.assign(n, -1.0f);
     s.portalActive.assign(desc_.portals.size(), 0);
     s.portalSliceStart.assign(desc_.portals.size(), 0);
     s.portalSwitches.assign(desc_.portals.size(), 0);
@@ -321,6 +322,7 @@ glm::vec2 CrowdWorld::clearOfStatics(glm::vec2 p, float body) const {
 void CrowdWorld::updatePortals(std::int64_t k) {
     const std::size_t n = agents_.size();
     std::fill(state_.heldAt.begin(), state_.heldAt.end(), static_cast<std::int16_t>(-1));
+    std::fill(state_.portalSpeedCap.begin(), state_.portalSpeedCap.end(), -1.0f);
     for (std::size_t pi = 0; pi < desc_.portals.size(); ++pi) {
         const PortalDesc& p = desc_.portals[pi];
         const glm::vec2 mid = 0.5f * (p.a + p.b);
@@ -360,7 +362,15 @@ void CrowdWorld::updatePortals(std::int64_t k) {
             state_.portalSliceStart[pi] = k;
         }
         const std::int64_t slice = static_cast<std::int64_t>(std::ceil(p.slice * kStepsPerSecond));
-        if (waiting > 0 && (admittedNear == 0 || k - state_.portalSliceStart[pi] >= slice)) {
+        // Doorway clear: no body of the admitted direction still within clearBand of the door's line.
+        bool doorwayClear = true;
+        if (p.clearBand > 0.0f && state_.portalActive[pi] != 0) {
+            for (std::size_t i = 0; i < n && doorwayClear; ++i) {
+                doorwayClear = !(travel[i] == state_.portalActive[pi] &&
+                                 std::fabs(glm::dot(state_.pos[i] - mid, nrm)) <= p.clearBand);
+            }
+        }
+        if (waiting > 0 && doorwayClear && (admittedNear == 0 || k - state_.portalSliceStart[pi] >= slice)) {
             state_.portalActive[pi] = static_cast<std::int8_t>(-state_.portalActive[pi]);
             state_.portalSliceStart[pi] = k;
             ++state_.portalSwitches[pi];
@@ -370,6 +380,36 @@ void CrowdWorld::updatePortals(std::int64_t k) {
             if (travel[i] != 0 && travel[i] != state_.portalActive[pi] &&
                 std::fabs(glm::dot(state_.pos[i] - mid, nrm)) > 0.6f) {
                 state_.heldAt[i] = static_cast<std::int16_t>(pi);
+            }
+        }
+        if (p.headway > 0.0f) {
+            // Headway: an admitted agent approaching the door slows to keep `headway` seconds behind the nearest
+            // admitted body ahead of it (closer to the door line, within a body-width of its approach line), so
+            // the queue meters into the doorway instead of compressing against the jambs. Index order; no RNG.
+            for (std::size_t i = 0; i < n; ++i) {
+                if (travel[i] == 0 || travel[i] != state_.portalActive[pi] || state_.heldAt[i] >= 0) {
+                    continue;
+                }
+                const float ai = std::fabs(glm::dot(state_.pos[i] - mid, nrm));
+                const glm::vec2 dir = state_.pos[i] - mid; // toward the agent from the door
+                const glm::vec2 fwd = glm::length(dir) > 1e-4f ? -glm::normalize(dir) : nrm * static_cast<float>(travel[i]);
+                const float r = desc_.groups[static_cast<std::size_t>(agents_[i].group)].radius;
+                float gap = 1e9f;
+                for (std::size_t j = 0; j < n; ++j) {
+                    if (j == i || travel[j] != travel[i] || state_.heldAt[j] >= 0) {
+                        continue;
+                    }
+                    const glm::vec2 rel = state_.pos[j] - state_.pos[i];
+                    const float ahead = glm::dot(rel, fwd);
+                    const float aj = std::fabs(glm::dot(state_.pos[j] - mid, nrm));
+                    if (ahead <= 0.0f || aj >= ai || std::fabs(fwd.x * rel.y - fwd.y * rel.x) > 2.0f * r) {
+                        continue;
+                    }
+                    gap = std::min(gap, glm::length(rel) - 2.0f * r);
+                }
+                if (gap < 1e8f) {
+                    state_.portalSpeedCap[i] = std::max(0.0f, gap) / p.headway;
+                }
             }
         }
     }
@@ -475,6 +515,9 @@ glm::vec2 CrowdWorld::preferredVelocity(std::size_t i) {
         return glm::vec2(0.0f);
     }
     float speed = state_.cruise[i];
+    if (state_.portalSpeedCap[i] >= 0.0f) {
+        speed = std::min(speed, state_.portalSpeedCap[i]); // ADR-2224 headway
+    }
     if (c == last) {
         speed *= std::clamp(d / 1.5f, 0.15f, 1.0f); // arrive (Reynolds)
     } else {
@@ -819,6 +862,7 @@ std::uint64_t CrowdWorld::stateHash() const {
     h = fnvVec(h, s.clipRate);
     h = fnvVec(h, s.anchor);
     h = fnvVec(h, s.heldAt);
+    h = fnvVec(h, s.portalSpeedCap);
     h = fnvVec(h, s.portalActive);
     h = fnvVec(h, s.portalSliceStart);
     h = fnvVec(h, s.slowFor);

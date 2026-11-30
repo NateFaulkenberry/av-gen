@@ -55,10 +55,15 @@ struct Lab {
 
 // The environment's scene, optionally keeping only the first `keep` agents of every group.
 std::unique_ptr<Lab> loadLab(const std::string& env, int keep = -1, int threads = 0, bool poseEveryFrame = false,
-                             bool dropPortals = false) {
+                             bool dropPortals = false, const json& portalPatch = json::object()) {
     json doc = readJson(labDir() / (env + ".scene.json"));
     if (dropPortals) {
         doc["crowd"].erase("portals");
+    }
+    if (!portalPatch.empty()) {
+        for (json& p : doc["crowd"]["portals"]) {
+            p.update(portalPatch);
+        }
     }
     if (poseEveryFrame) {
         // A rig beyond `nearDistance` is posed at `farHz` (20 Hz): a measurement of the feet frame to
@@ -645,6 +650,30 @@ TEST_CASE("crowd lab 401: counter-flow through one 2 m door, taking turns at the
     CHECK(m.maxWallPenetration <= 0.01f);
     CHECK(m.stuckAgentSeconds <= 10.0 * static_cast<double>(m.agents) / 100.0);
     CHECK(w.state().portalSwitches.at(0) >= 1);
+}
+
+TEST_CASE("crowd lab 401 sweep: the portal's tuning parameters against stuck time (investigation)", "[.][crowd-portal-sweep][adr2224]") {
+    if (!alienPresent()) {
+        SKIP("the CC0 alien is not present");
+    }
+    for (const double slice : {8.0, 5.0}) {
+        for (const double clearBand : {0.0, 1.0}) {
+            for (const double headway : {0.0, 0.4, 0.8}) {
+                const json patch = {{"slice", slice}, {"clearBand", clearBand}, {"headway", headway}};
+                auto lab = loadLab("e04-intersecting", -1, 0, false, false, patch);
+                crowd::CrowdWorld& w = lab->composition->navigatedCrowd();
+                const Metrics m = run(w, 180.0);
+                std::printf("crowd-lab 401-sweep slice %.0f clearBand %.1f headway %.1f: arrived %zu/%zu | stuck %.1f agent-s "
+                            "(admitted way %.1f, against in doorway %.1f, elsewhere %.1f) longest run %.2f s | held %.0f | "
+                            "overlap %.4f wall %.4f | switches %u | median step %.0f us\n",
+                            slice, clearBand, headway, m.arrived, m.agents, m.stuckAgentSeconds, m.stuckAdmittedSeconds,
+                            m.stuckContraSeconds, m.stuckAgentSeconds - m.stuckNearPortalSeconds, m.maxStuckRunSeconds,
+                            m.heldSeconds, static_cast<double>(m.maxOverlap), static_cast<double>(m.maxWallPenetration),
+                            w.state().portalSwitches.at(0), m.medianStepUs);
+                CHECK(m.arrived == m.agents);
+            }
+        }
+    }
 }
 
 TEST_CASE("crowd lab 402: the same counter-flow without the portal is worse (the control)", "[crowd][lab][crowd-portal][adr2224]") {

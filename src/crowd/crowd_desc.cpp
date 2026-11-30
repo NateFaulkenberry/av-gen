@@ -123,6 +123,8 @@ Result<CrowdDesc> crowdFromJson(const json& j) {
         portal.approach = std::max(1.0f, p.value("approach", portal.approach));
         portal.slice = std::max(0.5f, p.value("slice", portal.slice));
         portal.holdBack = std::max(0.5f, p.value("holdBack", portal.holdBack));
+        portal.clearBand = std::clamp(p.value("clearBand", portal.clearBand), 0.0f, 4.0f);
+        portal.headway = std::clamp(p.value("headway", portal.headway), 0.0f, 3.0f);
         d.portals.push_back(portal);
     }
     for (const json& w : j.value("walls", json::array())) {
@@ -264,7 +266,7 @@ json crowdToJson(const CrowdDesc& d) {
         json portals = json::array();
         for (const PortalDesc& p : d.portals) {
             portals.push_back({{"a", vec2Json(p.a)}, {"b", vec2Json(p.b)}, {"approach", p.approach}, {"slice", p.slice},
-                               {"holdBack", p.holdBack}});
+                               {"holdBack", p.holdBack}, {"clearBand", p.clearBand}, {"headway", p.headway}});
         }
         j["portals"] = portals;
     }
