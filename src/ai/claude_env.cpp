@@ -14,8 +14,17 @@ const std::vector<std::string>& scrubbedVariables() {
         "CLAUDECODE",                      // nested-session markers
         "CLAUDE_CODE_ENTRYPOINT",
         "CLAUDE_CODE_SSE_PORT",
+        "AVGEN_ATTACH_TICKET",             // the U-17 relay's ticket: no claude child ever inherits it
     };
     return names;
+}
+
+bool isScrubbed(std::string_view name) {
+    if (name.starts_with(kScrubbedPrefix)) {
+        return true; // every CLAUDE_CODE_* variable, named above or not
+    }
+    const auto& names = scrubbedVariables();
+    return std::find(names.begin(), names.end(), name) != names.end();
 }
 
 Result<std::vector<std::string>> accountEnvironment(const std::filesystem::path& configDir,
@@ -23,12 +32,11 @@ Result<std::vector<std::string>> accountEnvironment(const std::filesystem::path&
     if (configDir.empty() || !configDir.is_absolute()) {
         return fail("refusing to start Claude Code without an absolute CLAUDE_CONFIG_DIR");
     }
-    const auto& scrub = scrubbedVariables();
     std::vector<std::string> env;
     env.reserve(baseEnv.size() + 1);
     for (const std::string& e : baseEnv) {
         const std::string name = e.substr(0, e.find('='));
-        if (name.empty() || std::find(scrub.begin(), scrub.end(), name) != scrub.end()) {
+        if (name.empty() || isScrubbed(name)) {
             continue;
         }
         env.push_back(e);
