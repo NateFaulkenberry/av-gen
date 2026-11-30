@@ -104,10 +104,6 @@ struct PortalDesc {
     float approach = 8.0f;      // metres either side within which agents are managed
     float slice = 8.0f;         // seconds one direction may keep the door while the other waits
     float holdBack = 3.5f;      // metres from the door a held agent waits
-    float clearBand = 0.0f;     // switch direction only when no agent of the old direction is within this many
-                                // metres of the door's line (0: switch regardless)
-    float headway = 0.0f;       // seconds: an admitted agent near the door keeps this time gap to the body ahead
-                                // of it instead of pressing into it (0: off)
 };
 
 struct CrowdDesc {
