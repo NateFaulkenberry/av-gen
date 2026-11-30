@@ -941,7 +941,7 @@ private:
     // else happens on a job worker. Reset first in the destructor, because it cancels the running
     // task and waits for it, and the panel holds a raw pointer to it.
     std::unique_ptr<ai::ControlPlane> ai_;
-    bool liveControlAllowed_ = false; // ADR-2133's decision, recorded in the assistant's session permissions
+    bool liveControlAllowed_ = false; // ADR-2133's decision, recorded in the operator session's permissions (ADR-2320)
     AppSettings settings_;
     std::filesystem::path settingsPath_;
     void saveSettings();

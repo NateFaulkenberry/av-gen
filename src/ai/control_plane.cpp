@@ -85,7 +85,7 @@ void AiSettings::reconcileWith(const ProviderRegistry& registry) {
 
 api::SessionOptions studioSessionOptions() {
     api::SessionOptions options;
-    options.client = api::ClientInfo{api::ClientKind::Studio, "avgen-studio", api::kEngineVersion};
+    options.client = api::ClientInfo{api::ClientKind::StudioAgent, "avgen-studio", api::kEngineVersion}; // ADR-2320
     options.permissions.openProjectFolder = true;
     options.permissions.subprocess = true;
     return options;

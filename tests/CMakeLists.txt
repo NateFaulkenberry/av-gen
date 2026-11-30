@@ -241,6 +241,16 @@ if(Python3_Interpreter_FOUND)
 endif()
 # ADR-2160: test_install_layout reads the install rules CMake generated (cmake_install.cmake) from the build tree.
 target_compile_definitions(avgen_tests PRIVATE AVGEN_BINARY_DIR="${CMAKE_BINARY_DIR}")
+# ADR-2321: the attach endpoint's stand-in process tree (the relay, a "claude" parent, a sleeper). Tests only.
+if(UNIX)
+    # The relay's own file and nothing else: it needs no engine, and linking one would prove less.
+    add_executable(avgen_attach_helper "${CMAKE_CURRENT_SOURCE_DIR}/tools/attach_helper.cpp"
+                                       "${CMAKE_SOURCE_DIR}/src/api/attach_relay.cpp")
+    target_include_directories(avgen_attach_helper PRIVATE "${CMAKE_SOURCE_DIR}/src")
+    target_link_libraries(avgen_attach_helper PRIVATE nlohmann_json::nlohmann_json fmt::fmt)
+    add_dependencies(avgen_tests avgen_attach_helper)
+    target_compile_definitions(avgen_tests PRIVATE AVGEN_ATTACH_HELPER="$<TARGET_FILE:avgen_attach_helper>")
+endif()
 if(TARGET avgen_audio_lab_replay)
     add_dependencies(avgen_tests avgen_audio_lab_replay)
     target_compile_definitions(avgen_tests PRIVATE AVGEN_AUDIO_LAB_REPLAY="$<TARGET_FILE:avgen_audio_lab_replay>")

@@ -25,11 +25,14 @@
 // argument checks and `Session::call` are this file's, for both protocols.
 
 #include "ai/tool_api.hpp"
+#include "api/attach_call.hpp"
 #include "api/engine_host.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -83,6 +86,50 @@ struct ServeOptions {
     std::vector<ai::Tool> extraTools;
     // ADR-2159: the host's GPU half. Empty: a CPU host (render tools `UNAVAILABLE`).
     RenderBackendFactory renderBackend;
+};
+
+// The server itself, over a session someone else owns: `serve` runs one over its own EngineHost; ADR-2321's attach
+// endpoint runs one per attached connection over Studio's assistant session.
+struct ProtocolServerOptions {
+    ServeProtocol protocol = ServeProtocol::JsonRpc;
+    // Reader thread, once input has ended (serve: stop the host loop).
+    std::function<void()> onInputEnd;
+    // Whether end of input (and `shutdown`) closes the session. False for a borrowed session.
+    bool closeSessionAtEnd = true;
+    // Engine log lines as notifications. Adds a sink to the global logger, so only for a server started before
+    // other threads log (serve); never for a connection attached to a running Studio.
+    bool forwardLog = true;
+    // Job progress as notifications (the session's job table has one listener).
+    bool jobNotifications = true;
+    // Whether `initialize`'s clientInfo renames the session's client (ADR-2161). False for a borrowed session, whose
+    // name is its owner's.
+    bool identifyClient = true;
+    // `outFd` is a socket: written with send() so a closed peer is an error, never SIGPIPE.
+    bool socket = false;
+    // ---- ADR-2321: an attached connection ----
+    std::string role;                                   // the ticket's role; empty for serve
+    std::function<bool(std::string_view tool)> offered; // what tools/list offers and tools/call accepts; empty: all
+    AttachCallHook callHook;                            // empty: Session::call directly
+    ai::CancelToken connectionCancel;                   // fired by the owner to release a waiting reader
+};
+
+class ProtocolServer {
+public:
+    ProtocolServer(Session& session, int inFd, int outFd, ProtocolServerOptions options);
+    ~ProtocolServer(); // joins
+    ProtocolServer(const ProtocolServer&) = delete;
+    ProtocolServer& operator=(const ProtocolServer&) = delete;
+    // Starts the reader thread.
+    void start();
+    // Waits for the reader to end (its input ended), cancels the calls still in the hook, and closes the output:
+    // nothing is written to `outFd` after it, so its owner may close the fd. Closes neither fd.
+    void join();
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+    bool started_ = false;
+    bool joined_ = false;
 };
 
 // Runs a server reading requests from `inFd` and writing to `outFd` until `shutdown` or end of input, with the

@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <map>
 #include <cerrno>
 #include <csignal>
 #include <cstdio>
@@ -19,6 +20,7 @@
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <sys/socket.h>
 #include <unistd.h>
 
 namespace avgen::api {
@@ -128,6 +130,64 @@ thread_local bool tInWriter = false;
 
 class Server;
 
+#if defined(MSG_NOSIGNAL)
+constexpr int kSendFlags = MSG_NOSIGNAL; // Linux: a closed peer is EPIPE, not SIGPIPE
+#else
+constexpr int kSendFlags = 0; // macOS: the endpoint sets SO_NOSIGPIPE on the socket instead
+#endif
+
+// The output stream, shared by the server and (ADR-2321) every pending reply of the call hook, which may outlive
+// the server: once `close` has run nothing is written again, so a late reply can never reach an fd that was
+// closed and reused.
+class Wire {
+public:
+    Wire(int fd, bool socket) : fd_(fd), socket_(socket) {}
+
+    void send(const json& message) {
+        const std::string line = message.dump(-1, ' ', false, json::error_handler_t::replace) + "\n";
+        const std::lock_guard lock(mutex_);
+        tInWriter = true;
+        std::size_t done = 0;
+        while (done < line.size() && !broken_ && !closed_) {
+            const ssize_t n = socket_ ? ::send(fd_, line.data() + done, line.size() - done, kSendFlags)
+                                      : ::write(fd_, line.data() + done, line.size() - done);
+            if (n < 0) {
+                if (errno == EINTR) {
+                    continue;
+                }
+                broken_ = true; // the client went away; the reader ends at its next line or at EOF
+                break;
+            }
+            done += static_cast<std::size_t>(n);
+        }
+        tInWriter = false;
+    }
+    void close() {
+        const std::lock_guard lock(mutex_);
+        closed_ = true;
+    }
+
+private:
+    std::mutex mutex_;
+    int fd_;
+    bool socket_;
+    bool broken_ = false; // guarded by mutex_
+    bool closed_ = false; // guarded by mutex_
+};
+
+// ADR-2321: the calls handed to the hook and not yet answered, by request id, so a cancellation (the connection
+// closing, `notifications/cancelled`) reaches each one's token.
+struct InFlight {
+    std::mutex mutex;
+    std::map<std::string, ai::CancelToken> calls;
+    void cancelAll() {
+        const std::lock_guard lock(mutex);
+        for (auto& [id, token] : calls) {
+            token.cancel();
+        }
+    }
+};
+
 // Forwards the engine's log to the client as `notifications/log`, at or above the level it chose.
 class LogForwarder final : public spdlog::sinks::base_sink<std::mutex> {
 public:
@@ -147,42 +207,55 @@ private:
 
 class Server {
 public:
-    Server(Session& session, EngineHost& host, int inFd, int outFd, ServeProtocol protocol)
-        : session_(session), host_(host), in_(inFd), out_(outFd), protocol_(protocol),
-          catalogue_(toolCatalogue(session.tools()).at("tools")), names_(catalogue_) {}
+    Server(Session& session, int inFd, int outFd, ProtocolServerOptions options)
+        : session_(session), in_(inFd), protocol_(options.protocol), options_(std::move(options)),
+          catalogue_(offeredCatalogue(toolCatalogue(session.tools()).at("tools"), options_.offered)),
+          names_(toolCatalogue(session.tools()).at("tools")),
+          wire_(std::make_shared<Wire>(outFd, options_.socket)) {}
 
     void start() {
         // ADR-2159: a job's state and progress reach the client as notifications, from the host thread, through
         // the one writer. Sent only once the client has initialized. ADR-2162: over MCP, only to the progress
         // token of the call waiting on that job (MCP progress belongs to a request).
-        session_.jobs().setListener([this](const json& event) {
-            if (!initialized_.load(std::memory_order_acquire)) {
-                return;
-            }
-            if (protocol_ == ServeProtocol::Mcp) {
-                std::string message = event.value("state", std::string{});
-                if (const std::string phase = event.value("phase", std::string{}); !phase.empty()) {
-                    message += ": " + phase;
+        if (options_.jobNotifications) {
+            session_.jobs().setListener([this](const json& event) {
+                if (!initialized_.load(std::memory_order_acquire)) {
+                    return;
                 }
-                mcpProgress(event.value("progress", 0.0), message, event.value("job", std::string{}));
-                return;
-            }
-            send(json{{"jsonrpc", "2.0"}, {"method", "notifications/progress"}, {"params", event}});
-        });
-        forwarder_ = std::make_shared<LogForwarder>(*this);
-        spdlog::default_logger()->sinks().push_back(forwarder_);
+                if (protocol_ == ServeProtocol::Mcp) {
+                    std::string message = event.value("state", std::string{});
+                    if (const std::string phase = event.value("phase", std::string{}); !phase.empty()) {
+                        message += ": " + phase;
+                    }
+                    mcpProgress(event.value("progress", 0.0), message, event.value("job", std::string{}));
+                    return;
+                }
+                send(json{{"jsonrpc", "2.0"}, {"method", "notifications/progress"}, {"params", event}});
+            });
+        }
+        if (options_.forwardLog) {
+            forwarder_ = std::make_shared<LogForwarder>(*this);
+            spdlog::default_logger()->sinks().push_back(forwarder_);
+        }
         reader_ = std::thread([this] { readerLoop(); });
     }
 
-    // After the host loop has ended.
+    // After the host loop has ended (serve), or once input has ended (attach). Nothing is written after it.
     void join() {
         if (reader_.joinable()) {
             reader_.join();
         }
-        session_.jobs().setListener({});
-        auto& sinks = spdlog::default_logger()->sinks();
-        sinks.erase(std::remove(sinks.begin(), sinks.end(), forwarder_), sinks.end());
-        forwarder_->detach();
+        if (options_.jobNotifications) {
+            session_.jobs().setListener({});
+        }
+        if (forwarder_) {
+            auto& sinks = spdlog::default_logger()->sinks();
+            sinks.erase(std::remove(sinks.begin(), sinks.end(), forwarder_), sinks.end());
+            forwarder_->detach();
+            forwarder_.reset();
+        }
+        inflight_->cancelAll();
+        wire_->close();
     }
 
     void forwardLog(spdlog::level::level_enum level, std::string_view text) {
@@ -207,23 +280,26 @@ public:
 private:
     // ---- writing -----------------------------------------------------------------------------------
 
-    void send(const json& message) {
-        const std::string line = message.dump(-1, ' ', false, json::error_handler_t::replace) + "\n";
-        const std::lock_guard lock(writeMutex_);
-        tInWriter = true;
-        std::size_t done = 0;
-        while (done < line.size() && !broken_) {
-            const ssize_t n = ::write(out_, line.data() + done, line.size() - done);
-            if (n < 0) {
-                if (errno == EINTR) {
-                    continue;
-                }
-                broken_ = true; // the client went away; the reader ends at its next line or at EOF
-                break;
-            }
-            done += static_cast<std::size_t>(n);
+    void send(const json& message) { wire_->send(message); }
+
+    // ADR-2321: the catalogue entries `offered` keeps (all of them when it is empty).
+    static json offeredCatalogue(const json& tools, const std::function<bool(std::string_view)>& offered) {
+        if (!offered) {
+            return tools;
         }
-        tInWriter = false;
+        json out = json::array();
+        for (const json& t : tools) {
+            if (offered(t.at("name").get<std::string>())) {
+                out.push_back(t);
+            }
+        }
+        return out;
+    }
+    [[nodiscard]] bool isOffered(std::string_view tool) const { return !options_.offered || options_.offered(tool); }
+    static ai::ToolError notOffered(const std::string& tool, const std::string& role) {
+        return ai::ToolError{ai::ToolErrorCode::PermissionDenied,
+                             fmt::format("'{}' is not offered to the '{}' connection", tool, role),
+                             "call tools/list for the tools this connection offers", json{{"field", "role"}}};
     }
 
     static json response(const json& id, json result) {
@@ -262,13 +338,16 @@ private:
                 handleLine(buffer); // a last line without its newline
             }
         }
-        if (!done_) {
+        if (!done_ && options_.closeSessionAtEnd) {
             const json rolledBack = closeSession();
             log::info("serve: end of input; session closed{}",
                       rolledBack.is_string() ? fmt::format(", transaction '{}' rolled back", rolledBack.get<std::string>())
                                              : std::string{});
         }
-        host_.stop();
+        inflight_->cancelAll(); // ADR-2321: a connection that closes cancels its calls
+        if (options_.onInputEnd) {
+            options_.onInputEnd();
+        }
     }
 
     void handleLine(std::string_view line) {
@@ -340,7 +419,12 @@ private:
         }
         const std::string method = m.at("method").get<std::string>();
         try {
-            return reply(dispatch(method, id, params));
+            json answer = dispatch(method, id, params);
+            if (deferred_) {
+                deferred_ = false; // the call hook answers later (ADR-2321)
+                return std::nullopt;
+            }
+            return reply(std::move(answer));
         } catch (const std::exception& e) {
             log::error("serve: '{}' failed: {}", method, e.what());
             return reply(errorResponse(id, kInternalError, fmt::format("internal error: {}", e.what())));
@@ -366,6 +450,10 @@ private:
             return initialize(id, params);
         }
         if (method == "shutdown") {
+            if (!options_.closeSessionAtEnd) {
+                done_ = true; // a borrowed session is not this connection's to close
+                return response(id, json{{"closed", false}, {"rolledBack", nullptr}});
+            }
             const json rolledBack = closeSession();
             done_ = true;
             return response(id, json{{"closed", true}, {"rolledBack", rolledBack}});
@@ -396,7 +484,9 @@ private:
             clientInfo["name"] = c.value("name", std::string{});
             clientInfo["version"] = c.value("version", std::string{});
             // ADR-2161: session.info (and every provenance) names the client as it introduced itself.
-            session_.identifyClient(clientInfo["name"].get<std::string>(), clientInfo["version"].get<std::string>());
+            if (options_.identifyClient) {
+                session_.identifyClient(clientInfo["name"].get<std::string>(), clientInfo["version"].get<std::string>());
+            }
         }
         if (params.is_object() && params.contains("logLevel")) {
             const json& l = params.at("logLevel");
@@ -419,19 +509,27 @@ private:
                  {"server", json{{"name", "avgen"}, {"version", version().engine}}},
                  {"versions", version().toJson()},
                  {"api", kApiLevel},
-                 {"session", json{{"id", session_.id()}, {"uid", session_.uid()}, {"client", clientInfo}, {"policy", hostPolicyName(session_.policy())}}},
+                 {"session", sessionJson(clientInfo)},
                  {"permissions", session_.permissions().toJson()},
                  {"capabilities",
-                  json{{"tools", json{{"count", session_.tools().size()}, {"listChanged", false}}},
+                  json{{"tools", json{{"count", catalogue_.size()}, {"listChanged", false}}},
                        {"transactions", json{{"explicit", true}, {"perSession", 1}}},
                        {"dryRun", true},
                        {"batch", true},
                        {"concurrency", "sequential"},
-                       {"cancellation", false},
+                       {"cancellation", static_cast<bool>(options_.callHook)},
                        {"notifications", json::array({"notifications/progress", "notifications/log"})},
-                       {"gpu", host_.canRender()},
-                       {"render", host_.canRender()},
+                       {"gpu", session_.host().canRender()},
+                       {"render", session_.host().canRender()},
                        {"jobs", true}}}};
+    }
+
+    json sessionJson(const json& clientInfo) {
+        json s{{"id", session_.id()}, {"uid", session_.uid()}, {"client", clientInfo}, {"policy", hostPolicyName(session_.policy())}};
+        if (!options_.role.empty()) {
+            s["role"] = options_.role; // ADR-2321: the ticket's
+        }
+        return s;
     }
 
     json toolsList(const json& id) {
@@ -457,7 +555,7 @@ private:
                 }
                 t["availability"] = std::move(av);
             }
-        });
+        }, options_.connectionCancel);
         if (!ran) {
             return std::nullopt;
         }
@@ -472,11 +570,15 @@ private:
             return errorResponse(id, kInvalidParams, "tools/call needs a string name");
         }
         const std::string name = params.at("name").get<std::string>();
+        if (!isOffered(name)) {
+            return response(id, CallResult::refused(notOffered(name, options_.role)).toWire());
+        }
         json args;
         if (auto bad = callArguments(params, args)) {
             return errorResponse(id, kInvalidParams, *bad);
         }
         CallOptions options;
+        options.cancel = options_.connectionCancel;
         bool dryRun = false;
         if (auto bad = callOptions(params, "transaction", "irreversible", "dryRun", options, dryRun)) {
             return errorResponse(id, kInvalidParams, *bad);
@@ -545,7 +647,14 @@ private:
             return response(id, json::object()); // dropped: it is a notification
         }
         if (method == "notifications/cancelled") {
-            return response(id, json::object()); // dropped: no cancellation
+            // ADR-2321: a call handed to the hook can be cancelled; one served directly runs to its end.
+            if (params.is_object() && params.contains("requestId")) {
+                const std::lock_guard lock(inflight_->mutex);
+                if (const auto it = inflight_->calls.find(params.at("requestId").dump()); it != inflight_->calls.end()) {
+                    it->second.cancel();
+                }
+            }
+            return response(id, json::object()); // dropped: it is a notification
         }
         if (method == "ping") {
             return response(id, json::object());
@@ -597,7 +706,9 @@ private:
             clientInfo["name"] = c.value("name", std::string{});
             clientInfo["version"] = c.value("version", std::string{});
             // ADR-2161: session.info (and every provenance) names the client as it introduced itself.
-            session_.identifyClient(clientInfo["name"].get<std::string>(), clientInfo["version"].get<std::string>());
+            if (options_.identifyClient) {
+                session_.identifyClient(clientInfo["name"].get<std::string>(), clientInfo["version"].get<std::string>());
+            }
         }
         const std::string asked = params.at("protocolVersion").get<std::string>();
         log::info("mcp: initialized by '{}' {} (asked for revision {}, answering {})",
@@ -618,18 +729,42 @@ private:
             return errorResponse(id, kMcpInvalidParams, fmt::format("Unknown tool: {}", mcpName),
                                  json{{"name", mcpName}, {"recovery", "call tools/list for the tool names"}});
         }
+        // ADR-2321: a tool this connection is not offered is refused with the ordinary envelope.
+        if (!isOffered(*name)) {
+            return response(id, mcpCallToolResult(CallResult::refused(notOffered(*name, options_.role)).toWire()));
+        }
         json args;
         if (auto bad = callArguments(params, args)) {
             return errorResponse(id, kInvalidParams, *bad);
         }
         const json meta = params.contains("_meta") && params.at("_meta").is_object() ? params.at("_meta") : json::object();
+        // ADR-2321: over an attached connection the tool runner owns transactions and what a rollback may skip.
+        if (!options_.role.empty()) {
+            for (const char* key : {kMcpMetaTransaction, kMcpMetaIrreversible}) {
+                if (meta.contains(key) && !meta.at(key).is_null()) {
+                    return response(id, mcpCallToolResult(CallResult::refused(ai::ToolError{
+                                                              ai::ToolErrorCode::PermissionDenied,
+                                                              fmt::format("'{}' is not accepted on the '{}' connection: "
+                                                                          "Studio's runner owns transactions",
+                                                                          key, options_.role),
+                                                              "call the tool without it", json{{"field", key}}})
+                                                              .toWire()));
+                }
+            }
+        }
         CallOptions options;
+        options.cancel = options_.connectionCancel;
         bool dryRun = false;
         if (auto bad = callOptions(meta, kMcpMetaTransaction, kMcpMetaIrreversible, kMcpMetaDryRun, options, dryRun)) {
             return errorResponse(id, kInvalidParams, *bad);
         }
         if (dryRun) {
             return response(id, mcpCallToolResult(dryRunEnvelope(*name, args, options).toWire()));
+        }
+        if (options_.callHook) {
+            callThroughHook(id, *name, std::move(args));
+            deferred_ = true;
+            return json();
         }
         const json token = meta.contains("progressToken") ? meta.at("progressToken") : json();
         const bool tracked = token.is_string() || token.is_number_integer();
@@ -650,6 +785,59 @@ private:
             progress_ = McpProgress{}; // no progress for this token after its response
         }
         return response(id, mcpCallToolResult(envelope));
+    }
+
+    // ADR-2321: hands the call to the hook on the host thread and returns; `reply` answers it, once, from any thread.
+    void callThroughHook(const json& id, const std::string& name, json args) {
+        AttachCall call{options_.role, id, name, std::move(args), ai::CancelToken{}};
+        const std::string key = id.dump();
+        {
+            const std::lock_guard lock(inflight_->mutex);
+            inflight_->calls[key] = call.cancel;
+        }
+        auto answered = std::make_shared<std::atomic<bool>>(false);
+        AttachReply reply = [wire = wire_, inflight = inflight_, id, key, answered, token = call.cancel](json envelope) {
+            if (answered->exchange(true)) {
+                return;
+            }
+            {
+                const std::lock_guard lock(inflight->mutex);
+                if (const auto it = inflight->calls.find(key); it != inflight->calls.end()) {
+                    inflight->calls.erase(it); // only this call's entry: an id reused later is another call
+                }
+            }
+            json result;
+            try {
+                result = mcpCallToolResult(envelope);
+            } catch (const std::exception& e) {
+                result = mcpCallToolResult(CallResult::refused(ai::ToolError{ai::ToolErrorCode::Internal,
+                                                                             fmt::format("the runner's answer is not an "
+                                                                                         "envelope: {}", e.what()),
+                                                                             "", nullptr})
+                                               .toWire());
+            }
+            wire->send(json{{"jsonrpc", "2.0"}, {"id", id}, {"result", std::move(result)}});
+        };
+        const AttachCallHook& hook = options_.callHook;
+        const bool ran = session_.host().queue().run(
+            [&] {
+                try {
+                    hook(call, reply);
+                } catch (const std::exception& e) {
+                    reply(CallResult::refused(ai::ToolError{ai::ToolErrorCode::Internal,
+                                                            fmt::format("the runner failed: {}", e.what()), "", nullptr})
+                              .toWire());
+                } catch (...) {
+                    reply(CallResult::refused(ai::ToolError{ai::ToolErrorCode::Internal, "the runner failed", "", nullptr})
+                              .toWire());
+                }
+            },
+            options_.connectionCancel);
+        if (!ran) {
+            reply(CallResult::refused(ai::ToolError{ai::ToolErrorCode::Cancelled, "the host did not take the call",
+                                                    "retry", nullptr})
+                      .toWire());
+        }
     }
 
     // A progress notification to the running call's token: the tool's own (`job` empty) or, for job.wait, the
@@ -729,17 +917,17 @@ private:
     };
 
     Session& session_;
-    EngineHost& host_;
     int in_;
-    int out_;
     const ServeProtocol protocol_;
-    const json catalogue_;
-    const McpNameTable names_;
-    std::mutex progressMutex_; // taken before writeMutex_, never after
+    const ProtocolServerOptions options_;
+    const json catalogue_;     // what tools/list offers (ADR-2321: filtered for an attached role)
+    const McpNameTable names_; // every tool's MCP name, so a filtered one is refused, not "unknown"
+    std::shared_ptr<Wire> wire_;
+    std::shared_ptr<InFlight> inflight_ = std::make_shared<InFlight>();
+    bool deferred_ = false;    // reader thread only: the call in hand is answered by the hook
+    std::mutex progressMutex_; // taken before the wire's mutex, never after
     McpProgress progress_;     // guarded by progressMutex_
     std::atomic<bool> clientReady_{false}; // MCP: notifications/initialized arrived
-    std::mutex writeMutex_;
-    bool broken_ = false; // guarded by writeMutex_
     std::atomic<bool> initialized_{false};
     std::atomic<spdlog::level::level_enum> logLevel_{spdlog::level::warn};
     bool done_ = false; // reader thread only
@@ -754,6 +942,28 @@ void LogForwarder::sink_it_(const spdlog::details::log_msg& msg) {
 }
 
 } // namespace
+
+struct ProtocolServer::Impl {
+    Server server;
+    Impl(Session& session, int inFd, int outFd, ProtocolServerOptions options)
+        : server(session, inFd, outFd, std::move(options)) {}
+};
+
+ProtocolServer::ProtocolServer(Session& session, int inFd, int outFd, ProtocolServerOptions options)
+    : impl_(std::make_unique<Impl>(session, inFd, outFd, std::move(options))) {}
+ProtocolServer::~ProtocolServer() { join(); }
+void ProtocolServer::start() {
+    if (!started_) {
+        started_ = true;
+        impl_->server.start();
+    }
+}
+void ProtocolServer::join() {
+    if (started_ && !joined_) {
+        joined_ = true;
+        impl_->server.join();
+    }
+}
 
 std::span<const RpcMethod> rpcMethods() { return kMethods; }
 std::span<const RpcErrorRow> rpcErrors() { return kErrors; }
@@ -876,7 +1086,10 @@ int serve(ServeOptions options, int inFd, int outFd) {
         log::error("serve: {}", session.error().message);
         return 7;
     }
-    Server server(**session, host, inFd, outFd, options.protocol);
+    ProtocolServerOptions po;
+    po.protocol = options.protocol;
+    po.onInputEnd = [&host] { host.stop(); };
+    ProtocolServer server(**session, inFd, outFd, std::move(po));
     server.start();
     host.run(**session);
     server.join();
@@ -889,7 +1102,9 @@ const char* mcpUsage() {
            "[--allow-subprocess]\n"
            "  The Model Context Protocol on stdin and stdout (docs/api/mcp.md): avgen serve's server and flags, with\n"
            "  MCP's methods and result shapes. Client configuration: {\"mcpServers\": {\"avgen\": {\"command\":\n"
-           "  \"/path/to/avgen\", \"args\": [\"mcp\", \"--root\", \"/path/to/work\"]}}}. The log is on stderr.\n";
+           "  \"/path/to/avgen\", \"args\": [\"mcp\", \"--root\", \"/path/to/work\"]}}}. The log is on stderr.\n"
+           "usage: avgen mcp --attach <socket>\n"
+           "  A relay to a running Studio's assistant (Studio starts it; the ticket comes from AVGEN_ATTACH_TICKET).\n";
 }
 
 int runServeCommand(int argc, char** argv, RenderBackendFactory renderBackend, ServeProtocol wire) {
