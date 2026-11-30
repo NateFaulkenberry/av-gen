@@ -163,6 +163,11 @@ void CrowdWorld::reset() {
     s.slowFor.assign(n, 0.0f);
     s.anchor.resize(n);
     s.heldAt.assign(n, -1);
+    s.queuedAt.assign(n, -1);
+    s.portalMember.assign(n, -1);
+    s.admittedAt.assign(n, -1);
+    s.portalLane.assign(n, 0);
+    s.portalRow.assign(n, 0);
     s.portalActive.assign(desc_.portals.size(), 0);
     s.portalSliceStart.assign(desc_.portals.size(), 0);
     s.portalSwitches.assign(desc_.portals.size(), 0);
@@ -318,58 +323,181 @@ glm::vec2 CrowdWorld::clearOfStatics(glm::vec2 p, float body) const {
     return p;
 }
 
+CrowdWorld::PortalGeometry CrowdWorld::portalGeometry(std::size_t pi) const {
+    const PortalDesc& p = desc_.portals[pi];
+    PortalGeometry g;
+    g.mid = 0.5f * (p.a + p.b);
+    g.t = glm::normalize(p.b - p.a);
+    g.nrm = glm::vec2(-g.t.y, g.t.x);
+    float r = 0.3f;
+    for (const GroupDesc& grp : desc_.groups) {
+        r = std::max(r, grp.radius);
+    }
+    const float width = glm::length(p.b - p.a);
+    g.spacing = 2.0f * r + 0.3f;
+    // Lanes fan out to the door's half-width plus the queue line's distance either side of the axis.
+    g.lanes = 2 * static_cast<int>(std::floor((0.5f * width + p.holdBack) / g.spacing)) + 1;
+    // K: two bodies per body-width of the door (one in the doorway, one stepping into it).
+    g.admit = 2 * std::max(1, static_cast<int>(std::floor(width / (2.0f * r + 0.1f))));
+    return g;
+}
+
+glm::vec2 CrowdWorld::queuePoint(std::size_t pi, int side, int lane, int row) const {
+    const PortalDesc& p = desc_.portals[pi];
+    const PortalGeometry g = portalGeometry(pi);
+    // Lane 0 on the axis, then alternately either side of it (0, -1, +1, -2, +2, ...).
+    const int o = (lane + 1) / 2 * ((lane & 1) != 0 ? -1 : 1);
+    return g.mid + g.nrm * (static_cast<float>(side) * (p.holdBack + static_cast<float>(row) * g.spacing)) +
+           g.t * (static_cast<float>(o) * g.spacing);
+}
+
 void CrowdWorld::updatePortals(std::int64_t k) {
     const std::size_t n = agents_.size();
     std::fill(state_.heldAt.begin(), state_.heldAt.end(), static_cast<std::int16_t>(-1));
+    std::fill(state_.queuedAt.begin(), state_.queuedAt.end(), static_cast<std::int16_t>(-1));
     for (std::size_t pi = 0; pi < desc_.portals.size(); ++pi) {
         const PortalDesc& p = desc_.portals[pi];
-        const glm::vec2 mid = 0.5f * (p.a + p.b);
-        const glm::vec2 t = glm::normalize(p.b - p.a);
-        const glm::vec2 nrm(-t.y, t.x);
-        // Who is approaching to cross, and which way (the travel direction across the normal).
-        int admittedNear = 0, waiting = 0;
-        std::int8_t firstDir = 0;
+        const PortalGeometry g = portalGeometry(pi);
+        const auto pix = static_cast<std::int16_t>(pi);
+        // 1. Membership: crossing (goal on the other side), Moving, and inside the approach box -- or already a
+        // member (sticky, so a queue longer than the box keeps its back rows). Released once across.
         std::vector<std::int8_t> travel(n, 0);
         for (std::size_t i = 0; i < n; ++i) {
-            if (state_.mode[i] != AgentMode::Moving) {
-                continue;
-            }
-            const glm::vec2 rel = state_.pos[i] - mid;
-            const float across = glm::dot(rel, nrm);
-            if (std::fabs(across) > p.approach || std::fabs(glm::dot(rel, t)) > p.approach) {
-                continue;
-            }
-            const float goalAcross = glm::dot(state_.goal[i] - mid, nrm);
+            const glm::vec2 rel = state_.pos[i] - g.mid;
+            const float across = glm::dot(rel, g.nrm);
             const std::int8_t side = across >= 0.0f ? 1 : -1;
-            const std::int8_t goalSide = goalAcross >= 0.0f ? 1 : -1;
-            if (side == goalSide) {
-                continue; // not crossing this portal
+            const std::int8_t goalSide = glm::dot(state_.goal[i] - g.mid, g.nrm) >= 0.0f ? 1 : -1;
+            const bool crossing = state_.mode[i] == AgentMode::Moving && side != goalSide;
+            const bool inBox = std::fabs(across) <= p.approach && std::fabs(glm::dot(rel, g.t)) <= p.approach;
+            const bool other = state_.portalMember[i] >= 0 && state_.portalMember[i] != pix;
+            if (other) {
+                continue;
             }
-            travel[i] = static_cast<std::int8_t>(-side);
+            if (crossing && (inBox || state_.portalMember[i] == pix)) {
+                if (state_.portalMember[i] != pix) {
+                    state_.portalMember[i] = pix;
+                    state_.admittedAt[i] = -1;
+                    state_.portalLane[i] = -1; // assigned below
+                    state_.portalRow[i] = 0;
+                }
+                travel[i] = static_cast<std::int8_t>(-side);
+            } else if (state_.portalMember[i] == pix) {
+                state_.portalMember[i] = -1; // across, or no longer travelling
+                state_.admittedAt[i] = -1;
+                state_.portalLane[i] = 0;
+                state_.portalRow[i] = 0;
+            }
+        }
+        // A body already in the doorway is committed: admitted whatever the count.
+        for (std::size_t i = 0; i < n; ++i) {
+            if (travel[i] != 0 && state_.admittedAt[i] < 0 && std::fabs(glm::dot(state_.pos[i] - g.mid, g.nrm)) <= 0.6f) {
+                state_.admittedAt[i] = pix;
+            }
+        }
+        // 2. Direction. The first member (agent order) picks it; it switches when the other side waits and this
+        // side has no one left waiting, or its slice is up.
+        int admitted = 0, admittedOld = 0, waitingActive = 0, waitingOther = 0;
+        std::int8_t firstDir = 0;
+        for (std::size_t i = 0; i < n; ++i) {
+            if (travel[i] == 0) {
+                continue;
+            }
             if (firstDir == 0) {
                 firstDir = travel[i];
             }
-            if (state_.portalActive[pi] == 0 || travel[i] == state_.portalActive[pi]) {
-                ++admittedNear;
+            if (state_.admittedAt[i] == pix) {
+                ++admitted;
+                admittedOld += travel[i] != state_.portalActive[pi] ? 1 : 0;
+            } else if (travel[i] == state_.portalActive[pi]) {
+                ++waitingActive;
             } else {
-                ++waiting;
+                ++waitingOther;
             }
         }
         if (state_.portalActive[pi] == 0 && firstDir != 0) {
-            state_.portalActive[pi] = firstDir; // the first to arrive (in agent order) goes first
+            state_.portalActive[pi] = firstDir;
             state_.portalSliceStart[pi] = k;
+            waitingActive += waitingOther;
+            waitingOther = 0;
+            admittedOld = 0;
         }
         const std::int64_t slice = static_cast<std::int64_t>(std::ceil(p.slice * kStepsPerSecond));
-        if (waiting > 0 && (admittedNear == 0 || k - state_.portalSliceStart[pi] >= slice)) {
+        if (waitingOther > 0 && (waitingActive == 0 || k - state_.portalSliceStart[pi] >= slice)) {
             state_.portalActive[pi] = static_cast<std::int8_t>(-state_.portalActive[pi]);
             state_.portalSliceStart[pi] = k;
             ++state_.portalSwitches[pi];
+            admittedOld = admitted; // everyone admitted now travels the old way and drains first
         }
+        const std::int8_t active = state_.portalActive[pi];
+        // 3. Lanes: a new member joins the shortest lane on its side (ties: nearer the axis), at its back; rows
+        // compact forward in each lane as the front leaves. Two sides x lanes; deterministic, index order.
+        const int L = g.lanes;
+        std::vector<std::vector<std::pair<int, std::size_t>>> lane(static_cast<std::size_t>(2 * L));
+        const auto laneIx = [&](std::int8_t trav, int l) { return static_cast<std::size_t>((trav > 0 ? 0 : L) + l); };
         for (std::size_t i = 0; i < n; ++i) {
-            // Held: crossing the other way, and not already in the doorway (a body half through keeps going).
-            if (travel[i] != 0 && travel[i] != state_.portalActive[pi] &&
-                std::fabs(glm::dot(state_.pos[i] - mid, nrm)) > 0.6f) {
-                state_.heldAt[i] = static_cast<std::int16_t>(pi);
+            if (travel[i] != 0 && state_.admittedAt[i] < 0 && state_.portalLane[i] >= 0) {
+                lane[laneIx(travel[i], state_.portalLane[i])].emplace_back(state_.portalRow[i], i);
+            }
+        }
+        // Newcomers, nearest the door first.
+        std::vector<std::pair<float, std::size_t>> fresh;
+        for (std::size_t i = 0; i < n; ++i) {
+            if (travel[i] != 0 && state_.admittedAt[i] < 0 && state_.portalLane[i] < 0) {
+                fresh.emplace_back(std::fabs(glm::dot(state_.pos[i] - g.mid, g.nrm)), i);
+            }
+        }
+        std::sort(fresh.begin(), fresh.end());
+        for (const auto& [dist, i] : fresh) {
+            int best = 0;
+            for (int l = 1; l < L; ++l) {
+                if (lane[laneIx(travel[i], l)].size() < lane[laneIx(travel[i], best)].size()) {
+                    best = l;
+                }
+            }
+            auto& q = lane[laneIx(travel[i], best)];
+            q.emplace_back(q.empty() ? 0 : q.back().first + 1, i);
+            state_.portalLane[i] = static_cast<std::int8_t>(best);
+        }
+        // 4. Admission: while fewer than K hold one and none of the old direction is still in the door, the
+        // front of the active side's lanes goes, nearest the door first.
+        for (auto& q : lane) {
+            std::sort(q.begin(), q.end());
+        }
+        int free = g.admit - admitted;
+        while (admittedOld == 0 && free > 0) {
+            std::size_t pick = n;
+            float pickDist = 0.0f;
+            int pickLane = -1;
+            for (int l = 0; l < L; ++l) {
+                const auto& q = lane[laneIx(active, l)];
+                if (q.empty()) {
+                    continue;
+                }
+                const std::size_t i = q.front().second;
+                const float d = glm::length(state_.pos[i] - g.mid);
+                if (pick == n || d < pickDist || (d == pickDist && i < pick)) {
+                    pick = i;
+                    pickDist = d;
+                    pickLane = l;
+                }
+            }
+            if (pick == n) {
+                break;
+            }
+            state_.admittedAt[pick] = pix;
+            auto& q = lane[laneIx(active, pickLane)];
+            q.erase(q.begin());
+            --free;
+        }
+        // 5. Rows compact; the waiting are held (other direction) or queued (own direction).
+        for (int s = 0; s < 2; ++s) {
+            for (int l = 0; l < L; ++l) {
+                const auto& q = lane[static_cast<std::size_t>(s * L + l)];
+                for (std::size_t r = 0; r < q.size(); ++r) {
+                    const std::size_t i = q[r].second;
+                    state_.portalRow[i] = static_cast<std::int16_t>(r);
+                    (travel[i] == active ? state_.queuedAt[i] : state_.heldAt[i]) = pix;
+                }
             }
         }
     }
@@ -428,24 +556,17 @@ glm::vec2 CrowdWorld::preferredVelocity(std::size_t i) {
         return glm::vec2(0.0f);
     }
     const GroupDesc& g = desc_.groups[static_cast<std::size_t>(agents_[i].group)];
-    if (state_.heldAt[i] >= 0) {
-        // ADR-2224: held at a portal -- stand aside, back from the door and off its axis, until admitted.
-        const PortalDesc& p = desc_.portals[static_cast<std::size_t>(state_.heldAt[i])];
-        const glm::vec2 mid = 0.5f * (p.a + p.b);
-        const glm::vec2 t = glm::normalize(p.b - p.a);
-        const glm::vec2 nrm(-t.y, t.x);
-        const glm::vec2 rel = state_.pos[i] - mid;
-        const float side = glm::dot(rel, nrm) >= 0.0f ? 1.0f : -1.0f;
-        const float along = glm::dot(rel, t);
-        const float halfWidth = 0.5f * glm::length(p.b - p.a);
-        const float lateral = std::max(std::fabs(along), halfWidth + 1.5f) * (along >= 0.0f ? 1.0f : -1.0f);
-        const glm::vec2 hold = mid + nrm * (side * std::max(p.holdBack, std::fabs(glm::dot(rel, nrm)))) + t * lateral;
-        const glm::vec2 to = hold - state_.pos[i];
+    if (state_.portalMember[i] >= 0 && state_.admittedAt[i] < 0) {
+        // ADR-2224: waiting at a portal (held or queued) -- walk to its queue point and stand there.
+        const auto pi = static_cast<std::size_t>(state_.portalMember[i]);
+        const PortalGeometry pg = portalGeometry(pi);
+        const int side = glm::dot(state_.pos[i] - pg.mid, pg.nrm) >= 0.0f ? 1 : -1;
+        const glm::vec2 to = queuePoint(pi, side, state_.portalLane[i], state_.portalRow[i]) - state_.pos[i];
         const float d = glm::length(to);
-        if (d < 0.3f) {
+        if (d < 0.15f) {
             return glm::vec2(0.0f);
         }
-        return to * (std::min(state_.cruise[i], d) / d);
+        return to * (std::min(state_.cruise[i] * std::clamp(d / 1.0f, 0.3f, 1.0f), d / kDtF) / d);
     }
     std::vector<glm::vec2>& path = state_.path[i];
     std::uint16_t& c = state_.cursor[i];
@@ -681,8 +802,8 @@ void CrowdWorld::stepOnce() {
                     state_.mode[i] = AgentMode::Arrived;
                 }
                 state_.slowFor[i] = 0.0f;
-            } else if (state_.heldAt[i] >= 0) {
-                state_.slowFor[i] = 0.0f; // waiting at a portal is not being stuck
+            } else if (state_.heldAt[i] >= 0 || state_.queuedAt[i] >= 0) {
+                state_.slowFor[i] = 0.0f; // waiting at a portal's queue point is not being wedged
                 state_.anchor[i] = state_.pos[i];
                 state_.anchorStep[i] = k;
             } else if (speed < 0.2f) {
@@ -819,6 +940,11 @@ std::uint64_t CrowdWorld::stateHash() const {
     h = fnvVec(h, s.clipRate);
     h = fnvVec(h, s.anchor);
     h = fnvVec(h, s.heldAt);
+    h = fnvVec(h, s.queuedAt);
+    h = fnvVec(h, s.portalMember);
+    h = fnvVec(h, s.admittedAt);
+    h = fnvVec(h, s.portalLane);
+    h = fnvVec(h, s.portalRow);
     h = fnvVec(h, s.portalActive);
     h = fnvVec(h, s.portalSliceStart);
     h = fnvVec(h, s.slowFor);
