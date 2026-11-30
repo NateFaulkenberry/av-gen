@@ -32,7 +32,7 @@ struct AccountMenu {
     };
     std::vector<Row> rows;
     std::string note;                                   // e.g. "Claude Code is not installed."
-    std::string footer = app::claude::kActiveNotUsedYet; // the active account is not used by the assistant yet
+    std::string footer = app::claude::kActiveNotUsedYet; // the assistant runs on the active account (U-20)
     // Installed by the host.
     std::function<void(const std::string& id)> choose;
     std::function<void()> manage; // Settings > Claude

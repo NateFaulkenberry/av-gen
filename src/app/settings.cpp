@@ -119,7 +119,6 @@ json AppSettings::toJson() const {
         doc["projection"] = std::move(pj);
     }
     doc["claude"] = claude.toJson();
-    doc["ai"] = ai.toJson();
     return doc;
 }
 
@@ -303,23 +302,17 @@ Result<AppSettings> AppSettings::fromJson(const json& doc) {
         }
     }
     if (const auto cl = doc.find("claude"); cl != doc.end()) {
-        // ADR-2298. A hard failure, like "ai" below: a settings file that carries a credential is told about, never
-        // quietly kept or used.
+        // ADR-2298. A hard failure: a settings file that carries a credential is told about, never quietly kept or
+        // used.
         auto parsed = claude::ClaudeSettings::fromJson(*cl);
         if (!parsed) {
             return std::unexpected(parsed.error());
         }
         out.claude = std::move(*parsed);
     }
-    if (const auto ai = doc.find("ai"); ai != doc.end()) {
-        auto parsed = ai::AiSettings::fromJson(*ai);
-        if (!parsed) {
-            // Deliberately a hard failure rather than a silent reset. The one way this fires in
-            // practice is a settings file that somehow carries a credential, and whoever put it
-            // there needs to be told rather than have it quietly ignored -- or quietly used.
-            return std::unexpected(parsed.error());
-        }
-        out.ai = std::move(*parsed);
+    if (doc.contains("ai")) {
+        // The provider settings before U-20. Nothing in them applies to Claude Code, and nothing is migrated.
+        log::info("settings: the old 'ai' provider section is no longer read (the assistant runs Claude Code now)");
     }
     return out;
 }

@@ -1,0 +1,280 @@
+// U-20: the pieces of the Claude Code control plane that need no process (beside main's [claude-env] cases in
+// test_claude_env.cpp) -- the child's environment (credentials and
+// nested-session markers always scrubbed), the command line Studio passes, mcp.json, and the stream-json parser with
+// its limit and sign-in classification. The stream fixtures are the probe's recorded unauthenticated turn (the Claude
+// accounts plan's evidence 02, verbatim) and redacted shapes of the limit lines av-agent's run records hold.
+
+#include "ai/claude_env.hpp"
+#include "ai/claude_session.hpp"
+#include "ai/claude_stream.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <string>
+#include <vector>
+
+using namespace avgen;
+using nlohmann::json;
+
+namespace {
+
+bool has(const std::vector<std::string>& env, const std::string& name) {
+    return std::any_of(env.begin(), env.end(), [&](const std::string& e) { return e.rfind(name + "=", 0) == 0; });
+}
+
+} // namespace
+
+TEST_CASE("The child environment always scrubs the credential variables and the nested-session markers",
+          "[ai][claude][u20]") {
+    const std::vector<std::string> parent{"PATH=/usr/bin:/bin",
+                                     "HOME=/Users/someone",
+                                     "ANTHROPIC_API_KEY=sk-ant-should-never-pass",
+                                     "ANTHROPIC_AUTH_TOKEN=bearer-should-never-pass",
+                                     "CLAUDE_CODE_OAUTH_TOKEN=oauth-should-never-pass",
+                                     "CLAUDE_CODE_OAUTH_REFRESH_TOKEN=refresh-should-never-pass",
+                                     "CLAUDE_CODE_SOME_FUTURE_MARKER=1",
+                                     "CLAUDECODE=1",
+                                     "CLAUDE_CODE_ENTRYPOINT=cli",
+                                     "CLAUDE_CODE_CHILD_SESSION=1",
+                                     "CLAUDE_CODE_SSE_PORT=1234",
+                                     "CLAUDE_CONFIG_DIR=/Users/someone/.claude",
+                                     "AVGEN_ATTACH_TICKET=0123",
+                                     "ANTHROPIC_BASE_URL=http://127.0.0.1:1"};
+    ai::claude_env::SessionVariables spec;
+    spec.projectDirName = "p-0123456789abcdef";
+    // A caller cannot put one back, under any of the names.
+    spec.extra = {{"ANTHROPIC_API_KEY", "sk-again"},
+                  {"CLAUDE_CODE_OAUTH_TOKEN", "again"},
+                  {"CLAUDECODE", "1"},
+                  {"CLAUDE_CONFIG_DIR", "/elsewhere"},
+                  {"AVGEN_FAKE_CLAUDE_SCRIPT", "/tmp/script.json"}};
+    const auto env = ai::claude_env::accountEnvironment("/prefs/claude/accounts/acc-1", parent, spec);
+    REQUIRE(env.has_value());
+    for (const std::string& name : ai::claude_env::scrubbedVariables()) {
+        if (name != "CLAUDE_CONFIG_DIR") {
+            CHECK_FALSE(has(*env, name));
+        }
+    }
+    for (const char* name : {"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SSE_PORT",
+                             "CLAUDE_CODE_SOME_FUTURE_MARKER", "AVGEN_ATTACH_TICKET"}) {
+        CHECK_FALSE(has(*env, name));
+    }
+    for (const std::string& e : *env) {
+        CHECK(e.find("should-never-pass") == std::string::npos);
+        CHECK(e.find("again") == std::string::npos);
+    }
+    // Always set: the account's folder (never the Mac's ~/.claude), and the project's key.
+    CHECK(ai::claude_env::environmentValue(*env, "CLAUDE_CONFIG_DIR") == "/prefs/claude/accounts/acc-1");
+    CHECK(ai::claude_env::environmentValue(*env, "CLAUDE_CODE_PROJECT_DIR_NAME") == "p-0123456789abcdef");
+    std::size_t configDirs = 0;
+    for (const std::string& e : *env) {
+        configDirs += e.rfind("CLAUDE_CONFIG_DIR=", 0) == 0 ? 1 : 0;
+    }
+    CHECK(configDirs == 1);
+    // Everything else is the parent's, and the harness's own variable passes.
+    CHECK(ai::claude_env::environmentValue(*env, "PATH") == "/usr/bin:/bin");
+    CHECK(ai::claude_env::environmentValue(*env, "ANTHROPIC_BASE_URL") == "http://127.0.0.1:1");
+    CHECK(ai::claude_env::environmentValue(*env, "AVGEN_FAKE_CLAUDE_SCRIPT") == "/tmp/script.json");
+
+    SECTION("the account flows' environment has no project name") {
+        const auto e = ai::claude_env::accountEnvironment("/prefs/claude/accounts/acc-2", parent);
+        REQUIRE(e.has_value());
+        CHECK_FALSE(has(*e, "CLAUDE_CODE_PROJECT_DIR_NAME"));
+        CHECK_FALSE(has(*e, "ANTHROPIC_API_KEY"));
+        CHECK(ai::claude_env::environmentValue(*e, "CLAUDE_CONFIG_DIR") == "/prefs/claude/accounts/acc-2");
+    }
+    SECTION("a relative or missing account folder is refused") {
+        CHECK_FALSE(ai::claude_env::accountEnvironment("", parent).has_value());
+        CHECK_FALSE(ai::claude_env::accountEnvironment("relative/acc", parent).has_value());
+        ai::claude_env::SessionVariables bad;
+        bad.projectDirName = "a/b";
+        CHECK_FALSE(ai::claude_env::accountEnvironment("/abs", parent, bad).has_value());
+    }
+}
+
+TEST_CASE("Studio's claude command line: stream-json, isolation flags, the tool allowlist, new or resumed",
+          "[ai][claude][u20]") {
+    ai::ClaudeSessionConfig c;
+    c.executable = "/usr/local/bin/claude";
+    c.configDir = "/prefs/claude/accounts/acc-1";
+    c.projectDir = "/Users/someone/Projects/Tide";
+    c.projectKey = ai::claudeProjectKey(c.projectDir);
+    c.model = "opus";
+    c.effort = "high";
+    c.maxTurns = 12;
+    c.roleText = "You are operating AV Gen";
+    const auto argv = ai::claudeArguments(c, "/run/mcp.json", "11111111-1111-4111-8111-111111111111", std::nullopt);
+    const auto at = [&](const std::string& flag) -> std::string {
+        const auto it = std::find(argv.begin(), argv.end(), flag);
+        return it == argv.end() || it + 1 == argv.end() ? std::string("<absent>") : *(it + 1);
+    };
+    const auto present = [&](const std::string& flag) { return std::find(argv.begin(), argv.end(), flag) != argv.end(); };
+    CHECK(argv.front() == "-p");
+    CHECK(at("--input-format") == "stream-json");
+    CHECK(at("--output-format") == "stream-json");
+    CHECK(present("--verbose"));
+    CHECK(at("--model") == "opus");
+    CHECK(at("--effort") == "high");
+    CHECK(at("--mcp-config") == "/run/mcp.json");
+    CHECK(present("--strict-mcp-config"));
+    CHECK(at("--setting-sources") == "user");
+    CHECK(at("--tools") == "Read,Task,ToolSearch");
+    CHECK(at("--allowedTools") == "mcp__avgen__*,Read(/Users/someone/Projects/Tide/**)");
+    CHECK(at("--permission-mode") == "dontAsk");
+    CHECK(at("--permission-prompts") == "none");
+    CHECK(at("--append-system-prompt") == "You are operating AV Gen");
+    CHECK(at("--add-dir") == "/Users/someone/Projects/Tide");
+    CHECK(at("--max-turns") == "12");
+    CHECK(at("--session-id") == "11111111-1111-4111-8111-111111111111");
+    CHECK_FALSE(present("--resume"));
+    CHECK_FALSE(present("--bare")); // bare mode never reads the account's login
+    CHECK_FALSE(present("--dangerously-skip-permissions"));
+
+    const auto resumed = ai::claudeArguments(c, "/run/mcp.json", "ignored", std::filesystem::path("/t/p-1/s.jsonl"));
+    CHECK(std::find(resumed.begin(), resumed.end(), "--session-id") == resumed.end());
+    const auto r = std::find(resumed.begin(), resumed.end(), "--resume");
+    REQUIRE(r != resumed.end());
+    CHECK(*(r + 1) == "/t/p-1/s.jsonl");
+
+    SECTION("mcp.json: one avgen server running the relay, the ticket in its env block and nowhere else") {
+        c.relayExecutable = "/Applications/AV Gen.app/Contents/MacOS/avgen";
+        const json m = json::parse(ai::claudeMcpConfig(c, "/run/s", "abcd1234"));
+        const json server = m.at("mcpServers").at("avgen");
+        CHECK(server.at("type") == "stdio");
+        CHECK(server.at("command") == "/Applications/AV Gen.app/Contents/MacOS/avgen");
+        CHECK(server.at("args") == json::array({"mcp", "--attach", "/run/s"}));
+        CHECK(server.at("env") == json{{"AVGEN_ATTACH_TICKET", "abcd1234"}});
+        CHECK(m.at("mcpServers").size() == 1);
+    }
+    SECTION("the project key is one stable path component; session ids are v4 UUIDs") {
+        CHECK(c.projectKey == ai::claudeProjectKey("/Users/someone/Projects/Tide"));
+        CHECK(c.projectKey != ai::claudeProjectKey("/Users/someone/Projects/Other"));
+        CHECK(c.projectKey.size() == 18);
+        CHECK(c.projectKey.find('/') == std::string::npos);
+        const std::string id = ai::newClaudeSessionId();
+        REQUIRE(id.size() == 36);
+        CHECK(id[14] == '4');
+        CHECK(id != ai::newClaudeSessionId());
+    }
+}
+
+TEST_CASE("The stream parser reads init, text, tool_use, tool results and result", "[ai][claude][u20]") {
+    const auto init = ai::parseStreamLine(
+        R"({"type":"system","subtype":"init","session_id":"s-1","claude_code_version":"2.1.330","model":"claude-opus-5-5",)"
+        R"("tools":["Read","Task","mcp__avgen__parameter_set"],"mcp_servers":[{"name":"avgen","status":"connected"}]})");
+    CHECK(init.kind == ai::StreamKind::Init);
+    CHECK(init.sessionId == "s-1");
+    CHECK(init.version == "2.1.330");
+    CHECK(init.tools.size() == 3);
+    REQUIRE(init.mcpServers.size() == 1);
+    CHECK(init.mcpServers[0] == std::make_pair(std::string("avgen"), std::string("connected")));
+
+    const auto assistant = ai::parseStreamLine(
+        R"({"type":"assistant","message":{"id":"msg_1","role":"assistant","content":[{"type":"text","text":"Setting it."},)"
+        R"({"type":"tool_use","id":"toolu_1","name":"mcp__avgen__parameter_set","input":{"path":"orb/scale","value":2}}]},)"
+        R"("parent_tool_use_id":null,"session_id":"s-1"})");
+    CHECK(assistant.kind == ai::StreamKind::Assistant);
+    CHECK(assistant.messageId == "msg_1");
+    CHECK(assistant.text == "Setting it.");
+    REQUIRE(assistant.toolUses.size() == 1);
+    CHECK(assistant.toolUses[0].name == "mcp__avgen__parameter_set");
+    CHECK(assistant.toolUses[0].input.at("value") == 2);
+    CHECK(assistant.parentToolUseId.empty());
+
+    const auto results = ai::parseStreamLine(
+        R"({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1",)"
+        R"("content":[{"type":"text","text":"ok"}],"is_error":false}]}})");
+    CHECK(results.kind == ai::StreamKind::ToolResults);
+    REQUIRE(results.toolResults.size() == 1);
+    CHECK(results.toolResults[0].toolUseId == "toolu_1");
+
+    const auto done = ai::parseStreamLine(
+        R"({"type":"result","subtype":"success","is_error":false,"result":"Done.","num_turns":2,)"
+        R"("usage":{"input_tokens":120,"output_tokens":30,"cache_read_input_tokens":7},"session_id":"s-1"})");
+    CHECK(done.kind == ai::StreamKind::Result);
+    CHECK_FALSE(done.isError);
+    CHECK(done.resultText == "Done.");
+    CHECK(done.numTurns == 2);
+    CHECK(done.usage.inputTokens == 120);
+    CHECK(done.usage.cachedInputTokens == 7);
+    CHECK(ai::classifyInterruption(done) == ai::Interruption::None);
+
+    CHECK(ai::parseStreamLine("not json").kind == ai::StreamKind::Invalid);
+    CHECK(ai::parseStreamLine(R"({"type":"stream_event"})").kind == ai::StreamKind::Other);
+}
+
+TEST_CASE("Usage limits and sign-in failures are classified as pauses, retries as notes", "[ai][claude][u20]") {
+    // The probe's unauthenticated turn (evidence 02), verbatim.
+    const std::vector<std::string> unsigned_{
+        R"({"type": "system", "subtype": "init", "session_id": "11111111-1111-4111-8111-111111111111", "model": "claude-opus-5-5"})",
+        R"({"type": "assistant", "error": "authentication_failed", "text": ["Not logged in · Please run /login"]})",
+        R"({"type": "result", "subtype": "success", "is_error": true, "result": "Not logged in · Please run /login", "api_error_status": null, "terminal_reason": "api_error", "session_id": "11111111-1111-4111-8111-111111111111"})"};
+    CHECK(ai::classifyInterruption(ai::parseStreamLine(unsigned_[0])) == ai::Interruption::None);
+    const auto authAssistant = ai::parseStreamLine(unsigned_[1]);
+    CHECK(authAssistant.error == "authentication_failed");
+    CHECK(authAssistant.text.find("Not logged in") != std::string::npos);
+    CHECK(ai::classifyInterruption(authAssistant) == ai::Interruption::SignIn);
+    const auto authResult = ai::parseStreamLine(unsigned_[2]);
+    CHECK(authResult.isError);
+    CHECK_FALSE(authResult.apiErrorStatus.has_value());
+    CHECK(ai::classifyInterruption(authResult) == ai::Interruption::SignIn);
+
+    // av-agent's limit shapes (redacted): a rejected rate_limit_event, and the 429 result with its wording.
+    const auto rejected = ai::parseStreamLine(
+        R"({"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1795000000,)"
+        R"("rateLimitType":"seven_day","utilization":1.0,"unifiedWindows":[]}})");
+    CHECK(rejected.kind == ai::StreamKind::RateLimit);
+    CHECK(rejected.rateLimit.rejected());
+    CHECK(rejected.rateLimit.resetsAt == 1795000000.0);
+    CHECK(rejected.rateLimit.rateLimitType == "seven_day");
+    CHECK(ai::classifyInterruption(rejected) == ai::Interruption::UsageLimit);
+    const auto warning = ai::parseStreamLine(
+        R"({"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","utilization":0.91}})");
+    CHECK(ai::classifyInterruption(warning) == ai::Interruption::None);
+    CHECK(warning.rateLimit.utilization == 0.91);
+    const auto spent = ai::parseStreamLine(
+        R"({"type":"result","subtype":"success","is_error":true,"api_error_status":429,)"
+        R"j("result":"You've hit your weekly limit · resets 3am (America/New_York)"})j");
+    CHECK(spent.apiErrorStatus == 429);
+    CHECK(ai::classifyInterruption(spent) == ai::Interruption::UsageLimit);
+    // The wording alone, as av-agent's fallback matches it.
+    const auto worded = ai::parseStreamLine(
+        R"({"type":"result","subtype":"error_during_execution","is_error":true,"result":"Claude usage limit reached. Your limit will reset at 3am"})");
+    CHECK(ai::classifyInterruption(worded) == ai::Interruption::UsageLimit);
+    // A plain error is a failure, not a pause.
+    const auto failed = ai::parseStreamLine(
+        R"({"type":"result","subtype":"error_during_execution","is_error":true,"api_error_status":500,"result":"Overloaded"})");
+    CHECK(ai::classifyInterruption(failed) == ai::Interruption::None);
+    // A retry is Claude Code still trying: a note, unless it is a sign-in it cannot get past.
+    const auto retry = ai::parseStreamLine(R"({"type":"system","subtype":"api_retry","attempt":2,"error":"rate_limit"})");
+    CHECK(retry.kind == ai::StreamKind::ApiRetry);
+    CHECK(retry.retryError == "rate_limit");
+    CHECK(retry.attempt == 2);
+    CHECK(ai::classifyInterruption(retry) == ai::Interruption::None);
+    CHECK(ai::classifyInterruption(ai::parseStreamLine(
+              R"({"type":"system","subtype":"api_retry","attempt":1,"error":"authentication_failed"})")) ==
+          ai::Interruption::SignIn);
+    CHECK(ai::classifyInterruption(ai::parseStreamLine(
+              R"({"type":"result","subtype":"success","is_error":true,"result":"Login expired · Please run /login"})")) ==
+          ai::Interruption::SignIn);
+}
+
+TEST_CASE("A user message is one stream-json line; versions compare numerically", "[ai][claude][u20]") {
+    const std::string line = ai::userMessageLine("make it \"foggier\"\nplease");
+    REQUIRE(line.back() == '\n');
+    CHECK(line.find('\n') == line.size() - 1);
+    const json j = json::parse(line);
+    CHECK(j.at("type") == "user");
+    CHECK(j.at("message").at("role") == "user");
+    CHECK(j.at("message").at("content").at(0).at("text") == "make it \"foggier\"\nplease");
+
+    CHECK(ai::parseCliVersion("2.1.330") == ai::CliVersion{2, 1, 330});
+    CHECK(ai::parseCliVersion("2.1.330 (Claude Code)") == ai::CliVersion{2, 1, 330});
+    CHECK_FALSE(ai::parseCliVersion("two").has_value());
+    CHECK(*ai::parseCliVersion("2.1.318") >= ai::kMinimumClaudeVersion);
+    CHECK(*ai::parseCliVersion("2.1.317") < ai::kMinimumClaudeVersion);
+    CHECK(*ai::parseCliVersion("2.10.0") > ai::kMinimumClaudeVersion);
+}

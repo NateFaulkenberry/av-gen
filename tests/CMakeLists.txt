@@ -250,6 +250,12 @@ if(UNIX)
     target_link_libraries(avgen_attach_helper PRIVATE nlohmann_json::nlohmann_json fmt::fmt)
     add_dependencies(avgen_tests avgen_attach_helper)
     target_compile_definitions(avgen_tests PRIVATE AVGEN_ATTACH_HELPER="$<TARGET_FILE:avgen_attach_helper>")
+    # U-20: the stand-in for `claude -p` (stream-json, the mcp.json relay, a script). Tests and `--ai-script` only;
+    # it links nothing of AV Gen's, as Claude Code does not.
+    add_executable(avgen_fake_claude "${CMAKE_CURRENT_SOURCE_DIR}/tools/fake_claude.cpp")
+    target_link_libraries(avgen_fake_claude PRIVATE nlohmann_json::nlohmann_json)
+    add_dependencies(avgen_tests avgen_fake_claude)
+    target_compile_definitions(avgen_tests PRIVATE AVGEN_FAKE_CLAUDE="$<TARGET_FILE:avgen_fake_claude>")
 endif()
 if(TARGET avgen_audio_lab_replay)
     add_dependencies(avgen_tests avgen_audio_lab_replay)

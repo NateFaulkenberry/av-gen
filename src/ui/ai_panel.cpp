@@ -69,16 +69,11 @@ void AiPanel::draw(app::Engine& engine) {
         return;
     }
 
-    // ---- provider line: present, but light (§44) ----
+    // ---- the account line: present, but light (section 44) ----
     if (plane->configured()) {
-        const auto& settings = plane->settings();
-        const avgen::ai::ProviderConfig* active = settings.find(settings.activeProvider);
-        const std::string name = active != nullptr && !active->displayName.empty()
-                                     ? active->displayName
-                                     : settings.activeProvider;
-        const std::string model = active != nullptr ? active->model : std::string{};
-        ImGui::TextDisabled("%s%s%s", name.c_str(), model.empty() ? "" : " / ",
-                            model.c_str());
+        const avgen::ai::ClaudeSetup setup = plane->claude();
+        ImGui::TextDisabled("Runs Claude Code%s%s%s%s", setup.account.empty() ? "" : " on ", setup.account.c_str(),
+                            setup.model.empty() ? "" : " / ", setup.model.c_str());
     } else {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.76f, 0.44f, 1.0f));
         ImGui::TextWrapped("AI assistant is not configured.");
@@ -88,8 +83,7 @@ void AiPanel::draw(app::Engine& engine) {
             onOpenSettings();
         }
         ImGui::Separator();
-        // The conversation is still drawn: a task that failed for want of a provider should still
-        // be readable, and an earlier successful one should not vanish because the key was removed.
+        // The conversation is still drawn: a task that failed for want of an account should still be readable.
     }
     ImGui::Separator();
 
@@ -272,7 +266,7 @@ void AiPanel::drawComposer() {
     ImGui::SameLine();
     ImGui::BeginDisabled(!running);
     if (ImGui::Button("Cancel")) {
-        // §28: this reaches the provider request and the queued tool calls, not just the display.
+        // Section 28: this reaches the running tool call and Claude Code's turn, not just the display.
         plane->cancelCurrentTask();
         status_ = "cancelling; changes made so far will be rolled back";
     }

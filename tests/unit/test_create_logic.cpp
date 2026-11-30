@@ -5,14 +5,14 @@
 //     `taskUndoState` says the iteration's edit is the newest;
 //   - the log writes one `iteration` record per task when it first sees it and one `outcome` record when it ends,
 //     copied from the task's outcome, numbering on from the journal it was given;
-//   - end to end, with the scripted provider and the real engine: the journal is written into the project folder, a
+//   - end to end, with the fake `claude` and the real engine: the journal is written into the project folder, a
 //     project switch clears the plane's finished history and rebuilds the rail from the new project's journal, and
 //     coming back rebuilds the first project's rail from its journal, with nothing live left in it.
 
 #include "ui/workspace/create_logic.hpp"
 
 #include "ai/control_plane.hpp"
-#include "ai/scripted_provider.hpp"
+#include "integration/fake_claude_rig.hpp"
 #include "app/engine.hpp"
 #include "app/job_system.hpp"
 
@@ -118,7 +118,7 @@ TEST_CASE("Send, Stop and Undo iteration answer with one reason each", "[ui][cre
     f.hasPlane = false;
     CHECK(sendGate(f).state == GateState::Hidden);
     f.hasPlane = true;
-    CHECK(sendGate(f).reason == "Connect an AI provider first");
+    CHECK(sendGate(f).reason == "Sign in to a Claude account first");
     f.configured = true;
     CHECK(sendGate(f).reason == "Open a project first");
     f.projectOpen = true;
@@ -231,15 +231,14 @@ TEST_CASE("Create end to end: the journal, the project-switch reset, and the rai
     REQUIRE(engine.loadComposition(std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json")
                 .has_value());
     app::JobSystem jobs{2};
+    fake::Rig rig;
     ai::ControlPlane plane(engine, &jobs);
-    plane.setCredentialStore(std::make_unique<ai::MemoryCredentialStore>());
-    plane.setProvider(std::make_shared<ai::ScriptedProvider>(std::vector<ai::ScriptedTurn>{
-        ai::ScriptedTurn{"Thickening the fog.",
-                         {ai::ToolCall{"c1", "parameter.set", json{{"path", "scene/volumeDensity"}, {"value", 0.2}}}},
-                         ai::StopReason::EndTurn,
-                         {}},
-        ai::ScriptedTurn{"The fog is thicker.", {}, ai::StopReason::EndTurn, {}},
-    }));
+    rig.apply(plane);
+    rig.script(std::vector<fake::Turn>{
+        fake::Turn{"Thickening the fog.",
+                         {fake::Call{"c1", "parameter.set", json{{"path", "scene/volumeDensity"}, {"value", 0.2}}}}},
+        fake::Turn{"The fog is thicker.", {}},
+    });
 
     ui::studio::StudioStore store;
     CreateModel model("s-test");
@@ -287,6 +286,14 @@ TEST_CASE("Create end to end: the journal, the project-switch reset, and the rai
         CHECK(it.outcome->toolCalls == task->outcome().toolCalls);
         CHECK(it.outcome->summary == task->outcome().summary);
         CHECK(read->report.skipped() == 0);
+        // U-20: the Claude Code conversation is recorded, so a reopened project resumes it; the child ran in the
+        // project's folder.
+        REQUIRE(read->session);
+        CHECK(read->session->claudeSession == plane.conversation().claudeSession);
+        CHECK(read->session->account == "test");
+        const auto starts = rig.records("start");
+        REQUIRE(starts.size() == 1);
+        CHECK(std::filesystem::path(starts[0].value("cwd", "")) == std::filesystem::weakly_canonical(tide));
     }
 
     // Another project: the plane's finished history is cleared and the rail is the new project's (empty) journal.

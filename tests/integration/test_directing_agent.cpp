@@ -1,12 +1,13 @@
 // The Director through the AI control plane: semantic tools, the approval gate, and the commit
 // (ADR-757, director-system-progress.md Slice 1.5; spec §19, §34, §45-§47).
 //
-// Everything but the model's judgement is real: the ScriptedProvider stands in for the model (spec
-// §38: the suite never depends on a real LLM), and every tool runs against a real engine.
+// Everything but the model's judgement is real: the fake `claude` (tests/tools/fake_claude.cpp) stands in for the
+// model (spec section 38: the suite never depends on a real LLM) through the real Claude Code bridge, and every tool
+// runs against a real engine.
 
 #include "ai/control_plane.hpp"
 #include "ai/director_tools.hpp"
-#include "ai/scripted_provider.hpp"
+#include "integration/fake_claude_rig.hpp"
 #include "app/ai_edit_sink.hpp"
 #include "app/directing_record.hpp"
 #include "app/edit_system.hpp"
@@ -31,8 +32,8 @@ namespace fs = std::filesystem;
 
 namespace {
 
-ai::ToolCall call(std::string id, std::string name, json args) {
-    return ai::ToolCall{std::move(id), std::move(name), std::move(args)};
+fake::Call call(std::string id, std::string name, json args) {
+    return fake::Call{std::move(id), std::move(name), std::move(args)};
 }
 
 json benchmarkPlan() {
@@ -58,9 +59,9 @@ struct Session {
     std::unique_ptr<app::EditHistoryTransactionSink> sink;
 
     Session() {
-        plane.setCredentialStore(std::make_unique<ai::MemoryCredentialStore>());
         sink = std::make_unique<app::EditHistoryTransactionSink>(engine, edits, plane.transactionSink());
         plane.setTransactionSink(sink.get());
+        rig.apply(plane);
     }
     ~Session() { plane.shutdown(); }
 
@@ -79,24 +80,10 @@ struct Session {
         REQUIRE(engine.composition()->setHeroes({stone}).has_value());
     }
 
-    std::shared_ptr<ai::ScriptedProvider> provider;
-    void script(std::vector<ai::ScriptedTurn> turns) {
-        provider = std::make_shared<ai::ScriptedProvider>(std::move(turns));
-        plane.setProvider(provider);
-    }
+    fake::Rig rig;
+    void script(const std::vector<fake::Turn>& turns) { rig.script(turns); }
     // What the model was sent back for a tool call, by call id.
-    json resultOf(std::string_view id) const {
-        for (const ai::CompletionRequest& r : provider->received()) {
-            for (const ai::Message& m : r.messages) {
-                for (const ai::ToolCallResult& t : m.toolResults) {
-                    if (t.id == id) {
-                        return t.content;
-                    }
-                }
-            }
-        }
-        return json{};
-    }
+    json resultOf(const std::string& id) const { return rig.resultOf(id); }
 
     // Services the main-thread queue until the task reaches `state` or finishes.
     bool runUntil(const std::shared_ptr<ai::AgentTask>& task, ai::TaskState state, double seconds = 30.0) {
@@ -122,9 +109,8 @@ struct Session {
     }
 
     std::shared_ptr<ai::AgentTask> propose(json plan, std::string prompt = "propose it") {
-        script({ai::ScriptedTurn{"Proposing.", {call("p1", "director.propose_plan", json{{"plan", std::move(plan)}})},
-                                 ai::StopReason::EndTurn, {}},
-                ai::ScriptedTurn{"Here is the plan; approve it to apply.", {}, ai::StopReason::EndTurn, {}}});
+        script({fake::Turn{"Proposing.", {call("p1", "director.propose_plan", json{{"plan", std::move(plan)}})}},
+                fake::Turn{"Here is the plan; approve it to apply.", {}}});
         auto task = plane.submit(std::move(prompt));
         REQUIRE(runUntil(task, ai::TaskState::AwaitingApproval));
         return task;
@@ -141,18 +127,16 @@ TEST_CASE("the Rook/Umbra request: inspected, proposed, waited on, approved, one
     const json camerasBefore = s.engine.composition()->cameraDirection().toJson();
 
     s.script({
-        ai::ScriptedTurn{"Finding who and when.",
+        fake::Turn{"Finding who and when.",
                          {call("i1", "director.inspect_subject", json{{"name", "Rook"}}),
                           call("i2", "director.inspect_subject", json{{"name", "Umbra"}}),
                           call("i3", "director.inspect_subject", json{{"name", "the Umbra hero mushroom"}}),
                           call("i4", "director.resolve_time", json{{"text", "1:30"}}),
-                          call("i5", "director.inspect_capabilities", json{{"subject", "rook"}})},
-                         ai::StopReason::EndTurn, {}},
-        ai::ScriptedTurn{"Proposing the shot.", {call("p1", "director.propose_plan", json{{"plan", benchmarkPlan()}})},
-                         ai::StopReason::EndTurn, {}},
-        ai::ScriptedTurn{"Rook has no backflip, and his jump cannot clear Umbra. I proposed the shot and the "
+                          call("i5", "director.inspect_capabilities", json{{"subject", "rook"}})}},
+        fake::Turn{"Proposing the shot.", {call("p1", "director.propose_plan", json{{"plan", benchmarkPlan()}})}},
+        fake::Turn{"Rook has no backflip, and his jump cannot clear Umbra. I proposed the shot and the "
                          "low-angle chase; approve it to apply.",
-                         {}, ai::StopReason::EndTurn, {}},
+                         {}},
     });
     auto task = s.plane.submit("At 1:30, create a 5-second shot where Rook backflips over the Umbra hero mushroom");
     REQUIRE(s.runUntil(task, ai::TaskState::AwaitingApproval));
@@ -215,7 +199,7 @@ TEST_CASE("a rejected plan changes nothing, and the next request can proceed", "
     CHECK(s.edits.history().undoSize() == 0);
     CHECK_FALSE(s.plane.approveCurrentTask()); // nothing waits any more
 
-    s.script({ai::ScriptedTurn{"Nothing to do.", {}, ai::StopReason::EndTurn, {}}});
+    s.script({fake::Turn{"Nothing to do.", {}}});
     auto next = s.plane.submit("hello");
     CHECK(next != nullptr);
     if (next) {
@@ -262,9 +246,8 @@ TEST_CASE("a plan with nothing buildable is not proposed, and the task simply fi
     json impossible = smallPlan();
     impossible["subjects"][0]["text"] = "Nobody";
     impossible.erase("markers");
-    s.script({ai::ScriptedTurn{"Proposing.", {call("p1", "director.propose_plan", json{{"plan", impossible}})},
-                               ai::StopReason::EndTurn, {}},
-              ai::ScriptedTurn{"Nothing could be built.", {}, ai::StopReason::EndTurn, {}}});
+    s.script({fake::Turn{"Proposing.", {call("p1", "director.propose_plan", json{{"plan", impossible}})}},
+              fake::Turn{"Nothing could be built.", {}}});
     auto task = s.plane.submit("do the impossible");
     REQUIRE(s.runUntil(task, ai::TaskState::Completed));
     CHECK_FALSE(task->proposal());
@@ -319,7 +302,7 @@ TEST_CASE("the assistant asks for a recording; the host records, and the person 
           "[directing][agent][record]") {
     testsupport::skipUnlessGlowmereBenchmarkAssetsPresent();
     // ADR-765: `director.record_plan` goes through the host's hook and the approval gate. The
-    // ScriptedProvider stands in for the model; every tool and the recorder are real.
+    // fake `claude` stands in for the model; every tool and the recorder are real.
     Session s;
     REQUIRE(s.engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "examples/world/glowmere-valley-2-multicam.json"));
     const json goal = testsupport::readJson(fs::path(AVGEN_SOURCE_DIR) /
@@ -328,9 +311,8 @@ TEST_CASE("the assistant asks for a recording; the host records, and the person 
     const json sequenceBefore = s.engine.sequence().toJson();
 
     SECTION("with no recorder installed, the tool says so and nothing is proposed") {
-        s.script({ai::ScriptedTurn{"Recording.", {call("r1", "director.record_plan", json{{"plan", goal}})},
-                                   ai::StopReason::EndTurn, {}},
-                  ai::ScriptedTurn{"It could not be recorded.", {}, ai::StopReason::EndTurn, {}}});
+        s.script({fake::Turn{"Recording.", {call("r1", "director.record_plan", json{{"plan", goal}})}},
+                  fake::Turn{"It could not be recorded.", {}}});
         auto task = s.plane.submit("record Rook's walk");
         REQUIRE(s.runUntil(task, ai::TaskState::Completed));
         CHECK_FALSE(task->proposal().has_value());
@@ -339,9 +321,9 @@ TEST_CASE("the assistant asks for a recording; the host records, and the person 
     }
     SECTION("with the host's recorder: recorded, proposed, approved as one undo") {
         s.plane.setRecordingHook(app::makeRecordingHook());
-        s.script({ai::ScriptedTurn{"Recording Rook's walk so the flash can be timed.",
-                                   {call("r1", "director.record_plan", json{{"plan", goal}})}, ai::StopReason::EndTurn, {}},
-                  ai::ScriptedTurn{"Recorded; approve to apply.", {}, ai::StopReason::EndTurn, {}}});
+        s.script({fake::Turn{"Recording Rook's walk so the flash can be timed.",
+                                   {call("r1", "director.record_plan", json{{"plan", goal}})}},
+                  fake::Turn{"Recorded; approve to apply.", {}}});
         auto task = s.plane.submit("Record Rook's walk to the Lantern and flash when he arrives");
         REQUIRE(s.runUntil(task, ai::TaskState::AwaitingApproval, 180.0));
         INFO(s.resultOf("r1").dump(2));
@@ -383,11 +365,10 @@ TEST_CASE("event-driven: the assistant watches the film, proposes on what happen
     const json plan = json::parse(R"({"schemaVersion": 1, "id": "beams", "title": "Mark the second beam", "tier": "baked",
         "subjects": [{"alias": "visitor", "text": "the visitor", "hint": "hero"}],
         "markers": [{"key": "beam2", "name": "second beam", "at": {"event": "abduction/beam", "subject": "visitor", "occurrence": 2}}]})");
-    s.script({ai::ScriptedTurn{"Watching the first half-minute for what the saucer does.",
-                               {call("w1", "director.watch_events", json{{"untilSeconds", 30}})}, ai::StopReason::EndTurn, {}},
-              ai::ScriptedTurn{"It beams twice; marking the second.", {call("p1", "director.propose_plan", json{{"plan", plan}})},
-                               ai::StopReason::EndTurn, {}},
-              ai::ScriptedTurn{"Marked; approve to apply.", {}, ai::StopReason::EndTurn, {}}});
+    s.script({fake::Turn{"Watching the first half-minute for what the saucer does.",
+                               {call("w1", "director.watch_events", json{{"untilSeconds", 30}})}},
+              fake::Turn{"It beams twice; marking the second.", {call("p1", "director.propose_plan", json{{"plan", plan}})}},
+              fake::Turn{"Marked; approve to apply.", {}}});
     auto task = s.plane.submit("Put a marker on the second time the saucer beams someone up");
     REQUIRE(s.runUntil(task, ai::TaskState::AwaitingApproval, 180.0));
     const json watched = s.resultOf("w1")["result"];
@@ -419,22 +400,19 @@ TEST_CASE("event-driven: the assistant watches the film, proposes on what happen
 TEST_CASE("Modify revises the waiting plan from a follow-up; Regenerate asks again; each ends at the gate",
           "[directing][agent][modify]") {
     // ADR-770. The waiting task is declined as superseded and a new one proposes; the follow-up is
-    // briefed with the waiting plan so the revision keeps its id. The ScriptedProvider plays the model.
+    // briefed with the waiting plan so the revision keeps its id. The fake `claude` plays the model.
     Session s;
     s.smallScene();
     json revised = smallPlan();
     revised["shots"][0]["durationSeconds"] = 6; // "hold it longer"
     json fresh = smallPlan();
     fresh["markers"][0]["at"] = "0:13";
-    s.script({ai::ScriptedTurn{"Proposing.", {call("p1", "director.propose_plan", json{{"plan", smallPlan()}})},
-                               ai::StopReason::EndTurn, {}},
-              ai::ScriptedTurn{"Approve to apply.", {}, ai::StopReason::EndTurn, {}},
-              ai::ScriptedTurn{"Holding the shot longer.", {call("p2", "director.propose_plan", json{{"plan", revised}})},
-                               ai::StopReason::EndTurn, {}},
-              ai::ScriptedTurn{"Revised; approve to apply.", {}, ai::StopReason::EndTurn, {}},
-              ai::ScriptedTurn{"A different take.", {call("p3", "director.propose_plan", json{{"plan", fresh}})},
-                               ai::StopReason::EndTurn, {}},
-              ai::ScriptedTurn{"Approve to apply.", {}, ai::StopReason::EndTurn, {}}});
+    s.script({fake::Turn{"Proposing.", {call("p1", "director.propose_plan", json{{"plan", smallPlan()}})}},
+              fake::Turn{"Approve to apply.", {}},
+              fake::Turn{"Holding the shot longer.", {call("p2", "director.propose_plan", json{{"plan", revised}})}},
+              fake::Turn{"Revised; approve to apply.", {}},
+              fake::Turn{"A different take.", {call("p3", "director.propose_plan", json{{"plan", fresh}})}},
+              fake::Turn{"Approve to apply.", {}}});
     auto first = s.plane.submit("establish the stone at 0:10 and mark 0:12.5");
     REQUIRE(s.runUntil(first, ai::TaskState::AwaitingApproval));
 
@@ -448,10 +426,8 @@ TEST_CASE("Modify revises the waiting plan from a follow-up; Regenerate asks aga
     REQUIRE(s.runUntil(second, ai::TaskState::AwaitingApproval));
     // The model saw the briefing (the waiting plan), not only the three words.
     bool briefed = false;
-    for (const ai::CompletionRequest& r : s.provider->received()) {
-        for (const ai::Message& m : r.messages) {
-            briefed = briefed || m.text.find("This modifies the proposal waiting for approval") != std::string::npos;
-        }
+    for (const std::string& m : s.rig.userMessages()) {
+        briefed = briefed || m.find("This modifies the proposal waiting for approval") != std::string::npos;
     }
     CHECK(briefed);
     REQUIRE(second->proposal());

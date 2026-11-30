@@ -17,7 +17,7 @@
 // The gates (Send, Stop, Undo iteration) are pure functions of the facts, so the composer, the card's buttons, the
 // palette and Cmd+Enter all answer the same way with the same reason.
 
-#include "ai/orchestrator.hpp"
+#include "ai/agent_task.hpp"
 #include "app/workspace_journal.hpp"
 #include "ui/ai_panel_logic.hpp"
 #include "ui/session/gates.hpp"
@@ -203,6 +203,10 @@ private:
         bool writable = false;
     };
     std::vector<Pending> pending_;
+    // U-20: the last `session` record this project's journal holds ("<session>\n<account>"), and the plane's
+    // conversation generation when it was adopted (a record is written only for a change made since).
+    std::string lastSession_;
+    std::uint64_t sessionGeneration_ = 0;
 };
 
 } // namespace avgen::ui::workspace

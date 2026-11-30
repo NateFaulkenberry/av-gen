@@ -1,0 +1,623 @@
+// U-20: a stand-in for `claude -p` (tests/integration/fake_claude_rig.hpp; `avgen --ai-script`). Built only with the
+// tests. It is NOT Claude Code and talks to no model: it plays a script, and everything else is done the way Claude
+// Code does it, so the bridge under test is the production one.
+//
+//   - It takes Studio's real argv and refuses (exit 2) an option Claude Code would not take, or one Studio must
+//     always pass and did not (stream-json both ways, --verbose, --strict-mcp-config, --setting-sources user,
+//     --permission-mode dontAsk, --mcp-config, exactly one of --session-id / --resume).
+//   - It checks the environment it was given: CLAUDE_CONFIG_DIR absolute, and no credential variable or nested-session
+//     marker (a leak is reported in the log and as an error result, exit 3).
+//   - It reads `--mcp-config`, starts the `avgen` server entry's command with its `env` block exactly as Claude Code
+//     starts a stdio MCP server, initializes it, lists its tools, and calls them by their MCP names
+//     (`mcp__avgen__parameter_set`) with `tools/call`.
+//   - It reads stream-json user messages from stdin, one turn sequence per message, and writes stream-json:
+//     system/init, assistant (text + tool_use), user (tool_result), result, and scripted rate_limit_event,
+//     system/api_retry, a 429 result and an authentication failure.
+//   - Its transcript is `$CLAUDE_CONFIG_DIR/projects/$CLAUDE_CODE_PROJECT_DIR_NAME/<session>.jsonl`, and `--resume
+//     <absolute path>` continues it (the script's cursor included, so a resumed conversation carries on where it was).
+//   - SIGINT ends the running turn with an error result and the process keeps reading.
+//
+// The script (AVGEN_FAKE_CLAUDE_SCRIPT, the old ScriptedProvider turn format plus test-only keys):
+//   { "turns": [ { "text": "...", "toolCalls": [ {"id": "c1", "name": "parameter.set", "arguments": {...}} ],
+//                  "error": "the provider went away",          // an error result instead of the turn
+//                  "limit": true | {"resetsAt": ..., "rateLimitType": "seven_day"},  // a usage limit: a rejected
+//                                                               // rate_limit_event and a 429 result
+//                  "authFailure": true,                          // not signed in
+//                  "rateLimit": {"status": "allowed_warning", ...},  // a rate_limit_event, then the turn
+//                  "apiRetry": "rate_limit",                     // a system/api_retry, then the turn
+//                  "delayMs": 200 } ] }                          // waits first (a SIGINT ends the wait)
+// AVGEN_FAKE_CLAUDE_LOG names a JSON-lines log of what it was given (argv, environment checks, each user message,
+// each tool result). AVGEN_FAKE_CLAUDE_VERSION overrides the version it reports (default 2.1.330).
+
+#include <nlohmann/json.hpp>
+
+#include <atomic>
+#include <chrono>
+#include <csignal>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iterator>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+extern char** environ;
+
+using nlohmann::json;
+namespace fs = std::filesystem;
+
+namespace {
+
+std::atomic<bool> gInterrupted{false};
+void onSigint(int) { gInterrupted.store(true); }
+
+std::string envOr(const char* name, std::string fallback = {}) {
+    const char* v = std::getenv(name);
+    return v != nullptr ? std::string(v) : std::move(fallback);
+}
+
+void logLine(const json& record) {
+    const std::string path = envOr("AVGEN_FAKE_CLAUDE_LOG");
+    if (path.empty()) {
+        return;
+    }
+    std::ofstream out(path, std::ios::app);
+    out << record.dump(-1, ' ', false, json::error_handler_t::replace) << "\n";
+}
+
+void emit(const json& event) {
+    const std::string line = event.dump(-1, ' ', false, json::error_handler_t::replace) + "\n";
+    std::size_t done = 0;
+    while (done < line.size()) {
+        const ssize_t n = ::write(STDOUT_FILENO, line.data() + done, line.size() - done);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            return;
+        }
+        done += static_cast<std::size_t>(n);
+    }
+}
+
+// A newline-delimited reader over a file descriptor that a SIGINT can interrupt.
+struct LineReader {
+    int fd = -1;
+    std::string buffer;
+    bool eof = false;
+    // A line, or nothing when `wait` passed (or the input ended: check `eof`).
+    std::optional<std::string> next(int waitMs) {
+        for (;;) {
+            if (const std::size_t nl = buffer.find('\n'); nl != std::string::npos) {
+                std::string line = buffer.substr(0, nl);
+                buffer.erase(0, nl + 1);
+                return line;
+            }
+            if (eof) {
+                return std::nullopt;
+            }
+            pollfd p{fd, POLLIN, 0};
+            const int r = ::poll(&p, 1, waitMs);
+            if (r <= 0) {
+                return std::nullopt; // timeout or EINTR
+            }
+            char chunk[16384];
+            const ssize_t n = ::read(fd, chunk, sizeof chunk);
+            if (n < 0 && errno == EINTR) {
+                return std::nullopt;
+            }
+            if (n <= 0) {
+                eof = true;
+                continue;
+            }
+            buffer.append(chunk, static_cast<std::size_t>(n));
+        }
+    }
+};
+
+std::string mcpName(const std::string& tool) {
+    std::string out = tool;
+    for (char& c : out) {
+        if (c == '.') {
+            c = '_';
+        }
+    }
+    return out;
+}
+
+struct Relay {
+    pid_t pid = -1;
+    int in = -1;
+    LineReader out;
+    std::set<std::string> tools; // MCP names
+    bool connected = false;
+    long nextId = 1;
+
+    bool send(const json& message) {
+        const std::string line = message.dump() + "\n";
+        return ::write(in, line.data(), line.size()) == static_cast<ssize_t>(line.size());
+    }
+    // The response to `id`; nothing when interrupted (`interruptible`) or the relay ended.
+    std::optional<json> await(long id, bool interruptible, int timeoutMs = 120000) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+        while (std::chrono::steady_clock::now() < deadline) {
+            if (interruptible && gInterrupted.load()) {
+                return std::nullopt;
+            }
+            auto line = out.next(50);
+            if (!line) {
+                if (out.eof) {
+                    return std::nullopt;
+                }
+                continue;
+            }
+            json j = json::parse(*line, nullptr, false);
+            if (j.is_object() && j.contains("id") && j["id"] == id) {
+                return j;
+            }
+        }
+        return std::nullopt;
+    }
+    std::optional<json> request(const std::string& method, json params, bool interruptible) {
+        const long id = nextId++;
+        if (!send(json{{"jsonrpc", "2.0"}, {"id", id}, {"method", method}, {"params", std::move(params)}})) {
+            return std::nullopt;
+        }
+        auto answer = await(id, interruptible);
+        if (!answer && interruptible && gInterrupted.load()) {
+            (void)send(json{{"jsonrpc", "2.0"}, {"method", "notifications/cancelled"},
+                            {"params", json{{"requestId", id}, {"reason", "interrupted"}}}});
+        }
+        return answer;
+    }
+};
+
+bool startRelay(const fs::path& mcpConfig, Relay& relay) {
+    std::ifstream in(mcpConfig);
+    const json config = json::parse(in, nullptr, false);
+    if (!config.is_object() || !config.contains("mcpServers") || !config["mcpServers"].contains("avgen")) {
+        logLine(json{{"event", "mcp-config"}, {"ok", false}});
+        return false;
+    }
+    const json server = config["mcpServers"]["avgen"];
+    std::vector<std::string> argv{server.value("command", std::string{})};
+    for (const json& a : server.value("args", json::array())) {
+        argv.push_back(a.get<std::string>());
+    }
+    std::vector<std::string> env;
+    for (char** e = environ; *e != nullptr; ++e) {
+        env.emplace_back(*e);
+    }
+    for (const auto& [k, v] : server.value("env", json::object()).items()) {
+        env.push_back(k + "=" + v.get<std::string>());
+    }
+    logLine(json{{"event", "mcp-config"}, {"ok", true}, {"command", argv}, {"envKeys", server.value("env", json::object()).size()}});
+    int toChild[2];
+    int fromChild[2];
+    if (::pipe(toChild) != 0 || ::pipe(fromChild) != 0) {
+        return false;
+    }
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_adddup2(&actions, toChild[0], STDIN_FILENO);
+    posix_spawn_file_actions_adddup2(&actions, fromChild[1], STDOUT_FILENO);
+    posix_spawn_file_actions_addclose(&actions, toChild[1]);
+    posix_spawn_file_actions_addclose(&actions, fromChild[0]);
+    std::vector<char*> cargv;
+    for (auto& a : argv) {
+        cargv.push_back(a.data());
+    }
+    cargv.push_back(nullptr);
+    std::vector<char*> cenv;
+    for (auto& e : env) {
+        cenv.push_back(e.data());
+    }
+    cenv.push_back(nullptr);
+    const int rc = ::posix_spawn(&relay.pid, argv[0].c_str(), &actions, nullptr, cargv.data(), cenv.data());
+    posix_spawn_file_actions_destroy(&actions);
+    ::close(toChild[0]);
+    ::close(fromChild[1]);
+    if (rc != 0) {
+        ::close(toChild[1]);
+        ::close(fromChild[0]);
+        return false;
+    }
+    relay.in = toChild[1];
+    relay.out.fd = fromChild[0];
+    auto init = relay.request("initialize",
+                              json{{"protocolVersion", "2025-06-18"},
+                                   {"capabilities", json::object()},
+                                   {"clientInfo", json{{"name", "fake-claude"}, {"version", "0"}}}},
+                              false);
+    if (!init || !init->contains("result")) {
+        logLine(json{{"event", "mcp-initialize"}, {"ok", false}, {"answer", init ? *init : json()}});
+        return false;
+    }
+    (void)relay.send(json{{"jsonrpc", "2.0"}, {"method", "notifications/initialized"}});
+    auto list = relay.request("tools/list", json::object(), false);
+    if (!list || !list->contains("result")) {
+        return false;
+    }
+    json names = json::array();
+    for (const json& t : (*list)["result"].value("tools", json::array())) {
+        relay.tools.insert(t.at("name").get<std::string>());
+        names.push_back(t.at("name"));
+    }
+    logLine(json{{"event", "tools"}, {"names", names}});
+    relay.connected = true;
+    return true;
+}
+
+struct Options {
+    std::map<std::string, std::string> values;
+    std::set<std::string> flags;
+    std::vector<std::string> argv;
+};
+
+int usage(const std::string& message) {
+    std::fprintf(stderr, "error: %s\n", message.c_str());
+    logLine(json{{"event", "usage-error"}, {"message", message}});
+    return 2;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    Options o;
+    const std::set<std::string> valued{"--input-format", "--output-format", "--model",          "--effort",
+                                       "--mcp-config",   "--setting-sources", "--tools",        "--allowedTools",
+                                       "--permission-mode", "--permission-prompts", "--append-system-prompt",
+                                       "--add-dir",      "--max-turns",     "--session-id",     "--resume"};
+    const std::set<std::string> bare{"-p", "--verbose", "--strict-mcp-config"};
+    for (int i = 0; i < argc; ++i) {
+        o.argv.emplace_back(argv[i]);
+    }
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        if (bare.contains(a)) {
+            o.flags.insert(a);
+        } else if (valued.contains(a)) {
+            if (i + 1 >= argc) {
+                return usage("option '" + a + "' needs a value");
+            }
+            o.values[a] = argv[++i];
+        } else {
+            return usage("unknown option '" + a + "'");
+        }
+    }
+    const auto value = [&](const char* k) { return o.values.contains(k) ? o.values[k] : std::string{}; };
+    if (!o.flags.contains("-p") || value("--input-format") != "stream-json" || value("--output-format") != "stream-json" ||
+        !o.flags.contains("--verbose")) {
+        return usage("Studio must run -p with stream-json in and out and --verbose");
+    }
+    if (!o.flags.contains("--strict-mcp-config") || value("--setting-sources") != "user" ||
+        value("--permission-mode") != "dontAsk" || value("--mcp-config").empty()) {
+        return usage("Studio must pass --strict-mcp-config, --setting-sources user, --permission-mode dontAsk and --mcp-config");
+    }
+    if (o.values.contains("--session-id") == o.values.contains("--resume")) {
+        return usage("exactly one of --session-id and --resume");
+    }
+
+    // The environment Studio built.
+    const std::string configDir = envOr("CLAUDE_CONFIG_DIR");
+    const std::string projectName = envOr("CLAUDE_CODE_PROJECT_DIR_NAME");
+    json leaked = json::array();
+    for (const char* name : {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDECODE",
+                             "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_CHILD_SESSION", "AVGEN_ATTACH_TICKET"}) {
+        if (std::getenv(name) != nullptr) {
+            leaked.push_back(name);
+        }
+    }
+    std::error_code ec;
+    const fs::path cwd = fs::current_path(ec);
+    logLine(json{{"event", "start"},
+                 {"argv", o.argv},
+                 {"cwd", cwd.string()},
+                 {"configDir", configDir},
+                 {"projectDirName", projectName},
+                 {"leaked", leaked},
+                 {"pid", ::getpid()},
+                 {"pgid", ::getpgrp()}});
+    std::string sessionId = value("--session-id");
+    if (!leaked.empty() || configDir.empty() || fs::path(configDir).is_relative()) {
+        emit(json{{"type", "result"}, {"subtype", "error_during_execution"}, {"is_error", true},
+                  {"result", "fake claude: environment check failed: " + leaked.dump()}, {"session_id", sessionId}});
+        return 3;
+    }
+
+    // The transcript: new under the account's projects folder, or the one --resume names.
+    fs::path transcript;
+    int cursor = 0;
+    std::string scriptHash; // the script the cursor counts in
+    int priorUsers = 0;
+    if (o.values.contains("--resume")) {
+        transcript = value("--resume");
+        if (!transcript.is_absolute() || !fs::is_regular_file(transcript, ec)) {
+            std::fprintf(stderr, "No conversation found with session ID: %s\n", transcript.string().c_str());
+            return 1;
+        }
+        sessionId = transcript.stem().string();
+        std::ifstream in(transcript);
+        std::string line;
+        while (std::getline(in, line)) {
+            const json j = json::parse(line, nullptr, false);
+            if (!j.is_object()) {
+                continue;
+            }
+            if (j.value("type", "") == "user") {
+                ++priorUsers;
+            }
+            if (j.value("type", "") == "cursor") {
+                cursor = j.value("value", 0);
+            }
+            if (j.value("type", "") == "script") {
+                scriptHash = j.value("hash", std::string{});
+            }
+        }
+        logLine(json{{"event", "resumed"}, {"transcript", transcript.string()}, {"priorUserMessages", priorUsers},
+                     {"cursor", cursor}});
+    } else {
+        const fs::path dir = fs::path(configDir) / "projects" / (projectName.empty() ? std::string("-") : projectName);
+        fs::create_directories(dir, ec);
+        transcript = dir / (sessionId + ".jsonl");
+        if (fs::exists(transcript, ec)) {
+            std::fprintf(stderr, "Error: Session ID %s is already in use.\n", sessionId.c_str());
+            return 1;
+        }
+    }
+    const auto record = [&](const json& j) {
+        std::ofstream out(transcript, std::ios::app);
+        out << j.dump() << "\n";
+    };
+
+    // The script is read again for every user message: a test that writes a new one starts it from its first turn,
+    // and one that does not carries on where the conversation was (resumed ones included).
+    json turns = json::array();
+    const auto loadScript = [&] {
+        const std::string path = envOr("AVGEN_FAKE_CLAUDE_SCRIPT");
+        if (path.empty()) {
+            return;
+        }
+        std::ifstream in(path);
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const std::string hash = std::to_string(std::hash<std::string>{}(text));
+        const json doc = json::parse(text, nullptr, false);
+        turns = doc.is_object() ? doc.value("turns", json::array()) : json::array();
+        if (hash != scriptHash) {
+            scriptHash = hash;
+            cursor = 0;
+            record(json{{"type", "script"}, {"hash", hash}});
+            record(json{{"type", "cursor"}, {"value", 0}});
+        }
+    };
+    const int maxTurns = o.values.contains("--max-turns") ? std::atoi(value("--max-turns").c_str()) : 0;
+
+    struct sigaction sa {};
+    sa.sa_handler = onSigint;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0; // no SA_RESTART: a wait ends on the signal
+    ::sigaction(SIGINT, &sa, nullptr);
+    ::signal(SIGPIPE, SIG_IGN);
+
+    Relay relay;
+    const bool mcpUp = startRelay(value("--mcp-config"), relay);
+    const std::string version = envOr("AVGEN_FAKE_CLAUDE_VERSION", "2.1.330");
+
+    LineReader input{STDIN_FILENO};
+    long toolUseCounter = 0;
+    for (;;) {
+        auto line = input.next(200);
+        if (!line) {
+            if (input.eof) {
+                break;
+            }
+            gInterrupted.store(false); // a SIGINT between turns ends nothing
+            continue;
+        }
+        const json message = json::parse(*line, nullptr, false);
+        if (!message.is_object() || message.value("type", "") != "user") {
+            continue;
+        }
+        std::string text;
+        const json content = message["message"].value("content", json());
+        if (content.is_string()) {
+            text = content.get<std::string>();
+        } else {
+            for (const json& b : content) {
+                if (b.value("type", "") == "text") {
+                    text += b.value("text", "");
+                }
+            }
+        }
+        gInterrupted.store(false);
+        loadScript();
+        logLine(json{{"event", "user"}, {"text", text}, {"priorUserMessages", priorUsers}, {"cursor", cursor}});
+        record(json{{"type", "user"}, {"text", text}});
+        ++priorUsers;
+
+        json tools = json::array({"Read", "Task"});
+        for (const std::string& t : relay.tools) {
+            tools.push_back("mcp__avgen__" + t);
+        }
+        emit(json{{"type", "system"},
+                  {"subtype", "init"},
+                  {"session_id", sessionId},
+                  {"cwd", cwd.string()},
+                  {"model", value("--model").empty() ? "fake" : value("--model")},
+                  {"claude_code_version", version},
+                  {"tools", tools},
+                  {"permissionMode", value("--permission-mode")},
+                  {"mcp_servers", json::array({json{{"name", "avgen"}, {"status", mcpUp ? "connected" : "failed"}}})}});
+
+        int played = 0;
+        std::string finalText;
+        const auto result = [&](json r) {
+            r["type"] = "result";
+            r["session_id"] = sessionId;
+            r["num_turns"] = played;
+            if (!r.contains("usage")) {
+                r["usage"] = json{{"input_tokens", 0}, {"output_tokens", 0}};
+            }
+            emit(r);
+        };
+        const auto interrupted = [&] {
+            if (!gInterrupted.load()) {
+                return false;
+            }
+            logLine(json{{"event", "signal"}, {"name", "SIGINT"}});
+            result(json{{"subtype", "error_during_execution"}, {"is_error", true}, {"result", "Request interrupted by user"}});
+            gInterrupted.store(false);
+            return true;
+        };
+        for (;;) {
+            if (interrupted()) {
+                break;
+            }
+            if (cursor >= static_cast<int>(turns.size())) {
+                result(json{{"subtype", "error_during_execution"},
+                            {"is_error", true},
+                            {"result", "fake claude: the script has only " + std::to_string(turns.size()) +
+                                           " turn(s) and the conversation asked for " + std::to_string(cursor + 1)}});
+                break;
+            }
+            if (maxTurns > 0 && played >= maxTurns) {
+                result(json{{"subtype", "error_max_turns"}, {"is_error", true}, {"result", finalText}});
+                break;
+            }
+            const json turn = turns[static_cast<std::size_t>(cursor)];
+            ++cursor;
+            record(json{{"type", "cursor"}, {"value", cursor}});
+            if (const int delay = turn.value("delayMs", 0); delay > 0) {
+                const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(delay);
+                while (std::chrono::steady_clock::now() < until && !gInterrupted.load()) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds{5});
+                }
+                if (interrupted()) {
+                    break;
+                }
+            }
+            if (const auto rl = turn.find("rateLimit"); rl != turn.end()) {
+                emit(json{{"type", "rate_limit_event"}, {"rate_limit_info", *rl}, {"session_id", sessionId}});
+            }
+            if (const auto retry = turn.find("apiRetry"); retry != turn.end()) {
+                emit(json{{"type", "system"}, {"subtype", "api_retry"}, {"attempt", 1}, {"error", *retry},
+                          {"session_id", sessionId}});
+            }
+            if (turn.value("authFailure", false)) {
+                emit(json{{"type", "assistant"},
+                          {"error", "authentication_failed"},
+                          {"message", json{{"role", "assistant"},
+                                           {"content", json::array({json{{"type", "text"}, {"text", "Not logged in · Please run /login"}}})}}},
+                          {"session_id", sessionId}});
+                result(json{{"subtype", "success"}, {"is_error", true}, {"result", "Not logged in · Please run /login"},
+                            {"api_error_status", nullptr}});
+                break;
+            }
+            if (const auto limit = turn.find("limit"); limit != turn.end() && !(limit->is_boolean() && !limit->get<bool>())) {
+                json info{{"status", "rejected"}, {"rateLimitType", "seven_day"}, {"resetsAt", 1795000000}, {"utilization", 1.0}};
+                if (limit->is_object()) {
+                    info.update(*limit);
+                }
+                emit(json{{"type", "rate_limit_event"}, {"rate_limit_info", info}, {"session_id", sessionId}});
+                result(json{{"subtype", "success"},
+                            {"is_error", true},
+                            {"api_error_status", 429},
+                            {"result", "You've hit your weekly limit · resets 3am (America/New_York)"}});
+                break;
+            }
+            if (const std::string error = turn.value("error", std::string{}); !error.empty()) {
+                result(json{{"subtype", "error_during_execution"}, {"is_error", true}, {"result", error},
+                            {"api_error_status", 500}});
+                break;
+            }
+            ++played;
+            const json calls = turn.value("toolCalls", json::array());
+            json blocks = json::array();
+            if (const std::string t = turn.value("text", std::string{}); !t.empty()) {
+                blocks.push_back(json{{"type", "text"}, {"text", t}});
+                finalText = t;
+            }
+            std::vector<std::pair<std::string, json>> uses; // id, call
+            for (const json& c : calls) {
+                const std::string id = c.value("id", "toolu_" + std::to_string(++toolUseCounter));
+                blocks.push_back(json{{"type", "tool_use"},
+                                      {"id", id},
+                                      {"name", "mcp__avgen__" + mcpName(c.value("name", ""))},
+                                      {"input", c.value("arguments", json::object())}});
+                uses.emplace_back(id, c);
+            }
+            emit(json{{"type", "assistant"},
+                      {"message", json{{"id", "msg_" + std::to_string(cursor)}, {"role", "assistant"}, {"content", blocks}}},
+                      {"parent_tool_use_id", nullptr},
+                      {"session_id", sessionId}});
+            if (uses.empty()) {
+                result(json{{"subtype", "success"}, {"is_error", false}, {"result", finalText}});
+                break;
+            }
+            bool stop = false;
+            for (const auto& [id, c] : uses) {
+                if (gInterrupted.load()) {
+                    stop = true;
+                    break;
+                }
+                const std::string name = mcpName(c.value("name", ""));
+                json toolResult;
+                bool isError = false;
+                json structured;
+                if (!relay.connected || !relay.tools.contains(name)) {
+                    isError = true;
+                    toolResult = json::array({json{{"type", "text"}, {"text", "Error: No such tool available: mcp__avgen__" + name}}});
+                } else {
+                    auto answer = relay.request("tools/call", json{{"name", name}, {"arguments", c.value("arguments", json::object())}}, true);
+                    if (!answer) {
+                        stop = true;
+                        logLine(json{{"event", "tool_result"}, {"id", id}, {"name", c.value("name", "")}, {"cut", true}});
+                        break;
+                    }
+                    const json r = answer->value("result", json::object());
+                    isError = r.value("isError", false) || answer->contains("error");
+                    toolResult = r.contains("content") ? r["content"]
+                                                       : json(answer->value("error", json::object()).dump());
+                    structured = r.value("structuredContent", json());
+                }
+                logLine(json{{"event", "tool_result"}, {"id", id}, {"name", c.value("name", "")}, {"isError", isError},
+                             {"content", structured}});
+                emit(json{{"type", "user"},
+                          {"message", json{{"role", "user"},
+                                           {"content", json::array({json{{"type", "tool_result"},
+                                                                         {"tool_use_id", id},
+                                                                         {"content", toolResult},
+                                                                         {"is_error", isError}}})}}},
+                          {"parent_tool_use_id", nullptr},
+                          {"session_id", sessionId}});
+            }
+            if (stop && interrupted()) {
+                break;
+            }
+            if (stop) {
+                result(json{{"subtype", "error_during_execution"}, {"is_error", true}, {"result", "the MCP server went away"}});
+                break;
+            }
+        }
+    }
+    if (relay.pid > 0) {
+        ::close(relay.in);
+        int status = 0;
+        ::waitpid(relay.pid, &status, 0);
+    }
+    logLine(json{{"event", "exit"}});
+    return 0;
+}

@@ -37,10 +37,6 @@ class Engine;
 struct AppSettings;
 } // namespace avgen::app
 
-namespace avgen::ai {
-class ControlPlane;
-} // namespace avgen::ai
-
 namespace avgen::app::claude {
 class ClaudeAccounts;
 } // namespace avgen::app::claude
@@ -49,10 +45,9 @@ namespace avgen::ui {
 
 class SettingsPanel {
 public:
-    enum class Section : int { General = 0, Rendering, Claude, Ai, Advanced, Count };
+    enum class Section : int { General = 0, Rendering, Claude, Advanced, Count };
 
     // Installed by the host.
-    avgen::ai::ControlPlane* plane = nullptr;
     // ADR-2298: the Claude accounts (Settings > Claude); null in a session with no preferences folder.
     app::claude::ClaudeAccounts* claude = nullptr;
     std::function<void(const std::string& url)> openUrl; // the install guide's link
@@ -75,18 +70,9 @@ private:
     void drawGeneral();
     void drawRendering();
     void drawClaude();
-    void drawAi();
     void drawAdvanced();
 
     Section section_ = Section::General;
-    // One masked entry buffer per provider row, indexed alongside the provider list. Cleared the
-    // moment its contents are handed to the keystore.
-    static constexpr std::size_t kSecretCapacity = 512;
-    static constexpr std::size_t kMaxProviders = 16;
-    std::array<std::string, kMaxProviders> secrets_;
-    std::array<std::string, kMaxProviders> endpoints_;
-    std::array<std::string, kMaxProviders> models_;
-    bool fieldsSeeded_ = false;
     // Settings > Claude's own entry state.
     std::string claudeAddLabel_;
     std::string claudePath_;

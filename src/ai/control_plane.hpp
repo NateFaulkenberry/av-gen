@@ -1,36 +1,41 @@
 #pragma once
 
-// The AI control plane (ADR-094): the one object the application owns, and the seam every other
-// part of AV Gen sees.
+// The AI control plane (ADR-094; U-20): the one object the application owns, and the seam every other part of AV
+// Gen sees.
 //
-// It holds the provider registry, the credential store, the current task, and the `api::Session` the
-// assistant runs on (ADR-2153) -- with its host, whose queue is the only way into engine state. The
-// tool registry, the snapshot store and the transaction sink are the session's: Studio's assistant is
-// a client of the same Session an external client would use. It makes the two guarantees the brief
-// cares most about:
+// Since U-20 the assistant is Claude Code: an unmodified `claude -p` child per project (ai/claude_session), signed in
+// with the person's own Claude account through Claude Code's own flow. AV Gen never reads, stores or passes a token.
+// The plane keeps the task API the Create workspace and the panels read -- submit, currentTask, history, cancel,
+// approve, reject, modify, regenerate, AgentTask and Activity -- and underneath:
 //
-//   - **AI is optional.** Construct it with no provider configured and everything works: the panel
-//     says "AI assistant is not configured", the tool registry is fully populated and testable, a
-//     scripted provider or another application can drive it, and nothing else in AV Gen changes
-//     behaviour. ADR-065's rule, kept.
+//   submit(request)  -> one stream-json user message: the request, its briefing and the ambient context
+//   the model turns  -> Claude Code's loop
+//   the tool calls   -> the attach endpoint -> ToolRunner (ai/tool_runner) -> the assistant's api::Session
+//   the states       -> Preparing at send; WaitingForModel / ExecutingTools from the runner; the `result` event closes
+//                       the iteration's transaction (commit on success, roll back on Stop or failure)
+//   Modify/Regenerate-> a new user message in the same Claude session
+//   a usage limit    -> Paused, the transaction still open; resume (on another account) or stop (keep, or undo)
 //
-//   - **Nothing blocks a real-time thread.** The only method the frame loop calls is `pump()`,
-//     which runs queued tool bodies under a time budget. Everything else -- context, network, the
-//     agent loop -- happens on a `JobSystem` worker, and there is no way to reach a `Provider`
-//     from the main thread because nothing on the main-thread path holds one.
+// It holds the assistant's `api::Session` (ADR-2153) on a host (Studio's EngineHost, or one of its own), the runner,
+// the Claude session and the current task. It makes the two guarantees the brief cares most about:
 //
-// It is *not* a manager class in the sense the brief warns against. It owns components and wires
-// them; it contains no engine logic, no UI logic and no vendor logic.
+//   - **The assistant is optional.** With no Claude Code or no account set up, everything works: the panel says why,
+//     the tool registry is fully populated and testable, and nothing else in AV Gen changes behaviour.
+//   - **Nothing blocks a real-time thread.** The frame loop calls `pump()`, which runs queued tool bodies under a
+//     time budget; the iteration is driven on a JobSystem worker and the tool calls on the runner's.
 
-#include "ai/credentials.hpp"
+#include "ai/agent_task.hpp"
+#include "ai/claude_session.hpp"
+#include "ai/claude_stream.hpp"
 #include "ai/main_thread_queue.hpp"
-#include "ai/orchestrator.hpp"
-#include "ai/provider.hpp"
 #include "ai/tool_api.hpp"
+#include "ai/tool_runner.hpp"
 #include "ai/transaction.hpp"
 #include "api/engine_host.hpp"
 #include "api/session.hpp"
 
+#include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -43,153 +48,154 @@ class JobSystem;
 
 namespace avgen::ai {
 
-// The non-secret AI configuration. Lives in the application's settings, never in a project
-// (§35: conversation history belongs to a session, credentials to global settings, and these two
-// storage domains are never mixed).
-struct AiSettings {
-    std::string activeProvider;          // id; empty means "not configured"
-    std::vector<ProviderConfig> providers;
-    TaskLimits limits;
-
-    [[nodiscard]] nlohmann::json toJson() const;
-    [[nodiscard]] static Result<AiSettings> fromJson(const nlohmann::json& j);
-    [[nodiscard]] ProviderConfig* find(std::string_view id);
-    [[nodiscard]] const ProviderConfig* find(std::string_view id) const;
-    // Ensures a config row exists for every provider the build knows about, so Settings can show
-    // them all without the settings file having to have mentioned them.
-    void reconcileWith(const ProviderRegistry& registry);
+// Where the plane runs Claude Code, resolved by the application from the settings and the account folders.
+struct ClaudeSetup {
+    std::filesystem::path executable;     // the person's `claude`
+    std::filesystem::path configDir;      // the active account's CLAUDE_CONFIG_DIR
+    std::string account;                  // its id (for the journal and the pause banner)
+    std::filesystem::path transcriptsDir; // the shared transcript store; empty: the account folder's projects/
+    std::string model;
+    std::string effort;
+    std::vector<std::pair<std::string, std::string>> extraEnvironment; // the test harness's; credentials dropped
+    bool operator==(const ClaudeSetup&) const = default;
 };
 
-// What the panel shows about the provider, without ever touching a secret.
-struct ProviderStatus {
-    std::string id;
-    std::string displayName;
-    bool enabled = false;
-    bool active = false;
-    bool requiresCredential = true;
-    bool requiresEndpoint = false;
-    CredentialStatus credential;
-    std::string endpoint;
-    std::string model;
-    std::string defaultModel;
-    std::string credentialHint;
-    std::string lastTestResult; // "" until Test connection has been pressed
-    bool lastTestOk = false;
+// The conversation a project's assistant continues: what the journal's `session` record holds.
+struct ClaudeConversation {
+    std::string claudeSession;    // the Claude Code session id; empty before the first message
+    std::string account;          // the account it last ran on
+    std::uint64_t generation = 0; // bumps when either changes
 };
 
 // What Studio's assistant runs as (ADR-2153; ADR-2320: ClientKind::StudioAgent, never liveControl, no grants, no
-// performance mode; the live-policy exemption kept until E5): the open project's folder readable
-// and writable (owner decision 1), child processes allowed (the live profiler, as before), no other
-// roots. `Application::initControlPlane` adds the editor's read and write roots to this.
+// performance mode; the live-policy exemption kept until E5): the open project's folder readable and writable
+// (owner decision 1), child processes allowed (the live profiler, as before), no other roots.
+// `Application::initControlPlane` adds the editor's read and write roots to this.
 [[nodiscard]] api::SessionOptions studioSessionOptions();
 
 class ControlPlane {
 public:
-    // `jobs` may be null (a headless session or a test), in which case `submit()` refuses and a
-    // caller drives `runTaskBlocking` itself. `options` are the session's, fixed from here on.
+    // `jobs` may be null (a headless session or a test), in which case `submit()` refuses and a caller drives
+    // `runTaskBlocking` itself. `options` are the session's, fixed from here on.
     ControlPlane(app::Engine& engine, app::JobSystem* jobs, api::SessionOptions options = studioSessionOptions());
-    // ADR-2165: the assistant's session on a host someone else owns -- Studio's EngineHost, over its engine, with the
-    // device, the render jobs and the show. The host outlives the plane.
+    // ADR-2165: the assistant's session on a host someone else owns -- Studio's EngineHost. The host outlives the plane.
     ControlPlane(api::EngineHost& host, app::JobSystem* jobs, api::SessionOptions options = studioSessionOptions());
     ~ControlPlane();
     ControlPlane(const ControlPlane&) = delete;
     ControlPlane& operator=(const ControlPlane&) = delete;
 
     // ---- configuration -------------------------------------------------------------------------
-    [[nodiscard]] AiSettings& settings() { return settings_; }
-    [[nodiscard]] const AiSettings& settings() const { return settings_; }
-    [[nodiscard]] const ProviderRegistry& providers() const { return providerRegistry_; }
-    [[nodiscard]] CredentialStore& credentials() { return *credentials_; }
-    // Tests replace the store so nothing writes to a developer's real keychain.
-    void setCredentialStore(std::unique_ptr<CredentialStore> store);
-
-    // Rebuilds the active provider from settings + the stored credential. Safe to call whenever
-    // settings change; a failure leaves the plane unconfigured rather than half-configured.
-    [[nodiscard]] Result<void> applySettings();
-    [[nodiscard]] bool configured() const { return orchestrator_.provider() != nullptr; }
+    // Where Claude Code runs. Applies to the next message: a running child is ended once no task needs it, and the
+    // next message resumes the same conversation (by its transcript's absolute path) on the new account.
+    void setClaude(ClaudeSetup setup);
+    [[nodiscard]] ClaudeSetup claude() const;
+    // The relay Claude Code starts as its MCP server: Studio's own executable, `mcp --attach`.
+    void setRelay(std::filesystem::path executable, std::vector<std::string> arguments = {"mcp", "--attach"});
+    void setLimits(TaskLimits limits);
+    [[nodiscard]] TaskLimits limits() const;
+    // True when there is a `claude` to run, an account folder to run it in and a relay for it to start.
+    [[nodiscard]] bool configured() const;
     // Why not, in a sentence a person can act on. Empty when configured.
-    [[nodiscard]] const std::string& unconfiguredReason() const { return unconfiguredReason_; }
-    [[nodiscard]] std::vector<ProviderStatus> providerStatus() const;
-    [[nodiscard]] Result<std::string> testProvider(std::string_view id);
-    void recordTestResult(std::string_view id, bool ok, std::string message);
+    [[nodiscard]] std::string unconfiguredReason() const;
 
-    // Installs a provider directly, bypassing settings and credentials. For tests and for
-    // `--ai-script`; the panel never calls it.
-    void setProvider(std::shared_ptr<Provider> provider);
+    // ---- the project and its conversation ---------------------------------------------------------
+    // The open project's folder (the child's working directory and the only folder it may Read) and the conversation
+    // to continue there (the journal's; empty: a new one). A different folder ends the child once no task needs it.
+    // Without a folder the plane works in a scratch folder of its own.
+    void setProject(std::filesystem::path folder, std::string resumeSession = {});
+    [[nodiscard]] ClaudeConversation conversation() const;
+    // The last rate_limit_event per account (the usage meter's source), as Claude Code reported it.
+    [[nodiscard]] std::map<std::string, RateLimitInfo> rateLimits() const;
+    // The Claude session for the current project (tests; the log). Null before the first message.
+    [[nodiscard]] ClaudeSession* claudeSession() { return claude_.get(); }
 
     // ---- the tool surface ----------------------------------------------------------------------
-    // The session's registry: immutable, the same one every client of this session sees.
     [[nodiscard]] const ToolRegistry& tools() const { return session_->tools(); }
     [[nodiscard]] api::Session& session() { return *session_; }
     [[nodiscard]] api::EngineHost& host() { return *host_; }
     [[nodiscard]] SnapshotStore& snapshots() { return session_->snapshots(); }
-    // The undo seam. Replacing the default snapshot sink with one backed by the editor's undo
-    // stack is the whole of the reconciliation §26 asks for.
+    [[nodiscard]] ToolRunner& runner() { return *runner_; }
+    // The undo seam (ADR-101): Studio's history sink, so an iteration is one Cmd+Z.
     void setTransactionSink(TransactionSink* sink);
     [[nodiscard]] TransactionSink& transactionSink() const { return session_->transactionSink(); }
 
-    // The host's hooks, installed into every call's context by the session.
     void setPerformanceSource(PerformanceSource source) { host_->local().setPerformanceSource(std::move(source)); }
-    // ADR-765: the host's recorder, for `director.record_plan`. Unset: the tool says it is unavailable.
     void setRecordingHook(RecordingHook hook) { host_->local().setRecordingHook(std::move(hook)); }
-    // ADR-767: the host's watcher, for `director.watch_events`.
     void setWatchHook(WatchHook hook) { host_->local().setWatchHook(std::move(hook)); }
-    // ADR-931: the host's evaluator, for `director.evaluate`. Unset: the tool says it is unavailable.
     void setEvaluationHook(EvaluationHook hook) { host_->local().setEvaluationHook(std::move(hook)); }
-    // ADR-1106: the host's live profiler, for `performance.profile_scene`.
     void setProfileHook(ProfileHook hook) { host_->local().setProfileHook(std::move(hook)); }
 
     // ---- running a task -------------------------------------------------------------------------
-    // Submits to the job system and returns immediately. Null when a task is already running or
-    // there is no job system.
+    // Submits to the job system and returns immediately. Null when a task is already running (or paused) or there
+    // is no job system.
     [[nodiscard]] std::shared_ptr<AgentTask> submit(std::string prompt);
-    // Runs on the calling thread. **Never call this from the main thread of a live session**: it
-    // blocks on the network and on the main-thread queue, which the main thread is what services.
+    // Runs on the calling thread to completion, AwaitingApproval or Paused. **Never from the main thread of a live
+    // session**: it waits on the main-thread queue, which the main thread is what services.
     void runTaskBlocking(AgentTask& task);
 
     [[nodiscard]] std::shared_ptr<AgentTask> currentTask() const;
     [[nodiscard]] const std::vector<std::shared_ptr<AgentTask>>& history() const { return history_; }
     void cancelCurrentTask();
-    // The person's answer to a task in AwaitingApproval (ADR-757). Main thread only. False when the
-    // current task is not waiting for one.
+    // The person's answer to a task in AwaitingApproval (ADR-757). Main thread only.
     bool approveCurrentTask();
     bool rejectCurrentTask();
-    // ADR-765: replaces the waiting proposal with another -- a recording of it -- so the person
-    // approves or rejects what will actually be installed, through the same gate. Only while the
-    // current task is waiting; `note` is shown in its activity.
+    // ADR-765: replaces the waiting proposal with a recording of it, through the same gate.
     bool reviseCurrentProposal(ToolContext::Proposal proposal, std::string note);
-    // ADR-770: the panel's Modify and Regenerate. Both close the waiting task (declined, as
-    // superseded) and start a new one, which ends at the same approval gate.
-    //   Modify: the follow-up, briefed with the waiting plan -- revise THAT plan (same id).
-    //   Regenerate: the original request again, briefed that the last proposal was not wanted.
-    // Nothing when no task is waiting for approval.
+    // ADR-770: Modify (revise THAT plan, same id) and Regenerate (the original request again). Both close the waiting
+    // task as superseded and send a new message into the same Claude session.
     [[nodiscard]] std::shared_ptr<AgentTask> modifyCurrentTask(std::string followUp);
     [[nodiscard]] std::shared_ptr<AgentTask> regenerateCurrentTask();
+    // U-20, a Paused task (plan section 6): resume continues it on the current setup (switch accounts first with
+    // `setClaude`), telling the model which tool calls were cut off; stop ends it, keeping its changes (commit) or
+    // undoing them (roll back). Main thread. False when the current task is not Paused.
+    bool resumeCurrentTask();
+    bool stopCurrentTask(bool keepChanges);
     void clearHistory();
 
     // ---- the frame loop's only obligation --------------------------------------------------------
-    // Runs queued tool bodies on the calling thread under a time budget. Call once per frame.
+    // Runs queued tool bodies on the calling thread under a time budget, and ends a child that is idle or whose
+    // project or account changed. Once per frame.
     std::size_t pump(double budgetMs = MainThreadQueue::kDefaultBudgetMs);
     void shutdown();
 
 private:
+    struct Drive;
+    [[nodiscard]] std::shared_ptr<AgentTask> start(std::shared_ptr<AgentTask> task, bool resume);
+    void runIteration(AgentTask& task, bool resume);
+    void drive(AgentTask& task, Drive& d);
+    [[nodiscard]] Result<void> ensureClaude();
+    void endChildIfDue();
+    [[nodiscard]] bool taskActive() const;
+
     app::JobSystem* jobs_;
-    ProviderRegistry providerRegistry_;
-    std::unique_ptr<CredentialStore> credentials_;
-    // Declared in this order: the host owns the queue the session marshals onto, and the orchestrator
-    // is a client of the session. Destroyed the other way round.
-    // ADR-2165: an EngineHost (Studio's, borrowed; or one of the plane's own over `engine`, with no GPU half).
+    // Declared in this order: the host owns the queue the session marshals onto; the runner is a client of the
+    // session; the Claude session's endpoint calls the runner. Destroyed the other way round.
     std::unique_ptr<api::EngineHost> ownedHost_;
     api::EngineHost* host_;
     std::unique_ptr<api::Session> session_;
-    Orchestrator orchestrator_;
-    AiSettings settings_;
-    std::string unconfiguredReason_ = "no provider configured";
-    std::vector<std::pair<std::string, std::pair<bool, std::string>>> testResults_;
+    std::unique_ptr<ToolRunner> runner_;
 
-    mutable std::mutex taskMutex_;
+    mutable std::mutex configMutex_; // setup_, relay_, limits_, project_, resume_
+    ClaudeSetup setup_;
+    std::filesystem::path relay_;
+    std::vector<std::string> relayArguments_{"mcp", "--attach"};
+    TaskLimits limits_;
+    std::filesystem::path project_;
+    std::filesystem::path scratch_;
+    std::string resume_;
+    std::chrono::milliseconds idleClose_{std::chrono::minutes{10}};
+
+    std::mutex claudeMutex_; // claude_: the worker drives it, the main thread may end it between tasks
+    std::unique_ptr<ClaudeSession> claude_;
+
+    mutable std::mutex taskMutex_; // current_, history_, conversation_, rateLimits_
     std::shared_ptr<AgentTask> current_;
     std::vector<std::shared_ptr<AgentTask>> history_;
+    ClaudeConversation conversation_;
+    std::map<std::string, RateLimitInfo> rateLimits_;
+    // The drive of the current task while it is between jobs (Paused). One task at a time, so at most one.
+    std::mutex driveMutex_;
+    std::map<const AgentTask*, std::shared_ptr<Drive>> drives_;
 };
 
 } // namespace avgen::ai

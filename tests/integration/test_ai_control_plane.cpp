@@ -1,16 +1,16 @@
-// The AI control plane end to end (ADR-094).
+// The AI control plane end to end (ADR-094; U-20).
 //
-// This is the test §58 is about. A prompt goes in; a real `app::Engine` -- the same class the
+// This is the test section 58 is about. A prompt goes in; a real `app::Engine` -- the same class the
 // application runs -- comes out changed. The path exercised here is the production one, not a
 // shortcut:
 //
-//     ControlPlane::submit  ->  app::JobSystem worker  ->  Orchestrator::run
-//         ->  Provider::complete  ->  ToolCall  ->  MainThreadQueue
-//         ->  the test's own "main thread" pump  ->  ToolRegistry::invoke  ->  app::Engine
+//     ControlPlane::submit  ->  app::JobSystem worker  ->  ClaudeSession (a `claude -p` child)
+//         ->  stream-json  ->  the child's MCP relay  ->  the attach endpoint  ->  ToolRunner
+//         ->  MainThreadQueue  ->  the test's own "main thread" pump  ->  ToolRegistry::invoke  ->  app::Engine
 //
-// The only substitution is the provider, which §52 explicitly asks for and §54 explicitly limits
-// to that one thing. Every tool is the real tool, the transaction is the real transaction, and the
-// engine is the real engine -- if any of that were stubbed the test would prove nothing.
+// The only substitution is the model: the child is the fake `claude` (tests/tools/fake_claude.cpp), which plays a
+// script with Studio's real argv, environment and mcp.json. Every tool is the real tool, the transaction is the real
+// transaction, and the engine is the real engine -- if any of that were stubbed the test would prove nothing.
 //
 // The pumping loop also *is* the threading proof: the tools only ever run on the thread that calls
 // `pump()`, because that is the only place `MainThreadQueue` executes anything. A tool that
@@ -18,9 +18,10 @@
 // that does.
 
 #include "ai/control_plane.hpp"
-#include "ai/scripted_provider.hpp"
+#include "app/claude_accounts.hpp"
 #include "app/engine.hpp"
 #include "app/job_system.hpp"
+#include "integration/fake_claude_rig.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -40,29 +41,25 @@ std::filesystem::path helixScene() {
     return std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json";
 }
 
-ai::ScriptedTurn turn(std::string text, std::vector<ai::ToolCall> calls = {}) {
-    return ai::ScriptedTurn{std::move(text), std::move(calls), ai::StopReason::EndTurn, {}};
-}
+fake::Turn turn(std::string text, std::vector<fake::Call> calls = {}) { return fake::Turn{std::move(text), std::move(calls)}; }
 
-ai::ToolCall call(std::string id, std::string name, json args) {
-    return ai::ToolCall{std::move(id), std::move(name), std::move(args)};
+fake::Call call(std::string id, std::string name, json args) {
+    return fake::Call{std::move(id), std::move(name), std::move(args)};
 }
 
 // A session: engine, job system, control plane, and a pump that stands in for the frame loop.
 struct Session {
     app::Engine engine{app::EngineMode::Offline};
     app::JobSystem jobs{2};
+    fake::Rig rig;
     ai::ControlPlane plane;
 
     explicit Session(api::SessionOptions options = ai::studioSessionOptions())
         : plane(engine, &jobs, std::move(options)) {
-        // Tests must never write to a developer's real keychain.
-        plane.setCredentialStore(std::make_unique<ai::MemoryCredentialStore>());
+        rig.apply(plane);
     }
 
-    void script(std::vector<ai::ScriptedTurn> turns) {
-        plane.setProvider(std::make_shared<ai::ScriptedProvider>(std::move(turns)));
-    }
+    void script(const std::vector<fake::Turn>& turns) { rig.script(turns); }
 
     // Runs a task to completion, servicing the main-thread queue the way the frame loop does.
     // Returns false if it did not finish inside the timeout.
@@ -97,7 +94,6 @@ TEST_CASE("An unconfigured control plane is a clean stop, not a broken applicati
     app::Engine engine(app::EngineMode::Offline);
     app::JobSystem jobs(1);
     ai::ControlPlane plane(engine, &jobs);
-    plane.setCredentialStore(std::make_unique<ai::MemoryCredentialStore>());
 
     CHECK_FALSE(plane.configured());
     CHECK(!plane.unconfiguredReason().empty());
@@ -219,34 +215,43 @@ TEST_CASE("A prompt produces real engine modifications inside one transaction",
     }
 }
 
-TEST_CASE("The system prompt and ambient context reach the model", "[integration][ai]") {
+TEST_CASE("The role text, the tools and the ambient context reach the model", "[integration][ai]") {
     Session s;
-    auto provider = std::make_shared<ai::ScriptedProvider>(
-        std::vector<ai::ScriptedTurn>{turn("Nothing to do.")});
-    s.plane.setProvider(provider);
+    s.script({turn("Nothing to do.")});
 
     auto task = s.plane.submit("what is in this scene?");
     REQUIRE(s.runToCompletion(task));
-    REQUIRE(provider->received().size() == 1);
-    const ai::CompletionRequest& request = provider->received().front();
+    CHECK(task->state() == ai::TaskState::Completed);
 
-    // Static product knowledge (§30).
-    CHECK(request.system.find("AV Gen") != std::string::npos);
-    CHECK(request.system.find("Parameters are the engine's semantic surface") != std::string::npos);
-    // The tool index is generated from the registry, so there is no second copy to drift (§24).
-    CHECK(request.system.find("parameter.set") != std::string::npos);
-    CHECK(request.tools.size() == s.plane.tools().size());
+    // Static product knowledge (section 30), as Claude Code's --append-system-prompt.
+    const std::vector<std::string> argv = s.rig.argv();
+    const std::string role = fake::Rig::flag(argv, "--append-system-prompt");
+    CHECK(role.find("AV Gen") != std::string::npos);
+    CHECK(role.find("Parameters are the engine's semantic surface") != std::string::npos);
+    CHECK(role.find("mcp__avgen__parameter_set") != std::string::npos);
+    // The tools come from the registry through MCP's tools/list, every one the attached role is offered.
+    const auto listed = s.rig.records("tools");
+    REQUIRE(listed.size() == 1);
+    const auto names = listed[0].at("names").get<std::vector<std::string>>();
+    std::size_t offered = 0;
+    for (const ai::Tool* tool : s.plane.tools().all()) {
+        offered += api::attachOffersTool(tool->definition.name) ? 1 : 0;
+    }
+    CHECK(names.size() == offered);
+    CHECK(std::find(names.begin(), names.end(), "parameter_set") != names.end());
+    CHECK(std::find(names.begin(), names.end(), "transaction_begin") == names.end());
 
-    // Dynamic state provided automatically (addendum §13), and the prompt itself.
-    REQUIRE(request.messages.size() == 1);
-    CHECK(request.messages[0].text.find("what is in this scene?") != std::string::npos);
-    CHECK(request.messages[0].text.find("<current-project>") != std::string::npos);
-    CHECK(request.messages[0].text.find("parameters") != std::string::npos);
+    // Dynamic state provided automatically (addendum section 13), and the prompt itself, in the user message.
+    const std::vector<std::string> users = s.rig.userMessages();
+    REQUIRE(users.size() == 1);
+    CHECK(users[0].find("what is in this scene?") != std::string::npos);
+    CHECK(users[0].find("<current-project>") != std::string::npos);
+    CHECK(users[0].find("parameters") != std::string::npos);
 
     SECTION("and the ambient block stays small however big the project is") {
-        // §29: do not send the entire project on every request. The block is O(1) in project size.
-        const auto start = request.messages[0].text.find("<current-project>");
-        const auto end = request.messages[0].text.find("</current-project>");
+        // Section 29: do not send the entire project on every request. The block is O(1) in project size.
+        const auto start = users[0].find("<current-project>");
+        const auto end = users[0].find("</current-project>");
         REQUIRE(start != std::string::npos);
         REQUIRE(end != std::string::npos);
         CHECK(end - start < 1200);
@@ -277,13 +282,13 @@ TEST_CASE("A tool error is recoverable: the agent sees it and carries on", "[int
                WithinAbs(3.0, 1e-5));
 }
 
-TEST_CASE("A provider failure part-way through rolls the whole task back", "[integration][ai]") {
+TEST_CASE("A Claude Code failure part-way through rolls the whole task back", "[integration][ai]") {
     Session s;
     const auto before = static_cast<double>(s.engine.params().find("orb/scale")->baseComponent(0));
     s.script({
         turn("Working.", {call("c1", "parameter.set", json{{"path", "orb/scale"}, {"value", 6.0}}),
                           call("c2", "parameter.set", json{{"path", "orb/emissive"}, {"value", 9.0}})}),
-        ai::ScriptedTurn{"", {}, ai::StopReason::EndTurn, "the provider went away"},
+        fake::Turn{"", {}, "the provider went away"},
     });
 
     auto task = s.plane.submit("go wild");
@@ -308,7 +313,7 @@ TEST_CASE("Cancellation stops execution and rolls back deterministically", "[int
     Session s;
     const auto before = static_cast<double>(s.engine.params().find("orb/scale")->baseComponent(0));
 
-    std::vector<ai::ScriptedTurn> turns;
+    std::vector<fake::Turn> turns;
     turns.push_back(turn("Starting.",
                          {call("c1", "parameter.set", json{{"path", "orb/scale"}, {"value", 5.0}})}));
     // Plenty of further turns the loop must never reach.
@@ -364,10 +369,8 @@ TEST_CASE("An inspection-only task takes no snapshot at all", "[integration][ai]
 TEST_CASE("Budgets stop the agent rather than letting it run forever", "[integration][ai]") {
     // §55: the agent should never silently make unlimited modifications.
     Session s;
-    s.plane.settings().limits.maxToolCalls = 3;
-    s.plane.settings().limits.maxIterations = 10;
-    REQUIRE_FALSE(s.plane.applySettings().has_value()); // no provider configured yet, by design
-    std::vector<ai::ScriptedTurn> turns;
+    s.plane.setLimits(ai::TaskLimits{10, 3, 300.0});
+    std::vector<fake::Turn> turns;
     for (int i = 0; i < 10; ++i) {
         turns.push_back(turn("Again.", {call(fmt::format("c{}", i), "parameter.set",
                                              json{{"path", "orb/scale"}, {"value", 1.0 + i * 0.1}})}));
@@ -431,13 +434,13 @@ TEST_CASE("A task the frame loop never services times out instead of deadlocking
     // stall -- must not leave a worker blocked forever holding the engine hostage.
     app::Engine engine(app::EngineMode::Offline);
     app::JobSystem jobs(1);
+    fake::Rig rig;
     ai::ControlPlane plane(engine, &jobs);
-    plane.setCredentialStore(std::make_unique<ai::MemoryCredentialStore>());
-    plane.setProvider(std::make_shared<ai::ScriptedProvider>(std::vector<ai::ScriptedTurn>{
-        turn("Setting.",
-             {call("c1", "parameter.set", json{{"path", "orb/scale"}, {"value", 2.0}})}),
+    rig.apply(plane);
+    rig.script({
+        turn("Setting.", {call("c1", "parameter.set", json{{"path", "orb/scale"}, {"value", 2.0}})}),
         turn("Done."),
-    }));
+    });
 
     auto task = plane.submit("set it");
     REQUIRE(task != nullptr);
@@ -574,38 +577,27 @@ TEST_CASE("A camera move is keyed onto the real timeline", "[integration][ai]") 
     }
 }
 
-TEST_CASE("Settings round-trip without ever carrying a credential", "[integration][ai]") {
-    Session s;
-    s.plane.settings().activeProvider = "anthropic";
-    ai::ProviderConfig* anthropic = s.plane.settings().find("anthropic");
-    REQUIRE(anthropic != nullptr);
-    anthropic->enabled = true;
-    anthropic->model = "claude-opus-5";
-
-    // Not configured until a credential exists, and the reason says what to do.
-    const auto without = s.plane.applySettings();
-    REQUIRE_FALSE(without.has_value());
-    CHECK(s.plane.unconfiguredReason().find("credential") != std::string::npos);
-
-    REQUIRE(s.plane.credentials().store("anthropic", "sk-test").has_value());
-    REQUIRE(s.plane.applySettings().has_value());
-    CHECK(s.plane.configured());
-
-    const json serialised = s.plane.settings().toJson();
-    CHECK(serialised.dump().find("sk-test") == std::string::npos);
-    const auto reloaded = ai::AiSettings::fromJson(serialised);
+TEST_CASE("Claude settings carry the assistant's model, effort and limits, and refuse anything credential-shaped",
+          "[integration][ai]") {
+    // U-20 extends C0.1's one ClaudeSettings (ADR-2298) with what the assistant passes Claude Code.
+    app::claude::ClaudeSettings settings;
+    settings.executable = "/usr/local/bin/claude";
+    settings.accounts = {{"acc-1", "Personal"}, {"acc-2", "Studio"}};
+    settings.activeAccount = "acc-2";
+    settings.model = "sonnet";
+    settings.effort = "medium";
+    settings.limits.maxToolCalls = 9;
+    const auto reloaded = app::claude::ClaudeSettings::fromJson(settings.toJson());
     REQUIRE(reloaded.has_value());
-    CHECK(reloaded->activeProvider == "anthropic");
-    CHECK(reloaded->find("anthropic")->enabled);
-
-    SECTION("and status reports configuration without the value") {
-        for (const ai::ProviderStatus& status : s.plane.providerStatus()) {
-            CHECK(status.credential.detail.find("sk-test") == std::string::npos);
-            if (status.id == "anthropic") {
-                CHECK(status.credential.configured);
-                CHECK(status.active);
-                CHECK(status.enabled);
-            }
-        }
+    CHECK(*reloaded == settings);
+    const auto defaults = app::claude::ClaudeSettings::fromJson(json::object());
+    REQUIRE(defaults.has_value());
+    CHECK(defaults->model == "opus");
+    CHECK(defaults->effort == "high");
+    CHECK(defaults->limits.maxIterations == 12);
+    for (const json& bad : {json{{"apiKey", "sk-test"}}, json{{"limits", json{{"oauthToken", "t"}}}}}) {
+        const auto refused = app::claude::ClaudeSettings::fromJson(bad);
+        REQUIRE_FALSE(refused.has_value());
+        CHECK(refused.error().message.find("credential") != std::string::npos);
     }
 }

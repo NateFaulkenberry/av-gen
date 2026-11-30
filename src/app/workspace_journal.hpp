@@ -73,6 +73,14 @@ struct JournalIteration {
     nlohmann::json raw;
 };
 
+// U-20: a `session` record, the Claude Code conversation the project's assistant continues (the Claude accounts
+// plan, section 2.5): its session id and the account it last ran on. Never a credential.
+struct JournalSession {
+    std::string claudeSession;
+    std::string account;
+    std::string at;
+};
+
 struct JournalReadReport {
     std::size_t lines = 0;          // non-empty lines seen
     std::size_t records = 0;        // records folded in
@@ -86,6 +94,7 @@ struct JournalReadReport {
 
 struct JournalState {
     std::vector<JournalIteration> iterations; // in the order each id first appeared (oldest first)
+    std::optional<JournalSession> session;    // the last `session` record
     JournalReadReport report;
     [[nodiscard]] int lastNumber() const;     // the highest `n`, 0 when none
     [[nodiscard]] const JournalIteration* find(std::string_view id) const;
@@ -105,6 +114,7 @@ struct JournalState {
 // The outcome as the journal stores it; `parseOutcome` reads it back.
 [[nodiscard]] nlohmann::json outcomeRecord(const JournalOutcome& outcome);
 [[nodiscard]] std::optional<JournalOutcome> parseOutcome(const nlohmann::json& record);
+[[nodiscard]] nlohmann::json sessionRecord(const JournalSession& session);
 
 [[nodiscard]] std::string journalTime(std::chrono::system_clock::time_point t);
 // The run token ids are prefixed with: `s-<UTC yyyymmddThhmmssZ>-<pid>`.

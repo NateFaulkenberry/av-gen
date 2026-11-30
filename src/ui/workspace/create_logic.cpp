@@ -231,7 +231,7 @@ Gate sendGate(const ComposerFacts& f) {
         return {GateState::Hidden, "This build has no assistant", {}};
     }
     if (!f.configured) {
-        return {GateState::Disabled, "Connect an AI provider first", "Settings > AI"};
+        return {GateState::Disabled, "Sign in to a Claude account first", "Settings > Claude"};
     }
     if (!f.projectOpen) {
         return {GateState::Disabled, "Open a project first", {}};
@@ -326,6 +326,15 @@ void CreateModel::adoptProject(std::set<std::string> foreign) {
             journalError_ = read.error().message;
         }
     }
+    // U-20: the project's assistant continues the conversation its journal names (a reopened project resumes it), in
+    // the project's folder; a project with no folder works in the plane's scratch folder.
+    lastSession_ = journal.session ? journal.session->claudeSession + "\n" + journal.session->account : std::string{};
+    if (plane != nullptr) {
+        const bool folder = store != nullptr && store->session.projectOpen() && !store->session.project.folder.empty();
+        plane->setProject(folder ? std::filesystem::path(store->session.project.folder) : std::filesystem::path{},
+                          journal.session ? journal.session->claudeSession : std::string{});
+        sessionGeneration_ = plane->conversation().generation;
+    }
     log_.reset(std::move(journal), runToken_, std::move(foreign));
 }
 
@@ -376,6 +385,16 @@ void CreateModel::update(std::chrono::system_clock::time_point now) {
     }
     if (plane != nullptr && sawProject_) {
         write(log_.sync(plane->history(), at), journalFile_, journalWritable_);
+        // U-20: a `session` record whenever this project's Claude conversation (or the account it ran on) changes.
+        if (const ai::ClaudeConversation c = plane->conversation();
+            c.generation != sessionGeneration_ && !c.claudeSession.empty()) {
+            sessionGeneration_ = c.generation;
+            if (const std::string key = c.claudeSession + "\n" + c.account; key != lastSession_) {
+                lastSession_ = key;
+                write({app::sessionRecord(app::JournalSession{c.claudeSession, c.account, at})}, journalFile_,
+                      journalWritable_);
+            }
+        }
     }
     for (auto p = pending_.begin(); p != pending_.end();) {
         if (p->task && p->task->finished()) {

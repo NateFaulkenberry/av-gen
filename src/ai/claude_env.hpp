@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace avgen::ai::claude_env {
@@ -35,5 +36,21 @@ inline constexpr std::string_view kScrubbedPrefix = "CLAUDE_CODE_";
 // without one.
 [[nodiscard]] Result<std::vector<std::string>> accountEnvironment(const std::filesystem::path& configDir,
                                                                   const std::vector<std::string>& baseEnv);
+
+// U-20 (ADR-2322), the assistant's session: as above, plus CLAUDE_CODE_PROJECT_DIR_NAME=`projectDirName` (one path
+// component, refused otherwise) and `extra` variables after the scrub, each replacing an inherited one; an extra with
+// a scrubbed name is dropped, never passed.
+struct SessionVariables {
+    std::string projectDirName;
+    std::vector<std::pair<std::string, std::string>> extra;
+};
+[[nodiscard]] Result<std::vector<std::string>> accountEnvironment(const std::filesystem::path& configDir,
+                                                                  const std::vector<std::string>& baseEnv,
+                                                                  const SessionVariables& session);
+
+// This process's environment, as `environ` holds it.
+[[nodiscard]] std::vector<std::string> processEnvironment();
+// The value of `name` in `env`, or empty.
+[[nodiscard]] std::string environmentValue(const std::vector<std::string>& env, std::string_view name);
 
 } // namespace avgen::ai::claude_env

@@ -1,0 +1,575 @@
+#include "ai/claude_session.hpp"
+
+#include "core/log.hpp"
+
+#include <fmt/format.h>
+#include <nlohmann/json.hpp>
+
+#include <cerrno>
+#include <csignal>
+#include <cstring>
+#include <fstream>
+#include <random>
+
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <spawn.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+namespace avgen::ai {
+namespace fs = std::filesystem;
+using nlohmann::json;
+
+namespace {
+
+constexpr std::size_t kStderrTail = 16 * 1024;
+constexpr const char* kLockName = "avgen-child.lock";
+
+void closeFd(int& fd) {
+    if (fd >= 0) {
+        ::close(fd);
+        fd = -1;
+    }
+}
+
+bool writeAll(int fd, std::string_view data) {
+    std::size_t done = 0;
+    while (done < data.size()) {
+        const ssize_t n = ::write(fd, data.data() + done, data.size() - done);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            return false;
+        }
+        done += static_cast<std::size_t>(n);
+    }
+    return true;
+}
+
+// A file only this user can read, written whole.
+Result<void> writePrivate(const fs::path& path, const std::string& text) {
+    const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (fd < 0) {
+        return fail("cannot write '{}': {}", path.string(), std::strerror(errno));
+    }
+    (void)::fchmod(fd, 0600);
+    const bool ok = writeAll(fd, text);
+    ::close(fd);
+    if (!ok) {
+        return fail("cannot write '{}'", path.string());
+    }
+    return {};
+}
+
+bool alive(pid_t pid, api::ProcessStartTime start) {
+    if (pid <= 1) {
+        return false;
+    }
+    const auto now = api::processStartTime(pid);
+    return now && *now == start;
+}
+
+int exitCodeOf(int status) {
+    if (WIFEXITED(status)) {
+        return WEXITSTATUS(status);
+    }
+    if (WIFSIGNALED(status)) {
+        return 128 + WTERMSIG(status);
+    }
+    return -1;
+}
+
+} // namespace
+
+// ---- configuration ---------------------------------------------------------------------------------------------------
+
+Result<void> ClaudeSessionConfig::validate() const {
+    if (executable.empty()) {
+        return fail("Claude Code is not installed: see code.claude.com");
+    }
+    if (executable.is_relative()) {
+        return fail("claude: the executable '{}' is not an absolute path", executable.string());
+    }
+    if (configDir.empty() || configDir.is_relative()) {
+        return fail("no Claude account is selected");
+    }
+    if (projectDir.empty() || projectDir.is_relative()) {
+        return fail("claude: the project folder '{}' is not an absolute path", projectDir.string());
+    }
+    if (projectKey.empty() || projectKey.find('/') != std::string::npos) {
+        return fail("claude: '{}' is not a project key", projectKey);
+    }
+    if (relayExecutable.empty() || relayExecutable.is_relative()) {
+        return fail("claude: the relay executable '{}' is not an absolute path", relayExecutable.string());
+    }
+    if (runParentDir.empty() || runParentDir.is_relative()) {
+        return fail("claude: the run folder's parent '{}' is not an absolute path", runParentDir.string());
+    }
+    return {};
+}
+
+fs::path ClaudeSessionConfig::transcriptDir() const {
+    return transcriptsDir.empty() ? configDir / "projects" / projectKey : transcriptsDir / projectKey;
+}
+
+std::string claudeProjectKey(const fs::path& projectDir) {
+    std::error_code ec;
+    fs::path real = fs::weakly_canonical(projectDir, ec);
+    if (ec) {
+        real = projectDir.lexically_normal();
+    }
+    std::uint64_t h = 1469598103934665603ULL; // FNV-1a 64
+    for (const unsigned char c : real.generic_string()) {
+        h ^= c;
+        h *= 1099511628211ULL;
+    }
+    return fmt::format("p-{:016x}", h);
+}
+
+std::string newClaudeSessionId() {
+    std::random_device rd;
+    std::uint8_t b[16];
+    for (std::size_t i = 0; i < sizeof b; i += 4) {
+        const std::uint32_t r = rd();
+        std::memcpy(b + i, &r, 4);
+    }
+    b[6] = static_cast<std::uint8_t>((b[6] & 0x0F) | 0x40);
+    b[8] = static_cast<std::uint8_t>((b[8] & 0x3F) | 0x80);
+    return fmt::format("{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+                       b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14],
+                       b[15]);
+}
+
+std::vector<std::string> claudeArguments(const ClaudeSessionConfig& config, const fs::path& mcpConfig,
+                                         const std::string& sessionId, const std::optional<fs::path>& resume) {
+    std::vector<std::string> a{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"};
+    if (!config.model.empty()) {
+        a.insert(a.end(), {"--model", config.model});
+    }
+    if (!config.effort.empty()) {
+        a.insert(a.end(), {"--effort", config.effort});
+    }
+    a.insert(a.end(), {"--mcp-config", mcpConfig.string(), "--strict-mcp-config", "--setting-sources", "user"});
+    // No Bash, Edit or Write (OQ4): the agent changes the project only through AV Gen's tools, and reads the
+    // project folder. `Task` is the subagent tool's name in 2.1.330's init list (requests call it Agent).
+    // `ToolSearch`: with as many MCP tools as AV Gen has, Claude Code defers them behind its tool search, and without
+    // it they cannot be loaded at all (found by the [.claude-cli] contract test on 2.1.330).
+    a.insert(a.end(), {"--tools", "Read,Task,ToolSearch"});
+    a.insert(a.end(), {"--allowedTools", fmt::format("mcp__{}__*,Read({}/**)", kClaudeMcpServer, config.projectDir.string())});
+    a.insert(a.end(), {"--permission-mode", "dontAsk", "--permission-prompts", "none"});
+    a.insert(a.end(), {"--append-system-prompt", config.roleText});
+    a.insert(a.end(), {"--add-dir", config.projectDir.string()});
+    if (config.maxTurns > 0) {
+        a.insert(a.end(), {"--max-turns", std::to_string(config.maxTurns)});
+    }
+    if (resume) {
+        a.insert(a.end(), {"--resume", resume->string()});
+    } else {
+        a.insert(a.end(), {"--session-id", sessionId});
+    }
+    return a;
+}
+
+std::string claudeMcpConfig(const ClaudeSessionConfig& config, const fs::path& socket, const std::string& ticket) {
+    json args = json::array();
+    for (const std::string& a : config.relayArguments) {
+        args.push_back(a);
+    }
+    args.push_back(socket.string());
+    const json server{{"type", "stdio"},
+                      {"command", config.relayExecutable.string()},
+                      {"args", std::move(args)},
+                      {"env", json{{api::kAttachTicketEnv, ticket}}}};
+    return json{{"mcpServers", json{{kClaudeMcpServer, server}}}}.dump(2) + "\n";
+}
+
+// ---- the session -----------------------------------------------------------------------------------------------------
+
+ClaudeSession::ClaudeSession(api::Session& session, api::AttachCallHook hook, ClaudeSessionConfig config)
+    : session_(&session), hook_(std::move(hook)), config_(std::move(config)), sessionId_(newClaudeSessionId()) {}
+
+ClaudeSession::~ClaudeSession() { stop(); }
+
+void ClaudeSession::setConversation(std::string sessionId) {
+    if (running()) {
+        log::warn("claude: the conversation cannot change while the child runs");
+        return;
+    }
+    sessionId_ = sessionId.empty() ? newClaudeSessionId() : std::move(sessionId);
+    if (knownTranscript_ && knownTranscript_->stem() != sessionId_) {
+        knownTranscript_.reset();
+    }
+}
+
+std::optional<fs::path> ClaudeSession::transcriptFor(const std::string& sessionId) const {
+    std::error_code ec;
+    if (knownTranscript_ && knownTranscript_->stem() == sessionId && fs::is_regular_file(*knownTranscript_, ec)) {
+        return knownTranscript_;
+    }
+    const std::string file = sessionId + ".jsonl";
+    for (const fs::path& dir : {config_.transcriptDir(), config_.configDir / "projects" / config_.projectKey}) {
+        if (const fs::path p = dir / file; fs::is_regular_file(p, ec)) {
+            return p;
+        }
+    }
+    return std::nullopt;
+}
+
+bool ClaudeSession::running() const { return pid_ > 0 && !exited_.load(std::memory_order_acquire); }
+
+pid_t ClaudeSession::pid() const { return pid_; }
+
+std::chrono::steady_clock::time_point ClaudeSession::lastActivity() const {
+    const std::lock_guard lock(mutex_);
+    return activity_;
+}
+
+std::vector<api::AttachEvent> ClaudeSession::attachEvents() const {
+    return endpoint_ ? endpoint_->events() : std::vector<api::AttachEvent>{};
+}
+
+std::string ClaudeSession::stderrTail() const {
+    const std::lock_guard lock(mutex_);
+    return stderr_;
+}
+
+std::vector<std::string> ClaudeSession::lastArgv() const { return argv_; }
+
+void ClaudeSession::push(ClaudeSessionEvent event) {
+    {
+        const std::lock_guard lock(mutex_);
+        events_.push_back(std::move(event));
+        activity_ = std::chrono::steady_clock::now();
+    }
+    changed_.notify_all();
+}
+
+std::optional<ClaudeSessionEvent> ClaudeSession::nextEvent(std::chrono::milliseconds wait) {
+    std::unique_lock lock(mutex_);
+    if (!changed_.wait_for(lock, wait, [&] { return !events_.empty(); })) {
+        return std::nullopt;
+    }
+    ClaudeSessionEvent e = std::move(events_.front());
+    events_.pop_front();
+    return e;
+}
+
+void ClaudeSession::discardEvents() {
+    const std::lock_guard lock(mutex_);
+    events_.clear();
+}
+
+Result<void> ClaudeSession::send(const std::string& text) {
+    if (running() && stdin_ < 0) {
+        reap(true); // its input was closed (idle, a limit): let it finish, then resume
+    }
+    if (!running()) {
+        reap(false); // the last launch's threads, if it ended on its own
+        if (auto launched = launch(); !launched) {
+            return launched;
+        }
+    }
+    if (!writeAll(stdin_, userMessageLine(text))) {
+        return fail("claude: the child's input is closed");
+    }
+    const std::lock_guard lock(mutex_);
+    activity_ = std::chrono::steady_clock::now();
+    return {};
+}
+
+Result<void> ClaudeSession::launch() {
+    if (auto valid = config_.validate(); !valid) {
+        return valid;
+    }
+    std::error_code ec;
+    const fs::path dir = config_.transcriptDir();
+    fs::create_directories(dir, ec);
+    if (ec) {
+        return fail("claude: cannot make the transcript folder '{}': {}", dir.string(), ec.message());
+    }
+    // One child per project. A lock left by a Studio that is gone names a child that may still run: end it, so two
+    // processes never write one transcript (R6, R8). A lock whose Studio is alive and is not this one refuses.
+    lockFile_ = dir / kLockName;
+    if (std::ifstream in(lockFile_); in) {
+        const json lock = json::parse(in, nullptr, false);
+        if (lock.is_object()) {
+            const auto owner = static_cast<pid_t>(lock.value("owner", 0));
+            const auto ownerStart = lock.value("ownerStart", api::ProcessStartTime{0});
+            const auto child = static_cast<pid_t>(lock.value("pid", 0));
+            const auto childStart = lock.value("start", api::ProcessStartTime{0});
+            if (owner != ::getpid() && alive(owner, ownerStart)) {
+                return fail("another AV Gen is already working on this project with Claude Code (process {})", owner);
+            }
+            if (alive(child, childStart)) {
+                log::warn("claude: ending the child {} a previous Studio left running on this project", child);
+                (void)::killpg(child, SIGTERM);
+                for (int i = 0; i < 20 && alive(child, childStart); ++i) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds{50});
+                }
+                if (alive(child, childStart)) {
+                    (void)::killpg(child, SIGKILL);
+                }
+            }
+        }
+    }
+
+    api::AttachOptions ao;
+    ao.parentDir = config_.runParentDir;
+    ao.session = session_;
+    ao.hook = hook_;
+    auto endpoint = api::AttachEndpoint::start(std::move(ao));
+    if (!endpoint) {
+        return std::unexpected(endpoint.error());
+    }
+    endpoint_ = std::move(*endpoint);
+    auto ticket = endpoint_->issueTicket(kClaudeMcpServer);
+    if (!ticket) {
+        endpoint_.reset();
+        return std::unexpected(ticket.error());
+    }
+    mcpConfig_ = endpoint_->runDir() / "mcp.json";
+    if (auto w = writePrivate(mcpConfig_, claudeMcpConfig(config_, endpoint_->socketPath(), *ticket)); !w) {
+        endpoint_.reset();
+        return w;
+    }
+
+    claude_env::SessionVariables vars;
+    vars.projectDirName = config_.projectKey;
+    vars.extra = config_.extraEnvironment;
+    auto env = claude_env::accountEnvironment(config_.configDir, claude_env::processEnvironment(), vars);
+    if (!env) {
+        endpoint_.reset();
+        return std::unexpected(env.error());
+    }
+    const std::optional<fs::path> resume = transcriptFor(sessionId_);
+    argv_ = {config_.executable.string()};
+    for (std::string& a : claudeArguments(config_, mcpConfig_, sessionId_, resume)) {
+        argv_.push_back(std::move(a));
+    }
+
+    int in[2] = {-1, -1};
+    int out[2] = {-1, -1};
+    int err[2] = {-1, -1};
+    if (::pipe(in) != 0 || ::pipe(out) != 0 || ::pipe(err) != 0) {
+        for (int* p : {in, out, err}) {
+            closeFd(p[0]);
+            closeFd(p[1]);
+        }
+        endpoint_.reset();
+        return fail("claude: cannot make pipes: {}", std::strerror(errno));
+    }
+    for (const int fd : {in[0], in[1], out[0], out[1], err[0], err[1]}) {
+        (void)::fcntl(fd, F_SETFD, FD_CLOEXEC);
+    }
+#ifdef F_SETNOSIGPIPE
+    (void)::fcntl(in[1], F_SETNOSIGPIPE, 1); // a child gone must not take Studio with it
+#endif
+
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_adddup2(&actions, in[0], STDIN_FILENO);
+    posix_spawn_file_actions_adddup2(&actions, out[1], STDOUT_FILENO);
+    posix_spawn_file_actions_adddup2(&actions, err[1], STDERR_FILENO);
+    posix_spawn_file_actions_addchdir_np(&actions, config_.projectDir.c_str());
+    posix_spawnattr_t attr;
+    posix_spawnattr_init(&attr);
+    short flags = POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF;
+#ifdef POSIX_SPAWN_CLOEXEC_DEFAULT
+    flags |= POSIX_SPAWN_CLOEXEC_DEFAULT; // only 0, 1 and 2 reach the child
+#endif
+    posix_spawnattr_setflags(&attr, flags);
+    posix_spawnattr_setpgroup(&attr, 0);
+    sigset_t none;
+    sigemptyset(&none);
+    posix_spawnattr_setsigmask(&attr, &none);
+    sigset_t defaults;
+    sigemptyset(&defaults);
+    sigaddset(&defaults, SIGINT);
+    sigaddset(&defaults, SIGPIPE);
+    sigaddset(&defaults, SIGTERM);
+    posix_spawnattr_setsigdefault(&attr, &defaults);
+
+    std::vector<char*> cargv;
+    for (std::string& a : argv_) {
+        cargv.push_back(a.data());
+    }
+    cargv.push_back(nullptr);
+    std::vector<char*> cenv;
+    for (std::string& e : *env) {
+        cenv.push_back(e.data());
+    }
+    cenv.push_back(nullptr);
+    pid_t pid = -1;
+    const int rc = ::posix_spawn(&pid, argv_[0].c_str(), &actions, &attr, cargv.data(), cenv.data());
+    posix_spawn_file_actions_destroy(&actions);
+    posix_spawnattr_destroy(&attr);
+    closeFd(in[0]);
+    closeFd(out[1]);
+    closeFd(err[1]);
+    if (rc != 0) {
+        closeFd(in[1]);
+        closeFd(out[0]);
+        closeFd(err[0]);
+        endpoint_.reset();
+        return fail("cannot start Claude Code '{}': {}", config_.executable.string(), std::strerror(rc));
+    }
+    pid_ = pid;
+    start_ = api::processStartTime(pid).value_or(0);
+    stdin_ = in[1];
+    exited_.store(false, std::memory_order_release);
+    ++launches_;
+    const std::uint64_t launch = launches_;
+    if (auto r = endpoint_->registerChild(pid_, start_); !r) {
+        log::warn("claude: {}", r.error().message);
+    }
+    (void)writePrivate(lockFile_, json{{"pid", pid_},
+                                       {"start", start_},
+                                       {"owner", ::getpid()},
+                                       {"ownerStart", api::processStartTime(::getpid()).value_or(0)}}
+                                      .dump() +
+                                      "\n");
+    log::info("claude: started {} (pid {}) for {} {} {}", config_.executable.filename().string(), pid_,
+              config_.projectKey, resume ? "resuming" : "session", resume ? resume->string() : sessionId_);
+
+    const int outFd = out[0];
+    stdoutThread_ = std::thread([this, outFd, pid, launch] {
+        std::string buffer;
+        char chunk[16384];
+        for (;;) {
+            const ssize_t n = ::read(outFd, chunk, sizeof chunk);
+            if (n < 0 && errno == EINTR) {
+                continue;
+            }
+            if (n <= 0) {
+                break;
+            }
+            buffer.append(chunk, static_cast<std::size_t>(n));
+            std::size_t nl = 0;
+            while ((nl = buffer.find('\n')) != std::string::npos) {
+                std::string line = buffer.substr(0, nl);
+                buffer.erase(0, nl + 1);
+                if (line.find_first_not_of(" \t\r") == std::string::npos) {
+                    continue;
+                }
+                ClaudeSessionEvent e;
+                e.stream = parseStreamLine(line);
+                e.child = launch;
+                if (e.stream.kind == StreamKind::Invalid) {
+                    log::debug("claude: not a stream line: {}", line.substr(0, 200));
+                    continue;
+                }
+                push(std::move(e));
+            }
+        }
+        ::close(outFd);
+        int status = 0;
+        while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+        }
+        exited_.store(true, std::memory_order_release);
+        ClaudeSessionEvent e;
+        e.kind = ClaudeSessionEvent::Kind::Exited;
+        e.exitStatus = exitCodeOf(status);
+        e.child = launch;
+        push(std::move(e));
+    });
+    const int errFd = err[0];
+    stderrThread_ = std::thread([this, errFd] {
+        char chunk[4096];
+        for (;;) {
+            const ssize_t n = ::read(errFd, chunk, sizeof chunk);
+            if (n < 0 && errno == EINTR) {
+                continue;
+            }
+            if (n <= 0) {
+                break;
+            }
+            const std::lock_guard lock(mutex_);
+            stderr_.append(chunk, static_cast<std::size_t>(n));
+            if (stderr_.size() > kStderrTail) {
+                stderr_.erase(0, stderr_.size() - kStderrTail);
+            }
+        }
+        ::close(errFd);
+    });
+    // The ticket file goes as soon as the relay has attached (or the launch is over).
+    stopTicketWatch_.store(false);
+    ticketThread_ = std::thread([this, path = mcpConfig_, ep = endpoint_.get()] {
+        for (;;) {
+            const auto events = ep->events();
+            const bool attached = std::any_of(events.begin(), events.end(), [](const api::AttachEvent& e) {
+                return e.kind == api::AttachEvent::Kind::Attached;
+            });
+            if (attached || stopTicketWatch_.load() || !ep->running()) {
+                break;
+            }
+            (void)ep->waitForEvents(events.size() + 1, std::chrono::milliseconds{100});
+        }
+        std::error_code ec;
+        fs::remove(path, ec);
+    });
+    return {};
+}
+
+void ClaudeSession::interrupt() {
+    if (running()) {
+        (void)::kill(pid_, SIGINT);
+    }
+}
+
+void ClaudeSession::closeInput() { closeFd(stdin_); }
+
+void ClaudeSession::reap(bool force) {
+    if (pid_ <= 0) {
+        return;
+    }
+    if (force && !exited_.load(std::memory_order_acquire)) {
+        const auto deadline = std::chrono::steady_clock::now() + config_.stopGrace;
+        while (!exited_.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds{10});
+        }
+        if (!exited_.load(std::memory_order_acquire)) {
+            (void)::killpg(pid_, SIGTERM);
+            const auto hard = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+            while (!exited_.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < hard) {
+                std::this_thread::sleep_for(std::chrono::milliseconds{10});
+            }
+            if (!exited_.load(std::memory_order_acquire)) {
+                (void)::killpg(pid_, SIGKILL);
+            }
+        }
+    }
+    if (!exited_.load(std::memory_order_acquire)) {
+        return; // still running and not forced
+    }
+    // The relay ends by itself when claude's end of its pipes closes; the endpoint drops its connection at stop.
+    if (stdoutThread_.joinable()) {
+        stdoutThread_.join();
+    }
+    if (stderrThread_.joinable()) {
+        stderrThread_.join();
+    }
+    stopTicketWatch_.store(true);
+    if (ticketThread_.joinable()) {
+        ticketThread_.join();
+    }
+    if (endpoint_) {
+        endpoint_->stop();
+    }
+    std::error_code ec;
+    if (!lockFile_.empty()) {
+        fs::remove(lockFile_, ec);
+    }
+    pid_ = -1;
+}
+
+void ClaudeSession::stop() {
+    closeInput();
+    reap(true);
+    endpoint_.reset();
+}
+
+} // namespace avgen::ai

@@ -1,0 +1,414 @@
+// U-20: the Claude Code control plane's own behaviour, through the real bridge with the fake `claude`
+// (tests/integration/fake_claude_rig.hpp): the child's process and environment, a usage limit as a pause that keeps
+// the iteration's transaction open (resumed on another account as one undo, or stopped and kept or undone), a needed
+// sign-in, resume by the transcript's absolute path, the turn cap, the minimum CLI version, and one child per project.
+
+#include "ai/claude_session.hpp"
+#include "ai/control_plane.hpp"
+#include "api/attach_endpoint.hpp"
+#include "app/ai_edit_sink.hpp"
+#include "app/edit_system.hpp"
+#include "app/engine.hpp"
+#include "app/job_system.hpp"
+#include "integration/fake_claude_rig.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <thread>
+
+#include <signal.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+extern char** environ;
+
+using namespace avgen;
+using Catch::Matchers::WithinAbs;
+using nlohmann::json;
+namespace fs = std::filesystem;
+
+namespace {
+
+fake::Call setParam(std::string id, std::string path, double value) {
+    return fake::Call{std::move(id), "parameter.set", json{{"path", std::move(path)}, {"value", value}}};
+}
+
+struct Rig {
+    app::Engine engine{app::EngineMode::Offline};
+    app::JobSystem jobs{2};
+    fake::Rig rig;
+    ai::ControlPlane plane{engine, &jobs};
+    app::EditSystem edits;
+    std::unique_ptr<app::EditHistoryTransactionSink> sink;
+
+    Rig() {
+        sink = std::make_unique<app::EditHistoryTransactionSink>(engine, edits, plane.transactionSink());
+        plane.setTransactionSink(sink.get());
+        rig.apply(plane, "acc-a");
+    }
+    ~Rig() { plane.shutdown(); }
+
+    double param(const char* path) { return static_cast<double>(engine.params().find(path)->baseComponent(0)); }
+
+    bool runUntil(const std::shared_ptr<ai::AgentTask>& task, ai::TaskState state, double seconds = 30.0) {
+        REQUIRE(task != nullptr);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
+        while (task->state() != state && !task->finished()) {
+            plane.pump();
+            if (std::chrono::steady_clock::now() > deadline) {
+                return false;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+        plane.pump();
+        if (task->state() != state) {
+            std::string trail;
+            for (const ai::Activity& a : task->activities()) {
+                trail += std::string(ai::activityKindName(a.kind)) + ":" + a.title + " [" + a.detail.substr(0, 200) + "] | ";
+            }
+            UNSCOPED_INFO("state " << ai::taskStateName(task->state()) << "; error: " << task->outcome().error
+                                   << "; activities: " << trail);
+        }
+        return task->state() == state;
+    }
+};
+
+std::size_t count(const std::vector<ai::Activity>& activities, ai::ActivityKind kind) {
+    return static_cast<std::size_t>(
+        std::count_if(activities.begin(), activities.end(), [kind](const ai::Activity& a) { return a.kind == kind; }));
+}
+
+} // namespace
+
+TEST_CASE("The claude child: Studio's argv and environment, the project folder, its own process group, no ticket in "
+          "argv, mcp.json gone once attached",
+          "[integration][ai][claude][u20]") {
+    Rig r;
+    const fs::path project = r.rig.root / "Tide";
+    fs::create_directories(project);
+    r.plane.setProject(project);
+    r.rig.script({fake::Turn{"Looking.", {fake::Call{"c1", "project.get_state", json::object()}}}, fake::Turn{"Done."}});
+    auto task = r.plane.submit("look");
+    REQUIRE(r.runUntil(task, ai::TaskState::Completed));
+
+    const auto starts = r.rig.records("start");
+    REQUIRE(starts.size() == 1);
+    const json& start = starts[0];
+    CHECK(start.at("leaked").empty());
+    CHECK(start.at("configDir") == r.rig.account("acc-a").string());
+    CHECK(start.at("projectDirName") == ai::claudeProjectKey(project));
+    CHECK(fs::path(start.at("cwd").get<std::string>()) == fs::weakly_canonical(project));
+    CHECK(start.at("pgid") == start.at("pid")); // its own process group
+    const auto argv = start.at("argv").get<std::vector<std::string>>();
+    CHECK(fake::Rig::flag(argv, "--add-dir") == project.string());
+    CHECK(fake::Rig::flag(argv, "--allowedTools") == "mcp__avgen__*,Read(" + project.string() + "/**)");
+    CHECK(fake::Rig::flag(argv, "--max-turns") == "12");
+    for (const std::string& a : argv) {
+        CHECK(a.find("AVGEN_ATTACH_TICKET") == std::string::npos);
+    }
+    // The relay was started from mcp.json with the ticket in its env block; the file is deleted once it attached.
+    const auto mcp = r.rig.records("mcp-config");
+    REQUIRE(mcp.size() == 1);
+    CHECK(mcp[0].at("ok") == true);
+    CHECK(mcp[0].at("envKeys") == 1);
+    const fs::path mcpFile = fake::Rig::flag(argv, "--mcp-config");
+    CHECK_FALSE(fs::exists(mcpFile));
+    // The transcript is where Claude Code keeps it for this account and project; the lock beside it while it runs.
+    const fs::path transcriptDir = r.rig.account("acc-a") / "projects" / ai::claudeProjectKey(project);
+    CHECK(fs::exists(transcriptDir / (r.plane.conversation().claudeSession + ".jsonl")));
+    CHECK(fs::exists(transcriptDir / "avgen-child.lock"));
+    r.plane.shutdown();
+    CHECK_FALSE(fs::exists(transcriptDir / "avgen-child.lock"));
+}
+
+TEST_CASE("A usage limit pauses the iteration with its transaction open; resumed on another account it is one undo",
+          "[integration][ai][claude][u20]") {
+    Rig r;
+    // A composition, so the iteration's undo has a document to restore (Cmd+Z edits compositions).
+    REQUIRE(r.engine.loadComposition(fs::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json").has_value());
+    const double fogBefore = r.param("scene/volumeDensity");
+    const double brightBefore = r.param("scene/brightness");
+    r.rig.script({
+        fake::Turn{"Making it bigger.", {setParam("c1", "scene/volumeDensity", 0.3)}},
+        fake::Turn{"", {}, "", json{{"limit", true}}},
+        // After the switch: the rest of the request.
+        fake::Turn{"Continuing: brighter too.", {setParam("c2", "scene/brightness", 1.7)}},
+        fake::Turn{"Bigger and brighter."},
+    });
+    auto task = r.plane.submit("make it bigger and brighter");
+    REQUIRE(r.runUntil(task, ai::TaskState::Paused));
+    // A pause, never a failure: nothing is rolled back and the transaction is still open.
+    CHECK_FALSE(task->finished());
+    CHECK(r.plane.runner().transactionOpen());
+    CHECK_THAT(r.param("scene/volumeDensity"), WithinAbs(0.3, 1e-5));
+    CHECK(r.edits.history().undoSize() == 0);
+    const auto pause = task->pause();
+    REQUIRE(pause);
+    CHECK(pause->reason == ai::TaskPause::Reason::UsageLimit);
+    CHECK(pause->account == "acc-a");
+    CHECK(pause->message.find("weekly limit") != std::string::npos);
+    CHECK(pause->rateLimitType == "seven_day");
+    REQUIRE(pause->resetsAt);
+    // The usage meter's source.
+    REQUIRE(r.plane.rateLimits().contains("acc-a"));
+    CHECK(r.plane.rateLimits().at("acc-a").rejected());
+    // One task at a time: a paused one holds the place.
+    CHECK(r.plane.submit("something else") == nullptr);
+
+    // "Switch to B and resume": a new child on account B, resuming A's transcript by its absolute path.
+    r.rig.apply(r.plane, "acc-b");
+    REQUIRE(r.plane.resumeCurrentTask());
+    REQUIRE(r.runUntil(task, ai::TaskState::Completed));
+    CHECK_THAT(r.param("scene/brightness"), WithinAbs(1.7, 1e-5));
+    CHECK_THAT(r.param("scene/volumeDensity"), WithinAbs(0.3, 1e-5));
+    const ai::TaskOutcome outcome = task->outcome();
+    CHECK(outcome.success);
+    CHECK(outcome.toolCalls == 2);
+    CHECK(outcome.summary == "Bigger and brighter.");
+    // One iteration, one undo, across both accounts.
+    REQUIRE(r.edits.history().undoSize() == 1);
+    CHECK(r.edits.history().undoLabel() == "make it bigger and brighter");
+    CHECK(count(task->activities(), ai::ActivityKind::TransactionOpened) == 1);
+    CHECK(count(task->activities(), ai::ActivityKind::TransactionCommitted) == 1);
+
+    const auto starts = r.rig.records("start");
+    REQUIRE(starts.size() == 2);
+    CHECK(starts[1].at("configDir") == r.rig.account("acc-b").string());
+    const auto argv = starts[1].at("argv").get<std::vector<std::string>>();
+    const fs::path resumed = fake::Rig::flag(argv, "--resume");
+    CHECK(resumed.is_absolute());
+    CHECK(resumed.parent_path().parent_path().parent_path() == r.rig.account("acc-a")); // A's file, in place
+    const auto again = r.rig.records("resumed");
+    REQUIRE(again.size() == 1);
+    CHECK(again[0].at("priorUserMessages") == 1); // the context came along
+    const auto users = r.rig.userMessages();
+    REQUIRE(users.size() == 2);
+    CHECK(users[1].find("account changed after a usage limit") != std::string::npos);
+    CHECK(r.plane.conversation().account == "acc-b");
+
+    REQUIRE(r.edits.execute(app::EditAction::Undo, r.engine));
+    CHECK_THAT(r.param("scene/volumeDensity"), WithinAbs(fogBefore, 1e-5));
+    CHECK_THAT(r.param("scene/brightness"), WithinAbs(brightBefore, 1e-5));
+}
+
+TEST_CASE("A paused iteration stops and keeps its changes, or stops and undoes them", "[integration][ai][claude][u20]") {
+    Rig r;
+    const double before = r.param("orb/scale");
+    r.rig.script({fake::Turn{"Bigger.", {setParam("c1", "orb/scale", 4.0)}}, fake::Turn{"", {}, "", json{{"limit", true}}}});
+    SECTION("keep") {
+        auto task = r.plane.submit("bigger");
+        REQUIRE(r.runUntil(task, ai::TaskState::Paused));
+        REQUIRE(r.plane.stopCurrentTask(true));
+        CHECK(task->state() == ai::TaskState::Completed);
+        CHECK_THAT(r.param("orb/scale"), WithinAbs(4.0, 1e-5));
+        CHECK(r.edits.history().undoSize() == 1);
+        CHECK(task->outcome().changedTargets == std::vector<std::string>{"orb/scale"});
+    }
+    SECTION("undo") {
+        auto task = r.plane.submit("bigger");
+        REQUIRE(r.runUntil(task, ai::TaskState::Paused));
+        REQUIRE(r.plane.stopCurrentTask(false));
+        CHECK(task->state() == ai::TaskState::Cancelled);
+        CHECK(task->outcome().rolledBack);
+        CHECK_THAT(r.param("orb/scale"), WithinAbs(before, 1e-5));
+        CHECK(r.edits.history().undoSize() == 0);
+    }
+    CHECK_FALSE(r.plane.resumeCurrentTask()); // nothing is paused any more
+}
+
+TEST_CASE("Not signed in is a pause that says so, not a failure", "[integration][ai][claude][u20]") {
+    Rig r;
+    r.rig.script({fake::Turn{"", {}, "", json{{"authFailure", true}}}, fake::Turn{"Signed in now; nothing to do."}});
+    auto task = r.plane.submit("hello");
+    REQUIRE(r.runUntil(task, ai::TaskState::Paused));
+    const auto pause = task->pause();
+    REQUIRE(pause);
+    CHECK(pause->reason == ai::TaskPause::Reason::SignIn);
+    CHECK(pause->message.find("Not logged in") != std::string::npos);
+    REQUIRE(r.plane.resumeCurrentTask());
+    REQUIRE(r.runUntil(task, ai::TaskState::Completed));
+    CHECK(r.rig.userMessages().back().find("signed in again") != std::string::npos);
+}
+
+TEST_CASE("After the child closes, the next request resumes the conversation from its transcript's path",
+          "[integration][ai][claude][u20]") {
+    Rig r;
+    r.rig.script({fake::Turn{"First.", {setParam("c1", "orb/scale", 2.0)}}, fake::Turn{"One."},
+                  fake::Turn{"Second.", {setParam("c2", "orb/scale", 2.5)}}, fake::Turn{"Two."}});
+    auto first = r.plane.submit("one");
+    REQUIRE(r.runUntil(first, ai::TaskState::Completed));
+    const std::string session = r.plane.conversation().claudeSession;
+    REQUIRE_FALSE(session.empty());
+    // The idle close (or a usage limit): the input closes and the child ends.
+    REQUIRE(r.plane.claudeSession() != nullptr);
+    r.plane.claudeSession()->closeInput();
+    auto second = r.plane.submit("two");
+    REQUIRE(r.runUntil(second, ai::TaskState::Completed));
+    CHECK(second->outcome().summary == "Two.");
+    CHECK(r.plane.conversation().claudeSession == session);
+    const auto starts = r.rig.records("start");
+    REQUIRE(starts.size() == 2);
+    const auto argv0 = starts[0].at("argv").get<std::vector<std::string>>();
+    const auto argv1 = starts[1].at("argv").get<std::vector<std::string>>();
+    CHECK(fake::Rig::flag(argv0, "--session-id") == session);
+    CHECK(fs::path(fake::Rig::flag(argv1, "--resume")).filename() == session + ".jsonl");
+    const auto resumed = r.rig.records("resumed");
+    REQUIRE(resumed.size() == 1);
+    CHECK(resumed[0].at("priorUserMessages") == 1);
+    // Two iterations, two undos.
+    CHECK(r.edits.history().undoSize() == 2);
+}
+
+TEST_CASE("A conversation named by the journal is resumed when the project is reopened", "[integration][ai][claude][u20]") {
+    Rig r;
+    const fs::path project = r.rig.root / "Reopened";
+    fs::create_directories(project);
+    r.plane.setProject(project);
+    r.rig.script({fake::Turn{"Hi."}, fake::Turn{"Hi again."}});
+    auto first = r.plane.submit("hi");
+    REQUIRE(r.runUntil(first, ai::TaskState::Completed));
+    const std::string session = r.plane.conversation().claudeSession;
+    r.plane.claudeSession()->stop();
+    // Another project, then back, naming the session as the journal would.
+    const fs::path other = r.rig.root / "Other";
+    fs::create_directories(other);
+    r.plane.setProject(other);
+    r.plane.setProject(project, session);
+    auto second = r.plane.submit("hi again");
+    REQUIRE(r.runUntil(second, ai::TaskState::Completed));
+    CHECK(r.plane.conversation().claudeSession == session);
+    CHECK(r.rig.records("resumed").size() == 1);
+}
+
+TEST_CASE("The turn cap is Claude Code's --max-turns, and reaching it ends the iteration with what was done",
+          "[integration][ai][claude][u20]") {
+    Rig r;
+    r.plane.setLimits(ai::TaskLimits{2, 64, 300.0});
+    std::vector<fake::Turn> turns;
+    for (int i = 0; i < 6; ++i) {
+        turns.push_back(fake::Turn{"Again.", {setParam("c" + std::to_string(i), "orb/scale", 1.0 + i)}});
+    }
+    r.rig.script(turns);
+    auto task = r.plane.submit("keep going");
+    REQUIRE(r.runUntil(task, ai::TaskState::Completed));
+    CHECK(fake::Rig::flag(r.rig.argv(), "--max-turns") == "2");
+    CHECK(task->outcome().toolCalls == 2);
+    bool noted = false;
+    for (const ai::Activity& a : task->activities()) {
+        noted = noted || a.title == "Turn budget reached";
+    }
+    CHECK(noted);
+    CHECK(r.edits.history().undoSize() == 1);
+}
+
+TEST_CASE("A Claude Code older than the minimum is refused with a sentence that says so", "[integration][ai][claude][u20]") {
+    Rig r;
+    ai::ClaudeSetup setup = r.rig.setup("acc-a");
+    setup.extraEnvironment.emplace_back("AVGEN_FAKE_CLAUDE_VERSION", "2.1.200");
+    r.plane.setClaude(setup);
+    r.rig.script({fake::Turn{"Never.", {setParam("c1", "orb/scale", 9.0)}}, fake::Turn{"No."}});
+    auto task = r.plane.submit("anything");
+    REQUIRE(r.runUntil(task, ai::TaskState::Failed));
+    CHECK(task->outcome().error.find("older than 2.1.318") != std::string::npos);
+    CHECK(task->outcome().toolCalls == 0);
+}
+
+TEST_CASE("One child per project: a lock held by another live Studio refuses, a stale child is ended",
+          "[integration][ai][claude][u20]") {
+    Rig r;
+    const fs::path project = r.rig.root / "Locked";
+    fs::create_directories(project);
+    r.plane.setProject(project);
+    const fs::path dir = r.rig.account("acc-a") / "projects" / ai::claudeProjectKey(project);
+    fs::create_directories(dir);
+    r.rig.script({fake::Turn{"Fine."}, fake::Turn{"Fine again."}});
+
+    SECTION("another live Studio") {
+        // The test's own parent stands in for a Studio that is still running.
+        const pid_t other = ::getppid();
+        std::ofstream(dir / "avgen-child.lock")
+            << json{{"pid", 999999}, {"start", 1}, {"owner", other}, {"ownerStart", *api::processStartTime(other)}}.dump();
+        auto task = r.plane.submit("hello");
+        REQUIRE(r.runUntil(task, ai::TaskState::Failed));
+        CHECK(task->outcome().error.find("another AV Gen") != std::string::npos);
+    }
+    SECTION("a child a crashed Studio left behind") {
+        // A "stale child": a sleeper in its own process group, recorded with an owner that no longer exists.
+        posix_spawnattr_t attr;
+        posix_spawnattr_init(&attr);
+        posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP);
+        posix_spawnattr_setpgroup(&attr, 0);
+        int in[2];
+        REQUIRE(::pipe(in) == 0);
+        posix_spawn_file_actions_t actions;
+        posix_spawn_file_actions_init(&actions);
+        posix_spawn_file_actions_adddup2(&actions, in[0], STDIN_FILENO);
+        posix_spawn_file_actions_addclose(&actions, in[1]);
+        const char* argv[] = {AVGEN_ATTACH_HELPER, "sleep", nullptr};
+        pid_t stale = -1;
+        REQUIRE(::posix_spawn(&stale, AVGEN_ATTACH_HELPER, &actions, &attr, const_cast<char**>(argv), environ) == 0);
+        posix_spawn_file_actions_destroy(&actions);
+        posix_spawnattr_destroy(&attr);
+        ::close(in[0]);
+        const auto start = api::processStartTime(stale);
+        REQUIRE(start);
+        std::ofstream(dir / "avgen-child.lock")
+            << json{{"pid", stale}, {"start", *start}, {"owner", 999999}, {"ownerStart", 1}}.dump();
+        auto task = r.plane.submit("hello");
+        REQUIRE(r.runUntil(task, ai::TaskState::Completed));
+        int status = 0;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+        pid_t reaped = 0;
+        while (reaped == 0 && std::chrono::steady_clock::now() < deadline) {
+            reaped = ::waitpid(stale, &status, WNOHANG);
+            std::this_thread::sleep_for(std::chrono::milliseconds{10});
+        }
+        CHECK(reaped == stale);
+        CHECK(WIFSIGNALED(status));
+        ::close(in[1]);
+        if (reaped != stale) {
+            ::kill(stale, SIGKILL); // ours: spawned above
+            ::waitpid(stale, &status, 0);
+        }
+    }
+}
+
+TEST_CASE("A rate-limit warning is recorded for the account's usage meter and changes nothing else",
+          "[integration][ai][claude][u20]") {
+    Rig r;
+    r.rig.script({fake::Turn{"Fine.", {}, "",
+                             json{{"rateLimit", json{{"status", "allowed_warning"}, {"utilization", 0.92},
+                                                     {"rateLimitType", "five_hour"}}},
+                                  {"apiRetry", "rate_limit"}}}});
+    auto task = r.plane.submit("hello");
+    REQUIRE(r.runUntil(task, ai::TaskState::Completed));
+    const auto limits = r.plane.rateLimits();
+    REQUIRE(limits.contains("acc-a"));
+    CHECK(limits.at("acc-a").status == "allowed_warning");
+    CHECK(limits.at("acc-a").rateLimitType == "five_hour");
+    bool retried = false;
+    for (const ai::Activity& a : task->activities()) {
+        retried = retried || a.title == "Claude Code is retrying";
+    }
+    CHECK(retried);
+}
+
+TEST_CASE("Every tool offered to Claude Code has an input schema an MCP client accepts", "[integration][ai][claude][u20]") {
+    // Claude Code validates tools/list as a whole: one tool whose inputSchema.properties is not an object and none of
+    // AV Gen's tools reach the model.
+    app::Engine engine{app::EngineMode::Offline};
+    ai::ControlPlane plane(engine, nullptr);
+    for (const ai::Tool* tool : plane.tools().all()) {
+        INFO(tool->definition.name);
+        const json& schema = tool->definition.inputSchema;
+        REQUIRE(schema.is_object());
+        CHECK(schema.value("type", "") == "object");
+        CHECK(schema.contains("properties"));
+        CHECK(schema["properties"].is_object());
+    }
+}
