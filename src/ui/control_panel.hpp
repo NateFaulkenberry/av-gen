@@ -87,6 +87,9 @@ struct FrameStats {
 
 class ControlPanel {
 public:
+    // ADR-2364: the panels' selection is the Studio store's; the store outlives the panel.
+    explicit ControlPanel(studio::StudioStore& store) : world(store), editor(store.workspace.project.selection) {}
+
     // Called when the user asks to open a file. The host shows the dialog and loads the file.
     // Cuts the camera to the loaded track (ADR-075). A callback rather than something this panel
     // does itself, because directing mutates the engine's timeline and the panel does not own it.
@@ -450,10 +453,6 @@ public:
     // the mouse belongs to it before starting a camera gesture, and has to hand it what the GPU
     // picker resolved a click to.
     WorldEditor editor;
-    // What `editor.selection.primary()` was last frame, so the World panel's inspector can follow it
-    // on a change without overriding a selection made in the World panel itself. See the note at
-    // the top of `ControlPanel::draw`.
-    std::string lastEditorSelection_;
     WorldEditPanel editPanel;
     app::JobSystem* jobs = nullptr;
     app::WorldBuilder* builder = nullptr;

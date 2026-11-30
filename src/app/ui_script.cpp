@@ -307,11 +307,12 @@ void UiScript::step(Engine& engine, ui::ControlPanel* panel, platform::Window& w
         if (composition != nullptr && (frame % 7) == 0) {
             core::interactions().beginWithoutInput(core::Interaction::Selection);
             core::interactions().markCommand();
-            panel->world.selection.kind = kKinds[(frame / 7) % kKinds.size()];
+            ui::WorldSelection choice{kKinds[(frame / 7) % kKinds.size()], {}};
             const auto& nodes = composition->nodes();
             if (!nodes.empty()) {
-                panel->world.selection.name = nodes[(frame / 7) % nodes.size()]->name;
+                choice.name = nodes[(frame / 7) % nodes.size()]->name;
             }
+            panel->world.select(choice); // ADR-2364: the World panel writes the store's one selection
             // Selection is panel state and nothing else; there is no engine call to make, so the
             // model change is the assignment above. That it is the same instant as the command is
             // the finding, not a gap in the instrument.

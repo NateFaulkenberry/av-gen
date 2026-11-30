@@ -8,6 +8,7 @@
 #include "app/engine.hpp"
 #include "rendering/debug_draw.hpp"
 #include "ui/effects_panel.hpp"
+#include "ui/inspect/selection_logic.hpp"
 #include "ui/ui_logic.hpp"
 
 #include <optional>
@@ -56,21 +57,16 @@ struct Influence {
 // Presets reach a parameter through a cue or a state, both of which are listed. See ADR-211.
 [[nodiscard]] std::vector<Influence> influencesOf(app::Engine& engine, const std::string& path);
 
-// Selection shared by the overview and the inspector.
-struct WorldSelection {
-    // `Node` is a composition node selected in the viewport, whose parameters live under
-    // "nodes/<name>/". It is separate from the kinds below because those name things *inside* a
-    // flattened scene; a click in the viewport selects the node a person placed, which is the thing
-    // they can move, rename and delete.
-    enum class Kind { None, Node, Procedural, Field, Spline, Sdf, Particles, Material, Environment, Camera } kind = Kind::None;
-    std::string name;        // object name in the scene
-    [[nodiscard]] std::string parameterPrefix() const; // "procedural/<name>/", "field/<name>/", …
-};
-
 class WorldPanel {
 public:
+    // ADR-2364: the panel keeps no selection of its own. What its Overview highlights and its Inspector shows is the
+    // one selection in the Studio store, read through `selection()`; a click writes it through `select()`.
+    explicit WorldPanel(studio::StudioStore& store) : store_(&store) {}
+
+    [[nodiscard]] WorldSelection selection() const;
+    void select(const WorldSelection& choice);
+
     AuthoringLayer layer = AuthoringLayer::Intermediate;
-    WorldSelection selection;
     rendering::DebugViewOptions debug;
     bool showDebugOptions = false;
 
@@ -141,6 +137,8 @@ public:
 
 private:
     void drawNavigationOptions(WorldEditor* editor);
+
+    studio::StudioStore* store_;
 
     char macroName_[64] = "energy";
     char lookName_[64] = "My Look";

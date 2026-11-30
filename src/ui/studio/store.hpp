@@ -109,11 +109,17 @@ struct NotificationsSlice {
 // ---- workspace ---------------------------------------------------------------------------------------------------
 
 // What the inspector is showing (A3 section 4.3): a scene ref, an asset, a stem or a result.
+//
+// `Element` (ADR-2364) is a thing INSIDE the flattened scene that the legacy World panel lists and inspects but that
+// is not a selectable ref: a procedural object, a field, a spline, an SDF, a particle system, a material, the
+// environment or the film camera. `element` names the kind ("procedural", "field", "spline", "sdf", "particles",
+// "material", "environment", "camera") and `id` the object. It retires with the World panel's Overview (Phase G).
 struct InspectedSubject {
-    enum class Kind : std::uint8_t { None, Scene, Asset, Stem, Result };
+    enum class Kind : std::uint8_t { None, Scene, Element, Asset, Stem, Result };
     Kind kind = Kind::None;
-    SelectionRef ref;  // Scene
-    std::string id;    // Asset (asset id), Stem (stem key), Result (A2's result id)
+    SelectionRef ref;    // Scene
+    std::string id;      // Element (its name), Asset (asset id), Stem (stem key), Result (A2's result id)
+    std::string element; // Element: which kind of element
     friend bool operator==(const InspectedSubject&, const InspectedSubject&) = default;
     [[nodiscard]] bool empty() const { return kind == Kind::None; }
 };
@@ -121,6 +127,10 @@ struct InspectedSubject {
 enum class ViewChoice : std::uint8_t { Full, Draft }; // the Draft/Full switch (Draft arrives with E47)
 
 // Everything the workspaces share about the open project. Reset when the project generation moves.
+//
+// `selection` is THE scene selection (ADR-2364): the world editor holds a reference to this object and writes it in
+// place, as do the viewport pick, the legacy World panel and Inspect. It is never replaced (a reset clears it), so the
+// references stay valid for the store's lifetime.
 struct ProjectWorkspaceState {
     Selection selection; // THE scene selection
     InspectedSubject subject;
@@ -216,6 +226,11 @@ public:
     void clearSelection();
     // Selecting in the scene makes the primary ref the subject (A3 4.3); opening an asset sets the subject only.
     void inspect(InspectedSubject subject);
+    // ADR-2364: a publisher that writes `workspace.project.selection` directly (the world editor, an undo restoring a
+    // selection) is caught up here: when the selection's version moved since the store last looked, the subject
+    // follows it as `select` would have made it. Called at the top of every frame and by every reader that must see
+    // this frame's selection (Inspect, the legacy World panel). Returns true when it changed anything.
+    bool syncSelection();
     void setView(ViewChoice v) { workspace.project.view = v; }
 
     // Bumps on every change through the functions above, for a cheap "did anything change" check.
@@ -228,6 +243,7 @@ private:
 
     std::uint64_t version_ = 0;
     std::optional<std::uint64_t> engineGeneration_;
+    std::uint64_t seenSelection_ = 0; // the selection's version the subject was last derived from
 };
 
 } // namespace avgen::ui::studio

@@ -127,34 +127,8 @@ void ControlPanel::drawAdvanced(app::Engine& engine, const FrameStats& stats, Im
     if (rebuildLayout) {
         restoreDefaultLayout();
     }
-    // ---- one selection, two panels -------------------------------------------------------------
-    //
-    // The Edit panel's list and the World panel's inspector had separate selections, so choosing a
-    // hero in the list left the inspector showing whatever was last picked in the viewport -- and
-    // the inspector is where "what is modulating this" lives. A viewport pick already synced them
-    // (`Application::pick`); a click in the list, a box select, a group operation and an undo that
-    // restores a selection did not.
-    //
-    // Followed here, once a frame, rather than at each of those call sites. The editor's selection
-    // is the authority and this is a projection of it, so every route that can change it is covered
-    // by construction -- including the ones nobody has written yet, which is the half of this that
-    // patching call sites would have kept getting wrong.
-    //
-    // Only on a *change*, so the World panel's own Overview can still select a field, a material or
-    // the environment without this dragging it back to a node every frame.
-    {
-        const std::string primary = editor.selection.empty() ? std::string() : editor.selection.primary();
-        if (primary != lastEditorSelection_) {
-            lastEditorSelection_ = primary;
-            if (primary.empty()) {
-                world.selection = WorldSelection{};
-            } else {
-                world.selection.kind = WorldSelection::Kind::Node;
-                world.selection.name = primary;
-            }
-        }
-    }
-
+    // ADR-2364: the World panel and the world editor share the one selection in the Studio store (they used to be
+    // synchronised here once a frame); the store catches the editor's own writes up before the panels read them.
     // ADR-2294: the menu bar and the status bar are the Studio shell's now (ui/shell), and this panel's menu items are
     // registry commands (contributeCommands). The dockspace is the Advanced workspace's, made by the shell.
     // The emptiness check is asked once, on the first frame. Asking it every frame would rebuild
@@ -1416,11 +1390,11 @@ void ControlPanel::drawWorldWindow(app::Engine& engine) {
     if (pinned != nullptr && pinned[0] != '\0') {
         const std::string_view want(pinned);
         if (want == "environment") {
-            world.selection = WorldSelection{WorldSelection::Kind::Environment, ""};
+            world.select(WorldSelection{WorldSelection::Kind::Environment, ""});
         } else if (want == "camera") {
-            world.selection = WorldSelection{WorldSelection::Kind::Camera, ""};
-        } else if (want.starts_with("node:")) {
-            world.selection = WorldSelection{WorldSelection::Kind::Node, std::string(want.substr(5))};
+            world.select(WorldSelection{WorldSelection::Kind::Camera, ""});
+        } else if (want.starts_with("node:") && world.selection().name != want.substr(5)) {
+            world.select(WorldSelection{WorldSelection::Kind::Node, std::string(want.substr(5))});
         }
         inspectorFlags = ImGuiTabItemFlags_SetSelected;
         world.scrollToEffects = true;

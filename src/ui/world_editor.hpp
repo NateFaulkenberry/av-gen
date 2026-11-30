@@ -214,6 +214,10 @@ struct EditorVisuals {
 
 class WorldEditor : public app::EditContext {
 public:
+    // ADR-2364: the editor edits THE selection, which it does not own: the Studio store's
+    // (`StudioStore::workspace.project.selection`), shared with the World panel, Inspect and the viewport pick.
+    explicit WorldEditor(Selection& selection) : selection(selection) {}
+
     // ---- what the artist has set -------------------------------------------------------------
     EditorMode mode = EditorMode::Select;
     GizmoMode gizmoMode = GizmoMode::Move;
@@ -244,7 +248,7 @@ public:
     bool showNavPoints = false;    // the shore and vista points the grid extracts while it builds
     float navGridRadius = 80.0f;   // metres around the camera; the whole cost knob
 
-    Selection selection;
+    Selection& selection; // the store's (see the constructor)
 
     // ---- the application's edit system (ADR-101) ------------------------------------------------
     //
