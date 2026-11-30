@@ -105,19 +105,14 @@ struct BinaryLocation {
 
 // ---- the launch ------------------------------------------------------------------------------------------------------
 
-// The environment variables removed from every child: each outranks a stored login (PLAN section 1, item 4), and the
-// nested-session markers make a child think it runs inside another Claude Code.
-[[nodiscard]] const std::vector<std::string>& scrubbedVariables();
-
 struct Launch {
     std::filesystem::path executable;
     std::vector<std::string> argv; // argv[0] is the executable
     std::vector<std::string> env;  // "NAME=value", complete
     std::filesystem::path configDir;
 };
-// `baseEnv` is the parent's environment ("NAME=value"). The result drops every `scrubbedVariables()` entry and any
-// inherited CLAUDE_CONFIG_DIR, then sets CLAUDE_CONFIG_DIR to `configDir`. Refuses an empty or relative folder: no
-// child ever starts without one.
+// `baseEnv` is the parent's environment ("NAME=value"). The environment is `ai::claude_env::accountEnvironment`'s
+// (scrubbed, CLAUDE_CONFIG_DIR set to `configDir`); an empty or relative folder, or no executable, is refused.
 [[nodiscard]] Result<Launch> makeLaunch(const std::filesystem::path& executable, const std::filesystem::path& configDir,
                                         const std::vector<std::string>& args, const std::vector<std::string>& baseEnv);
 
