@@ -182,6 +182,19 @@ void CreateWorkspace::registerCommands() {
     }
 }
 
+void CreateWorkspace::compose(const std::string& reference) {
+    std::string text = "About " + reference + ": ";
+    const std::string kept(draft_.c_str()); // a draft already typed is kept, after the reference
+    text += kept;
+    if (text.size() >= draft_.size()) {
+        text.resize(draft_.size() - 1);
+    }
+    std::fill(draft_.begin(), draft_.end(), '\0');
+    text.copy(draft_.data(), text.size());
+    focusComposer_ = true;
+    status_.clear();
+}
+
 void CreateWorkspace::send() {
     if (!sendGate(composerFacts()).enabled()) {
         return;

@@ -84,11 +84,23 @@ void WorldEditor::update(app::Engine& engine, const assets::AssetLibrary* librar
         boxing_ = false;
     }
 
-    if (mode == EditorMode::Place) {
+    if (mode == EditorMode::Place && !readOnly) {
         updateGhost(engine, library, camera, aspect, input);
     } else {
         preview_ = BrushPreview{};
-        updateGizmo(engine, camera, aspect, input);
+        if (readOnly) {
+            // ADR-2365: a drag left open when the workspace changed is dropped, never committed from here.
+            if (drag_.active) {
+                history().cancelDrag(engine);
+                drag_ = GizmoDrag{};
+                startTransforms_.clear();
+            }
+            if (stroking_) {
+                commitStroke(engine); // a stroke painted before the switch is the person's, and already made
+            }
+        } else {
+            updateGizmo(engine, camera, aspect, input);
+        }
         updateBox(engine, camera, aspect, input);
     }
 
@@ -1518,6 +1530,14 @@ bool WorldEditor::canEdit(app::EditAction action) const {
         return false;
     }
     const bool chosen = !selection.empty();
+    if (readOnly) { // ADR-2365: Inspect
+        switch (action) {
+        case app::EditAction::Copy:
+        case app::EditAction::SelectNone: return chosen;
+        case app::EditAction::SelectAll: return sceneAvailable_;
+        default: return false;
+        }
+    }
     switch (action) {
     case app::EditAction::Copy:
     case app::EditAction::Cut:

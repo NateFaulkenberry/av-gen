@@ -62,6 +62,11 @@ public:
     // The workspace body, into the shell's `ws/create` dock node.
     void draw(ImGuiID dockspace, bool rebuildLayout);
 
+    // ADR-2367: "Ask the art agent" from Inspect. Puts `reference` (what is being asked about: a node, its asset id,
+    // the authoring source) at the head of the composer's draft and focuses it; the person writes the request and
+    // sends it. Nothing is sent from here.
+    void compose(const std::string& reference);
+
     // Actions (the commands run these).
     void send();
     void stop();

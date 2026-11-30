@@ -219,6 +219,35 @@ void ControlPanel::drawAdvanced(app::Engine& engine, const FrameStats& stats, Im
     serviceLayoutStore();
 }
 
+void ControlPanel::drawInspectCanvas(app::Engine& engine, ImGuiID node,
+                                     const std::function<void(const CanvasRect&)>& overlay) {
+    const std::uint64_t shownTexture = projection.active ? 0 : canvasTexture;
+    canvas_ = drawCanvasWindow(
+        shownTexture, node,
+        [&](const CanvasRect& rect, const PreviewFrame& frame) {
+            previewFrame_ = frame;
+            if (!rect.valid()) {
+                return;
+            }
+            const CanvasRect image = frame.valid() ? frame.asCanvasRect(rect.hovered) : rect;
+            const float aspect = image.width / std::max(image.height, 1.0f);
+            editor.update(engine, worldBuilder.library(), engine.scene().camera, aspect, editorInputFromImGui(image));
+            drawViewportOverlay(editor, engine.scene().camera, image, aspect);
+            if (overlay) {
+                overlay(image);
+            }
+        },
+        {}, 0, "Viewport###inspect.canvas");
+    previewRender_ = PreviewRender{}; // the canvas's own size: Inspect shows no output frame
+    if (projection.active && canvas_.valid()) {
+        ImDrawList* list = ImGui::GetForegroundDrawList();
+        const char* note = "Projecting -- the picture is on the projection window";
+        const ImVec2 sz = ImGui::CalcTextSize(note);
+        list->AddText(ImVec2(canvas_.x + (canvas_.width - sz.x) * 0.5f, canvas_.y + (canvas_.height - sz.y) * 0.5f),
+                      IM_COL32(200, 200, 200, 255), note);
+    }
+}
+
 // ---- ADR-2294: this panel's menu items, as registry commands -------------------------------------------------------
 //
 // The items are declared in ui/shell/command_table.cpp (id, label, menu, keys); this binds what each one does and when

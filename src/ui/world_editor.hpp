@@ -218,6 +218,12 @@ public:
     // (`StudioStore::workspace.project.selection`), shared with the World panel, Inspect and the viewport pick.
     explicit WorldEditor(Selection& selection) : selection(selection) {}
 
+    // ADR-2365: the Inspect workspace never writes to the project. While set (Studio sets it each frame from the
+    // current workspace), the editor still picks, box-selects and outlines the selection, but offers no gizmo and no
+    // placement, and refuses every edit action that writes (Cut, Paste, Duplicate, Delete); Copy and the selection
+    // actions stay. Undo and Redo are the edit system's, not an editor's, and are unaffected.
+    bool readOnly = false;
+
     // ---- what the artist has set -------------------------------------------------------------
     EditorMode mode = EditorMode::Select;
     GizmoMode gizmoMode = GizmoMode::Move;

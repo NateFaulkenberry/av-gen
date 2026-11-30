@@ -1449,6 +1449,7 @@ Application::~Application() {
     saveMidiRig(true); // ADR-1705: an edit made in the last second
     // ADR-2268: the operator's client first (its runner thread is joined; a call still queued is withdrawn), then its
     // session (an open gesture is rolled back while the host queue still runs), all before the control plane.
+    inspect_.reset(); // ADR-2365: it calls through the operator's client
     create_.reset();
     projectUi_.reset(); // ADR-2272: it calls through the operator's client
     operatorPoller_.reset();
@@ -1709,6 +1710,7 @@ void Application::initStudioShell() {
         }
     };
     create_->registerCommands();
+    initInspectWorkspace();
     commands_.rebind(ui::shell::cmd::kGoTo, [this] { shell_.openPalette(); });
     commands_.rebind(ui::shell::cmd::kNotifications, [this] { shell_.toggleNotifications(); });
     commands_.rebind(ui::shell::cmd::kResetWorkspace, [this] { shell_.resetWorkspace(); });
@@ -1728,6 +1730,214 @@ void Application::initStudioShell() {
     if (!options_.project &&
         (options_.audio || options_.scene || !options_.uiScript.empty() || start == "advanced")) {
         store_->setScratch(true);
+    }
+}
+
+// ---- the Inspect workspace (ADR-2365..2368; plan section 5.3, A3) --------------------------------------------------
+
+bool Application::inspectReadOnly() const {
+    return store_ != nullptr && store_->workspace.current == ui::shell::WorkspaceId::Inspect;
+}
+
+void Application::initInspectWorkspace() {
+    if (operatorClient_ == nullptr || store_ == nullptr || panel_ == nullptr) {
+        return;
+    }
+    inspect_ = std::make_unique<ui::inspect::InspectWorkspace>(*operatorClient_, *store_);
+    ui::inspect::InspectHost& h = inspect_->host;
+    h.drawCanvas = [this](ImGuiID node, const std::function<void(const ui::CanvasRect&)>& overlay) {
+        panel_->drawInspectCanvas(*engine_, node, overlay);
+    };
+    // The viewpoint is Studio's own (ADR-391): no Session call, never camera.set or camera.frame_node.
+    h.view = [this] { return viewportView_; };
+    h.viewForced = [this] { return effectiveViewportView().showsFilm() && !viewportView_.showsFilm(); };
+    h.rigs = [this] {
+        std::vector<scene::CameraRig> rigs;
+        if (const scene::Composition* comp = engine_->composition()) {
+            rigs = comp->cameraDirection().cameras;
+        }
+        return rigs;
+    };
+    h.setView = [this](scene::ViewportView view) {
+        if (panel_->onViewportView) {
+            panel_->onViewportView(view);
+        }
+    };
+    h.frame = [this](bool all) {
+        if (all) {
+            frameAllRequested_ = true;
+        } else {
+            panel_->editPanel.frameSelectionRequested = true;
+        }
+    };
+    if (ai_ != nullptr && create_ != nullptr) {
+        h.askArtAgent = [this](const std::string& reference) {
+            create_->compose(reference);
+            (void)store_->setWorkspace(ui::shell::WorkspaceId::Create);
+            log::info("inspect: ask the art agent about {}", reference);
+        };
+    }
+    h.reveal = [this](const std::filesystem::path& file) {
+        // The parent folder, as the Assets panel's Show in Finder does. A capture or a script only logs it: a gate must
+        // not open Finder windows on the owner's desktop.
+        log::info("inspect: reveal {}", file.string());
+        if (!options_.captureUi && options_.uiScript.empty()) {
+            (void)SDL_OpenURL(("file://" + file.parent_path().string()).c_str());
+        }
+    };
+    h.copy = [](const std::string& text) { ImGui::SetClipboardText(text.c_str()); };
+    h.canvasPixels = [this] { return std::pair<int, int>{static_cast<int>(renderWidth_), static_cast<int>(renderHeight_)}; };
+}
+
+// --capture-ui-open for Inspect (ADR-2368): `inspect-demo:<stage>` runs the D1 acceptance demo up to <stage> (outline,
+// search, asset, select-all, node, reveal) and logs every step; `inspect-bottom:stems` brings the Stems tab forward;
+// `palette:<query>` opens Go to Anything with the query typed, shortly before the capture.
+void Application::serviceInspectCapture() {
+    if (!options_.captureUi || options_.captureUiOpen.empty() || inspect_ == nullptr) {
+        return;
+    }
+    static const std::array<std::string_view, 6> kStages{"outline", "search", "asset", "select-all", "node", "reveal"};
+    for (const std::string& what : options_.captureUiOpen) {
+        if (what == "inspect-bottom:stems" && store_->session.projectOpen() && shellFrames_ % 30 == 0) {
+            inspect_->showBottom(ui::inspect::InspectWorkspace::Bottom::Stems);
+        } else if (what.starts_with("inspect-demo:")) {
+            const std::string_view until = std::string_view(what).substr(13);
+            const auto last = std::find(kStages.begin(), kStages.end(), until);
+            if (last == kStages.end()) {
+                continue;
+            }
+            const int lastStage = static_cast<int>(last - kStages.begin());
+            runInspectDemo(lastStage);
+        }
+    }
+}
+
+// The D1 acceptance demo (plan section 11, Phase D1), scripted for the gate: each stage waits for what it needs, does
+// one thing a person would, and logs what Inspect then shows. Stops after `lastStage`, so a capture photographs it.
+void Application::runInspectDemo(int lastStage) {
+    if (inspectDemoStage_ > lastStage || !store_->session.projectOpen() ||
+        store_->workspace.current != ui::shell::WorkspaceId::Inspect) {
+        return;
+    }
+    ui::inspect::InspectModel& m = inspect_->model();
+    const std::string needle = "elder";
+    switch (inspectDemoStage_) {
+    case 0: { // the outline
+        if (!m.summaryKnown()) {
+            return;
+        }
+        const ui::inspect::OutlineTree& t = m.tree();
+        std::size_t parented = 0;
+        std::size_t depth = 0;
+        for (std::size_t i = 0; i < t.size(); ++i) {
+            const std::size_t d = t.ancestors(i).size();
+            parented += d > 0 ? 1 : 0;
+            depth = std::max(depth, d);
+        }
+        std::string kinds;
+        for (const auto& [kind, n] : t.kindCounts()) {
+            kinds += fmt::format("{} {}, ", kind, n);
+        }
+        log::info("inspect-demo: 1 outline: {} nodes in their hierarchy ({} roots, {} under a parent, depth {}); {}",
+                  t.size(), t.roots().size(), parented, depth, kinds);
+        ++inspectDemoStage_;
+        return;
+    }
+    case 1: { // search
+        if (!inspectDemoWaiting_) {
+            inspect_->setOutlineSearch(needle);
+            const auto rows = m.tree().rows(inspect_->outlineView());
+            log::info("inspect-demo: 2 search: outline search '{}' matches {} node name(s); searching assets for it",
+                      needle, rows.size());
+            inspect_->searchAssets(needle);
+            inspectDemoWaiting_ = true;
+            return;
+        }
+        if (m.assetsFor() != needle || m.assetsPending()) {
+            return;
+        }
+        std::string names;
+        for (const ui::inspect::AssetRow& r : m.assets().rows) {
+            names += fmt::format("{} ({}, {}); ", r.name, r.type, r.source);
+            if (inspectDemoAsset_.empty() && r.type == "model") {
+                inspectDemoAsset_ = r.id;
+            }
+        }
+        log::info("inspect-demo: 2 search: {} asset(s) match '{}': {}", m.assets().rows.size(), needle, names);
+        inspectDemoWaiting_ = false;
+        ++inspectDemoStage_;
+        return;
+    }
+    case 2: { // open the asset
+        if (inspectDemoAsset_.empty()) {
+            log::error("inspect-demo: no model asset matches '{}'", needle);
+            inspectDemoStage_ = 99;
+            return;
+        }
+        if (!inspectDemoWaiting_) {
+            inspect_->openAsset(inspectDemoAsset_);
+            inspectDemoWaiting_ = true;
+            return;
+        }
+        if (!m.usedBy().known || !m.assetDetail()) {
+            return;
+        }
+        const auto& users = m.usedBy().nodes;
+        std::string first;
+        for (std::size_t i = 0; i < users.size() && i < 5; ++i) {
+            first += users[i] + " ";
+        }
+        log::info("inspect-demo: 3 asset: {} ({}, {}); used by {} node(s): {}...; scene document reads {}",
+                  m.assetDetail()->id, m.assetDetail()->type,
+                  m.assetDetail()->hasManifest ? "import record" : "no import record", users.size(), first,
+                  m.documentReads());
+        inspectDemoWaiting_ = false;
+        ++inspectDemoStage_;
+        return;
+    }
+    case 3: { // select all users
+        std::vector<ui::SelectionRef> refs;
+        for (const std::string& n : m.usedBy().nodes) {
+            refs.push_back({ui::SelectionRef::Kind::Node, n});
+        }
+        store_->select(std::move(refs));
+        store_->inspect({ui::studio::InspectedSubject::Kind::Asset, {}, inspectDemoAsset_, {}});
+        store_->syncSelection();
+        const ui::WorldSelection legacy = ui::worldSelectionOf(store_->workspace.project);
+        log::info("inspect-demo: 4 select all: {} node(s) selected; world editor {} ; legacy World panel shows '{}'",
+                  store_->workspace.project.selection.size(), panel_->editor.selection.size(), legacy.name);
+        ++inspectDemoStage_;
+        return;
+    }
+    case 4: { // select one: the inspector shows its asset
+        if (!inspectDemoWaiting_) {
+            if (m.usedBy().nodes.empty()) {
+                inspectDemoStage_ = 99;
+                return;
+            }
+            store_->select({{ui::SelectionRef::Kind::Node, m.usedBy().nodes.front()}});
+            inspectDemoWaiting_ = true;
+            return;
+        }
+        if (!m.nodeFacts() || !m.nodeAsset()) {
+            return;
+        }
+        log::info("inspect-demo: 5 select one: '{}' -- the inspector shows its asset {} ({}): {}",
+                  m.nodeFacts()->name, m.nodeAsset()->id, m.nodeFacts()->asset,
+                  m.nodeAsset()->id == inspectDemoAsset_ ? "the asset that was opened" : "ANOTHER asset");
+        inspectDemoWaiting_ = false;
+        ++inspectDemoStage_;
+        return;
+    }
+    case 5: { // reveal (logged, never opened in a gate)
+        if (m.nodeAsset() && inspect_->host.reveal) {
+            inspect_->host.reveal(m.nodeAsset()->path);
+        }
+        log::info("inspect-demo: 6 reveal: logged above; Finder not opened (capture)");
+        ++inspectDemoStage_;
+        return;
+    }
+    default: return;
     }
 }
 
@@ -1764,6 +1974,12 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
         host.accountMenu.opened = [this] { claudeAccounts_->checkAll(); };
     }
     host.menuExtension = [this](std::string_view menu, int section) { panel_->drawMenuExtension(menu, section); };
+    // ADR-2365: the world editor is read-only while Inspect is the workspace (no gizmo, no placement, no writing edit).
+    panel_->editor.readOnly = inspectReadOnly();
+    if (inspect_ != nullptr) {
+        inspect_->update(std::chrono::steady_clock::now());
+        serviceInspectCapture();
+    }
     host.drawAdvanced = [this, &stats](ImGuiID dockspace, bool rebuild) {
         panel_->drawAdvanced(*engine_, stats, dockspace, rebuild);
     };
@@ -1772,6 +1988,10 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
         host.drawWorkspace = [this](ui::shell::WorkspaceId id, ImGuiID dockspace, bool rebuild) {
             if (id == ui::shell::WorkspaceId::Create) {
                 create_->draw(dockspace, rebuild);
+                return true;
+            }
+            if (id == ui::shell::WorkspaceId::Inspect && inspect_ != nullptr) { // ADR-2365 (A3)
+                inspect_->draw(dockspace, rebuild);
                 return true;
             }
             // ADR-2275 (A1): Overview.
@@ -4706,6 +4926,14 @@ void Application::setViewportPose(const CameraPose& pose) {
         comp->setEditorCamera(next);
         return;
     }
+    if (inspectReadOnly()) {
+        // ADR-2365: the film's camera is a project value, and Inspect writes nothing. Reached only while an output
+        // forces the canvas onto the film (ensureFreeCamera moved every other case to the editor viewpoint).
+        if (panel_ != nullptr) {
+            panel_->setStatus("the canvas shows the film because an output is watching; Inspect does not move it");
+        }
+        return;
+    }
     if (auto* p = engine_->params().find("camera/position")) {
         if (auto* v = dynamic_cast<params::Parameter<glm::vec3>*>(p)) {
             v->setBase(pose.eye);
@@ -4731,6 +4959,19 @@ void Application::ensureFreeCamera(bool deliberate) {
     // lock ADR-386 added is still here and still correct -- it just is not in the way of navigating
     // any more, which was its entire cost.
     if (!effectiveViewportView().showsFilm()) {
+        return;
+    }
+    // ADR-2365: Inspect never moves the film's camera. A gesture there while the canvas shows the film switches to the
+    // editor viewpoint first, from the frame on screen; while an output forces the film, `setViewportPose` refuses.
+    if (inspectReadOnly()) {
+        if (!viewportView_.showsFilm()) {
+            return; // forced: setViewportPose refuses the move
+        }
+        viewportView_ = scene::ViewportView{scene::ViewportCamera::Editor, scene::kNoCamera};
+        applyViewportView();
+        if (panel_ != nullptr) {
+            panel_->setStatus("Inspect looks around from the editor viewpoint -- the film's camera is unchanged");
+        }
         return;
     }
     // The lock, and it is FIRST, before anything below mutates.
@@ -5297,6 +5538,22 @@ bool Application::handleEditorShortcut(const SDL_Event& event) {
     // ADR-2294: Cmd+Z, Cmd+Shift+Z, Cmd+Y, Cmd+X, Cmd+C, Cmd+V, Cmd+D, Cmd+A and Cmd+Shift+A are Studio commands now
     // (ui/shell/command_table.cpp), dispatched through the registry before this runs and bound to the same
     // `EditSystem::execute`. What stays here is the world editor's own: grouping and the viewport's tool keys.
+    // ADR-2365: in Inspect the editor is read-only, and of its keys only F (frame the selection) and Shift-F (frame
+    // everything) remain: they move Studio's own viewpoint, never the project.
+    if (editor.readOnly) {
+        if (command || event.key.repeat || event.key.key != SDLK_F) {
+            return false;
+        }
+        if (shift) {
+            frameAllRequested_ = true;
+            return true;
+        }
+        if (editor.selection.empty()) {
+            return false;
+        }
+        panel_->editPanel.frameSelectionRequested = true;
+        return true;
+    }
     if (command) {
         switch (event.key.key) {
         case SDLK_G:
@@ -6890,6 +7147,26 @@ int Application::runLive() {
                                                     std::max(bounds.radius(), 0.5f),
                                                     engine_->scene().camera.effectiveFovY()));
                         log::info("viewport: framed {} object(s)", panel_->editor.selection.size());
+                    }
+                }
+            }
+            // ADR-2365: Shift-F, or Inspect's "Frame all": everything with bounds.
+            if (frameAllRequested_) {
+                frameAllRequested_ = false;
+                if (auto* composition = engine_->composition()) {
+                    std::vector<std::string> all;
+                    all.reserve(composition->nodes().size());
+                    for (const auto& n : composition->nodes()) {
+                        if (n && n->parent.empty()) {
+                            all.push_back(n->name);
+                        }
+                    }
+                    const scene::WorldBounds bounds = ui::selectionBounds(*composition, all);
+                    if (bounds.valid) {
+                        ensureFreeCamera();
+                        setViewportPose(frameSphere(viewportPose(), bounds.centre(), std::max(bounds.radius(), 0.5f),
+                                                    engine_->scene().camera.effectiveFovY()));
+                        log::info("viewport: framed all ({} root object(s))", all.size());
                     }
                 }
             }

@@ -232,7 +232,7 @@ std::size_t enforceCanvasCentre(ImGuiID dockspace, const EditorLayout& layout) {
 
 CanvasRect drawCanvasWindow(std::uint64_t texture, std::uint32_t centreNode,
                             const std::function<void(const CanvasRect&, const PreviewFrame&)>& overlay,
-                            const CanvasPlacement& placement, std::uint32_t outsideColour) {
+                            const CanvasPlacement& placement, std::uint32_t outsideColour, const char* windowName) {
     CanvasRect rect;
     if (centreNode != 0) {
         ImGui::SetNextWindowDockID(centreNode, ImGuiCond_FirstUseEver);
@@ -240,7 +240,7 @@ CanvasRect drawCanvasWindow(std::uint64_t texture, std::uint32_t centreNode,
     // No padding and no scrolling: the image is the window, edge to edge. Padding here would show
     // as a band of panel colour around the world that resizes with the theme.
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-    const bool open = ImGui::Begin(kCanvasWindow.data(), nullptr,
+    const bool open = ImGui::Begin(windowName != nullptr ? windowName : kCanvasWindow.data(), nullptr,
                                    ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
                                        ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoNavFocus);
     ImGui::PopStyleVar();

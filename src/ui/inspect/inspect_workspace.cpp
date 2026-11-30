@@ -1,0 +1,990 @@
+#include "ui/inspect/inspect_workspace.hpp"
+
+#include "core/log.hpp"
+#include "ui/inspect/selection_logic.hpp"
+#include "ui/kit/fonts.hpp"
+#include "ui/kit/icons.hpp"
+#include "ui/kit/widgets.hpp"
+#include "ui/theme.hpp"
+
+#include <fmt/format.h>
+#include <imgui.h>
+#include <imgui_internal.h>
+
+#include <cstdio>
+
+#include <algorithm>
+
+namespace avgen::ui::inspect {
+
+namespace {
+
+constexpr const char* kOutlineWindow = "Outline###inspect.outline";
+constexpr const char* kInspectorWindow = "Inspector###inspect.inspector";
+constexpr const char* kAssetsWindow = "Assets###inspect.assets";
+constexpr const char* kStemsWindow = "Stems###inspect.stems";
+constexpr const char* kCanvasWindowName = "Viewport###inspect.canvas";
+
+using Subject = studio::InspectedSubject;
+
+void muted(std::string_view text, bool wrap = false) {
+    ImGui::PushStyleColor(ImGuiCol_Text, palette().textMuted);
+    if (wrap) {
+        ImGui::PushTextWrapPos(0.0f);
+    }
+    ImGui::TextUnformatted(text.data(), text.data() + text.size());
+    if (wrap) {
+        ImGui::PopTextWrapPos();
+    }
+    ImGui::PopStyleColor();
+}
+
+void heading(std::string_view text) {
+    kit::StrongScope strong;
+    ImGui::TextUnformatted(text.data(), text.data() + text.size());
+}
+
+// A fact row: the label muted, the value beside it, wrapped.
+void fact(std::string_view label, std::string_view value) {
+    muted(label);
+    ImGui::SameLine(150.0f);
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextUnformatted(value.data(), value.data() + value.size());
+    ImGui::PopTextWrapPos();
+}
+
+void notInBuild(std::string_view label) {
+    muted(label);
+    ImGui::SameLine(150.0f);
+    ImGui::PushStyleColor(ImGuiCol_Text, palette().textDisabled);
+    ImGui::TextUnformatted("not in this build");
+    ImGui::PopStyleColor();
+}
+
+void sectionGap() {
+    ImGui::Dummy(ImVec2(0.0f, 4.0f));
+    ImGui::Separator();
+    ImGui::Dummy(ImVec2(0.0f, 2.0f));
+}
+
+bool beginRegion(const char* name, bool* visible) {
+    ImGuiWindowClass cls;
+    cls.DockNodeFlagsOverrideSet = ImGuiDockNodeFlags_NoWindowMenuButton;
+    ImGui::SetNextWindowClass(&cls);
+    const bool open = ImGui::Begin(name, nullptr, ImGuiWindowFlags_NoCollapse);
+    if (visible != nullptr) {
+        *visible = open && !ImGui::IsWindowCollapsed();
+    }
+    return open;
+}
+
+PickModifier modifierNow() {
+    const ImGuiIO& io = ImGui::GetIO();
+    if (io.KeySuper || io.KeyCtrl) {
+        return PickModifier::Toggle;
+    }
+    if (io.KeyShift) {
+        return PickModifier::Add;
+    }
+    return PickModifier::Replace;
+}
+
+const char* viewLabel(const scene::ViewportView& v, const std::vector<scene::CameraRig>& rigs, bool forced) {
+    static std::string label;
+    if (forced || v.showsFilm()) {
+        label = forced ? "Film (an output is watching)" : "Film camera";
+    } else if (v.mode == scene::ViewportCamera::Editor) {
+        label = "Editor viewpoint";
+    } else {
+        label = "Through: (gone)";
+        for (const scene::CameraRig& r : rigs) {
+            if (r.id == v.camera) {
+                label = "Through: " + r.name;
+            }
+        }
+    }
+    return label.c_str();
+}
+
+} // namespace
+
+InspectWorkspace::InspectWorkspace(session::SessionClient& client, studio::StudioStore& store)
+    : model_(client, store), store_(&store) {}
+
+void InspectWorkspace::update(Clock::time_point now) {
+    ++frame_;
+    if (store_->workspace.generation != generation_) {
+        generation_ = store_->workspace.generation;
+        view_ = OutlineView{};
+        search_[0] = '\0';
+        assetSearch_[0] = '\0';
+        scrollTo_.clear();
+        status_.clear();
+    }
+    const bool current = store_->workspace.current == shell::WorkspaceId::Inspect;
+    // Go to's finder runs from any workspace, for the frames the palette asks.
+    const bool finding = frame_ <= findAskedFrame_ + 1;
+    if (!current && !finding) {
+        return;
+    }
+    Visible v = current ? visible_ : Visible{};
+    model_.update(now, v);
+}
+
+void InspectWorkspace::revealNode(const std::string& node) {
+    store_->select({SelectionRef{SelectionRef::Kind::Node, node}});
+    (void)store_->setWorkspace(shell::WorkspaceId::Inspect);
+    scrollTo_ = node;
+}
+
+void InspectWorkspace::openAsset(const std::string& id) {
+    store_->inspect(Subject{Subject::Kind::Asset, {}, id, {}});
+    (void)store_->setWorkspace(shell::WorkspaceId::Inspect);
+    bottomWanted_ = Bottom::Assets;
+}
+
+void InspectWorkspace::setOutlineSearch(const std::string& text) {
+    std::snprintf(search_, sizeof(search_), "%s", text.c_str());
+    view_.search = search_;
+}
+
+void InspectWorkspace::searchAssets(const std::string& text) {
+    std::snprintf(assetSearch_, sizeof(assetSearch_), "%s", text.c_str());
+    model_.setAssetQuery(assetSearch_, Clock::now() - InspectModel::kSearchDebounce);
+    assetScope_ = AssetScope::All;
+    bottomWanted_ = Bottom::Assets;
+}
+
+// ---- layout ------------------------------------------------------------------------------------------------------
+
+void InspectWorkspace::buildLayout(ImGuiID dockspace) {
+    ImGui::DockBuilderRemoveNode(dockspace);
+    ImGui::DockBuilderAddNode(dockspace, ImGuiDockNodeFlags_DockSpace);
+    ImGui::DockBuilderSetNodeSize(dockspace, ImGui::GetMainViewport()->WorkSize);
+    ImGuiID centre = dockspace;
+    ImGuiID left = 0;
+    ImGuiID right = 0;
+    ImGuiID bottom = 0;
+    ImGui::DockBuilderSplitNode(centre, ImGuiDir_Left, 0.20f, &left, &centre);
+    ImGui::DockBuilderSplitNode(centre, ImGuiDir_Right, 0.28f, &right, &centre);
+    ImGui::DockBuilderSplitNode(centre, ImGuiDir_Down, 0.30f, &bottom, &centre);
+    ImGui::DockBuilderDockWindow(kOutlineWindow, left);
+    ImGui::DockBuilderDockWindow(kInspectorWindow, right);
+    ImGui::DockBuilderDockWindow(kCanvasWindowName, centre);
+    ImGui::DockBuilderDockWindow(kAssetsWindow, bottom);
+    ImGui::DockBuilderDockWindow(kStemsWindow, bottom);
+    ImGui::DockBuilderFinish(dockspace);
+}
+
+void InspectWorkspace::draw(ImGuiID dockspace, bool rebuildLayout) {
+    const ImGuiDockNode* node = ImGui::DockBuilderGetNode(dockspace);
+    if (rebuildLayout || node == nullptr || (node->IsLeafNode() && node->Windows.Size == 0)) {
+        buildLayout(dockspace);
+    }
+    store_->syncSelection();
+    // A selection made elsewhere (the viewport, Go to, a used-by row) is revealed in the outline.
+    if (store_->workspace.project.selectionVersion != seenSelection_) {
+        seenSelection_ = store_->workspace.project.selectionVersion;
+        const SelectionRef& primary = store_->workspace.project.selection.primaryRef();
+        if (primary.kind == SelectionRef::Kind::Node && !primary.name.empty()) {
+            scrollTo_ = primary.name;
+        }
+    }
+    // F and Shift-F are the application's viewport keys (handleEditorShortcut), the same call as the buttons.
+    Visible v;
+    if (host.drawCanvas) {
+        // Docked by name in buildLayout, so no node id is needed here.
+        host.drawCanvas(0, [this](const CanvasRect& image) { drawViewportOverlay(image); });
+    }
+    bool shown = false;
+    if (beginRegion(kOutlineWindow, &shown)) {
+        v.outline = shown;
+        drawOutline();
+    }
+    ImGui::End();
+    if (beginRegion(kInspectorWindow, &shown)) {
+        v.inspector = shown;
+        drawInspector();
+    }
+    ImGui::End();
+    if (bottomWanted_ == Bottom::Assets) {
+        ImGui::SetNextWindowFocus();
+    }
+    if (beginRegion(kAssetsWindow, &shown)) {
+        v.assets = shown;
+        drawAssets();
+    }
+    ImGui::End();
+    if (bottomWanted_ == Bottom::Stems) {
+        ImGui::SetNextWindowFocus();
+    }
+    if (beginRegion(kStemsWindow, &shown)) {
+        v.stems = shown;
+        drawStems();
+    }
+    ImGui::End();
+    bottomWanted_.reset();
+    visible_ = v;
+}
+
+// ---- the viewport's toolbar and overlay ----------------------------------------------------------------------------
+
+void InspectWorkspace::drawViewportOverlay(const CanvasRect& image) {
+    // "Where in frame?": the probe's rectangle over the picture, for the node it was asked about.
+    if (const auto& p = model_.probe(); p && p->known && p->onScreen) {
+        const SelectionRef& primary = store_->workspace.project.selection.primaryRef();
+        if (primary.name == model_.probeNode()) {
+            ImDrawList* list = ImGui::GetWindowDrawList();
+            const ImVec2 a(image.x + std::clamp(p->left, 0.0f, 1.0f) * image.width,
+                           image.y + std::clamp(p->top, 0.0f, 1.0f) * image.height);
+            const ImVec2 b(image.x + std::clamp(p->right, 0.0f, 1.0f) * image.width,
+                           image.y + std::clamp(p->bottom, 0.0f, 1.0f) * image.height);
+            list->AddRect(a, b, palette().accent, 0.0f, 0, 2.0f);
+            list->AddText(ImVec2(a.x + 4.0f, std::max(image.y, a.y - ImGui::GetTextLineHeight() - 2.0f)),
+                          palette().accent, ("in frame: " + primary.name).c_str());
+        }
+    }
+    // The toolbar: the viewpoint menu (Editor / Film / Through), frame selection and frame all. Studio-owned: no
+    // Session call, never camera.set or camera.frame_node.
+    ImGui::SetCursorScreenPos(ImVec2(image.x + 8.0f, image.y + 8.0f));
+    const std::vector<scene::CameraRig> rigs = host.rigs ? host.rigs() : std::vector<scene::CameraRig>{};
+    const scene::ViewportView v = host.view ? host.view() : scene::ViewportView{};
+    const bool forced = host.viewForced && host.viewForced();
+    ImGui::PushStyleColor(ImGuiCol_Button, palette().raised);
+    if (ImGui::SmallButton(fmt::format("{} {}", viewLabel(v, rigs, forced), kit::icon::kChevronDown).c_str())) {
+        ImGui::OpenPopup("inspect-viewpoint");
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("What the viewport shows. Looking around Inspect never moves the film's camera: in the "
+                          "film's own view, a drag or F switches to the editor viewpoint first.");
+    }
+    if (ImGui::BeginPopup("inspect-viewpoint")) {
+        if (ImGui::MenuItem("Editor viewpoint", nullptr, v.mode == scene::ViewportCamera::Editor) && host.setView) {
+            host.setView({scene::ViewportCamera::Editor, scene::kNoCamera});
+        }
+        if (ImGui::MenuItem("Film camera", nullptr, v.showsFilm()) && host.setView) {
+            host.setView({});
+        }
+        if (ImGui::BeginMenu("Through", !rigs.empty())) {
+            for (const scene::CameraRig& rig : rigs) {
+                const bool on = v.mode == scene::ViewportCamera::Through && v.camera == rig.id;
+                if (ImGui::MenuItem(rig.name.c_str(), nullptr, on) && host.setView) {
+                    host.setView({scene::ViewportCamera::Through, rig.id});
+                }
+            }
+            ImGui::EndMenu();
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::SameLine();
+    const bool any = !store_->workspace.project.selection.empty();
+    ImGui::BeginDisabled(!any);
+    if (ImGui::SmallButton("Frame  F") && host.frame) {
+        host.frame(false);
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Frame all  Shift+F") && host.frame) {
+        host.frame(true);
+    }
+    ImGui::PopStyleColor();
+}
+
+// ---- the outline ---------------------------------------------------------------------------------------------------
+
+void InspectWorkspace::drawOutline() {
+    if (!store_->session.projectOpen()) {
+        kit::emptyState(kit::icon::kInspect, "No project", "Open a project to inspect its scene.");
+        return;
+    }
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::InputTextWithHint("##outline-search", "Search nodes", search_, sizeof(search_))) {
+        view_.search = search_;
+    }
+    const OutlineTree& tree = model_.tree();
+    // Kind chips, from the kinds present.
+    for (const auto& [kind, count] : tree.kindCounts()) {
+        const bool on = view_.kinds.contains(kind);
+        const std::string label = fmt::format("{} {}", kind, withCommas(count));
+        if (kit::chip(("kind-" + kind).c_str(), label, on ? palette().selected : 0,
+                      on ? palette().text : palette().textMuted, "Show only this kind (click again to clear)")) {
+            if (on) {
+                view_.kinds.erase(kind);
+            } else {
+                view_.kinds.insert(kind);
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::GetContentRegionAvail().x < 90.0f) {
+            ImGui::NewLine();
+        }
+    }
+    ImGui::NewLine();
+
+    if (!model_.summaryKnown()) {
+        if (const auto& e = model_.summaryError()) {
+            if (e->code == ai::ToolErrorCode::Unavailable) {
+                muted("This scene has no named nodes.", true);
+            } else {
+                kit::errorBlock(ai::toolErrorCodeName(e->code), e->message, e->recovery);
+            }
+        } else {
+            muted("Reading the scene...");
+        }
+        return;
+    }
+    if (const auto& e = model_.summaryError()) {
+        muted("Showing the last good outline: " + e->message, true); // A3 4.5: stale, marked
+    }
+    if (tree.size() == 0) {
+        kit::emptyState(kit::icon::kInspect, "No scene in this project",
+                        "Ask an agent in Create, or add something in Edit.");
+        return;
+    }
+    const bool filtering = !view_.search.empty() || !view_.kinds.empty();
+    ImGui::SetNextItemOpen(view_.rootsOpen, ImGuiCond_Always);
+    const std::string header = fmt::format("Objects  {}###objects", withCommas(tree.size()));
+    view_.rootsOpen = ImGui::TreeNodeEx(header.c_str(), ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_NoTreePushOnOpen);
+    if (view_.rootsOpen || filtering) {
+        drawOutlineRows();
+    }
+    // Lights, cameras, the environment and the stems: the rest of what is in the scene.
+    const std::vector<InspectModel::LightRow>& lights = model_.lights();
+    if (ImGui::TreeNodeEx(fmt::format("Lights  {}###lights", lights.size()).c_str(), ImGuiTreeNodeFlags_SpanAvailWidth)) {
+        for (const InspectModel::LightRow& l : lights) {
+            if (l.derived) {
+                ImGui::PushStyleColor(ImGuiCol_Text, palette().textDisabled);
+                ImGui::TextUnformatted((l.name + "  (" + l.type + ", derived, read-only)").c_str());
+                ImGui::PopStyleColor();
+                continue;
+            }
+            const SelectionRef ref{SelectionRef::Kind::Light, l.name};
+            if (ImGui::Selectable((l.name + "##light").c_str(), store_->workspace.project.selection.contains(ref))) {
+                selectFromOutline(*store_, ref, modifierNow());
+            }
+        }
+        ImGui::TreePop();
+    }
+    const std::vector<scene::CameraRig> rigs = host.rigs ? host.rigs() : std::vector<scene::CameraRig>{};
+    if (ImGui::TreeNodeEx(fmt::format("Cameras  {}###cameras", rigs.size()).c_str(), ImGuiTreeNodeFlags_SpanAvailWidth)) {
+        for (const scene::CameraRig& rig : rigs) {
+            const SelectionRef ref{SelectionRef::Kind::Camera, rig.name};
+            if (ImGui::Selectable((rig.name + "##camera").c_str(), store_->workspace.project.selection.contains(ref))) {
+                selectFromOutline(*store_, ref, modifierNow());
+            }
+        }
+        ImGui::TreePop();
+    }
+    const bool envOn = store_->workspace.project.subject.kind == Subject::Kind::Element &&
+                       store_->workspace.project.subject.element == "environment";
+    if (ImGui::Selectable("Environment##env", envOn)) {
+        selectWorld(*store_, WorldSelection{WorldSelection::Kind::Environment, ""});
+    }
+    const std::string stems = fmt::format("Audio stems  {}##stems", model_.stems().size());
+    if (ImGui::Selectable(stems.c_str(), store_->workspace.project.subject.kind == Subject::Kind::Stem)) {
+        bottomWanted_ = Bottom::Stems;
+    }
+}
+
+void InspectWorkspace::drawOutlineRows() {
+    const OutlineTree& tree = model_.tree();
+    if (!scrollTo_.empty() && view_.search.empty() && view_.kinds.empty()) {
+        tree.reveal(scrollTo_, view_);
+    }
+    const std::vector<OutlineTree::Row> rows = tree.rows(view_);
+    const bool filtering = !view_.search.empty() || !view_.kinds.empty();
+    if (filtering && rows.empty()) {
+        muted(fmt::format("No node named \"{}\".", view_.search), true);
+        if (!view_.search.empty() && ImGui::SmallButton("Search assets for it")) {
+            std::snprintf(assetSearch_, sizeof(assetSearch_), "%s", view_.search.c_str());
+            model_.setAssetQuery(view_.search, Clock::now());
+            assetScope_ = AssetScope::All;
+            bottomWanted_ = Bottom::Assets;
+        }
+        return;
+    }
+    if (filtering) {
+        muted(fmt::format("{} of {} nodes", withCommas(rows.size()), withCommas(tree.size())));
+    }
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float rowH = ImGui::GetTextLineHeightWithSpacing();
+    const float listH = std::max(rowH * 4.0f, ImGui::GetContentRegionAvail().y * 0.70f);
+    if (!ImGui::BeginChild("##outline-rows", ImVec2(0.0f, listH), ImGuiChildFlags_None)) {
+        ImGui::EndChild();
+        return;
+    }
+    // Scroll a revealed selection into view.
+    if (!scrollTo_.empty()) {
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            if (rows[i].type == OutlineTree::Row::Type::Node && tree.node(rows[i].node).name == scrollTo_) {
+                const float y = static_cast<float>(i) * rowH;
+                const float top = ImGui::GetScrollY();
+                const float h = ImGui::GetWindowHeight();
+                if (y < top || y + rowH > top + h) {
+                    ImGui::SetScrollY(std::max(0.0f, y - h * 0.4f));
+                }
+                break;
+            }
+        }
+        scrollTo_.clear();
+    }
+    const studio::ProjectWorkspaceState& state = store_->workspace.project;
+    ImGuiListClipper clipper; // only the visible rows are drawn: 1,281 nodes cost a screenful
+    clipper.Begin(static_cast<int>(rows.size()), rowH);
+    rowsDrawn_ = 0;
+    while (clipper.Step()) {
+        for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+            const OutlineTree::Row& r = rows[static_cast<std::size_t>(i)];
+            ++rowsDrawn_;
+            ImGui::PushID(i);
+            const float indent = static_cast<float>(r.depth) * style.IndentSpacing;
+            if (r.type == OutlineTree::Row::Type::More) {
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + indent + style.IndentSpacing);
+                const std::string label = fmt::format("Show {} more of {}", std::min(r.remaining, kLazyChildren),
+                                                      withCommas(r.remaining));
+                if (ImGui::SmallButton(label.c_str())) {
+                    const std::string& parent = tree.node(r.node).name;
+                    std::size_t& shown = view_.shown[parent];
+                    shown = std::max(shown, kLazyChildren) + kLazyChildren;
+                }
+                ImGui::PopID();
+                continue;
+            }
+            const NodeRow& n = tree.node(r.node);
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + indent);
+            if (r.childCount > 0) {
+                if (ImGui::ArrowButton("##open", r.open ? ImGuiDir_Down : ImGuiDir_Right)) {
+                    if (r.open) {
+                        view_.open.erase(n.name);
+                    } else {
+                        view_.open.insert(n.name);
+                    }
+                }
+                ImGui::SameLine();
+            } else {
+                ImGui::Dummy(ImVec2(ImGui::GetFrameHeight(), rowH - style.ItemSpacing.y));
+                ImGui::SameLine();
+            }
+            const SelectionRef ref{SelectionRef::Kind::Node, n.name};
+            const bool selected = state.selection.contains(ref);
+            std::string label = n.name;
+            if (r.childCount > 0) {
+                label += fmt::format("  ({})", withCommas(r.childCount));
+            }
+            if (!n.visible) {
+                ImGui::PushStyleColor(ImGuiCol_Text, palette().textDisabled);
+            }
+            if (ImGui::Selectable((label + "##row").c_str(), selected, ImGuiSelectableFlags_AllowDoubleClick)) {
+                selectFromOutline(*store_, ref, modifierNow());
+                if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && host.frame) {
+                    host.frame(false);
+                }
+            }
+            if (!n.visible) {
+                ImGui::PopStyleColor();
+            }
+            if (ImGui::BeginPopupContextItem("##row-menu")) {
+                if (ImGui::MenuItem("Inspect")) {
+                    store_->select({ref});
+                }
+                if (ImGui::MenuItem("Frame", "F")) {
+                    store_->select({ref});
+                    if (host.frame) {
+                        host.frame(false);
+                    }
+                }
+                if (ImGui::MenuItem("Copy name") && host.copy) {
+                    host.copy(n.name);
+                }
+                ImGui::EndPopup();
+            }
+            // The kind (and, in a search, where it is), right-aligned and muted.
+            std::string right = n.kind;
+            if (filtering) {
+                if (const std::string crumb = tree.breadcrumb(r.node); !crumb.empty()) {
+                    right = crumb + " \xc2\xb7 " + right;
+                }
+            }
+            const float w = ImGui::CalcTextSize(right.c_str()).x;
+            ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - w - 4.0f));
+            muted(right);
+            ImGui::PopID();
+        }
+    }
+    clipper.End();
+    ImGui::EndChild();
+}
+
+// ---- the inspector frame -------------------------------------------------------------------------------------------
+
+void InspectWorkspace::drawInspector() {
+    const Subject& subject = store_->workspace.project.subject;
+    switch (subject.kind) {
+    case Subject::Kind::None:
+        kit::emptyState(kit::icon::kInspect, "Nothing selected", "Select something in the viewport or the outline.");
+        break;
+    case Subject::Kind::Scene: drawNodeInspector(subject.ref); break;
+    case Subject::Kind::Asset: drawAssetDetail(subject.id); break;
+    case Subject::Kind::Stem: drawStemDetail(subject.id); break;
+    case Subject::Kind::Element:
+        heading(subject.id.empty() ? subject.element : subject.id);
+        muted(subject.element);
+        sectionGap();
+        muted("An element of the flattened scene. Its parameters are in the World panel's Inspector (Advanced), and "
+              "editing arrives with the Edit workspace.",
+              true);
+        break;
+    case Subject::Kind::Result:
+        muted("A result: shown in Create.", true);
+        break;
+    }
+    if (!status_.empty()) {
+        sectionGap();
+        muted(status_, true);
+    }
+}
+
+void InspectWorkspace::drawHandoffs(const std::string& id, const std::string& file, const std::string& reference,
+                                    bool editable) {
+    sectionGap();
+    // Edit: A5's property sections and the Edit workspace (Phase E). A stub until then, with why.
+    const session::Gate edit{session::GateState::Disabled, "Editing arrives with the Edit workspace",
+                             "in a later build"};
+    (void)kit::gatedButton("Edit", editable ? edit : edit);
+    ImGui::SameLine();
+    const session::Gate ask = host.askArtAgent ? session::Gate::ok()
+                                               : session::Gate{session::GateState::Disabled, "No assistant in this session", {}};
+    if (kit::gatedButton("Ask the art agent", ask) && host.askArtAgent) {
+        host.askArtAgent(reference);
+    }
+    const session::Gate reveal = file.empty() ? session::Gate{session::GateState::Disabled, "No file on disk", {}}
+                                              : session::Gate::ok();
+    if (kit::gatedButton("Reveal file", reveal) && host.reveal) {
+        host.reveal(file);
+        status_ = "Revealed " + file;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Copy id") && host.copy) {
+        host.copy(id);
+        status_ = "Copied " + id;
+    }
+}
+
+void InspectWorkspace::drawNodeInspector(const SelectionRef& ref) {
+    const studio::ProjectWorkspaceState& state = store_->workspace.project;
+    if (ref.kind == SelectionRef::Kind::Light) {
+        heading(ref.name);
+        muted("light");
+        for (const InspectModel::LightRow& l : model_.lights()) {
+            if (l.name == ref.name) {
+                fact("type", l.type);
+            }
+        }
+        drawHandoffs(ref.name, {}, "light '" + ref.name + "'", false);
+        return;
+    }
+    if (ref.kind == SelectionRef::Kind::Camera) {
+        heading(ref.name);
+        muted("camera");
+        if (host.rigs && host.setView) {
+            for (const scene::CameraRig& rig : host.rigs()) {
+                if (rig.name == ref.name && ImGui::Button("Look through it")) {
+                    host.setView({scene::ViewportCamera::Through, rig.id});
+                }
+            }
+        }
+        drawHandoffs(ref.name, {}, "camera '" + ref.name + "'", false);
+        return;
+    }
+    // Header at once, from the summary; facts fill in.
+    const OutlineTree& tree = model_.tree();
+    const auto index = tree.find(ref.name);
+    heading(ref.name);
+    if (index) {
+        const NodeRow& n = tree.node(*index);
+        ImGui::SameLine();
+        (void)kit::chip("kind", n.kind, 0, palette().textMuted);
+        if (const std::string crumb = tree.breadcrumb(*index); !crumb.empty()) {
+            muted("in " + crumb);
+        }
+        if (!n.visible) {
+            muted("hidden");
+        }
+    }
+    if (state.selection.size() > 1) {
+        muted(fmt::format("and {} more selected", state.selection.size() - 1));
+    }
+    sectionGap();
+    const auto& facts = model_.nodeFacts();
+    if (!facts) {
+        if (const auto& e = model_.nodeError()) {
+            kit::errorBlock(ai::toolErrorCodeName(e->code), e->message, e->recovery);
+        } else {
+            muted("Reading...");
+        }
+        return;
+    }
+    heading("Facts");
+    if (facts->position) fact("position", vectorText(*facts->position));
+    if (facts->rotationDegrees) fact("rotation", vectorText(*facts->rotationDegrees) + " deg");
+    if (facts->scale) fact("scale", vectorText(*facts->scale));
+    if (facts->emissiveBoost) fact("emissive boost", fmt::format("{:.2f}", *facts->emissiveBoost));
+    if (facts->roughnessScale) fact("roughness scale", fmt::format("{:.2f}", *facts->roughnessScale));
+    if (facts->materialParts) fact("material parts", std::to_string(*facts->materialParts));
+    fact("parameters", std::to_string(facts->parameterCount));
+    std::string assetId;
+    std::string assetFile;
+    if (!facts->asset.empty()) {
+        const auto& a = model_.nodeAsset();
+        assetId = a ? a->id : facts->asset;
+        assetFile = a ? a->path : std::string{};
+        muted("asset");
+        ImGui::SameLine(150.0f);
+        const std::string shown = a && !a->name.empty() ? a->name : facts->asset;
+        if (ImGui::SmallButton((shown + "  " + kit::icon::kExternal).c_str())) {
+            store_->inspect(Subject{Subject::Kind::Asset, {}, assetId, {}});
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s\nOpen the asset's detail (nothing is loaded)", a ? a->path.c_str() : facts->asset.c_str());
+        }
+        if (a && !a->hasManifest) {
+            ImGui::SameLine();
+            muted(a->source == "project" ? "(no import record)" : "(external: no import record)");
+        }
+    }
+    // Materials (parameters, not glTF materials) and what drives the node.
+    if (const auto& m = model_.materials()) {
+        if (ImGui::TreeNodeEx(fmt::format("Materials ({})###materials", m->matched).c_str())) {
+            for (const MaterialRow& row : m->rows) {
+                fact(row.path, row.value);
+            }
+            if (m->matched > m->rows.size()) {
+                muted(fmt::format("{} more", m->matched - m->rows.size()));
+            }
+            ImGui::TreePop();
+        }
+    }
+    if (model_.drivenByKnown()) {
+        const auto& routes = model_.drivenBy();
+        if (ImGui::TreeNodeEx(fmt::format("Driven by ({})###driven", routes.size()).c_str(),
+                              routes.empty() ? ImGuiTreeNodeFlags_Leaf : ImGuiTreeNodeFlags_None)) {
+            for (const DrivenBy& d : routes) {
+                const std::string line = fmt::format("{} -> {}  ({} {:.2f}){}{}", d.source,
+                                                     d.target.substr(std::min(d.target.size(), ref.name.size() + 7)),
+                                                     d.op, d.amount, d.bound ? "" : "  unbound", d.enabled ? "" : "  off");
+                ImGui::TextUnformatted(line.c_str());
+            }
+            if (routes.empty()) {
+                muted("Nothing modulates this node.");
+            }
+            ImGui::TreePop();
+        }
+    }
+    // Where in frame? One render.probe, on request.
+    sectionGap();
+    const bool asking = model_.probePending();
+    ImGui::BeginDisabled(asking);
+    if (ImGui::Button(asking ? "Looking..." : "Where in frame?")) {
+        const auto px = host.canvasPixels ? host.canvasPixels() : std::pair<int, int>{0, 0};
+        model_.requestProbe(ref.name, px.first, px.second);
+    }
+    ImGui::EndDisabled();
+    if (model_.probeNode() == ref.name) {
+        if (const auto& p = model_.probe()) {
+            if (p->onScreen) {
+                muted(fmt::format("In frame, {:.0f}%..{:.0f}% across, {:.0f}%..{:.0f}% down; fills {:.0f}% of the "
+                                  "height (from {}). Outlined in the viewport.",
+                                  p->left * 100.0f, p->right * 100.0f, p->top * 100.0f, p->bottom * 100.0f,
+                                  p->heightFraction * 100.0f, p->rectangleFrom),
+                      true);
+            } else {
+                muted("Not in frame: " + (p->why.empty() ? std::string("outside the frame") : p->why), true);
+            }
+        } else if (!model_.probeError().empty()) {
+            muted(model_.probeError(), true);
+        }
+    }
+    std::string reference = "node '" + ref.name + "'";
+    if (!assetId.empty()) {
+        reference += " (asset " + assetId + ")";
+    }
+    drawHandoffs(ref.name, assetFile, reference, true);
+}
+
+void InspectWorkspace::drawAssetDetail(const std::string& id) {
+    const auto& d = model_.assetDetail();
+    if (!d) {
+        if (const auto& e = model_.assetDetailError()) {
+            if (e->code == ai::ToolErrorCode::NotFound) {
+                heading("Missing on disk");
+                muted(id, true);
+            } else {
+                kit::errorBlock(ai::toolErrorCodeName(e->code), e->message, e->recovery);
+            }
+        } else {
+            muted("Reading " + id + "...", true);
+        }
+        return;
+    }
+    heading(d->name.empty() ? d->id : d->name);
+    ImGui::SameLine();
+    (void)kit::chip("asset-kind", d->type.empty() ? "asset" : d->type, 0, palette().textMuted);
+    sectionGap();
+    for (const DetailLine& line : assetDetailLines(*d)) {
+        if (line.notInBuild) {
+            notInBuild(line.label);
+        } else {
+            fact(line.label, line.value);
+        }
+    }
+    // Used by: the gated fallback (one scene document read per scene revision, while this is open, never in a show).
+    sectionGap();
+    const InspectModel::UsedBy& users = model_.usedBy();
+    if (users.heldForShow) {
+        heading("Used by");
+        muted("Not read while a show is running.", true);
+    } else if (!users.known) {
+        heading("Used by");
+        muted(users.error.empty() ? std::string("Reading the scene...") : users.error, true);
+    } else {
+        heading(fmt::format("Used by {} node{}", withCommas(users.nodes.size()), users.nodes.size() == 1 ? "" : "s"));
+        if (!users.nodes.empty()) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Select all users")) {
+                std::vector<SelectionRef> refs;
+                refs.reserve(users.nodes.size());
+                for (const std::string& n : users.nodes) {
+                    refs.push_back({SelectionRef::Kind::Node, n});
+                }
+                store_->select(std::move(refs));
+                // The subject follows the selection; keep the asset open, as the person was looking at it.
+                store_->inspect(Subject{Subject::Kind::Asset, {}, id, {}});
+                status_ = fmt::format("Selected {} users", users.nodes.size());
+            }
+        }
+        const float rowH = ImGui::GetTextLineHeightWithSpacing();
+        if (ImGui::BeginChild("##users", ImVec2(0.0f, std::min(rowH * 10.0f, rowH * static_cast<float>(users.nodes.size()) + 4.0f)),
+                              ImGuiChildFlags_Borders)) {
+            ImGuiListClipper clipper;
+            clipper.Begin(static_cast<int>(users.nodes.size()), rowH);
+            while (clipper.Step()) {
+                for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+                    const std::string& n = users.nodes[static_cast<std::size_t>(i)];
+                    const SelectionRef ref{SelectionRef::Kind::Node, n};
+                    if (ImGui::Selectable(n.c_str(), store_->workspace.project.selection.contains(ref))) {
+                        store_->select({ref}); // and the inspector follows it
+                        if (host.frame) {
+                            host.frame(false);
+                        }
+                    }
+                }
+            }
+        }
+        ImGui::EndChild();
+    }
+    std::string reference = "asset " + d->id;
+    if (!d->sourceFile.empty()) {
+        reference += " (made with " + d->sourceTool + " from " + d->sourceFile + ")";
+    }
+    if (users.known && !users.nodes.empty()) {
+        reference += fmt::format(", used by {} node(s)", users.nodes.size());
+    }
+    drawHandoffs(d->id, d->path, reference, false);
+}
+
+void InspectWorkspace::drawStemDetail(const std::string& key) {
+    for (const StemFacts& s : model_.stems()) {
+        if (s.key != key) {
+            continue;
+        }
+        heading(s.label.empty() ? s.key : s.label);
+        muted("stem " + s.key);
+        sectionGap();
+        fact("role", s.role);
+        fact("file", s.path);
+        fact("duration", fmt::format("{:.2f} s", s.durationSeconds));
+        fact("format", fmt::format("{} Hz, {} ch", s.sampleRate, s.channels));
+        fact("peak", fmt::format("{:.3f}{}", s.peak, s.silent ? "  (silent)" : ""));
+        fact("offset", fmt::format("{:.3f} s", s.offsetSeconds));
+        fact("gain", fmt::format("{:.1f} dB", s.gainDb));
+        fact("signals", std::to_string(s.signalCount));
+        for (const std::string& d : s.diagnostics) {
+            muted(d, true);
+        }
+        drawHandoffs(s.key, s.path, "stem " + s.key, false);
+        return;
+    }
+    muted("This stem is no longer in the project.");
+}
+
+// ---- assets --------------------------------------------------------------------------------------------------------
+
+void InspectWorkspace::drawAssets() {
+    if (!store_->session.projectOpen()) {
+        kit::emptyState(kit::icon::kFolderOpen, "No project open", "Open a project to see its assets.");
+        return;
+    }
+    const kit::Segment scopes[] = {{"This project"}, {"All visible"}};
+    const int picked = kit::segmented("asset-scope", scopes, 2, assetScope_ == AssetScope::Project ? 0 : 1);
+    if (picked >= 0) {
+        assetScope_ = picked == 0 ? AssetScope::Project : AssetScope::All;
+    }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(220.0f);
+    if (ImGui::InputTextWithHint("##asset-search", "Search assets", assetSearch_, sizeof(assetSearch_))) {
+        model_.setAssetQuery(assetSearch_, Clock::now());
+    }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(130.0f);
+    if (ImGui::BeginCombo("##asset-kind", assetKind_.empty() ? "every kind" : assetKind_.c_str())) {
+        for (const char* k : {"", "model", "environment", "texture", "audio", "scene"}) {
+            if (ImGui::Selectable(*k ? k : "every kind", assetKind_ == k)) {
+                assetKind_ = k;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(model_.assetsPending());
+    if (ImGui::SmallButton("Refresh")) {
+        model_.refreshAssets();
+    }
+    ImGui::EndDisabled();
+    const AssetList& list = model_.assets();
+    std::vector<const AssetRow*> rows = assetsInScope(list, assetScope_);
+    if (!assetKind_.empty()) {
+        std::erase_if(rows, [&](const AssetRow* r) { return r->type != assetKind_; });
+    }
+    ImGui::SameLine();
+    muted(model_.assetsKnown()
+              ? assetCountLabel(rows.size(), list.rows.size(), list.totalVisible, assetScope_, InspectModel::kAssetLimit)
+              : std::string("Listing..."));
+    // What the engine does not report yet (programme 115's asset root): said, never faked.
+    if (!list.pagingKnown && list.totalVisible && *list.totalVisible > list.rows.size()) {
+        muted("Paging past the first 200: not in this build.");
+    }
+    if (!model_.assetsError().empty()) {
+        kit::errorBlock("", model_.assetsError(), "");
+        return;
+    }
+    if (model_.assetsKnown() && rows.empty()) {
+        if (assetScope_ == AssetScope::Project && model_.assetQuery().empty()) {
+            kit::emptyState(kit::icon::kFolderOpen, "No assets in this project yet",
+                            "Files this scene references from outside the project show under All visible. Import "
+                            "arrives with Edit; or ask the art agent in Create.");
+        } else {
+            muted("Nothing matches.");
+        }
+        return;
+    }
+    const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable |
+                                  ImGuiTableFlags_BordersInnerV;
+    if (!ImGui::BeginTable("##assets", 5, flags)) {
+        return;
+    }
+    ImGui::TableSetupScrollFreeze(0, 1);
+    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, 2.0f);
+    ImGui::TableSetupColumn("Kind", ImGuiTableColumnFlags_WidthFixed, 90.0f);
+    ImGui::TableSetupColumn("Ownership", ImGuiTableColumnFlags_WidthFixed, 90.0f);
+    ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed, 120.0f);
+    ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, 120.0f);
+    ImGui::TableHeadersRow();
+    const Subject& subject = store_->workspace.project.subject;
+    ImGuiListClipper clipper;
+    clipper.Begin(static_cast<int>(rows.size()));
+    while (clipper.Step()) {
+        for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+            const AssetRow& r = *rows[static_cast<std::size_t>(i)];
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            const bool open = subject.kind == Subject::Kind::Asset && subject.id == r.id;
+            // A click opens the detail. It never loads anything (A3 OQ-1).
+            if (ImGui::Selectable((r.name + "##" + r.id).c_str(), open, ImGuiSelectableFlags_SpanAllColumns)) {
+                store_->inspect(Subject{Subject::Kind::Asset, {}, r.id, {}});
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s", r.path.c_str());
+            }
+            ImGui::TableNextColumn();
+            muted(r.type);
+            ImGui::TableNextColumn();
+            muted(r.scope ? *r.scope : r.source);
+            ImGui::TableNextColumn();
+            if (r.bytes) {
+                ImGui::TextUnformatted(byteSize(*r.bytes).c_str());
+            } else {
+                ImGui::PushStyleColor(ImGuiCol_Text, palette().textDisabled);
+                ImGui::TextUnformatted("not in this build");
+                ImGui::PopStyleColor();
+            }
+            ImGui::TableNextColumn();
+            if (r.present) {
+                ImGui::TextUnformatted(*r.present ? "present" : "missing");
+            } else {
+                ImGui::PushStyleColor(ImGuiCol_Text, palette().textDisabled);
+                ImGui::TextUnformatted("not in this build");
+                ImGui::PopStyleColor();
+            }
+        }
+    }
+    ImGui::EndTable();
+}
+
+// ---- stems ---------------------------------------------------------------------------------------------------------
+
+void InspectWorkspace::drawStems() {
+    if (!model_.stemsKnown()) {
+        muted("Reading the stems...");
+        return;
+    }
+    const std::vector<StemFacts>& stems = model_.stems();
+    if (stems.empty()) {
+        kit::emptyState(kit::icon::kInfo, "No stems", "This project has no stems. Routes on stem.* read 0.");
+        return;
+    }
+    const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV;
+    if (!ImGui::BeginTable("##stems", 8, flags)) {
+        return;
+    }
+    ImGui::TableSetupScrollFreeze(0, 1);
+    ImGui::TableSetupColumn("Stem", ImGuiTableColumnFlags_WidthStretch, 1.5f);
+    ImGui::TableSetupColumn("Role", ImGuiTableColumnFlags_WidthFixed, 70.0f);
+    ImGui::TableSetupColumn("Level", ImGuiTableColumnFlags_WidthStretch, 1.5f);
+    ImGui::TableSetupColumn("Duration", ImGuiTableColumnFlags_WidthFixed, 80.0f);
+    ImGui::TableSetupColumn("Format", ImGuiTableColumnFlags_WidthFixed, 110.0f);
+    ImGui::TableSetupColumn("Peak", ImGuiTableColumnFlags_WidthFixed, 60.0f);
+    ImGui::TableSetupColumn("Gain", ImGuiTableColumnFlags_WidthFixed, 70.0f);
+    ImGui::TableSetupColumn("Signals", ImGuiTableColumnFlags_WidthFixed, 60.0f);
+    ImGui::TableHeadersRow();
+    const auto& levels = model_.stemLevels();
+    const Subject& subject = store_->workspace.project.subject;
+    for (const StemFacts& s : stems) {
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        const bool on = subject.kind == Subject::Kind::Stem && subject.id == s.key;
+        if (ImGui::Selectable(((s.label.empty() ? s.key : s.label) + "##" + s.key).c_str(), on,
+                              ImGuiSelectableFlags_SpanAllColumns)) {
+            store_->inspect(Subject{Subject::Kind::Stem, {}, s.key, {}});
+        }
+        ImGui::TableNextColumn();
+        muted(s.role);
+        ImGui::TableNextColumn();
+        const auto it = levels.find(s.key);
+        const float level = it != levels.end() ? static_cast<float>(std::clamp(it->second, 0.0, 1.0)) : 0.0f;
+        ImGui::ProgressBar(level, ImVec2(-1.0f, ImGui::GetTextLineHeight()), it != levels.end() ? "" : "--");
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(fmt::format("{:.1f} s", s.durationSeconds).c_str());
+        ImGui::TableNextColumn();
+        muted(fmt::format("{} Hz {} ch", s.sampleRate, s.channels));
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(fmt::format("{:.2f}", s.peak).c_str());
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(fmt::format("{:.1f} dB", s.gainDb).c_str());
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(std::to_string(s.signalCount).c_str());
+    }
+    ImGui::EndTable();
+    muted("Read-only. Editing stems is in Edit; their routes are in Advanced's Modulation panel.", true);
+}
+
+} // namespace avgen::ui::inspect

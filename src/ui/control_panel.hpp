@@ -383,6 +383,11 @@ public:
     // ADR-2294: the Advanced workspace's body -- the canvas and every legacy panel, unchanged -- docked into the
     // shell's `dockspace` for it. The menu bar and the status bar are the shell's.
     void drawAdvanced(app::Engine& engine, const FrameStats& stats, ImGuiID dockspace, bool rebuildLayout);
+    // ADR-2365: the Inspect workspace's viewport. The same picture, picking and camera as Advanced's canvas, in its own
+    // window ("Viewport###inspect.canvas") docked at `node`; the world editor runs read-only there (no gizmo, no
+    // placement) and draws the selection's outlines; `overlay` draws Inspect's toolbar and "Where in frame?" over the
+    // image rectangle.
+    void drawInspectCanvas(app::Engine& engine, ImGuiID node, const std::function<void(const CanvasRect&)>& overlay);
     // Binds this panel's menu items, declared in ui/shell/command_table.cpp, to what they do and when they can.
     void contributeCommands(shell::CommandRegistry& registry, app::Engine& engine);
     // The File menu's lists (Open Recent, Examples, Engineering Labs), drawn by the shell inside File.
