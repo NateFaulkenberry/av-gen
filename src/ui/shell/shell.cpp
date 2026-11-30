@@ -841,6 +841,12 @@ void StudioShell::drawPalette(ShellHost& host) {
     if (paletteWanted_) {
         paletteWanted_ = false;
         buffer[0] = '\0';
+        if (!paletteInitial_.empty()) {
+            const std::size_t n = std::min(paletteInitial_.size(), sizeof(buffer) - 1);
+            paletteInitial_.copy(buffer, n);
+            buffer[n] = '\0';
+            paletteInitial_.clear();
+        }
         paletteCursor_ = 0;
         ImGui::OpenPopup(popup);
         paletteOpen_ = true;
@@ -865,6 +871,13 @@ void StudioShell::drawPalette(ShellHost& host) {
     sources.recent = host.recentProjects;
     sources.help = host.helpTopics;
     sources.perform = host.store->workspace.current == WorkspaceId::Perform;
+    // ADR-2368: @ nodes and # assets come from Inspect's finder, asked every frame (it debounces).
+    if (const PaletteQuery q = parsePaletteQuery(buffer); (q.prefix == '@' || q.prefix == '#') && host.find) {
+        host.find(q.prefix, q.text);
+    }
+    if (host.found) {
+        sources.found = host.found();
+    }
     const std::vector<PaletteItem> items = paletteItems(buffer, sources, 12);
     if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) {
         paletteCursor_ = std::min(paletteCursor_ + 1, static_cast<int>(items.size()) - 1);
@@ -882,6 +895,9 @@ void StudioShell::drawPalette(ShellHost& host) {
         const char* glyph = item.kind == PaletteKind::Recent ? kit::icon::kFolderOpen
                             : item.kind == PaletteKind::Help ? kit::icon::kInfo
                             : item.kind == PaletteKind::NotYet ? kit::icon::kHeld
+                            : item.kind == PaletteKind::Node ? kit::icon::kInspect
+                            : item.kind == PaletteKind::Asset ? kit::icon::kFolderOpen
+                            : item.kind == PaletteKind::Info ? kit::icon::kSearch
                                                                : kit::icon::kCommand;
         const std::string row = std::string(glyph) + "  " + item.label;
         ImGui::BeginDisabled(!enabled);
@@ -921,7 +937,14 @@ void StudioShell::drawPalette(ShellHost& host) {
                     host.openHelp(item.id);
                 }
                 break;
-            case PaletteKind::NotYet: break;
+            case PaletteKind::Node:
+            case PaletteKind::Asset:
+                if (host.choose) {
+                    host.choose(item);
+                }
+                break;
+            case PaletteKind::NotYet:
+            case PaletteKind::Info: break;
             }
         }
     }

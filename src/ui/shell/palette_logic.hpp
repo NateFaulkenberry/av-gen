@@ -7,8 +7,11 @@
 //   (none)  commands (workspaces among them), then recent projects, then help topics
 //   >       commands only
 //   ?       help topics only
-//   @ # /   scene nodes, assets and parameters: not in this build yet (they arrive with Inspect, Phase D); the
-//           palette says so in one disabled row rather than showing nothing
+//   @       scene nodes (`scene.find_nodes`, debounced; ADR-2368): choosing one selects it and opens Inspect
+//   #       assets (`asset.search`, debounced): choosing one opens its detail in Inspect, never loads it
+//   /       parameters: not in this build yet; the palette says so in one disabled row rather than showing nothing
+//   The @ and # rows are found by Inspect (`PaletteFound`); with no finder (no project, no Inspect) they are the
+//   same disabled "not in this build" row.
 // A disabled command is listed greyed, with its gate's reason: "not now, because..." is part of being findable.
 // In Perform, only live-safe commands are listed, and nothing else.
 
@@ -22,7 +25,7 @@
 
 namespace avgen::ui::shell {
 
-enum class PaletteKind { Command, Recent, Help, NotYet };
+enum class PaletteKind { Command, Recent, Help, NotYet, Node, Asset, Info };
 
 struct PaletteItem {
     PaletteKind kind = PaletteKind::Command;
@@ -39,12 +42,24 @@ struct HelpTopic {
     std::string title;
 };
 
+// What Inspect found for the current @ or # query (ADR-2368). `prefix` and `forText` say which query the rows answer:
+// rows for an older text are still shown, marked as searching, until the new answer lands.
+struct PaletteFound {
+    bool available = false; // a finder is installed (a project is open)
+    bool pending = false;
+    char prefix = '\0';
+    std::string forText;
+    std::vector<PaletteItem> items; // kind Node or Asset
+    std::size_t matched = 0;        // all matches (the rows are capped)
+};
+
 struct PaletteSources {
     const CommandRegistry* commands = nullptr;
     GateContext gates;
     std::vector<std::filesystem::path> recent;
     std::vector<HelpTopic> help;
     bool perform = false; // only live-safe commands
+    PaletteFound found;   // @ nodes and # assets
 };
 
 struct PaletteQuery {

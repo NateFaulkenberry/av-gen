@@ -82,6 +82,12 @@ struct ShellHost {
     std::vector<HelpTopic> helpTopics;
     std::function<void(const std::filesystem::path&)> openRecent;
     std::function<void(const std::string& topic)> openHelp;
+    // ADR-2368: Inspect's finder for Go to's @ nodes and # assets. `find` is told the query every frame the palette
+    // shows one (the finder debounces); `found` is what it has; `choose` acts on a chosen row (select the node or open
+    // the asset, in Inspect). Unset: the @ and # rows say they need a project.
+    std::function<void(char prefix, const std::string& text)> find;
+    std::function<PaletteFound()> found;
+    std::function<void(const PaletteItem&)> choose;
     AssetRootFacts assets; // unknown until the engine reports them
     // The banners to show this frame, in order (empty: no strip, and the workspace takes the space).
     std::vector<ShellBanner> banners;
@@ -100,6 +106,11 @@ public:
     bool dispatch(ShellHost& host, const KeyChord& chord, const FocusState& focus);
 
     void openPalette() { paletteWanted_ = true; }
+    // Opens it with a query already typed (a capture photographs "@elder" this way).
+    void openPalette(std::string query) {
+        paletteWanted_ = true;
+        paletteInitial_ = std::move(query);
+    }
     void openSettings() { settingsOpen_ = true; }
     void toggleNotifications() { notificationsOpen_ = !notificationsOpen_; }
     // Opens the project bar's account menu on the next frame (a capture photographs it this way).
@@ -131,6 +142,7 @@ private:
     bool paletteWanted_ = false;
     bool paletteOpen_ = false;
     std::string paletteQuery_;
+    std::string paletteInitial_;
     int paletteCursor_ = 0;
     bool notificationsOpen_ = false;
     bool accountMenuWanted_ = false;

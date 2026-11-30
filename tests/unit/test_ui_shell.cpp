@@ -323,10 +323,33 @@ TEST_CASE("Go to Anything: prefixes, gates, recent projects and help", "[ui][she
     items = paletteItems(">tide", src);
     CHECK(items.empty()); // commands only
 
-    items = paletteItems("@elder", src);
+    items = paletteItems("@elder", src); // no finder (no project): one disabled row
     REQUIRE(items.size() == 1);
     CHECK(items.front().kind == PaletteKind::NotYet);
     CHECK_FALSE(items.front().gate.enabled());
+
+    // ADR-2368: with Inspect's finder, @ lists the nodes it found for this text; an older answer shows as searching.
+    src.found.available = true;
+    src.found.prefix = '@';
+    src.found.forText = "elder";
+    PaletteItem node;
+    node.kind = PaletteKind::Node;
+    node.id = "pop_0004";
+    node.label = "pop_0004";
+    src.found.items = {node};
+    src.found.matched = 3;
+    items = paletteItems("@elder", src);
+    REQUIRE(items.size() == 2);
+    CHECK(items[0].kind == PaletteKind::Node);
+    CHECK(items[1].kind == PaletteKind::Info); // "1 of 3 nodes shown"
+    items = paletteItems("@elders", src);
+    REQUIRE_FALSE(items.empty());
+    CHECK(items.front().kind == PaletteKind::Info); // searching for the new text
+    items = paletteItems("#elder", src);            // nothing found for # yet
+    REQUIRE(items.size() == 1);
+    CHECK(items.front().kind == PaletteKind::Info);
+    CHECK(paletteItems("/speed", src).front().kind == PaletteKind::NotYet); // parameters: not in this build
+    src.found = PaletteFound{};
 
     src.perform = true; // only live-safe commands, and nothing else
     for (const PaletteItem& i : paletteItems("", src, 500)) {
