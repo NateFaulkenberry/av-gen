@@ -7,14 +7,20 @@
 #include "ai/claude_env.hpp"
 #include "ai/claude_session.hpp"
 #include "ai/claude_stream.hpp"
+#include "ai/claude_usage.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
+
+#include <unistd.h>
 
 using namespace avgen;
 using nlohmann::json;
@@ -277,4 +283,59 @@ TEST_CASE("A user message is one stream-json line; versions compare numerically"
     CHECK(*ai::parseCliVersion("2.1.318") >= ai::kMinimumClaudeVersion);
     CHECK(*ai::parseCliVersion("2.1.317") < ai::kMinimumClaudeVersion);
     CHECK(*ai::parseCliVersion("2.10.0") > ai::kMinimumClaudeVersion);
+}
+
+TEST_CASE("The usage file round-trips, is written atomically at 0600, and never carries a credential",
+          "[ai][claude][u20]") {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path dir = fs::temp_directory_path(ec) / ("avgen-usage-test-" + std::to_string(::getpid())) / "usage";
+    fs::remove_all(dir.parent_path(), ec);
+
+    ai::ClaudeUsage u;
+    u.account = "acc-1";
+    u.seenAt = "2026-11-30T12:00:00Z";
+    u.info.raw = json{{"status", "rejected"},
+                      {"resetsAt", 1795000000},
+                      {"rateLimitType", "seven_day"},
+                      {"utilization", 1.0},
+                      {"accessToken", "should-never-be-written"},
+                      {"unifiedWindows", json::array({json{{"name", "w"}, {"apiKey", "nor-this"}}})}};
+    REQUIRE(ai::writeClaudeUsage(dir, u).has_value());
+    const fs::path file = ai::claudeUsagePath(dir, "acc-1");
+    REQUIRE(fs::exists(file));
+    CHECK((fs::status(file).permissions() & fs::perms::all) == (fs::perms::owner_read | fs::perms::owner_write));
+    std::size_t files = 0;
+    for (const auto& e : fs::directory_iterator(dir)) {
+        (void)e;
+        ++files; // no temporary file left behind
+    }
+    CHECK(files == 1);
+    std::ifstream in(file);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    CHECK(text.find("should-never-be-written") == std::string::npos);
+    CHECK(text.find("nor-this") == std::string::npos);
+
+    const auto back = ai::readClaudeUsage(dir, "acc-1");
+    REQUIRE(back.has_value());
+    CHECK(back->account == "acc-1");
+    CHECK(back->seenAt == "2026-11-30T12:00:00Z");
+    CHECK(back->info.rejected());
+    CHECK(back->info.resetsAt == 1795000000.0);
+    CHECK(back->info.rateLimitType == "seven_day");
+
+    // A newer report replaces it whole.
+    u.info.raw = json{{"status", "allowed"}, {"utilization", 0.1}};
+    REQUIRE(ai::writeClaudeUsage(dir, u).has_value());
+    CHECK(ai::readClaudeUsage(dir, "acc-1")->info.status == "allowed");
+
+    // A file someone put a credential in is refused; ids that are not one safe path component are refused.
+    std::ofstream(file, std::ios::trunc) << R"({"account":"acc-1","rateLimitInfo":{},"oauthToken":"x"})";
+    CHECK_FALSE(ai::readClaudeUsage(dir, "acc-1").has_value());
+    CHECK_FALSE(ai::readClaudeUsage(dir, "acc-2").has_value()); // none seen yet
+    CHECK(ai::claudeUsagePath(dir, "../x").empty());
+    ai::ClaudeUsage bad = u;
+    bad.account = "a/b";
+    CHECK_FALSE(ai::writeClaudeUsage(dir, bad).has_value());
+    fs::remove_all(dir.parent_path(), ec);
 }

@@ -25,7 +25,10 @@
 //                  "authFailure": true,                          // not signed in
 //                  "rateLimit": {"status": "allowed_warning", ...},  // a rate_limit_event, then the turn
 //                  "apiRetry": "rate_limit",                     // a system/api_retry, then the turn
-//                  "delayMs": 200 } ] }                          // waits first (a SIGINT ends the wait)
+//                  "delayMs": 200,                               // waits first (a SIGINT ends the wait)
+//                  "hangOnLimit": "hang" | "ignoreTerm" } ] }    // after a limit, never end by itself (and
+//                                                               // with ignoreTerm, survive SIGTERM)
+// A --resume transcript with no readable line is refused before anything starts ("No conversation found", exit 1).
 // AVGEN_FAKE_CLAUDE_LOG names a JSON-lines log of what it was given (argv, environment checks, each user message,
 // each tool result). AVGEN_FAKE_CLAUDE_VERSION overrides the version it reports (default 2.1.330).
 
@@ -352,11 +355,13 @@ int main(int argc, char** argv) {
         sessionId = transcript.stem().string();
         std::ifstream in(transcript);
         std::string line;
+        int valid = 0;
         while (std::getline(in, line)) {
             const json j = json::parse(line, nullptr, false);
             if (!j.is_object()) {
                 continue;
             }
+            ++valid;
             if (j.value("type", "") == "user") {
                 ++priorUsers;
             }
@@ -366,6 +371,12 @@ int main(int argc, char** argv) {
             if (j.value("type", "") == "script") {
                 scriptHash = j.value("hash", std::string{});
             }
+        }
+        if (valid == 0) {
+            // As Claude Code does with a transcript it cannot read: refuse before anything starts.
+            std::fprintf(stderr, "No conversation found with session ID: %s\n", sessionId.c_str());
+            logLine(json{{"event", "resume-refused"}, {"transcript", transcript.string()}});
+            return 1;
         }
         logLine(json{{"event", "resumed"}, {"transcript", transcript.string()}, {"priorUserMessages", priorUsers},
                      {"cursor", cursor}});
@@ -536,6 +547,23 @@ int main(int argc, char** argv) {
                             {"is_error", true},
                             {"api_error_status", 429},
                             {"result", "You've hit your weekly limit · resets 3am (America/New_York)"}});
+                if (const std::string hang = turn.value("hangOnLimit", std::string{}); !hang.empty()) {
+                    // A child that does not end when its input closes: "hang" waits (SIGTERM ends it), "ignoreTerm"
+                    // also ignores SIGTERM (only SIGKILL ends it). Each signal is logged as it arrives.
+                    static std::atomic<bool> termSeen{false};
+                    struct sigaction ta {};
+                    ta.sa_handler = hang == "ignoreTerm" ? [](int) { termSeen.store(true); } : SIG_DFL;
+                    sigemptyset(&ta.sa_mask);
+                    ::sigaction(SIGTERM, &ta, nullptr);
+                    logLine(json{{"event", "hanging"}, {"mode", hang}, {"pid", ::getpid()}});
+                    for (bool logged = false;;) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds{10});
+                        if (termSeen.load() && !logged) {
+                            logged = true;
+                            logLine(json{{"event", "signal"}, {"name", "SIGTERM"}, {"ignored", true}});
+                        }
+                    }
+                }
                 break;
             }
             if (const std::string error = turn.value("error", std::string{}); !error.empty()) {

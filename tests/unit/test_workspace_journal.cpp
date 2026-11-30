@@ -177,3 +177,43 @@ TEST_CASE("Journal times and run tokens are UTC and fixed-width", "[ui][create][
     CHECK(journalTime(t) == "2026-11-27T09:05:07Z");
     CHECK(journalRunToken(t, 4711) == "s-20261127T090507Z-4711");
 }
+
+TEST_CASE("The journal primer briefs a new Claude session, newest requests kept under the cap", "[app][journal][u20][oq6]") {
+    JournalState j;
+    for (int i = 1; i <= 30; ++i) {
+        JournalIteration it;
+        it.id = "s/" + std::to_string(i);
+        it.n = i;
+        it.request = "request number " + std::to_string(i);
+        JournalOutcome o;
+        o.iteration = it.id;
+        o.state = i == 30 ? "failed" : "completed";
+        o.summary = "did thing " + std::to_string(i);
+        o.error = i == 30 ? "it broke" : "";
+        o.rolledBack = i == 30;
+        o.changedTargets = {"scene/fog", "orb/scale"};
+        it.outcome = o;
+        j.iterations.push_back(it);
+    }
+    JournalIteration open;
+    open.id = "s/31";
+    open.n = 31;
+    open.request = "still running";
+    j.iterations.push_back(open);
+
+    const std::string all = journalPrimer(j, 100000);
+    CHECK(all.find("#1 request: request number 1\n") == 0);
+    CHECK(all.find("outcome: completed -- did thing 1") != std::string::npos);
+    CHECK(all.find("changed: scene/fog, orb/scale") != std::string::npos);
+    CHECK(all.find("outcome: failed (rolled back) -- did thing 30") != std::string::npos);
+    CHECK(all.find("error: it broke") != std::string::npos);
+    CHECK(all.find("#31 request: still running\n   outcome: not recorded") != std::string::npos);
+
+    const std::string capped = journalPrimer(j, 600);
+    CHECK(capped.size() <= 600 + 40);
+    CHECK(capped.rfind("(", 0) == 0); // it says how many were left out, first
+    CHECK(capped.find(" earlier request(s) omitted)\n") != std::string::npos);
+    CHECK(capped.find("still running") != std::string::npos);  // the newest stay
+    CHECK(capped.find("request number 1\n") == std::string::npos); // the oldest go first
+    CHECK(journalPrimer(JournalState{}, 1000).empty());
+}

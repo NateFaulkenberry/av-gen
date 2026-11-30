@@ -194,11 +194,12 @@ ClaudeSession::ClaudeSession(api::Session& session, api::AttachCallHook hook, Cl
 
 ClaudeSession::~ClaudeSession() { stop(); }
 
-void ClaudeSession::setConversation(std::string sessionId) {
+void ClaudeSession::setConversation(std::string sessionId, bool existing) {
     if (running()) {
         log::warn("claude: the conversation cannot change while the child runs");
         return;
     }
+    established_ = existing && !sessionId.empty();
     sessionId_ = sessionId.empty() ? newClaudeSessionId() : std::move(sessionId);
     if (knownTranscript_ && knownTranscript_->stem() != sessionId_) {
         knownTranscript_.reset();
@@ -526,6 +527,38 @@ void ClaudeSession::interrupt() {
 
 void ClaudeSession::closeInput() { closeFd(stdin_); }
 
+void ClaudeSession::closeInputThenEnd(std::chrono::milliseconds grace) {
+    closeInput();
+    if (pid_ <= 0 || exited_.load(std::memory_order_acquire) || endThread_.joinable()) {
+        return;
+    }
+    const pid_t pid = pid_;
+    stopEnding_.store(false);
+    endThread_ = std::thread([this, pid, grace] {
+        const auto waitFor = [&](std::chrono::milliseconds span) {
+            const auto until = std::chrono::steady_clock::now() + span;
+            while (!exited_.load(std::memory_order_acquire) && !stopEnding_.load() &&
+                   std::chrono::steady_clock::now() < until) {
+                std::this_thread::sleep_for(std::chrono::milliseconds{10});
+            }
+            return exited_.load(std::memory_order_acquire) || stopEnding_.load();
+        };
+        if (waitFor(grace)) {
+            return;
+        }
+        // Not reaped yet (the reader thread reaps it), so the pid is still this child's and its group is its own.
+        log::warn("claude: the child {} did not end within {} ms of its input closing after a limit; terminating its "
+                  "process group",
+                  pid, grace.count());
+        (void)::killpg(pid, SIGTERM);
+        if (waitFor(std::chrono::seconds{2})) {
+            return;
+        }
+        log::warn("claude: the child {} ignored SIGTERM; killing its process group", pid);
+        (void)::killpg(pid, SIGKILL);
+    });
+}
+
 void ClaudeSession::reap(bool force) {
     if (pid_ <= 0) {
         return;
@@ -559,6 +592,10 @@ void ClaudeSession::reap(bool force) {
     stopTicketWatch_.store(true);
     if (ticketThread_.joinable()) {
         ticketThread_.join();
+    }
+    stopEnding_.store(true);
+    if (endThread_.joinable()) {
+        endThread_.join();
     }
     if (endpoint_) {
         endpoint_->stop();

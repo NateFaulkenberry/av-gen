@@ -115,6 +115,10 @@ struct JournalState {
 [[nodiscard]] nlohmann::json outcomeRecord(const JournalOutcome& outcome);
 [[nodiscard]] std::optional<JournalOutcome> parseOutcome(const nlohmann::json& record);
 [[nodiscard]] nlohmann::json sessionRecord(const JournalSession& session);
+// U-20 (OQ6): the journal as a brief for a new Claude session whose predecessor's transcript is lost -- each
+// iteration's request and outcome (state, summary, error, what changed), oldest first, at most `cap` bytes: the oldest
+// are dropped first. Plain text; never a credential (the journal holds none).
+[[nodiscard]] std::string journalPrimer(const JournalState& journal, std::size_t cap = 8000);
 
 [[nodiscard]] std::string journalTime(std::chrono::system_clock::time_point t);
 // The run token ids are prefixed with: `s-<UTC yyyymmddThhmmssZ>-<pid>`.
