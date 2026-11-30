@@ -15,6 +15,11 @@
 # list and fails on anything else.
 
 install(TARGETS avgen RUNTIME DESTINATION bin)
+# ADR-2259: a development install of a build with Open Image Denoise keeps the rpath to its prebuilt dylibs (an install
+# drops the build tree's rpath, and the installed avgen then cannot start). A package refuses OIDN below.
+if(AVGEN_HAVE_OIDN)
+    set_property(TARGET avgen APPEND PROPERTY INSTALL_RPATH "${oidn_prebuilt_SOURCE_DIR}/lib")
+endif()
 # shaders/examples/ holds the sample shader layers the example projects use, not the engine's library: not installed.
 install(DIRECTORY "${CMAKE_SOURCE_DIR}/shaders/" DESTINATION bin/shaders
         FILES_MATCHING PATTERN "*.wgsl" PATTERN "examples" EXCLUDE)
