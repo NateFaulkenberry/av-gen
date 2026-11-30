@@ -23,7 +23,8 @@ flow. The owner also asked that AV Gen never hold a token.
    implementation shared with the assistant's session, U-20). An account's commands use its folder. The version check uses
    `<preferences>/claude/no-account`, which never signs in. `makeLaunch` refuses an empty or relative folder, drops any
    inherited `CLAUDE_CONFIG_DIR`, and scrubs `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`,
-   `CLAUDE_CODE_OAUTH_REFRESH_TOKEN` and the nested-session markers. The Mac's default login is never read or changed.
+   `CLAUDE_CODE_OAUTH_REFRESH_TOKEN`, every other `CLAUDE_CODE_*` variable, the nested-session markers, and
+   `AVGEN_ATTACH_TICKET` (the U-17 relay's ticket). The Mac's default login is never read or changed.
 3. **Sign-in is Claude Code's own flow**: `claude auth login` as a child in its own process group, stdin `/dev/null`
    (Studio answers no prompt and offers no paste-the-code field). The row reads "Signing in... complete it in your
    browser" with Cancel, which ends the process group. On exit, `claude auth status --json` is read again. Sign-out
