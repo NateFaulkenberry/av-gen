@@ -17,6 +17,13 @@ std::string SceneRenderer::tracedOpaqueRefusal() const {
                "cannot wait seconds for a CPU path trace per frame, and a trace made for one frame would be shown "
                "against the next";
     }
+    // ADR-2340: the Draft view (ADR-2200) draws stand-ins for the heavy features; a traced frame is the most expensive
+    // picture there is, and composited under Draft's stand-ins it would be neither the Draft nor the deliverable.
+    if (viewMode() != ViewMode::Full) {
+        return fmt::format("traced-opaque mode needs the Full view (ADR-2340): this renderer is in the {} view, whose "
+                           "stand-ins a traced frame would be composited under; switch the view to Full",
+                           viewModeName(viewMode()));
+    }
     return {};
 }
 

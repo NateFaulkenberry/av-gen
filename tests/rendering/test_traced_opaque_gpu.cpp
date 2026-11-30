@@ -286,3 +286,35 @@ TEST_CASE("the traced colour takes the raster's own surface fog: an unlit wall f
     INFO("worst relative difference " << worst);
     CHECK(worst < 0.01);
 }
+
+TEST_CASE("traced-opaque mode is refused in the Draft view, with the reason, at hand-over and at render",
+          "[gpu][traced][adr2340]") {
+    auto context = makeContext();
+    gpu::ShaderLibrary shaders(*context, {std::filesystem::path(AVGEN_SHADER_SOURCE_DIR)});
+    rendering::SceneRenderer renderer(*context, shaders);
+    REQUIRE(renderer.init().has_value());
+    REQUIRE(renderer.resize(kWidth, kHeight).has_value());
+    renderer.setOfflineDeliverable(true);
+    auto frame = std::make_shared<rendering::TracedFrame>(rendering::TracedFrame::empty(kWidth, kHeight));
+    // The control: an offline renderer in the Full view takes it.
+    CHECK(renderer.tracedOpaqueRefusal().empty());
+    // In Draft: refused at hand-over, with a reason that names the view and says what to do.
+    rendering::DraftRequest draft;
+    draft.mode = rendering::ViewMode::Draft;
+    (void)renderer.setDraft(draft);
+    const std::string why = renderer.tracedOpaqueRefusal();
+    CHECK(why.find("Full view") != std::string::npos);
+    CHECK(why.find("draft") != std::string::npos);
+    auto refused = renderer.setTracedFrame(frame);
+    REQUIRE_FALSE(refused.has_value());
+    CHECK(refused.error().message == why);
+    CHECK_FALSE(renderer.tracedFramePending());
+    // Handed over in Full, then the view switched to Draft before the render: the render refuses, never draws it.
+    (void)renderer.setDraft(rendering::DraftRequest{});
+    REQUIRE(renderer.setTracedFrame(frame).has_value());
+    (void)renderer.setDraft(draft);
+    auto rendered = renderer.renderFrame(boxScene(), frameAt(0), kWidth, kHeight);
+    REQUIRE_FALSE(rendered.has_value());
+    CHECK(rendered.error().message.find("Full view") != std::string::npos);
+    CHECK_FALSE(renderer.tracedFramePending()); // consumed by the refusal, not left for a later frame
+}

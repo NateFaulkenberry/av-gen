@@ -3341,6 +3341,12 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                     hdr_.width(), hdr_.height());
     }
     const bool traced = tracedFrame != nullptr;
+    // ADR-2340: a view switched to Draft after the frame was handed over still refuses it, with the same reason.
+    if (traced) {
+        if (const std::string why = tracedOpaqueRefusal(); !why.empty()) {
+            return fail("{}", why);
+        }
+    }
     if (traced) {
         if (auto r = ensureTracedResources(hdr_.width(), hdr_.height()); !r) {
             return r;
