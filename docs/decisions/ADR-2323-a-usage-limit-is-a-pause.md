@@ -2,7 +2,8 @@
 
 - Status: Accepted (2026-11-29), eng/claude-control-plane (U-20; plan `114-studio-ui-overhaul/05-claude-accounts/PLAN.md`
   §6, OQ5)
-- Code: `ai/claude_stream.*` (`classifyInterruption`, `limitWording`, `signInWording`), `ai/agent_task.hpp`
+- Code: `ai/claude_stream.*` (`classifyInterruption`, `limitWording`, `signInWording`), `ai/claude_usage.*`,
+  `ai/claude_session.*` (`closeInputThenEnd`), `ai/agent_task.hpp`
   (`TaskState::Paused`, `TaskPause`), `ai/control_plane.*` (`resumeCurrentTask`, `stopCurrentTask`, `rateLimits`),
   `ai/tool_runner.*` (`hold`, `release`, `takeCutOff`)
 - Tests: `tests/unit/test_claude_env.cpp` (classification), `tests/integration/test_claude_control_plane.cpp`
@@ -31,8 +32,13 @@ continue on another one; rolling back would throw away work they may want.
    after a usage limit; continue the request" with the cut-off calls. The iteration then commits as one undo, across
    both accounts. `stopCurrentTask(true)` commits what was done; `stopCurrentTask(false)` rolls it back. Cancel on a
    paused task, and quit, are the latter.
-4. **Usage per account.** The last `rate_limit_info` per account is kept (`rateLimits()`), as the source of Studio's
-   usage meter.
+4. **Usage per account.** The last `rate_limit_info` per account is kept (`rateLimits()`) and written to
+   `<prefs>/claude/usage/<account id>.json` (`ai/claude_usage.*`: a 0600 temporary file renamed over the old one, the
+   folder 0700; any credential-shaped field dropped on write and refused on read), as the source of Studio's usage
+   meter. (Amended 2026-11-30, eng/claude-cp-followups.)
+5. **The child ends.** After a limit closes its input, a child that has not ended within 20 seconds
+   (`ClaudeSetup::limitGrace`) gets SIGTERM to its process group, and SIGKILL two seconds later; its own group only,
+   Claude Code and the relay it started. (Amended 2026-11-30, eng/claude-cp-followups.)
 
 ## Consequences
 
