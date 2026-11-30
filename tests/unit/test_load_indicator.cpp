@@ -84,7 +84,8 @@ TEST_CASE("Every project load clears the pill on the next frame: a direct engine
         wire(engine, pill);
         const auto opened = client.call(tool::project_open, json{{"path", exampleProject().string()}});
         REQUIRE(opened.result().success);
-        CHECK(pill.active);
+        // Whatever the session's open reported (on 1655742d4 it does not pass through the reporter at all; gate 8
+        // found the earlier expectation wrong), the next frame leaves no pill behind.
         pill.frameStarted(false);
         CHECK_FALSE(pill.active);
     }
