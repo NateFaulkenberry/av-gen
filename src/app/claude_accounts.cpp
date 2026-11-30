@@ -1,5 +1,7 @@
 #include "app/claude_accounts.hpp"
 
+#include "ai/claude_env.hpp"
+
 #include "core/log.hpp"
 
 #include <fcntl.h>
@@ -45,11 +47,6 @@ std::string trim(std::string_view s) {
 bool isExecutableFile(const fs::path& p) {
     std::error_code ec;
     return !p.empty() && fs::is_regular_file(p, ec) && ::access(p.c_str(), X_OK) == 0;
-}
-
-std::string envName(std::string_view entry) {
-    const std::size_t eq = entry.find('=');
-    return std::string(eq == std::string_view::npos ? entry : entry.substr(0, eq));
 }
 
 // A child's message, made safe to show: the last non-empty line, unless it carries a URL or anything credential-shaped.
@@ -304,38 +301,17 @@ int compareVersions(std::string_view a, std::string_view b) {
 
 // ---- the launch ------------------------------------------------------------------------------------------------------
 
-const std::vector<std::string>& scrubbedVariables() {
-    static const std::vector<std::string> names = {
-        "CLAUDE_CONFIG_DIR",       // replaced, never inherited
-        "ANTHROPIC_API_KEY",       // each of these outranks the stored login
-        "ANTHROPIC_AUTH_TOKEN",
-        "CLAUDE_CODE_OAUTH_TOKEN",
-        "CLAUDE_CODE_OAUTH_REFRESH_TOKEN",
-        "CLAUDECODE",              // nested-session markers
-        "CLAUDE_CODE_ENTRYPOINT",
-        "CLAUDE_CODE_SSE_PORT",
-    };
-    return names;
-}
-
 Result<Launch> makeLaunch(const fs::path& executable, const fs::path& configDir, const std::vector<std::string>& args,
                           const std::vector<std::string>& baseEnv) {
     if (executable.empty()) return fail("Claude Code is not installed");
-    if (configDir.empty() || !configDir.is_absolute()) {
-        return fail("refusing to start Claude Code without an absolute CLAUDE_CONFIG_DIR");
-    }
+    auto env = ai::claude_env::accountEnvironment(configDir, baseEnv); // the one scrub (ai/claude_env)
+    if (!env) return std::unexpected(env.error());
     Launch l;
     l.executable = executable;
     l.configDir = configDir;
     l.argv.push_back(executable.string());
     l.argv.insert(l.argv.end(), args.begin(), args.end());
-    const auto& scrub = scrubbedVariables();
-    for (const std::string& e : baseEnv) {
-        const std::string name = envName(e);
-        if (name.empty() || std::find(scrub.begin(), scrub.end(), name) != scrub.end()) continue;
-        l.env.push_back(e);
-    }
-    l.env.push_back("CLAUDE_CONFIG_DIR=" + configDir.string());
+    l.env = std::move(*env);
     return l;
 }
 

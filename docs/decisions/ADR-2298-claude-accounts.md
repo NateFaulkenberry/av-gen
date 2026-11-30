@@ -2,10 +2,10 @@
 
 - Status: Accepted (2026-11-29), ui/114-c0-accounts (Studio UI overhaul, slice C0.1; the Claude accounts plan,
   sections 1, 3 and 4(b), approved by the owner on 2026-11-29 with no Console API-key fallback)
-- Code: `app/claude_accounts.*` (the model, ImGui-free), `app/settings.*` (the `claude` section),
+- Code: `app/claude_accounts.*` (the model, ImGui-free), `ai/claude_env.*` (the scrub and the folder), `app/settings.*` (the `claude` section),
   `ui/settings_panel.*` (Settings > Claude), `ui/shell/account_menu_logic.*` and `ui/shell/shell.*` (the project
   bar's account menu), `app/application.*` (wiring, `--capture-ui-open`), `tests/support/fake-claude/claude`,
-  `tests/unit/test_claude_accounts.cpp`
+  `tests/unit/test_claude_accounts.cpp`, `tests/unit/test_claude_env.cpp`
 
 ## Context
 
@@ -19,7 +19,8 @@ flow. The owner also asked that AV Gen never hold a token.
 1. **One `CLAUDE_CONFIG_DIR` per account**, at `<preferences>/claude/accounts/<id>/` (mode 0700). The preferences
    directory is the one `AVGEN_PREFS_DIR` overrides. Claude Code keeps each folder's sign-in where it keys it (its
    Keychain entry for that folder, or its own file inside it). Studio never reads it, the Keychain or `~/.claude`.
-2. **Every child sets `CLAUDE_CONFIG_DIR` explicitly.** An account's commands use its folder. The version check uses
+2. **Every child sets `CLAUDE_CONFIG_DIR` explicitly**, through `ai/claude_env` (`accountEnvironment`, one
+   implementation shared with the assistant's session, U-20). An account's commands use its folder. The version check uses
    `<preferences>/claude/no-account`, which never signs in. `makeLaunch` refuses an empty or relative folder, drops any
    inherited `CLAUDE_CONFIG_DIR`, and scrubs `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`,
    `CLAUDE_CODE_OAUTH_REFRESH_TOKEN` and the nested-session markers. The Mac's default login is never read or changed.

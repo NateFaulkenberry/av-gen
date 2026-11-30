@@ -3,6 +3,7 @@
 // never hold anything token-shaped; Remove signs out first and deletes only that account's folder; labels round-trip;
 // a missing binary is the "not installed" state.
 
+#include "ai/claude_env.hpp"
 #include "app/claude_accounts.hpp"
 #include "app/settings.hpp"
 #include "ui/shell/account_menu_logic.hpp"
@@ -124,28 +125,16 @@ TEST_CASE("Claude accounts: every launch sets an explicit per-account CLAUDE_CON
     CHECK_FALSE(fs::exists(rig.root / "home" / ".claude"));
 }
 
-TEST_CASE("Claude accounts: makeLaunch refuses to start without a folder, and replaces an inherited one",
-          "[app][claude][accounts]") {
-    const std::vector<std::string> parent = {"PATH=/usr/bin", "CLAUDE_CONFIG_DIR=/elsewhere", "ANTHROPIC_API_KEY=x",
-                                             "ANTHROPIC_AUTH_TOKEN=y", "CLAUDE_CODE_OAUTH_TOKEN=z", "KEEP=1"};
+TEST_CASE("Claude accounts: makeLaunch takes its environment from ai::claude_env", "[app][claude][accounts]") {
+    const std::vector<std::string> parent = {"PATH=/usr/bin", "CLAUDE_CONFIG_DIR=/elsewhere", "ANTHROPIC_API_KEY=x"};
     CHECK_FALSE(makeLaunch("/bin/echo", {}, {"auth", "status"}, parent));
-    CHECK_FALSE(makeLaunch("/bin/echo", "relative/dir", {"auth", "status"}, parent));
     CHECK_FALSE(makeLaunch({}, "/tmp/acc", {"auth", "status"}, parent));
     const auto l = makeLaunch("/bin/echo", "/tmp/acc-1", {"auth", "status"}, parent);
     REQUIRE(l);
     CHECK(l->argv == std::vector<std::string>{"/bin/echo", "auth", "status"});
-    int configs = 0;
-    for (const std::string& e : l->env) {
-        CHECK_FALSE(e.starts_with("ANTHROPIC_API_KEY="));
-        CHECK_FALSE(e.starts_with("ANTHROPIC_AUTH_TOKEN="));
-        CHECK_FALSE(e.starts_with("CLAUDE_CODE_OAUTH_TOKEN="));
-        if (e.starts_with("CLAUDE_CONFIG_DIR=")) {
-            ++configs;
-            CHECK(e == "CLAUDE_CONFIG_DIR=/tmp/acc-1");
-        }
-    }
-    CHECK(configs == 1);
-    CHECK(std::find(l->env.begin(), l->env.end(), "KEEP=1") != l->env.end());
+    const auto env = ai::claude_env::accountEnvironment("/tmp/acc-1", parent);
+    REQUIRE(env);
+    CHECK(l->env == *env);
 }
 
 TEST_CASE("Claude accounts: the preferences never hold anything token-like", "[app][claude][accounts]") {
