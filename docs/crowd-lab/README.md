@@ -88,10 +88,11 @@ The crowd block can ask for a navigation mesh instead of the terrain's grid:
 ## Portals (ADR-2224)
 
 ```json
-"portals": [{"a": [0.0, -1.15], "b": [0.0, 1.15], "approach": 8.0, "slice": 8.0, "holdBack": 3.5}]
+"portals": [{"a": [0.0, -1.15], "b": [0.0, 1.15], "approach": 8.0, "slice": 5.0, "holdBack": 3.5}]
 ```
 
-- A portal admits one direction at a time.
-- Agents crossing the other way wait aside, `holdBack` metres back from the door and off its axis. The debug layer draws them pale yellow.
-- The direction switches when the admitted side is clear, or after `slice` seconds when someone is waiting.
+- A portal admits one direction at a time, and at most K agents of it at once (a turnstile).
+- Everyone else crossing it stands at a queue point: lanes of rows on their own side, starting `holdBack` metres from the door. The debug layer draws a queued agent (its direction has the door) violet and a held one (the other direction has it) pale yellow.
+- The direction switches when the admitted side has no one waiting, or after `slice` seconds when someone is waiting on the other side. The new side goes only once the old side's admitted agents are through.
+- Lanes, spacing and K come from the door's width and the largest body (ADR-2224).
 - The portal line is green, with a tick showing which way it admits.

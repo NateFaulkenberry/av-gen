@@ -80,7 +80,14 @@ struct CrowdState {
     std::vector<std::int8_t> portalActive;       // +1 / -1: the travel direction across the portal's normal admitted; 0 none yet
     std::vector<std::int64_t> portalSliceStart;  // step the current direction was admitted at
     std::vector<std::uint32_t> portalSwitches;
-    std::vector<std::int16_t> heldAt;
+    std::vector<std::int16_t> heldAt;   // waiting at a portal, the other direction has the door (-1: none)
+    std::vector<std::int16_t> queuedAt; // waiting at a portal, own direction has the door, not yet admitted (-1: none)
+    // The turnstile (ADR-2224): every agent crossing a portal is a member of it until it has crossed. A member
+    // stands at a queue point (lane, row) on its side until admitted; at most K members hold an admission.
+    std::vector<std::int16_t> portalMember;
+    std::vector<std::int16_t> admittedAt;
+    std::vector<std::int8_t> portalLane;
+    std::vector<std::int16_t> portalRow;
     std::size_t scheduleCursor = 0;
     std::size_t pathCursor = 0;
     std::uint64_t replans = 0;
@@ -149,6 +156,20 @@ private:
     void assignCommand(std::size_t scheduleIndex, std::int64_t k);
     void servePaths();
     void updatePortals(std::int64_t k);
+
+public:
+    // ADR-2224: a portal's turnstile geometry, derived from the door and the largest body.
+    struct PortalGeometry {
+        glm::vec2 mid, t, nrm;
+        float spacing = 0.9f;
+        int lanes = 1;
+        int admit = 1; // K
+    };
+    [[nodiscard]] PortalGeometry portalGeometry(std::size_t pi) const;
+    // The queue point of (lane, row) on `side` (+1 / -1 across the portal's normal).
+    [[nodiscard]] glm::vec2 queuePoint(std::size_t pi, int side, int lane, int row) const;
+
+private:
     [[nodiscard]] glm::vec2 clearOfStatics(glm::vec2 p, float body) const;
     [[nodiscard]] glm::vec2 preferredVelocity(std::size_t i);
     void recordCheckpoint();
