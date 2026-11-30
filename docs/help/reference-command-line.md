@@ -184,6 +184,7 @@ not be created.
 | `AVGEN_GPU_LOCK_TIMEOUT` | `serve`, `call`, `--render`, `--queue` and Studio's Render panel: seconds a render job waits for the machine GPU lock before it fails `BUSY` (default 3600, as `tools/gpu-lock.sh`) |
 | `AVGEN_EXAMPLES_DIR` | prepended to the examples search path — **and to the asset browser's scan roots** |
 | `AVGEN_NAV_CACHE` | where built navigation meshes are cached, keyed by a hash of the geometry and the settings (ADR-2221; default `~/Library/Caches/avgen/navmesh`). Deleting the directory only costs the next build |
+| `AVGEN_FAKE_CLAUDE` | `--ai-script` only: the test build's stand-in for Claude Code that plays the script (default: `tests/avgen_fake_claude` in the build folder). It needs no account and sends nothing anywhere |
 | `AVGEN_HELP_DIR` | where this Help system looks for its content first |
 | `AVGEN_TIMELINE_RAW` | dump raw GPU timestamps to standard error |
 | `AVGEN_VOLUMETRIC_REPEAT` | diagnostic only: encode volumetric lighting's inject and integrate passes n times a frame (1..64, identical pixels) to measure their cost by amplification; ignored, with a warning, at the Offline tier (ADR-2210) |
