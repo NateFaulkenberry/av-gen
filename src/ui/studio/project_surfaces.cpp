@@ -531,7 +531,8 @@ std::vector<shell::ShellBanner> projectBanners(ProjectController& c, StudioStore
     }
     for (const Banner& b : state.banners) {
         shell::ShellBanner row;
-        const bool warn = b.kind == BannerKind::Degraded || b.kind == BannerKind::ReadOnly;
+        const bool warn = b.kind == BannerKind::Degraded || b.kind == BannerKind::Warnings ||
+                          b.kind == BannerKind::ReadOnly;
         row.tone = warn ? shell::ShellBanner::Tone::Warning : shell::ShellBanner::Tone::Info;
         row.text = b.text;
         switch (b.kind) {
@@ -543,6 +544,7 @@ std::vector<shell::ShellBanner> projectBanners(ProjectController& c, StudioStore
             row.actions.push_back({"Save as a Project...", [&ui] { openSaveAsSheet(ui, "Untitled"); }});
             break;
         case BannerKind::Degraded:
+        case BannerKind::Warnings:
             row.actions.push_back({"Review", [&store] { (void)store.setWorkspace(shell::WorkspaceId::Overview); }});
             row.actions.push_back({"Dismiss", [&c] { c.dismissDegraded(); }});
             break;

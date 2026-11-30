@@ -67,7 +67,8 @@ enum class BannerKind : std::uint8_t {
     Scratch,  // "Scratch: not saved" (an --audio run with no project file)
     ReadOnly, // "Read-only: Save a copy"
     Example,  // "Example": the first save asks
-    Degraded, // "N files are missing"
+    Degraded, // "N files are missing": only from structured unresolved[], the engine's degraded flag or the root state
+    Warnings, // "N warnings when this project opened": free-text open warnings, which are not missing files
 };
 [[nodiscard]] const char* bannerKindName(BannerKind kind);
 
@@ -95,7 +96,7 @@ struct AppState {
     bool example = false;
     bool scratch = false;
     bool degraded = false;
-    std::vector<std::string> issues;          // what makes it degraded, one line each
+    std::vector<std::string> issues;          // the open's warnings and unresolved references, one line each
     std::optional<std::size_t> unresolvedCount; // engine-reported (asset-root contract), when present
     std::optional<std::size_t> externalCount;   // engine-reported (asset-root contract), when present
     std::optional<std::string> assetRoot;       // engine-reported (asset-root contract), when present

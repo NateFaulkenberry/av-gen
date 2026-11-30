@@ -320,3 +320,28 @@ TEST_CASE("App state: banners stack in a fixed order", "[studio][app_state]") {
     CHECK(s.banners[2].kind == BannerKind::Degraded);
     CHECK(std::string(bannerKindName(s.banners[2].kind)) == "degraded");
 }
+
+TEST_CASE("App state: free-text open warnings are warnings, not missing files", "[studio][app_state]") {
+    // Owner report, 2026-11-30: Audio Response Lab opened with one route warning ("route 29 ... does nothing") and the
+    // banner said "1 file is missing". A warning is not a missing file; only structured unresolved references, the
+    // engine's degraded flag or the root state may say files are missing.
+    StudioFacts facts;
+    OpenRecord open;
+    open.file = "/p/Tide Garden/Tide Garden.json";
+    open.warnings = {"route 29 (beat.source -> procedural/cManual/material/emissive) does nothing"};
+    facts.lastOpen = open;
+    AppState s = deriveAppState(infoOpen(), facts);
+    CHECK_FALSE(s.degraded);
+    REQUIRE(s.issues.size() == 1); // still listed for Overview's Needs attention
+    CHECK_FALSE(hasBanner(s, BannerKind::Degraded));
+    REQUIRE(hasBanner(s, BannerKind::Warnings));
+    CHECK(s.banners.back().text == "1 warning when this project opened.");
+
+    facts.lastOpen->warnings.push_back("project references unknown parameter 'a/b'; not applied");
+    s = deriveAppState(infoOpen(), facts);
+    CHECK(s.banners.back().text == "2 warnings when this project opened.");
+
+    facts.degradedDismissed = true; // Dismiss hides it for the session, as it does the degraded banner
+    s = deriveAppState(infoOpen(), facts);
+    CHECK_FALSE(hasBanner(s, BannerKind::Warnings));
+}
