@@ -1507,7 +1507,9 @@ void Application::initControlPlane(api::SessionOptions session) {
     // ADR-2153: the assistant is a client of an `api::Session`, with permissions fixed here. The open
     // project's folder is readable and writable whichever project is open (owner decision 1), so a
     // project opened after this -- File > Open, a recent file, `project.open` -- needs no refresh.
-    session.permissions.liveControl = liveControlAllowed_;
+    // ADR-2320 (E39): the assistant is a `StudioAgent` session and never holds live control; the editor's ADR-2133
+    // decision is recorded in the operator session's permissions (initOperatorSession), the person's.
+    session.permissions.liveControl = false;
     ai_ = std::make_unique<ai::ControlPlane>(*host_, jobs_.get(), std::move(session)); // ADR-2165: Studio's host
     // ADR-2154: Studio's loop honours both parked clocks; a headless run's fixed-step loop only its own.
     if (engine_->mode() == EngineMode::Live) {

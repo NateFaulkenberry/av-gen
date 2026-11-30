@@ -1,3 +1,4 @@
+#include "api/attach_endpoint.hpp"
 #include "api/describe.hpp"
 #include "api/engine_host.hpp"
 #include "api/jsonrpc_server.hpp"
@@ -70,6 +71,11 @@ int main(int argc, char** argv) {
     // settings file, no OSC or MIDI listener. Each builds an api::EngineHost and one api::Session. ADR-2159: the host
     // gets its GPU half here, which creates a device only when the first render job starts.
     // ADR-2162: `avgen mcp` is the same server speaking MCP.
+    // ADR-2321: `avgen mcp --attach <socket>` is a relay to a running Studio, not a server: no log, no engine, no
+    // device, no files. It takes no other argument (runAttachRelay refuses one).
+    if (argc > 2 && std::string(argv[1]) == "mcp" && std::string(argv[2]) == "--attach") {
+        return avgen::api::runAttachRelay(argc, argv);
+    }
     if (argc > 1 && (std::string(argv[1]) == "serve" || std::string(argv[1]) == "call" || std::string(argv[1]) == "mcp")) {
         avgen::log::init(avgen::log::Level::Info); // stderr; stdout is the protocol
         // ADR-2160: the shaders are found beside the executable (<exe>/shaders), so name the file that is running,

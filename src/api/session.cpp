@@ -77,6 +77,7 @@ json readJsonFile(const fs::path& path) {
 const char* clientKindName(ClientKind kind) {
     switch (kind) {
     case ClientKind::Studio: return "studio";
+    case ClientKind::StudioAgent: return "studio-agent";
     case ClientKind::Cli: return "cli";
     case ClientKind::JsonRpc: return "json-rpc";
     case ClientKind::Mcp: return "mcp";
@@ -270,6 +271,10 @@ void Session::identifyClient(std::string name, std::string version) {
 }
 
 Result<std::unique_ptr<Session>> Session::create(SessionOptions options, Host& host) {
+    // ADR-2320 (E39): the assistant never holds live control, whatever the editor decided for the person.
+    if (options.client.kind == ClientKind::StudioAgent) {
+        options.permissions.liveControl = false;
+    }
     for (const auto* roots : {&options.permissions.readRoots, &options.permissions.writeRoots}) {
         for (const fs::path& root : *roots) {
             if (root.empty() || root.is_relative()) {
@@ -385,6 +390,13 @@ std::optional<ai::ToolError> Session::permissionDenial(const ai::Tool& tool) con
     const SessionPermissions perms = permissions();
     const ai::ToolAnnotations& a = tool.definition.annotations;
     const std::string& name = tool.definition.name;
+    // ADR-2320 (E48): only the person's session may put the host into a show.
+    if (name == kPerformanceModeSetter && !maySetPerformanceMode(client_.kind)) { // the kind never changes
+        return err(ai::ToolErrorCode::PermissionDenied,
+                   fmt::format("'{}' is the person's: a {} session may not set performance mode", name,
+                               clientKindName(client_.kind)),
+                   "performance mode is set from Studio's Perform controls", json{{"field", "client"}});
+    }
     // "read" and "write" are not refused here: whether a path is inside a root is the PathPolicy's answer,
     // given when the tool resolves the path it was handed (a group node needs no file at all). A session
     // with no roots gets the same PermissionDenied from there, with the same recovery.
@@ -421,7 +433,9 @@ std::optional<ai::ToolError> Session::permissionDenial(const ai::Tool& tool) con
 }
 
 std::optional<ai::ToolError> Session::livePolicyRefusal(const ai::Tool& tool) {
-    if (policy_ != HostPolicy::Live || client_.kind == ClientKind::Studio) { // the kind never changes
+    // The kind never changes. ADR-2320: the assistant (`StudioAgent`) keeps the exemption it had as `Studio` until E5
+    // moves its show hold out of the control plane; that is a recorded decision, not an oversight.
+    if (policy_ != HostPolicy::Live || isStudioClient(client_.kind)) {
         return std::nullopt;
     }
     const ai::ToolAnnotations& a = tool.definition.annotations;

@@ -77,7 +77,8 @@ struct ProviderStatus {
     bool lastTestOk = false;
 };
 
-// What Studio's assistant runs as (ADR-2153): ClientKind::Studio, the open project's folder readable
+// What Studio's assistant runs as (ADR-2153; ADR-2320: ClientKind::StudioAgent, never liveControl, no grants, no
+// performance mode; the live-policy exemption kept until E5): the open project's folder readable
 // and writable (owner decision 1), child processes allowed (the live profiler, as before), no other
 // roots. `Application::initControlPlane` adds the editor's read and write roots to this.
 [[nodiscard]] api::SessionOptions studioSessionOptions();

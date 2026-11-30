@@ -31,8 +31,8 @@
 //   - Files a call writes go into a compensation log (api/compensation.hpp).
 //
 // Live policy (owner decision 3): a `HostPolicy::Live` session whose host reports a show running refuses
-// a client other than Studio's own assistant with `Busy` for structural and job calls, project calls and
-// seeks. Reads stay available.
+// a client other than Studio's own (`isStudioClient`: the person's and, until E5, the assistant's) with `Busy` for
+// structural and job calls, project calls and seeks. Reads stay available.
 //
 // Jobs (ADR-2159, S6): the session owns the job RECORDS (`jobs()`, a thread-safe table) and a scratch directory for
 // the project snapshots renders load; the host owns the GPU work (`Host::submitJob`). `job.wait` blocks the CALLER
@@ -79,8 +79,25 @@ struct ProjectRevisions;
 
 namespace avgen::api {
 
-enum class ClientKind : std::uint8_t { Studio, Cli, JsonRpc, Mcp, Test };
+// ADR-2320: `Studio` is the person's operator session; `StudioAgent` is the assistant Studio runs (the in-process
+// control plane today, Claude Code through the attach endpoint later). They differ where the person and the agent
+// must be told apart: only `Studio` may receive a grant or set performance mode, and `StudioAgent` never holds
+// `liveControl`. Until E5 lands both keep the live-policy exemption the assistant has always had.
+enum class ClientKind : std::uint8_t { Studio, StudioAgent, Cli, JsonRpc, Mcp, Test };
 [[nodiscard]] const char* clientKindName(ClientKind kind);
+// ADR-2320: Studio's own sessions (the person's and the assistant's), which the live policy exempts until E5 moves
+// the assistant's show hold into the engine.
+[[nodiscard]] constexpr bool isStudioClient(ClientKind kind) {
+    return kind == ClientKind::Studio || kind == ClientKind::StudioAgent;
+}
+// ADR-2320: whether a session of this kind may be given an operator grant (U-2: a folder the person picked in a
+// dialog). Only the person's session; the grant code refuses every other kind, the assistant's included.
+[[nodiscard]] constexpr bool mayReceiveGrants(ClientKind kind) { return kind == ClientKind::Studio; }
+// ADR-2320 (E48): whether a session of this kind may put the host into performance mode. Only the person's.
+[[nodiscard]] constexpr bool maySetPerformanceMode(ClientKind kind) { return kind == ClientKind::Studio; }
+// The performance-mode setter ADR-2176 proposes. No such tool is registered yet; a session refuses it by name for
+// every kind `maySetPerformanceMode` refuses, so the rule holds from the day the tool lands.
+inline constexpr std::string_view kPerformanceModeSetter = "session.set_performance_mode";
 
 struct ClientInfo {
     ClientKind kind = ClientKind::Test;
