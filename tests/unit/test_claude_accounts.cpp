@@ -100,7 +100,7 @@ TEST_CASE("Claude accounts: every launch sets an explicit per-account CLAUDE_CON
     CHECK(accounts.status(*a).state == AccountState::SignedIn); // each folder keeps its own sign-in
 
     const auto log = lines(rig.log);
-    REQUIRE(log.size() >= 7); // --version, 2 x login, 2 x status after, logout, plus the status checks
+    REQUIRE(log.size() == 6); // --version, 2 x login, the 2 checks that follow them, 1 x logout
     const std::string dirA = accountDir(rig.prefs, *a).string();
     const std::string dirB = accountDir(rig.prefs, *b).string();
     int logins = 0;
