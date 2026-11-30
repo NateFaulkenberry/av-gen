@@ -149,17 +149,20 @@ wait
 
 # ---- ADR-2300: the engine's lock in the queue ----------------------------------------------------------------------
 [ -x "$PROBE" ] || { fail "no avgen_gpulock_probe at '$PROBE' (build the tests, or set AVGEN_GPULOCK_PROBE)"; PROBE=/usr/bin/false; }
+all_tickets() { ls "$QUEUE" 2>/dev/null | grep -cE '^[0-9]{10}(\.[ei])?$'; }
+# Arrival order is set by the test: each launch waits for the previous waiter's ticket (any kind), never a sleep.
+arrive() { wait_for "[ \$(all_tickets) -ge $1 ]" 20 || fail "waiter $1 never took a ticket"; }
 probe() { "$PROBE" "$1" "$2" 100 "$T/job.sh" "$2" "$3"; } # lane name job-seconds
 starts() { grep '^start' "$T/log" | awk '{print $2}' | tr '\n' ' '; }
 
 # 9. Script and engine waiters, staggered: granted in arrival order across kinds, one number space.
 : > "$T/log"
-AVGEN_AGENT=h0 /bin/bash "$SCRIPT" "$T/job.sh" h0 1.5 &
+AVGEN_AGENT=h0 /bin/bash "$SCRIPT" "$T/job.sh" h0 6 &
 wait_for '[ -f "$LOCK/pid" ]' 5 || fail "h0 never took the lock"
-AVGEN_AGENT=s1 /bin/bash "$SCRIPT" "$T/job.sh" s1 0.3 & sleep 0.3
-probe normal c1 0.3 & sleep 0.3
-AVGEN_AGENT=s2 /bin/bash "$SCRIPT" "$T/job.sh" s2 0.3 & sleep 0.3
-probe normal c2 0.3 &
+AVGEN_AGENT=s1 /bin/bash "$SCRIPT" "$T/job.sh" s1 0.3 & arrive 1
+probe normal c1 0.3 & arrive 2
+AVGEN_AGENT=s2 /bin/bash "$SCRIPT" "$T/job.sh" s2 0.3 & arrive 3
+probe normal c2 0.3 & arrive 4
 wait
 [ "$(starts)" = "h0 s1 c1 s2 c2 " ] || fail "mixed grant order was '$(starts)', expected h0 s1 c1 s2 c2"
 grep -q OVERLAP "$T/log" && fail "two jobs held the GPU at once (mixed kinds)"
@@ -167,12 +170,12 @@ grep -q OVERLAP "$T/log" && fail "two jobs held the GPU at once (mixed kinds)"
 
 # 10. Interactive engine waiters arriving last are served next, in their own order, and never pre-empt the holder.
 : > "$T/log"
-AVGEN_AGENT=h /bin/bash "$SCRIPT" "$T/job.sh" h 2 &
+AVGEN_AGENT=h /bin/bash "$SCRIPT" "$T/job.sh" h 6 &
 wait_for '[ -f "$LOCK/pid" ]' 5 || fail "h never took the lock (interactive case)"
-AVGEN_AGENT=n1 /bin/bash "$SCRIPT" "$T/job.sh" n1 0.3 & sleep 0.3
-probe normal n2 0.3 & sleep 0.3
-probe interactive i1 0.3 & sleep 0.3
-probe interactive i2 0.3 &
+AVGEN_AGENT=n1 /bin/bash "$SCRIPT" "$T/job.sh" n1 0.3 & arrive 1
+probe normal n2 0.3 & arrive 2
+probe interactive i1 0.3 & arrive 3
+probe interactive i2 0.3 & arrive 4
 wait
 [ "$(starts)" = "h i1 i2 n1 n2 " ] || fail "interactive grant order was '$(starts)', expected h i1 i2 n1 n2"
 [ "$(sed -n 2p "$T/log")" = "end h" ] || fail "the holder was pre-empted: $(tr '\n' ',' < "$T/log")"
@@ -181,13 +184,13 @@ grep -q OVERLAP "$T/log" && fail "two jobs held the GPU at once (interactive cas
 
 # 11. An engine waiter killed with -9 while queued: its ticket is pruned and the queue moves on.
 : > "$T/log"
-AVGEN_AGENT=h /bin/bash "$SCRIPT" "$T/job.sh" h 1.5 &
+AVGEN_AGENT=h /bin/bash "$SCRIPT" "$T/job.sh" h 6 &
 wait_for '[ -f "$LOCK/pid" ]' 5 || fail "h never took the lock (kill case)"
 "$PROBE" normal victim 100 "$T/job.sh" victim 0.2 &
 victim=$!
-sleep 0.4
+arrive 1
 AVGEN_AGENT=after /bin/bash "$SCRIPT" "$T/job.sh" after 0.2 &
-sleep 0.3
+arrive 2
 ls "$QUEUE" | grep -qE '^[0-9]{10}\.e$' || fail "the engine waiter took no .e ticket: $(ls "$QUEUE")"
 kill -9 "$victim" 2>/dev/null
 wait
@@ -218,11 +221,11 @@ grep -qE 'OVERLAP|SHARED' "$T/log" && fail "the GPU was shared with a phase-1 co
 [ -z "$(ls "$QUEUE" 2>/dev/null)" ] || fail "tickets left behind (phase-1 mix): $(ls "$QUEUE")"
 
 # 13. --status names each kind, in the order they are served.
-AVGEN_AGENT=busy /bin/bash "$SCRIPT" /bin/sleep 3 &
+AVGEN_AGENT=busy /bin/bash "$SCRIPT" /bin/sleep 8 &
 wait_for '[ -f "$LOCK/holder" ] && [ -s "$LOCK/holder" ]' 5
-AVGEN_AGENT=q1 /bin/bash "$SCRIPT" true & sleep 0.3
-"$PROBE" normal q2 100 true & sleep 0.3
-"$PROBE" interactive q3 100 true & sleep 0.3
+AVGEN_AGENT=q1 /bin/bash "$SCRIPT" true & arrive 1
+"$PROBE" normal q2 100 true & arrive 2
+"$PROBE" interactive q3 100 true & arrive 3
 status=$(/bin/bash "$SCRIPT" --status)
 echo "$status" | sed -n 2p | grep -qE '^  #[0-9]+ q3 \(pid [0-9]+, 0 min, waiting, interactive\)$' || fail "--status interactive line: $status"
 echo "$status" | sed -n 3p | grep -qE '^  #[0-9]+ q1 \(pid [0-9]+, 0 min, waiting\)$' || fail "--status script line: $status"
