@@ -96,6 +96,7 @@ render one frame: `--render out/ --range t:t+1/fps`, or `render.capture` through
 | `--ab <phase>`, `--ab-blocks <n>` | headless A/B: the baseline and the phase switched off (or a quality arm), interleaved in one process; `--ab none` is the noise floor |
 | `--live-frame` | with `--headless` (and so `--ab`): measure the frame the **live editor** renders (live sky schedule, velocity on demand, compiled materials, live antialiasing) instead of the offline frame. Use it for live performance decisions (ADR-1809) |
 | `--canvas-scale <f>` | render at this fraction of the canvas's pixels, 0.25 to 1 |
+| `--canvas-size <w>x<h>` | pin the editor canvas's render target to exactly this many pixels, whatever the window and the panels; the picture is letterboxed into the canvas, and the window opens on the main display. For measurement: the run's last log line, `phase2: final canvas`, reports the render target, whether it was pinned, the window's pixels and the display (ADR-2363) |
 | `--stress <seed>` | apply random slider-like actions every frame |
 | `--ui-script <arms>` | drive the editor repeatably: `hover`, `sliders`, `panels`, `select`, `scrub`, `camera`, `tabs`, `viewpoint` (take the editor viewpoint, drag, play and seek; fails if anything but the drag moves the frame), or `idle` or `all` |
 | `--frames <n>` | exit after n frames. Headless, `--frames 0` draws none (ADR-2166; before, 0 meant the default 120) |
