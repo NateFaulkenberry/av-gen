@@ -2330,9 +2330,15 @@ Result<void> Application::initLiveRenderer() {
             const auto eq = f.find('=');
             request.overrides.emplace_back(f.substr(0, eq), *rendering::draftTreatmentFromName(f.substr(eq + 1)));
         }
+        if (engine_ != nullptr) { // then the project's editor.draft block (ADR-2203)
+            for (const auto& f : engine_->editorDraft().features) {
+                request.overrides.push_back(f);
+            }
+        }
         for (const std::string& why : renderer_->setDraft(request)) {
             log::warn("--draft-feature {}", why);
         }
+        viewReason_ = request.mode == rendering::ViewMode::Draft ? api::ViewReason::Requested : api::ViewReason::None;
         log::info("view: {}", rendering::viewModeName(request.mode));
     }
     if (!options_.debugTarget.empty()) {
@@ -2615,6 +2621,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         // GPU job starts -- the assistant's included -- and the host holds the machine GPU lock (updateShow, in
         // the frame loop).
         host_->local().setShowState([this] { return currentShowState(); });
+        host_->local().setViewHost(&viewHost_); // ADR-2204
         // Performance is renderer state, and `src/ai/` lives in avgen_core which cannot see the
         // renderer. So the application -- which owns both -- fills in a plain snapshot, and a
         // session without a renderer simply installs nothing and the tool says so honestly.
@@ -6649,6 +6656,7 @@ int Application::runLive() {
         // ADR-2167: the show's GPU lock, on its edges only (tryAcquire, never a wait; a contended show retries
         // once a second). Then the GPU jobs, which do not start or step while a show runs.
         host_->updateShow();
+        enforceViewForShow(); // ADR-2204: an audience sees the final picture
         // Background render (ADR-2165: Studio's host): a slice per UI frame -- the panel's job four frames or
         // 10 ms, as before -- then the panel's next queued job.
         if (host_->hasJobs()) {
@@ -7519,6 +7527,113 @@ int Application::runRenderToEnd(const std::filesystem::path& project, RenderSett
     const std::uint64_t gpuErrors =
         record->result.is_object() ? record->result.value("gpuErrors", std::uint64_t{0}) : std::uint64_t{0};
     return gpuErrors == 0 ? 7 : 5;
+}
+
+// ---- ADR-2204: the view domain on Studio's viewport ---------------------------------------------------------------
+
+api::ViewState Application::StudioViewHost::viewState() const {
+    api::ViewState s;
+    if (app_.renderer_ == nullptr) {
+        return s;
+    }
+    s.mode = app_.renderer_->viewMode();
+    s.reason = app_.viewReason_;
+    s.declared = app_.renderer_->draftDeclarations();
+    if (app_.engine_ != nullptr) {
+        s.features = app_.renderer_->draftState(app_.engine_->scene());
+    }
+    const bool playing = app_.engine_ != nullptr && app_.engine_->isPlaying();
+    s.clock = playing ? api::ViewClock::Running
+              : app_.engine_ != nullptr && app_.engine_->timePolicy() == TimePolicy::StoppedFrozen
+                  ? api::ViewClock::Frozen
+                  : api::ViewClock::Ambient;
+    return s;
+}
+
+std::optional<ai::ToolError> Application::StudioViewHost::setViewMode(const api::ViewRequest& request) {
+    if (app_.renderer_ == nullptr) {
+        ai::ToolError e;
+        e.code = ai::ToolErrorCode::Unavailable;
+        e.message = "the viewport has no renderer yet";
+        e.recovery = "retry once the project is open";
+        e.details = nlohmann::json{{"field", "view"}};
+        return e;
+    }
+    if (auto refused = api::viewModeRefusal(app_.currentShowState(), request.mode)) {
+        return refused;
+    }
+    app_.applyView(request, request.mode == rendering::ViewMode::Draft ? api::ViewReason::Requested
+                                                                       : api::ViewReason::None);
+    return std::nullopt;
+}
+
+std::optional<api::ViewportPose> Application::StudioViewHost::viewportCamera() const {
+    if (app_.engine_ == nullptr) {
+        return std::nullopt;
+    }
+    const CameraPose pose = app_.viewportPose();
+    api::ViewportPose out;
+    for (int i = 0; i < 3; ++i) {
+        out.eye[i] = pose.eye[i];
+        out.aim[i] = pose.target[i];
+    }
+    out.fovDegrees = glm::degrees(app_.engine_->scene().camera.fovYRadians);
+    return out;
+}
+
+void Application::applyView(const api::ViewRequest& request, api::ViewReason reason) {
+    const bool wasDraft = renderer_->viewMode() == rendering::ViewMode::Draft;
+    rendering::DraftRequest draft;
+    draft.mode = request.mode;
+    draft.overrides = request.features; // the session's first: the first match wins
+    if (engine_ != nullptr) { // then the project's editor.draft block (ADR-2203)
+        for (const auto& f : engine_->editorDraft().features) {
+            draft.overrides.push_back(f);
+        }
+    }
+    for (const std::string& why : renderer_->setDraft(draft)) {
+        log::warn("view: {}", why);
+    }
+    viewReason_ = reason;
+    // The parked clock (ADR-2203's default: frozen). Only a parked transport is touched; playing is unchanged in
+    // both modes. Leaving Draft restores the policy that was in force before it, from the parked time, no jump.
+    if (engine_ != nullptr) {
+        if (request.mode == rendering::ViewMode::Draft) {
+            if (request.clock) {
+                draftClock_ = *request.clock;
+            } else if (!wasDraft) { // the project's choice, else frozen (ADR-2203)
+                const auto& frozen = engine_->editorDraft().frozenClock;
+                draftClock_ = !frozen || *frozen ? api::ViewClock::Frozen : api::ViewClock::Ambient;
+            }
+            if (!wasDraft) {
+                policyBeforeDraft_ = engine_->timePolicy();
+            }
+            const TimePolicy want =
+                draftClock_ == api::ViewClock::Frozen ? TimePolicy::StoppedFrozen : TimePolicy::StoppedAmbient;
+            if (!engine_->isPlaying() && engine_->timePolicy() != want &&
+                (engine_->timePolicy() == TimePolicy::StoppedFrozen ||
+                 engine_->timePolicy() == TimePolicy::StoppedAmbient)) {
+                (void)engine_->setTimePolicy(want);
+            }
+        } else if (wasDraft && policyBeforeDraft_) {
+            if (engine_->timePolicy() != *policyBeforeDraft_) {
+                (void)engine_->setTimePolicy(*policyBeforeDraft_);
+            }
+            policyBeforeDraft_.reset();
+        }
+    }
+    log::info("view: {}{}", rendering::viewModeName(request.mode),
+              reason == api::ViewReason::None ? "" : fmt::format(" ({})", api::viewReasonName(reason)));
+}
+
+void Application::enforceViewForShow() {
+    if (renderer_ == nullptr || renderer_->viewMode() != rendering::ViewMode::Draft) {
+        return;
+    }
+    const api::ViewReason forced = api::forcedViewReason(currentShowState());
+    if (forced != api::ViewReason::None) {
+        applyView(api::ViewRequest{}, forced); // Full, and the reason the badge shows
+    }
 }
 
 api::ShowState Application::currentShowState() const {

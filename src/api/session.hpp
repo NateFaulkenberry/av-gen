@@ -56,6 +56,7 @@
 #include "api/jobs.hpp"
 #include "api/path_policy.hpp"
 #include "api/show_state.hpp"
+#include "api/view_host.hpp"
 #include "core/error.hpp"
 
 #include <nlohmann/json.hpp>
@@ -199,6 +200,8 @@ public:
     // ADR-2154: the time policies this host's loop honours, which `transport.set_policy` may choose
     // between. Never empty: a host offers at least the one it runs (the default: the engine's setting).
     [[nodiscard]] virtual std::vector<app::TimePolicy> offeredTimePolicies();
+    // ADR-2204: the host's viewport, for `view.*` and `render.* camera: "viewport"`. Null: this host has none.
+    [[nodiscard]] virtual ViewHost* view() { return nullptr; }
 };
 
 // A host over an engine someone else owns, with its own queue and the hooks an application installs.
@@ -219,6 +222,9 @@ public:
     // StoppedFrozen; a test may offer Stepped.
     [[nodiscard]] std::vector<app::TimePolicy> offeredTimePolicies() override;
     void setOfferedTimePolicies(std::vector<app::TimePolicy> offered) { offered_ = std::move(offered); }
+    // ADR-2204: Studio's Application (or a test's fake); not owned, and it outlives the host.
+    void setViewHost(ViewHost* view) { view_ = view; }
+    [[nodiscard]] ViewHost* view() override { return view_; }
 
     void setPerformanceSource(ai::PerformanceSource source) { performance_ = std::move(source); }
     void setRecordingHook(ai::RecordingHook hook) { recording_ = std::move(hook); }
@@ -254,6 +260,7 @@ private:
     std::function<ShowState()> show_;
     bool performanceMode_ = false;
     std::vector<app::TimePolicy> offered_;
+    ViewHost* view_ = nullptr; // ADR-2204
 };
 
 struct SessionOptions {
@@ -423,6 +430,8 @@ void registerAllTools(ai::ToolRegistry& registry);
 void registerSessionTools(ai::ToolRegistry& registry);
 // `render.capture`, `render.start` and `job.*` (api/render_tools.cpp, ADR-2159).
 void registerRenderTools(ai::ToolRegistry& registry);
+// ADR-2204: view.get_state, view.set_mode (api/view_tools.cpp).
+void registerViewTools(ai::ToolRegistry& registry);
 // `job.wait`'s answer for a record, shared by the tool body (host thread) and `Session::waitOnCaller`.
 [[nodiscard]] CallResult jobWaitResult(const JobRecord& record, bool timedOut);
 // ADR-2157: `document.get`, `document.validate`, `document.patch` and `project.validate`

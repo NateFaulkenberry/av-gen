@@ -767,6 +767,9 @@ public:
     // ---- offline render settings (milestone 1.0), saved in the project under "render" ----
     [[nodiscard]] RenderSettings& renderSettings() { return render_; }
     [[nodiscard]] const RenderSettings& renderSettings() const { return render_; }
+    // ADR-2203: the project's `editor.draft` block (empty: the declarations' defaults, the clock frozen).
+    [[nodiscard]] const rendering::EditorDraft& editorDraft() const { return editorDraft_; }
+    void setEditorDraft(rendering::EditorDraft draft) { editorDraft_ = std::move(draft); }
     // The path tracer's authored settings (ADR-366). A peer of the render settings, not a member
     // of them: the two renderers share a resolution and nothing else.
     [[nodiscard]] PathTraceSettings& pathTraceSettings() { return pathTrace_; }
@@ -1431,6 +1434,7 @@ private:
     params::PresetBank presets_;
     params::Timeline timeline_;
     RenderSettings render_;
+    rendering::EditorDraft editorDraft_; // ADR-2203
     PathTraceSettings pathTrace_;
     ControlHub controlHub_;
     nlohmann::json outputs_;

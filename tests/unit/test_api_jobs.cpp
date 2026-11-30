@@ -128,6 +128,7 @@ void scriptStyleLock(const fs::path& dir, long pid, const std::string& holder) {
 // ---- a fake GPU half ------------------------------------------------------------------------------
 
 struct FakeStats {
+    api::RenderRequest last; // ADR-2206: the request the backend was handed
     std::atomic<int> created{0};
     std::atomic<int> devices{0};
     std::atomic<int> started{0};
@@ -217,6 +218,7 @@ public:
     bool deviceCreated() const override { return device_; }
     Result<std::unique_ptr<api::GpuRenderJob>> create(const api::RenderRequest& q) override {
         ++stats_.created;
+        stats_.last = q;
         std::ifstream in(q.project);
         const json doc = json::parse(in, nullptr, false);
         if (doc.is_discarded()) {
@@ -1492,4 +1494,68 @@ TEST_CASE("every output has an avgen-render manifest, and output.list finds it f
     REQUIRE(outside.error.has_value());
     CHECK(outside.error->code == ai::ToolErrorCode::PermissionDenied);
     (*later)->close();
+}
+
+// ---- ADR-2206 (the Session half): camera and view on render.capture / render.start -------------------------------
+
+TEST_CASE("render.capture and render.start name their camera and view; a Draft result is never a final",
+          "[api][jobs][adr2206]") {
+    Rig rig("camera_view");
+    // the defaults: the film's camera, the Full view, a final
+    auto r = rig.call("render.capture", json{{"frame", 0}, {"path", "a.png"}});
+    INFO(r.toWire().dump());
+    REQUIRE(r.success);
+    CHECK(r.result.at("view") == "full");
+    CHECK(r.result.at("final") == true);
+    CHECK(r.result.at("camera").at("source") == "shot");
+    CHECK(r.result.at("provenance").at("render").at("final") == true);
+    json done = rig.wait(*r.job);
+    REQUIRE(done.at("state") == "succeeded");
+    CHECK(done.at("result").at("view").at("mode") == "full");
+    CHECK(done.at("result").at("final") == true);
+    CHECK(rig.stats.last.view == rendering::ViewMode::Full);
+    CHECK(rig.stats.last.camera.film());
+
+    // Draft through a pose: carried to the backend, and the result says it is not a final
+    r = rig.call("render.capture", json{{"frame", 0},
+                                        {"path", "b.png"},
+                                        {"view", "draft"},
+                                        {"camera", {{"eye", {1.0, 2.0, 3.0}}, {"aim", {0.0, 1.0, 0.0}}, {"fovDegrees", 40.0}}}});
+    INFO(r.toWire().dump());
+    REQUIRE(r.success);
+    CHECK(r.result.at("view") == "draft");
+    CHECK(r.result.at("final") == false);
+    CHECK(r.result.at("camera").at("source") == "pose");
+    CHECK(r.result.at("camera").at("pose").at("eye") == json::array({1.0, 2.0, 3.0}));
+    done = rig.wait(*r.job);
+    REQUIRE(done.at("state") == "succeeded");
+    CHECK(done.at("result").at("view").at("mode") == "draft");
+    CHECK(done.at("result").at("final") == false);
+    CHECK(rig.stats.last.view == rendering::ViewMode::Draft);
+    REQUIRE(rig.stats.last.camera.kind == app::RenderCamera::Kind::Pose);
+    CHECK(rig.stats.last.camera.eye[2] == 3.0f);
+    CHECK(rig.stats.last.camera.fovDegrees == 40.0f);
+
+    // a sequence takes them too
+    const std::string seq = rig.start(json{{"range", "0:0.2"}, {"fps", 10}, {"output", "png"}, {"path", "renders/d"},
+                                           {"view", "draft"}});
+    done = rig.wait(seq);
+    CHECK(done.at("result").at("final") == false);
+
+    // "viewport" on a host with no viewport: refused, nothing queued
+    const int created = rig.stats.created;
+    r = rig.call("render.capture", json{{"frame", 0}, {"path", "c.png"}, {"camera", "viewport"}});
+    CHECK_FALSE(r.success);
+    REQUIRE(r.error);
+    CHECK(r.error->code == ai::ToolErrorCode::Unavailable);
+    CHECK(r.error->details.at("field") == "camera");
+    // a name in a project with no authored cameras: refused at once
+    r = rig.call("render.capture", json{{"frame", 0}, {"path", "c.png"}, {"camera", {{"name", "Nope"}}}});
+    CHECK_FALSE(r.success);
+    REQUIRE(r.error);
+    CHECK(r.error->code == ai::ToolErrorCode::NotFound);
+    for (int i = 0; i < 4; ++i) {
+        (void)rig.host->stepJobs();
+    }
+    CHECK(rig.stats.created == created);
 }

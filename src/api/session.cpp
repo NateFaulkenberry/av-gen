@@ -225,6 +225,7 @@ void registerAllTools(ai::ToolRegistry& registry) {
     ai::registerDirectorTools(registry);
     registerSessionTools(registry);
     registerRenderTools(registry);
+    registerViewTools(registry);
     registerDocumentTools(registry);
 }
 
@@ -492,6 +493,9 @@ std::string Session::unavailability(const ai::Tool& tool, ai::ToolContext& ctx) 
         }
         if (r == "profile" && !ctx.profileHook()) {
             return "this host has no live profiler installed";
+        }
+        if (r == "viewport" && host_->view() == nullptr) {
+            return "this host has no viewport";
         }
     }
     return {};

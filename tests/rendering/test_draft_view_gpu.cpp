@@ -76,6 +76,9 @@ TEST_CASE("every heavy feature on a live renderer declares a valid Draft treatme
         }
     }
     CHECK(ids.size() == decls.size()); // ids are unique
+    // ADR-2203: the engine's list for checking a project's editor.draft block is exactly the declared ids
+    const std::set<std::string> listed(std::begin(rendering::kDraftFeatureIds), std::end(rendering::kDraftFeatureIds));
+    CHECK(listed == ids);
     for (const char* id : {"clouds", "volume", "volumetricLight", "shadows", "motionBlurDof", "crowd"}) {
         CHECK(ids.count(id) == 1);
     }

@@ -88,6 +88,20 @@ struct DraftRequest {
 }
 
 // One row of the state report (only features the scene uses whose treatment is not Full).
+// ADR-2203: every feature id a declaration may carry, for checking a project's `editor.draft` block where the
+// renderer is not at hand (the engine's load). A GPU test checks it against SceneRenderer::draftDeclarations().
+inline constexpr std::string_view kDraftFeatureIds[] = {"clouds", "astral",       "ecosystem",     "volume",
+                                                        "volumetricLight", "shadows", "motionBlurDof", "crowd"};
+
+// ADR-2203: a project's `editor.draft` block -- how this project wants the editor's Draft view. Never applied to a
+// render unless the render asks for Draft; never part of the final picture.
+struct EditorDraft {
+    std::vector<std::pair<std::string, DraftTreatment>> features; // per-feature treatments over the defaults
+    std::optional<bool> frozenClock;                              // the parked clock in Draft; unset: frozen
+    [[nodiscard]] bool empty() const { return features.empty() && !frozenClock; }
+    friend bool operator==(const EditorDraft&, const EditorDraft&) = default;
+};
+
 struct DraftFeatureState {
     std::string feature;
     std::string label;

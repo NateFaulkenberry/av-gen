@@ -19,6 +19,7 @@
 //                                compile)
 
 #include "ai/tool_api.hpp"
+#include "app/render_settings.hpp"
 #include "core/error.hpp"
 
 #include <nlohmann/json.hpp>
@@ -140,7 +141,15 @@ struct RenderRequest {
     std::uint32_t height = 540;
     std::string tier;                     // empty: the project's
     RenderHistory history = RenderHistory::Play;
+    // ADR-2206: what the render looks through and which view it draws. Both ride on the request, never in the
+    // snapshot. `cameraSource` is how the caller named the camera: shot, viewport, named or pose.
+    app::RenderCamera camera;
+    std::string cameraSource = "shot";
+    rendering::ViewMode view = rendering::ViewMode::Full;
 };
+
+// ADR-2206: {source, name?, pose?} -- how a render request named its camera (api/render_tools.cpp).
+[[nodiscard]] nlohmann::json renderCameraJson(const RenderRequest& request);
 
 struct GpuJobProgress {
     std::string phase;            // "history", "rendering", "finishing"
@@ -159,6 +168,7 @@ struct GpuJobOutcome {
     std::uint64_t framesWritten = 0;
     std::uint64_t gpuErrors = 0;
     std::uint64_t pipelinesCreated = 0; // pipeline creations that landed during start, compiled or from a cache
+    std::vector<rendering::DraftFeatureState> draftFeatures; // ADR-2206: the treatments a Draft render drew with
 };
 
 // What a pipeline compile is doing, reported about every 30 ms while a job's start waits for one.

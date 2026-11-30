@@ -131,6 +131,7 @@ api::GpuJobOutcome GpuJob::outcome() const {
     o.framesWritten = p.framesWritten;
     o.gpuErrors = backend_.context().errorCount() - errorsBefore_;
     o.pipelinesCreated = compiled_;
+    o.draftFeatures = job_->draftState(); // ADR-2206
     if (o.error.empty() && o.gpuErrors != 0) {
         o.error = fmt::format("{} GPU validation error(s) during the render", o.gpuErrors);
     }
@@ -195,6 +196,8 @@ Result<std::unique_ptr<api::GpuRenderJob>> GpuRenderBackend::create(const api::R
     if (!q.tier.empty()) {
         s.tier = q.tier;
     }
+    s.camera = q.camera; // ADR-2206: RenderJob::start pins it before the warm-up and the history
+    s.view = q.view;
     switch (q.format) {
     case api::RenderFormat::Png:
         s.output = RenderOutput::PngSequence;

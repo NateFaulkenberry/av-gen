@@ -285,7 +285,8 @@ Result<void> RenderJob::start() {
     // ADR-2206: a render draws Full unless its request names Draft. Draft is applied after the tier and the arms
     // (its ceilings sit on whatever they chose) and is logged as what it is: a look-see, not a final.
     if (settings_.view == rendering::ViewMode::Draft) {
-        renderer_->setDraft(rendering::DraftRequest{rendering::ViewMode::Draft, {}});
+        // the project's editor.draft block (ADR-2203): a Draft render is the editor's Draft view of the project
+        renderer_->setDraft(rendering::DraftRequest{rendering::ViewMode::Draft, engine_->editorDraft().features});
         log::warn("render: DRAFT view -- not a final; heavy features draw their declared treatments (ADR-2200)");
     } else if (renderer_->viewMode() != rendering::ViewMode::Full) {
         // ADR-2200 invariant 1, checked where a render starts: a Full render on a renderer in Draft is a defect.

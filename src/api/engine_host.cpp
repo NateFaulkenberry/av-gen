@@ -796,6 +796,19 @@ void EngineHost::finishActive() {
               {"holderSeen", a.lockHolderSeen.empty() ? json(nullptr) : json(a.lockHolderSeen)}}},
         {"gpuErrors", out.gpuErrors},
         {"warnings", a.warnings}};
+    if (!a.local) { // ADR-2206: what it drew and through what; a Draft render is never a final
+        json rows = json::array();
+        for (const auto& f : out.draftFeatures) {
+            rows.push_back(json{{"feature", f.feature},
+                                {"label", f.label},
+                                {"treatment", rendering::draftTreatmentName(f.treatment)},
+                                {"standIn", f.standIn},
+                                {"detail", f.detail}});
+        }
+        result["view"] = json{{"mode", rendering::viewModeName(q.view)}, {"features", std::move(rows)}};
+        result["camera"] = renderCameraJson(q);
+        result["final"] = q.view == rendering::ViewMode::Full;
+    }
     const JobState state = !out.error.empty() ? JobState::Failed
                            : out.cancelled    ? JobState::Cancelled
                                               : JobState::Succeeded;

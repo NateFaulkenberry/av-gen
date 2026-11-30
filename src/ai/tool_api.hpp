@@ -116,8 +116,8 @@ inline constexpr std::string_view kToolPermissions[] = {"read", "write", "subpro
 // one of the hooks a host installs (`ToolContext::setPerformanceSource`, the recording, watch, evaluation
 // and profile hooks). A closed vocabulary, checked at registration. It is what lets a session answer
 // "available" per tool from what is actually installed, rather than inferring it from "supported".
-inline constexpr std::string_view kToolRequirements[] = {"composition", "performance", "recording",
-                                                         "watch",       "evaluation",  "profile"};
+inline constexpr std::string_view kToolRequirements[] = {"composition", "performance", "recording", "watch",
+                                                         "evaluation",  "profile",     "viewport"}; // ADR-2204
 struct ToolAnnotations {
     bool readOnly = false;
     bool mutatesProject = false;

@@ -105,6 +105,11 @@ public:
     [[nodiscard]] const RenderSettings& settings() const { return settings_; }
     [[nodiscard]] const std::filesystem::path& outputPath() const { return output_; }
     [[nodiscard]] Engine& engine() { return *engine_; }
+    // ADR-2206: the Draft treatments this render drew with ([] for a Full render), for the job's result metadata.
+    [[nodiscard]] std::vector<rendering::DraftFeatureState> draftState() const {
+        return renderer_ != nullptr && engine_ != nullptr ? renderer_->draftState(engine_->scene())
+                                                          : std::vector<rendering::DraftFeatureState>{};
+    }
     [[nodiscard]] double resolvedEndSeconds() const { return end_; }
     // Per-frame hashes of the frames read back so far, in frame order (determinism checks).
     [[nodiscard]] const std::vector<std::uint64_t>& frameHashes() const { return frameHashes_; }

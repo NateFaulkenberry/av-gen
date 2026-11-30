@@ -986,6 +986,42 @@
     "director": {
       "x-avgen-untyped": true
     },
+    "editor": {
+      "additionalProperties": true,
+      "description": "ADR-2203: how the editor's Draft view treats this project. Never part of a final render.",
+      "properties": {
+        "draft": {
+          "additionalProperties": true,
+          "properties": {
+            "clock": {
+              "description": "The parked clock in Draft (default frozen).",
+              "enum": [
+                "frozen",
+                "ambient"
+              ],
+              "type": "string"
+            },
+            "features": {
+              "additionalProperties": {
+                "enum": [
+                  "full",
+                  "reduced",
+                  "standin",
+                  "hidden"
+                ],
+                "type": "string"
+              },
+              "description": "Per heavy feature (clouds, astral, ecosystem, volume, volumetricLight, shadows, motionBlurDof, crowd): its treatment in the editor's Draft view. An unknown id or treatment is one load warning and is left out.",
+              "type": "object"
+            }
+          },
+          "type": "object",
+          "x-avgen-unknownKeys": "drop"
+        }
+      },
+      "type": "object",
+      "x-avgen-unknownKeys": "drop"
+    },
     "effects": {
       "description": "The session's effects, over the scene's (ADR-702).",
       "x-avgen-untyped": true

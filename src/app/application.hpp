@@ -571,6 +571,21 @@ private:
     [[nodiscard]] bool panelJobBusy() const;
     // ADR-2167: the show's facts, read from the frame's own state.
     [[nodiscard]] api::ShowState currentShowState() const;
+    // ADR-2204: Studio's viewport as the API sees it (view.get_state, view.set_mode, render camera "viewport").
+    class StudioViewHost final : public api::ViewHost {
+    public:
+        explicit StudioViewHost(Application& app) : app_(app) {}
+        [[nodiscard]] api::ViewState viewState() const override;
+        [[nodiscard]] std::optional<ai::ToolError> setViewMode(const api::ViewRequest& request) override;
+        [[nodiscard]] std::optional<api::ViewportPose> viewportCamera() const override;
+
+    private:
+        Application& app_;
+    };
+    // Applies a view request to the renderer and the parked clock (Studio's own switch calls it too).
+    void applyView(const api::ViewRequest& request, api::ViewReason reason);
+    // Every frame: an audience opening (output, share, performance mode) forces Full while in Draft.
+    void enforceViewForShow();
     [[nodiscard]] Result<void> initLiveRenderer();
     [[nodiscard]] Result<void> validateRendererOptions() const;
     // Writes the session to a fresh scratch copy for a render to load (never the person's file).
@@ -662,7 +677,11 @@ private:
     std::shared_ptr<RenderJob> job_;
     // ADR-2165: Studio's host -- over `engine_` -- with the GPU device and shaders the live renderer is built from,
     // the render jobs (panel, queue, --render, --queue, the assistant's render.*), and the show's GPU lock.
+    StudioViewHost viewHost_{*this}; // ADR-2204; declared before host_, which points at it, so it outlives it
     std::unique_ptr<api::EngineHost> host_;
+    api::ViewReason viewReason_ = api::ViewReason::None;     // why the view is what it is
+    api::ViewClock draftClock_ = api::ViewClock::Frozen;     // the parked clock asked for in Draft
+    std::optional<TimePolicy> policyBeforeDraft_;            // restored on leaving Draft
     GpuRenderBackend* gpu_ = nullptr; // host_'s backend
     // The operator's job records (the panel's, the queue's, the command line's); the assistant's are its session's.
     std::shared_ptr<api::JobTable> studioJobs_ = std::make_shared<api::JobTable>();
