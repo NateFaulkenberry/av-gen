@@ -194,7 +194,7 @@ void InspectWorkspace::draw(ImGuiID dockspace, bool rebuildLayout) {
     Visible v;
     if (host.drawCanvas) {
         // Docked by name in buildLayout, so no node id is needed here.
-        host.drawCanvas(0, [this](const CanvasRect& image) { drawViewportOverlay(image); });
+        host.drawCanvas(0, [this](const CanvasRect& image) { return drawViewportOverlay(image); });
     }
     bool shown = false;
     if (beginRegion(kOutlineWindow, &shown)) {
@@ -229,7 +229,7 @@ void InspectWorkspace::draw(ImGuiID dockspace, bool rebuildLayout) {
 
 // ---- the viewport's toolbar and overlay ----------------------------------------------------------------------------
 
-void InspectWorkspace::drawViewportOverlay(const CanvasRect& image) {
+bool InspectWorkspace::drawViewportOverlay(const CanvasRect& image) {
     // "Where in frame?": the probe's rectangle over the picture, for the node it was asked about.
     if (const auto& p = model_.probe(); p && p->known && p->onScreen) {
         const SelectionRef& primary = store_->workspace.project.selection.primaryRef();
@@ -288,6 +288,7 @@ void InspectWorkspace::drawViewportOverlay(const CanvasRect& image) {
         host.frame(true);
     }
     ImGui::PopStyleColor();
+    return ImGui::IsAnyItemHovered() || ImGui::IsPopupOpen("inspect-viewpoint");
 }
 
 // ---- the outline ---------------------------------------------------------------------------------------------------
@@ -342,9 +343,12 @@ void InspectWorkspace::drawOutline() {
         return;
     }
     const bool filtering = !view_.search.empty() || !view_.kinds.empty();
-    ImGui::SetNextItemOpen(view_.rootsOpen, ImGuiCond_Always);
+    if (!scrollTo_.empty()) {
+        ImGui::SetNextItemOpen(true, ImGuiCond_Always); // a selection made elsewhere is revealed
+    }
     const std::string header = fmt::format("Objects  {}###objects", withCommas(tree.size()));
-    view_.rootsOpen = ImGui::TreeNodeEx(header.c_str(), ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_NoTreePushOnOpen);
+    view_.rootsOpen = ImGui::TreeNodeEx(header.c_str(), ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_DefaultOpen |
+                                                            ImGuiTreeNodeFlags_NoTreePushOnOpen);
     if (view_.rootsOpen || filtering) {
         drawOutlineRows();
     }

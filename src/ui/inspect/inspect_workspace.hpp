@@ -34,7 +34,7 @@ namespace avgen::ui::inspect {
 // What the workspace needs from Studio. All Studio-owned; none of it is a Session call.
 struct InspectHost {
     // The canvas, docked at `node`; `overlay` draws over the image rectangle.
-    std::function<void(ImGuiID node, const std::function<void(const CanvasRect&)>& overlay)> drawCanvas;
+    std::function<void(ImGuiID node, const std::function<bool(const CanvasRect&)>& overlay)> drawCanvas;
     // The viewpoint (ADR-391): what the canvas shows, whether an output forces the film, and the authored rigs.
     std::function<scene::ViewportView()> view;
     std::function<bool()> viewForced;
@@ -100,7 +100,8 @@ private:
     void drawHandoffs(const std::string& id, const std::string& file, const std::string& reference, bool editable);
     void drawAssets();
     void drawStems();
-    void drawViewportOverlay(const CanvasRect& image);
+    // Returns true while the pointer is on the toolbar (not the picture).
+    bool drawViewportOverlay(const CanvasRect& image);
 
     InspectModel model_;
     studio::StudioStore* store_;
