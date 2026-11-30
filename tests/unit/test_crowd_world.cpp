@@ -104,6 +104,11 @@ struct Metrics {
     double medianStepUs = 0.0, p95StepUs = 0.0, perAgentUs = 0.0;
     std::uint32_t maxPathsPerStep = 0;
     double stuckAgentSeconds = 0.0; // moving, not held at a portal, under 0.05 m/s
+    double stuckNearPortalSeconds = 0.0; // the part of it within a portal's approach box
+    double stuckAdmittedSeconds = 0.0;   // ...of which crossing in the admitted direction (queued in the flow)
+    double stuckContraSeconds = 0.0;     // ...of which crossing against it, in the doorway (not held)
+    double heldSeconds = 0.0;            // held at a portal (the deliberate wait; never counted as stuck)
+    double maxStuckRunSeconds = 0.0; // the longest unbroken stuck stretch of any one agent
 };
 
 float distToSegment(glm::vec2 p, glm::vec2 a, glm::vec2 b) {
@@ -120,6 +125,7 @@ Metrics run(crowd::CrowdWorld& w, double seconds) {
     std::vector<double> us;
     const std::int64_t last = static_cast<std::int64_t>(std::floor(seconds * crowd::kStepsPerSecond));
     const float r = w.desc().groups.front().radius;
+    std::vector<double> stuckRun(w.size(), 0.0);
     for (std::int64_t k = w.step() + 1; k <= last; ++k) {
         w.advanceToStep(k);
         us.push_back(w.lastStep().microseconds);
@@ -129,6 +135,32 @@ Metrics run(crowd::CrowdWorld& w, double seconds) {
             if (w.state().mode[i] == crowd::AgentMode::Moving && w.state().heldAt[i] < 0 &&
                 glm::length(w.state().vel[i]) < 0.05f) {
                 m.stuckAgentSeconds += 1.0 / crowd::kStepsPerSecond;
+                stuckRun[i] += 1.0 / crowd::kStepsPerSecond;
+                m.maxStuckRunSeconds = std::max(m.maxStuckRunSeconds, stuckRun[i]);
+                for (std::size_t pi = 0; pi < w.desc().portals.size(); ++pi) {
+                    const crowd::PortalDesc& p = w.desc().portals[pi];
+                    const glm::vec2 mid = 0.5f * (p.a + p.b);
+                    const glm::vec2 t = glm::normalize(p.b - p.a);
+                    const glm::vec2 nrm(-t.y, t.x);
+                    const glm::vec2 rel = pos[i] - mid;
+                    const float across = glm::dot(rel, nrm);
+                    if (std::fabs(across) > p.approach || std::fabs(glm::dot(rel, t)) > p.approach) {
+                        continue;
+                    }
+                    m.stuckNearPortalSeconds += 1.0 / crowd::kStepsPerSecond;
+                    const int side = across >= 0.0f ? 1 : -1;
+                    const int goalSide = glm::dot(w.state().goal[i] - mid, nrm) >= 0.0f ? 1 : -1;
+                    if (side != goalSide) {
+                        (-side == w.state().portalActive.at(pi) ? m.stuckAdmittedSeconds : m.stuckContraSeconds) +=
+                            1.0 / crowd::kStepsPerSecond;
+                    }
+                    break;
+                }
+            } else {
+                stuckRun[i] = 0.0;
+            }
+            if (w.state().heldAt[i] >= 0) {
+                m.heldSeconds += 1.0 / crowd::kStepsPerSecond;
             }
             for (std::size_t j = i + 1; j < pos.size(); ++j) {
                 const float d = glm::length(pos[i] - pos[j]);
@@ -311,6 +343,9 @@ TEST_CASE("crowd lab 301-303: a 2 m bottleneck at 50, 100 and 200 agents", "[cro
         const Metrics m = run(w, 120.0);
         const std::string what = "30" + std::to_string(n == 50 ? 1 : n == 100 ? 2 : 3) + " bottleneck n=" + std::to_string(n);
         report(what.c_str(), m);
+        // The queueing baseline B3a's portal stuck limit is read against (one-way flow, no portal).
+        std::printf("crowd-lab %s: stuck %.1f agent-s, longest stuck run %.2f s\n", what.c_str(), m.stuckAgentSeconds,
+                    m.maxStuckRunSeconds);
         INFO(what);
         CHECK(m.maxOverlap <= 0.03f);
         CHECK(m.maxWallPenetration <= 0.01f);
@@ -592,7 +627,7 @@ TEST_CASE("the Crowd Lab references only CC0 assets that are recorded as such", 
     }
 }
 
-TEST_CASE("crowd lab 401: counter-flow through one 2 m door, taking turns at the portal", "[crowd][lab][portal][adr2224]") {
+TEST_CASE("crowd lab 401: counter-flow through one 2 m door, taking turns at the portal", "[crowd][lab][crowd-portal][adr2224]") {
     if (!alienPresent()) {
         SKIP("the CC0 alien is not present");
     }
@@ -601,7 +636,10 @@ TEST_CASE("crowd lab 401: counter-flow through one 2 m door, taking turns at the
     REQUIRE(w.size() == 200);
     const Metrics m = run(w, 180.0);
     report("401 counter-flow with portal", m);
-    std::printf("crowd-lab 401: stuck %.1f agent-s, portal switches %u\n", m.stuckAgentSeconds, w.state().portalSwitches.at(0));
+    std::printf("crowd-lab 401: stuck %.1f agent-s (near the portal %.1f: admitted way %.1f, against it in the doorway %.1f; "
+                "elsewhere %.1f), longest stuck run %.2f s | held (deliberate, not stuck) %.1f agent-s | portal switches %u\n",
+                m.stuckAgentSeconds, m.stuckNearPortalSeconds, m.stuckAdmittedSeconds, m.stuckContraSeconds,
+                m.stuckAgentSeconds - m.stuckNearPortalSeconds, m.maxStuckRunSeconds, m.heldSeconds, w.state().portalSwitches.at(0));
     CHECK(m.arrived == m.agents);
     CHECK(m.maxOverlap <= 0.03f);
     CHECK(m.maxWallPenetration <= 0.01f);
@@ -609,7 +647,7 @@ TEST_CASE("crowd lab 401: counter-flow through one 2 m door, taking turns at the
     CHECK(w.state().portalSwitches.at(0) >= 1);
 }
 
-TEST_CASE("crowd lab 402: the same counter-flow without the portal is worse (the control)", "[crowd][lab][portal][adr2224]") {
+TEST_CASE("crowd lab 402: the same counter-flow without the portal is worse (the control)", "[crowd][lab][crowd-portal][adr2224]") {
     if (!alienPresent()) {
         SKIP("the CC0 alien is not present");
     }
@@ -623,7 +661,7 @@ TEST_CASE("crowd lab 402: the same counter-flow without the portal is worse (the
     CHECK(a.arrived > b.arrived);
 }
 
-TEST_CASE("crowd lab 403: a portal's turns are the same on a seek, a replay and any thread count", "[crowd][lab][portal][determinism][adr2224]") {
+TEST_CASE("crowd lab 403: a portal's turns are the same on a seek, a replay and any thread count", "[crowd][lab][crowd-portal][determinism][adr2224]") {
     if (!alienPresent()) {
         SKIP("the CC0 alien is not present");
     }
