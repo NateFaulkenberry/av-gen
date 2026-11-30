@@ -825,6 +825,8 @@ TEST_CASE("a frame rendered offline matches the same frame rendered live",
         rendering::QualityTier jobTier = rendering::QualityTier::Offline;
         REQUIRE(rendering::qualityTierFromName(engine.renderSettings().tier, jobTier));
         renderer.setQuality(jobTier);
+        // ADR-2218: and as the job\'s own renderer -- an offline deliverable\'s, whose AO is stateless.
+        renderer.setOfflineDeliverable(true);
     }
     rendering::CompositionRenderer compositor(*ctx, shaders);
     REQUIRE(compositor.init().has_value());

@@ -233,6 +233,8 @@ TEST_CASE("Render job readback ring matches the synchronous path frame for frame
     rendering::QualityTier jobTier = rendering::QualityTier::Offline;
     REQUIRE(rendering::qualityTierFromName(settings.tier, jobTier));
     renderer.setQuality(jobTier);
+    // ADR-2218: and as the job\'s own renderer -- an offline deliverable\'s, whose AO is stateless.
+    renderer.setOfflineDeliverable(true);
     REQUIRE(renderer.resize(settings.width, settings.height).has_value());
     FixedStepClock clock(settings.fps);
     clock.restartAt(settings.startSeconds);
@@ -296,6 +298,7 @@ TEST_CASE("Render job writes a scene-linear EXR sequence deterministically", "[g
         rendering::QualityTier jobTier = rendering::QualityTier::Offline;
         REQUIRE(rendering::qualityTierFromName(settings.tier, jobTier));
         renderer.setQuality(jobTier);
+        renderer.setOfflineDeliverable(true); // ADR-2218, as on the ring test above
         FixedStepClock clock(settings.fps);
         clock.restartAt(settings.startSeconds);
         engine->seekSeconds(settings.startSeconds);
