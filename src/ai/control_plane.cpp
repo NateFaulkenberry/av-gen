@@ -1,5 +1,6 @@
 #include "ai/control_plane.hpp"
 
+#include "ai/claude_usage.hpp"
 #include "ai/context.hpp"
 #include "api/version.hpp"
 #include "app/engine.hpp"
@@ -10,6 +11,7 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <ctime>
 #include <thread>
 
 #include <unistd.h>
@@ -41,6 +43,15 @@ std::unique_ptr<api::Session> makeSession(api::SessionOptions options, api::Host
 }
 
 constexpr auto kPoll = std::chrono::milliseconds{50};
+
+std::string utcNow() {
+    const std::time_t t = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+    std::tm tm{};
+    gmtime_r(&t, &tm);
+    char buf[32];
+    std::strftime(buf, sizeof buf, "%Y-%m-%dT%H:%M:%SZ", &tm);
+    return buf;
+}
 
 // A non-owning handle: the plane's current task outlives its iteration's runner binding.
 std::shared_ptr<AgentTask> borrowed(AgentTask& task) { return std::shared_ptr<AgentTask>(&task, [](AgentTask*) {}); }
@@ -145,6 +156,49 @@ void ControlPlane::setProject(fs::path folder, std::string resumeSession) {
     }
 }
 
+void ControlPlane::setPrimer(std::function<std::string()> primer) {
+    const std::lock_guard lock(configMutex_);
+    primer_ = std::move(primer);
+}
+
+std::string ControlPlane::primerText() {
+    constexpr std::size_t kCap = 8000;
+    std::function<std::string()> primer;
+    {
+        const std::lock_guard lock(configMutex_);
+        primer = primer_;
+    }
+    std::string body;
+    if (primer) {
+        body = primer();
+    } else {
+        // No journal: this run's own requests and outcomes.
+        const std::lock_guard lock(taskMutex_);
+        for (const auto& t : history_) {
+            if (!t || !t->finished()) {
+                continue;
+            }
+            const TaskOutcome o = t->outcome();
+            body += fmt::format("- request: {}\n  outcome: {}{}{}\n", t->prompt(), taskStateName(t->state()),
+                                o.summary.empty() ? "" : " -- ", o.summary);
+        }
+    }
+    if (body.size() > kCap) {
+        // The most recent requests matter most: drop from the front, at a line.
+        std::size_t cut = body.size() - kCap;
+        if (const std::size_t nl = body.find('\n', cut); nl != std::string::npos) {
+            cut = nl + 1;
+        }
+        body = "(earlier requests omitted)\n" + body.substr(cut);
+    }
+    if (body.empty()) {
+        body = "(no earlier requests were recorded)\n";
+    }
+    return "AV Gen could not resume this project's earlier Claude Code conversation, so this is a summary of it from "
+           "AV Gen's journal -- not verbatim, the most recent requests last:\n<earlier-requests>\n" +
+           body + "</earlier-requests>\n\n";
+}
+
 ClaudeConversation ControlPlane::conversation() const {
     const std::lock_guard lock(taskMutex_);
     return conversation_;
@@ -194,6 +248,7 @@ Result<void> ControlPlane::ensureClaude() {
     }
     const std::lock_guard lock(claudeMutex_);
     std::string conversationId = resume;
+    bool existing = !resume.empty(); // the journal named it: it has (or had) a transcript
     std::optional<fs::path> transcript;
     if (claude_) {
         const ClaudeSessionConfig& old = claude_->config();
@@ -210,12 +265,13 @@ Result<void> ControlPlane::ensureClaude() {
             // transcript's absolute path wherever that is (the Claude accounts plan, section 4 (b), V5).
             conversationId = claude_->conversation();
             transcript = claude_->transcriptFor(conversationId);
+            existing = claude_->established();
         }
         claude_->stop();
         claude_.reset();
     }
     claude_ = std::make_unique<ClaudeSession>(*session_, runner_->hook(), std::move(cfg));
-    claude_->setConversation(conversationId);
+    claude_->setConversation(conversationId, existing);
     if (transcript) {
         claude_->rememberTranscript(*transcript);
     }
@@ -410,14 +466,48 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
     }
     claude->discardEvents();
     task.setState(TaskState::WaitingForModel);
+    // OQ6: an established conversation whose transcript is gone (another machine, deleted, a moved project) starts a
+    // new session, briefed from the journal. Studio is told the context came across as a summary.
+    const auto primeAfresh = [&](const char* why) {
+        const std::string lost = claude->conversation();
+        claude->setConversation({}, false);
+        log::info("claude: the conversation {} cannot be resumed ({}); starting {} briefed from the journal", lost, why,
+                  claude->conversation());
+        task.setContextSummarised();
+        Activity a;
+        a.kind = ActivityKind::Note;
+        a.title = "Context carried as a summary";
+        a.detail = fmt::format("Claude Code's record of this project's conversation could not be used ({}), so a new "
+                               "conversation was started and told what happened before from AV Gen's journal: a "
+                               "summary, not word for word",
+                               why);
+        task.append(std::move(a));
+        {
+            const std::lock_guard lock(taskMutex_);
+            conversation_.summarised = true;
+            conversation_.replaced = lost;
+        }
+        return primerText(); // takes the locks it needs itself
+    };
+    std::string message = d.message;
+    if (claude->transcriptLost()) {
+        message = primeAfresh("its transcript is missing") + message;
+    }
     if (!claude->running()) {
         runner_->expectInit(); // a new child: its calls wait until its init line is read and accepted
     }
-    if (auto sent = claude->send(d.message); !sent) {
+    if (auto sent = claude->send(message); !sent) {
         rollBackAndFail(sent.error().message, "Claude Code could not start, so nothing was left half-applied");
         return;
     }
-    const std::uint64_t launch = claude->launches();
+    std::uint64_t launch = claude->launches();
+    const auto argvHas = [&](const char* flag) {
+        const auto argv = claude->lastArgv();
+        return std::find(argv.begin(), argv.end(), flag) != argv.end();
+    };
+    bool resumedLaunch = argvHas("--resume");
+    bool sawInit = false;
+    bool retried = false;
     const std::string account = claude->config().account;
     {
         const std::lock_guard lock(taskMutex_);
@@ -475,7 +565,7 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
         task.setPause(std::move(p));
         // The child's input closes and it ends. The transaction stays open in Studio, on the assistant's session, so
         // the iteration can continue on another account and still be one undo.
-        claude->closeInput();
+        claude->closeInputThenEnd(this->claude().limitGrace);
         task.holdOutcome(d.outcome);
         task.setState(TaskState::Paused);
     };
@@ -508,6 +598,23 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
             continue;
         }
         if (event->kind == ClaudeSessionEvent::Kind::Exited) {
+            if (!sawInit && resumedLaunch && !retried && !pending) {
+                // Claude Code refused the resume before it started (a transcript it cannot read, "No conversation
+                // found"): once, a new session briefed from the journal.
+                retried = true;
+                message = primeAfresh("Claude Code refused to resume it") + d.message;
+                runner_->expectInit();
+                if (auto sent = claude->send(message); !sent) {
+                    rollBackAndFail(sent.error().message, "Claude Code could not start, so nothing was left half-applied");
+                    return;
+                }
+                launch = claude->launches();
+                resumedLaunch = argvHas("--resume");
+                const std::lock_guard lock(taskMutex_);
+                conversation_.claudeSession = claude->conversation();
+                ++conversation_.generation;
+                continue;
+            }
             if (pending) {
                 pausePath(*pending, pendingEvent);
                 return;
@@ -541,6 +648,8 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
                 return;
             }
             runner_->admit();
+            sawInit = true;
+            claude->markEstablished();
             {
                 std::string servers;
                 for (const auto& [name, status] : e.mcpServers) {
@@ -590,8 +699,15 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
             }
             break;
         case StreamKind::RateLimit: {
-            const std::lock_guard lock(taskMutex_);
-            rateLimits_[account] = e.rateLimit;
+            {
+                const std::lock_guard lock(taskMutex_);
+                rateLimits_[account] = e.rateLimit;
+            }
+            if (const fs::path dir = this->claude().usageDir; !dir.empty() && !account.empty()) {
+                if (auto w = writeClaudeUsage(dir, ClaudeUsage{account, e.rateLimit, utcNow()}); !w) {
+                    log::warn("claude: {}", w.error().message);
+                }
+            }
             break;
         }
         case StreamKind::ApiRetry: {

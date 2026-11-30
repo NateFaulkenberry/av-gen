@@ -334,6 +334,14 @@ void CreateModel::adoptProject(std::set<std::string> foreign) {
         plane->setProject(folder ? std::filesystem::path(store->session.project.folder) : std::filesystem::path{},
                           journal.session ? journal.session->claudeSession : std::string{});
         sessionGeneration_ = plane->conversation().generation;
+        // OQ6: a conversation whose transcript is lost is briefed afresh from this project's journal, read when needed.
+        plane->setPrimer([file = journalFile_] {
+            if (file.empty()) {
+                return std::string{};
+            }
+            auto read = app::readJournal(file);
+            return read ? app::journalPrimer(*read) : std::string{};
+        });
     }
     log_.reset(std::move(journal), runToken_, std::move(foreign));
 }

@@ -1565,6 +1565,7 @@ void Application::applyClaudeSettings() {
     }
     if (!prefs.empty()) {
         setup.transcriptsDir = claude::transcriptsDir(prefs);
+        setup.usageDir = claude::claudeRoot(prefs) / "usage"; // the usage meter's source, one file per account
     }
     setup.model = c.model;
     setup.effort = c.effort;

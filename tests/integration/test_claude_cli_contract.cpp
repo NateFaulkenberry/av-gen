@@ -15,6 +15,10 @@
 //     ToolRunner (one tool call, run on the host thread, inside the iteration);
 //   - `--resume <absolute transcript path>` carries the conversation's context into a new child.
 // When `claude` or python3 is missing it skips, saying why.
+//
+// Not covered here (C0.3's live-demo checklist): SIGINT in the middle of a real turn. The stub answers at once, so a
+// turn cannot be caught mid-flight; whether Claude Code then emits a `result` and keeps reading, or exits, is to be
+// seen on a real account. The ControlPlane handles both (a result, or the child's exit, ends the stopped iteration).
 
 #include "ai/control_plane.hpp"
 #include "app/claude_accounts.hpp"

@@ -193,6 +193,10 @@ public:
     // The model phase's outcome, kept while the task waits for approval: `finish` would publish a
     // terminal state, which a waiting task is not.
     void holdOutcome(TaskOutcome outcome);
+    // U-20 (OQ6): the conversation's transcript could not be used, so this task's Claude session was started afresh and
+    // briefed from AV Gen's journal: the earlier context reached the model as a summary, not verbatim.
+    [[nodiscard]] bool contextSummarised() const { return summarised_.load(std::memory_order_acquire); }
+    void setContextSummarised() { summarised_.store(true, std::memory_order_release); }
     // U-20: why the task is Paused; empty unless it is (or was, until resumed).
     [[nodiscard]] std::optional<TaskPause> pause() const;
     void setPause(std::optional<TaskPause> pause);
@@ -202,6 +206,7 @@ private:
     std::string prompt_;
     std::atomic<TaskState> state_{TaskState::Idle};
     std::atomic<int> toolCalls_{0};
+    std::atomic<bool> summarised_{false};
     CancelToken cancel_;
     mutable std::mutex mutex_;
     std::vector<Activity> activities_;

@@ -318,6 +318,38 @@ TEST_CASE("Create end to end: the journal, the project-switch reset, and the rai
     CHECK(undoIterationGate(&again, 1, true).state == GateState::Disabled);
     CHECK_FALSE(std::filesystem::exists(app::journalPath(other))); // a project with no iterations has no journal
 
+    // OQ6: the first project's conversation lost its transcript (another machine, say). Its next request starts a new
+    // Claude session briefed from the journal, the journal records the new session, and the task says it was a summary.
+    {
+        const std::string lost = app::readJournal(app::journalPath(tide))->session->claudeSession;
+        REQUIRE(plane.claudeSession() != nullptr);
+        plane.claudeSession()->stop();
+        if (const auto t = plane.claudeSession()->transcriptFor(lost)) {
+            std::filesystem::remove(*t);
+        }
+        REQUIRE(model.submit("and thicker still", now));
+        const auto again = model.log().iterations().back().task;
+        REQUIRE(again != nullptr);
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds{20};
+        while (!again->finished() && std::chrono::steady_clock::now() < until) {
+            plane.pump();
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+        plane.pump();
+        REQUIRE(again->state() == ai::TaskState::Completed);
+        CHECK(again->contextSummarised());
+        model.update(now);
+        const auto read = app::readJournal(app::journalPath(tide));
+        REQUIRE(read);
+        REQUIRE(read->session);
+        CHECK(read->session->claudeSession != lost);
+        CHECK(read->session->claudeSession == plane.conversation().claudeSession);
+        const auto users = rig.userMessages();
+        REQUIRE_FALSE(users.empty());
+        CHECK(users.back().find("#1 request: make it foggier") != std::string::npos); // the journal's brief
+        CHECK(users.back().find("and thicker still") != std::string::npos);
+    }
+
     // A read-only project is never written to.
     auto ro = openProject(other);
     ro.project.writable = false;

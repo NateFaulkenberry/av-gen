@@ -4,6 +4,7 @@
 // sign-in, resume by the transcript's absolute path, the turn cap, the minimum CLI version, and one child per project.
 
 #include "ai/claude_session.hpp"
+#include "ai/claude_usage.hpp"
 #include "ai/control_plane.hpp"
 #include "api/attach_endpoint.hpp"
 #include "app/ai_edit_sink.hpp"
@@ -18,6 +19,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <thread>
 
 #include <signal.h>
@@ -411,4 +413,148 @@ TEST_CASE("Every tool offered to Claude Code has an input schema an MCP client a
         CHECK(schema.contains("properties"));
         CHECK(schema["properties"].is_object());
     }
+}
+
+// ---- U-20 follow-ups: the journal-primed fallback (OQ6), the forced end after a limit, the usage file -------------
+
+namespace {
+
+std::string userText(const fake::Rig& rig, std::size_t n) {
+    const auto users = rig.userMessages();
+    return n < users.size() ? users[n] : std::string{};
+}
+
+bool waitUntil(const std::function<bool()>& done, std::chrono::milliseconds timeout) {
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (!done()) {
+        if (std::chrono::steady_clock::now() > deadline) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds{10});
+    }
+    return true;
+}
+
+} // namespace
+
+TEST_CASE("A lost transcript starts a new session briefed from the journal, and says it is a summary",
+          "[integration][ai][claude][u20][oq6]") {
+    Rig r;
+    r.plane.setPrimer([] { return std::string("#1 request: make the orb bigger\n   outcome: completed -- PRIMED-FROM-JOURNAL\n"); });
+    r.rig.script({fake::Turn{"One.", {setParam("c1", "orb/scale", 2.0)}}, fake::Turn{"Done one."},
+                  fake::Turn{"Two.", {setParam("c2", "orb/scale", 2.5)}}, fake::Turn{"Done two."}});
+    auto first = r.plane.submit("make the orb bigger");
+    REQUIRE(r.runUntil(first, ai::TaskState::Completed));
+    CHECK_FALSE(first->contextSummarised());
+    const std::string lost = r.plane.conversation().claudeSession;
+    const auto gen = r.plane.conversation().generation;
+    // The transcript goes (another machine, deleted); the child has ended.
+    r.plane.claudeSession()->stop();
+    const auto transcript = r.plane.claudeSession()->transcriptFor(lost);
+    REQUIRE(transcript);
+    fs::remove(*transcript);
+
+    auto second = r.plane.submit("and a little more");
+    REQUIRE(r.runUntil(second, ai::TaskState::Completed));
+    CHECK(second->contextSummarised());
+    const ai::ClaudeConversation c = r.plane.conversation();
+    CHECK(c.summarised);
+    CHECK(c.replaced == lost);
+    CHECK(c.claudeSession != lost);
+    CHECK(c.generation > gen); // Create writes the new session to the journal on this
+    bool noted = false;
+    for (const ai::Activity& a : second->activities()) {
+        noted = noted || a.title == "Context carried as a summary";
+    }
+    CHECK(noted);
+    // The new session's first message carries the brief, then the request.
+    const std::string m = userText(r.rig, 1);
+    CHECK(m.find("not verbatim") != std::string::npos);
+    CHECK(m.find("PRIMED-FROM-JOURNAL") != std::string::npos);
+    CHECK(m.find("and a little more") != std::string::npos);
+    const auto starts = r.rig.records("start");
+    REQUIRE(starts.size() == 2);
+    CHECK(fake::Rig::flag(starts[1].at("argv").get<std::vector<std::string>>(), "--session-id") == c.claudeSession);
+}
+
+TEST_CASE("A transcript Claude Code refuses to resume is replaced by a new session briefed from the journal",
+          "[integration][ai][claude][u20][oq6]") {
+    Rig r;
+    r.plane.setPrimer([] { return std::string("#1 request: first\n   outcome: completed -- REFUSED-BRIEF\n"); });
+    r.rig.script({fake::Turn{"One."}, fake::Turn{"Two."}});
+    auto first = r.plane.submit("first");
+    REQUIRE(r.runUntil(first, ai::TaskState::Completed));
+    const std::string lost = r.plane.conversation().claudeSession;
+    r.plane.claudeSession()->stop();
+    const auto transcript = r.plane.claudeSession()->transcriptFor(lost);
+    REQUIRE(transcript);
+    std::ofstream(*transcript, std::ios::trunc) << "not a transcript\n";
+
+    auto second = r.plane.submit("second");
+    REQUIRE(r.runUntil(second, ai::TaskState::Completed));
+    CHECK(second->contextSummarised());
+    CHECK(r.rig.records("resume-refused").size() == 1);
+    CHECK(r.plane.conversation().replaced == lost);
+    CHECK(r.plane.conversation().claudeSession != lost);
+    const auto users = r.rig.userMessages();
+    REQUIRE(users.size() == 2);
+    CHECK(users[1].find("REFUSED-BRIEF") != std::string::npos);
+}
+
+TEST_CASE("A journal session with no transcript anywhere is briefed afresh on its first message",
+          "[integration][ai][claude][u20][oq6]") {
+    Rig r;
+    const fs::path project = r.rig.root / "Moved";
+    fs::create_directories(project);
+    r.plane.setProject(project, "11111111-2222-4333-8444-555555555555"); // the journal's, from another machine
+    r.plane.setPrimer([] { return std::string("#1 request: from the other machine\n"); });
+    r.rig.script({fake::Turn{"Hello."}});
+    auto task = r.plane.submit("carry on");
+    REQUIRE(r.runUntil(task, ai::TaskState::Completed));
+    CHECK(task->contextSummarised());
+    CHECK(r.plane.conversation().replaced == "11111111-2222-4333-8444-555555555555");
+    CHECK(userText(r.rig, 0).find("from the other machine") != std::string::npos);
+}
+
+TEST_CASE("After a usage limit, a child that does not end is terminated, its process group only",
+          "[integration][ai][claude][u20]") {
+    Rig r;
+    ai::ClaudeSetup setup = r.rig.setup("acc-a");
+    setup.limitGrace = std::chrono::milliseconds{300};
+    r.plane.setClaude(setup);
+    SECTION("SIGTERM is enough") {
+        r.rig.script({fake::Turn{"", {}, "", json{{"limit", true}, {"hangOnLimit", "hang"}}}});
+        auto task = r.plane.submit("anything");
+        REQUIRE(r.runUntil(task, ai::TaskState::Paused));
+        REQUIRE(r.rig.records("hanging").size() == 1);
+        CHECK(waitUntil([&] { return !r.plane.claudeSession()->running(); }, std::chrono::seconds{5}));
+        CHECK(r.rig.records("signal").empty()); // it did not get to log: SIGTERM ended it
+    }
+    SECTION("SIGKILL when SIGTERM is ignored") {
+        r.rig.script({fake::Turn{"", {}, "", json{{"limit", true}, {"hangOnLimit", "ignoreTerm"}}}});
+        auto task = r.plane.submit("anything");
+        REQUIRE(r.runUntil(task, ai::TaskState::Paused));
+        CHECK(waitUntil([&] { return !r.plane.claudeSession()->running(); }, std::chrono::seconds{8}));
+        CHECK(waitUntil([&] { return !r.rig.records("signal").empty(); }, std::chrono::seconds{2}));
+    }
+    // The pause is untouched: the transaction is still open, the task still Paused.
+    CHECK(r.plane.currentTask()->state() == ai::TaskState::Paused);
+}
+
+TEST_CASE("Rate-limit events are written to the account's usage file", "[integration][ai][claude][u20]") {
+    Rig r;
+    ai::ClaudeSetup setup = r.rig.setup("acc-a");
+    setup.usageDir = r.rig.root / "usage";
+    r.plane.setClaude(setup);
+    r.rig.script({fake::Turn{"Fine.", {}, "",
+                             json{{"rateLimit", json{{"status", "allowed_warning"}, {"utilization", 0.93},
+                                                     {"rateLimitType", "seven_day"}, {"resetsAt", 1795000000}}}}}});
+    auto task = r.plane.submit("hello");
+    REQUIRE(r.runUntil(task, ai::TaskState::Completed));
+    const auto usage = ai::readClaudeUsage(setup.usageDir, "acc-a");
+    REQUIRE(usage.has_value());
+    CHECK(usage->info.status == "allowed_warning");
+    CHECK(usage->info.utilization == 0.93);
+    CHECK(usage->info.rateLimitType == "seven_day");
+    CHECK_FALSE(usage->seenAt.empty());
 }

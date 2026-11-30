@@ -118,8 +118,15 @@ public:
 
     // The conversation the next launch continues: a session id, resumed from its transcript when one is found
     // (`transcriptFor`), started new under that id otherwise. A new session gets a fresh id. Not while running.
-    void setConversation(std::string sessionId);
+    // `existing`: the conversation is known to have a transcript somewhere (the journal named it, or a launch of it
+    // reached its init line), so a launch that cannot find one is a lost conversation (`transcriptLost`), not a new one.
+    void setConversation(std::string sessionId, bool existing = false);
     [[nodiscard]] const std::string& conversation() const { return sessionId_; }
+    // The conversation's child reached its init line: it has a transcript from now on.
+    void markEstablished() { established_ = true; }
+    [[nodiscard]] bool established() const { return established_; }
+    // True when the next launch would have to start an established conversation afresh: no transcript is found.
+    [[nodiscard]] bool transcriptLost() const { return established_ && !running() && !transcriptFor(sessionId_); }
     // Where the conversation's transcript is now, if anywhere: the one this session last ran (an account switch
     // resumes from its absolute path), the shared store, then the account folder's own projects/.
     [[nodiscard]] std::optional<std::filesystem::path> transcriptFor(const std::string& sessionId) const;
@@ -143,6 +150,10 @@ public:
     void interrupt();
     // Closes the child's input: it finishes and exits. The next send resumes.
     void closeInput();
+    // A usage limit (plan section 6): closes the input, and if the child has not ended within `grace` (20 s in
+    // Studio), SIGTERM to its process group, then SIGKILL two seconds later. Its own group only: Claude Code and the
+    // relay it started, nothing else.
+    void closeInputThenEnd(std::chrono::milliseconds grace);
     // Closes the input, waits the grace, then terminates the group; the endpoint and the lock go with it.
     void stop();
 
@@ -173,6 +184,9 @@ private:
     std::thread stdoutThread_;
     std::thread stderrThread_;
     std::thread ticketThread_;
+    std::thread endThread_;
+    std::atomic<bool> stopEnding_{false};
+    bool established_ = false;
     std::atomic<bool> stopTicketWatch_{false};
     std::filesystem::path mcpConfig_;
     std::filesystem::path lockFile_;

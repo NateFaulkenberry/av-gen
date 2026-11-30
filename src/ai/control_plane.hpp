@@ -34,7 +34,9 @@
 #include "api/engine_host.hpp"
 #include "api/session.hpp"
 
+#include <chrono>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -57,6 +59,10 @@ struct ClaudeSetup {
     std::string model;
     std::string effort;
     std::vector<std::pair<std::string, std::string>> extraEnvironment; // the test harness's; credentials dropped
+    // Where each account's last rate_limit_info is written (`<prefs>/claude/usage`); empty: not written.
+    std::filesystem::path usageDir;
+    // After a usage limit closes the child's input: how long before its process group is terminated.
+    std::chrono::milliseconds limitGrace{20'000};
     bool operator==(const ClaudeSetup&) const = default;
 };
 
@@ -65,6 +71,10 @@ struct ClaudeConversation {
     std::string claudeSession;    // the Claude Code session id; empty before the first message
     std::string account;          // the account it last ran on
     std::uint64_t generation = 0; // bumps when either changes
+    // OQ6: the last time a transcript could not be used, the new session was briefed from the journal. `replaced` is
+    // the session it replaced. Studio's banner says the context was carried as a summary, not verbatim.
+    bool summarised = false;
+    std::string replaced;
 };
 
 // What Studio's assistant runs as (ADR-2153; ADR-2320: ClientKind::StudioAgent, never liveControl, no grants, no
@@ -104,6 +114,10 @@ public:
     // Without a folder the plane works in a scratch folder of its own.
     void setProject(std::filesystem::path folder, std::string resumeSession = {});
     [[nodiscard]] ClaudeConversation conversation() const;
+    // OQ6: what a new session is briefed with when the conversation's transcript is missing or Claude Code refuses to
+    // resume it -- Studio's Create installs the journal's (`app::journalPrimer`). Called on the worker; unset: the
+    // plane's own history of requests and outcomes this run.
+    void setPrimer(std::function<std::string()> primer);
     // The last rate_limit_event per account (the usage meter's source), as Claude Code reported it.
     [[nodiscard]] std::map<std::string, RateLimitInfo> rateLimits() const;
     // The Claude session for the current project (tests; the log). Null before the first message.
@@ -166,6 +180,7 @@ private:
     [[nodiscard]] Result<void> ensureClaude();
     void endChildIfDue();
     [[nodiscard]] bool taskActive() const;
+    [[nodiscard]] std::string primerText();
 
     app::JobSystem* jobs_;
     // Declared in this order: the host owns the queue the session marshals onto; the runner is a client of the
@@ -184,6 +199,7 @@ private:
     std::filesystem::path scratch_;
     std::string resume_;
     std::chrono::milliseconds idleClose_{std::chrono::minutes{10}};
+    std::function<std::string()> primer_;
 
     std::mutex claudeMutex_; // claude_: the worker drives it, the main thread may end it between tasks
     std::unique_ptr<ClaudeSession> claude_;

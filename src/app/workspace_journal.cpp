@@ -103,6 +103,46 @@ nlohmann::json sessionRecord(const JournalSession& session) {
     return j;
 }
 
+std::string journalPrimer(const JournalState& journal, std::size_t cap) {
+    std::vector<std::string> entries;
+    for (const JournalIteration& it : journal.iterations) {
+        std::string e = fmt::format("#{} request: {}\n", it.n, it.request);
+        if (it.outcome) {
+            const JournalOutcome& o = *it.outcome;
+            e += fmt::format("   outcome: {}{}{}{}\n", o.state, o.rolledBack ? " (rolled back)" : "",
+                             o.summary.empty() ? "" : " -- ", o.summary);
+            if (!o.error.empty()) {
+                e += fmt::format("   error: {}\n", o.error);
+            }
+            if (!o.changedTargets.empty()) {
+                std::string changed;
+                for (std::size_t i = 0; i < o.changedTargets.size() && i < 12; ++i) {
+                    changed += (i == 0 ? "" : ", ") + o.changedTargets[i];
+                }
+                if (o.changedTargets.size() > 12) {
+                    changed += fmt::format(" and {} more", o.changedTargets.size() - 12);
+                }
+                e += "   changed: " + changed + "\n";
+            }
+        } else {
+            e += "   outcome: not recorded\n";
+        }
+        entries.push_back(std::move(e));
+    }
+    // Newest kept: walk back from the end while it fits.
+    std::size_t used = 0;
+    std::size_t first = entries.size();
+    while (first > 0 && used + entries[first - 1].size() <= cap) {
+        used += entries[first - 1].size();
+        --first;
+    }
+    std::string out = first > 0 ? fmt::format("({} earlier request(s) omitted)\n", first) : std::string{};
+    for (std::size_t i = first; i < entries.size(); ++i) {
+        out += entries[i];
+    }
+    return out;
+}
+
 std::optional<JournalOutcome> parseOutcome(const nlohmann::json& j) {
     if (!j.is_object() || stringOr(j, "type") != "outcome") {
         return std::nullopt;
