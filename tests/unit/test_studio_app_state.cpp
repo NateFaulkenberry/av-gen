@@ -311,7 +311,8 @@ TEST_CASE("App state: banners stack in a fixed order", "[studio][app_state]") {
     facts.exampleFiles = {"/e/e.json"};
     OpenRecord open;
     open.file = "/e/e.json";
-    open.warnings = {"missing"};
+    // A structured unresolved reference: only that (or the engine's flag) may say files are missing.
+    open.unresolved = json::array({{{"kind", "audio"}, {"path", "song.wav"}, {"reason", "missing"}}});
     facts.lastOpen = open;
     const AppState s = deriveAppState(infoOpen("/e/e.json", false, false), facts);
     REQUIRE(s.banners.size() == 3);
