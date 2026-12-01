@@ -12,8 +12,8 @@
 //   usage(...)             `ControlPlane::rateLimits()`, else `<prefs>/claude/usage/<account>.json` (what Claude Code
 //                          last reported for that account; never a credential)
 //
-// `bound()` says whether this build has those seams. Where it does not, every answer is "nothing": no pause, no
-// summary, no usage, and resume/stop refuse, so the UI shows only what the build can do.
+// `bound()` says whether this build has those seams (it does since U-20; the views still ask, so a build without the
+// assistant draws no meter).
 
 #include <cstdint>
 #include <filesystem>

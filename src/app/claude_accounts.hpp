@@ -43,6 +43,8 @@ inline constexpr const char* kInstallDocsUrl = "https://code.claude.com/docs/en/
 inline constexpr const char* kMinimumVersion = "2.1.318";
 // What the UI says about the active account (U-20: the assistant runs on it).
 inline constexpr const char* kActiveNotUsedYet = "The assistant runs on this account.";
+// What Settings > Claude says when no account is active.
+inline constexpr const char* kNoActiveAccount = "Add an account to use the assistant.";
 
 // ---- the settings section (`AppSettings::claude`) --------------------------------------------------------------------
 
