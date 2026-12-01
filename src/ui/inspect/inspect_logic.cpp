@@ -444,7 +444,17 @@ std::string byteSize(std::uint64_t bytes) {
 }
 
 std::string assetCountLabel(std::size_t shown, std::size_t listed, std::optional<std::size_t> total, AssetScope scope,
-                            std::size_t limit) {
+                            std::size_t limit, bool searching) {
+    // With a search, `totalVisible` is the whole catalogue, not the matches: say which is which.
+    if (searching) {
+        const std::string of = total ? fmt::format(", of {} visible", withCommas(*total)) : std::string{};
+        const std::string scoped = scope == AssetScope::Project ? " in this project" : "";
+        if (listed >= limit) {
+            return fmt::format("{} match{}{} (the first {}: refine the search)", withCommas(shown), scoped, of,
+                               withCommas(limit));
+        }
+        return fmt::format("{} match{}{}", withCommas(shown), scoped, of);
+    }
     const bool capped = listed >= limit && total && *total > listed;
     if (scope == AssetScope::Project) {
         if (capped) {
@@ -520,6 +530,25 @@ AssetDetail parseAssetDetail(const json& result) {
     return d;
 }
 
+AssetDetail assetDetailWithout(const std::string& id, const AssetList* listed, const std::string& reason) {
+    AssetDetail d;
+    d.id = id;
+    d.path = id;
+    d.name = std::filesystem::path(id).stem().string();
+    if (listed != nullptr) {
+        for (const AssetRow& r : listed->rows) {
+            if (r.id == id) {
+                d.name = r.name;
+                d.type = r.type;
+                d.source = r.source;
+                d.path = r.path;
+            }
+        }
+    }
+    d.readError = reason.empty() ? std::string("asset.get refused") : reason;
+    return d;
+}
+
 std::vector<DetailLine> assetDetailLines(const AssetDetail& d) {
     std::vector<DetailLine> out;
     const auto line = [&](std::string label, std::string value) { out.push_back({std::move(label), std::move(value), false}); };
@@ -527,8 +556,14 @@ std::vector<DetailLine> assetDetailLines(const AssetDetail& d) {
     line("id", d.id);
     line("path", d.path);
     line("kind", d.type.empty() ? std::string("unknown") : d.type);
-    line("ownership", d.source);
-    if (!d.hasManifest) {
+    if (!d.source.empty()) {
+        line("ownership", d.source);
+    }
+    if (!d.readError.empty()) {
+        // The session may not read it: say so, and claim nothing about an import record.
+        line("asset.get", "refused: " + d.readError);
+        line("import record", "unknown: this session cannot read the file");
+    } else if (!d.hasManifest) {
         // A3 4.5: an unmanifested file says so; its facts are not blanks.
         line("import record", d.source == "project" ? "none: not in the project manifest"
                                                     : "external: no import record");

@@ -175,7 +175,7 @@ enum class AssetScope : std::uint8_t { Project, All };
 // The count line, honest about the 200 cap: "38 of 38", "200 of 1,842 (refine the search)", "12 in this project
 // (of 200 listed)".
 [[nodiscard]] std::string assetCountLabel(std::size_t shown, std::size_t listed, std::optional<std::size_t> total,
-                                          AssetScope scope, std::size_t limit);
+                                          AssetScope scope, std::size_t limit, bool searching = false);
 // 1234567 -> "1,234,567".
 [[nodiscard]] std::string withCommas(std::uint64_t n);
 // 12400000 -> "11.8 MB".
@@ -210,8 +210,14 @@ struct AssetDetail {
     std::vector<Clip> clips;
     std::optional<std::pair<std::vector<double>, std::vector<double>>> bounds; // min, max
     std::vector<std::string> warnings;
+    // asset.get refused (a path outside the session's read roots, say): the facts above are only what the asset list
+    // or the scene already knew, and this says why there are no more. Never filled in by guessing.
+    std::string readError;
 };
 [[nodiscard]] AssetDetail parseAssetDetail(const nlohmann::json& result);
+// The detail Inspect can still show when asset.get refuses: the asset list's record for `id` if it has one, else the
+// id as a path. `reason` is the refusal.
+[[nodiscard]] AssetDetail assetDetailWithout(const std::string& id, const AssetList* listed, const std::string& reason);
 
 // One line of an asset detail: a label and a value, or a line saying the fact is not in this build.
 struct DetailLine {
