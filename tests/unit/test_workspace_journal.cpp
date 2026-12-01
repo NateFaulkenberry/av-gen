@@ -217,3 +217,38 @@ TEST_CASE("The journal primer briefs a new Claude session, newest requests kept 
     CHECK(capped.find("request number 1\n") == std::string::npos); // the oldest go first
     CHECK(journalPrimer(JournalState{}, 1000).empty());
 }
+
+TEST_CASE("Message records round-trip, supersede by id, and an unknown role is counted, not read",
+          "[ui][create][journal]") {
+    JournalMessage person;
+    person.id = "s-1/task-1/p1";
+    person.iteration = "s-1/task-1";
+    person.role = "person";
+    person.text = "Make the fog breathe\nwith the bass";
+    person.at = "2026-11-30T10:00:00Z";
+    JournalMessage reply = person;
+    reply.id = "s-1/task-1/o";
+    reply.role = "orchestrator";
+    reply.text = "I routed the bass to the fog's density.";
+    json restated = messageRecord(reply);
+    restated["text"] = "Restated.";
+    json badRole = messageRecord(person);
+    badRole["id"] = "s-1/task-1/p9";
+    badRole["role"] = "narrator";
+
+    const std::string text = line(iterationRecord(iteration("s-1/task-1", 1, "Make the fog breathe"))) +
+                             line(messageRecord(person)) + line(messageRecord(reply)) + line(restated) + line(badRole);
+    const JournalState s = foldJournal(text);
+    REQUIRE(s.messages.size() == 2);
+    CHECK(s.messages[0].text == person.text); // verbatim, newlines kept
+    CHECK(s.messages[0].role == "person");
+    CHECK(s.messages[0].iteration == "s-1/task-1");
+    CHECK(s.messages[1].text == "Restated."); // the later record with the same id wins
+    CHECK(s.report.invalid == 1);
+    CHECK(s.report.unknownType == 0);
+    CHECK(s.iterations.size() == 1);
+    const auto bare = parseMessage(json{{"type", "message"}, {"id", "x"}, {"role", "person"}});
+    REQUIRE(bare.has_value());
+    CHECK(bare->text.empty()); // an empty message is still a message
+    CHECK_FALSE(parseMessage(json{{"type", "outcome"}}).has_value());
+}

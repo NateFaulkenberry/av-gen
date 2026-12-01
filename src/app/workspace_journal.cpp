@@ -143,6 +143,39 @@ std::string journalPrimer(const JournalState& journal, std::size_t cap) {
     return out;
 }
 
+bool knownMessageRole(std::string_view role) { return role == "person" || role == "orchestrator"; }
+
+nlohmann::json messageRecord(const JournalMessage& m) {
+    nlohmann::json j = m.raw.is_object() ? m.raw : nlohmann::json::object();
+    j["v"] = kJournalVersion;
+    j["type"] = "message";
+    j["id"] = m.id;
+    if (!m.iteration.empty()) {
+        j["iteration"] = m.iteration;
+    }
+    j["role"] = m.role;
+    j["text"] = m.text;
+    j["at"] = m.at;
+    return j;
+}
+
+std::optional<JournalMessage> parseMessage(const nlohmann::json& j) {
+    if (!j.is_object() || stringOr(j, "type") != "message") {
+        return std::nullopt;
+    }
+    JournalMessage m;
+    m.id = stringOr(j, "id");
+    m.role = stringOr(j, "role");
+    if (m.id.empty() || !knownMessageRole(m.role)) {
+        return std::nullopt;
+    }
+    m.iteration = stringOr(j, "iteration");
+    m.text = stringOr(j, "text");
+    m.at = stringOr(j, "at");
+    m.raw = j;
+    return m;
+}
+
 std::optional<JournalOutcome> parseOutcome(const nlohmann::json& j) {
     if (!j.is_object() || stringOr(j, "type") != "outcome") {
         return std::nullopt;
@@ -255,6 +288,20 @@ JournalState foldJournal(std::string_view text) {
                 continue;
             }
             owner->outcome = std::move(*o);
+            ++r.records;
+        } else if (type == "message") {
+            auto m = parseMessage(j);
+            if (!m) {
+                ++r.invalid;
+                continue;
+            }
+            auto existing = std::find_if(state.messages.begin(), state.messages.end(),
+                                         [&](const JournalMessage& e) { return e.id == m->id; });
+            if (existing != state.messages.end()) {
+                *existing = std::move(*m);
+            } else {
+                state.messages.push_back(std::move(*m));
+            }
             ++r.records;
         } else {
             ++r.unknownType;
