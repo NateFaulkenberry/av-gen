@@ -9,6 +9,7 @@
 #include "core/error.hpp"
 
 #include <filesystem>
+#include <functional>
 #include <string_view>
 
 namespace avgen::api {
@@ -18,5 +19,10 @@ namespace avgen::api {
 
 // The contents of `from` (read as any read is; the caller has judged it) to `target`, as writeFileAtomic writes.
 [[nodiscard]] Result<void> copyFileAtomic(const std::filesystem::path& from, const std::filesystem::path& target);
+
+// For a writer that only takes a path (tinyexr): `write` is handed an exclusive temporary file this function just
+// created in the target's folder (a regular file it owns, never a link) and fills it by path; then the rename.
+[[nodiscard]] Result<void> publishViaTemp(const std::filesystem::path& target,
+                                          const std::function<Result<void>(const std::filesystem::path&)>& write);
 
 } // namespace avgen::api

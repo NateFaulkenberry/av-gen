@@ -2321,11 +2321,11 @@ void registerParameterTools(ToolRegistry& registry) {
             std::filesystem::create_directories(*audioDir, ec);
             const std::filesystem::path target = *audioDir / resolved->filename();
             const bool existed = std::filesystem::exists(target, ec);
-            std::filesystem::copy_file(*resolved, target,
-                                       std::filesystem::copy_options::overwrite_existing, ec);
-            if (ec) {
+            // 113's final read (1): an exclusive temp and a rename -- a link planted at <project>/audio/<name> is
+            // replaced, never written through.
+            if (auto copied = api::copyFileAtomic(*resolved, target); !copied) {
                 return ToolResult::failure(ToolErrorCode::Unavailable,
-                                           fmt::format("cannot copy into the project: {}", ec.message()));
+                                           fmt::format("cannot copy into the project: {}", copied.error().message));
             }
             if (existed) {
                 ctx.noteOverwrittenFile(target);

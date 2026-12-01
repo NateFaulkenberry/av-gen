@@ -1,4 +1,5 @@
 #include "api/engine_host.hpp"
+#include "api/open_for_write.hpp"
 
 #include "app/engine.hpp"
 #include "core/hash.hpp"
@@ -130,20 +131,11 @@ void writeRenderManifest(const JobRecord& record, const RenderRequest& q) {
              {"created", full["created"]},
              {"finished", full["finished"]}};
     std::error_code ec;
-    const fs::path temp = dir / ("." + manifest.filename().string() + ".writing");
-    {
-        std::ofstream out(temp, std::ios::trunc);
-        out << doc.dump(2) << '\n';
-        if (!out) {
-            log::warn("api: {}: cannot write the render manifest '{}'", record.id, manifest.string());
-            fs::remove(temp, ec);
-            return;
-        }
-    }
-    fs::rename(temp, manifest, ec);
-    if (ec) {
-        log::warn("api: {}: cannot write the render manifest '{}': {}", record.id, manifest.string(), ec.message());
-        fs::remove(temp, ec);
+    // 113's final read: an exclusive temp and a rename (a fixed ".<name>.writing" a link could stand at was the
+    // import staging hole's twin)
+    if (auto w = writeFileAtomic(manifest, doc.dump(2) + "\n"); !w) {
+        log::warn("api: {}: cannot write the render manifest '{}': {}", record.id, manifest.string(),
+                  w.error().message);
     }
 }
 
@@ -744,9 +736,11 @@ void EngineHost::finishActive() {
         if (out.error.empty() && !out.cancelled && fs::exists(staged, ec)) {
             fs::create_directories(q.file.parent_path(), ec);
             fs::rename(staged, q.file, ec);
-            if (ec) { // across volumes: copy, then drop the staged one
+            if (ec) { // across volumes: copy (an exclusive temp and a rename, 113's final read), then drop the staged one
                 ec.clear();
-                fs::copy_file(staged, q.file, fs::copy_options::overwrite_existing, ec);
+                if (!copyFileAtomic(staged, q.file)) {
+                    ec = std::make_error_code(std::errc::io_error);
+                }
                 std::error_code ignored;
                 fs::remove(staged, ignored);
             }

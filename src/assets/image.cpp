@@ -1,3 +1,4 @@
+#include "api/open_for_write.hpp"
 #include "assets/image.hpp"
 
 #include "assets/exr.hpp"
@@ -197,10 +198,15 @@ Result<void> writePng(const std::filesystem::path& path, std::uint32_t width, st
     if (auto ok = checkRgbaSize(width, height, rgba.size(), "writePng"); !ok) {
         return ok;
     }
-    const int stride = static_cast<int>(width) * kChannels;
-    if (stbi_write_png(path.string().c_str(), static_cast<int>(width), static_cast<int>(height), kChannels,
-                       rgba.data(), stride) == 0) {
-        return fail("failed to write PNG '{}'", path.string());
+    // 113's final read (2): encoded in memory, published with an exclusive temp and a rename (a link at `path` --
+    // a planted frame_000000.png -- is replaced, never written through).
+    auto png = encodePng(width, height, rgba);
+    if (!png) {
+        return fail("failed to write PNG '{}': {}", path.string(), png.error().message);
+    }
+    if (auto r = api::writeFileAtomic(path, std::string_view(reinterpret_cast<const char*>(png->data()), png->size()));
+        !r) {
+        return fail("failed to write PNG '{}': {}", path.string(), r.error().message);
     }
     return {};
 }
