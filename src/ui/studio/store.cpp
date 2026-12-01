@@ -221,6 +221,8 @@ bool StudioStore::syncSelection() {
 }
 
 void StudioStore::inspect(InspectedSubject subject) {
+    // A direct write to the selection not yet caught up would otherwise replace this subject at the next sync.
+    (void)syncSelection();
     workspace.project.subject = std::move(subject);
     ++workspace.project.selectionVersion;
     bump();
