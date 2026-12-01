@@ -303,6 +303,8 @@ if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
         "${CMAKE_SOURCE_DIR}/src/app/render_job.cpp"
         # ADR-2159: the one way a render job is built, and the API host's GPU half.
         "${CMAKE_SOURCE_DIR}/src/app/offline_render.cpp"
+        # ADR-2341: the hybrid's per-frame trace, which the GPU half's hybrid jobs run.
+        "${CMAKE_SOURCE_DIR}/src/app/hybrid_trace.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/control_hub.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/scene_states.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/profile_capture.cpp"

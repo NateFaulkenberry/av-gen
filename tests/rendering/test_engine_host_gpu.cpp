@@ -10,7 +10,9 @@
 #include "api/engine_host.hpp"
 #include "api/session.hpp"
 #include "app/engine.hpp"
+#include "app/hybrid_trace.hpp"
 #include "app/offline_render.hpp"
+#include "app/render_job.hpp"
 #include "assets/image.hpp"
 #include "audio/audio_file.hpp"
 #include "core/hash.hpp"
@@ -24,7 +26,10 @@
 
 #include <filesystem>
 #include <fstream>
+#include <chrono>
 #include <memory>
+#include <set>
+#include <thread>
 
 using namespace avgen;
 using nlohmann::json;
@@ -303,4 +308,168 @@ TEST_CASE("engine host: while a show runs no render starts or steps, the show ho
     REQUIRE(w.result.at("state") == "succeeded");
     CHECK(w.result.at("result").at("sequenceHash") == reference.at("result").at("sequenceHash"));
     CHECK(w.result.at("result").at("frameHashes") == reference.at("result").at("frameHashes"));
+}
+
+// ---- ADR-2341: renderer "hybrid" through the API ------------------------------------------------------------------
+
+TEST_CASE("engine host: a hybrid capture is the --hybrid path's frame, with its coverage; the API takes the CLI's tracer",
+          "[gpu][api][jobs][adr2341]") {
+    GpuRig rig("hybrid");
+    const json done = rig.run("render.capture", json{{"frame", 24}, {"fps", 24}, {"width", 160}, {"height", 90},
+                                                     {"history", "seek"}, {"path", "hybrid.png"},
+                                                     {"renderer", "hybrid"},
+                                                     {"pathtrace", {{"samples", 4}, {"bounces", 2}, {"threads", 4}}}});
+    INFO(done.dump());
+    REQUIRE(done.at("state") == "succeeded");
+    REQUIRE(done.at("outputs").size() == 1);
+    const json& result = done.at("result");
+    CHECK(result.at("renderer") == "hybrid");
+    const json& trace = result.at("trace");
+    CHECK(trace.at("framesTraced") == 1);
+    CHECK(trace.at("samples") == 4);
+    CHECK(trace.at("bounces") == 2);
+    CHECK(trace.at("threads") == 4);
+    const json& coverage = trace.at("coverage");
+    REQUIRE(coverage.is_object());
+    CHECK_FALSE(coverage.at("rows").empty());
+    for (const json& f : coverage.at("findings")) {
+        CHECK(f.at("code").get<std::string>().rfind("trace.", 0) == 0);
+    }
+    // render.coverage answers the same rows for the same frame, before any job.
+    const api::CallResult asked = rig.require("render.coverage", json{{"frame", 24}, {"fps", 24}});
+    CHECK(asked.result.at("rows") == coverage.at("rows"));
+
+    // The same frame through a RenderJob with HybridFrameTracer::trace in its hook, as `avgen --hybrid` runs it: the
+    // snapshot the job rendered, the request's settings, seek history. One tracer, one compositor: one frame.
+    const fs::path snapshot = done.at("provenance").at("snapshot").at("path").get<std::string>();
+    REQUIRE(fs::exists(snapshot));
+    app::GpuBackendOptions gpuOptions;
+    gpuOptions.shaderSearchDirs = {fs::path(AVGEN_SHADER_SOURCE_DIR)};
+    gpuOptions.pipelineCache = false;
+    app::GpuRenderBackend backend(gpuOptions);
+    REQUIRE(backend.ensureDevice().has_value());
+    auto engine = app::makeOfflineRenderEngine(snapshot);
+    REQUIRE(engine.has_value());
+    app::RenderSettings settings = (*engine)->renderSettings();
+    settings.width = 160;
+    settings.height = 90;
+    settings.fps = 24.0;
+    settings.startSeconds = 1.0;
+    settings.endSeconds = 1.0 + 1.0 / 24.0;
+    settings.supersample = 1.0f;
+    settings.output = app::RenderOutput::PngSequence;
+    settings.pattern = "frame_{:06d}.png";
+    settings.outputPath = rig.root / "cli";
+    app::PathTraceSettings p = (*engine)->pathTraceSettings();
+    p.samplesPerPixel = 4;
+    p.maxDepth = 2;
+    p.threads = 4;
+    auto traceSettings = app::hybridTraceSettings(p, settings.width, settings.height);
+    REQUIRE(traceSettings.has_value());
+    app::HybridFrameTracer tracer(*traceSettings, false);
+    auto job = std::make_shared<app::RenderJob>(backend.context(), backend.shaders(), std::move(*engine), settings,
+                                                rig.root);
+    job->setHistory(app::RenderHistory::Seek);
+    job->setFrameHook([&](app::Engine& eng, const FrameTime& time,
+                          rendering::SceneRenderer& renderer) -> Result<app::FrameHookStatus> {
+        if (auto r = job->settleGpu(); !r) return std::unexpected(r.error());
+        auto frame = tracer.trace(eng, time.renderTime);
+        if (!frame) return std::unexpected(frame.error());
+        if (auto r = renderer.setTracedFrame(std::move(*frame)); !r) return std::unexpected(r.error());
+        return app::FrameHookStatus::Ready;
+    });
+    REQUIRE(job->run().has_value());
+    REQUIRE(job->frameHashes().size() == 1);
+    CHECK(api::hashHex(job->frameHashes().front()) == result.at("frameHash").get<std::string>());
+    CHECK(*sha256File(rig.root / "hybrid.png") == *sha256File(rig.root / "cli" / "frame_000000.png"));
+}
+
+TEST_CASE("engine host: a hybrid job reports its trace stages and samples, holds the lock while it traces, and cancels "
+          "mid-trace",
+          "[gpu][api][jobs][adr2341]") {
+    GpuRig rig("hybrid_cancel");
+    // A trace that would take many minutes: only a cancel ends it.
+    const api::CallResult started =
+        rig.require("render.capture", json{{"frame", 0}, {"fps", 24}, {"width", 160}, {"height", 90},
+                                           {"history", "seek"}, {"path", "never.png"}, {"renderer", "hybrid"},
+                                           {"pathtrace", {{"samples", 65536}, {"threads", 2}}}});
+    REQUIRE(started.job.has_value());
+    const std::string id = *started.job;
+    const fs::path lock = rig.root / "avgen-gpu.lock";
+    std::set<std::string> stages;
+    json record;
+    bool lockHeldWhileTracing = true;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(5);
+    while (std::chrono::steady_clock::now() < deadline) {
+        (void)rig.host->stepJobs();
+        record = rig.session->call("job.status", json{{"id", id}}).result;
+        if (record.at("trace").is_object() && record.at("trace").value("active", false)) {
+            stages.insert(record.at("trace").at("stage").get<std::string>());
+            lockHeldWhileTracing = lockHeldWhileTracing && fs::exists(lock);
+            if (record.at("trace").at("stage") == "rendering" && record.at("trace").at("samplesDone").get<int>() > 0) {
+                break;
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds{10});
+    }
+    INFO(record.dump());
+    REQUIRE(record.at("trace").at("stage") == "rendering");
+    CHECK(record.at("phase").get<std::string>().rfind("tracing frame 1 of 1: rendering, ", 0) == 0);
+    CHECK(record.at("trace").at("samplesTotal") == 65536);
+    CHECK(record.at("progress").get<double>() > 0.0);
+    CHECK(record.at("progress").get<double>() < 0.5);
+    CHECK(lockHeldWhileTracing);
+    CHECK(rig.host->jobStats().tracing);
+
+    // A show starts: the trace stops at its next sample batch (job.cancel's check); after the show the frame is traced
+    // again from its start.
+    bool show = false;
+    rig.host->local().setShowState([&show] {
+        return show ? api::showStateFor(api::ShowFacts{.outputsOpen = 1}) : api::ShowState{};
+    });
+    show = true;
+    const auto showBegan = std::chrono::steady_clock::now();
+    while (rig.host->jobStats().tracing || rig.session->call("job.status", json{{"id", id}}).result.at("trace").value(
+                                               "active", false)) {
+        (void)rig.host->stepJobs();
+        std::this_thread::sleep_for(std::chrono::milliseconds{10});
+        if (std::chrono::steady_clock::now() - showBegan > std::chrono::seconds(30)) {
+            break;
+        }
+    }
+    // The tracer's own thread has stopped: nothing traces while the show runs.
+    for (int i = 0; i < 20; ++i) {
+        (void)rig.host->stepJobs();
+        std::this_thread::sleep_for(std::chrono::milliseconds{5});
+    }
+    const json paused = rig.session->call("job.status", json{{"id", id}}).result;
+    INFO(paused.dump());
+    CHECK(std::chrono::steady_clock::now() - showBegan < std::chrono::seconds(30));
+    CHECK(paused.at("phase").get<std::string>().rfind("paused: show active", 0) == 0);
+    show = false;
+    json again;
+    for (int i = 0; i < 3000; ++i) {
+        (void)rig.host->stepJobs();
+        again = rig.session->call("job.status", json{{"id", id}}).result;
+        if (again.at("trace").value("active", false)) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds{10});
+    }
+    INFO(again.dump());
+    CHECK(again.at("trace").value("active", false)); // the frame traces again
+    CHECK(again.at("trace").at("frame") == 0);
+
+    const auto cancelled = std::chrono::steady_clock::now();
+    REQUIRE(rig.session->call("job.cancel", json{{"id", id}}).success);
+    const json done = rig.session->call("job.wait", json{{"id", id}, {"timeoutMs", 60'000}}).result;
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - cancelled).count();
+    INFO(done.dump());
+    CHECK(done.at("state") == "cancelled");
+    CHECK(done.at("outputs").empty());
+    CHECK_FALSE(fs::exists(rig.root / "never.png"));
+    CHECK(seconds < 30.0); // between sample batches, not at the end of 65,536 samples
+    CHECK_FALSE(fs::exists(lock)); // and the lock goes with it
+    CHECK(done.at("result").at("trace").at("interruptions") == 1);
+    WARN("hybrid trace stages seen: " << nlohmann::json(stages).dump() << "; cancelled in " << seconds << " s");
 }

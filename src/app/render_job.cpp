@@ -792,13 +792,24 @@ Result<void> RenderJob::renderDiscarded() {
     return {};
 }
 
-Result<void> RenderJob::renderOne() {
-    const FrameTime time = engine_->tick(*clock_);
-    engine_->setViewport(settings_.width, settings_.height);
-    engine_->update(time);
+Result<bool> RenderJob::renderOne() {
+    FrameTime time;
+    if (heldFrame_) {
+        time = *heldFrame_; // ADR-2341: the frame a Pending hook held; the engine is still at it
+        heldFrame_.reset();
+    } else {
+        time = engine_->tick(*clock_);
+        engine_->setViewport(settings_.width, settings_.height);
+        engine_->update(time);
+    }
     if (frameHook_) {
-        if (auto r = frameHook_(*engine_, time, *renderer_); !r) {
-            return r;
+        auto r = frameHook_(*engine_, time, *renderer_);
+        if (!r) {
+            return std::unexpected(r.error());
+        }
+        if (*r == FrameHookStatus::Pending) {
+            heldFrame_ = time;
+            return false;
         }
     }
     const rendering::ShaderFrameInputs shaderInputs{&engine_->shaderLayers(),
@@ -834,7 +845,7 @@ Result<void> RenderJob::renderOne() {
         renderer_->post().armCapture();
     }
     if (auto r = renderer_->render(encoder, engine_->scene(), time, target, &shaderInputs); !r) {
-        return r;
+        return std::unexpected(r.error());
     }
     const bool exr = settings_.output == RenderOutput::ExrSequence;
     const auto& source = exr ? renderer_->hdrOutputTexture() : ldr_;
@@ -854,7 +865,7 @@ Result<void> RenderJob::renderOne() {
     const std::uint32_t sourceWidth = exr ? source.GetWidth() : settings_.width;
     const std::uint32_t sourceHeight = exr ? source.GetHeight() : settings_.height;
     if (auto r = ring_->enqueue(encoder, source, sourceWidth, sourceHeight, rendered_, format); !r) {
-        return r;
+        return std::unexpected(r.error());
     }
     // The auxiliary copies go after the beauty enqueue, which finished and submitted the frame's
     // command buffer -- so these use the overload that makes its own, which is exactly what it is
@@ -868,12 +879,12 @@ Result<void> RenderJob::renderOne() {
         if (auto r = aovRing_->enqueue(*a.texture, settings_.width, settings_.height,
                                        rendered_ * aovs_.size() + i, a.format);
             !r) {
-            return r;
+            return std::unexpected(r.error());
         }
     }
     if (!settings_.postStages.empty()) {
         if (auto r = writePostStages(); !r) {
-            return r;
+            return std::unexpected(r.error());
         }
     }
     if (const scene::Composition* comp = engine_->composition()) {
@@ -888,7 +899,10 @@ Result<void> RenderJob::renderOne() {
     }
     log::trace("render frame {} t={:.4f} submitted ({} in flight)", rendered_, time.renderTime, ring_->inFlight());
     ++rendered_;
-    return drain(false);
+    if (auto r = drain(false); !r) {
+        return std::unexpected(r.error());
+    }
+    return true;
 }
 
 void RenderJob::handleFrame(gpu::ReadbackRing::Frame frame) {
@@ -1188,10 +1202,14 @@ bool RenderJob::step(int maxFrames, double budgetSeconds) {
             }
             continue;
         }
-        if (auto r = renderOne(); !r) {
+        const auto r = renderOne();
+        if (!r) {
             fail(r.error().message);
             cancelled_ = true;
             break;
+        }
+        if (!*r) {
+            break; // ADR-2341: the frame hook's work is still running; this step is over
         }
         if (budgetSeconds > 0.0 &&
             std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count() >= budgetSeconds) {

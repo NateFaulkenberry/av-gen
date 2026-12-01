@@ -38,6 +38,8 @@ const char* renderFormatName(RenderFormat format) {
 
 const char* renderHistoryName(RenderHistory history) { return history == RenderHistory::Play ? "play" : "seek"; }
 
+const char* rendererName(Renderer renderer) { return renderer == Renderer::Hybrid ? "hybrid" : "raster"; }
+
 std::string hashHex(std::uint64_t hash) { return fmt::format("{:016x}", hash); }
 
 std::filesystem::path renderManifestPath(bool singleFile, const std::filesystem::path& file,
@@ -84,6 +86,7 @@ json JobRecord::toJson() const {
            {"provenance", provenance},
            {"waitingForLock", waitingForLock},
            {"lockHolder", waitingForLock ? json(lockHolder) : json(nullptr)},
+           {"trace", trace},
            {"outputs", outputs},
            {"result", result},
            {"cancelRequested", cancelRequested},

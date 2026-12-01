@@ -231,7 +231,7 @@ void EngineHost::run(Session& session) {
         if (q.pending() == 0) {
             if (!jobsLeft) {
                 q.waitForWork(); // a call queued, stop() or the queue shut down; never a timer
-            } else if (waitingForLock_) {
+            } else if (waitingForLock_ || tracing_) { // ADR-2341: a frame tracing on the CPU is polled too
                 q.waitForWork(std::chrono::milliseconds{250});
             }
         }
@@ -252,6 +252,7 @@ EngineHostJobStats EngineHost::jobStats() const {
     s.deviceCreated = backend_ && backend_->deviceCreated();
     s.lockHeld = lock_ && lock_->held();
     s.pausedForShow = heldForShow_ && active_ != nullptr;
+    s.tracing = tracing_;
     return s;
 }
 
@@ -492,6 +493,7 @@ bool EngineHost::stepJobs() {
         ~Reset() { flag = false; }
     } reset{inStep_};
     waitingForLock_ = false;
+    tracing_ = false;
 
     // Jobs cancelled while queued (or held) never start.
     for (auto it = pending_.begin(); it != pending_.end();) {
@@ -516,6 +518,11 @@ bool EngineHost::stepJobs() {
     // after the frame it had rendered; a cancel still reaches it (it stops at once: it is between frames).
     if (const ShowState show = showState(); show.active) {
         holdForShow(show);
+        if (active_) {
+            // ADR-2341: a hybrid frame's trace stops at its next sample batch (job.cancel's check); the frame is traced
+            // again from its start when the show stops. A show never runs beside a CPU trace.
+            active_->job->interrupt();
+        }
         if (active_ && active_->table->cancelRequested(active_->id())) {
             active_->job->cancel();
             (void)active_->job->step(0.0);
@@ -686,31 +693,65 @@ bool EngineHost::stepJobs() {
 
     // RUNNING: one slice.
     Pending& a = *active_;
+    const bool cancelling = a.table->cancelRequested(a.id());
+    if (cancelling) {
+        a.job->cancel();
+    }
+    // ADR-2341: a hybrid frame traces on the CPU, on the tracer's thread. The job keeps the machine's GPU lock for the
+    // whole job, trace included (a heavy CPU trace is lock-worthy work, and a lock let go per frame would requeue the
+    // job behind the whole FIFO once a frame); it is not stepped until the trace ends, and this thread keeps answering
+    // calls.
+    if (const GpuJobProgress t = a.job->progress(); t.tracing) {
+        reportRunning(a, t);
+        tracing_ = true;
+        return true;
+    }
     if (warnings_) {
         warnings_->collect(&a.warnings);
-    }
-    if (a.table->cancelRequested(a.id())) {
-        a.job->cancel();
     }
     const bool done = a.job->step(options_.sliceMs / 1000.0);
     if (warnings_) {
         warnings_->collect(nullptr);
     }
-    const GpuJobProgress g = a.job->progress();
-    const std::uint64_t work = g.historyTotal + g.framesTotal;
-    a.table->update(a.id(), [&](JobRecord& r) {
-        r.framesDone = g.framesDone;
-        r.framesTotal = g.framesTotal;
-        r.progress = work == 0 ? 0.0
-                               : static_cast<double>(g.historyDone + g.framesDone) / static_cast<double>(work);
-        r.phase = g.historyDone < g.historyTotal
-                      ? fmt::format("playing history: {} of {} frame(s) before the range", g.historyDone, g.historyTotal)
-                      : "rendering";
-    });
+    reportRunning(a, a.job->progress());
     if (done) {
         finishActive();
     }
     return active_ != nullptr || !pending_.empty();
+}
+
+void EngineHost::reportRunning(Pending& a, const GpuJobProgress& g) {
+    const std::uint64_t work = g.historyTotal + g.framesTotal;
+    // ADR-2341: a traced frame counts by its samples, a real fraction (nothing while the scene and the BVH build).
+    const double tracedPart = g.tracing && g.samplesTotal > 0
+                                  ? static_cast<double>(g.samplesDone) / static_cast<double>(g.samplesTotal)
+                                  : 0.0;
+    const bool hybrid = a.request.renderer == Renderer::Hybrid;
+    a.table->update(a.id(), [&](JobRecord& r) {
+        r.framesDone = g.framesDone;
+        r.framesTotal = g.framesTotal;
+        r.progress = work == 0 ? 0.0
+                               : std::min(1.0, (static_cast<double>(g.historyDone + g.framesDone) + tracedPart) /
+                                                   static_cast<double>(work));
+        if (g.historyDone < g.historyTotal) {
+            r.phase = fmt::format("playing history: {} of {} frame(s) before the range", g.historyDone, g.historyTotal);
+        } else if (g.tracing) {
+            r.phase = fmt::format("tracing frame {} of {}: {}", g.framesDone + 1, g.framesTotal, g.traceStage);
+            if (g.traceStage == "rendering") {
+                r.phase += fmt::format(", {} of {} samples", g.samplesDone, g.samplesTotal);
+            }
+        } else {
+            r.phase = "rendering";
+        }
+        if (hybrid) {
+            r.trace = json{{"active", g.tracing},
+                           {"stage", g.tracing ? json(g.traceStage) : json(nullptr)},
+                           {"frame", g.framesDone},
+                           {"samplesDone", g.tracing ? g.samplesDone : 0u},
+                           {"samplesTotal", g.samplesTotal},
+                           {"framesTraced", g.framesTraced}};
+        }
+    });
 }
 
 void EngineHost::finishActive() {
@@ -795,7 +836,9 @@ void EngineHost::finishActive() {
               {"heldByAncestor", a.lockHeldByAncestor},
               {"holderSeen", a.lockHolderSeen.empty() ? json(nullptr) : json(a.lockHolderSeen)}}},
         {"gpuErrors", out.gpuErrors},
-        {"warnings", a.warnings}};
+        {"warnings", a.warnings},
+        {"renderer", rendererName(q.renderer)},
+        {"trace", out.trace}};
     if (!a.local) { // ADR-2206: what it drew and through what; a Draft render is never a final
         json rows = json::array();
         for (const auto& f : out.draftFeatures) {
@@ -826,6 +869,11 @@ void EngineHost::finishActive() {
         if (state == JobState::Failed) {
             r.error = a.local ? jobError(ai::ToolErrorCode::Internal, out.error)
                               : jobError(ai::ToolErrorCode::Internal, out.error, "the host log has the renderer's error");
+        }
+        if (r.trace.is_object()) {
+            r.trace["active"] = false;
+            r.trace["stage"] = nullptr;
+            r.trace["samplesDone"] = 0;
         }
     });
     // ADR-2163: what the output is, on disk beside it, so it can be found and checked after the session ends.

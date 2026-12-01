@@ -98,6 +98,7 @@ struct EngineHostJobStats {
     bool deviceCreated = false;
     bool lockHeld = false;
     bool pausedForShow = false;
+    bool tracing = false; // ADR-2341: the running job's frame traces on the CPU (poll it, do not spin)
 };
 
 // ADR-2165: one of the operator's own GPU jobs. The record is already in `table` (id `jobId`); `prepare` is the CPU
@@ -178,6 +179,8 @@ public:
 private:
     struct Pending;
     void finishActive();
+    // ADR-2341: the running job's progress into its record (phase, progress, a hybrid job's `trace`).
+    void reportRunning(Pending& job, const GpuJobProgress& progress);
     void failJob(Pending& job, ai::ToolError error);
     [[nodiscard]] Result<void> ensureBackend();
     void ensureLock();
@@ -202,6 +205,7 @@ private:
     bool jobHoldsLock_ = false;
     bool inStep_ = false;
     bool waitingForLock_ = false;
+    bool tracing_ = false; // ADR-2341: the last step found the running job's frame tracing on the CPU
     std::chrono::steady_clock::time_point nextLockPoll_{};
     std::shared_ptr<struct JobWarningSink> warnings_;
     // ---- the show ----

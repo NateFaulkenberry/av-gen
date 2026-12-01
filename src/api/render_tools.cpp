@@ -20,13 +20,18 @@
 #include "ai/tool_api.hpp"
 #include "ai/tool_context.hpp"
 #include "api/jobs.hpp"
+#include "api/renderers.hpp"
 #include "api/session.hpp"
 #include "api/schema_types.hpp"
+#include "api/trace_coverage.hpp"
 #include "api/version.hpp"
 #include "api/view_host.hpp"
 #include "app/engine.hpp"
 #include "app/render_settings.hpp"
 #include "core/hash.hpp"
+#include "core/time.hpp"
+#include "pathtrace/denoise.hpp"
+#include "pathtrace/snapshot.hpp"
 #include "scene/composition.hpp"
 
 #include <fmt/format.h>
@@ -39,6 +44,10 @@
 #include <cctype>
 #include <cmath>
 #include <thread>
+#include <mutex>
+#include <map>
+
+#include <unistd.h>
 
 namespace avgen::api {
 namespace {
@@ -108,8 +117,12 @@ json jobRecordSchema(bool withTimedOut) {
         {"state", schema::string("Where it is in its life",
                                  {"queued", "preparing", "running", "succeeded", "failed", "cancelled"})},
         {"phase", schema::string("What it is doing now, in words (waiting for the GPU lock, compiling pipelines, "
-                                 "playing history, rendering)")},
-        {"progress", schema::number("0..1 over the whole job, history frames included", 0.0, 1.0)},
+                                 "playing history, rendering; a hybrid job: \"tracing frame N of M: <stage>\", the "
+                                 "stage one of building scene, building acceleration, rendering (with its samples), "
+                                 "denoising)")},
+        {"progress", schema::number("0..1 over the whole job, history frames included; a hybrid frame being traced "
+                                    "counts by its samples (nothing while its scene and BVH build)",
+                                    0.0, 1.0)},
         {"framesDone", schema::integer("Frames of the range rendered")},
         {"framesTotal", schema::integer("Frames in the range")},
         {"request", anything("The normalised request: time range, size, fps, format, history, output path")},
@@ -117,10 +130,17 @@ json jobRecordSchema(bool withTimedOut) {
         {"waitingForLock", schema::boolean("It waits for another process's machine GPU lock (phase \"waiting for the "
                                            "GPU lock\"); job.wait does not count that time against its timeout")},
         {"lockHolder", anything("Who holds the lock while waitingForLock, as the lock says; else null")},
+        {"trace", anything("renderer hybrid: {active, stage, frame, samplesDone, samplesTotal, framesTraced}. `active` "
+                           "while a frame traces on the CPU (the job keeps the machine's GPU lock for the whole job); "
+                           "`stage` building scene | building acceleration | rendering | denoising; `frame` the range "
+                           "frame being traced (0-based). Null for a raster job")},
         {"outputs", schema::array(anything("{path, frame?, bytes, sha256}"),
                                   "The files written, partial ones too when it failed or was cancelled")},
         {"result", anything("When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, "
-                            "gpuErrors, view {mode, features[]}, camera {source, name?, pose?}, final; null before")},
+                            "gpuErrors, view {mode, features[]}, camera {source, name?, pose?}, final, renderer, trace "
+                            "(hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, "
+                            "denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for "
+                            "the first traced frame}; null for raster); null before")},
         {"cancelRequested", schema::boolean("job.cancel was called")},
         {"created", schema::string("UTC, ISO 8601")},
         {"finished", anything("UTC, ISO 8601, or null")},
@@ -147,8 +167,25 @@ json provenanceSchema() {
                                "session)")},
          {"render", anything("{tier (the effective one), tierSource: project | request, history, view: full | draft, "
                              "camera: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}, "
-                             "final (false for a Draft render)}")}},
+                             "final (false for a Draft render), renderer}")}},
         {"engine", "session", "project", "documents", "render"}, true);
+}
+
+json rendererArgSchema() {
+    return schema::string("raster (default): the GPU rasteriser. hybrid: traced-opaque mode -- the CPU path tracer "
+                          "draws the opaque surfaces and the raster draws everything else around them (sky, fog, "
+                          "blended surfaces, water, particles, post); render.coverage says what the trace drops. A "
+                          "hybrid frame takes minutes at production samples; job.status reports its trace stages and "
+                          "samples, and job.cancel stops it between sample batches. pathtrace (the tracer alone) is "
+                          "refused UNSUPPORTED: it is not a job renderer at this API level (avgen --pathtrace)",
+                          {"raster", "hybrid", "pathtrace"});
+}
+
+json pathtraceArgSchema() {
+    json s = traceSettingsSchema();
+    s["description"] = "renderer hybrid only: the trace settings, on top of the project's \"pathtrace\" block "
+                       "(render.renderers has the ranges and this project's defaults)";
+    return s;
 }
 
 json submittedSchema() {
@@ -164,6 +201,9 @@ json submittedSchema() {
          {"height", schema::integer("Pixels")},
          {"format", schema::string("png, exr or video", {"png", "exr", "video"})},
          {"history", schema::string("play or seek", {"play", "seek"})},
+         {"renderer", schema::string("raster or hybrid", {"raster", "hybrid"})},
+         {"pathtrace", anything("renderer hybrid: the trace settings in effect {samples, bounces, seed, threads, "
+                                "denoise} (the project's \"pathtrace\" block with the request's on top); else null")},
          {"historyFrames", schema::integer("history: play -- frames rendered and discarded before the range")},
          {"path", schema::string("Where the output goes (absolute)")},
          {"view", schema::string("ADR-2206: the view it draws", {"full", "draft"})},
@@ -217,6 +257,75 @@ std::optional<std::pair<double, double>> parseRange(const std::string& text) {
 
 std::uint64_t framesIn(double start, double end, double fps) {
     return static_cast<std::uint64_t>(std::max(1.0, std::ceil((end - start) * fps - 1e-9)));
+}
+
+// ADR-2341: `renderer` and `pathtrace`. A hybrid job's trace settings are the project's "pathtrace" block with the
+// request's object on top, validated as the block is; a raster job takes no `pathtrace`.
+std::optional<ai::ToolError> rendererArgs(const json& args, const app::Engine& engine, RenderRequest& request) {
+    const std::string renderer = args.value("renderer", std::string("raster"));
+    if (renderer == "raster") {
+        request.renderer = Renderer::Raster;
+        if (args.contains("pathtrace")) {
+            return ai::ToolError{ToolErrorCode::InvalidArguments, "`pathtrace` settings are for renderer \"hybrid\"",
+                                 "pass renderer: \"hybrid\", or drop pathtrace", json{{"field", "pathtrace"}}};
+        }
+        return std::nullopt;
+    }
+    if (renderer == "pathtrace") {
+        return ai::ToolError{ToolErrorCode::Unsupported,
+                             "the path tracer alone is not a job renderer at this API level",
+                             "render it with avgen --pathtrace, or use renderer: \"hybrid\"",
+                             json{{"field", "renderer"}}};
+    }
+    if (renderer != "hybrid") {
+        return ai::ToolError{ToolErrorCode::InvalidArguments,
+                             fmt::format("renderer '{}' is not raster or hybrid", renderer),
+                             "render.renderers lists the renderers", json{{"field", "renderer"}}};
+    }
+    request.renderer = Renderer::Hybrid;
+    json block = engine.pathTraceSettings().toJson();
+    if (args.contains("pathtrace")) {
+        for (const auto& [key, value] : args.at("pathtrace").items()) {
+            block[key == "samples" || key == "bounces" || key == "seed" || key == "threads" || key == "denoise"
+                      ? key
+                      : "_unknown_" + key] = value;
+        }
+    }
+    for (const auto& [key, value] : block.items()) {
+        if (key.rfind("_unknown_", 0) == 0) {
+            return ai::ToolError{ToolErrorCode::InvalidArguments,
+                                 fmt::format("pathtrace.{} is not a trace setting", key.substr(9)),
+                                 "render.renderers lists them: samples, bounces, seed, threads, denoise",
+                                 json{{"field", "pathtrace"}}};
+        }
+    }
+    auto settings = app::PathTraceSettings::fromJson(block);
+    if (!settings) {
+        return ai::ToolError{ToolErrorCode::InvalidArguments, settings.error().message,
+                             "render.renderers has the ranges", json{{"field", "pathtrace"}}};
+    }
+    if (settings->denoise && !pathtrace::denoiseAvailable()) {
+        return ai::ToolError{ToolErrorCode::Unavailable, "this build has no denoiser, so a hybrid job cannot denoise",
+                             "pass pathtrace.denoise: false (capability.list renderers[].denoise says why)",
+                             json{{"field", "pathtrace.denoise"}}};
+    }
+    request.trace.samples = settings->samplesPerPixel;
+    request.trace.bounces = settings->maxDepth;
+    request.trace.seed = settings->seed;
+    request.trace.threads = settings->threads;
+    request.trace.denoise = settings->denoise;
+    return std::nullopt;
+}
+
+json traceJson(const RenderRequest& request) {
+    if (request.renderer != Renderer::Hybrid) {
+        return nullptr;
+    }
+    return json{{"samples", request.trace.samples},
+                {"bounces", request.trace.bounces},
+                {"seed", request.trace.seed},
+                {"threads", request.trace.threads},
+                {"denoise", request.trace.denoise}};
 }
 
 // The shared half of both render tools: the size, rate and tier (the project's render block unless the call says
@@ -349,6 +458,18 @@ ToolResult submit(const json& args, ai::ToolContext& ctx, const std::string& too
         return std::move(*refused);
     }
     const bool final = request.view == rendering::ViewMode::Full;
+    if (auto refused = rendererArgs(args, engine, request)) {
+        return ToolResult::failure(std::move(*refused));
+    }
+    // ADR-2341 with ADR-2340: traced-opaque mode is refused in any view but Full, so a hybrid Draft render is refused
+    // here, with the reason, before any work rather than failing at its first frame.
+    if (request.renderer == Renderer::Hybrid && request.view != rendering::ViewMode::Full) {
+        return ToolResult::failure(ToolErrorCode::InvalidArguments,
+                                   "renderer \"hybrid\" draws the deliverable: traced-opaque mode is refused in the "
+                                   "Draft view (ADR-2340)",
+                                   "drop view: \"draft\", or render it with renderer \"raster\"",
+                                   json{{"field", "view"}});
+    }
     auto scratch = session->scratchDir();
     if (!scratch) {
         return ToolResult::failure(ToolErrorCode::Internal, scratch.error().message);
@@ -376,6 +497,8 @@ ToolResult submit(const json& args, ai::ToolContext& ctx, const std::string& too
                     {"tier", request.tier.empty() ? json(nullptr) : json(request.tier)},
                     {"view", rendering::viewModeName(request.view)},
                     {"camera", renderCameraJson(request)},
+                    {"renderer", rendererName(request.renderer)},
+                    {"pathtrace", traceJson(request)},
                     {"path", reported.string()}};
     // ADR-2163: what this job renders, fixed now: the documents as document.get hashes them, the revisions, the
     // engine, the session, the effective tier and the snapshot's own hash.
@@ -405,7 +528,8 @@ ToolResult submit(const json& args, ai::ToolContext& ctx, const std::string& too
                         {"history", renderHistoryName(request.history)},
                         {"view", rendering::viewModeName(request.view)},
                         {"camera", renderCameraJson(request)},
-                        {"final", final}}}};
+                        {"final", final},
+                        {"renderer", rendererName(request.renderer)}}}};
     JobTable& table = session->jobs();
     const std::string id = table.create(tool, request.capture ? "capture" : "sequence", normalised, snapshot.string());
     request.jobId = id;
@@ -435,6 +559,8 @@ ToolResult submit(const json& args, ai::ToolContext& ctx, const std::string& too
              {"height", request.height},
              {"format", renderFormatName(request.format)},
              {"history", renderHistoryName(request.history)},
+             {"renderer", rendererName(request.renderer)},
+             {"pathtrace", traceJson(request)},
              {"historyFrames", historyFrames},
              {"path", reported.string()},
              {"view", rendering::viewModeName(request.view)},
@@ -454,6 +580,130 @@ ToolResult unknownJob(const std::string& id) {
     return ToolResult::failure(ToolErrorCode::NotFound, fmt::format("no job '{}' in this session", id),
                                "job.list reports this session's jobs; output.list finds results from other sessions",
                                json{{"field", "id"}});
+}
+
+// ---- ADR-2341: render.coverage -----------------------------------------------------------------------------------
+
+// The frame a render at `seconds` would trace: a fresh Offline engine from a copy of the session's in-memory project,
+// sought and updated once as RenderJob positions a frame (the probe.frame pattern, ADR-2159), then the path tracer's
+// snapshot of it. CPU only: no device, no lock, nothing written but the copy (removed).
+// The answers already computed, per (session, project and scene revision, renderer, fps, time): a second call for the
+// same frame of an unchanged project is a lookup, not a project load. Bounded; any thread.
+struct CoverageCache {
+    std::mutex mutex;
+    std::map<std::string, json> answers;
+    static constexpr std::size_t kMax = 64;
+};
+CoverageCache& coverageCache() {
+    static CoverageCache cache;
+    return cache;
+}
+
+ToolResult coverageAt(const json& args, ai::ToolContext& ctx) {
+    app::Engine& engine = ctx.engine();
+    // ADR-2341 (113's review): a private project load is real work. Refused while a show runs, for every client kind
+    // (the live policy exempts Studio's own sessions; this does not), as a job is.
+    if (Session* session = ctx.session(); session != nullptr && session->host().showRunning()) {
+        json details{{"field", "show"}};
+        if (const auto remaining = session->host().showRemainingSeconds(); remaining && *remaining > 0.0) {
+            details["retryAfterMs"] = static_cast<std::int64_t>(std::ceil(*remaining * 1000.0));
+        }
+        return ToolResult::failure(ToolErrorCode::Busy,
+                                   "render.coverage loads the project into a private engine, which competes with the "
+                                   "live show for the machine",
+                                   "retry when the show stops", std::move(details));
+    }
+    if (engine.composition() == nullptr) {
+        return ToolResult::failure(ToolErrorCode::FailedPrecondition, "this session has no composition to trace",
+                                   "create a project with a scene or open one that has a scene");
+    }
+    const std::string renderer = args.value("renderer", std::string("hybrid"));
+    if (renderer != "hybrid" && renderer != "pathtrace") {
+        return ToolResult::failure(ToolErrorCode::InvalidArguments,
+                                   fmt::format("renderer '{}' has no coverage: it is hybrid or pathtrace", renderer),
+                                   "the raster draws everything; render.renderers lists the renderers",
+                                   json{{"field", "renderer"}});
+    }
+    const double fps = args.value("fps", engine.renderSettings().fps);
+    if (!(fps > 0.0)) {
+        return ToolResult::failure(ToolErrorCode::InvalidArguments, "fps must be positive", "", json{{"field", "fps"}});
+    }
+    const double seconds = args.contains("frame") ? static_cast<double>(args.at("frame").get<std::int64_t>()) / fps
+                                                  : args.value("time", 0.0);
+    const app::ProjectRevisions& revisions = engine.revisions();
+    const std::string key =
+        fmt::format("{}|{}|{}|{}|{}|{:.9f}|{:.9f}",
+                    ctx.session() != nullptr ? ctx.session()->uid() : fmt::format("{}", static_cast<const void*>(&engine)),
+                    revisions.project, revisions.scene, renderer, engine.projectPath().string(), fps, seconds);
+    {
+        CoverageCache& cache = coverageCache();
+        std::lock_guard lock(cache.mutex);
+        if (const auto it = cache.answers.find(key); it != cache.answers.end()) {
+            json out = it->second;
+            out["cached"] = true;
+            return ToolResult::ok(std::move(out), fmt::format("{} at {:.3f} s: {} row(s) (cached)", renderer,
+                                                              out["time"].get<double>(), out["rows"].size()));
+        }
+    }
+    fs::path copy;
+    if (Session* session = ctx.session()) {
+        auto scratch = session->scratchDir();
+        if (!scratch) {
+            return ToolResult::failure(ToolErrorCode::Internal, scratch.error().message);
+        }
+        copy = *scratch / fmt::format("coverage-{}.json", gSnapshotSerial.fetch_add(1, std::memory_order_relaxed));
+    } else {
+        std::error_code ec;
+        copy = fs::temp_directory_path(ec) /
+               fmt::format("avgen-coverage-{}-{}.json", static_cast<long long>(::getpid()),
+                           gSnapshotSerial.fetch_add(1, std::memory_order_relaxed));
+    }
+    if (auto r = engine.writeProjectCopy(copy); !r) {
+        return ToolResult::failure(ToolErrorCode::Internal, r.error().message);
+    }
+    auto fresh = std::make_unique<app::Engine>(app::EngineMode::Offline);
+    fresh->setLiveControl(false);
+    auto loaded = fresh->loadProject(copy);
+    std::error_code ignored;
+    fs::remove(copy, ignored);
+    if (!loaded) {
+        return ToolResult::failure(ToolErrorCode::FailedPrecondition,
+                                   fmt::format("the project could not be evaluated: {}", loaded.error().message));
+    }
+    FixedStepClock clock(fps);
+    clock.restartAt(seconds);
+    fresh->seekSeconds(seconds);
+    const FrameTime t = fresh->tick(clock);
+    fresh->setViewport(fresh->renderSettings().width, fresh->renderSettings().height);
+    fresh->update(t);
+    pathtrace::SnapshotOptions options;
+    options.rasterOwnedPassThrough = renderer == "hybrid";
+    const pathtrace::Snapshot snapshot = pathtrace::buildSnapshot(fresh->scene(), nullptr, t.renderTime, options);
+    json coverage = traceCoverageJson(snapshot.capabilities);
+    std::size_t notFull = 0;
+    for (const json& row : coverage["rows"]) {
+        notFull += row["support"] != "full" ? 1 : 0;
+    }
+    const std::size_t rows = coverage["rows"].size();
+    json out{{"renderer", renderer},
+             {"time", t.renderTime},
+             {"empty", snapshot.empty()},
+             {"rows", std::move(coverage["rows"])},
+             {"caveats", std::move(coverage["caveats"])},
+             {"findings", std::move(coverage["findings"])},
+             {"cached", false}};
+    {
+        CoverageCache& cache = coverageCache();
+        std::lock_guard lock(cache.mutex);
+        if (cache.answers.size() >= CoverageCache::kMax) {
+            cache.answers.clear();
+        }
+        cache.answers[key] = out;
+    }
+    return ToolResult::ok(std::move(out), fmt::format("{} at {:.3f} s: {} row(s), {} not traced as the raster draws "
+                                                      "them{}",
+                                                      renderer, t.renderTime, rows, notFull,
+                                                      snapshot.empty() ? "; nothing the tracer can see" : ""));
 }
 
 // ---- ADR-2163: output.list ---------------------------------------------------------------------------------------
@@ -597,7 +847,8 @@ void registerRenderTools(ai::ToolRegistry& registry) {
         "neither is time 0. `history: play` (the default) first renders and discards every frame from 0, so the frame "
         "has the history a play-through had (cost grows with the time); `seek` jumps there, which is fast but may "
         "differ slightly on stateful content (envelopes, simulations). Returns a job id at once: job.wait for the "
-        "result (frame hash, file sha256, timing). The size, rate and tier default to the project's render settings.",
+        "result (frame hash, file sha256, timing). The size, rate and tier default to the project's render settings. "
+        "`renderer: \"hybrid\"` traces the opaque surfaces on the CPU (render.renderers, render.coverage).",
         schema::object({{"frame", schema::integer("The frame index at `fps` (frame / fps seconds)", 0.0)},
                         {"time", schema::number("Seconds; used when `frame` is not given", 0.0)},
                         {"fps", schema::number("Frames per second (default: the project's render fps)", 0.001)},
@@ -611,7 +862,9 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                                                    "jump to the frame",
                                                    {"play", "seek"})},
                         {"camera", cameraInputSchema()},
-                        {"view", viewInputSchema()}},
+                        {"view", viewInputSchema()},
+                        {"renderer", rendererArgSchema()},
+                        {"pathtrace", pathtraceArgSchema()}},
                        {"path"}),
         renderAnnotations(), submittedSchema(),
         [](const json& args, ai::ToolContext& ctx) -> ToolResult {
@@ -656,7 +909,8 @@ void registerRenderTools(ai::ToolRegistry& registry) {
         "read back, before any encoder, so a video and a PNG sequence of one range report the same frame hashes. "
         "`history` as render.capture: play (the default) renders and discards the frames before a range that does "
         "not start at 0. Returns a job id at once; job.wait for the result, job.cancel to stop (the frames written so "
-        "far are kept and listed).",
+        "far are kept and listed). `renderer: \"hybrid\"` traces the opaque surfaces of every frame on the CPU "
+        "(render.renderers, render.coverage).",
         schema::object({{"range", schema::string("\"start:end\" in seconds, end exclusive, e.g. \"0:4\"")},
                         {"fps", schema::number("Frames per second (default: the project's render fps)", 0.001)},
                         {"width", schema::integer("Pixels (default: the project's render width)", 1.0, 16384.0)},
@@ -670,7 +924,9 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                         {"history", schema::string("play (default) or seek, for a range that starts after 0",
                                                    {"play", "seek"})},
                         {"camera", cameraInputSchema()},
-                        {"view", viewInputSchema()}},
+                        {"view", viewInputSchema()},
+                        {"renderer", rendererArgSchema()},
+                        {"pathtrace", pathtraceArgSchema()}},
                        {"range", "output", "path"}),
         renderAnnotations(), submittedSchema(),
         [](const json& args, ai::ToolContext& ctx) -> ToolResult {
@@ -778,7 +1034,8 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                 }
                 const bool more = session->host().stepJobs();
                 const auto now = session->jobs().get(id);
-                if (!more || (now && now->phase.rfind("waiting for the GPU lock", 0) == 0)) {
+                const bool tracing = now && now->trace.is_object() && now->trace.value("active", false);
+                if (!more || tracing || (now && now->phase.rfind("waiting for the GPU lock", 0) == 0)) {
                     (void)session->jobs().wait(id, std::chrono::milliseconds{200}, nullptr, /*exemptLockWait=*/false);
                 }
             }
@@ -786,7 +1043,8 @@ void registerRenderTools(ai::ToolRegistry& registry) {
 
     add(registry, "job.cancel", "Cancel a job",
         "Stop a job: a queued one never starts; a running one stops after the frame it is on, keeping (and listing) "
-        "the frames already written. Cancelling a job that has ended changes nothing and says so.",
+        "the frames already written -- a hybrid job's trace stops between sample batches and its frame is not "
+        "written. Cancelling a job that has ended changes nothing and says so.",
         schema::object({{"id", schema::string("The job id a render tool returned")}}, {"id"}), jobAnnotations(false),
         jobRecordSchema(false),
         [](const json& args, ai::ToolContext& ctx) -> ToolResult {
@@ -855,6 +1113,68 @@ void registerRenderTools(ai::ToolRegistry& registry) {
             return ToolResult::ok(json{{"jobs", std::move(jobs)}},
                                   fmt::format("{} job(s), {} not finished", n, running));
         });
+
+    // ---- ADR-2341: the renderers ---------------------------------------------------------------------------------
+    ai::ToolAnnotations renderersRead = jobAnnotations(true);
+    renderersRead.mutatesSession = false;
+    add(registry, "render.renderers", "List renderers and their settings",
+        "The renderers this build has and what each takes: raster (the default, no settings of its own), pathtrace "
+        "(the CPU path tracer; listed, rendered by avgen --pathtrace, not a job renderer here) and hybrid "
+        "(traced-opaque: the path tracer draws the opaque surfaces and the raster everything else). For each, its "
+        "settings as a JSON Schema with ranges (samples 1-65536, bounces 0-64, seed, threads, denoise), this "
+        "project's defaults (its \"pathtrace\" block), whether this build can denoise, and for hybrid which layers "
+        "each half draws. render.start and render.capture take these as `pathtrace` with `renderer: \"hybrid\"`.",
+        schema::object({}), renderersRead,
+        schema::object({{"renderers", schema::array(anything("{id, jobs, settings (JSON Schema or null), defaults, "
+                                                             "denoise?, layers?, argument?, note}"),
+                                                    "raster, pathtrace, hybrid")}},
+                       {"renderers"}, true),
+        [](const json& /*args*/, ai::ToolContext& ctx) -> ToolResult {
+            json list = rendererSettings(ctx.engine().pathTraceSettings());
+            const std::size_t n = list.size();
+            return ToolResult::ok(json{{"renderers", std::move(list)}}, fmt::format("{} renderer(s)", n));
+        });
+
+    ai::ToolAnnotations coverageRead = jobAnnotations(true);
+    coverageRead.mutatesSession = false;
+    coverageRead.expensive = true; // it loads the project into a private engine, as probe.frame with a time does
+    coverageRead.requirements = {"composition"};
+    // A job-class read, as document.validate: the live policy refuses it during a show (and its handler refuses it for
+    // Studio's own sessions too).
+    coverageRead.executionClass = ai::ExecutionClass::Job;
+    add(registry, "render.coverage", "What a trace would drop",
+        "Before a hybrid (or path-traced) render: what the path tracer does with each feature of THIS project's frame "
+        "at `time` (or `frame` at `fps`). Each row is a feature the frame contains, with its support -- full (traced as "
+        "the raster draws it), degraded (a documented approximation), unsupported (not drawn, and why), composited "
+        "(hybrid: not traced, the raster draws it around the traced frame) -- and, for the ones that are not full, a "
+        "finding code (trace.degraded, trace.unsupported, trace.composited; trace.caveat for the tracer's own "
+        "caveats, true of every trace), as docs/api/errors.md lists them. A hybrid job's result carries the same "
+        "rows for its first frame (result.trace.coverage). CPU only: a private engine evaluates the frame; nothing "
+        "renders and the GPU lock is not taken. Refused BUSY (with retryAfterMs when known) while a show runs. The "
+        "answer is kept per project and scene revision, renderer, fps and time: asking again for an unchanged "
+        "project is a lookup (`cached`).",
+        schema::object({{"time", schema::number("Seconds (default 0)", 0.0)},
+                        {"frame", schema::integer("The frame index at `fps`; used instead of time", 0.0)},
+                        {"fps", schema::number("Frames per second for `frame` (default: the project's render fps)",
+                                               0.001)},
+                        {"renderer", schema::string("hybrid (default; blended surfaces, water, grid and refraction "
+                                                    "are composited) or pathtrace (the tracer alone)",
+                                                    {"hybrid", "pathtrace"})}}),
+        coverageRead,
+        schema::object(
+            {{"renderer", schema::string("hybrid or pathtrace", {"hybrid", "pathtrace"})},
+             {"time", schema::number("The frame's time, seconds")},
+             {"empty", schema::boolean("The frame has no geometry the tracer can see (a job would fail there)")},
+             {"rows", schema::array(anything("{feature, support: full | degraded | unsupported | composited, detail, "
+                                             "count, code (null when full)}"),
+                                    "Every feature the frame contains, as the tracer disposes of it")},
+             {"caveats", schema::array(schema::string("A property of the tracer, true of every trace"),
+                                       "The tracer's caveats")},
+             {"findings", schema::array(anything("{severity, code, feature, message, count}"),
+                                        "The rows that are not full, and the caveats, under their finding codes")},
+             {"cached", schema::boolean("The answer was kept from an earlier call for the same revisions and time")}},
+            {"renderer", "time", "empty", "rows", "caveats", "findings", "cached"}, true),
+        [](const json& args, ai::ToolContext& ctx) -> ToolResult { return coverageAt(args, ctx); });
 }
 
 } // namespace avgen::api

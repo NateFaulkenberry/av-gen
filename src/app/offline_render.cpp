@@ -1,7 +1,10 @@
 #include "app/offline_render.hpp"
 
+#include "api/trace_coverage.hpp"
 #include "app/engine.hpp"
+#include "app/hybrid_trace.hpp"
 #include "core/log.hpp"
+#include "pathtrace/denoise.hpp"
 #include "gpu/context.hpp"
 #include "gpu/pipeline_compile.hpp"
 #include "gpu/shader_library.hpp"
@@ -46,13 +49,27 @@ public:
           history_(history), debug_(debug), maxFrames_(maxFramesPerStep), onStarted_(std::move(onStarted)) {}
 
     Result<void> start(const api::CompileWaitFn& onCompileWait) override;
+    // ADR-2341: a hybrid job traces each frame on its tracer's thread. Before start.
+    void setHybrid(std::unique_ptr<HybridFrameTracer> tracer) { tracer_ = std::move(tracer); }
+
     bool step(double budgetSeconds) override {
         if (!job_) {
             return true;
         }
+        if (tracer_ && tracer_->busy()) {
+            return false; // the frame's trace is running: the job (and its engine) waits for it
+        }
         return job_->step(maxFrames_, budgetSeconds > 0.0 ? budgetSeconds : 0.05);
     }
+    void interrupt() override {
+        if (tracer_) {
+            tracer_->interrupt();
+        }
+    }
     void cancel() override {
+        if (tracer_) {
+            tracer_->cancel();
+        }
         if (job_) {
             job_->cancel();
         }
@@ -69,6 +86,14 @@ public:
         g.historyTotal = p.historyFrames;
         g.framesWritten = p.framesWritten;
         g.phase = p.historyFramesRendered < p.historyFrames ? "history" : p.finished ? "finished" : "rendering";
+        if (tracer_) {
+            const HybridTraceProgress t = tracer_->progress();
+            g.tracing = t.tracing;
+            g.traceStage = t.stage;
+            g.framesTraced = t.framesTraced;
+            g.samplesDone = t.samplesDone;
+            g.samplesTotal = t.samplesTotal;
+        }
         return g;
     }
     api::GpuJobOutcome outcome() const override;
@@ -85,6 +110,8 @@ private:
     // Shared: the Render panel keeps reading the job (its last progress, its last preview frame) after the host has
     // finished with it.
     std::shared_ptr<RenderJob> job_;
+    // After job_, so it is destroyed (its trace cancelled and joined) before the job and the engine it reads.
+    std::unique_ptr<HybridFrameTracer> tracer_;
     std::uint64_t compiled_ = 0;
     std::uint64_t errorsBefore_ = 0;
 };
@@ -106,6 +133,13 @@ Result<void> GpuJob::start(const api::CompileWaitFn& onCompileWait) {
     job_ = std::make_shared<RenderJob>(backend_.context(), backend_.shaders(), std::move(engine_), settings_, base_);
     job_->setDebugOptions(debug_);
     job_->setHistory(history_);
+    if (tracer_) {
+        HybridFrameTracer* tracer = tracer_.get();
+        RenderJob* job = job_.get();
+        job_->setFrameHook([tracer, job](Engine& engine, const FrameTime& time, rendering::SceneRenderer& renderer) {
+            return tracer->frameHook(*job, engine, time, renderer);
+        });
+    }
     auto r = job_->start();
     if (onCompileWait) {
         gpu::setPipelineWaitHook(std::move(previous));
@@ -134,6 +168,22 @@ api::GpuJobOutcome GpuJob::outcome() const {
     o.draftFeatures = job_->draftState(); // ADR-2206
     if (o.error.empty() && o.gpuErrors != 0) {
         o.error = fmt::format("{} GPU validation error(s) during the render", o.gpuErrors);
+    }
+    if (tracer_) {
+        const HybridTraceProgress t = tracer_->progress();
+        const pathtrace::TraceSettings& ts = tracer_->settings();
+        const auto report = tracer_->firstReport();
+        o.trace = nlohmann::json{{"renderer", "hybrid"},
+                                 {"samples", ts.samplesPerPixel},
+                                 {"bounces", ts.maxDepth},
+                                 {"seed", ts.seed},
+                                 {"threads", ts.resolvedThreads()},
+                                 {"denoise", tracer_->denoise()},
+                                 {"framesTraced", t.framesTraced},
+                                 {"traceSeconds", t.traceSeconds},
+                                 {"denoiseSeconds", t.denoiseSeconds},
+                                 {"interruptions", t.interruptions},
+                                 {"coverage", report ? api::traceCoverageJson(*report) : nlohmann::json(nullptr)}};
     }
     return o;
 }
@@ -198,6 +248,14 @@ Result<std::unique_ptr<api::GpuRenderJob>> GpuRenderBackend::create(const api::R
     }
     s.camera = q.camera; // ADR-2206: RenderJob::start pins it before the warm-up and the history
     s.view = q.view;
+    // ADR-2341: the hybrid's traced frame is the scene target's size; a supersampled target would need a supersampled
+    // trace (as --hybrid: the trace supplies the anti-aliasing).
+    if (q.renderer == api::Renderer::Hybrid) {
+        if (s.supersample > 1.0f) {
+            log::warn("hybrid: supersampling is off in traced-opaque mode (the trace supplies the anti-aliasing)");
+        }
+        s.supersample = 1.0f;
+    }
     switch (q.format) {
     case api::RenderFormat::Png:
         s.output = RenderOutput::PngSequence;
@@ -217,10 +275,34 @@ Result<std::unique_ptr<api::GpuRenderJob>> GpuRenderBackend::create(const api::R
     if (auto ok = s.validate(); !ok) {
         return std::unexpected(ok.error());
     }
+    std::unique_ptr<HybridFrameTracer> tracer;
+    if (q.renderer == api::Renderer::Hybrid) {
+        PathTraceSettings p = (*engine)->pathTraceSettings();
+        p.samplesPerPixel = q.trace.samples;
+        p.maxDepth = q.trace.bounces;
+        p.seed = q.trace.seed;
+        p.threads = q.trace.threads;
+        p.denoise = q.trace.denoise;
+        if (auto ok = p.validate(); !ok) {
+            return std::unexpected(ok.error());
+        }
+        if (p.denoise && !pathtrace::denoiseAvailable()) {
+            return fail("hybrid: denoising was asked for and this build has no denoiser (ADR-353)");
+        }
+        auto trace = hybridTraceSettings(p, s.width, s.height);
+        if (!trace) {
+            return std::unexpected(trace.error());
+        }
+        tracer = std::make_unique<HybridFrameTracer>(*trace, p.denoise);
+    }
     const RenderHistory history = q.history == api::RenderHistory::Play ? RenderHistory::Play : RenderHistory::Seek;
-    return std::unique_ptr<api::GpuRenderJob>(std::make_unique<GpuJob>(
-        *this, std::move(*engine), std::move(s), q.outputDir, history, rendering::DebugViewOptions{}, 1 << 20,
-        std::function<void(std::shared_ptr<RenderJob>)>{}));
+    auto job = std::make_unique<GpuJob>(*this, std::move(*engine), std::move(s), q.outputDir, history,
+                                        rendering::DebugViewOptions{}, 1 << 20,
+                                        std::function<void(std::shared_ptr<RenderJob>)>{});
+    if (tracer) {
+        job->setHybrid(std::move(tracer));
+    }
+    return std::unique_ptr<api::GpuRenderJob>(std::move(job));
 }
 
 Result<std::unique_ptr<api::GpuRenderJob>> GpuRenderBackend::createLocal(LocalRenderJob job) {
