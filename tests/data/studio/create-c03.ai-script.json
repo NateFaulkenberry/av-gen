@@ -1,0 +1,43 @@
+{
+  "turns": [
+    {
+      "text": "I'll look at the scene before changing anything.",
+      "toolCalls": [
+        {"id": "c1", "name": "scene.get_summary", "arguments": {}}
+      ]
+    },
+    {
+      "text": "Routing the bass to the fog's density, then a still to check it.",
+      "toolCalls": [
+        {"id": "c2", "name": "modulation.create",
+         "arguments": {"source": "audio.bass", "target": "scene/volumeDensity", "amount": 0.5}},
+        {"id": "c3", "name": "parameter.set", "arguments": {"path": "scene/volumeDensity", "value": 0.12}},
+        {"id": "c4", "name": "render.capture",
+         "arguments": {"path": "renders/breathing-fog.png", "time": 2.0, "history": "seek", "width": 640, "height": 360}}
+      ]
+    },
+    {
+      "text": "The room now **breathes with the bass**:\n\n- `audio.bass` drives the fog's density\n- the fog starts a little thicker (0.12)\n\nThe still is in Results under Iteration 1."
+    },
+    {
+      "text": "Setting the camera's push first.",
+      "toolCalls": [
+        {"id": "c5", "name": "parameter.set", "arguments": {"path": "scene/cameraPushSpeed", "value": 0.2}}
+      ]
+    },
+    {
+      "text": "That control does not exist here; I'll warm the light instead and capture again.",
+      "toolCalls": [
+        {"id": "c6", "name": "parameter.set", "arguments": {"path": "scene/volumeDensity", "value": 0.16}},
+        {"id": "c7", "name": "render.capture",
+         "arguments": {"path": "renders/denser-fog.png", "time": 3.0, "history": "seek", "width": 640, "height": 360}}
+      ]
+    },
+    {
+      "text": "There is no camera push control in this scene, so I thickened the fog a little more instead (0.16) and captured it again. Tell me if you want a camera move added as its own iteration."
+    },
+    {
+      "error": "the model service went away mid-turn (scripted failure)"
+    }
+  ]
+}

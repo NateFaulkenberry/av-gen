@@ -1,0 +1,166 @@
+// C0.3 (ADR-2360): the Create workspace's Results, without a window. What is checked:
+//   - `output.list`'s outputs become cards: a capture's PNG, a sequence's first frame (by frame number), a video's
+//     kind, the title from the file or the folder, `current`, and a missing file marked; a malformed entry is skipped;
+//   - each card belongs to the iteration whose run made it (from its start to its outcome; an iteration with no outcome
+//     ends where the next starts), groups are newest first and end with Other results;
+//   - the filter: Everything, Stills, Clips and This iteration (the newest iteration's group only);
+//   - the author: an iteration's results say Orchestrator; others say who the job feed says started them.
+
+#include "ui/workspace/create_results_logic.hpp"
+
+#include "ui/workspace/create_logic.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+using namespace avgen;
+using namespace avgen::ui::workspace;
+using nlohmann::json;
+
+namespace {
+
+json output(std::string job, std::string kind, std::string created, json files, bool current = false) {
+    return json{{"manifest", "/p/renders/" + job + ".avgen-render.json"},
+                {"job", std::move(job)},
+                {"tool", kind == "capture" ? "render.capture" : "render.start"},
+                {"kind", std::move(kind)},
+                {"state", "completed"},
+                {"created", std::move(created)},
+                {"current", current},
+                {"files", std::move(files)}};
+}
+
+json file(std::string path, bool present = true, std::optional<int> frame = std::nullopt) {
+    json f{{"path", std::move(path)}, {"bytes", 10}, {"sha256", "abc"}, {"present", present}};
+    if (frame) {
+        f["frame"] = *frame;
+    }
+    return f;
+}
+
+IterationLog logOf(std::vector<std::tuple<std::string, int, std::string, std::optional<std::string>>> its) {
+    app::JournalState j;
+    for (auto& [id, n, at, end] : its) {
+        app::JournalIteration it;
+        it.id = id;
+        it.n = n;
+        it.at = at;
+        if (end) {
+            app::JournalOutcome o;
+            o.iteration = id;
+            o.state = "completed";
+            o.at = *end;
+            it.outcome = o;
+        }
+        j.iterations.push_back(it);
+    }
+    IterationLog log;
+    log.reset(j, "s-1");
+    return log;
+}
+
+} // namespace
+
+TEST_CASE("output.list's outputs become result cards", "[ui][create][results]") {
+    const json result{
+        {"outputs",
+         json::array({output("job-3", "sequence", "2026-11-30T10:20:00.5Z",
+                             json::array({file("/p/renders/wave/frame_0002.png", true, 2),
+                                          file("/p/renders/wave/frame_0001.png", true, 1)}),
+                             true),
+                      output("job-2", "capture", "2026-11-30T10:10:00Z",
+                             json::array({file("/p/renders/hills.png", false)})),
+                      output("job-1", "sequence", "2026-11-30T10:05:00Z", json::array({file("/p/renders/clip.mp4")})),
+                      json{{"job", "job-0"}, {"files", json::array()}}, // nothing to show: skipped
+                      json{{"files", json::array({file("/p/x.png")})}}, // no job: skipped
+                      json("not an object")})},
+        {"truncated", false}};
+    const std::vector<ResultCard> cards = parseOutputs(result);
+    REQUIRE(cards.size() == 3);
+    CHECK(cards[0].kind == ResultKind::Clip);
+    CHECK(cards[0].image == "/p/renders/wave/frame_0001.png"); // the first frame, by number
+    CHECK(cards[0].title == "wave");
+    CHECK(cards[0].current);
+    CHECK(cards[0].frames == 2);
+    CHECK(cards[1].kind == ResultKind::Still);
+    CHECK(cards[1].title == "hills");
+    CHECK_FALSE(cards[1].present);
+    CHECK(cards[1].imageHash == "abc");
+    CHECK(cards[2].image.empty());
+    CHECK(cards[2].video == "/p/renders/clip.mp4");
+    CHECK(cards[2].title == "clip");
+    CHECK(parseOutputs(json::object()).empty());
+    CHECK(parseOutputs(json()).empty());
+}
+
+TEST_CASE("Results are grouped by the iteration that made them, newest first, then Other results",
+          "[ui][create][results]") {
+    const IterationLog log = logOf({{"s-1/task-1", 1, "2026-11-30T10:00:00Z", std::string("2026-11-30T10:08:00Z")},
+                                    {"s-1/task-2", 2, "2026-11-30T10:15:00Z", std::nullopt},   // no outcome
+                                    {"s-1/task-3", 3, "2026-11-30T10:30:00Z", std::string("2026-11-30T10:40:00Z")}});
+    const std::vector<IterationWindow> windows = iterationWindows(log);
+    REQUIRE(windows.size() == 3);
+    REQUIRE(windows[1].to.has_value());
+    CHECK(*windows[1].to == windows[2].from); // an open window ends where the next begins
+
+    const json result{{"outputs", json::array({output("a", "capture", "2026-11-30T10:35:00Z",
+                                                      json::array({file("/p/a.png")})),
+                                               output("b", "sequence", "2026-11-30T10:20:00Z",
+                                                      json::array({file("/p/b/f1.png", true, 1)})),
+                                               output("c", "capture", "2026-11-30T10:05:00Z",
+                                                      json::array({file("/p/c.png")})),
+                                               output("d", "capture", "2026-11-30T10:10:00Z",
+                                                      json::array({file("/p/d.png")})), // between 1 and 2
+                                               output("e", "capture", "2026-11-30T10:06:00Z",
+                                                      json::array({file("/p/e.png")}))})}};
+    const std::map<std::string, std::string> sources{{"d", "Render panel"}, {"a", "Assistant"}};
+    std::vector<ResultGroup> g = groupResults(parseOutputs(result), windows, ResultFilter::Everything, sources);
+    REQUIRE(g.size() == 4);
+    CHECK(g[0].title == "Iteration 3");
+    CHECK(g[0].cards.size() == 1);
+    CHECK(g[0].cards[0].author == "Orchestrator"); // the job feed's "Assistant"
+    CHECK(g[1].title == "Iteration 2");
+    CHECK(g[1].cards[0].job == "b");
+    CHECK(g[2].title == "Iteration 1");
+    REQUIRE(g[2].cards.size() == 2);
+    CHECK(g[2].cards[0].job == "e"); // newest first
+    CHECK(g[2].cards[1].job == "c");
+    CHECK(g[2].cards[0].author == "Orchestrator");
+    CHECK(g[3].title == "Other results");
+    REQUIRE(g[3].cards.size() == 1);
+    CHECK(g[3].cards[0].job == "d");
+    CHECK(g[3].cards[0].author == "Render panel");
+    CHECK(g[3].cards[0].iteration.empty());
+
+    g = groupResults(parseOutputs(result), windows, ResultFilter::Clips);
+    REQUIRE(g.size() == 1);
+    CHECK(g[0].cards[0].job == "b");
+    g = groupResults(parseOutputs(result), windows, ResultFilter::Stills);
+    std::size_t stills = 0;
+    for (const ResultGroup& x : g) {
+        stills += x.cards.size();
+    }
+    CHECK(stills == 4);
+    g = groupResults(parseOutputs(result), windows, ResultFilter::ThisIteration);
+    REQUIRE(g.size() == 1);
+    CHECK(g[0].title == "Iteration 3");
+    // No iterations: everything is Other results; This iteration is empty.
+    g = groupResults(parseOutputs(result), {}, ResultFilter::Everything);
+    REQUIRE(g.size() == 1);
+    CHECK(g[0].cards.size() == 5);
+    CHECK(groupResults(parseOutputs(result), {}, ResultFilter::ThisIteration).empty());
+
+    // Whole-second journal times: an iteration's end and the next one's start share a second. A render made in that
+    // second belongs to the earlier iteration (it was made during a run, not at the next one's first instant).
+    const IterationLog tie = logOf({{"s-1/task-1", 1, "2026-11-30T10:00:00Z", std::string("2026-11-30T10:00:05Z")},
+                                    {"s-1/task-2", 2, "2026-11-30T10:00:05Z", std::string("2026-11-30T10:00:09Z")}});
+    const json same{{"outputs", json::array({output("t", "capture", "2026-11-30T10:00:05.400Z",
+                                                    json::array({file("/p/t.png")}))})}};
+    g = groupResults(parseOutputs(same), iterationWindows(tie), ResultFilter::Everything);
+    REQUIRE(g.size() == 1);
+    CHECK(g[0].title == "Iteration 1");
+
+    CHECK(filterFromName("stills") == ResultFilter::Stills);
+    CHECK(filterFromName("iteration") == ResultFilter::ThisIteration);
+    CHECK_FALSE(filterFromName("comparisons").has_value());
+    CHECK(std::string(filterLabel(ResultFilter::ThisIteration)) == "This iteration");
+}

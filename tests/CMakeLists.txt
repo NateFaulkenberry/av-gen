@@ -175,6 +175,12 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/app/workspace_journal.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/create_logic.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/change_set_logic.cpp"
+    # ADR-2360 (C0.3): the Create frame's thread, results and Claude Code seam; the kit's image cache; the usage meter.
+    "${CMAKE_SOURCE_DIR}/src/ui/workspace/create_claude.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/workspace/create_thread_logic.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/workspace/create_results_logic.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/kit/image_cache.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/shell/usage_meter_logic.cpp"
     # ADR-2364..2369 (D1): Inspect's ImGui-free halves (the one selection's readers, the inspection model).
     ${AVGEN_UI_INSPECT_SOURCES})
 target_link_libraries(avgen_tests PRIVATE avgen_core Catch2::Catch2WithMain)

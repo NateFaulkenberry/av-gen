@@ -1,34 +1,44 @@
 #pragma once
 
-// The Create workspace (ADR-2278; plan section 5.2, A2 report section 4.2): the agent workspace's frame, drawn into
-// the `ws/create` dock tree the shell keeps alive.
+// The Create workspace (ADR-2278, ADR-2360; the create-layout design note, D8): the agent workspace's frame, drawn
+// into the `ws/create` dock tree the shell keeps alive.
 //
-//   ┌ ITERATIONS ─┬─ RESULTS (Phase C1: the result viewer) ─┬─ ITERATION #3 ─────────────┐
-//   │ #3 ● working│                                          │ request, state, summary     │
-//   │ #2 ✓        │                                          │ What changed: 4 values      │
-//   │ #1 ✗ rolled │                                          │ [Undo iteration] [Stop]     │
-//   │    back     │                                          │ ▸ Steps (the transcript)    │
-//   ├─────────────┴──────────────────────────────────────────┴─────────────────────────────┤
-//   │ Describe a change...                                                [Send ⌘↵] [Stop] │
-//   └───────────────────────────────────────────────────────────────────────────────────────┘
+//   ┌ [Iteration 3 · Working] Setting the fog's density   Orchestrator working     [Stop] [Approve] [Reject] [Details] ┐
+//   │ (the limit banner, while an iteration is paused)                                                               │
+//   ├─ thread ─────────────────────────────────────────┬─ Results ──────────────────────────────── [Everything v] ──┤
+//   │ ITERATION 2 ── Done                               │ ITERATION 3                                                │
+//   │ (Y) You  4 min ago                                │ [thumb] [thumb]                                            │
+//   │     Make the fog breathe with the bass            │ ITERATION 2                                                │
+//   │ [!] parameter.set failed ...                      │ [thumb]                                                    │
+//   │            Recovered.                             │ OTHER RESULTS                                              │
+//   │ (O) Orchestrator  3 min ago                       │ [thumb]                                                    │
+//   │     I added two groups ...                        │                                                            │
+//   │ 2 messages waiting for the orchestrator           │                                                            │
+//   │ [Attach] [ Message the orchestrator...  ] [Send]  │                                                            │
+//   └───────────────────────────────────────────────────┴────────────────────────────────────────────────────────────┘
+//                                                       Details (a drawer over the right): Steps, What changed, Undo
 //
-// Every engine fact comes from the control plane's task and its outcome; nothing here calls the engine. Send, Stop
-// and Undo iteration are commands in the registry (`create.*`), so the buttons, the palette and Cmd+Enter answer the
-// same way. Undo iteration runs the registry's Edit > Undo: it is one Cmd+Z, offered only while the iteration is the
-// newest edit (`taskUndoState`).
+// Every engine fact comes from the control plane's task and its outcome, the journal, and `output.list`; nothing here
+// computes one. Send, Stop, Undo iteration and Details are commands in the registry (`create.*`), so the buttons, the
+// palette and Cmd+Enter answer the same way. Undo iteration runs the registry's Edit > Undo: it is one Cmd+Z, offered
+// only while the iteration is the newest edit (`taskUndoState`).
 //
-// `update` runs every frame, whichever workspace is showing: it keeps the journal and the store's `agents`
-// projection current, and resets the workspace when the project generation moves (the rail, the selection, the
-// composer, and the control plane's finished history, which used never to be cleared).
+// `update` runs every frame, whichever workspace is showing: it keeps the journal and the store's `agents` projection
+// current, sends the waiting messages when their turn comes, and resets the workspace when the project generation
+// moves (the thread, the results, the composer, the waiting messages and the control plane's finished history).
 
 #include "ui/shell/commands.hpp"
 #include "ui/workspace/create_logic.hpp"
+#include "ui/workspace/create_results_logic.hpp"
+#include "ui/workspace/create_thread_logic.hpp"
 
 #include <imgui.h>
 
 #include <chrono>
+#include <deque>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -41,6 +51,14 @@ namespace avgen::app {
 class EditSystem;
 } // namespace avgen::app
 
+namespace avgen::ui::session {
+class SessionClient;
+} // namespace avgen::ui::session
+
+namespace avgen::ui::kit {
+class ImageCache;
+} // namespace avgen::ui::kit
+
 namespace avgen::ui::workspace {
 
 class CreateWorkspace {
@@ -50,8 +68,13 @@ public:
     app::EditSystem* edits = nullptr;
     studio::StudioStore* store = nullptr;
     shell::CommandRegistry* commands = nullptr;
+    session::SessionClient* client = nullptr; // the operator session: `output.list` for the Results
+    kit::ImageCache* images = nullptr;        // the kit's one image cache: the result thumbnails
     std::function<shell::GateContext()> gates; // the shell's gate context, now
-    std::function<void()> openSettings;        // Settings, on the AI section
+    std::function<void()> openSettings;        // Settings, on the assistant's section
+    // C0.3: the Claude accounts (C0.1's model), for the limit banner's "Switch to <label> and resume" and the labels.
+    std::function<std::vector<AccountChoice>()> accounts;
+    std::function<bool(const std::string& id)> chooseAccount; // makes it the active account; true when it is now
 
     explicit CreateWorkspace(std::string runToken) : model_(std::move(runToken)) {}
 
@@ -67,33 +90,77 @@ public:
     // sends it. Nothing is sent from here.
     void compose(const std::string& reference);
 
-    // Actions (the commands run these).
+    // Actions (the commands and the banner run these).
     void send();
     void stop();
     void undoIteration();
+    void toggleDetails() { detailsOpen_ = !detailsOpen_; }
+    void switchAndResume(const std::string& accountId);
+    void resumePaused();
+    void stopPaused(bool keepChanges);
+
+    // `--capture-ui-open` (a capture photographs these): "create-details", "create-filter:<everything|stills|clips|
+    // iteration>", "create-send:<text>" (sent as the person's message when no iteration runs; in order). False when
+    // `what` is not one of them.
+    bool captureOpen(const std::string& what);
 
     [[nodiscard]] const CreateModel& model() const { return model_; }
 
 private:
     [[nodiscard]] ComposerFacts composerFacts() const { return model_.composerFacts(draft_[0] != '\0'); }
     [[nodiscard]] const Iteration* selected() const;
+    [[nodiscard]] std::string accountLabel(const std::string& id) const;
+    [[nodiscard]] std::optional<claude::Pause> currentPause() const;
     void buildLayout(ImGuiID dockspace);
+    void refreshResults(std::chrono::steady_clock::time_point now);
 
-    void drawRail();
-    void drawResults();
-    void drawCard();
+    void drawHeader(const LimitBanner& banner);
+    void drawBanner(const LimitBanner& banner);
+    void drawThreadRegion();
+    void drawThread(float height);
+    void drawRow(const ThreadRow& row, float width);
     void drawComposer();
+    void drawResults();
+    void drawCard(const ResultCard& card, float width);
+    void drawDetails(ImGuiID dockspace);
     void drawNotConfigured(bool compact);
     void drawSteps(const Iteration& it);
+    void drawChanges(const Iteration& it);
 
     CreateModel model_;
     std::uint64_t seenResets_ = 0;
     // Panel-local state, cleared on a project reset.
-    std::string selectedId_; // empty: follow the newest
+    std::string selectedId_; // the iteration Details shows; empty: the newest
     std::string draft_ = std::string(4096, '\0');
     bool focusComposer_ = false;
-    bool stepsOpen_ = false;
+    bool detailsOpen_ = false;
     std::string status_;
+    ThreadNotices notices_;
+    std::deque<std::string> scriptedSends_;
+    ResultFilter filter_ = ResultFilter::Everything;
+
+    // The thread's row heights, by row key, at the width they were measured (or estimated) at.
+    struct Height {
+        float width = 0.0f;
+        float height = 0.0f;
+        bool measured = false;
+    };
+    std::map<std::string, Height> heights_;
+    std::size_t rowsSeen_ = 0;
+
+    // The Results' last `output.list`.
+    nlohmann::json outputs_;
+    std::string outputsError_;
+    bool outputsPending_ = false;
+    bool outputsKnown_ = false;
+    std::uint64_t outputsGeneration_ = 0;
+    std::size_t outputsIterations_ = 0;
+    std::size_t outputsOutcomes_ = 0;
+    std::size_t outputsUnfinishedJobs_ = 0;
+    std::chrono::steady_clock::time_point outputsAt_{};
+
+    // The header region (the dock node above the two regions), kept to its content: the banner comes and goes.
+    ImGuiID headerNode_ = 0;
 };
 
 } // namespace avgen::ui::workspace

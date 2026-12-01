@@ -1,0 +1,601 @@
+#include "ui/workspace/create_thread_logic.hpp"
+
+#include "ai/control_plane.hpp"
+
+#include <fmt/format.h>
+
+#include <algorithm>
+#include <cstdlib>
+#include <ctime>
+#include <set>
+
+namespace avgen::ui::workspace {
+
+// ---- time --------------------------------------------------------------------------------------------------------
+
+namespace {
+
+bool digits(std::string_view s, std::size_t at, std::size_t n, int& out) {
+    if (at + n > s.size()) {
+        return false;
+    }
+    int v = 0;
+    for (std::size_t i = at; i < at + n; ++i) {
+        if (s[i] < '0' || s[i] > '9') {
+            return false;
+        }
+        v = (v * 10) + (s[i] - '0');
+    }
+    out = v;
+    return true;
+}
+
+std::string firstLine(std::string_view text) {
+    const std::size_t nl = text.find('\n');
+    return std::string(nl == std::string_view::npos ? text : text.substr(0, nl));
+}
+
+} // namespace
+
+std::optional<std::chrono::system_clock::time_point> parseIsoTime(std::string_view s) {
+    int y = 0, mo = 0, d = 0, h = 0, mi = 0, se = 0;
+    if (!digits(s, 0, 4, y) || s.size() < 19 || s[4] != '-' || !digits(s, 5, 2, mo) || s[7] != '-' ||
+        !digits(s, 8, 2, d) || (s[10] != 'T' && s[10] != ' ') || !digits(s, 11, 2, h) || s[13] != ':' ||
+        !digits(s, 14, 2, mi) || s[16] != ':' || !digits(s, 17, 2, se)) {
+        return std::nullopt;
+    }
+    std::size_t at = 19;
+    if (at < s.size() && s[at] == '.') {
+        ++at;
+        while (at < s.size() && s[at] >= '0' && s[at] <= '9') {
+            ++at;
+        }
+    }
+    long offset = 0;
+    if (at < s.size() && (s[at] == '+' || s[at] == '-')) {
+        int oh = 0, om = 0;
+        if (!digits(s, at + 1, 2, oh)) {
+            return std::nullopt;
+        }
+        const std::size_t m = at + 3 < s.size() && s[at + 3] == ':' ? at + 4 : at + 3;
+        (void)digits(s, m, 2, om);
+        offset = (s[at] == '-' ? -1 : 1) * ((oh * 3600L) + (om * 60L));
+    }
+    std::tm t{};
+    t.tm_year = y - 1900;
+    t.tm_mon = mo - 1;
+    t.tm_mday = d;
+    t.tm_hour = h;
+    t.tm_min = mi;
+    t.tm_sec = se;
+    const std::time_t secs = ::timegm(&t) - offset;
+    return std::chrono::system_clock::from_time_t(secs);
+}
+
+std::string relativeTime(std::string_view iso, std::chrono::system_clock::time_point now) {
+    const auto t = parseIsoTime(iso);
+    if (!t) {
+        return {};
+    }
+    const auto secs = std::chrono::duration_cast<std::chrono::seconds>(now - *t).count();
+    if (secs < 45) {
+        return "just now";
+    }
+    if (secs < 3600) {
+        return fmt::format("{} min ago", std::max<long long>(1, (secs + 30) / 60));
+    }
+    if (secs < 24 * 3600) {
+        return fmt::format("{} h ago", secs / 3600);
+    }
+    if (secs < 48 * 3600) {
+        return "yesterday";
+    }
+    if (secs < 7 * 24 * 3600) {
+        return fmt::format("{} days ago", secs / (24 * 3600));
+    }
+    const std::time_t tt = std::chrono::system_clock::to_time_t(*t);
+    std::tm local{};
+    localtime_r(&tt, &local);
+    char buf[32];
+    std::strftime(buf, sizeof(buf), "%d %b %Y", &local);
+    return buf[0] == '0' ? std::string(buf + 1) : std::string(buf);
+}
+
+// ---- the thread --------------------------------------------------------------------------------------------------
+
+std::vector<ThreadRow> systemCards(const Iteration& it, const std::function<std::string(const std::string&)>& label) {
+    std::vector<ThreadRow> out;
+    const auto row = [&](ThreadRowKind kind, std::string key, std::string text, std::string title = {},
+                         std::string recovery = {}) {
+        ThreadRow r;
+        r.kind = kind;
+        r.key = it.id + "/" + key;
+        r.iteration = it.id;
+        r.n = it.n;
+        r.title = std::move(title);
+        r.text = std::move(text);
+        r.recovery = std::move(recovery);
+        out.push_back(std::move(r));
+    };
+    const auto name = [&](const std::string& account) {
+        const std::string l = label ? label(account) : std::string{};
+        return l.empty() ? std::string("this account") : l;
+    };
+    const IterationStatus s = statusOf(it);
+
+    if (it.task) {
+        // The live task's own record: a step that failed is a card; a later success says it recovered.
+        const std::vector<ai::Activity> steps = it.task->activities();
+        std::size_t failures = 0;
+        bool recoveredAfterLast = false;
+        for (std::size_t i = 0; i < steps.size(); ++i) {
+            const ai::Activity& a = steps[i];
+            if (a.kind == ai::ActivityKind::ToolFailed) {
+                ++failures;
+                recoveredAfterLast = false;
+                row(ThreadRowKind::Error, fmt::format("fail{}", failures), a.detail.empty() ? a.title : a.detail,
+                    a.title.empty() ? std::string("A step failed") : a.title);
+            } else if (failures > 0 && a.kind == ai::ActivityKind::ToolCompleted && a.success) {
+                recoveredAfterLast = true;
+            }
+        }
+        if (failures > 0 && (recoveredAfterLast || s == IterationStatus::Done)) {
+            row(ThreadRowKind::Status, "recovered", "Recovered.");
+        }
+        if (claude::contextSummarised(*it.task)) {
+            row(ThreadRowKind::Status, "summary",
+                "Context carried as a summary: the earlier conversation could not be resumed, so the orchestrator was "
+                "briefed from this project's history.");
+        }
+        if (const auto pause = claude::pauseOf(*it.task); pause && !it.task->finished()) {
+            row(ThreadRowKind::Status, "pause",
+                pause->reason == claude::Pause::Reason::SignIn
+                    ? fmt::format("Paused: {} needs to sign in again.", name(pause->account))
+                    : fmt::format("Paused: {} reached its {}.", name(pause->account), limitName(pause->rateLimitType)));
+        }
+    }
+
+    const bool back = rolledBack(it);
+    switch (s) {
+    case IterationStatus::NeedsDecision:
+        row(ThreadRowKind::Status, "decision", "Waiting for your decision: Approve or Reject, above.");
+        break;
+    case IterationStatus::Failed: {
+        std::string error = it.outcome ? it.outcome->error : std::string{};
+        if (error.empty() && it.task && it.task->finished()) {
+            error = it.task->outcome().error;
+        }
+        row(ThreadRowKind::Error, "failed", error.empty() ? std::string("The iteration failed.") : error, "Failed",
+            back ? "Everything it changed was rolled back together." : "");
+        break;
+    }
+    case IterationStatus::Stopped:
+        row(ThreadRowKind::Status, "stopped",
+            back ? "Stopped. What it changed was rolled back." : "Stopped.");
+        break;
+    case IterationStatus::Declined: row(ThreadRowKind::Status, "declined", "Declined. Nothing changed."); break;
+    case IterationStatus::NoOutcome:
+        row(ThreadRowKind::Status, "no-outcome",
+            "Studio closed before this iteration finished, so its outcome was not recorded.");
+        break;
+    default: break;
+    }
+    return out;
+}
+
+std::vector<ThreadRow> buildThread(const ThreadInputs& in) {
+    std::vector<ThreadRow> rows;
+    if (in.log == nullptr) {
+        return rows;
+    }
+    const std::vector<app::JournalMessage>& messages = in.log->messages();
+    std::set<std::string> placed;
+    const auto messageRow = [&](const app::JournalMessage& m, int n) {
+        ThreadRow r;
+        r.kind = m.role == "orchestrator" ? ThreadRowKind::Orchestrator : ThreadRowKind::Person;
+        r.key = "m/" + m.id;
+        r.iteration = m.iteration;
+        r.n = n;
+        r.text = m.text;
+        r.at = m.at;
+        return r;
+    };
+    std::string previousAccount;
+    for (const Iteration& it : in.log->iterations()) {
+        ThreadRow section;
+        section.kind = ThreadRowKind::Section;
+        section.key = "s/" + it.id;
+        section.iteration = it.id;
+        section.n = it.n;
+        section.title = std::string(statusLabel(statusOf(it), rolledBack(it)));
+        section.at = it.at;
+        rows.push_back(std::move(section));
+
+        // An account switch between iterations: the conversation carries on, on the new account.
+        if (!it.account.empty() && !previousAccount.empty() && it.account != previousAccount) {
+            const std::string l = in.accountLabel ? in.accountLabel(it.account) : std::string{};
+            ThreadRow r;
+            r.kind = ThreadRowKind::Status;
+            r.key = it.id + "/account";
+            r.iteration = it.id;
+            r.n = it.n;
+            r.text = fmt::format("Continues on {}: the account changed; the conversation carries over.",
+                                 l.empty() ? std::string("another account") : l);
+            rows.push_back(std::move(r));
+        }
+        if (!it.account.empty()) {
+            previousAccount = it.account;
+        }
+
+        bool person = false;
+        for (const app::JournalMessage& m : messages) {
+            if (m.iteration == it.id && m.role == "person") {
+                rows.push_back(messageRow(m, it.n));
+                placed.insert(m.id);
+                person = true;
+            }
+        }
+        if (!person && !it.request.empty()) {
+            // A journal written before messages were: the iteration's request is the person's words.
+            ThreadRow r;
+            r.kind = ThreadRowKind::Person;
+            r.key = "r/" + it.id;
+            r.iteration = it.id;
+            r.n = it.n;
+            r.text = it.request;
+            r.at = it.at;
+            rows.push_back(std::move(r));
+        }
+        for (ThreadRow& card : systemCards(it, in.accountLabel)) {
+            rows.push_back(std::move(card));
+        }
+        if (in.notices != nullptr) {
+            if (const auto n = in.notices->find(it.id); n != in.notices->end()) {
+                for (std::size_t i = 0; i < n->second.size(); ++i) {
+                    ThreadRow r;
+                    r.kind = ThreadRowKind::Status;
+                    r.key = fmt::format("{}/notice{}", it.id, i);
+                    r.iteration = it.id;
+                    r.n = it.n;
+                    r.text = n->second[i];
+                    rows.push_back(std::move(r));
+                }
+            }
+        }
+        for (const app::JournalMessage& m : messages) {
+            if (m.iteration == it.id && m.role == "orchestrator") {
+                rows.push_back(messageRow(m, it.n));
+                placed.insert(m.id);
+            }
+        }
+    }
+    // Messages for no iteration this log knows (an iteration record lost to a torn line), by time, at the end.
+    for (const app::JournalMessage& m : messages) {
+        if (!placed.contains(m.id)) {
+            rows.push_back(messageRow(m, 0));
+        }
+    }
+    if (in.waiting != nullptr) {
+        for (std::size_t i = 0; i < in.waiting->size(); ++i) {
+            ThreadRow r;
+            r.kind = ThreadRowKind::Waiting;
+            r.key = fmt::format("w/{}/{}", i, (*in.waiting)[i].size());
+            r.text = (*in.waiting)[i];
+            rows.push_back(std::move(r));
+        }
+    }
+    return rows;
+}
+
+// ---- text --------------------------------------------------------------------------------------------------------
+
+std::vector<TextSpan> parseSpans(std::string_view line) {
+    std::vector<TextSpan> out;
+    std::string current;
+    bool strong = false;
+    const auto flush = [&](bool code = false) {
+        if (!current.empty()) {
+            out.push_back(TextSpan{std::move(current), code, strong && !code});
+            current.clear();
+        }
+    };
+    for (std::size_t i = 0; i < line.size();) {
+        if (line[i] == '`') {
+            const std::size_t close = line.find('`', i + 1);
+            if (close != std::string_view::npos && close > i + 1) {
+                flush();
+                current = std::string(line.substr(i + 1, close - i - 1));
+                flush(true);
+                i = close + 1;
+                continue;
+            }
+        }
+        if (line.compare(i, 2, "**") == 0) {
+            flush();
+            strong = !strong;
+            i += 2;
+            continue;
+        }
+        current += line[i];
+        ++i;
+    }
+    flush();
+    return out;
+}
+
+std::vector<TextBlock> parseBlocks(std::string_view text) {
+    std::vector<TextBlock> out;
+    std::string paragraph;
+    const auto endParagraph = [&] {
+        if (!paragraph.empty()) {
+            out.push_back(TextBlock{TextBlockKind::Paragraph, parseSpans(paragraph)});
+            paragraph.clear();
+        }
+    };
+    bool inCode = false;
+    std::string code;
+    std::size_t start = 0;
+    while (start <= text.size()) {
+        const std::size_t nl = text.find('\n', start);
+        std::string_view line = text.substr(start, nl == std::string_view::npos ? std::string_view::npos : nl - start);
+        start = nl == std::string_view::npos ? text.size() + 1 : nl + 1;
+        if (!line.empty() && line.back() == '\r') {
+            line.remove_suffix(1);
+        }
+        std::string_view trimmed = line;
+        while (!trimmed.empty() && trimmed.front() == ' ') {
+            trimmed.remove_prefix(1);
+        }
+        if (trimmed.starts_with("```")) {
+            if (inCode) {
+                out.push_back(TextBlock{TextBlockKind::Code, {TextSpan{code, true, false}}});
+                code.clear();
+                inCode = false;
+            } else {
+                endParagraph();
+                inCode = true;
+            }
+            continue;
+        }
+        if (inCode) {
+            code += code.empty() ? std::string(line) : "\n" + std::string(line);
+            continue;
+        }
+        if (trimmed.empty()) {
+            endParagraph();
+            continue;
+        }
+        if (trimmed.front() == '#') {
+            endParagraph();
+            std::size_t h = 0;
+            while (h < trimmed.size() && trimmed[h] == '#') {
+                ++h;
+            }
+            std::string_view rest = trimmed.substr(h);
+            while (!rest.empty() && rest.front() == ' ') {
+                rest.remove_prefix(1);
+            }
+            std::vector<TextSpan> spans = parseSpans(rest);
+            for (TextSpan& sp : spans) {
+                sp.strong = !sp.code;
+            }
+            out.push_back(TextBlock{TextBlockKind::Heading, std::move(spans)});
+            continue;
+        }
+        const bool bullet = trimmed.starts_with("- ") || trimmed.starts_with("* ") ||
+                            (trimmed.size() > 2 && trimmed[0] >= '0' && trimmed[0] <= '9' &&
+                             (trimmed.find(". ") == 1 || trimmed.find(". ") == 2));
+        if (bullet) {
+            endParagraph();
+            const std::size_t skip = trimmed.find(' ') + 1;
+            out.push_back(TextBlock{TextBlockKind::Bullet, parseSpans(trimmed.substr(skip))});
+            continue;
+        }
+        paragraph += paragraph.empty() ? std::string(trimmed) : " " + std::string(trimmed);
+    }
+    if (inCode && !code.empty()) {
+        out.push_back(TextBlock{TextBlockKind::Code, {TextSpan{code, true, false}}}); // an unclosed fence
+    }
+    endParagraph();
+    return out;
+}
+
+// ---- the header --------------------------------------------------------------------------------------------------
+
+HeaderState headerFor(const HeaderFacts& f) {
+    HeaderState h;
+    if (!f.hasPlane) {
+        h.chip = "No assistant";
+        h.activity = "This build has no assistant. Edit and Advanced still work by hand.";
+        return h;
+    }
+    if (!f.configured) {
+        h.chip = "Not set up";
+        h.role = ChipRole::Warning;
+        h.activity = f.unconfiguredReason.empty() ? std::string("The assistant is not set up yet.")
+                                                  : firstLine(f.unconfiguredReason);
+        return h;
+    }
+    if (!f.projectOpen) {
+        h.chip = "No project";
+        h.activity = "Open a project to start.";
+        return h;
+    }
+    if (f.newest == nullptr) {
+        h.chip = "Ready";
+        h.activity = "Describe a change in the box below.";
+        return h;
+    }
+    const Iteration& it = *f.newest;
+    const IterationStatus s = statusOf(it);
+    const std::string n = fmt::format("Iteration {}", it.n);
+    switch (s) {
+    case IterationStatus::Working: {
+        h.chip = n + " \xc2\xb7 Working";
+        h.role = ChipRole::Agent;
+        h.agents = "Orchestrator working";
+        h.activity = "Starting...";
+        if (it.task) {
+            const std::vector<ai::Activity> steps = visibleSteps(it.task->activities());
+            for (auto a = steps.rbegin(); a != steps.rend(); ++a) {
+                if (a->kind == ai::ActivityKind::ToolStarted || a->kind == ai::ActivityKind::ToolCompleted ||
+                    a->kind == ai::ActivityKind::ModelText || a->kind == ai::ActivityKind::Plan ||
+                    a->kind == ai::ActivityKind::ToolFailed) {
+                    h.activity = firstLine(a->detail.empty() ? a->title
+                                                             : (a->kind == ai::ActivityKind::ModelText ||
+                                                                a->kind == ai::ActivityKind::Plan)
+                                                                   ? a->detail
+                                                                   : a->title + ": " + a->detail);
+                    break;
+                }
+            }
+        }
+        break;
+    }
+    case IterationStatus::NeedsDecision:
+        h.chip = "Needs your decision";
+        h.role = ChipRole::Waiting;
+        h.decision = true;
+        h.activity = "The orchestrator proposes a plan. Nothing changes until you approve it.";
+        break;
+    case IterationStatus::Paused: {
+        const bool signIn = f.pause && f.pause->reason == claude::Pause::Reason::SignIn;
+        h.chip = signIn ? "Sign-in needed" : "Paused: usage limit";
+        h.role = ChipRole::Held;
+        h.agents = "Orchestrator paused";
+        h.activity = signIn ? "Sign in again under Settings > Claude, then resume. Nothing is lost."
+                            : (f.pause && !f.pause->message.empty() ? firstLine(f.pause->message)
+                                                                    : std::string("The account reached its limit."));
+        break;
+    }
+    case IterationStatus::Done:
+        h.chip = n + " \xc2\xb7 Done";
+        h.role = ChipRole::Success;
+        h.activity = "Ready for your next message.";
+        break;
+    case IterationStatus::Failed:
+        h.chip = n + " \xc2\xb7 Failed";
+        h.role = ChipRole::Error;
+        h.activity = it.outcome && !it.outcome->error.empty() ? firstLine(it.outcome->error)
+                                                             : std::string("The iteration failed.");
+        break;
+    case IterationStatus::Stopped:
+    case IterationStatus::Declined:
+        h.chip = n + " \xc2\xb7 " + std::string(statusLabel(s, rolledBack(it)));
+        h.activity = "Ready for your next message.";
+        break;
+    case IterationStatus::NoOutcome:
+        h.chip = n + " \xc2\xb7 No outcome";
+        h.role = ChipRole::Warning;
+        h.activity = "Studio closed before it finished.";
+        break;
+    }
+    return h;
+}
+
+// ---- the list ----------------------------------------------------------------------------------------------------
+
+RowWindow visibleRows(const std::vector<float>& heights, float spacing, float scrollY, float viewH) {
+    RowWindow w;
+    float y = 0.0f;
+    bool found = false;
+    for (std::size_t i = 0; i < heights.size(); ++i) {
+        const float bottom = y + heights[i];
+        if (!found && bottom > scrollY) {
+            w.first = i;
+            w.top = y;
+            found = true;
+        }
+        if (found && y < scrollY + viewH) {
+            w.last = i + 1;
+        }
+        y = bottom + spacing;
+    }
+    w.total = heights.empty() ? 0.0f : y - spacing;
+    if (!found) {
+        w.first = w.last = heights.size();
+        w.top = w.total;
+    }
+    return w;
+}
+
+// ---- the limit banner --------------------------------------------------------------------------------------------
+
+std::string limitName(std::string_view type) {
+    if (type.starts_with("seven_day")) {
+        return "weekly limit";
+    }
+    if (type.starts_with("five_hour")) {
+        return "5-hour limit";
+    }
+    return "usage limit";
+}
+
+std::string resetText(double epochSeconds, std::chrono::system_clock::time_point now, bool utc) {
+    const std::time_t t = static_cast<std::time_t>(epochSeconds);
+    std::tm tm{};
+    if (utc) {
+        gmtime_r(&t, &tm);
+    } else {
+        localtime_r(&t, &tm);
+    }
+    const double ahead = epochSeconds - static_cast<double>(std::chrono::system_clock::to_time_t(now));
+    char buf[32];
+    std::strftime(buf, sizeof(buf), ahead >= 0.0 && ahead < 6.5 * 24 * 3600 ? "%a %H:%M" : "%d %b %H:%M", &tm);
+    return buf[0] == '0' ? std::string(buf + 1) : std::string(buf);
+}
+
+LimitBanner limitBannerFor(const std::optional<claude::Pause>& pause, const std::vector<AccountChoice>& accounts,
+                           bool showActive, const std::function<std::string(double)>& reset) {
+    LimitBanner b;
+    if (!pause) {
+        return b;
+    }
+    b.shown = true;
+    std::string who = "This account";
+    for (const AccountChoice& a : accounts) {
+        if (a.id == pause->account && !a.label.empty()) {
+            who = a.label;
+        }
+    }
+    if (pause->reason == claude::Pause::Reason::SignIn) {
+        b.title = fmt::format("{} needs to sign in again.", who);
+    } else {
+        const std::string when = pause->resetsAt && reset ? reset(*pause->resetsAt) : std::string{};
+        b.title = fmt::format("{} reached its {}{}.", who, limitName(pause->rateLimitType),
+                              when.empty() ? std::string{} : " (resets " + when + ")");
+    }
+    b.detail = firstLine(pause->message);
+    if (!pause->cutOff.empty()) {
+        std::string calls;
+        for (std::size_t i = 0; i < pause->cutOff.size() && i < 4; ++i) {
+            calls += (i == 0 ? "" : ", ") + pause->cutOff[i];
+        }
+        if (pause->cutOff.size() > 4) {
+            calls += fmt::format(" and {} more", pause->cutOff.size() - 4);
+        }
+        b.detail += (b.detail.empty() ? "" : " ") + fmt::format("Cut off: {}.", calls);
+    }
+    if (showActive) {
+        // A show is running: nothing new starts in front of an audience. Stop keeps what is on screen.
+        b.stopOnly = true;
+        return b;
+    }
+    for (const AccountChoice& a : accounts) {
+        if (a.signedIn && a.id != pause->account) {
+            b.switchTo.push_back(a);
+        }
+    }
+    if (b.switchTo.empty()) {
+        b.switchReason = "No other account is signed in";
+    }
+    if (pause->reason == claude::Pause::Reason::SignIn) {
+        b.signIn = true;
+        b.resume = true;
+    }
+    b.stopKeep = true;
+    b.stopUndo = true;
+    return b;
+}
+
+} // namespace avgen::ui::workspace

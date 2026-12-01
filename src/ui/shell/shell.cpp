@@ -67,6 +67,8 @@ const char* severityIcon(studio::Severity s) {
     return kit::icon::kInfo;
 }
 
+constexpr float kUsageBarWidth = 56.0f; // the project bar's usage meter (C0.3)
+
 ImU32 toneColour(AccountTone t) {
     const Palette& p = palette();
     switch (t) {
@@ -303,10 +305,17 @@ void StudioShell::drawProjectBar(ShellHost& host) {
     if (host.accountMenu.shown) {
         right += ImGui::CalcTextSize(accountButtonText(host.accountMenu).c_str()).x + m.framePadX * 2.0f + m.itemSpacingX;
     }
+    if (host.usageMeter.shown) {
+        right += kUsageBarWidth + 6.0f + ImGui::CalcTextSize(host.usageMeter.text.c_str()).x + m.itemSpacingX;
+    }
     if (!show.empty()) {
         right += ImGui::CalcTextSize(show.c_str()).x + 12.0f + m.itemSpacingX;
     }
     ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 16.0f, barWidth - right - m.windowPadX * 1.5f));
+    if (host.usageMeter.shown) {
+        drawUsageMeter(host.usageMeter);
+        ImGui::SameLine();
+    }
     if (host.accountMenu.shown) {
         drawAccountMenu(host);
         ImGui::SameLine();
@@ -335,6 +344,31 @@ void StudioShell::drawProjectBar(ShellHost& host) {
         (void)host.commands->invoke(cmd::kPerform, host.gates);
     }
     ImGui::End();
+}
+
+// ---- the usage meter (C0.3) ------------------------------------------------------------------------------------------
+
+void StudioShell::drawUsageMeter(const UsageMeter& meter) {
+    const Palette& p = palette();
+    ImGui::AlignTextToFramePadding();
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float h = 6.0f;
+    const float y = at.y + (ImGui::GetFrameHeight() - h) * 0.5f;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImGui::Dummy(ImVec2(kUsageBarWidth, ImGui::GetFrameHeight()));
+    const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal);
+    dl->AddRectFilled(ImVec2(at.x, y), ImVec2(at.x + kUsageBarWidth, y + h), p.lane, h * 0.5f);
+    if (meter.fraction >= 0.0f) {
+        dl->AddRectFilled(ImVec2(at.x, y), ImVec2(at.x + kUsageBarWidth * meter.fraction, y + h),
+                          toneColour(meter.tone), h * 0.5f);
+    }
+    ImGui::SameLine(0.0f, 6.0f);
+    ImGui::PushStyleColor(ImGuiCol_Text, meter.tone == AccountTone::Good ? p.textMuted : toneColour(meter.tone));
+    ImGui::TextUnformatted(meter.text.c_str());
+    ImGui::PopStyleColor();
+    if ((hovered || ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) && !meter.tooltip.empty()) {
+        ImGui::SetTooltip("%s", meter.tooltip.c_str());
+    }
 }
 
 // ---- the account menu (ADR-2298) -------------------------------------------------------------------------------------

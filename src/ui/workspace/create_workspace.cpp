@@ -1,14 +1,18 @@
 #include "ui/workspace/create_workspace.hpp"
 
 #include "ui/workspace/change_set_logic.hpp"
+#include "ui/workspace/create_claude.hpp"
 
 #include "ai/control_plane.hpp"
 #include "app/edit_system.hpp"
 #include "core/log.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
+#include "ui/kit/image_cache.hpp"
 #include "ui/kit/tokens.hpp"
 #include "ui/kit/widgets.hpp"
+#include "ui/session/session_client.hpp"
+#include "ui/session/tool_ids.gen.hpp"
 #include "ui/shell/command_table.hpp"
 #include "ui/theme.hpp"
 
@@ -17,16 +21,20 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace avgen::ui::workspace {
 
 namespace {
 
-constexpr const char* kRailWindow = "Iterations###create.rail";
+constexpr const char* kHeaderWindow = "Create###create.header";
+constexpr const char* kThreadWindow = "Conversation###create.thread";
 constexpr const char* kResultsWindow = "Results###create.results";
-constexpr const char* kCardWindow = "Iteration###create.card";
-constexpr const char* kComposerWindow = "Request###create.composer";
+constexpr const char* kDetailsWindow = "Details###create.details";
+
+constexpr float kRowSpacing = 10.0f;
+constexpr float kAvatar = 22.0f;
 
 const char* glyphFor(IterationStatus s) {
     switch (s) {
@@ -37,6 +45,7 @@ const char* glyphFor(IterationStatus s) {
     case IterationStatus::Stopped:
     case IterationStatus::Declined: return kit::icon::kClose;
     case IterationStatus::NoOutcome: return kit::icon::kWarning;
+    case IterationStatus::Paused: return kit::icon::kHeld;
     }
     return kit::icon::kDot;
 }
@@ -51,8 +60,29 @@ ImU32 colourFor(IterationStatus s) {
     case IterationStatus::Stopped:
     case IterationStatus::Declined: return p.textMuted;
     case IterationStatus::NoOutcome: return p.warning;
+    case IterationStatus::Paused: return p.held;
     }
     return p.textMuted;
+}
+
+ImU32 colourFor(ChipRole r) {
+    const Palette& p = palette();
+    switch (r) {
+    case ChipRole::Muted: return p.textMuted;
+    case ChipRole::Agent: return p.agent;
+    case ChipRole::Held: return p.held;
+    case ChipRole::Waiting: return p.waiting;
+    case ChipRole::Success: return p.success;
+    case ChipRole::Error: return p.error;
+    case ChipRole::Warning: return p.warning;
+    }
+    return p.textMuted;
+}
+
+ImU32 withAlpha(ImU32 c, float a) {
+    ImVec4 v = ImGui::ColorConvertU32ToFloat4(c);
+    v.w *= a;
+    return ImGui::ColorConvertFloat4ToU32(v);
 }
 
 // The longest prefix of `text` (one line) that fits `width`, with an ellipsis when cut.
@@ -104,11 +134,113 @@ void wrapped(std::string_view text, ImU32 colour = 0) {
     }
 }
 
-bool beginRegion(const char* name) {
+// A small upper-case group label ("ITERATION 3").
+void groupLabel(std::string_view text) {
+    std::string upper(text);
+    for (char& c : upper) {
+        if (c >= 'a' && c <= 'z') {
+            c = static_cast<char>(c - 'a' + 'A');
+        }
+    }
+    kit::StrongScope strong;
+    ImGui::PushStyleColor(ImGuiCol_Text, palette().textMuted);
+    ImGui::TextUnformatted(upper.c_str());
+    ImGui::PopStyleColor();
+}
+
+bool beginRegion(const char* name, ImGuiWindowFlags extra = 0) {
     ImGuiWindowClass cls;
     cls.DockNodeFlagsOverrideSet = ImGuiDockNodeFlags_NoTabBar | ImGuiDockNodeFlags_NoWindowMenuButton;
     ImGui::SetNextWindowClass(&cls);
-    return ImGui::Begin(name, nullptr, ImGuiWindowFlags_NoCollapse);
+    return ImGui::Begin(name, nullptr, ImGuiWindowFlags_NoCollapse | extra);
+}
+
+// Spans laid out word by word inside `width` from the cursor: the orchestrator's text with its code spans in the
+// mono face and its strong spans in the strong face. Advances the cursor past it.
+void flowSpans(const std::vector<TextSpan>& spans, float width, ImU32 colour) {
+    const Palette& p = palette();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 start = ImGui::GetCursorScreenPos();
+    const float lineH = ImGui::GetTextLineHeight();
+    const float lineStep = lineH + 2.0f;
+    float x = 0.0f;
+    float y = 0.0f;
+    for (const TextSpan& span : spans) {
+        std::unique_ptr<kit::MonoScope> mono;
+        std::unique_ptr<kit::StrongScope> strong;
+        if (span.code) {
+            mono = std::make_unique<kit::MonoScope>();
+        } else if (span.strong) {
+            strong = std::make_unique<kit::StrongScope>();
+        }
+        std::string_view rest = span.text;
+        while (!rest.empty()) {
+            // One word and the spaces after it.
+            std::size_t end = 0;
+            while (end < rest.size() && rest[end] != ' ') {
+                ++end;
+            }
+            std::size_t spaces = end;
+            while (spaces < rest.size() && rest[spaces] == ' ') {
+                ++spaces;
+            }
+            const std::string word(rest.substr(0, end));
+            const std::string gap(rest.substr(end, spaces - end));
+            rest.remove_prefix(spaces);
+            const float w = ImGui::CalcTextSize(word.c_str()).x;
+            if (x > 0.0f && x + w > width) {
+                x = 0.0f;
+                y += lineStep;
+            }
+            const ImVec2 at(start.x + x, start.y + y);
+            if (span.code && !word.empty()) {
+                dl->AddRectFilled(ImVec2(at.x - 2.0f, at.y - 1.0f), ImVec2(at.x + w + 2.0f, at.y + lineH + 1.0f),
+                                  p.raised, 3.0f);
+            }
+            dl->AddText(at, span.code ? p.text : colour, word.c_str());
+            x += w + ImGui::CalcTextSize(gap.c_str()).x;
+        }
+    }
+    ImGui::SetCursorScreenPos(start);
+    ImGui::Dummy(ImVec2(width, y + lineH));
+}
+
+// The orchestrator's text: headings, lists and code, nothing more.
+void richText(std::string_view text, float width) {
+    const Palette& p = palette();
+    bool first = true;
+    for (const TextBlock& b : parseBlocks(text)) {
+        if (!first) {
+            ImGui::Dummy(ImVec2(0.0f, 2.0f));
+        }
+        first = false;
+        switch (b.kind) {
+        case TextBlockKind::Paragraph:
+        case TextBlockKind::Heading: flowSpans(b.spans, width, p.text); break;
+        case TextBlockKind::Bullet: {
+            const float indent = ImGui::CalcTextSize("\xe2\x80\xa2 ").x + 4.0f;
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            ImGui::GetWindowDrawList()->AddText(at, p.textMuted, "\xe2\x80\xa2");
+            ImGui::SetCursorScreenPos(ImVec2(at.x + indent, at.y));
+            flowSpans(b.spans, std::max(20.0f, width - indent), p.text);
+            break;
+        }
+        case TextBlockKind::Code: {
+            kit::MonoScope mono;
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            const std::string code = b.spans.empty() ? std::string{} : b.spans.front().text;
+            const ImVec2 size = ImGui::CalcTextSize(code.c_str(), nullptr, false, width - 12.0f);
+            ImGui::GetWindowDrawList()->AddRectFilled(at, ImVec2(at.x + width, at.y + size.y + 10.0f), p.raised, 3.0f);
+            ImGui::SetCursorScreenPos(ImVec2(at.x + 6.0f, at.y + 5.0f));
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width - 12.0f);
+            ImGui::TextUnformatted(code.c_str());
+            ImGui::PopTextWrapPos();
+            ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + size.y + 10.0f));
+            ImGui::Dummy(ImVec2(width, 0.0f));
+            break;
+        }
+        }
+    }
 }
 
 constexpr std::string_view kExamples[] = {
@@ -133,13 +265,13 @@ void CreateWorkspace::registerCommands() {
     {
         shell::Command c;
         c.id = cmd::kSend;
-        c.label = "Send Request";
+        c.label = "Send Message";
         c.category = "Create";
-        // Text scope: Cmd+Enter while typing the request. The app's key dispatch leaves a text field alone, so the
+        // Text scope: Cmd+Enter while typing the message. The app's key dispatch leaves a text field alone, so the
         // composer resolves the chord through the registry itself (`drawComposer`).
         c.keys = {*shell::KeyChord::parse("Cmd+Return")};
         c.scope = shell::Scope::text();
-        c.help = "send the request in the Create workspace to the assistant";
+        c.help = "send your message to the orchestrator; while an iteration runs it waits for the next turn";
         c.gate = [this] { return sendGate(composerFacts()); };
         c.run = [this] { send(); };
         add(std::move(c));
@@ -171,13 +303,13 @@ void CreateWorkspace::registerCommands() {
     }
     {
         shell::Command c;
-        c.id = cmd::kToggleSteps;
-        c.label = "Show Steps";
+        c.id = cmd::kToggleDetails;
+        c.label = "Show Details";
         c.category = "Create";
         c.liveSafe = true;
-        c.help = "the selected iteration's transcript: each tool call and the assistant's text";
-        c.checked = [this] { return stepsOpen_; };
-        c.run = [this] { stepsOpen_ = !stepsOpen_; };
+        c.help = "an iteration's details: each step it took, what it changed, and Undo iteration";
+        c.checked = [this] { return detailsOpen_; };
+        c.run = [this] { toggleDetails(); };
         add(std::move(c));
     }
 }
@@ -196,24 +328,38 @@ void CreateWorkspace::compose(const std::string& reference) {
 }
 
 void CreateWorkspace::send() {
-    if (!sendGate(composerFacts()).enabled()) {
+    const ComposerFacts facts = composerFacts();
+    if (!sendGate(facts).enabled()) {
         return;
     }
-    if (model_.submit(std::string(draft_.c_str()), std::chrono::system_clock::now())) {
+    std::string text(draft_.c_str());
+    if (sendAction(facts) == SendAction::Queue) {
+        // The orchestrator is mid-turn: the message waits for its next one.
+        model_.queue(std::move(text));
         std::fill(draft_.begin(), draft_.end(), '\0');
-        selectedId_.clear(); // follow the new iteration
+        status_.clear();
+        return;
+    }
+    if (model_.sendWithWaiting(std::move(text), std::chrono::system_clock::now())) {
+        std::fill(draft_.begin(), draft_.end(), '\0');
+        selectedId_.clear();
         status_.clear();
     } else {
-        status_ = "The assistant could not start: an iteration is already running";
+        status_ = "The orchestrator could not start: an iteration is already running";
     }
 }
 
 void CreateWorkspace::stop() {
-    if (plane != nullptr && stopGate(composerFacts()).enabled()) {
-        // Reaches the running tool call and Claude Code's turn; what the task changed is rolled back together.
-        plane->cancelCurrentTask();
-        status_ = "Stopping; what it changed so far is rolled back";
+    if (plane == nullptr || !stopGate(composerFacts()).enabled()) {
+        return;
     }
+    if (currentPause()) {
+        stopPaused(false);
+        return;
+    }
+    // Reaches the running tool call and Claude Code's turn; what the task changed is rolled back together.
+    plane->cancelCurrentTask();
+    status_ = "Stopping; what it changed so far is rolled back";
 }
 
 void CreateWorkspace::undoIteration() {
@@ -227,7 +373,85 @@ void CreateWorkspace::undoIteration() {
     // One Cmd+Z: the registry's own Edit > Undo, so the person's undo and the iteration's are the same command.
     const shell::GateContext ctx = gates ? gates() : shell::GateContext{};
     const session::Gate g = commands->invoke(shell::cmd::kUndo, ctx);
-    status_ = g.enabled() ? fmt::format("Undid iteration #{}", it->n) : "Could not undo: " + g.reason;
+    status_ = g.enabled() ? fmt::format("Undid iteration {}", it->n) : "Could not undo: " + g.reason;
+}
+
+void CreateWorkspace::switchAndResume(const std::string& accountId) {
+    if (plane == nullptr || !chooseAccount) {
+        return;
+    }
+    const Iteration* it = model_.log().newest();
+    const std::string label = accountLabel(accountId);
+    if (!chooseAccount(accountId)) {
+        status_ = "Could not switch to " + label;
+        return;
+    }
+    if (claude::resume(*plane)) {
+        if (it != nullptr) {
+            notices_[it->id].push_back(fmt::format("Switched to {}; the iteration continues.", label));
+        }
+        status_.clear();
+    } else {
+        status_ = "Switched to " + label + ", but the iteration could not resume";
+    }
+}
+
+void CreateWorkspace::resumePaused() {
+    if (plane != nullptr && !claude::resume(*plane)) {
+        status_ = "Could not resume: the iteration is not paused";
+    }
+}
+
+void CreateWorkspace::stopPaused(bool keepChanges) {
+    if (plane == nullptr) {
+        return;
+    }
+    if (claude::stop(*plane, keepChanges)) {
+        status_ = keepChanges ? "Stopped; what it changed is kept" : "Stopped; what it changed was undone";
+    } else {
+        status_ = "Could not stop: the iteration is not paused";
+    }
+}
+
+bool CreateWorkspace::captureOpen(const std::string& what) {
+    if (what == "create-details") {
+        detailsOpen_ = true;
+        return true;
+    }
+    if (what.starts_with("create-filter:")) {
+        if (const auto f = filterFromName(what.substr(14))) {
+            filter_ = *f;
+            return true;
+        }
+        return false;
+    }
+    if (what.starts_with("create-send:")) {
+        scriptedSends_.push_back(what.substr(12));
+        return true;
+    }
+    return false;
+}
+
+std::string CreateWorkspace::accountLabel(const std::string& id) const {
+    if (accounts) {
+        for (const AccountChoice& a : accounts()) {
+            if (a.id == id) {
+                return a.label;
+            }
+        }
+    }
+    return {};
+}
+
+std::optional<claude::Pause> CreateWorkspace::currentPause() const {
+    if (plane == nullptr) {
+        return std::nullopt;
+    }
+    const std::shared_ptr<ai::AgentTask> task = plane->currentTask();
+    if (task == nullptr || task->finished()) {
+        return std::nullopt;
+    }
+    return claude::pauseOf(*task);
 }
 
 // ---- per frame ---------------------------------------------------------------------------------------------------
@@ -235,14 +459,31 @@ void CreateWorkspace::undoIteration() {
 void CreateWorkspace::update() {
     model_.plane = plane;
     model_.store = store;
-    model_.update(std::chrono::system_clock::now());
+    const auto now = std::chrono::system_clock::now();
+    model_.update(now);
     if (model_.resets() != seenResets_) {
         seenResets_ = model_.resets();
         selectedId_.clear();
         std::fill(draft_.begin(), draft_.end(), '\0');
         status_.clear();
-        stepsOpen_ = false;
+        detailsOpen_ = false;
+        notices_.clear();
+        heights_.clear();
+        rowsSeen_ = 0;
+        outputs_ = nlohmann::json();
+        outputsKnown_ = false;
+        outputsError_.clear();
     }
+    // A capture's scripted messages: each as the person's, once nothing runs.
+    if (!scriptedSends_.empty()) {
+        const ComposerFacts f = model_.composerFacts(true);
+        if (f.hasPlane && f.configured && f.projectOpen && !f.taskRunning && !f.showActive) {
+            if (model_.submit(scriptedSends_.front(), now)) {
+                scriptedSends_.pop_front();
+            }
+        }
+    }
+    refreshResults(std::chrono::steady_clock::now());
 }
 
 const Iteration* CreateWorkspace::selected() const {
@@ -254,162 +495,296 @@ const Iteration* CreateWorkspace::selected() const {
     return model_.log().newest();
 }
 
+void CreateWorkspace::refreshResults(std::chrono::steady_clock::time_point now) {
+    if (client == nullptr || store == nullptr || !store->session.projectOpen() || outputsPending_) {
+        return;
+    }
+    std::size_t outcomes = 0;
+    for (const Iteration& it : model_.log().iterations()) {
+        outcomes += it.outcome ? 1 : 0;
+    }
+    const std::size_t iterations = model_.log().iterations().size();
+    const std::size_t unfinished = store->jobs.unfinished;
+    // Asked again when another project opens, an iteration starts or ends, a job finishes, and every 15 s.
+    const bool due = !outputsKnown_ || outputsGeneration_ != store->session.generation ||
+                     outputsIterations_ != iterations || outputsOutcomes_ != outcomes ||
+                     unfinished < outputsUnfinishedJobs_ || now - outputsAt_ > std::chrono::seconds(15);
+    outputsUnfinishedJobs_ = unfinished;
+    if (!due) {
+        return;
+    }
+    outputsAt_ = now;
+    outputsGeneration_ = store->session.generation;
+    outputsIterations_ = iterations;
+    outputsOutcomes_ = outcomes;
+    if (const session::Gate g = store->availability.gate(session::tool::output_list); !g.enabled()) {
+        outputsKnown_ = true;
+        outputsError_ = g.reason.empty() ? std::string("Results are not in this build") : g.reason;
+        return;
+    }
+    outputsPending_ = true;
+    const std::uint64_t generation = store->session.generation;
+    nlohmann::json args{{"limit", 200}};
+    if (!store->session.project.folder.empty()) {
+        args["under"] = store->session.project.folder;
+    }
+    session::CallSpec spec;
+    spec.route = session::Route::Deferred; // walks the project's folders: never on the frame
+    spec.onDone = [this, generation](const api::CallResult& r) {
+        outputsPending_ = false;
+        if (store == nullptr || store->session.generation != generation) {
+            outputsKnown_ = false; // another project: ask again
+            return;
+        }
+        outputsKnown_ = true;
+        if (r.success) {
+            outputs_ = r.result;
+            outputsError_.clear();
+        } else {
+            outputsError_ = r.error ? r.error->message : std::string("output.list failed");
+        }
+    };
+    (void)client->call(session::tool::output_list, std::move(args), std::move(spec));
+}
+
 // ---- layout ------------------------------------------------------------------------------------------------------
 
 void CreateWorkspace::buildLayout(ImGuiID dockspace) {
     ImGui::DockBuilderRemoveNode(dockspace);
     ImGui::DockBuilderAddNode(dockspace, ImGuiDockNodeFlags_DockSpace);
-    ImGui::DockBuilderSetNodeSize(dockspace, ImGui::GetMainViewport()->WorkSize);
-    ImGuiID centre = dockspace;
-    ImGuiID bottom = 0;
+    const ImVec2 size = ImGui::GetMainViewport()->WorkSize;
+    ImGui::DockBuilderSetNodeSize(dockspace, size);
+    ImGuiID body = dockspace;
+    ImGuiID header = 0;
     ImGuiID left = 0;
     ImGuiID right = 0;
-    // The composer runs the full width under the three columns, as the request line does in the plan's sketch.
-    ImGui::DockBuilderSplitNode(centre, ImGuiDir_Down, 0.18f, &bottom, &centre);
-    ImGui::DockBuilderSplitNode(centre, ImGuiDir_Left, 0.20f, &left, &centre);
-    ImGui::DockBuilderSplitNode(centre, ImGuiDir_Right, 0.34f, &right, &centre);
-    ImGui::DockBuilderDockWindow(kResultsWindow, centre);
-    ImGui::DockBuilderDockWindow(kRailWindow, left);
-    ImGui::DockBuilderDockWindow(kCardWindow, right);
-    ImGui::DockBuilderDockWindow(kComposerWindow, bottom);
+    const float headerH = ImGui::GetFrameHeight() + ImGui::GetStyle().WindowPadding.y * 2.0f + 2.0f;
+    ImGui::DockBuilderSplitNode(body, ImGuiDir_Up, std::clamp(headerH / std::max(1.0f, size.y), 0.02f, 0.2f), &header,
+                                &body);
+    ImGui::DockBuilderSplitNode(body, ImGuiDir_Left, 0.55f, &left, &right);
+    ImGui::DockBuilderDockWindow(kHeaderWindow, header);
+    ImGui::DockBuilderDockWindow(kThreadWindow, left);
+    ImGui::DockBuilderDockWindow(kResultsWindow, right);
     ImGui::DockBuilderFinish(dockspace);
+    headerNode_ = header;
 }
 
 void CreateWorkspace::draw(ImGuiID dockspace, bool rebuildLayout) {
     const ImGuiDockNode* node = ImGui::DockBuilderGetNode(dockspace);
-    if (rebuildLayout || node == nullptr || (node->IsLeafNode() && node->Windows.Size == 0)) {
+    if (rebuildLayout || node == nullptr || (node->IsLeafNode() && node->Windows.Size == 0) || headerNode_ == 0 ||
+        ImGui::DockBuilderGetNode(headerNode_) == nullptr) {
         buildLayout(dockspace);
     }
-    drawRail();
+    // The header keeps to its content: one row, and the limit banner under it while an iteration is paused.
+    const LimitBanner banner = limitBannerFor(
+        currentPause(), accounts ? accounts() : std::vector<AccountChoice>{}, store != nullptr && store->show.active,
+        [](double at) { return resetText(at, std::chrono::system_clock::now()); });
+    const ImGuiStyle& style = ImGui::GetStyle();
+    float want = ImGui::GetFrameHeight() + style.WindowPadding.y * 2.0f + 2.0f;
+    if (banner.shown) {
+        want += ImGui::GetTextLineHeightWithSpacing() * 2.0f + ImGui::GetFrameHeightWithSpacing() + 18.0f;
+    }
+    if (ImGuiDockNode* h = ImGui::DockBuilderGetNode(headerNode_); h != nullptr && std::abs(h->Size.y - want) > 1.0f) {
+        ImGui::DockBuilderSetNodeSize(headerNode_, ImVec2(h->Size.x, want));
+    }
+    drawHeader(banner);
+    drawThreadRegion();
     drawResults();
-    drawCard();
-    drawComposer();
+    if (detailsOpen_) {
+        drawDetails(dockspace);
+    }
 }
 
-// ---- the regions -------------------------------------------------------------------------------------------------
+// ---- the header --------------------------------------------------------------------------------------------------
 
-void CreateWorkspace::drawRail() {
-    if (!beginRegion(kRailWindow)) {
+void CreateWorkspace::drawHeader(const LimitBanner& banner) {
+    if (!beginRegion(kHeaderWindow, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
         ImGui::End();
         return;
     }
-    heading("Iterations");
     const Palette& p = palette();
-    const auto& its = model_.log().iterations();
-    if (its.empty()) {
-        ImGui::Spacing();
-        muted("Each request you send becomes an iteration here, newest first.", true);
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const ComposerFacts facts = composerFacts();
+    HeaderFacts hf;
+    hf.hasPlane = facts.hasPlane;
+    hf.configured = facts.configured;
+    hf.unconfiguredReason = plane != nullptr ? plane->unconfiguredReason() : std::string{};
+    hf.projectOpen = facts.projectOpen;
+    hf.newest = model_.log().newest();
+    hf.pause = currentPause();
+    hf.accountLabel = [this](const std::string& id) { return accountLabel(id); };
+    const HeaderState h = headerFor(hf);
+
+    const ImU32 role = colourFor(h.role);
+    ImGui::AlignTextToFramePadding();
+    kit::chip("create-state", h.chip, withAlpha(role, 0.18f), role);
+    ImGui::SameLine();
+    const shell::GateContext ctx = gates ? gates() : shell::GateContext{};
+    // Right: Stop always; Approve and Reject only while a decision waits; Details.
+    const float pad = style.FramePadding.x * 2.0f;
+    float right = ImGui::CalcTextSize("Stop").x + ImGui::CalcTextSize("Details").x + pad * 2.0f + style.ItemSpacing.x * 2.0f;
+    if (h.decision) {
+        right += ImGui::CalcTextSize("Approve").x + ImGui::CalcTextSize("Reject").x + pad * 2.0f +
+                 style.ItemSpacing.x * 2.0f;
     }
-    const Iteration* current = selected();
-    const float rowH = ImGui::GetTextLineHeight() * 2.0f + ImGui::GetStyle().ItemSpacing.y + 6.0f;
-    const float footer = ImGui::GetTextLineHeightWithSpacing() * 2.5f;
-    if (ImGui::BeginChild("rows", ImVec2(0.0f, -footer), ImGuiChildFlags_None)) {
-        for (auto i = its.rbegin(); i != its.rend(); ++i) {
-            const Iteration& it = *i;
-            ImGui::PushID(it.id.c_str());
-            const IterationStatus s = statusOf(it);
-            const ImVec2 at = ImGui::GetCursorScreenPos();
-            const float width = ImGui::GetContentRegionAvail().x;
-            if (ImGui::Selectable("##row", current == &it, ImGuiSelectableFlags_None, ImVec2(width, rowH))) {
-                selectedId_ = it.id;
+    const float startX = ImGui::GetCursorPosX();
+    const float endX = ImGui::GetWindowContentRegionMax().x - right;
+    std::string line = h.activity;
+    if (!h.agents.empty()) {
+        line += "    \xc2\xb7    " + h.agents;
+    }
+    ImGui::AlignTextToFramePadding();
+    ImGui::PushStyleColor(ImGuiCol_Text, h.role == ChipRole::Error ? p.error : p.textMuted);
+    ImGui::TextUnformatted(fitLine(line, std::max(40.0f, endX - startX - 8.0f)).c_str());
+    ImGui::PopStyleColor();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal) && !line.empty()) {
+        ImGui::SetTooltip("%s", line.c_str());
+    }
+    ImGui::SameLine(std::max(ImGui::GetCursorPosX(), endX));
+    if (commands != nullptr) {
+        if (const shell::Command* c = commands->find(cmd::kStop)) {
+            if (kit::gatedButton("Stop", commands->gateOf(*c, ctx))) {
+                (void)commands->invoke(cmd::kStop, ctx);
             }
-            ImDrawList* dl = ImGui::GetWindowDrawList();
-            const float line = ImGui::GetTextLineHeight();
-            const std::string number = fmt::format("#{}", it.n);
-            float x = at.x + 4.0f;
-            {
-                kit::MonoScope mono;
-                dl->AddText(ImVec2(x, at.y + 3.0f), p.textMuted, number.c_str());
-                x += ImGui::CalcTextSize("#000").x;
+        }
+    }
+    if (h.decision && plane != nullptr) {
+        const Iteration* it = model_.log().newest();
+        const bool current = it != nullptr && it->task != nullptr && it->task == plane->currentTask();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!current);
+        if (ImGui::Button("Approve")) {
+            status_ = plane->approveCurrentTask() ? "Approved and applied" : "Could not apply the plan";
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Reject")) {
+            (void)plane->rejectCurrentTask();
+            status_ = "Rejected; nothing was changed";
+        }
+        ImGui::EndDisabled();
+    }
+    ImGui::SameLine();
+    {
+        const bool on = detailsOpen_;
+        if (on) {
+            ImGui::PushStyleColor(ImGuiCol_Button, p.selected);
+        }
+        if (ImGui::Button("Details")) {
+            if (commands != nullptr) {
+                (void)commands->invoke(cmd::kToggleDetails, ctx);
+            } else {
+                toggleDetails();
             }
-            dl->AddText(ImVec2(x, at.y + 3.0f), colourFor(s), glyphFor(s));
-            x += ImGui::CalcTextSize(glyphFor(s)).x + 6.0f;
-            const std::string title = fitLine(it.request, std::max(10.0f, at.x + width - x - 4.0f));
-            dl->AddText(ImVec2(x, at.y + 3.0f), p.text, title.c_str());
-            const std::string sub = std::string(statusLabel(s, rolledBack(it))) + (it.live() ? "" : "  \xc2\xb7  earlier run");
-            dl->AddText(ImVec2(x, at.y + 3.0f + line + 2.0f), p.textMuted,
-                        fitLine(sub, std::max(10.0f, at.x + width - x - 4.0f)).c_str());
+        }
+        if (on) {
+            ImGui::PopStyleColor();
+        }
+    }
+    if (banner.shown) {
+        drawBanner(banner);
+    }
+    ImGui::End();
+}
+
+void CreateWorkspace::drawBanner(const LimitBanner& b) {
+    const Palette& p = palette();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImDrawListSplitter split;
+    split.Split(dl, 2);
+    split.SetCurrentChannel(dl, 1);
+    const ImVec2 top = ImGui::GetCursorScreenPos();
+    const float width = ImGui::GetContentRegionAvail().x;
+    ImGui::SetCursorScreenPos(ImVec2(top.x + 10.0f, top.y + 6.0f));
+    ImGui::BeginGroup();
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, p.held);
+        ImGui::TextUnformatted(kit::icon::kHeld);
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        heading(b.title);
+        if (!b.detail.empty()) {
+            ImGui::SameLine();
+            muted(fitLine(b.detail, std::max(40.0f, width - ImGui::GetCursorPosX() - 24.0f)));
+        }
+    }
+    const auto action = [](const char* label, bool primary = false) {
+        if (primary) {
+            ImGui::PushStyleColor(ImGuiCol_Button, palette().accentMuted);
+        }
+        const bool pressed = ImGui::Button(label);
+        if (primary) {
+            ImGui::PopStyleColor();
+        }
+        ImGui::SameLine();
+        return pressed;
+    };
+    if (b.stopOnly) {
+        if (action("Stop")) {
+            stopPaused(true);
+        }
+        ImGui::AlignTextToFramePadding();
+        muted("A show is running: only Stop is offered, and it keeps what is on screen.");
+    } else {
+        for (const AccountChoice& a : b.switchTo) {
+            ImGui::PushID(a.id.c_str());
+            if (action(fmt::format("Switch to {} and resume", a.label).c_str(), true)) {
+                switchAndResume(a.id);
+            }
             ImGui::PopID();
         }
-    }
-    ImGui::EndChild();
-    if (const std::string note = journalNote(model_.journalFacts()); !note.empty()) {
-        ImGui::PushStyleColor(ImGuiCol_Text, p.warning);
-        ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextUnformatted(note.c_str());
-        ImGui::PopTextWrapPos();
-        ImGui::PopStyleColor();
-    } else if (!its.empty()) {
-        muted("Kept with the project, in .avgen/studio/", true);
-    }
-    ImGui::End();
-}
-
-void CreateWorkspace::drawResults() {
-    if (!beginRegion(kResultsWindow)) {
-        ImGui::End();
-        return;
-    }
-    heading("Results");
-    // Phase C1: the result viewer (single, A|B wipe, side by side, flip), the review set and notes.
-    kit::emptyState(kit::icon::kRender, "The result viewer goes here",
-                    "Each iteration's renders, side by side or as a wipe, with your notes drawn on them, arrive in "
-                    "the next phase. Until then, an iteration's changes show in the card on the right, and the "
-                    "Advanced workspace has the canvas.");
-    ImGui::End();
-}
-
-void CreateWorkspace::drawNotConfigured(bool compact) {
-    const std::string reason = plane == nullptr ? std::string("This build has no assistant.")
-                                                : plane->unconfiguredReason();
-    if (compact) {
-        ImGui::PushStyleColor(ImGuiCol_Text, palette().warning);
-        ImGui::TextUnformatted(kit::icon::kAgent);
-        ImGui::PopStyleColor();
-        ImGui::SameLine();
-        ImGui::TextUnformatted("Sign in to a Claude account to send requests.");
-        ImGui::SameLine();
-        muted(reason.empty() ? std::string_view{} : std::string_view(reason));
-        if (plane != nullptr) {
-            ImGui::SameLine();
-            if (ImGui::Button("Open Settings") && openSettings) {
-                openSettings();
-            }
-        }
-        return;
-    }
-    kit::emptyState(kit::icon::kAgent, "Sign in to Claude",
-                    "Create sends your requests to an assistant that changes the project for you, one iteration at "
-                    "a time. It runs Claude Code on your own Claude account: sign in under Settings > Claude; "
-                    "nothing is sent until you do. You can still edit by hand in Edit and Advanced.");
-    const float w = 200.0f;
-    ImGui::SetCursorPosX(std::max(0.0f, (ImGui::GetWindowWidth() - w) * 0.5f));
-    if (plane != nullptr) {
-        if (ImGui::Button("Open Settings", ImVec2(w, 0.0f)) && openSettings) {
+        if (b.signIn && action("Sign in again", true) && openSettings) {
             openSettings();
         }
+        if (b.resume && action("Resume")) {
+            resumePaused();
+        }
+        if (b.stopKeep && action("Stop and keep changes")) {
+            stopPaused(true);
+        }
+        if (b.stopUndo && action("Stop and undo the iteration")) {
+            stopPaused(false);
+        }
+        ImGui::AlignTextToFramePadding();
+        if (b.switchTo.empty() && !b.switchReason.empty()) {
+            muted(b.switchReason + ".");
+        } else {
+            ImGui::NewLine();
+        }
     }
-    if (!reason.empty()) {
-        ImGui::SetCursorPosX(std::max(0.0f, (ImGui::GetWindowWidth() - ImGui::CalcTextSize(reason.c_str()).x) * 0.5f));
-        muted(reason);
-    }
+    ImGui::EndGroup();
+    const ImVec2 bottom(top.x + width, ImGui::GetItemRectMax().y + 6.0f);
+    split.SetCurrentChannel(dl, 0);
+    dl->AddRectFilled(top, bottom, withAlpha(p.held, 0.12f), 4.0f);
+    dl->AddRect(top, bottom, withAlpha(p.held, 0.6f), 4.0f);
+    split.Merge(dl);
+    ImGui::SetCursorScreenPos(ImVec2(top.x, bottom.y + 2.0f));
+    ImGui::Dummy(ImVec2(width, 0.0f));
 }
 
-void CreateWorkspace::drawCard() {
-    if (!beginRegion(kCardWindow)) {
+// ---- the thread --------------------------------------------------------------------------------------------------
+
+void CreateWorkspace::drawThreadRegion() {
+    if (!beginRegion(kThreadWindow, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
         ImGui::End();
         return;
     }
-    const Palette& p = palette();
-    const Iteration* it = selected();
     const ComposerFacts facts = composerFacts();
-    if (it == nullptr) {
-        if (!facts.configured) {
+    const float composerH = ImGui::GetTextLineHeight() * 3.0f + ImGui::GetStyle().FramePadding.y * 2.0f +
+                            ImGui::GetTextLineHeightWithSpacing() * 2.0f + ImGui::GetStyle().ItemSpacing.y * 4.0f +
+                            (facts.waiting > 0 ? ImGui::GetTextLineHeightWithSpacing() : 0.0f);
+    const float threadH = std::max(60.0f, ImGui::GetContentRegionAvail().y - composerH);
+    const bool empty = model_.log().iterations().empty() && model_.waiting().empty();
+    if (!facts.configured && empty) {
+        if (ImGui::BeginChild("thread", ImVec2(0.0f, threadH), ImGuiChildFlags_None)) {
             drawNotConfigured(false);
-        } else {
+        }
+        ImGui::EndChild();
+    } else if (empty) {
+        if (ImGui::BeginChild("thread", ImVec2(0.0f, threadH), ImGuiChildFlags_None)) {
             kit::emptyState(kit::icon::kCreate, "Describe the world you want",
-                            "Type a request below and send it with Cmd+Enter. The assistant looks at the project "
-                            "first, makes the change as one iteration, and reports what it changed. Try one of these:");
+                            "Write to the orchestrator below and send it with Cmd+Enter. It looks at the project "
+                            "first, makes the change as one iteration, and answers here; its renders appear on the "
+                            "right. Try one of these:");
             const float w = std::min(ImGui::GetContentRegionAvail().x - 32.0f, 440.0f);
             for (std::string_view e : kExamples) {
                 ImGui::SetCursorPosX(std::max(0.0f, (ImGui::GetWindowWidth() - w) * 0.5f));
@@ -422,118 +797,534 @@ void CreateWorkspace::drawCard() {
                 ImGui::PopID();
             }
         }
+        ImGui::EndChild();
+    } else {
+        drawThread(threadH);
+    }
+    drawComposer();
+    ImGui::End();
+}
+
+void CreateWorkspace::drawThread(float height) {
+    ThreadInputs in;
+    in.log = &model_.log();
+    in.waiting = &model_.waiting();
+    in.notices = &notices_;
+    in.accountLabel = [this](const std::string& id) { return accountLabel(id); };
+    const std::vector<ThreadRow> rows = buildThread(in);
+
+    if (!ImGui::BeginChild("thread", ImVec2(0.0f, height), ImGuiChildFlags_None)) {
+        ImGui::EndChild();
+        return;
+    }
+    const float width = ImGui::GetContentRegionAvail().x;
+    const bool atBottom = ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4.0f;
+    // Heights: the measured one at this width, else an estimate from the text (replaced once the row is drawn).
+    std::vector<float> h(rows.size());
+    const float line = ImGui::GetTextLineHeightWithSpacing();
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        Height& e = heights_[rows[i].key];
+        if (e.width != width || e.height <= 0.0f) {
+            const float textW = std::max(40.0f, width - kAvatar - 40.0f);
+            const float text = ImGui::CalcTextSize(rows[i].text.c_str(), nullptr, false, textW).y;
+            float est = 0.0f;
+            switch (rows[i].kind) {
+            case ThreadRowKind::Section: est = line; break;
+            case ThreadRowKind::Status: est = text; break;
+            case ThreadRowKind::Error: est = text + line * 2.0f + 12.0f; break;
+            default: est = text + line + 16.0f; break;
+            }
+            e = Height{width, est, false};
+        }
+        h[i] = e.height;
+    }
+    const float base = ImGui::GetCursorPosY();
+    const RowWindow win = visibleRows(h, kRowSpacing, ImGui::GetScrollY() - base, ImGui::GetWindowHeight());
+    float y = base + win.top;
+    for (std::size_t i = win.first; i < win.last; ++i) {
+        ImGui::SetCursorPosY(y);
+        ImGui::PushID(rows[i].key.c_str());
+        drawRow(rows[i], width);
+        ImGui::PopID();
+        const float measured = std::max(1.0f, ImGui::GetCursorPosY() - y - ImGui::GetStyle().ItemSpacing.y);
+        heights_[rows[i].key] = Height{width, measured, true};
+        y += h[i] + kRowSpacing; // this frame's layout keeps the heights it started with
+    }
+    ImGui::SetCursorPosY(base + win.total);
+    ImGui::Dummy(ImVec2(width, 4.0f));
+    if (rows.size() != rowsSeen_) {
+        if (atBottom || rowsSeen_ == 0) {
+            ImGui::SetScrollHereY(1.0f);
+        }
+        rowsSeen_ = rows.size();
+    }
+    ImGui::EndChild();
+}
+
+void CreateWorkspace::drawRow(const ThreadRow& row, float width) {
+    const Palette& p = palette();
+    const auto now = std::chrono::system_clock::now();
+    switch (row.kind) {
+    case ThreadRowKind::Section: {
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        if (ImGui::InvisibleButton("##section", ImVec2(width, ImGui::GetTextLineHeight()))) {
+            selectedId_ = row.iteration;
+            detailsOpen_ = true;
+        }
+        const bool hovered = ImGui::IsItemHovered();
+        ImGui::SetCursorScreenPos(at);
+        groupLabel(fmt::format("Iteration {}", row.n));
+        ImGui::SameLine();
+        const Iteration* it = model_.log().find(row.iteration);
+        const IterationStatus s = it != nullptr ? statusOf(*it) : IterationStatus::NoOutcome;
+        ImGui::PushStyleColor(ImGuiCol_Text, colourFor(s));
+        ImGui::TextUnformatted(glyphFor(s));
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        muted(row.title);
+        ImGui::SameLine();
+        const float x = ImGui::GetCursorScreenPos().x + 4.0f;
+        const float midY = at.y + ImGui::GetTextLineHeight() * 0.5f;
+        if (x < at.x + width) {
+            ImGui::GetWindowDrawList()->AddLine(ImVec2(x, midY), ImVec2(at.x + width, midY),
+                                                hovered ? p.borderStrong : p.border);
+        }
+        ImGui::NewLine();
+        if (hovered) {
+            ImGui::SetTooltip("Iteration %d: show its steps and what it changed", row.n);
+        }
+        break;
+    }
+    case ThreadRowKind::Person:
+    case ThreadRowKind::Orchestrator:
+    case ThreadRowKind::Waiting: {
+        const bool you = row.kind != ThreadRowKind::Orchestrator;
+        const ImU32 accent = row.kind == ThreadRowKind::Waiting ? p.waiting : you ? p.accent : p.agent;
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        // The avatar: the role's colour and its initial.
+        const ImVec2 centre(at.x + kAvatar * 0.5f, at.y + kAvatar * 0.5f + 4.0f);
+        dl->AddCircleFilled(centre, kAvatar * 0.5f, withAlpha(accent, 0.85f));
+        {
+            kit::StrongScope strong;
+            const char* initial = you ? "Y" : "O";
+            const ImVec2 sz = ImGui::CalcTextSize(initial);
+            dl->AddText(ImVec2(centre.x - sz.x * 0.5f, centre.y - sz.y * 0.5f), p.ground, initial);
+        }
+        const float x0 = at.x + kAvatar + 10.0f;
+        const float cardW = std::max(60.0f, width - kAvatar - 10.0f);
+        ImDrawListSplitter split;
+        split.Split(dl, 2);
+        split.SetCurrentChannel(dl, 1);
+        ImGui::SetCursorScreenPos(ImVec2(x0 + 10.0f, at.y + 6.0f));
+        ImGui::BeginGroup();
+        {
+            kit::StrongScope strong;
+            ImGui::PushStyleColor(ImGuiCol_Text, accent);
+            ImGui::TextUnformatted(you ? "You" : "Orchestrator");
+            ImGui::PopStyleColor();
+        }
+        ImGui::SameLine();
+        if (row.kind == ThreadRowKind::Waiting) {
+            muted("waiting for the orchestrator's next turn");
+        } else {
+            kit::monoText(relativeTime(row.at, now), p.textMuted);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal) && !row.at.empty()) {
+                ImGui::SetTooltip("%s", row.at.c_str());
+            }
+        }
+        const float textW = cardW - 20.0f;
+        if (row.kind == ThreadRowKind::Orchestrator) {
+            richText(row.text, textW);
+        } else {
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + textW);
+            ImGui::PushStyleColor(ImGuiCol_Text, row.kind == ThreadRowKind::Waiting ? p.textMuted : p.text);
+            ImGui::TextUnformatted(row.text.c_str());
+            ImGui::PopStyleColor();
+            ImGui::PopTextWrapPos();
+        }
+        // The feedback sub-row: the notes sent with this message (C1). Nothing when there are none.
+        if (row.kind == ThreadRowKind::Person && row.feedback > 0) {
+            muted(fmt::format("Feedback on {} result{}", row.feedback, row.feedback == 1 ? "" : "s"));
+        }
+        ImGui::EndGroup();
+        const float bottomY = ImGui::GetItemRectMax().y + 6.0f;
+        split.SetCurrentChannel(dl, 0);
+        dl->AddRectFilled(ImVec2(x0, at.y), ImVec2(x0 + cardW, bottomY), p.lane, 4.0f);
+        dl->AddRectFilled(ImVec2(x0, at.y), ImVec2(x0 + 3.0f, bottomY), withAlpha(accent, 0.9f), 2.0f,
+                          ImDrawFlags_RoundCornersLeft);
+        split.Merge(dl);
+        ImGui::SetCursorScreenPos(ImVec2(at.x, bottomY));
+        ImGui::Dummy(ImVec2(width, 0.0f));
+        break;
+    }
+    case ThreadRowKind::Error: {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        ImDrawListSplitter split;
+        split.Split(dl, 2);
+        split.SetCurrentChannel(dl, 1);
+        ImGui::SetCursorScreenPos(ImVec2(at.x + 10.0f, at.y + 6.0f));
+        ImGui::BeginGroup();
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width - 20.0f);
+        kit::errorBlock(row.title, row.text, row.recovery);
+        ImGui::PopTextWrapPos();
+        ImGui::EndGroup();
+        const float bottomY = ImGui::GetItemRectMax().y + 6.0f;
+        split.SetCurrentChannel(dl, 0);
+        dl->AddRectFilled(at, ImVec2(at.x + width, bottomY), withAlpha(p.error, 0.10f), 4.0f);
+        dl->AddRect(at, ImVec2(at.x + width, bottomY), withAlpha(p.error, 0.55f), 4.0f);
+        split.Merge(dl);
+        ImGui::SetCursorScreenPos(ImVec2(at.x, bottomY));
+        ImGui::Dummy(ImVec2(width, 0.0f));
+        break;
+    }
+    case ThreadRowKind::Status: {
+        const float w = ImGui::CalcTextSize(row.text.c_str()).x;
+        ImGui::PushStyleColor(ImGuiCol_Text, p.textMuted);
+        if (w <= width) {
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (width - w) * 0.5f);
+            ImGui::TextUnformatted(row.text.c_str());
+        } else {
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+            ImGui::TextUnformatted(row.text.c_str());
+            ImGui::PopTextWrapPos();
+        }
+        ImGui::PopStyleColor();
+        break;
+    }
+    }
+}
+
+// ---- the composer ------------------------------------------------------------------------------------------------
+
+void CreateWorkspace::drawNotConfigured(bool compact) {
+    const std::string reason = plane == nullptr ? std::string("This build has no assistant.")
+                                                : plane->unconfiguredReason();
+    if (compact) {
+        ImGui::PushStyleColor(ImGuiCol_Text, palette().warning);
+        ImGui::TextUnformatted(kit::icon::kAgent);
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        ImGui::TextUnformatted("Sign in to a Claude account to send messages.");
+        if (plane != nullptr) {
+            ImGui::SameLine();
+            if (ImGui::Button("Open Settings") && openSettings) {
+                openSettings();
+            }
+        }
+        if (!reason.empty()) {
+            muted(reason, true);
+        }
+        return;
+    }
+    kit::emptyState(kit::icon::kAgent, "Sign in to Claude",
+                    "Create sends your messages to an orchestrator that changes the project for you, one iteration "
+                    "at a time. It runs Claude Code on your own Claude account: sign in under Settings > Claude; "
+                    "nothing is sent until you do. You can still edit by hand in Edit and Advanced.");
+    const float w = 200.0f;
+    ImGui::SetCursorPosX(std::max(0.0f, (ImGui::GetWindowWidth() - w) * 0.5f));
+    if (plane != nullptr) {
+        if (ImGui::Button("Open Settings", ImVec2(w, 0.0f)) && openSettings) {
+            openSettings();
+        }
+    }
+    if (!reason.empty()) {
+        const float rw = std::min(ImGui::CalcTextSize(reason.c_str()).x, ImGui::GetContentRegionAvail().x);
+        ImGui::SetCursorPosX(std::max(0.0f, (ImGui::GetWindowWidth() - rw) * 0.5f));
+        muted(reason, true);
+    }
+}
+
+void CreateWorkspace::drawComposer() {
+    const ComposerFacts facts = composerFacts();
+    const Palette& p = palette();
+    const ImGuiStyle& style = ImGui::GetStyle();
+    ImGui::Separator();
+    if (!facts.configured) {
+        drawNotConfigured(true);
+        return;
+    }
+    if (facts.waiting > 0) {
+        ImGui::PushStyleColor(ImGuiCol_Text, p.waiting);
+        ImGui::TextUnformatted(fmt::format("{} message{} waiting for the orchestrator", facts.waiting,
+                                           facts.waiting == 1 ? "" : "s")
+                                   .c_str());
+        ImGui::PopStyleColor();
+    }
+    const shell::GateContext ctx = gates ? gates() : shell::GateContext{};
+    const float sendW = ImGui::CalcTextSize("Send  Cmd+Enter").x + style.FramePadding.x * 2.0f;
+    const float h = ImGui::GetTextLineHeight() * 3.0f + style.FramePadding.y * 2.0f;
+    // Attach (notes and results) arrives with notes (C1).
+    ImGui::BeginGroup();
+    ImGui::Dummy(ImVec2(0.0f, h - ImGui::GetFrameHeight() - style.ItemSpacing.y));
+    (void)kit::gatedButton("Attach", session::Gate{session::GateState::Disabled, "Notes arrive in a later update", {}});
+    ImGui::EndGroup();
+    ImGui::SameLine();
+    if (focusComposer_) {
+        ImGui::SetKeyboardFocusHere();
+        focusComposer_ = false;
+    }
+    // The draft stays editable while an iteration runs (Send then keeps it for the next turn) and during a show.
+    const float boxW = std::max(100.0f, ImGui::GetContentRegionAvail().x - sendW - style.ItemSpacing.x);
+    ImGui::InputTextMultiline("##message", draft_.data(), draft_.size(), ImVec2(boxW, h),
+                              ImGuiInputTextFlags_AllowTabInput);
+    const bool typing = ImGui::IsItemActive();
+    if (draft_[0] == '\0' && !typing) {
+        const ImVec2 min = ImGui::GetItemRectMin();
+        ImGui::GetWindowDrawList()->AddText(ImVec2(min.x + style.FramePadding.x, min.y + style.FramePadding.y),
+                                            p.textDisabled, "Message the orchestrator. Cmd+Enter sends.");
+    }
+    // Cmd+Enter, resolved through the registry with the text field's focus, so it is the command the palette lists.
+    if (typing && commands != nullptr &&
+        (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) &&
+        (ImGui::GetIO().KeySuper || ImGui::GetIO().KeyCtrl)) {
+        shell::FocusState focus;
+        focus.textEditing = true;
+        shell::KeyChord chord;
+        chord.mods = shell::kModCmd;
+        chord.key = "Return";
+        if (const shell::Command* c = commands->resolve(chord, focus); c != nullptr) {
+            (void)commands->invoke(c->id, ctx);
+        }
+    }
+    ImGui::SameLine();
+    ImGui::BeginGroup();
+    ImGui::Dummy(ImVec2(0.0f, h - ImGui::GetFrameHeight() - style.ItemSpacing.y));
+    if (commands != nullptr) {
+        if (const shell::Command* c = commands->find(cmd::kSend)) {
+            ImGui::PushStyleColor(ImGuiCol_Button, p.accentMuted);
+            if (kit::gatedButton("Send  Cmd+Enter", commands->gateOf(*c, ctx), ImVec2(sendW, 0.0f))) {
+                (void)commands->invoke(cmd::kSend, ctx);
+            }
+            ImGui::PopStyleColor();
+        }
+    }
+    ImGui::EndGroup();
+    if (!status_.empty()) {
+        muted(status_);
+    } else if (facts.taskRunning) {
+        muted("The orchestrator is working. What you send now waits for its next turn.");
+    } else if (const std::string note = journalNote(model_.journalFacts()); !note.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, p.warning);
+        ImGui::TextUnformatted(note.c_str());
+        ImGui::PopStyleColor();
+    } else if (const ai::ClaudeSetup setup = plane->claude(); !setup.account.empty()) {
+        const std::string label = accountLabel(setup.account);
+        muted(fmt::format("Runs Claude Code on {}{}{}", label.empty() ? setup.account : label,
+                          setup.model.empty() ? "" : " \xc2\xb7 ", setup.model));
+    }
+}
+
+// ---- the results -------------------------------------------------------------------------------------------------
+
+void CreateWorkspace::drawResults() {
+    if (!beginRegion(kResultsWindow)) {
         ImGui::End();
         return;
     }
+    ImGui::AlignTextToFramePadding();
+    heading("Results");
+    {
+        const float comboW = 150.0f;
+        ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 8.0f, ImGui::GetWindowContentRegionMax().x - comboW));
+        ImGui::SetNextItemWidth(comboW);
+        if (ImGui::BeginCombo("##filter", filterLabel(filter_))) {
+            for (ResultFilter f : {ResultFilter::Everything, ResultFilter::Stills, ResultFilter::Clips,
+                                   ResultFilter::ThisIteration}) {
+                if (ImGui::Selectable(filterLabel(f), f == filter_)) {
+                    filter_ = f;
+                }
+            }
+            ImGui::EndCombo();
+        }
+    }
+    ImGui::Separator();
+    if (store == nullptr || !store->session.projectOpen()) {
+        kit::emptyState(kit::icon::kRender, "No project", "Open a project to see its results.");
+        ImGui::End();
+        return;
+    }
+    if (client == nullptr) {
+        kit::emptyState(kit::icon::kRender, "Results are not in this session", "This session has no engine to ask.");
+        ImGui::End();
+        return;
+    }
+    if (!outputsKnown_) {
+        muted(outputsPending_ ? "Looking for this project's results..." : "");
+        ImGui::End();
+        return;
+    }
+    if (!outputsError_.empty() && outputs_.is_null()) {
+        kit::errorBlock("output.list", outputsError_, "The results are listed again when an iteration finishes.");
+        ImGui::End();
+        return;
+    }
+    std::map<std::string, std::string> sources;
+    for (const session::JobEntry& j : store->jobs.jobs) {
+        sources[j.job.id] = j.source;
+    }
+    const std::vector<ResultGroup> groups =
+        groupResults(parseOutputs(outputs_), iterationWindows(model_.log()), filter_, sources);
+    if (groups.empty()) {
+        kit::emptyState(kit::icon::kRender,
+                        filter_ == ResultFilter::Everything ? "No results yet" : "Nothing matches this filter",
+                        "The renders the orchestrator makes in each iteration appear here, newest first. Renders made "
+                        "by hand show under Other results.");
+        ImGui::End();
+        return;
+    }
+    if (ImGui::BeginChild("cards", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None)) {
+        const float avail = ImGui::GetContentRegionAvail().x;
+        const float gap = 10.0f;
+        const float minW = 170.0f;
+        const int columns = std::max(1, static_cast<int>((avail + gap) / (minW + gap)));
+        const float cardW = std::floor((avail - gap * static_cast<float>(columns - 1)) / static_cast<float>(columns));
+        for (const ResultGroup& g : groups) {
+            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+            groupLabel(g.title);
+            ImGui::Dummy(ImVec2(0.0f, 2.0f));
+            for (std::size_t i = 0; i < g.cards.size(); ++i) {
+                if (i % static_cast<std::size_t>(columns) != 0) {
+                    ImGui::SameLine(0.0f, gap);
+                }
+                ImGui::PushID(g.cards[i].job.c_str());
+                drawCard(g.cards[i], cardW);
+                ImGui::PopID();
+            }
+        }
+    }
+    ImGui::EndChild();
+    ImGui::End();
+}
 
+void CreateWorkspace::drawCard(const ResultCard& card, float width) {
+    const Palette& p = palette();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float thumbH = std::floor(width * 9.0f / 16.0f);
+    const float lineH = ImGui::GetTextLineHeightWithSpacing();
+    const float cardH = thumbH + lineH * 2.0f + 10.0f;
+    ImGui::InvisibleButton("##card", ImVec2(width, cardH));
+    const bool hovered = ImGui::IsItemHovered();
+    dl->AddRectFilled(at, ImVec2(at.x + width, at.y + cardH), p.raised, 4.0f);
+    dl->AddRect(at, ImVec2(at.x + width, at.y + cardH), hovered ? p.borderStrong : p.border, 4.0f);
+    // The thumbnail: the output's own PNG, downscaled, letterboxed; its kind's icon until it is ready.
+    const ImVec2 t0(at.x + 1.0f, at.y + 1.0f);
+    const ImVec2 t1(at.x + width - 1.0f, at.y + thumbH);
+    dl->AddRectFilled(t0, t1, p.ground, 4.0f, ImDrawFlags_RoundCornersTop);
+    bool drawn = false;
+    std::string why;
+    if (images != nullptr && !card.image.empty() && card.present) {
+        const kit::ImageCache::Image img = images->get(card.image, card.imageHash);
+        if (img.ready()) {
+            const float boxW = t1.x - t0.x;
+            const float boxH = t1.y - t0.y;
+            const float aspect = static_cast<float>(img.width) / static_cast<float>(img.height);
+            float w = boxW;
+            float h = w / aspect;
+            if (h > boxH) {
+                h = boxH;
+                w = h * aspect;
+            }
+            const ImVec2 i0(t0.x + (boxW - w) * 0.5f, t0.y + (boxH - h) * 0.5f);
+            dl->AddImage(static_cast<ImTextureID>(img.texture), i0, ImVec2(i0.x + w, i0.y + h), ImVec2(img.u0, img.v0),
+                         ImVec2(img.u1, img.v1));
+            drawn = true;
+        } else {
+            why = img.error;
+        }
+    }
+    if (!drawn) {
+        const char* icon = kit::icon::kRender;
+        const ImVec2 sz = ImGui::CalcTextSize(icon);
+        dl->AddText(ImVec2((t0.x + t1.x - sz.x) * 0.5f, (t0.y + t1.y - sz.y) * 0.5f), p.textDisabled, icon);
+    }
+    if (card.kind == ResultKind::Clip) {
+        const char* badge = "\xe2\x96\xb6 Clip";
+        const ImVec2 sz = ImGui::CalcTextSize(badge);
+        dl->AddRectFilled(ImVec2(t0.x + 6.0f, t0.y + 6.0f), ImVec2(t0.x + 14.0f + sz.x, t0.y + 8.0f + sz.y),
+                          withAlpha(p.ground, 0.85f), 3.0f);
+        dl->AddText(ImVec2(t0.x + 10.0f, t0.y + 7.0f), p.text, badge);
+    }
+    {
+        kit::StrongScope strong;
+        dl->AddText(ImVec2(at.x + 8.0f, at.y + thumbH + 6.0f), card.present ? p.text : p.textMuted,
+                    fitLine(card.title, width - 16.0f).c_str());
+    }
+    const std::string by = fmt::format("{} \xc2\xb7 {}", card.author.empty() ? std::string("Earlier") : card.author,
+                                       relativeTime(card.at, std::chrono::system_clock::now()));
+    dl->AddText(ImVec2(at.x + 8.0f, at.y + thumbH + 6.0f + lineH), p.textMuted, fitLine(by, width - 16.0f).c_str());
+    if (hovered) {
+        std::string tip = card.image.empty() ? card.video : card.image;
+        if (!card.present) {
+            tip += "\nThe file is no longer on disk.";
+        } else if (!why.empty()) {
+            tip += "\n" + why;
+        }
+        tip += card.current ? "\nMade from the scene as it is now." : "\nMade from an earlier state of the scene.";
+        tip += "\nThe result viewer arrives in a later update.";
+        ImGui::SetTooltip("%s", tip.c_str());
+    }
+}
+
+// ---- Details -----------------------------------------------------------------------------------------------------
+
+void CreateWorkspace::drawDetails(ImGuiID dockspace) {
+    const ImGuiDockNode* root = ImGui::DockBuilderGetNode(dockspace);
+    const ImGuiDockNode* header = ImGui::DockBuilderGetNode(headerNode_);
+    if (root == nullptr) {
+        return;
+    }
+    const float top = header != nullptr ? header->Pos.y + header->Size.y : root->Pos.y;
+    const float w = std::min(460.0f, root->Size.x * 0.45f);
+    ImGui::SetNextWindowPos(ImVec2(root->Pos.x + root->Size.x - w, top));
+    ImGui::SetNextWindowSize(ImVec2(w, root->Pos.y + root->Size.y - top));
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
+                                   ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
+                                   ImGuiWindowFlags_NoTitleBar;
+    if (!ImGui::Begin(kDetailsWindow, nullptr, flags)) {
+        ImGui::End();
+        return;
+    }
+    ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+    const Iteration* it = selected();
+    ImGui::AlignTextToFramePadding();
+    heading(it != nullptr ? fmt::format("Iteration {} details", it->n) : std::string("Details"));
+    ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x -
+                                                         ImGui::CalcTextSize("Close").x -
+                                                         ImGui::GetStyle().FramePadding.x * 2.0f));
+    if (ImGui::Button("Close")) {
+        detailsOpen_ = false;
+    }
+    ImGui::Separator();
+    if (it == nullptr) {
+        muted("No iteration yet. Each message you send becomes one; its steps and what it changed are listed here.",
+              true);
+        ImGui::End();
+        return;
+    }
     const IterationStatus s = statusOf(*it);
-    const bool back = rolledBack(*it);
-    heading(fmt::format("Iteration #{}", it->n));
+    kit::chip("details-state", fmt::format("{} {}", glyphFor(s), statusLabel(s, rolledBack(*it))), 0, colourFor(s));
     ImGui::SameLine();
-    kit::chip("state", fmt::format("{} {}", glyphFor(s), statusLabel(s, back)), 0, colourFor(s));
-    ImGui::Spacing();
-    wrapped(it->request, p.text);
     if (it->task) {
         muted(fmt::format("{} step(s)  \xc2\xb7  {:.1f} s", it->task->toolCallsSoFar(), it->task->elapsedSeconds()));
     } else {
-        muted(fmt::format("Earlier run  \xc2\xb7  {}", it->at));
+        muted(fmt::format("Earlier run  \xc2\xb7  {}", relativeTime(it->at, std::chrono::system_clock::now())));
     }
-    ImGui::Separator();
-
-    // What the task reports, copied: the live outcome, or the journal's copy of it.
-    std::optional<app::JournalOutcome> outcome = it->outcome;
-    if (!outcome && it->task && it->task->finished()) {
-        outcome = outcomeFrom(it->id, s, it->task->outcome(), {});
-    }
-
-    if (s == IterationStatus::NeedsDecision) {
-        heading("Needs you (1)");
-        wrapped("The assistant proposes a plan. Nothing changes until you approve it.", p.text);
-        const bool current = plane != nullptr && it->task == plane->currentTask();
-        ImGui::BeginDisabled(!current);
-        if (ImGui::Button("Approve")) {
-            status_ = plane->approveCurrentTask() ? "Approved and applied" : "Could not apply the plan";
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Reject")) {
-            (void)plane->rejectCurrentTask();
-            status_ = "Rejected; nothing was changed";
-        }
-        ImGui::EndDisabled();
-        muted("The plan's detail is in the Director panel (Advanced).", true);
-        ImGui::Separator();
-    }
-
-    if (outcome) {
-        if (!outcome->summary.empty()) {
-            wrapped(outcome->summary, p.text);
-        }
-        if (!outcome->error.empty() && s != IterationStatus::Done) {
-            kit::errorBlock(outcome->state, outcome->error,
-                            back ? "Everything it changed was rolled back together." : "");
-        }
-        ImGui::Spacing();
-        heading("What changed");
-        // [NEEDS API LEVEL 3] The transaction's whole `affected` block, grouped (ADR-2281). Present once the control
-        // plane keeps it in its outcome (U-8) and the journal copies it; until then the flat parameter list below.
-        const nlohmann::json* affected = nullptr;
-        if (outcome->raw.is_object()) {
-            if (const auto t = outcome->raw.find("transaction"); t != outcome->raw.end() && t->is_object()) {
-                if (const auto a = t->find("affected"); a != t->end() && a->is_object()) {
-                    affected = &*a;
-                }
-            }
-        }
-        if (affected != nullptr) {
-            const std::vector<ChangeGroup> groups = groupAffected(*affected);
-            if (groups.empty()) {
-                muted("Nothing changed.", true);
-            }
-            for (const ChangeGroup& g : groups) {
-                const std::string label = fmt::format("{}  {}###group-{}", g.name, g.summary, g.name);
-                if (ImGui::TreeNode(label.c_str())) {
-                    for (const ChangeRow& r : g.rows) {
-                        ImGui::PushStyleColor(ImGuiCol_Text, r.warning ? p.warning : p.text);
-                        ImGui::BulletText("%s", r.label.c_str());
-                        ImGui::PopStyleColor();
-                        ImGui::SameLine();
-                        muted(r.detail);
-                    }
-                    ImGui::TreePop();
-                }
-            }
-        } else if (outcome->changedTargets.empty()) {
-            muted(back || s != IterationStatus::Done ? "Nothing is kept from this iteration."
-                                                     : "No values changed.",
-                  true);
-        } else {
-            const std::string label = fmt::format("{} value(s)###changed", outcome->changedTargets.size());
-            ImGui::SetNextItemOpen(true, ImGuiCond_Once);
-            if (ImGui::TreeNode(label.c_str())) {
-                kit::MonoScope mono;
-                for (const std::string& target : outcome->changedTargets) {
-                    ImGui::BulletText("%s", target.c_str());
-                }
-                ImGui::TreePop();
-            }
-            // Today's control plane keeps parameter paths only.
-            muted("Nodes, routes and files are listed once the engine reports them.", true);
-        }
-    } else if (s == IterationStatus::Working) {
-        const std::vector<ai::Activity> steps = it->task ? visibleSteps(it->task->activities())
-                                                         : std::vector<ai::Activity>{};
-        if (!steps.empty()) {
-            const ai::Activity& last = steps.back();
-            muted(fmt::format("{}{}{}", last.title, last.detail.empty() ? "" : ": ", fitLine(last.detail, 600.0f)),
-                  true);
-        } else {
-            muted("Starting...", false);
-        }
-    } else if (s == IterationStatus::NoOutcome) {
-        muted("Studio closed before this iteration finished, so its outcome was never recorded.", true);
-    }
-
+    wrapped(it->request, palette().text);
     ImGui::Spacing();
+    if (ImGui::BeginChild("details-body", ImVec2(0.0f, -ImGui::GetFrameHeightWithSpacing() * 1.5f))) {
+        ImGui::SetNextItemOpen(true, ImGuiCond_Once);
+        if (ImGui::CollapsingHeader("What changed")) {
+            drawChanges(*it);
+        }
+        ImGui::SetNextItemOpen(true, ImGuiCond_Once);
+        if (ImGui::CollapsingHeader("Steps")) {
+            drawSteps(*it);
+        }
+    }
+    ImGui::EndChild();
     const shell::GateContext ctx = gates ? gates() : shell::GateContext{};
     if (commands != nullptr) {
         if (const shell::Command* c = commands->find(cmd::kUndoIteration); c != nullptr && it == model_.log().newest()) {
@@ -544,22 +1335,68 @@ void CreateWorkspace::drawCard() {
             ImGui::SameLine();
             muted("Cmd+Z");
         }
-        if (s == IterationStatus::Working || s == IterationStatus::NeedsDecision) {
-            if (const shell::Command* c = commands->find(cmd::kStop)) {
-                ImGui::SameLine();
-                if (kit::gatedButton("Stop", commands->gateOf(*c, ctx))) {
-                    (void)commands->invoke(cmd::kStop, ctx);
-                }
+    }
+    ImGui::End();
+}
+
+void CreateWorkspace::drawChanges(const Iteration& it) {
+    const Palette& p = palette();
+    const IterationStatus s = statusOf(it);
+    std::optional<app::JournalOutcome> outcome = it.outcome;
+    if (!outcome && it.task && it.task->finished()) {
+        outcome = outcomeFrom(it.id, s, it.task->outcome(), {});
+    }
+    if (!outcome) {
+        muted(s == IterationStatus::NoOutcome ? "Studio closed before this iteration finished."
+                                              : "Listed when the iteration finishes.",
+              true);
+        return;
+    }
+    // [NEEDS U-8] The transaction's whole `affected` block, grouped (ADR-2281), once the control plane keeps it in its
+    // outcome and the journal copies it; until then the flat list of parameter paths.
+    const nlohmann::json* affected = nullptr;
+    if (outcome->raw.is_object()) {
+        if (const auto t = outcome->raw.find("transaction"); t != outcome->raw.end() && t->is_object()) {
+            if (const auto a = t->find("affected"); a != t->end() && a->is_object()) {
+                affected = &*a;
             }
         }
     }
-    ImGui::Spacing();
-    ImGui::SetNextItemOpen(stepsOpen_, ImGuiCond_Always);
-    stepsOpen_ = ImGui::CollapsingHeader("Steps");
-    if (stepsOpen_) {
-        drawSteps(*it);
+    if (affected != nullptr) {
+        const std::vector<ChangeGroup> groups = groupAffected(*affected);
+        if (groups.empty()) {
+            muted("Nothing changed.", true);
+        }
+        for (const ChangeGroup& g : groups) {
+            const std::string label = fmt::format("{}  {}###group-{}", g.name, g.summary, g.name);
+            ImGui::SetNextItemOpen(true, ImGuiCond_Once);
+            if (ImGui::TreeNode(label.c_str())) {
+                for (const ChangeRow& r : g.rows) {
+                    ImGui::PushStyleColor(ImGuiCol_Text, r.warning ? p.warning : p.text);
+                    ImGui::BulletText("%s", r.label.c_str());
+                    ImGui::PopStyleColor();
+                    ImGui::SameLine();
+                    muted(r.detail);
+                }
+                ImGui::TreePop();
+            }
+        }
+    } else if (outcome->changedTargets.empty()) {
+        muted(rolledBack(it) || s != IterationStatus::Done ? "Nothing is kept from this iteration."
+                                                           : "No values changed.",
+              true);
+    } else {
+        const std::string label = fmt::format("{} value(s)###changed", outcome->changedTargets.size());
+        ImGui::SetNextItemOpen(true, ImGuiCond_Once);
+        if (ImGui::TreeNode(label.c_str())) {
+            kit::MonoScope mono;
+            for (const std::string& target : outcome->changedTargets) {
+                ImGui::BulletText("%s", target.c_str());
+            }
+            ImGui::TreePop();
+        }
+        muted("Nodes, routes and files are listed once the engine reports them.", true);
     }
-    ImGui::End();
 }
 
 void CreateWorkspace::drawSteps(const Iteration& it) {
@@ -591,75 +1428,6 @@ void CreateWorkspace::drawSteps(const Iteration& it) {
             muted(fmt::format("{} in / {} out tokens", o.usage.inputTokens, o.usage.outputTokens));
         }
     }
-}
-
-void CreateWorkspace::drawComposer() {
-    if (!beginRegion(kComposerWindow)) {
-        ImGui::End();
-        return;
-    }
-    const ComposerFacts facts = composerFacts();
-    if (!facts.configured) {
-        drawNotConfigured(true);
-        ImGui::End();
-        return;
-    }
-    const shell::GateContext ctx = gates ? gates() : shell::GateContext{};
-    const float buttonsW = 260.0f;
-    const float h = std::max(ImGui::GetTextLineHeight() * 2.0f,
-                             ImGui::GetContentRegionAvail().y - ImGui::GetTextLineHeightWithSpacing() - 4.0f);
-    if (focusComposer_) {
-        ImGui::SetKeyboardFocusHere();
-        focusComposer_ = false;
-    }
-    // The draft stays editable while an iteration runs (and during a show): it is kept, never queued.
-    ImGui::InputTextMultiline("##request", draft_.data(), draft_.size(),
-                              ImVec2(std::max(100.0f, ImGui::GetContentRegionAvail().x - buttonsW), h),
-                              ImGuiInputTextFlags_AllowTabInput);
-    const bool typing = ImGui::IsItemActive();
-    if (draft_[0] == '\0' && !typing) {
-        const ImVec2 min = ImGui::GetItemRectMin();
-        ImGui::GetWindowDrawList()->AddText(
-            ImVec2(min.x + ImGui::GetStyle().FramePadding.x, min.y + ImGui::GetStyle().FramePadding.y),
-            palette().textDisabled, "Describe a change...");
-    }
-    // Cmd+Enter, resolved through the registry with the text field's focus, so it is the command the palette lists.
-    if (typing && commands != nullptr &&
-        (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) &&
-        (ImGui::GetIO().KeySuper || ImGui::GetIO().KeyCtrl)) {
-        shell::FocusState focus;
-        focus.textEditing = true;
-        shell::KeyChord chord;
-        chord.mods = shell::kModCmd;
-        chord.key = "Return";
-        if (const shell::Command* c = commands->resolve(chord, focus); c != nullptr) {
-            (void)commands->invoke(c->id, ctx);
-        }
-    }
-    ImGui::SameLine();
-    ImGui::BeginGroup();
-    if (commands != nullptr) {
-        if (const shell::Command* c = commands->find(cmd::kSend)) {
-            if (kit::gatedButton("Send  Cmd+Enter", commands->gateOf(*c, ctx), ImVec2(buttonsW - 16.0f, 0.0f))) {
-                (void)commands->invoke(cmd::kSend, ctx);
-            }
-        }
-        if (const shell::Command* c = commands->find(cmd::kStop)) {
-            if (kit::gatedButton("Stop", commands->gateOf(*c, ctx), ImVec2(buttonsW - 16.0f, 0.0f))) {
-                (void)commands->invoke(cmd::kStop, ctx);
-            }
-        }
-    }
-    ImGui::EndGroup();
-    if (!status_.empty()) {
-        muted(status_);
-    } else if (facts.taskRunning) {
-        muted("An iteration is running. Your next request is kept here until it finishes.");
-    } else if (const ai::ClaudeSetup setup = plane->claude(); !setup.account.empty()) {
-        muted(fmt::format("Runs Claude Code on {}{}{}", setup.account, setup.model.empty() ? "" : " \xc2\xb7 ",
-                          setup.model));
-    }
-    ImGui::End();
 }
 
 } // namespace avgen::ui::workspace
