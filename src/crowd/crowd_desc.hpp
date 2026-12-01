@@ -103,7 +103,7 @@ struct PortalDesc {
     glm::vec2 b{0.0f};
     float approach = 8.0f;      // metres either side within which agents are managed
     float slice = 5.0f;         // seconds one direction may keep the door while the other waits
-    float holdBack = 3.5f;      // metres from the door to the first row of queue points
+    float holdBack = 1.0f;      // metres from the wall's line to the first row of queue points
 };
 
 struct CrowdDesc {

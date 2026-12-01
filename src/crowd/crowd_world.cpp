@@ -335,8 +335,9 @@ CrowdWorld::PortalGeometry CrowdWorld::portalGeometry(std::size_t pi) const {
     }
     const float width = glm::length(p.b - p.a);
     g.spacing = 2.0f * r + 0.3f;
-    // Lanes fan out to the door's half-width plus the queue line's distance either side of the axis.
-    g.lanes = 2 * static_cast<int>(std::floor((0.5f * width + p.holdBack) / g.spacing)) + 1;
+    // Lanes are files standing back from the wall on both flanks of the door, from 1.2 m beyond each jamb out
+    // to the approach box: the space straight in front of the door stays a corridor for those coming through.
+    g.lanes = 2 * (static_cast<int>(std::floor(std::max(0.0f, p.approach - 0.5f * width - 1.2f) / g.spacing)) + 1);
     // K: two bodies per body-width of the door (one in the doorway, one stepping into it).
     g.admit = 2 * std::max(1, static_cast<int>(std::floor(width / (2.0f * r + 0.1f))));
     return g;
@@ -345,10 +346,11 @@ CrowdWorld::PortalGeometry CrowdWorld::portalGeometry(std::size_t pi) const {
 glm::vec2 CrowdWorld::queuePoint(std::size_t pi, int side, int lane, int row) const {
     const PortalDesc& p = desc_.portals[pi];
     const PortalGeometry g = portalGeometry(pi);
-    // Lane 0 on the axis, then alternately either side of it (0, -1, +1, -2, +2, ...).
-    const int o = (lane + 1) / 2 * ((lane & 1) != 0 ? -1 : 1);
-    return g.mid + g.nrm * (static_cast<float>(side) * (p.holdBack + static_cast<float>(row) * g.spacing)) +
-           g.t * (static_cast<float>(o) * g.spacing);
+    // Lanes alternate flanks (even: +t, odd: -t), the nearest the jamb first; row 0 stands holdBack from the
+    // wall's line and later rows step back from it.
+    const float halfWidth = 0.5f * glm::length(p.b - p.a);
+    const float along = (halfWidth + 1.2f + static_cast<float>(lane / 2) * g.spacing) * ((lane & 1) != 0 ? -1.0f : 1.0f);
+    return g.mid + g.nrm * (static_cast<float>(side) * (p.holdBack + static_cast<float>(row) * g.spacing)) + g.t * along;
 }
 
 void CrowdWorld::updatePortals(std::int64_t k) {
