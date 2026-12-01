@@ -14,7 +14,11 @@
 # Usage: tools/link-worktree-assets.sh [worktree-path ...]   (default: every worktree but the main one)
 set -euo pipefail
 
-primary="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# The primary checkout is git's first worktree, not necessarily the one this copy of the script is in: an agent runs
+# its own worktree's (current) copy, and a primary at an older commit must not decide what gets linked (2026-12-01).
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+primary="$(git -C "$here" worktree list --porcelain | awk '/^worktree /{print $2; exit}')"
+[[ -n "$primary" ]] || primary="$here"
 src="$primary/assets"
 [[ -d "$src" ]] || { echo "no assets/ at $src" >&2; exit 1; }
 
