@@ -2,6 +2,7 @@
 
 #include "ai/control_plane.hpp"
 #include "core/log.hpp"
+#include "ui/workspace/create_claude.hpp"
 
 #include <fmt/format.h>
 
@@ -57,6 +58,7 @@ std::string_view statusLabel(IterationStatus status, bool rolledBack) {
     case IterationStatus::Stopped: return rolledBack ? "Stopped, rolled back" : "Stopped";
     case IterationStatus::Declined: return "Declined, nothing changed";
     case IterationStatus::NoOutcome: return "No outcome recorded";
+    case IterationStatus::Paused: return "Paused";
     }
     return {};
 }
@@ -70,12 +72,32 @@ std::string_view agentStateName(IterationStatus status, bool rolledBack) {
     case IterationStatus::Stopped: return rolledBack ? "rolled back" : "cancelled";
     case IterationStatus::Declined: return "cancelled";
     case IterationStatus::NoOutcome: return "failed";
+    case IterationStatus::Paused: return "paused";
     }
     return "failed";
 }
 
 bool isTerminal(IterationStatus status) {
-    return status != IterationStatus::Working && status != IterationStatus::NeedsDecision;
+    return status != IterationStatus::Working && status != IterationStatus::NeedsDecision &&
+           status != IterationStatus::Paused;
+}
+
+std::string personMessageId(std::string_view iteration, std::size_t k) { return fmt::format("{}/p{}", iteration, k); }
+
+std::string orchestratorMessageId(std::string_view iteration) { return fmt::format("{}/o", iteration); }
+
+std::string joinMessages(const std::vector<std::string>& messages) {
+    std::string out;
+    for (const std::string& m : messages) {
+        if (m.empty()) {
+            continue;
+        }
+        if (!out.empty()) {
+            out += "\n\n";
+        }
+        out += m;
+    }
+    return out;
 }
 
 app::JournalOutcome outcomeFrom(std::string iterationId, IterationStatus status, const ai::TaskOutcome& o,
@@ -101,6 +123,8 @@ app::JournalOutcome outcomeFrom(std::string iterationId, IterationStatus status,
 
 void IterationLog::reset(app::JournalState journal, std::string runToken, std::set<std::string> foreign) {
     iterations_.clear();
+    messages_ = std::move(journal.messages);
+    expected_.clear();
     report_ = journal.report;
     runToken_ = std::move(runToken);
     foreign_ = std::move(foreign);
@@ -116,7 +140,8 @@ void IterationLog::reset(app::JournalState journal, std::string runToken, std::s
 }
 
 std::vector<nlohmann::json> IterationLog::sync(const std::vector<std::shared_ptr<ai::AgentTask>>& tasks,
-                                               std::string_view at) {
+                                               std::string_view at,
+                                               std::optional<std::chrono::system_clock::time_point> now) {
     std::vector<nlohmann::json> records;
     for (const std::shared_ptr<ai::AgentTask>& task : tasks) {
         if (task == nullptr || foreign_.contains(task->id())) {
@@ -134,14 +159,36 @@ std::vector<nlohmann::json> IterationLog::sync(const std::vector<std::shared_ptr
         it.id = id;
         it.n = n + 1;
         it.request = task->prompt();
-        it.at = std::string(at);
+        it.at = now ? app::journalTime(*now - std::chrono::duration_cast<std::chrono::system_clock::duration>(
+                                                     std::chrono::duration<double>(task->elapsedSeconds())))
+                    : std::string(at);
         it.task = task;
+        it.account = account_;
         app::JournalIteration rec;
         rec.id = it.id;
         rec.n = it.n;
         rec.request = it.request;
         rec.at = it.at;
         records.push_back(app::iterationRecord(rec));
+        // The person's words, verbatim: what they typed (one record per message), or the prompt itself.
+        std::vector<std::string> texts;
+        if (const auto e = expected_.find(task->id()); e != expected_.end()) {
+            texts = std::move(e->second);
+            expected_.erase(e);
+        }
+        if (texts.empty()) {
+            texts.push_back(task->prompt());
+        }
+        for (std::size_t k = 0; k < texts.size(); ++k) {
+            app::JournalMessage m;
+            m.id = personMessageId(it.id, k + 1);
+            m.iteration = it.id;
+            m.role = "person";
+            m.text = std::move(texts[k]);
+            m.at = it.at;
+            records.push_back(app::messageRecord(m));
+            messages_.push_back(std::move(m));
+        }
         iterations_.push_back(std::move(it));
     }
     for (Iteration& it : iterations_) {
@@ -157,8 +204,24 @@ std::vector<nlohmann::json> IterationLog::sync(const std::vector<std::shared_ptr
         app::JournalOutcome j = outcomeFrom(it.id, status, o, std::string(at));
         records.push_back(app::outcomeRecord(j));
         it.outcome = std::move(j);
+        // What the session returned: the orchestrator's closing words, verbatim. A failure's reason is the outcome's
+        // error (a system card), not a message, unless the orchestrator said something of its own.
+        if (!o.summary.empty() && (status == IterationStatus::Done || o.summary != o.error)) {
+            app::JournalMessage m;
+            m.id = orchestratorMessageId(it.id);
+            m.iteration = it.id;
+            m.role = "orchestrator";
+            m.text = o.summary;
+            m.at = std::string(at);
+            records.push_back(app::messageRecord(m));
+            messages_.push_back(std::move(m));
+        }
     }
     return records;
+}
+
+void IterationLog::expectMessages(std::string taskId, std::vector<std::string> messages) {
+    expected_[std::move(taskId)] = std::move(messages);
 }
 
 const Iteration* IterationLog::find(std::string_view id) const {
@@ -192,6 +255,9 @@ std::vector<const Iteration*> IterationLog::unfinished() const {
 
 IterationStatus statusOf(const Iteration& it) {
     if (it.task) {
+        if (!it.task->finished() && claude::pauseOf(*it.task)) {
+            return IterationStatus::Paused;
+        }
         return statusOf(it.task->state(), {});
     }
     return statusFromJournal(it.outcome);
@@ -236,14 +302,19 @@ Gate sendGate(const ComposerFacts& f) {
     if (!f.projectOpen) {
         return {GateState::Disabled, "Open a project first", {}};
     }
-    if (f.taskRunning) {
-        return {GateState::Busy, "An iteration is running; your request is kept as a draft",
-                "try again when it finishes, or Stop it"};
-    }
-    if (!f.hasText) {
+    if (!f.hasText && (f.taskRunning || f.waiting == 0)) {
         return {GateState::Disabled, "Describe a change first", {}};
     }
     return Gate::ok();
+}
+
+SendAction sendAction(const ComposerFacts& f) { return f.taskRunning ? SendAction::Queue : SendAction::Start; }
+
+bool flushWaiting(const ComposerFacts& f, std::optional<IterationStatus> last) {
+    if (f.waiting == 0 || !f.hasPlane || !f.configured || !f.projectOpen || f.taskRunning || f.showActive || !last) {
+        return false;
+    }
+    return *last == IterationStatus::Done || *last == IterationStatus::Failed;
 }
 
 Gate stopGate(const ComposerFacts& f) {
@@ -344,6 +415,7 @@ void CreateModel::adoptProject(std::set<std::string> foreign) {
         });
     }
     log_.reset(std::move(journal), runToken_, std::move(foreign));
+    waiting_.clear();
 }
 
 void CreateModel::write(const std::vector<nlohmann::json>& records, const std::filesystem::path& file, bool writable) {
@@ -392,7 +464,8 @@ void CreateModel::update(std::chrono::system_clock::time_point now) {
         }
     }
     if (plane != nullptr && sawProject_) {
-        write(log_.sync(plane->history(), at), journalFile_, journalWritable_);
+        log_.setAccount(claude::activeAccount(*plane));
+        write(log_.sync(plane->history(), at, now), journalFile_, journalWritable_);
         // U-20: a `session` record whenever this project's Claude conversation (or the account it ran on) changes.
         if (const ai::ClaudeConversation c = plane->conversation();
             c.generation != sessionGeneration_ && !c.claudeSession.empty()) {
@@ -401,6 +474,15 @@ void CreateModel::update(std::chrono::system_clock::time_point now) {
                 lastSession_ = key;
                 write({app::sessionRecord(app::JournalSession{c.claudeSession, c.account, at})}, journalFile_,
                       journalWritable_);
+            }
+        }
+        // The orchestrator's next turn: the messages that waited for it.
+        const Iteration* newest = log_.newest();
+        if (flushWaiting(composerFacts(false), newest ? std::optional(statusOf(*newest)) : std::nullopt)) {
+            std::vector<std::string> next = std::move(waiting_);
+            waiting_.clear();
+            if (!submit(next, now)) {
+                waiting_ = std::move(next);
             }
         }
     }
@@ -417,11 +499,33 @@ void CreateModel::update(std::chrono::system_clock::time_point now) {
     store->setAgentTasks(agentsProjection(log_));
 }
 
-bool CreateModel::submit(std::string request, std::chrono::system_clock::time_point now) {
-    if (plane == nullptr || plane->submit(std::move(request)) == nullptr) {
+bool CreateModel::submit(std::vector<std::string> messages, std::chrono::system_clock::time_point now) {
+    if (plane == nullptr) {
         return false;
     }
-    update(now); // the iteration record is written now, before the task's first step
+    std::erase_if(messages, [](const std::string& m) { return m.empty(); });
+    const std::string prompt = joinMessages(messages);
+    if (prompt.empty()) {
+        return false;
+    }
+    const std::shared_ptr<ai::AgentTask> task = plane->submit(prompt);
+    if (task == nullptr) {
+        return false;
+    }
+    log_.expectMessages(task->id(), std::move(messages));
+    update(now); // the iteration and message records are written now, before the task's first step
+    return true;
+}
+
+bool CreateModel::sendWithWaiting(std::string draft, std::chrono::system_clock::time_point now) {
+    std::vector<std::string> messages = waiting_;
+    if (!draft.empty()) {
+        messages.push_back(std::move(draft));
+    }
+    if (!submit(std::move(messages), now)) {
+        return false;
+    }
+    waiting_.clear();
     return true;
 }
 
@@ -443,6 +547,8 @@ ComposerFacts CreateModel::composerFacts(bool hasText) const {
     const std::shared_ptr<ai::AgentTask> current = plane != nullptr ? plane->currentTask() : nullptr;
     f.taskRunning = current != nullptr && !current->finished();
     f.hasText = hasText;
+    f.waiting = waiting_.size();
+    f.showActive = store != nullptr && store->show.active;
     return f;
 }
 

@@ -14,6 +14,7 @@
 
 #include "ui/kit/kit_logic.hpp"
 #include "ui/shell/account_menu_logic.hpp"
+#include "ui/shell/usage_meter_logic.hpp"
 #include "ui/shell/commands.hpp"
 #include "ui/shell/palette_logic.hpp"
 #include "ui/shell/status_logic.hpp"
@@ -93,6 +94,8 @@ struct ShellHost {
     std::vector<ShellBanner> banners;
     // ADR-2298: the Claude account menu on the project bar (not shown: nothing drawn).
     AccountMenu accountMenu;
+    // C0.3: the active account's usage, beside the account menu (not shown: nothing drawn).
+    UsageMeter usageMeter;
     std::chrono::steady_clock::time_point now{};
 };
 
@@ -131,6 +134,7 @@ private:
     void drawStatusBar(ShellHost& host, const FrameFacts& frame);
     void drawBannerStrip(ShellHost& host);
     void drawAccountMenu(ShellHost& host);
+    void drawUsageMeter(const UsageMeter& meter);
     void drawWorkspaces(ShellHost& host);
     void drawToasts(ShellHost& host);
     void drawNotificationCentre(ShellHost& host);

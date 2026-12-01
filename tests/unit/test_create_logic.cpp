@@ -3,8 +3,11 @@
 //     as finished (so the status bar never shows a done iteration as working);
 //   - Send, Stop and Undo iteration answer with one reason each, and Undo iteration is offered exactly while
 //     `taskUndoState` says the iteration's edit is the newest;
-//   - the log writes one `iteration` record per task when it first sees it and one `outcome` record when it ends,
-//     copied from the task's outcome, numbering on from the journal it was given;
+//   - the log writes one `iteration` record and the person's `message` records per task when it first sees it, and one
+//     `outcome` record and the orchestrator's `message` when it ends, copied from the task's outcome, numbering on from
+//     the journal it was given;
+//   - Send while an iteration runs keeps the message for the next turn, and the waiting messages go on their own when
+//     that iteration ends (C0.3);
 //   - end to end, with the fake `claude` and the real engine: the journal is written into the project folder, a
 //     project switch clears the plane's finished history and rebuilds the rail from the new project's journal, and
 //     coming back rebuilds the first project's rail from its journal, with nothing live left in it.
@@ -124,9 +127,18 @@ TEST_CASE("Send, Stop and Undo iteration answer with one reason each", "[ui][cre
     f.projectOpen = true;
     f.taskRunning = true;
     f.hasText = true;
-    CHECK(sendGate(f).state == GateState::Busy); // a draft is kept, never queued
+    CHECK(sendGate(f).enabled()); // C0.3: while a turn runs, Send keeps the message for the next one
+    CHECK(sendAction(f) == SendAction::Queue);
     CHECK(stopGate(f).enabled());
+    f.hasText = false;
+    CHECK(sendGate(f).reason == "Describe a change first");
+    f.waiting = 2;
+    CHECK_FALSE(sendGate(f).enabled()); // nothing new to add while it runs
     f.taskRunning = false;
+    CHECK(sendGate(f).enabled()); // the waiting messages can go now, with no draft
+    CHECK(sendAction(f) == SendAction::Start);
+    f.waiting = 0;
+    f.hasText = true;
     CHECK(sendGate(f).enabled());
     CHECK(stopGate(f).state == GateState::Disabled);
     f.hasText = false;
@@ -165,11 +177,17 @@ TEST_CASE("The log writes an iteration when it sees a task and an outcome copied
     running->setState(ai::TaskState::ExecutingTools);
 
     auto records = log.sync({foreign, running}, "2026-11-27T10:00:00Z");
-    REQUIRE(records.size() == 1);
+    REQUIRE(records.size() == 2);
     CHECK(records[0]["type"] == "iteration");
     CHECK(records[0]["id"] == "s-1/" + running->id());
     CHECK(records[0]["n"] == 5); // numbering goes on from the journal
     CHECK(records[0]["request"] == "make it glow");
+    // A task started elsewhere (no messages given): its prompt is the person's message, verbatim.
+    CHECK(records[1]["type"] == "message");
+    CHECK(records[1]["role"] == "person");
+    CHECK(records[1]["text"] == "make it glow");
+    CHECK(records[1]["iteration"] == "s-1/" + running->id());
+    CHECK(records[1]["id"] == "s-1/" + running->id() + "/p1");
     CHECK(log.iterations().size() == 2);
     CHECK(log.unfinished().size() == 1);
     CHECK(log.sync({foreign, running}, "later").empty()); // nothing new, nothing finished
@@ -184,8 +202,13 @@ TEST_CASE("The log writes an iteration when it sees a task and an outcome copied
     o.usage.outputTokens = 80;
     running->finish(o);
     records = log.sync({foreign, running}, "2026-11-27T10:00:09Z");
-    REQUIRE(records.size() == 1);
+    REQUIRE(records.size() == 2);
     const json& out = records[0];
+    CHECK(records[1]["type"] == "message");
+    CHECK(records[1]["role"] == "orchestrator");
+    CHECK(records[1]["text"] == "It glows."); // what the session returned, verbatim
+    CHECK(records[1]["id"] == "s-1/" + running->id() + "/o");
+    CHECK(log.messages().size() == 2);
     CHECK(out["type"] == "outcome");
     CHECK(out["iteration"] == "s-1/" + running->id());
     CHECK(out["state"] == "completed");
@@ -203,6 +226,54 @@ TEST_CASE("The log writes an iteration when it sees a task and an outcome copied
     CHECK(agents[0].state == "done");
     CHECK(log.taskIds().contains(foreign->id()));
     CHECK(log.taskIds().contains(running->id()));
+
+    // The person's own messages, when the task was submitted with them: one record each, in order.
+    auto next = std::make_shared<ai::AgentTask>("first\n\nsecond");
+    next->setState(ai::TaskState::ExecutingTools);
+    log.expectMessages(next->id(), {"first", "second"});
+    records = log.sync({foreign, running, next}, "2026-11-27T10:01:00Z");
+    REQUIRE(records.size() == 3);
+    CHECK(records[1]["text"] == "first");
+    CHECK(records[2]["text"] == "second");
+    CHECK(records[2]["id"] == "s-1/" + next->id() + "/p2");
+
+    // A failure's reason is the outcome's error (a system card), not an orchestrator message.
+    ai::TaskOutcome failed;
+    failed.summary = "the provider failed";
+    failed.error = "the provider failed";
+    next->finish(failed);
+    records = log.sync({foreign, running, next}, "2026-11-27T10:01:05Z");
+    REQUIRE(records.size() == 1);
+    CHECK(records[0]["type"] == "outcome");
+}
+
+TEST_CASE("Waiting messages go on their own only when the iteration they waited for ends Done or Failed",
+          "[ui][create]") {
+    ComposerFacts f;
+    f.configured = true;
+    f.projectOpen = true;
+    CHECK_FALSE(flushWaiting(f, IterationStatus::Done)); // nothing waits
+    f.waiting = 2;
+    CHECK(flushWaiting(f, IterationStatus::Done));
+    CHECK(flushWaiting(f, IterationStatus::Failed));
+    CHECK_FALSE(flushWaiting(f, IterationStatus::Stopped));  // the person stopped it: they send when they want
+    CHECK_FALSE(flushWaiting(f, IterationStatus::Declined));
+    CHECK_FALSE(flushWaiting(f, IterationStatus::Paused));
+    CHECK_FALSE(flushWaiting(f, std::nullopt));
+    f.taskRunning = true;
+    CHECK_FALSE(flushWaiting(f, IterationStatus::Done));
+    f.taskRunning = false;
+    f.showActive = true;
+    CHECK_FALSE(flushWaiting(f, IterationStatus::Done)); // nothing starts on its own during a show
+    f.showActive = false;
+    f.configured = false;
+    CHECK_FALSE(flushWaiting(f, IterationStatus::Done));
+
+    CHECK(joinMessages({"one", "", "two"}) == "one\n\ntwo");
+    CHECK(personMessageId("s-1/task-2", 3) == "s-1/task-2/p3");
+    CHECK(orchestratorMessageId("s-1/task-2") == "s-1/task-2/o");
+    CHECK_FALSE(isTerminal(IterationStatus::Paused));
+    CHECK(statusLabel(IterationStatus::Paused, false) == "Paused");
 }
 
 TEST_CASE("Steps hide the bookkeeping; the journal note says when nothing is recorded", "[ui][create]") {
@@ -270,6 +341,7 @@ TEST_CASE("Create end to end: the journal, the project-switch reset, and the rai
     model.update(now);
     CHECK(store.agents.tasks.size() == 1);
     CHECK(store.agents.active() == nullptr);
+    CHECK(model.log().messages().size() == 2); // the person's request and the orchestrator's answer
 
     // The journal holds exactly the two records, copied from the outcome.
     {
@@ -294,6 +366,13 @@ TEST_CASE("Create end to end: the journal, the project-switch reset, and the rai
         const auto starts = rig.records("start");
         REQUIRE(starts.size() == 1);
         CHECK(std::filesystem::path(starts[0].value("cwd", "")) == std::filesystem::weakly_canonical(tide));
+        // C0.3: the thread's messages, verbatim.
+        REQUIRE(read->messages.size() == 2);
+        CHECK(read->messages[0].role == "person");
+        CHECK(read->messages[0].text == "make it foggier");
+        CHECK(read->messages[1].role == "orchestrator");
+        CHECK(read->messages[1].text == task->outcome().summary);
+        CHECK(read->messages[1].iteration == it.id);
     }
 
     // Another project: the plane's finished history is cleared and the rail is the new project's (empty) journal.
@@ -315,6 +394,7 @@ TEST_CASE("Create end to end: the journal, the project-switch reset, and the rai
     CHECK_FALSE(again.live());
     CHECK(again.n == 1);
     CHECK(statusOf(again) == IterationStatus::Done);
+    CHECK(model.log().messages().size() == 2); // the thread comes back with the journal
     CHECK(undoIterationGate(&again, 1, true).state == GateState::Disabled);
     CHECK_FALSE(std::filesystem::exists(app::journalPath(other))); // a project with no iterations has no journal
 
@@ -359,4 +439,69 @@ TEST_CASE("Create end to end: the journal, the project-switch reset, and the rai
 
     std::filesystem::remove_all(tide);
     std::filesystem::remove_all(other);
+}
+
+TEST_CASE("Create end to end: messages typed while an iteration runs go as the orchestrator's next turn",
+          "[ui][create][integration]") {
+    app::Engine engine{app::EngineMode::Offline};
+    REQUIRE(engine.loadComposition(std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json")
+                .has_value());
+    app::JobSystem jobs{2};
+    fake::Rig rig;
+    ai::ControlPlane plane(engine, &jobs);
+    rig.apply(plane);
+    rig.script(std::vector<fake::Turn>{
+        fake::Turn{"Looking first.",
+                   {fake::Call{"c1", "parameter.set", json{{"path", "scene/volumeDensity"}, {"value", 0.2}}}},
+                   {},
+                   json{{"delayMs", 200}}},
+        fake::Turn{"Done with the fog.", {}},
+        fake::Turn{"And the rest, as you asked.", {}},
+    });
+    ui::studio::StudioStore store;
+    CreateModel model("s-wait");
+    model.plane = &plane;
+    model.store = &store;
+    const auto now = std::chrono::system_clock::now();
+    const auto folder = scratchFolder("wait");
+    store.applyInfo(openProject(folder));
+    model.update(now);
+
+    const auto finish = [&](const std::shared_ptr<ai::AgentTask>& t) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{20};
+        while (!t->finished() && std::chrono::steady_clock::now() < deadline) {
+            plane.pump();
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+        plane.pump();
+        REQUIRE(t->finished());
+    };
+
+    REQUIRE(model.submit("make it foggier", now));
+    const auto first = model.log().iterations().front().task;
+    // Typed while it runs: Send keeps them.
+    REQUIRE(sendAction(model.composerFacts(true)) == SendAction::Queue);
+    model.queue("then brighter");
+    model.queue("and slower");
+    CHECK(model.composerFacts(false).waiting == 2);
+    finish(first);
+    model.update(now); // the outcome is written; the waiting messages are the next turn
+    CHECK(model.waiting().empty());
+    REQUIRE(model.log().iterations().size() == 2);
+    const Iteration& second = model.log().iterations().back();
+    CHECK(second.request == "then brighter\n\nand slower");
+    finish(second.task);
+    model.update(now);
+
+    auto read = app::readJournal(app::journalPath(folder));
+    REQUIRE(read);
+    REQUIRE(read->iterations.size() == 2);
+    std::vector<std::string> person;
+    for (const app::JournalMessage& m : read->messages) {
+        if (m.role == "person") {
+            person.push_back(m.text);
+        }
+    }
+    CHECK(person == std::vector<std::string>{"make it foggier", "then brighter", "and slower"});
+    std::filesystem::remove_all(folder);
 }

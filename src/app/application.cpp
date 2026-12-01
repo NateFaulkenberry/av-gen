@@ -3,8 +3,10 @@
 #include "app/application.hpp"
 #include "app/offline_render.hpp"
 #include "api/version.hpp"
+#include "ui/kit/image_cache_gpu.hpp"
 #include "ui/shell/command_table.hpp"
 #include "ui/shell/keys.hpp"
+#include "ui/workspace/create_claude.hpp"
 #include "ui/kit/tokens.hpp"
 #include "control/midi_rig.hpp"
 #include "control/osc.hpp"
@@ -1451,6 +1453,7 @@ Application::~Application() {
     // session (an open gesture is rolled back while the host queue still runs), all before the control plane.
     inspect_.reset(); // ADR-2365: it calls through the operator's client
     create_.reset();
+    imageCache_.reset(); // ADR-2360: its texture before the device; its decode thread joined
     projectUi_.reset(); // ADR-2272: it calls through the operator's client
     operatorPoller_.reset();
     operatorClient_.reset();
@@ -1708,6 +1711,25 @@ void Application::initStudioShell() {
         if (panel_->onRevealAdvanced) {
             panel_->onRevealAdvanced();
         }
+    };
+    create_->client = operatorClient_.get(); // C0.3: `output.list` for the Results
+    // C0.3: the Claude accounts (C0.1) for the limit banner, and choosing one there as the account menu does.
+    create_->accounts = [this] {
+        std::vector<ui::workspace::AccountChoice> out;
+        if (claudeAccounts_ != nullptr) {
+            for (const claude::AccountRecord& a : claudeAccounts_->settings().accounts) {
+                out.push_back({a.id, a.label, claudeAccounts_->status(a.id).state == claude::AccountState::SignedIn,
+                               a.id == claudeAccounts_->settings().activeAccount});
+            }
+        }
+        return out;
+    };
+    create_->chooseAccount = [this](const std::string& id) {
+        if (claudeAccounts_ == nullptr || !claudeAccounts_->setActive(id)) {
+            return false;
+        }
+        saveSettings();
+        return true;
     };
     create_->registerCommands();
     initInspectWorkspace();
@@ -2017,7 +2039,28 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     host.drawAdvanced = [this, &stats](ImGuiID dockspace, bool rebuild) {
         panel_->drawAdvanced(*engine_, stats, dockspace, rebuild);
     };
+    // C0.3: the project bar's usage meter, beside the account menu: the active account's last report, read at most once
+    // a second (the usage file is a small JSON the control plane rewrites on every rate_limit_event).
+    if (claudeAccounts_ != nullptr && host.now - usageReadAt_ >= std::chrono::seconds(1)) {
+        usageReadAt_ = host.now;
+        const std::string active = claudeAccounts_->settings().activeAccount;
+        const claude::AccountRecord* record = claudeAccounts_->settings().find(active);
+        usageMeter_ = ui::shell::usageMeterFrom(
+            ui::workspace::claude::bound(), active, record != nullptr ? record->label : std::string{},
+            active.empty() ? std::nullopt
+                           : ui::workspace::claude::usage(ai_.get(), claudeAccounts_->prefsDir(), active),
+            std::chrono::system_clock::now(), store_->prefs.manualOnly);
+    }
+    host.usageMeter = usageMeter_;
+    // ADR-2360: the kit's one image cache, made once the device exists; it uploads finished decodes once a frame.
+    if (imageCache_ == nullptr && context_ != nullptr) {
+        imageCache_ = std::make_unique<ui::kit::ImageCache>(ui::kit::makeGpuTextureSink(*context_));
+    }
+    if (imageCache_ != nullptr) {
+        imageCache_->pump();
+    }
     if (create_ != nullptr) {
+        create_->images = imageCache_.get();
         create_->update(); // every frame, whichever workspace shows: the journal, the agents slice, the project reset
         host.drawWorkspace = [this](ui::shell::WorkspaceId id, ImGuiID dockspace, bool rebuild) {
             if (id == ui::shell::WorkspaceId::Create) {
@@ -2439,6 +2482,11 @@ void Application::serviceClaudeAccounts() {
             }
         } else if (what == "account-menu" && shellFrames_ == menuFrame) {
             shell_.openAccountMenu();
+        } else if (what.starts_with("create-") && shellFrames_ == 1 && create_ != nullptr) {
+            // C0.3: the Create workspace's details, a results filter, or a scripted message.
+            if (!create_->captureOpen(what)) {
+                log::warn("--capture-ui-open: unknown Create item '{}'", what);
+            }
         }
     }
 }

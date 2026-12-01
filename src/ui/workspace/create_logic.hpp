@@ -1,20 +1,23 @@
 #pragma once
 
-// The Create workspace's decisions, without a window (ADR-2278, ADR-2279; plan section 5.2, A2 report section 4).
+// The Create workspace's decisions, without a window (ADR-2278, ADR-2279, ADR-2360; plan section 5.2, A2 report
+// section 4; the create-layout design note, D8).
 //
-// An ITERATION is one request: one control-plane task. Phase B builds the frame on today's single-agent loop
-// (`ai::ControlPlane`, `ai::AgentTask`): the rail of iterations, the task card, the composer, Steps behind a
-// disclosure, Undo iteration, the not-configured state and the reset on a project switch. Results, notes and the
-// result viewer are Phase C1.
+// An ITERATION is one request: one control-plane task. The frame (C0.3, D8) is a header row, a thread of messages and
+// system cards with the composer under it on the left, and the results grouped by iteration on the right; Steps and
+// the change set are behind Details. This file holds the iteration log the thread and the results are built from, the
+// journal it writes, the gates and the project-switch reset; `create_thread_logic` and `create_results_logic` hold the
+// rest.
 //
-// `IterationLog` is the rail's model. It folds two sources into one list, oldest first:
+// `IterationLog` folds two sources into one list, oldest first:
 //   - the project's journal (`app/workspace_journal`), which is what survives a restart; and
 //   - the control plane's live tasks from this run, which add what only the running session has: the steps, the
 //     elapsed time, the state while working, and the history token Undo iteration needs.
-// It writes the journal's `iteration` record when it first sees a task, and the `outcome` record when the task
-// reaches a terminal state, copying every value from `ai::TaskOutcome`.
+// It writes the journal's `iteration` record and the person's `message` records when it first sees a task, and the
+// `outcome` record and the orchestrator's `message` when the task reaches a terminal state, copying every value from
+// `ai::TaskOutcome`.
 //
-// The gates (Send, Stop, Undo iteration) are pure functions of the facts, so the composer, the card's buttons, the
+// The gates (Send, Stop, Undo iteration) are pure functions of the facts, so the composer, the header's buttons, the
 // palette and Cmd+Enter all answer the same way with the same reason.
 
 #include "ai/agent_task.hpp"
@@ -28,6 +31,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -46,7 +50,7 @@ namespace cmd {
 inline constexpr const char* kSend = "create.send";
 inline constexpr const char* kStop = "create.stop";
 inline constexpr const char* kUndoIteration = "create.undo_iteration";
-inline constexpr const char* kToggleSteps = "create.toggle_steps";
+inline constexpr const char* kToggleDetails = "create.toggle_details";
 } // namespace cmd
 
 // ---- an iteration's status ---------------------------------------------------------------------------------------
@@ -59,6 +63,7 @@ enum class IterationStatus : std::uint8_t {
     Stopped,          // cancelled by the person; rolled back
     Declined,         // the person rejected the proposal; nothing changed
     NoOutcome,        // the journal started it but holds no outcome: the run that made it ended first
+    Paused,           // Claude Code stopped at a usage limit or a needed sign-in; its transaction is still open
 };
 
 [[nodiscard]] IterationStatus statusOf(ai::TaskState state, const ai::TaskOutcome& outcome);
@@ -66,7 +71,7 @@ enum class IterationStatus : std::uint8_t {
 [[nodiscard]] IterationStatus statusFromJournal(const std::optional<app::JournalOutcome>& outcome);
 // The journal's terminal state name for a terminal status ("completed", "failed", "cancelled", "rejected").
 [[nodiscard]] std::string_view journalStateName(IterationStatus status);
-// What the rail and the card say: "Working", "Needs your decision", "Done", "Failed", "Stopped", "Declined", ...
+// What the header and the thread say: "Working", "Needs your decision", "Done", "Failed", "Stopped", "Declined", ...
 [[nodiscard]] std::string_view statusLabel(IterationStatus status, bool rolledBack);
 // The store's `agents` vocabulary (store.cpp's AgentsSlice::active treats done, rolled back, failed and cancelled as
 // finished).
@@ -78,7 +83,7 @@ enum class IterationStatus : std::uint8_t {
 [[nodiscard]] app::JournalOutcome outcomeFrom(std::string iterationId, IterationStatus status,
                                               const ai::TaskOutcome& outcome, std::string at);
 
-// ---- the rail's model --------------------------------------------------------------------------------------------
+// ---- the iteration log --------------------------------------------------------------------------------------------
 
 struct Iteration {
     std::string id;      // `<run token>/<task id>`
@@ -87,8 +92,15 @@ struct Iteration {
     std::string at;
     std::shared_ptr<ai::AgentTask> task; // this run's task; null for an iteration read from the journal
     std::optional<app::JournalOutcome> outcome; // read from the journal, or written by this run
+    std::string account; // the Claude account it started on (this run only; "" when unknown)
     [[nodiscard]] bool live() const { return task != nullptr; }
 };
+
+// The journal's message ids: `<iteration>/p<k>` (the person's k-th, from 1) and `<iteration>/o` (the orchestrator's).
+[[nodiscard]] std::string personMessageId(std::string_view iteration, std::size_t k);
+[[nodiscard]] std::string orchestratorMessageId(std::string_view iteration);
+// The prompt a turn sends for the person's messages: each verbatim, separated by a blank line.
+[[nodiscard]] std::string joinMessages(const std::vector<std::string>& messages);
 
 class IterationLog {
 public:
@@ -98,8 +110,17 @@ public:
 
     // Adopts the plane's tasks this log has not seen (oldest first) and notices the ones that finished. Returns the
     // journal records to append, in order: an `iteration` record per new task, an `outcome` record per finished one.
+    // `now`, when given, dates a newly seen task's iteration from the task's own start (`now` less its elapsed time):
+    // a task that ran before the log saw it (a command-line `--ai-prompt`) is not dated by when it was seen.
     [[nodiscard]] std::vector<nlohmann::json> sync(const std::vector<std::shared_ptr<ai::AgentTask>>& tasks,
-                                                   std::string_view at);
+                                                   std::string_view at,
+                                                   std::optional<std::chrono::system_clock::time_point> now = {});
+    // The person's messages a task was submitted with (verbatim, in order), written as `message` records when `sync`
+    // first sees the task. A task with none (started elsewhere: the Director, `--ai-prompt`) gets its prompt as one.
+    void expectMessages(std::string taskId, std::vector<std::string> messages);
+    // The Claude account `sync` stamps on the iterations it adopts from now on.
+    void setAccount(std::string account) { account_ = std::move(account); }
+    [[nodiscard]] const std::vector<app::JournalMessage>& messages() const { return messages_; }
 
     [[nodiscard]] const std::vector<Iteration>& iterations() const { return iterations_; }
     [[nodiscard]] const Iteration* find(std::string_view id) const;
@@ -113,8 +134,11 @@ public:
 
 private:
     std::vector<Iteration> iterations_;
+    std::vector<app::JournalMessage> messages_;
+    std::map<std::string, std::vector<std::string>> expected_; // task id -> the person's messages
     std::set<std::string> foreign_;
     std::string runToken_;
+    std::string account_;
     app::JournalReadReport report_;
 };
 
@@ -128,13 +152,23 @@ private:
 
 struct ComposerFacts {
     bool hasPlane = true;     // this build and this session have a control plane
-    bool configured = false;  // a provider is connected
+    bool configured = false;  // the assistant can run (signed in)
     bool projectOpen = false;
-    bool taskRunning = false; // a task is running or waits for a decision (the plane runs one at a time)
+    bool taskRunning = false; // a task is running, paused or waits for a decision (the plane runs one at a time)
     bool hasText = false;
+    std::size_t waiting = 0;  // messages kept for the orchestrator's next turn
+    bool showActive = false;  // a show is running: nothing is sent on its own
 };
+// Send: while an iteration runs, Send keeps the message for the next turn ("N waiting"); otherwise it starts one with
+// the waiting messages and the draft. (During a show the registry holds Send: it is not live-safe.)
 [[nodiscard]] session::Gate sendGate(const ComposerFacts& f);
 [[nodiscard]] session::Gate stopGate(const ComposerFacts& f);
+// What Send does now.
+enum class SendAction : std::uint8_t { Start, Queue };
+[[nodiscard]] SendAction sendAction(const ComposerFacts& f);
+// The waiting messages go on their own when the iteration they waited for ends Done or Failed. After a Stop, a
+// decline or a pause they stay until the person sends (they may no longer want them).
+[[nodiscard]] bool flushWaiting(const ComposerFacts& f, std::optional<IterationStatus> last);
 
 // Undo iteration (ADR-752's rule, `taskUndoState`): offered only while the iteration's edit is the newest on the one
 // history, so it is exactly one Cmd+Z. `historyState`/`historyCanUndo` are the edit history's now.
@@ -142,10 +176,10 @@ struct ComposerFacts {
 
 // ---- Steps -------------------------------------------------------------------------------------------------------
 
-// The transcript behind the Steps disclosure: every activity except the bookkeeping (state changes, the start line).
+// The transcript behind Details > Steps: every activity except the bookkeeping (state changes, the start line).
 [[nodiscard]] std::vector<ai::Activity> visibleSteps(const std::vector<ai::Activity>& activities);
 
-// Where the journal stands, in one line for the rail's foot ("" when it is being written normally).
+// Where the journal stands, in one line under the thread ("" when it is being written normally).
 struct JournalFacts {
     bool projectOpen = false;
     bool hasFolder = false;
@@ -169,12 +203,22 @@ public:
     // Every frame. When the store's project generation moves: the first project this run sees is adopted together
     // with any task that ran before it was known (a command-line --ai-script); every later move first writes the old
     // project's news to its journal, then clears the plane's finished history (it used never to be cleared), reads
-    // the new project's journal and rebuilds the rail from it. Then: journal records for new and finished tasks, and
+    // the new project's journal and rebuilds the log from it. Then: journal records for new and finished tasks, and
     // the store's `agents` projection.
     void update(std::chrono::system_clock::time_point now);
-    // Submits a request to the plane; writes its iteration record at once. False when the plane refused (one task at
-    // a time) or there is no plane.
-    bool submit(std::string request, std::chrono::system_clock::time_point now);
+    // Submits the person's messages to the plane as one request (their texts joined); writes its iteration record and
+    // a `message` record per text at once. False when the plane refused (one task at a time) or there is no plane.
+    bool submit(std::vector<std::string> messages, std::chrono::system_clock::time_point now);
+    bool submit(std::string request, std::chrono::system_clock::time_point now) {
+        return submit(std::vector<std::string>{std::move(request)}, now);
+    }
+
+    // Messages typed while an iteration runs: kept, listed as "N waiting", and sent as the orchestrator's next turn
+    // (`flushWaiting`). Cleared on a project switch.
+    void queue(std::string text) { waiting_.push_back(std::move(text)); }
+    [[nodiscard]] const std::vector<std::string>& waiting() const { return waiting_; }
+    // Starts the next iteration with the waiting messages, then `draft` when it is not empty. False when refused.
+    bool sendWithWaiting(std::string draft, std::chrono::system_clock::time_point now);
 
     [[nodiscard]] const IterationLog& log() const { return log_; }
     [[nodiscard]] const std::filesystem::path& journalFile() const { return journalFile_; }
@@ -189,6 +233,7 @@ private:
 
     std::string runToken_;
     IterationLog log_;
+    std::vector<std::string> waiting_;
     std::uint64_t generation_ = 0;
     bool sawProject_ = false;
     std::uint64_t resets_ = 0;

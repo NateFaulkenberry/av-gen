@@ -54,7 +54,9 @@
 #include "ui/studio/project_surfaces.hpp"
 #include "ui/studio/store.hpp"
 #include "ui/shell/commands.hpp"
+#include "ui/kit/image_cache.hpp"
 #include "ui/shell/shell.hpp"
+#include "ui/shell/usage_meter_logic.hpp"
 #include "ui/workspace/create_workspace.hpp"
 #include "ui/inspect/inspect_workspace.hpp"
 #include "share/texture_share.hpp"
@@ -780,6 +782,8 @@ private:
     // ---- the Studio shell (ADR-2293/2294): menus, bars, workspaces, palette, and the command registry they bind ----
     ui::shell::CommandRegistry commands_;
     ui::shell::StudioShell shell_;
+    // ADR-2360: the kit's one image and texture cache (Create's result thumbnails); reset before the device.
+    std::unique_ptr<ui::kit::ImageCache> imageCache_;
     // ADR-2278 (A2): the Create workspace; reset before the store and the control plane it points at.
     std::unique_ptr<ui::workspace::CreateWorkspace> create_;
     // ADR-2365..2368 (A3, D1): the Inspect workspace, on the operator's client. Reset before the client it calls through.
@@ -795,6 +799,9 @@ private:
     int inspectDemoStage_ = 0;    // the next stage of the D1 demo
     bool inspectDemoWaiting_ = false;
     std::string inspectDemoAsset_;
+    // C0.3: the project bar's usage meter, and when it was last read.
+    ui::shell::UsageMeter usageMeter_;
+    std::chrono::steady_clock::time_point usageReadAt_{};
     // ADR-2272, ADR-2275: the project experience (Home, the project sheets, banners, Overview) on the operator session.
     // Torn down before the operator's client it calls through.
     std::unique_ptr<ui::studio::ProjectController> projectUi_;
