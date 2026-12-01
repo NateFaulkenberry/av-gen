@@ -3,6 +3,7 @@
 // never hold anything token-shaped; Remove signs out first and deletes only that account's folder; labels round-trip;
 // a missing binary is the "not installed" state.
 
+#include <functional>
 #include "ai/claude_env.hpp"
 #include "app/claude_accounts.hpp"
 #include "app/settings.hpp"
@@ -156,7 +157,25 @@ TEST_CASE("Claude accounts: the preferences never hold anything token-like", "[a
     REQUIRE(doc.contains("claude"));
     std::vector<std::string> keys;
     for (const auto& [k, v] : doc.at("claude").items()) keys.push_back(k);
-    CHECK(keys == std::vector<std::string>{"accounts", "activeAccount", "executable"});
+    // An exact allowlist, not "any key": C0.1's three plus exactly the three U-20 adds (ADR-2322).
+    CHECK(keys == std::vector<std::string>{"accounts", "activeAccount", "effort", "executable", "limits", "model"});
+    {
+        std::vector<std::string> limitKeys;
+        for (const auto& [k, v] : doc.at("claude").at("limits").items()) limitKeys.push_back(k);
+        CHECK(limitKeys == std::vector<std::string>{"maxIterations", "maxSeconds", "maxToolCalls"});
+        CHECK(doc.at("claude").at("model").is_string());
+        CHECK(doc.at("claude").at("effort").is_string());
+    }
+    // No value anywhere in the section looks like a credential, however it is nested.
+    std::function<void(const nlohmann::json&)> noCredential = [&](const nlohmann::json& n) {
+        if (n.is_object() || n.is_array()) {
+            for (const auto& c : n) noCredential(c);
+        } else if (n.is_string()) {
+            INFO(n.get<std::string>());
+            CHECK_FALSE(looksLikeCredential(n.get<std::string>()));
+        }
+    };
+    noCredential(doc.at("claude"));
     for (const auto& row : doc.at("claude").at("accounts")) {
         std::vector<std::string> rowKeys;
         for (const auto& [k, v] : row.items()) rowKeys.push_back(k);
@@ -416,7 +435,7 @@ TEST_CASE("Claude accounts: the project bar's account menu says the active accou
     CHECK(m.shown);
     CHECK(m.label == "Claude");
     CHECK(m.state == "No account");
-    CHECK(m.footer == std::string("Used by the assistant from the next update."));
+    CHECK(m.footer == std::string("The assistant runs on this account."));
     CHECK_FALSE(ui::shell::accountMenuFrom(accounts, true).shown); // manual-only: no agents, no menu
 
     const auto a = accounts.add("Personal");
