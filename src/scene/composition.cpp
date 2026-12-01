@@ -1,3 +1,4 @@
+#include "api/open_for_write.hpp"
 #include "scene/composition.hpp"
 
 #include "scene/ecology_lights.hpp"
@@ -15842,13 +15843,9 @@ void applyNodeEdits(nlohmann::json& sceneDoc, const nlohmann::json& edits) {
 }
 
 Result<void> Composition::saveFile(const std::filesystem::path& path) const {
-    std::ofstream out(path);
-    if (!out) {
-        return fail("cannot write scene file '{}'", path.string());
-    }
-    out << toJson().dump(2) << '\n';
-    if (!out) {
-        return fail("failed writing scene file '{}'", path.string());
+    // 113 (B): an exclusive temp and a rename -- a link at `path` is replaced, never written through
+    if (auto r = api::writeFileAtomic(path, toJson().dump(2) + "\n"); !r) {
+        return fail("cannot write scene file '{}': {}", path.string(), r.error().message);
     }
     return {};
 }

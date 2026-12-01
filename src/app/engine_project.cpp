@@ -3,6 +3,7 @@
 // relinking both directions share. Split from engine.cpp (QA pass 2); the members are declared in engine.hpp.
 
 #include "app/engine.hpp"
+#include "api/open_for_write.hpp"
 #include "api/version.hpp"
 #include "audio/capture_coreaudio.hpp"
 #include "app/project_paths.hpp"
@@ -1388,13 +1389,9 @@ std::size_t Engine::dropPinnedOverrides() {
 
 Result<void> Engine::writeProjectCopy(const std::filesystem::path& path) {
     const nlohmann::json doc = projectDocumentImpl(path, true);
-    std::ofstream out(path);
-    if (!out) {
-        return fail("cannot write '{}'", path.string());
-    }
-    out << doc.dump(2) << '\n';
-    if (!out) {
-        return fail("could not finish writing '{}'", path.string());
+    // 113 (B): an exclusive temp and a rename -- a link at `path` is replaced, never written through
+    if (auto r = api::writeFileAtomic(path, doc.dump(2) + "\n"); !r) {
+        return std::unexpected(r.error());
     }
     return {};
 }
@@ -1455,14 +1452,9 @@ Result<void> Engine::saveProject(const std::filesystem::path& path, const Projec
         }
     }
     nlohmann::json doc = projectDocument(path);
-    std::ofstream out(path);
-    if (!out) {
-        return fail("cannot write '{}'", path.string());
-    }
-    out << doc.dump(2) << '\n';
-    out.close();
-    if (!out) {
-        return fail("could not finish writing '{}'", path.string());
+    // 113 (B): an exclusive temp and a rename -- a link at `path` is replaced, never written through
+    if (auto r = api::writeFileAtomic(path, doc.dump(2) + "\n"); !r) {
+        return std::unexpected(r.error());
     }
     projectPath_ = path;
     // What is now on disk, in the shape the comparison uses. `doc` is the bytes that were just
@@ -3157,11 +3149,9 @@ Result<void> Engine::bundleInto(const std::filesystem::path& projectFile,
                 return std::unexpected(r.error());
             }
         }
-        std::ofstream out(dest);
-        if (!out) {
-            return fail("cannot write '{}'", dest.string());
+        if (auto r = api::writeFileAtomic(dest, doc.dump(2) + "\n"); !r) { // 113
+            return std::unexpected(r.error());
         }
-        out << doc.dump(2) << '\n';
         return dest;
     };
 
@@ -3233,11 +3223,9 @@ Result<void> Engine::bundleInto(const std::filesystem::path& projectFile,
             }
         }
     }
-    std::ofstream out(projectFile);
-    if (!out) {
-        return fail("cannot write '{}'", projectFile.string());
+    if (auto r = api::writeFileAtomic(projectFile, doc.dump(2) + "\n"); !r) { // 113
+        return std::unexpected(r.error());
     }
-    out << doc.dump(2) << '\n';
     log::info("bundle written to '{}': {} file(s) beside '{}'", assetsDir.string(), placed.size(),
               projectFile.filename().string());
     return {};
