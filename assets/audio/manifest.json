@@ -122,6 +122,7 @@
   },
   {
    "name": "lab-groove-120",
+   "build": true,
    "file": "audio/lab-groove-120.wav",
    "command": "python3 tools/make_test_audio.py assets/audio/lab-groove-120.wav --seconds 60",
    "seconds": 60.0,
