@@ -24,6 +24,7 @@ The 115 Stage A spike measured the textbook ORCA failure. When opposing dense fl
    - The first approaching agent, in agent order, sets the first direction.
    - The direction switches when the other side has someone waiting and either nobody admitted is still approaching, or the admitted direction has held the door for `slice` seconds.
    - Every count is per step, so there is no clock in it.
+   - `slice` defaults to 5 s, the best of the tuning sweep (below).
 3. **A held agent waits beside the door, not in front of it.** It stands `holdBack` metres from the door and off its axis, so the admitted flow has a corridor through.
    - Waiting is not counted as being wedged, so it triggers no replans.
    - An agent already in the doorway always finishes crossing.
@@ -33,3 +34,12 @@ The 115 Stage A spike measured the textbook ORCA failure. When opposing dense fl
 
 - Portals are authored. Detecting narrow navmesh edges automatically is a later item.
 - A portal inside a dense crowd still lets waiting bodies drift. The hold point is a preference that ORCA resolves, not a wall.
+
+## What was tried against 401's stuck time (2026-11-30 to 2026-12-01)
+
+401 (200 agents, 180 s) leaves 70-79 stuck agent-seconds: bodies of the admitted direction compressing at the door. One-way flow through the same door without a portal leaves 197.4 at 200 agents (303) and 19.3 at 100 (302). Nothing below was kept.
+
+- **Tuning sweep**, 12 combinations of `slice` {8, 5} x a doorway-clear switch guard {off, 1 m} x a headway speed cap {off, 0.4 s, 0.8 s}. With neither guard, `slice` 8 gave 78.6 and `slice` 5 gave 70.0, all 200 arriving. The headway cap jammed the admitted queue (57-195 of 200 arrived, 1092-7711 stuck). The doorway-clear guard stalled the switch (2 or 0 switches, 448 or more stuck).
+- **Turnstile v1**: at most K = 6 admitted, everyone else at queue points in lanes square in front of the door. Everyone coming through walked into the other side's block: 71 of 200 by 120 s, 274.7 stuck, 19951 agent-seconds not moving (held + queued + stuck).
+- **Turnstile v2**: the same, with the lanes along the wall on both flanks and a corridor at the door. The queue was orderly but the admission rate starved the door: 52 of 200 by 120 s, 244.8 stuck, 24749 not moving.
+
