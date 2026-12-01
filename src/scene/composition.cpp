@@ -9278,10 +9278,7 @@ void Composition::driveNavigatedCrowd(double seconds) {
             colour = glm::vec4(1.0f, 0.5f, 0.0f, 1.0f); // wedged
         }
         if (mode == crowd::AgentMode::Moving && st.heldAt[i] >= 0) {
-            colour = glm::vec4(1.0f, 0.9f, 0.6f, 1.0f); // ADR-2224: held -- the other direction has the door
-        }
-        if (mode == crowd::AgentMode::Moving && st.queuedAt[i] >= 0) {
-            colour = glm::vec4(0.75f, 0.45f, 1.0f, 1.0f); // ADR-2224: queued -- its turn, waiting to be admitted
+            colour = glm::vec4(1.0f, 0.9f, 0.6f, 1.0f); // ADR-2224: waiting its turn at a portal
         }
         const auto seg = [&](glm::vec3 a, glm::vec3 b, glm::vec4 c) {
             crowdDebugPoints_.push_back(a);
