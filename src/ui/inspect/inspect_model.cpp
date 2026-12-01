@@ -168,6 +168,13 @@ void InspectModel::updateSubject(Clock::time_point now, const Visible& visible) 
                 cache_.read(tool::asset_get, json{{"id", nodeFacts_->asset}}, session::Refetch::OnScene);
             if (nodeAssetMemo_.take(a, cache_.key())) {
                 nodeAsset_ = parseAssetDetail(*a.value);
+            } else if (a.error && !nodeAsset_) {
+                // Refused: the node's own path is still a fact, resolved as the scene names it.
+                std::filesystem::path p(nodeFacts_->asset);
+                if (p.is_relative()) {
+                    p = std::filesystem::path(store_->session.project.folder) / p;
+                }
+                nodeAsset_ = assetDetailWithout(resolve(p).string(), nullptr, a.error->message);
             }
         }
         const session::ReadCache::Read m = cache_.read(
@@ -188,6 +195,8 @@ void InspectModel::updateSubject(Clock::time_point now, const Visible& visible) 
         assetDetailError_ = r.error;
         if (assetDetailMemo_.take(r, cache_.key())) {
             assetDetail_ = parseAssetDetail(*r.value);
+        } else if (r.error && !assetDetail_) {
+            assetDetail_ = assetDetailWithout(subject.id, assetsKnown_ ? &assets_ : nullptr, r.error->message);
         }
         // Used-by, the gated fallback (A3 4.6 rule 5): one document.get per scene revision, only while this detail is
         // open, never during a show. Replaced by `scene.find_nodes {asset}` when the engine has it (U-A3-1).

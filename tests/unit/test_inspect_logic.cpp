@@ -292,3 +292,33 @@ TEST_CASE("Go to's @ and # rows come from find_nodes and asset.search", "[ui][in
     CHECK(assets[0].id == "asset://project/models/a.glb");
     CHECK(assets[0].label == "a");
 }
+
+TEST_CASE("With a search the count names matches, not the catalogue; a refused asset.get keeps what is known",
+          "[ui][inspect][assets]") {
+    CHECK(assetCountLabel(3, 3, 2000, AssetScope::All, 200, true) == "3 match, of 2,000 visible");
+    CHECK(assetCountLabel(200, 200, 2000, AssetScope::All, 200, true) ==
+          "200 match, of 2,000 visible (the first 200: refine the search)");
+
+    AssetList list = parseAssetList(json{{"assets",
+                                          {{{"id", "/lib/models/m.glb"},
+                                            {"name", "m"},
+                                            {"type", "model"},
+                                            {"source", "builtin"},
+                                            {"path", "/lib/models/m.glb"}}}},
+                                         {"totalVisible", 1}});
+    const AssetDetail d = assetDetailWithout("/lib/models/m.glb", &list, "not inside a folder this session may read");
+    CHECK(d.type == "model");
+    CHECK(d.source == "builtin");
+    CHECK_FALSE(d.hasManifest);
+    bool refused = false;
+    bool claimedExternal = false;
+    for (const DetailLine& l : assetDetailLines(d)) {
+        refused = refused || (l.label == "asset.get" && l.value.find("not inside") != std::string::npos);
+        claimedExternal = claimedExternal || l.value == "external: no import record";
+    }
+    CHECK(refused);
+    CHECK_FALSE(claimedExternal); // it cannot know that, and does not say it
+    const AssetDetail bare = assetDetailWithout("/x/y.glb", nullptr, "");
+    CHECK(bare.name == "y");
+    CHECK(bare.type.empty());
+}

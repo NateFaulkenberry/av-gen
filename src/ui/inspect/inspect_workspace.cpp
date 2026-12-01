@@ -861,10 +861,11 @@ void InspectWorkspace::drawAssets() {
     }
     ImGui::SameLine();
     muted(model_.assetsKnown()
-              ? assetCountLabel(rows.size(), list.rows.size(), list.totalVisible, assetScope_, InspectModel::kAssetLimit)
+              ? assetCountLabel(rows.size(), list.rows.size(), list.totalVisible, assetScope_, InspectModel::kAssetLimit,
+                                !model_.assetsFor().empty())
               : std::string("Listing..."));
     // What the engine does not report yet (programme 115's asset root): said, never faked.
-    if (!list.pagingKnown && list.totalVisible && *list.totalVisible > list.rows.size()) {
+    if (!list.pagingKnown && list.rows.size() >= InspectModel::kAssetLimit) {
         muted("Paging past the first 200: not in this build.");
     }
     if (!model_.assetsError().empty()) {
