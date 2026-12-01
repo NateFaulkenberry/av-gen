@@ -8832,7 +8832,7 @@
       "domain": "view",
       "inputSchema": {
         "additionalProperties": false,
-        "properties": null,
+        "properties": {},
         "type": "object"
       },
       "mcpName": "view_get_state",
