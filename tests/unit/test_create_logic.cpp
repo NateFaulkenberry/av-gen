@@ -13,6 +13,8 @@
 //     coming back rebuilds the first project's rail from its journal, with nothing live left in it.
 
 #include "ui/workspace/create_logic.hpp"
+#include "ui/workspace/create_claude.hpp"
+#include "ui/workspace/create_thread_logic.hpp"
 
 #include "ai/control_plane.hpp"
 #include "integration/fake_claude_rig.hpp"
@@ -503,5 +505,94 @@ TEST_CASE("Create end to end: messages typed while an iteration runs go as the o
         }
     }
     CHECK(person == std::vector<std::string>{"make it foggier", "then brighter", "and slower"});
+    std::filesystem::remove_all(folder);
+}
+
+TEST_CASE("Create through the bound seam: a usage limit and a sign-in pause the iteration; stop keeps or undoes it",
+          "[ui][create][integration][c03]") {
+    REQUIRE(claude::bound());
+    app::Engine engine{app::EngineMode::Offline};
+    REQUIRE(engine.loadComposition(std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json")
+                .has_value());
+    app::JobSystem jobs{2};
+    fake::Rig rig;
+    ai::ControlPlane plane(engine, &jobs);
+    rig.apply(plane, "acc-studio");
+    rig.script(std::vector<fake::Turn>{
+        fake::Turn{"Thickening the fog.",
+                   {fake::Call{"c1", "parameter.set", json{{"path", "scene/volumeDensity"}, {"value", 0.2}}}},
+                   {},
+                   json{{"rateLimit", json{{"status", "allowed_warning"}, {"rateLimitType", "seven_day"},
+                                           {"utilization", 0.97}, {"resetsAt", 1796544000}}}}},
+        fake::Turn{{}, {}, {}, json{{"limit", json{{"resetsAt", 1796544000}, {"rateLimitType", "seven_day"}}}}},
+        fake::Turn{{}, {}, {}, json{{"authFailure", true}}},
+    });
+    ui::studio::StudioStore store;
+    CreateModel model("s-pause");
+    model.plane = &plane;
+    model.store = &store;
+    const auto now = std::chrono::system_clock::now();
+    const auto folder = scratchFolder("pause");
+    store.applyInfo(openProject(folder));
+    model.update(now);
+    const auto settle = [&](const std::shared_ptr<ai::AgentTask>& t) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{20};
+        while (!t->finished() && t->state() != ai::TaskState::Paused && std::chrono::steady_clock::now() < deadline) {
+            plane.pump();
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+        plane.pump();
+    };
+
+    // 1. A usage limit mid-iteration: Paused, its reason copied through the seam, the usage in memory.
+    REQUIRE(model.submit("make it foggier", now));
+    const auto task = model.log().newest()->task;
+    settle(task);
+    REQUIRE(task->state() == ai::TaskState::Paused);
+    model.update(now);
+    CHECK(statusOf(*model.log().newest()) == IterationStatus::Paused);
+    CHECK(model.composerFacts(true).taskRunning); // a paused iteration holds the plane: Send queues
+    const auto pause = claude::pauseOf(*task);
+    REQUIRE(pause);
+    CHECK(pause->reason == claude::Pause::Reason::UsageLimit);
+    CHECK(pause->account == "acc-studio");
+    CHECK(pause->rateLimitType == "seven_day");
+    const auto usage = claude::usage(&plane, {}, "acc-studio");
+    REQUIRE(usage);
+    CHECK(usage->status == "rejected");
+    CHECK(claude::activeAccount(plane) == "acc-studio");
+    HeaderFacts hf;
+    hf.configured = true;
+    hf.projectOpen = true;
+    hf.newest = model.log().newest();
+    hf.pause = pause;
+    CHECK(headerFor(hf).chip == "Paused: usage limit");
+    const LimitBanner b = limitBannerFor(pause, {{"acc-studio", "Studio", true, true}, {"acc-home", "Personal", true, false}},
+                                         false, {});
+    REQUIRE(b.switchTo.size() == 1);
+    CHECK(b.title.find("Studio reached its weekly limit") == 0);
+
+    // 2. Stop and keep: the iteration ends and nothing more is paused.
+    REQUIRE(claude::stop(plane, true));
+    settle(task);
+    CHECK(task->finished());
+    model.update(now);
+    CHECK_FALSE(claude::pauseOf(*task));
+
+    // 3. Not signed in: Paused for a sign-in.
+    REQUIRE(model.submit("then brighter", now));
+    const auto second = model.log().newest()->task;
+    settle(second);
+    REQUIRE(second->state() == ai::TaskState::Paused);
+    const auto signIn = claude::pauseOf(*second);
+    REQUIRE(signIn);
+    CHECK(signIn->reason == claude::Pause::Reason::SignIn);
+    hf.newest = model.log().newest();
+    hf.pause = signIn;
+    CHECK(headerFor(hf).chip == "Sign-in needed");
+    REQUIRE(claude::stop(plane, false)); // stop and undo
+    settle(second);
+    CHECK(second->finished());
+    CHECK_FALSE(claude::resume(plane)); // nothing is paused now
     std::filesystem::remove_all(folder);
 }

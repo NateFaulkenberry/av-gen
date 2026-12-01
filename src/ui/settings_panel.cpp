@@ -548,7 +548,7 @@ void SettingsPanel::drawClaude() {
     if (const cl::AccountRecord* active = cs.find(cs.activeAccount); active != nullptr) {
         ImGui::TextWrapped("Active: %s. %s", active->label.c_str(), cl::kActiveNotUsedYet);
     } else {
-        ImGui::TextDisabled("No active account. %s", cl::kActiveNotUsedYet);
+        ImGui::TextDisabled("No active account. %s", cl::kNoActiveAccount);
     }
     ImGui::TextDisabled("Signing in happens in your browser, with Anthropic. Studio never sees or keeps your password "
                         "or a token: Claude Code keeps each account's sign-in in that account's own folder.");

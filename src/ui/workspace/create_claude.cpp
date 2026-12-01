@@ -1,26 +1,80 @@
 #include "ui/workspace/create_claude.hpp"
 
+#include "ai/claude_usage.hpp"
 #include "ai/control_plane.hpp"
 
-// This build's control plane predates U-20: no Paused state, no summary, no usage. Every answer is "nothing".
+#include <map>
+
+// Bound to U-20 and its follow-ups (the Claude accounts plan, section 14): TaskState::Paused and TaskPause,
+// AgentTask::contextSummarised, ControlPlane::resumeCurrentTask / stopCurrentTask / rateLimits / claude(), and the
+// usage files ai/claude_usage writes.
 
 namespace avgen::ui::workspace::claude {
 
-bool bound() { return false; }
+namespace {
 
-std::optional<Pause> pauseOf(const ai::AgentTask& /*task*/) { return std::nullopt; }
+Usage fromInfo(const std::string& account, const ai::RateLimitInfo& info, std::string seenAt) {
+    Usage u;
+    u.account = account;
+    u.status = info.status;
+    u.resetsAt = info.resetsAt;
+    u.rateLimitType = info.rateLimitType;
+    u.utilization = info.utilization;
+    u.seenAt = std::move(seenAt);
+    return u;
+}
 
-bool contextSummarised(const ai::AgentTask& /*task*/) { return false; }
+} // namespace
 
-std::string activeAccount(const ai::ControlPlane& /*plane*/) { return {}; }
+bool bound() { return true; }
 
-bool resume(ai::ControlPlane& /*plane*/) { return false; }
+std::optional<Pause> pauseOf(const ai::AgentTask& task) {
+    if (task.state() != ai::TaskState::Paused) {
+        return std::nullopt;
+    }
+    Pause out;
+    if (const std::optional<ai::TaskPause> p = task.pause()) {
+        out.reason = p->reason == ai::TaskPause::Reason::SignIn ? Pause::Reason::SignIn : Pause::Reason::UsageLimit;
+        out.account = p->account;
+        out.message = p->message;
+        out.resetsAt = p->resetsAt;
+        out.rateLimitType = p->rateLimitType;
+        out.cutOff = p->cutOff;
+    }
+    return out;
+}
 
-bool stop(ai::ControlPlane& /*plane*/, bool /*keepChanges*/) { return false; }
+bool contextSummarised(const ai::AgentTask& task) { return task.contextSummarised(); }
 
-std::optional<Usage> usage(const ai::ControlPlane* /*plane*/, const std::filesystem::path& /*prefsDir*/,
-                           const std::string& /*account*/) {
-    return std::nullopt;
+std::string activeAccount(const ai::ControlPlane& plane) { return plane.claude().account; }
+
+bool resume(ai::ControlPlane& plane) { return plane.resumeCurrentTask(); }
+
+bool stop(ai::ControlPlane& plane, bool keepChanges) { return plane.stopCurrentTask(keepChanges); }
+
+std::optional<Usage> usage(const ai::ControlPlane* plane, const std::filesystem::path& prefsDir,
+                           const std::string& account) {
+    if (account.empty()) {
+        return std::nullopt;
+    }
+    std::filesystem::path dir = prefsDir.empty() ? std::filesystem::path{} : prefsDir / "claude" / "usage";
+    if (plane != nullptr) {
+        const std::map<std::string, ai::RateLimitInfo> limits = plane->rateLimits();
+        if (const auto it = limits.find(account); it != limits.end()) {
+            return fromInfo(account, it->second, {});
+        }
+        if (const ai::ClaudeSetup setup = plane->claude(); !setup.usageDir.empty()) {
+            dir = setup.usageDir;
+        }
+    }
+    if (dir.empty()) {
+        return std::nullopt;
+    }
+    auto read = ai::readClaudeUsage(dir, account);
+    if (!read) {
+        return std::nullopt; // none seen yet (or not readable): the meter says so
+    }
+    return fromInfo(account, read->info, read->seenAt);
 }
 
 } // namespace avgen::ui::workspace::claude

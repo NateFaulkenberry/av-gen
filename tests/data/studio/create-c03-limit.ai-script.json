@@ -1,0 +1,29 @@
+{
+  "turns": [
+    {
+      "text": "Routing the bass to the fog first.",
+      "toolCalls": [
+        {
+          "id": "c1",
+          "name": "parameter.set",
+          "arguments": {
+            "path": "scene/volumeDensity",
+            "value": 0.14
+          }
+        }
+      ],
+      "rateLimit": {
+        "status": "allowed_warning",
+        "rateLimitType": "seven_day",
+        "utilization": 0.97,
+        "resetsAt": 1796544000
+      }
+    },
+    {
+      "limit": {
+        "resetsAt": 1796544000,
+        "rateLimitType": "seven_day"
+      }
+    }
+  ]
+}

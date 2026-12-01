@@ -22,6 +22,7 @@ IterationStatus statusOf(ai::TaskState state, const ai::TaskOutcome& outcome) {
     case ai::TaskState::Failed: return IterationStatus::Failed;
     case ai::TaskState::Cancelled: return IterationStatus::Stopped;
     case ai::TaskState::Rejected: return IterationStatus::Declined;
+    case ai::TaskState::Paused: return IterationStatus::Paused;
     default: break;
     }
     (void)outcome;

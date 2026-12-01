@@ -1,0 +1,13 @@
+{
+  "turns": [
+    {
+      "text": "Done: the fog is a little thicker.",
+      "rateLimit": {
+        "status": "allowed_warning",
+        "rateLimitType": "seven_day",
+        "utilization": 0.82,
+        "resetsAt": 1796544000
+      }
+    }
+  ]
+}
