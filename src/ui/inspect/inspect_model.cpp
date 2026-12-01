@@ -1,5 +1,6 @@
 #include "ui/inspect/inspect_model.hpp"
 
+#include "scene/scene_types.hpp"
 #include "ui/session/tool_ids.gen.hpp"
 
 #include <utility>
@@ -108,8 +109,17 @@ void InspectModel::updateOutline(const Visible& visible) {
                     continue;
                 }
                 LightRow row;
-                row.name = l.value("name", std::string{});
-                row.type = l.value("type", std::string{});
+                if (auto n = l.find("name"); n != l.end() && n->is_string()) {
+                    row.name = n->get<std::string>();
+                }
+                // lighting.list reports the type as PunctualLight::Type's number.
+                if (auto t = l.find("type"); t != l.end()) {
+                    if (t->is_string()) {
+                        row.type = t->get<std::string>();
+                    } else if (t->is_number_integer() && t->get<int>() >= 0 && t->get<int>() <= 6) {
+                        row.type = scene::lightTypeName(static_cast<scene::PunctualLight::Type>(t->get<int>()));
+                    }
+                }
                 row.derived = !l.contains("parameters"); // an ecology or rig light has no parameters of its own
                 lights_.push_back(std::move(row));
             }
@@ -311,7 +321,10 @@ void InspectModel::updateFind(Clock::time_point now) {
         if (findCall_.result().success) {
             const json& r = findCall_.result().result;
             found_ = foundPrefix_ == '@' ? foundNodes(r) : foundAssets(r);
-            foundMatched_ = foundPrefix_ == '@' ? r.value("matched", found_.size()) : found_.size();
+            foundMatched_ = found_.size();
+            if (foundPrefix_ == '@' && r.contains("matched") && r["matched"].is_number_unsigned()) {
+                foundMatched_ = r["matched"].get<std::size_t>();
+            }
         } else {
             found_.clear();
             foundMatched_ = 0;
