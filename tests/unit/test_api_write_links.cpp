@@ -7,7 +7,11 @@
 #include "api/path_policy.hpp"
 #include "api/session.hpp"
 #include "app/engine.hpp"
+#include "assets/exr.hpp"
+#include "assets/image.hpp"
+#include "audio/audio_file.hpp"
 #include "support/gltf_fixture.hpp"
+#include "support/synth.hpp"
 #include "support/temp_dir.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -133,5 +137,41 @@ TEST_CASE("project.save refuses a linked project file; a linked scene file is re
     fs::create_symlink(rig.root / "outside" / "victim", scene);
     REQUIRE(rig.engine.saveComposition(scene).has_value());
     CHECK_FALSE(fs::is_symlink(fs::symlink_status(scene)));
+    CHECK(rig.victimUntouched());
+}
+
+TEST_CASE("asset.import of audio: a link planted at <project>/audio/<name> is replaced, never written through",
+          "[api][paths][security]") {
+    Rig rig("write_links_audio");
+    REQUIRE(rig.s->call("project.create", json{{"path", "P/P.json"}, {"scene", "empty"}}).success);
+    const fs::path dir = rig.root / "projects" / "P";
+    constexpr std::uint32_t rate = 48000;
+    const auto tone = audio::AudioFile::fromInterleaved(
+        testsupport::interleave(testsupport::sine(220.0f, rate, rate, 0.4f), 2), 2, rate);
+    REQUIRE(tone.writeWav(rig.root / "in" / "tone.wav").has_value());
+    fs::create_directories(dir / "audio");
+    fs::create_symlink(rig.root / "outside" / "victim", dir / "audio" / "tone.wav");
+    const auto r = rig.s->call("asset.import", json{{"file", (rig.root / "in" / "tone.wav").string()}});
+    INFO(r.toWire().dump());
+    CHECK(rig.victimUntouched());
+    if (r.success) {
+        CHECK_FALSE(fs::is_symlink(fs::symlink_status(dir / "audio" / "tone.wav")));
+    }
+}
+
+TEST_CASE("render outputs: a planted frame_000000.png or .exr link is replaced, never written through",
+          "[api][paths][security]") {
+    Rig rig("write_links_render");
+    const fs::path out = rig.root / "projects" / "renders";
+    fs::create_directories(out);
+    fs::create_symlink(rig.root / "outside" / "victim", out / "frame_000000.png");
+    const std::vector<std::uint8_t> rgba(4 * 4 * 4, 200);
+    REQUIRE(assets::writePng(out / "frame_000000.png", 4, 4, rgba).has_value());
+    CHECK_FALSE(fs::is_symlink(fs::symlink_status(out / "frame_000000.png")));
+    CHECK(rig.victimUntouched());
+    fs::create_symlink(rig.root / "outside" / "victim", out / "frame_000000.exr");
+    const std::vector<float> rgbaF(4 * 4 * 4, 0.5f);
+    REQUIRE(assets::writeExr(out / "frame_000000.exr", 4, 4, rgbaF).has_value());
+    CHECK_FALSE(fs::is_symlink(fs::symlink_status(out / "frame_000000.exr")));
     CHECK(rig.victimUntouched());
 }

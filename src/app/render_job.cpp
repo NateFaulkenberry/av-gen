@@ -1,3 +1,4 @@
+#include "api/open_for_write.hpp"
 #include "app/render_job.hpp"
 
 #include <fstream>
@@ -445,9 +446,8 @@ Result<void> RenderJob::start() {
         if (wantsId) {
             if (const scene::Composition* comp = engine_->composition()) {
                 materialManifest_ = materialManifest(comp->scene()).dump(2);
-                std::ofstream file(aovDir_ / "materials.json");
-                file << materialManifest_ << "\n";
-                if (!file) {
+                // 113's final read (2): an exclusive temp and a rename, never through a link in the output folder
+                if (auto w = api::writeFileAtomic(aovDir_ / "materials.json", materialManifest_ + "\n"); !w) {
                     return avgen::fail("cannot write '{}'", (aovDir_ / "materials.json").string());
                 }
                 log::info("render: wrote materials.json ({} object(s)) beside the id AOV",
@@ -713,9 +713,7 @@ Result<void> RenderJob::writePostStages() {
     }
     manifest["stages"] = std::move(stages);
     const std::filesystem::path path = settings_.postStages / fmt::format("frame_{:06d}.stages.json", rendered_);
-    std::ofstream file(path);
-    file << manifest.dump(1);
-    if (!file) {
+    if (auto w = api::writeFileAtomic(path, manifest.dump(1)); !w) { // 113's final read (2)
         return avgen::fail("cannot write '{}'", path.string());
     }
     log::info("render: wrote {} post stage(s) for frame {} to '{}'", capture.stages.size(), rendered_,
@@ -1107,10 +1105,7 @@ Result<void> RenderJob::finish() {
                 if (!unstable.is_discarded()) {
                     unstable["stable"] = false;
                     unstable["reason"] = "the scene's object set changed during the render";
-                    std::ofstream file(aovDir_ / "materials.json");
-                    file << unstable.dump(2) << "\n";
-                    file.close();
-                    if (!file) {
+                    if (!api::writeFileAtomic(aovDir_ / "materials.json", unstable.dump(2) + "\n")) { // 113
                         // CA-017: the stable manifest would stay beside frames it does not describe
                         fail("cannot rewrite '" + (aovDir_ / "materials.json").string() + "' as UNSTABLE");
                     }

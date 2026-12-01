@@ -113,4 +113,32 @@ Result<void> copyFileAtomic(const fs::path& from, const fs::path& target) {
     });
 }
 
+Result<void> publishViaTemp(const fs::path& target, const std::function<Result<void>(const fs::path&)>& write) {
+    fs::path temp;
+    // An empty exclusive temp first (its name is then known and it is ours), the writer fills it by path.
+    if (auto r = publish(target.parent_path() / ("." + target.filename().string() + ".stage"),
+                         [](const auto&) -> Result<void> { return {}; });
+        !r) {
+        return r;
+    }
+    temp = target.parent_path() / ("." + target.filename().string() + ".stage");
+    // `temp` is now a regular file we created through mkstemp + rename (a link at that name was replaced).
+    if (auto r = write(temp); !r) {
+        std::error_code ec;
+        fs::remove(temp, ec);
+        return r;
+    }
+    std::error_code ec;
+    if (fs::is_symlink(fs::symlink_status(temp, ec))) { // the writer must have written the file we made
+        fs::remove(temp, ec);
+        return fail("cannot write '{}': the staging file was replaced", target.string());
+    }
+    if (::rename(temp.c_str(), target.c_str()) != 0) {
+        const int err = errno;
+        fs::remove(temp, ec);
+        return fail("cannot write '{}': {}", target.string(), std::strerror(err));
+    }
+    return {};
+}
+
 } // namespace avgen::api

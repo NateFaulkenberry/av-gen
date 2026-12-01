@@ -1,3 +1,4 @@
+#include "api/open_for_write.hpp"
 #include "assets/exr.hpp"
 
 #include <tinyexr.h>
@@ -31,13 +32,16 @@ Result<void> writeExr(const std::filesystem::path& path, std::uint32_t width, st
         return fail("writeExr: expected {} floats for {}x{} RGBA, got {}", static_cast<std::size_t>(width) * height * 4,
                     width, height, rgba.size());
     }
-    const char* err = nullptr;
-    const int ret = SaveEXR(rgba.data(), static_cast<int>(width), static_cast<int>(height), 4, half ? 1 : 0,
-                            path.string().c_str(), &err);
-    if (ret != TINYEXR_SUCCESS) {
-        return fail("cannot write '{}': {} (tinyexr {})", path.string(), takeError(err, "unknown error"), ret);
-    }
-    return {};
+    // 113's final read (2): tinyexr writes by path, so into an exclusive temp this build made, then a rename.
+    return api::publishViaTemp(path, [&](const std::filesystem::path& temp) -> Result<void> {
+        const char* err = nullptr;
+        const int ret = SaveEXR(rgba.data(), static_cast<int>(width), static_cast<int>(height), 4, half ? 1 : 0,
+                                temp.string().c_str(), &err);
+        if (ret != TINYEXR_SUCCESS) {
+            return fail("cannot write '{}': {} (tinyexr {})", path.string(), takeError(err, "unknown error"), ret);
+        }
+        return {};
+    });
 }
 
 Result<scene::TextureData> readExr(const std::filesystem::path& path) {
@@ -131,7 +135,18 @@ Result<void> writeExrLayers(const std::filesystem::path& path, std::uint32_t wid
     header.compression_type = TINYEXR_COMPRESSIONTYPE_ZIP;
 
     const char* err = nullptr;
-    const int rc = SaveEXRImageToFile(&image, &header, path.string().c_str(), &err);
+    // 113's final read (2): into an exclusive temp this build made, then a rename
+    int rc = TINYEXR_SUCCESS;
+    const auto published = api::publishViaTemp(path, [&](const std::filesystem::path& temp) -> Result<void> {
+        rc = SaveEXRImageToFile(&image, &header, temp.string().c_str(), &err);
+        if (rc != TINYEXR_SUCCESS) {
+            return fail("tinyexr {}", rc); // the temp is removed; the message is built below from `err`
+        }
+        return {};
+    });
+    if (!published && rc == TINYEXR_SUCCESS) {
+        return std::unexpected(published.error());
+    }
     if (rc != TINYEXR_SUCCESS) {
         const std::string message = err != nullptr ? err : "unknown error";
         FreeEXRErrorMessage(err);
