@@ -19,6 +19,12 @@
 //   {"v":1,"type":"outcome","iteration":"s-.../task-3","state":"completed","summary":"...","error":"",
 //    "toolCalls":4,"modelTurns":2,"rolledBack":false,"transaction":{"changedTargets":["scene/volumeDensity"]},
 //    "usage":{"in":1200,"out":310},"at":"..."}
+//   {"v":1,"type":"message","id":"s-.../task-3/p1","iteration":"s-.../task-3","role":"person","text":"...","at":"..."}
+//
+// A `message` (ADR-2360, C0.3) is one row of the Create thread: what the person typed, or what the session returned
+// (the orchestrator's closing words), verbatim. `role` is "person" or "orchestrator"; `iteration` names the iteration
+// the message went with (a person's) or came from (the orchestrator's). Ids are `<iteration id>/p<k>` and
+// `<iteration id>/o`, so a message is written once per iteration and a restated one supersedes.
 //
 // Ids are per Studio run for now: a run token (`s-<UTC start>-<pid>`) and the control plane's task id. Unique job ids,
 // provenance and the transaction's whole `affected` block arrive with API level 3 and the control-plane change U-8;
@@ -81,6 +87,17 @@ struct JournalSession {
     std::string at;
 };
 
+// One row of the Create thread (C0.3): a person's message or the orchestrator's, verbatim.
+struct JournalMessage {
+    std::string id;
+    std::string iteration; // the iteration it went with (person) or came from (orchestrator); may be empty
+    std::string role;      // "person" or "orchestrator"
+    std::string text;
+    std::string at;
+    nlohmann::json raw;
+};
+[[nodiscard]] bool knownMessageRole(std::string_view role);
+
 struct JournalReadReport {
     std::size_t lines = 0;          // non-empty lines seen
     std::size_t records = 0;        // records folded in
@@ -96,6 +113,7 @@ struct JournalState {
     std::vector<JournalIteration> iterations; // in the order each id first appeared (oldest first)
     std::optional<JournalSession> session;    // the last `session` record
     JournalReadReport report;
+    std::vector<JournalMessage> messages;     // C0.3: the thread's messages, in the order each id first appeared
     [[nodiscard]] int lastNumber() const;     // the highest `n`, 0 when none
     [[nodiscard]] const JournalIteration* find(std::string_view id) const;
 };
@@ -119,6 +137,9 @@ struct JournalState {
 // iteration's request and outcome (state, summary, error, what changed), oldest first, at most `cap` bytes: the oldest
 // are dropped first. Plain text; never a credential (the journal holds none).
 [[nodiscard]] std::string journalPrimer(const JournalState& journal, std::size_t cap = 8000);
+
+[[nodiscard]] nlohmann::json messageRecord(const JournalMessage& message);
+[[nodiscard]] std::optional<JournalMessage> parseMessage(const nlohmann::json& record);
 
 [[nodiscard]] std::string journalTime(std::chrono::system_clock::time_point t);
 // The run token ids are prefixed with: `s-<UTC yyyymmddThhmmssZ>-<pid>`.
