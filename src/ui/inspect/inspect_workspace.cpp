@@ -45,9 +45,14 @@ void heading(std::string_view text) {
 }
 
 // A fact row: the label muted, the value beside it, wrapped.
+// The value column: 150 px, or past a longer label.
+float valueColumn(std::string_view label) {
+    return std::max(150.0f, ImGui::CalcTextSize(label.data(), label.data() + label.size()).x + 12.0f);
+}
+
 void fact(std::string_view label, std::string_view value) {
     muted(label);
-    ImGui::SameLine(150.0f);
+    ImGui::SameLine(valueColumn(label));
     ImGui::PushTextWrapPos(0.0f);
     ImGui::TextUnformatted(value.data(), value.data() + value.size());
     ImGui::PopTextWrapPos();
@@ -55,7 +60,7 @@ void fact(std::string_view label, std::string_view value) {
 
 void notInBuild(std::string_view label) {
     muted(label);
-    ImGui::SameLine(150.0f);
+    ImGui::SameLine(valueColumn(label));
     ImGui::PushStyleColor(ImGuiCol_Text, palette().textDisabled);
     ImGui::TextUnformatted("not in this build");
     ImGui::PopStyleColor();
