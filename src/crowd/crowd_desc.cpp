@@ -13,6 +13,17 @@ const char* commandKindName(CommandKind kind) {
     case CommandKind::Goto: return "goto";
     case CommandKind::Wander: return "wander";
     case CommandKind::Hold: return "hold";
+    case CommandKind::Formation: return "formation";
+    }
+    return "?";
+}
+
+const char* formationShapeName(FormationShape shape) {
+    switch (shape) {
+    case FormationShape::Line: return "line";
+    case FormationShape::Column: return "column";
+    case FormationShape::Wedge: return "wedge";
+    case FormationShape::Cluster: return "cluster";
     }
     return "?";
 }
@@ -194,8 +205,32 @@ Result<CrowdDesc> crowdFromJson(const json& j) {
             e.command = CommandKind::Wander;
         } else if (cmd == "hold") {
             e.command = CommandKind::Hold;
+        } else if (cmd == "formation") {
+            e.command = CommandKind::Formation;
         } else {
-            return fail("crowd: unknown command '{}' (goto, wander, hold)", cmd);
+            return fail("crowd: unknown command '{}' (goto, wander, hold, formation)", cmd);
+        }
+        if (s.contains("formation")) {
+            if (e.command != CommandKind::Formation) {
+                return fail("crowd: 'formation' at {} s belongs to the formation command", e.at);
+            }
+            const json& f = s.at("formation");
+            if (!f.is_object()) {
+                return fail("crowd: formation must be an object {shape, spacing}");
+            }
+            const std::string shape = f.value("shape", std::string("line"));
+            if (shape == "line") {
+                e.shape = FormationShape::Line;
+            } else if (shape == "column") {
+                e.shape = FormationShape::Column;
+            } else if (shape == "wedge") {
+                e.shape = FormationShape::Wedge;
+            } else if (shape == "cluster") {
+                e.shape = FormationShape::Cluster;
+            } else {
+                return fail("crowd: unknown formation shape '{}' (line, column, wedge, cluster)", shape);
+            }
+            e.spacing = std::clamp(f.value("spacing", e.spacing), 0.5f, 10.0f);
         }
         if (s.contains("points")) {
             auto pts = pointsOf(s.at("points"), "schedule[].points");
@@ -323,6 +358,9 @@ json crowdToJson(const CrowdDesc& d) {
         }
         if (e.command == CommandKind::Wander) {
             o["dwell"] = json::array({e.dwellMin, e.dwellMax});
+        }
+        if (e.command == CommandKind::Formation) {
+            o["formation"] = {{"shape", formationShapeName(e.shape)}, {"spacing", e.spacing}};
         }
         schedule.push_back(std::move(o));
     }

@@ -166,6 +166,15 @@ void CrowdWorld::reset() {
     s.portalActive.assign(desc_.portals.size(), 0);
     s.portalSliceStart.assign(desc_.portals.size(), 0);
     s.portalSwitches.assign(desc_.portals.size(), 0);
+    const std::size_t ng = desc_.groups.size();
+    s.formEntry.assign(ng, -1);
+    s.formAnchor.assign(ng, glm::vec2(0.0f));
+    s.formHeading.assign(ng, glm::vec2(0.0f, 1.0f));
+    s.formVel.assign(ng, glm::vec2(0.0f));
+    s.formPath.assign(ng, {});
+    s.formCursor.assign(ng, 0);
+    s.formDone.assign(ng, 0);
+    s.formSlot.assign(n, -1);
     s.anchorStep.assign(n, 0);
     s.mode.assign(n, AgentMode::Idle);
     s.hasFace.assign(n, 0);
@@ -211,6 +220,35 @@ void CrowdWorld::reset() {
     }
 }
 
+glm::vec2 CrowdWorld::formationSlot(const ScheduleEntry& e, std::size_t j, std::size_t count, glm::vec2 anchor,
+                                    glm::vec2 heading) {
+    const float s = e.spacing;
+    const float fj = static_cast<float>(j);
+    glm::vec2 local(0.0f); // x: to the right of the heading, y: along it
+    switch (e.shape) {
+    case FormationShape::Line:
+        local = glm::vec2((fj - 0.5f * static_cast<float>(count - 1)) * s, 0.0f);
+        break;
+    case FormationShape::Column:
+        local = glm::vec2(((j & 1u) != 0 ? 0.5f : -0.5f) * s, -static_cast<float>(j / 2) * s);
+        break;
+    case FormationShape::Wedge: {
+        const float row = static_cast<float>((j + 1) / 2);
+        const float side = j == 0 ? 0.0f : ((j & 1u) != 0 ? -1.0f : 1.0f);
+        local = glm::vec2(side * row * 0.75f * s, -row * 0.75f * s);
+        break;
+    }
+    case FormationShape::Cluster: {
+        const float r = j == 0 ? 0.0f : 0.55f * s * std::sqrt(fj);
+        const float a = 2.39996323f * fj;
+        local = r * glm::vec2(std::cos(a), std::sin(a));
+        break;
+    }
+    }
+    const glm::vec2 right(heading.y, -heading.x);
+    return anchor + right * local.x + heading * local.y;
+}
+
 void CrowdWorld::applySchedule(std::int64_t k) {
     while (state_.scheduleCursor < desc_.schedule.size() && scheduleStep_[state_.scheduleCursor] <= k) {
         assignCommand(state_.scheduleCursor, k);
@@ -227,6 +265,14 @@ void CrowdWorld::assignCommand(std::size_t entryIndex, std::int64_t k) {
     }
     const std::size_t gi = static_cast<std::size_t>(git - desc_.groups.begin());
     const std::vector<std::size_t>& members = members_[gi];
+    state_.formEntry[gi] = -1;
+    for (const std::size_t i : members) {
+        state_.formSlot[i] = -1;
+    }
+    if (e.command == CommandKind::Formation) {
+        assignFormation(entryIndex, gi, k);
+        return;
+    }
     // Which slot each member takes. For an area: the members nearest it take the slots deepest into
     // it, so the first to arrive walk to the back and nobody has to squeeze past a standing crowd.
     // A pure function of the state at the command (positions), ties broken by member order.
@@ -283,6 +329,162 @@ void CrowdWorld::assignCommand(std::size_t entryIndex, std::int64_t k) {
         state_.mode[i] = AgentMode::Departing;
         state_.departAt[i] =
             k + static_cast<std::int64_t>(std::floor(hash01(git->seed, entryIndex, m, 3) * e.stagger * kStepsPerSecond));
+    }
+}
+
+// ADR-2225: a formation command. The anchor starts at the members' centroid and gets one route to the destination;
+// slot j goes to the nearest member not yet placed (ties: member order), a pure function of the positions now.
+void CrowdWorld::assignFormation(std::size_t entryIndex, std::size_t gi, std::int64_t k) {
+    const ScheduleEntry& e = desc_.schedule[entryIndex];
+    const GroupDesc& g = desc_.groups[gi];
+    const std::vector<std::size_t>& members = members_[gi];
+    if (members.empty()) {
+        return;
+    }
+    glm::vec2 centroid(0.0f);
+    for (const std::size_t i : members) {
+        centroid += state_.pos[i];
+    }
+    centroid /= static_cast<float>(members.size());
+    const glm::vec2 dest = e.area ? e.area->center : e.points.front();
+    std::vector<glm::vec2> route;
+    if (surface_ != nullptr && surface_->valid()) {
+        nav::NavPath p = surface_->findPath(centroid, dest, e.arriveRadius);
+        lastStep_.pathExpansions += p.expansions;
+        ++lastStep_.pathQueries;
+        if (p.ok()) {
+            route = std::move(p.points);
+            for (std::size_t w = 0; w + 1 < route.size(); ++w) {
+                route[w] = clearOfStatics(route[w], g.radius + 0.05f);
+            }
+        }
+    }
+    if (route.empty() || glm::length(route.back() - dest) > 1e-3f) {
+        route.push_back(dest);
+    }
+    glm::vec2 heading = route.front() - centroid;
+    if (glm::dot(heading, heading) < 1e-4f && route.size() > 1) {
+        heading = route[1] - centroid;
+    }
+    heading = glm::dot(heading, heading) > 1e-6f ? glm::normalize(heading) : glm::vec2(0.0f, 1.0f);
+    state_.formEntry[gi] = static_cast<std::int32_t>(entryIndex);
+    state_.formAnchor[gi] = centroid;
+    state_.formHeading[gi] = heading;
+    state_.formVel[gi] = glm::vec2(0.0f);
+    state_.formPath[gi] = std::move(route);
+    state_.formCursor[gi] = 0;
+    state_.formDone[gi] = 0;
+    std::vector<std::uint8_t> placed(members.size(), 0);
+    for (std::size_t j = 0; j < members.size(); ++j) {
+        const glm::vec2 slot = formationSlot(e, j, members.size(), centroid, heading);
+        std::size_t best = members.size();
+        float bestD = 0.0f;
+        for (std::size_t m = 0; m < members.size(); ++m) {
+            if (placed[m] != 0) {
+                continue;
+            }
+            const float d = glm::length(state_.pos[members[m]] - slot);
+            if (best == members.size() || d < bestD) {
+                best = m;
+                bestD = d;
+            }
+        }
+        placed[best] = 1;
+        state_.formSlot[members[best]] = static_cast<std::int16_t>(j);
+    }
+    for (std::size_t m = 0; m < members.size(); ++m) {
+        const std::size_t i = members[m];
+        state_.command[i] = static_cast<std::int32_t>(entryIndex);
+        state_.hasFace[i] = e.face ? 1 : 0;
+        if (e.face) {
+            state_.face[i] = *e.face;
+        }
+        state_.path[i].clear();
+        state_.cursor[i] = 0;
+        state_.needPath[i] = 0;
+        state_.slowFor[i] = 0.0f;
+        state_.anchor[i] = state_.pos[i];
+        state_.anchorStep[i] = k;
+        state_.goal[i] = formationSlot(e, static_cast<std::size_t>(state_.formSlot[i]), members.size(), centroid, heading);
+        state_.mode[i] = AgentMode::Departing;
+        state_.departAt[i] =
+            k + static_cast<std::int64_t>(std::floor(hash01(g.seed, entryIndex, m, 3) * e.stagger * kStepsPerSecond));
+    }
+}
+
+// ADR-2225: each step the anchor walks its route at the group's slowest cruise, slowed by how far the members are from
+// their slots (it waits for stragglers, and for a queue at a portal), and every member's goal follows its slot.
+void CrowdWorld::updateFormations() {
+    for (std::size_t gi = 0; gi < desc_.groups.size(); ++gi) {
+        if (state_.formEntry[gi] < 0) {
+            continue;
+        }
+        const ScheduleEntry& e = desc_.schedule[static_cast<std::size_t>(state_.formEntry[gi])];
+        const GroupDesc& g = desc_.groups[gi];
+        const std::vector<std::size_t>& members = members_[gi];
+        const std::size_t count = members.size();
+        float errSum = 0.0f;
+        std::size_t moving = 0;
+        float slowest = 1e9f;
+        for (const std::size_t i : members) {
+            slowest = std::min(slowest, state_.cruise[i]);
+            if (state_.mode[i] == AgentMode::Moving || state_.mode[i] == AgentMode::Arrived) {
+                errSum += glm::length(state_.pos[i] - state_.goal[i]);
+                ++moving;
+            }
+        }
+        glm::vec2& anchor = state_.formAnchor[gi];
+        glm::vec2& heading = state_.formHeading[gi];
+        std::vector<glm::vec2>& route = state_.formPath[gi];
+        std::uint16_t& c = state_.formCursor[gi];
+        state_.formVel[gi] = glm::vec2(0.0f);
+        if (moving > 0 && state_.formDone[gi] == 0) {
+            const float meanErr = errSum / static_cast<float>(moving);
+            float budget = slowest * std::clamp((3.0f - meanErr) / 2.0f, 0.0f, 1.0f) * kDtF;
+            const glm::vec2 before = anchor;
+            while (budget > 0.0f && c < route.size()) {
+                const glm::vec2 to = route[c] - anchor;
+                const float d = glm::length(to);
+                if (d <= budget) {
+                    anchor = route[c];
+                    budget -= d;
+                    ++c;
+                } else {
+                    anchor += to * (budget / d);
+                    budget = 0.0f;
+                }
+            }
+            if (c >= route.size()) {
+                state_.formDone[gi] = 1;
+            }
+            state_.formVel[gi] = (anchor - before) / kDtF;
+            if (c < route.size()) {
+                glm::vec2 want = route[c] - anchor;
+                if (glm::dot(want, want) > 1e-6f) {
+                    want = glm::normalize(want);
+                    const float turn = std::atan2(heading.x * want.y - heading.y * want.x, glm::dot(heading, want));
+                    const float a = std::clamp(turn, -1.5f * kDtF, 1.5f * kDtF);
+                    heading = glm::vec2(heading.x * std::cos(a) - heading.y * std::sin(a),
+                                        heading.x * std::sin(a) + heading.y * std::cos(a));
+                    heading = glm::normalize(heading);
+                }
+            }
+        }
+        for (const std::size_t i : members) {
+            if (state_.formSlot[i] < 0) {
+                continue;
+            }
+            const glm::vec2 slot = clearOfStatics(
+                formationSlot(e, static_cast<std::size_t>(state_.formSlot[i]), count, anchor, heading), g.radius + 0.05f);
+            state_.goal[i] = slot;
+            // Out of sight of its slot (round a corner, the far side of a door): route to it, but only when the
+            // route it has ends well away from where the slot now is (served by the counted path queue).
+            if (state_.mode[i] == AgentMode::Moving && state_.heldAt[i] < 0 && state_.needPath[i] == 0 &&
+                (state_.path[i].empty() || glm::length(state_.path[i].back() - slot) > 2.0f) && surface_ != nullptr &&
+                !surface_->lineClear(state_.pos[i], slot, 0.9f * g.radius)) {
+                state_.needPath[i] = 1;
+            }
+        }
     }
 }
 
@@ -424,7 +626,7 @@ void CrowdWorld::servePaths() {
 }
 
 glm::vec2 CrowdWorld::preferredVelocity(std::size_t i) {
-    if (state_.mode[i] != AgentMode::Moving || state_.path[i].empty()) {
+    if (state_.mode[i] != AgentMode::Moving || (state_.path[i].empty() && state_.formSlot[i] < 0)) {
         return glm::vec2(0.0f);
     }
     const GroupDesc& g = desc_.groups[static_cast<std::size_t>(agents_[i].group)];
@@ -446,6 +648,21 @@ glm::vec2 CrowdWorld::preferredVelocity(std::size_t i) {
             return glm::vec2(0.0f);
         }
         return to * (std::min(state_.cruise[i], d) / d);
+    }
+    if (state_.formSlot[i] >= 0) {
+        // ADR-2225: in sight of its slot, a member keeps station: the anchor's velocity plus a pull onto the slot.
+        const auto gi = static_cast<std::size_t>(agents_[i].group);
+        const glm::vec2 to = state_.goal[i] - state_.pos[i];
+        if (surface_ == nullptr || surface_->lineClear(state_.pos[i], state_.goal[i], 0.9f * g.radius)) {
+            glm::vec2 v = state_.formVel[gi] + to * 1.5f;
+            const float cap = state_.formDone[gi] != 0 ? state_.cruise[i] * std::clamp(glm::length(to) / 1.5f, 0.15f, 1.0f)
+                                                       : 0.95f * g.maxSpeed;
+            const float sp = glm::length(v);
+            return sp > cap ? v * (cap / sp) : v;
+        }
+    }
+    if (state_.path[i].empty()) {
+        return glm::vec2(0.0f); // a formation member out of sight of its slot, its route not served yet
     }
     std::vector<glm::vec2>& path = state_.path[i];
     std::uint16_t& c = state_.cursor[i];
@@ -506,6 +723,7 @@ void CrowdWorld::stepOnce() {
     }
     servePaths();
     updatePortals(k);
+    updateFormations();
 
     // Preferred velocities (serial: they may ask the surface).
     std::vector<glm::vec2> pref(n);
@@ -663,9 +881,12 @@ void CrowdWorld::stepOnce() {
         state_.yaw[i] = wrapPi(prevYaw + std::clamp(wrapPi(want - prevYaw), -maxTurn, maxTurn));
         const float turnRate = wrapPi(state_.yaw[i] - prevYaw) / kDtF;
 
-        if (state_.mode[i] == AgentMode::Moving && !state_.path[i].empty()) {
+        const bool inFormation = state_.formSlot[i] >= 0;
+        if (state_.mode[i] == AgentMode::Moving && (!state_.path[i].empty() || inFormation)) {
             const ScheduleEntry& e = desc_.schedule[static_cast<std::size_t>(state_.command[i])];
-            const bool onLast = state_.cursor[i] + 1u >= state_.path[i].size();
+            // A formation member arrives with its formation: the anchor at the destination and it at its slot.
+            const bool onLast = inFormation ? state_.formDone[static_cast<std::size_t>(agents_[i].group)] != 0
+                                            : state_.cursor[i] + 1u >= state_.path[i].size();
             const float toGoal = glm::length(state_.goal[i] - state_.pos[i]);
             // Arrived: at the slot, or wedged within a body length of it (other bodies stand where it
             // would have to go; a person stops there too).
@@ -679,6 +900,11 @@ void CrowdWorld::stepOnce() {
                     state_.dwellUntil[i] = k + static_cast<std::int64_t>(std::ceil(dwell * kStepsPerSecond));
                 } else {
                     state_.mode[i] = AgentMode::Arrived;
+                    if (inFormation && state_.hasFace[i] == 0) {
+                        // facing the way the formation walked
+                        state_.face[i] = state_.pos[i] + 10.0f * state_.formHeading[static_cast<std::size_t>(agents_[i].group)];
+                        state_.hasFace[i] = 1;
+                    }
                 }
                 state_.slowFor[i] = 0.0f;
             } else if (state_.heldAt[i] >= 0) {
@@ -819,6 +1045,12 @@ std::uint64_t CrowdWorld::stateHash() const {
     h = fnvVec(h, s.clipRate);
     h = fnvVec(h, s.anchor);
     h = fnvVec(h, s.heldAt);
+    h = fnvVec(h, s.formEntry);
+    h = fnvVec(h, s.formAnchor);
+    h = fnvVec(h, s.formHeading);
+    h = fnvVec(h, s.formCursor);
+    h = fnvVec(h, s.formDone);
+    h = fnvVec(h, s.formSlot);
     h = fnvVec(h, s.portalActive);
     h = fnvVec(h, s.portalSliceStart);
     h = fnvVec(h, s.slowFor);

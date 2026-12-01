@@ -21,7 +21,7 @@ A navigated crowd is history-dependent: avoidance has no closed form. If command
 1. **The scene's `crowd` block holds:**
    - `groups`: radius, speed range and buckets, avoidance settings, seed, gait, clips;
    - `walls`;
-   - `schedule`: entries `{at, group, command: goto|wander|hold, points|area, policy: spread|index, arriveRadius, face, stagger, dwell}`.
+   - `schedule`: entries `{at, group, command: goto|wander|hold|formation, points|area, policy: spread|index, arriveRadius, face, stagger, dwell, formation: {shape, spacing}}`.
 
    The Session tools, after API level 3, edit this block. They never push commands into a running simulation.
 2. **The crowd at timeline second t is the state after `floor(t × 60)` fixed steps.**
@@ -46,3 +46,30 @@ A navigated crowd is history-dependent: avoidance has no closed form. If command
 
 - A scrub replays at most one second of crowd (warm). A cold first seek deep into a film replays from the nearest checkpoint, or from zero. A background pre-roll at load is phase B3 work.
 - The rig's cross-fade is player state. A seek that lands inside a 0.2 s idle/walk fade draws the incoming clip without the fade. The crowd's own state is exact.
+
+## Amendment (2026-12-01, phase B3b): the `formation` command
+
+Group formations are a schedule command, so they are document data and seek-exact like the rest. These are **not** ADR-2222's "formations", which are the bobbing islands' per-island local navmeshes (research report §2.3). Those are a later item, tied to Agent 5's Neon Dreams needs.
+
+1. **The command.** `{"command": "formation", "points": [[x, z]] | "area": {...}, "formation": {"shape": "line|column|wedge|cluster", "spacing": metres}}`. The destination is the area's centre, or the first point.
+2. **The anchor.** A virtual leader starts at the members' centroid and gets one route to the destination when the command fires.
+   - Each step it walks that route at the group's slowest cruise speed, scaled by `clamp((3 - e) / 2, 0, 1)`, where `e` is the members' mean distance from their slots. So it waits for stragglers, and for a queue at a portal.
+   - Its heading turns toward the next corner at no more than 1.5 rad/s.
+3. **The slots.** They are placed relative to the anchor and turned to its heading:
+   - line: side by side, the anchor at the centre;
+   - column: two abreast, the anchor at the head;
+   - wedge: a V opening backwards from the anchor;
+   - cluster: a golden-angle spiral round the anchor.
+4. **Slot assignment** happens once, when the command fires. Slot j goes to the nearest member not yet placed, with ties broken by member order. It is a pure function of the positions at that step.
+5. **Keeping station.** Each step a member's goal is its slot, pushed clear of static solids.
+   - **In sight of the slot:** the member's preferred velocity is the anchor's velocity plus 1.5/s times the offset to the slot. It is capped at 0.95 of the group's maximum speed, or by the Reynolds arrive once the anchor has stopped.
+   - **Out of sight** (round a corner, or beyond a door): the member asks the counted path queue for a route to the slot, but only when its current route ends more than 2 m from where the slot now is.
+   - A member arrives when the anchor is at the destination and the member is within `arriveRadius` of its slot. It then faces the way the formation walked, unless the entry sets `face`.
+6. **Portals.** Formation members are ordinary portal members (ADR-2224). A line too wide for a door degrades to the portal's one-way queue, and the anchor waits for the members to catch up beyond the door, so the formation re-forms there.
+7. **State.** The anchor, heading, route, cursor, done flag and each member's slot are `CrowdState`. They are checkpointed and hashed.
+
+**Tests:** `tests/unit/test_crowd_world.cpp`, on lab e09:
+- 901: each shape is kept while walking (median slot error at most 0.3 m), with no overlap or penetration;
+- 902: a line through e04's 2 m door forms again within 10 s of the last member crossing, and all 16 arrive;
+- 906: a checkpointed 8-thread seek equals a 1-thread replay from zero across all the legs.
+

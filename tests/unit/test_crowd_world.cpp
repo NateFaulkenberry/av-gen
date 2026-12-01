@@ -20,6 +20,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -704,5 +705,153 @@ TEST_CASE("crowd lab 403: a portal's turns are the same on a seek, a replay and 
         ref.advanceTo(t);
         INFO("t = " << t);
         CHECK(w.stateHash() == ref.stateHash()); // 8 threads + checkpoints vs 1 thread from zero
+    }
+}
+
+namespace {
+
+// ADR-2225: the members of group 0's formation, their median distance from their slots, and whether it is walking.
+struct FormationSample {
+    float medianError = 0.0f;
+    std::size_t moving = 0, arrived = 0;
+    bool anchorDone = false;
+};
+
+FormationSample sampleFormation(const crowd::CrowdWorld& w) {
+    FormationSample s;
+    std::vector<float> err;
+    const crowd::CrowdState& st = w.state();
+    for (std::size_t i = 0; i < st.mode.size(); ++i) {
+        if (st.formSlot[i] < 0) {
+            continue;
+        }
+        if (st.mode[i] == crowd::AgentMode::Moving) {
+            ++s.moving;
+            err.push_back(glm::length(st.pos[i] - st.goal[i]));
+        } else if (st.mode[i] == crowd::AgentMode::Arrived) {
+            ++s.arrived;
+        }
+    }
+    if (!err.empty()) {
+        std::sort(err.begin(), err.end());
+        s.medianError = err[err.size() / 2];
+    }
+    s.anchorDone = !st.formDone.empty() && st.formDone[0] != 0;
+    return s;
+}
+
+// e09's legs: the second each starts and its shape (build.py).
+constexpr std::array<double, 5> kLegStart{0.5, 30.0, 55.0, 80.0, 100.0};
+constexpr std::array<const char*, 5> kLegShape{"line", "wedge", "column", "cluster", "line through the door"};
+
+} // namespace
+
+TEST_CASE("crowd lab 901: a formation keeps its shape in each of the four patterns", "[crowd][lab][formation][adr2225]") {
+    if (!alienPresent()) {
+        SKIP("the CC0 alien is not present");
+    }
+    auto lab = loadLab("e09-formations");
+    crowd::CrowdWorld& w = lab->composition->navigatedCrowd();
+    REQUIRE(w.size() == 16);
+    const float r = w.desc().groups.front().radius;
+    float maxOverlap = 0.0f, maxWall = 0.0f;
+    for (std::size_t leg = 0; leg + 1 < kLegStart.size(); ++leg) {
+        std::vector<float> medians;
+        const auto from = static_cast<std::int64_t>(std::ceil((kLegStart[leg] + 8.0) * crowd::kStepsPerSecond));
+        const auto to = static_cast<std::int64_t>(std::floor((kLegStart[leg + 1] - 0.1) * crowd::kStepsPerSecond));
+        std::size_t arrivedAtEnd = 0;
+        for (std::int64_t k = w.step() + 1; k <= to; ++k) {
+            w.advanceToStep(k);
+            const auto& pos = w.state().pos;
+            for (std::size_t i = 0; i < pos.size(); ++i) {
+                for (std::size_t j = i + 1; j < pos.size(); ++j) {
+                    maxOverlap = std::max(maxOverlap, 2.0f * r - glm::length(pos[i] - pos[j]));
+                }
+                for (const crowd::OrcaSegment& s : w.walls()) {
+                    maxWall = std::max(maxWall, r + s.radius - distToSegment(pos[i], s.a, s.b));
+                }
+            }
+            const FormationSample f = sampleFormation(w);
+            if (k >= from && !f.anchorDone && f.moving > 0) {
+                medians.push_back(f.medianError);
+            }
+            arrivedAtEnd = f.arrived;
+        }
+        std::sort(medians.begin(), medians.end());
+        const float typical = medians.empty() ? 1e9f : medians[medians.size() / 2];
+        const float worst = medians.empty() ? 1e9f : medians.back();
+        std::printf("crowd-lab 901 %s: median slot error over the walk %.3f m (worst step %.3f m, %zu steps) | arrived %zu of 16\n",
+                    kLegShape[leg], static_cast<double>(typical), static_cast<double>(worst), medians.size(), arrivedAtEnd);
+        INFO(kLegShape[leg]);
+        CHECK_FALSE(medians.empty());
+        CHECK(typical <= 0.3f);
+        CHECK(arrivedAtEnd == 16);
+    }
+    std::printf("crowd-lab 901: overlap max %.4f m, wall penetration max %.4f m\n", static_cast<double>(maxOverlap),
+                static_cast<double>(maxWall));
+    CHECK(maxOverlap <= 0.03f);
+    CHECK(maxWall <= 0.01f);
+}
+
+TEST_CASE("crowd lab 902: a line crosses a 2 m door as a queue and forms again beyond it", "[crowd][lab][formation][adr2225]") {
+    if (!alienPresent()) {
+        SKIP("the CC0 alien is not present");
+    }
+    auto lab = loadLab("e09-formations");
+    crowd::CrowdWorld& w = lab->composition->navigatedCrowd();
+    w.advanceTo(kLegStart[4]);
+    const float r = w.desc().groups.front().radius;
+    std::int64_t lastCrossed = -1, reformed = -1;
+    bool everHeld = false;
+    float maxOverlap = 0.0f;
+    const auto end = static_cast<std::int64_t>(150 * crowd::kStepsPerSecond);
+    for (std::int64_t k = w.step() + 1; k <= end; ++k) {
+        w.advanceToStep(k);
+        const crowd::CrowdState& st = w.state();
+        bool allIn = true;
+        for (std::size_t i = 0; i < st.pos.size(); ++i) {
+            allIn = allIn && st.pos[i].x < -0.5f;
+            everHeld = everHeld || st.heldAt[i] >= 0;
+            for (std::size_t j = i + 1; j < st.pos.size(); ++j) {
+                maxOverlap = std::max(maxOverlap, 2.0f * r - glm::length(st.pos[i] - st.pos[j]));
+            }
+        }
+        if (allIn && lastCrossed < 0) {
+            lastCrossed = k;
+        }
+        const FormationSample f = sampleFormation(w);
+        if (lastCrossed >= 0 && reformed < 0 && (f.moving == 0 || f.medianError <= 0.3f)) {
+            reformed = k;
+        }
+    }
+    const FormationSample f = sampleFormation(w);
+    std::printf("crowd-lab 902: last member through the door at %.2f s, formed again %.2f s later | arrived %zu of 16 by 150 s | "
+                "held at the portal: %s | overlap max %.4f m\n",
+                static_cast<double>(lastCrossed) / crowd::kStepsPerSecond,
+                static_cast<double>(reformed - lastCrossed) / crowd::kStepsPerSecond, f.arrived, everHeld ? "yes" : "no",
+                static_cast<double>(maxOverlap));
+    CHECK(lastCrossed >= 0);
+    CHECK(reformed >= 0);
+    CHECK(reformed - lastCrossed <= 10 * crowd::kStepsPerSecond);
+    CHECK(f.arrived == 16);
+    CHECK(maxOverlap <= 0.03f);
+}
+
+TEST_CASE("crowd lab 906: a formation is the same on a seek, a replay and any thread count", "[crowd][lab][formation][determinism][adr2225]") {
+    if (!alienPresent()) {
+        SKIP("the CC0 alien is not present");
+    }
+    auto reference = loadLab("e09-formations");
+    crowd::CrowdWorld& ref = reference->composition->navigatedCrowd();
+    ref.setCheckpoints(false);
+    auto seeker = loadLab("e09-formations", -1, 8);
+    crowd::CrowdWorld& w = seeker->composition->navigatedCrowd();
+    w.advanceTo(130.0); // checkpoints across every leg, the way an editor's play leaves them
+    for (const double t : {12.3, 41.7, 66.0, 93.25, 118.5}) {
+        w.advanceTo(t);
+        ref.advanceToStep(0);
+        ref.advanceTo(t);
+        INFO("t = " << t);
+        CHECK(w.stateHash() == ref.stateHash());
     }
 }
