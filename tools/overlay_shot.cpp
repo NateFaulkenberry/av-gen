@@ -351,7 +351,9 @@ int main(int argc, char** argv) {
     }
 
     app::EditSystem edits;
-    ui::WorldEditor editor;
+    // ADR-2364: the editor and the World panel share the Studio store's one selection.
+    ui::studio::StudioStore store;
+    ui::WorldEditor editor{store.workspace.project.selection};
     editor.attachEdits(edits);
     editor.selection.set(options.select);
     editor.showNavRoute = options.route;
@@ -416,7 +418,7 @@ int main(int argc, char** argv) {
     // appearance is set the other way.
     ui::applyTheme(app::AppearanceTheme::Dark);
 
-    ui::WorldPanel panel;
+    ui::WorldPanel panel{store};
 
     // What the overlay costs, measured the only way that is honest: the same two calls the viewport
     // makes, repeated, with the grid in whatever state the flags put it in. `editor.update` is the
