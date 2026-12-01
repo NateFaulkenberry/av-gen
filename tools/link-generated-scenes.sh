@@ -89,7 +89,7 @@ snapshot() {
             for sib in "$primary/$prefix"*; do
                 b="$(basename "$sib")"
                 [[ "$b" == "$part" ]] && continue
-                ln -s "$sib" "$root.partial/$prefix$b"
+                [ -e "$root.partial/$prefix$b" ] || [ -L "$root.partial/$prefix$b" ] || ln -s "$sib" "$root.partial/$prefix$b"
             done
             prefix="$prefix$part/"
             mkdir -p "$root.partial/$prefix"
@@ -98,7 +98,7 @@ snapshot() {
         for sib in "$primary/$prefix"*; do
             b="$(basename "$sib")"
             [[ "$b" == "${parts[${#parts[@]}-1]}" ]] && continue
-            ln -s "$sib" "$root.partial/$prefix$b"
+            [ -e "$root.partial/$prefix$b" ] || [ -L "$root.partial/$prefix$b" ] || ln -s "$sib" "$root.partial/$prefix$b"
         done
         cp -Rp "$src" "$root.partial/$rel"
         echo "$rel" > "$root.partial/.avgen-generated-output"   # what this snapshot is of (--prune reads it)
@@ -175,7 +175,7 @@ for e in "${entries[@]}"; do
     fi
     snap="$(snapshot "$rel")"
     mkdir -p "$(dirname "$dest")"
-    ln -s "$snap" "$dest"
+    [ -e "$dest" ] || [ -L "$dest" ] || ln -s "$snap" "$dest"
     grep -qxF "$rel" "$exclude" 2>/dev/null || echo "$rel" >> "$exclude"   # a symlink to a directory is not "dir/"
     echo "linked $rel -> read-only snapshot $snap"
     linked=$((linked + 1))
