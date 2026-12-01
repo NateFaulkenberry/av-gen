@@ -1,0 +1,137 @@
+// 113's security read (2026-12-01): no write ever goes through a symbolic link. The write gate (PathPolicy::forWrite)
+// refuses a path with a link below its root, and the writers publish through api::writeFileAtomic / copyFileAtomic
+// (an exclusive temporary file and a rename), so a link planted at a staging name, at the manifest, at the project
+// file or at the scene file is refused or replaced -- never followed -- and nothing outside changes.
+
+#include "api/open_for_write.hpp"
+#include "api/path_policy.hpp"
+#include "api/session.hpp"
+#include "app/engine.hpp"
+#include "support/gltf_fixture.hpp"
+#include "support/temp_dir.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+
+using namespace avgen;
+using nlohmann::json;
+namespace fs = std::filesystem;
+
+namespace {
+
+std::string slurp(const fs::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+struct Rig {
+    fs::path root;
+    app::Engine engine{app::EngineMode::Offline};
+    api::LocalHost host{engine};
+    std::unique_ptr<api::Session> s;
+    explicit Rig(const std::string& name) {
+        root = testsupport::processTempDir() / name;
+        fs::remove_all(root);
+        fs::create_directories(root / "projects");
+        fs::create_directories(root / "in");
+        fs::create_directories(root / "outside");
+        std::ofstream(root / "outside" / "victim") << "UNTOUCHED";
+        api::SessionOptions o;
+        o.client = api::ClientInfo{api::ClientKind::Test, "test", "1"};
+        o.permissions.readRoots = {root / "in"};
+        o.permissions.writeRoots = {root / "projects"};
+        auto made = api::Session::create(std::move(o), host);
+        REQUIRE(made.has_value());
+        s = std::move(*made);
+        s->pump();
+    }
+    ~Rig() {
+        if (s) s->close();
+        fs::remove_all(root);
+    }
+    [[nodiscard]] bool victimUntouched() const { return slurp(root / "outside" / "victim") == "UNTOUCHED"; }
+};
+
+} // namespace
+
+TEST_CASE("forWrite refuses a dangling leaf link and an intermediate-folder link", "[api][paths][security]") {
+    Rig rig("write_links_gate");
+    const fs::path dir = rig.root / "projects" / "P";
+    fs::create_directories(dir);
+    fs::create_symlink(rig.root / "outside" / "planted.plist", dir / "dangling.json"); // target does not exist
+    fs::create_symlink(rig.root / "outside", dir / "sub");
+    api::SessionPermissions perms;
+    perms.writeRoots = {rig.root / "projects"};
+    const api::PathPolicy policy(perms, &rig.engine);
+    for (const fs::path& p : {dir / "dangling.json", dir / "sub" / "new.json", dir / "sub" / "victim"}) {
+        INFO(p.string());
+        const auto w = policy.forWrite(p.string());
+        REQUIRE_FALSE(w.has_value());
+        CHECK(w.error().code == ai::ToolErrorCode::PermissionDenied);
+        CHECK(w.error().details.at("field") == "sandbox");
+        CHECK(w.error().details.at("link") == true);
+    }
+    CHECK(policy.forWrite((dir / "ok.json").string()).has_value());
+    CHECK_FALSE(fs::exists(rig.root / "outside" / "planted.plist"));
+}
+
+TEST_CASE("writeFileAtomic replaces a link at its target and never follows it", "[api][paths][security]") {
+    Rig rig("write_links_atomic");
+    const fs::path target = rig.root / "projects" / "f.json";
+    fs::create_symlink(rig.root / "outside" / "victim", target);
+    REQUIRE(api::writeFileAtomic(target, "NEW").has_value());
+    CHECK_FALSE(fs::is_symlink(fs::symlink_status(target)));
+    CHECK(slurp(target) == "NEW");
+    CHECK(rig.victimUntouched());
+}
+
+TEST_CASE("asset.import: a link planted at the old staging name or at the manifest is never followed",
+          "[api][paths][security]") {
+    Rig rig("write_links_import");
+    REQUIRE(rig.s->call("project.create", json{{"path", "P/P.json"}, {"scene", "empty"}}).success);
+    const fs::path dir = rig.root / "projects" / "P";
+    const fs::path glb = testsupport::writeTriangleGlb("write_links_import");
+    fs::copy_file(glb, rig.root / "in" / "kit.glb", fs::copy_options::overwrite_existing);
+    fs::create_directories(dir / "assets" / "models");
+    fs::create_symlink(rig.root / "outside" / "victim", dir / "assets" / "models" / ".kit.glb.importing");
+    if (fs::exists(dir / "assets" / "manifest.json")) {
+        fs::remove(dir / "assets" / "manifest.json");
+    }
+    fs::create_directories(dir / "assets");
+    std::ofstream(rig.root / "outside" / "manifest-victim") << "UNTOUCHED";
+    fs::create_symlink(rig.root / "outside" / "manifest-victim", dir / "assets" / "manifest.json");
+    const auto r = rig.s->call("asset.import", json{{"file", (rig.root / "in" / "kit.glb").string()}});
+    INFO(r.toWire().dump());
+    // the import may succeed or be refused; either way nothing outside changes and no link was written through
+    CHECK(rig.victimUntouched());
+    CHECK(slurp(rig.root / "outside" / "manifest-victim") == "UNTOUCHED");
+    if (r.success) {
+        CHECK_FALSE(fs::is_symlink(fs::symlink_status(dir / "assets" / "models" / "kit.glb")));
+    }
+    fs::remove(glb);
+}
+
+TEST_CASE("project.save refuses a linked project file; a linked scene file is replaced, not followed",
+          "[api][paths][security]") {
+    Rig rig("write_links_save");
+    REQUIRE(rig.s->call("project.create", json{{"path", "P/P.json"}, {"scene", "empty"}}).success);
+    const fs::path dir = rig.root / "projects" / "P";
+    // the project file swapped for a link to a file outside
+    fs::remove(dir / "P.json");
+    fs::create_symlink(rig.root / "outside" / "victim", dir / "P.json");
+    const auto saved = rig.s->call("project.save", json::object());
+    INFO(saved.toWire().dump());
+    CHECK_FALSE(saved.success);
+    CHECK(rig.victimUntouched());
+    // a scene file that is a link: the scene writer publishes beside it and replaces the link
+    const fs::path scene = dir / "linked.scene.json";
+    fs::create_symlink(rig.root / "outside" / "victim", scene);
+    REQUIRE(rig.engine.saveComposition(scene).has_value());
+    CHECK_FALSE(fs::is_symlink(fs::symlink_status(scene)));
+    CHECK(rig.victimUntouched());
+}

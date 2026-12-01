@@ -50,6 +50,56 @@ bool pathInside(const fs::path& full, const fs::path& root) {
     return !rel.empty() && *rel.begin() != "..";
 }
 
+// 113's security read (2026-12-01): where a path finally leads. weakly_canonical keeps a DANGLING leaf link's own path
+// (its target does not exist), so a containment test on it passes and an open() then creates the file at the link's
+// target. This follows leaf links by hand (read_symlink, at most 40) and canonicalises what is left; for a dangling
+// link it is where the file WOULD be created. Used to name the target in a refusal.
+fs::path leadsTo(const fs::path& lexical) {
+    fs::path p = lexical;
+    for (int hops = 0; hops < 40; ++hops) {
+        std::error_code ec;
+        if (!fs::is_symlink(fs::symlink_status(p, ec)) || ec) {
+            break;
+        }
+        const fs::path target = fs::read_symlink(p, ec);
+        if (ec) {
+            break;
+        }
+        p = (target.is_absolute() ? target : p.parent_path() / target).lexically_normal();
+    }
+    std::error_code ec;
+    const fs::path full = fs::weakly_canonical(p, ec);
+    return ec ? p : full;
+}
+
+// True when a component of `lexical` below whichever root it is named under is a symbolic link. A write never goes
+// through one: not as its leaf (dangling or not), not as an intermediate folder.
+bool linkBelowRoot(const fs::path& lexical, const std::vector<fs::path>& roots) {
+    const fs::path a = lexical.lexically_normal();
+    for (const fs::path& root : roots) {
+        for (const fs::path& b : {root.lexically_normal(), canonicalOrEmpty(root)}) {
+            if (b.empty()) {
+                continue;
+            }
+            const fs::path rel = a.lexically_relative(b);
+            if (rel.empty() || *rel.begin() == "..") {
+                continue;
+            }
+            fs::path walk = b;
+            for (const fs::path& part : rel) {
+                walk /= part;
+                std::error_code ec;
+                if (fs::is_symlink(fs::symlink_status(walk, ec))) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+    std::error_code ec;
+    return fs::is_symlink(fs::symlink_status(a, ec)); // named under no root: the leaf alone
+}
+
 ai::ToolError noRootsRefusal(std::string_view what) {
     return refusal(ai::ToolErrorCode::PermissionDenied,
                    fmt::format("this session was given no folders it may {}", what), std::string(kRootsRecovery));
@@ -277,6 +327,24 @@ PathResult PathPolicy::forWrite(std::string_view given) const {
     auto resolved = resolve(given);
     if (!resolved) {
         return resolved;
+    }
+    // 113's security read: never through a link -- a dangling leaf link passes the canonical test, and the open would
+    // create the file at its target (~/Library/LaunchAgents, ~/.ssh/authorized_keys). The writers themselves publish
+    // through api::writeFileAtomic / copyFileAtomic (an exclusive temp and a rename), so the open cannot follow a link
+    // either.
+    {
+        std::vector<fs::path> roots = permissions_.writeRoots;
+        if (permissions_.openProjectFolder && !projectFolder().empty()) {
+            roots.push_back(projectFolder());
+        }
+        if (linkBelowRoot(*resolved, roots)) {
+            return std::unexpected(refusal(
+                ai::ToolErrorCode::PermissionDenied,
+                fmt::format("'{}' goes through a symbolic link; a write never does", given),
+                "write to the real folder, or replace the link with a folder",
+                nlohmann::json{{"field", "sandbox"}, {"path", std::string(given)}, {"link", true},
+                               {"resolved", leadsTo(*resolved).string()}}));
+        }
     }
     if (!inside(*resolved, true)) {
         return std::unexpected(

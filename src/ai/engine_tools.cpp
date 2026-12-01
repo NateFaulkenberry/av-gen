@@ -1,5 +1,6 @@
 #include "ai/engine_tools.hpp"
 #include "api/session.hpp"
+#include "api/open_for_write.hpp"
 #include "assets/asset_catalog.hpp"
 #include "assets/asset_registry.hpp"
 
@@ -877,13 +878,9 @@ std::optional<ToolResult> writeProjectManifest(ToolContext& ctx, const std::file
         std::ifstream in(manifestFile, std::ios::binary);
         previous.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
     }
-    const std::filesystem::path temp = manifestFile.string() + ".tmp";
-    { std::ofstream out(temp, std::ios::trunc); out << m.toJson().dump(2) << '\n'; }
-    std::filesystem::rename(temp, manifestFile, ec);
-    if (ec) {
-        std::error_code removeError;
-        std::filesystem::remove(temp, removeError);
-        return ToolResult::failure(ToolErrorCode::Unavailable, "cannot update project asset manifest: " + ec.message());
+    // 113: an exclusive temp and a rename, never a fixed temp name a link could stand at
+    if (auto r = api::writeFileAtomic(manifestFile, m.toJson().dump(2) + "\n"); !r) {
+        return ToolResult::failure(ToolErrorCode::Unavailable, "cannot update project asset manifest: " + r.error().message);
     }
     if (existed) {
         ctx.noteReplacedFile(manifestFile, std::move(previous));
@@ -899,12 +896,10 @@ std::optional<ToolResult> writeProjectManifest(ToolContext& ctx, const std::file
 bool copyIntoProject(ToolContext& ctx, const std::filesystem::path& from, const std::filesystem::path& to,
                      std::error_code& ec) {
     const bool existed = std::filesystem::exists(to, ec);
-    const std::filesystem::path staging = to.parent_path() / ("." + to.filename().string() + ".importing");
-    std::filesystem::copy_file(from, staging, std::filesystem::copy_options::overwrite_existing, ec);
-    if (!ec) std::filesystem::rename(staging, to, ec);
-    if (ec) {
-        std::error_code removeError;
-        std::filesystem::remove(staging, removeError);
+    // 113 (A): an exclusive temp and a rename (api::copyFileAtomic) -- a link planted at the old fixed staging name
+    // (`.<name>.importing -> ~/.zshrc`) turned an import into an overwrite of its target.
+    if (auto r = api::copyFileAtomic(from, to); !r) {
+        ec = std::make_error_code(std::errc::io_error);
         return false;
     }
     if (existed) {
@@ -1537,6 +1532,14 @@ void registerParameterTools(ToolRegistry& registry) {
             }
             const std::filesystem::path file = engine.projectPath();
             const std::filesystem::path sceneFile = engine.sceneFileForSave(file, false);
+            // 113 (B): the save goes through the same write gate as every other write (a link at the project or
+            // scene file, or above it, is refused), and the files are published with an exclusive temp and a rename.
+            for (const std::filesystem::path& f : {file, sceneFile}) {
+                if (f.empty()) continue;
+                if (auto ok = ctx.paths().forWrite(f.string()); !ok) {
+                    return ToolResult::failure(ok.error());
+                }
+            }
             std::error_code ec;
             if (!sceneFile.empty() && !sameFile(sceneFile, engine.compositionPath()) &&
                 std::filesystem::exists(sceneFile, ec)) {
