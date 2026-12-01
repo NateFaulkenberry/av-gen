@@ -24,7 +24,7 @@ The 115 Stage A spike measured the textbook ORCA failure. When opposing dense fl
    - The first approaching agent, in agent order, sets the first direction.
    - The direction switches when the other side has someone waiting and either nobody admitted is still approaching, or the admitted direction has held the door for `slice` seconds.
    - Every count is per step, so there is no clock in it.
-   - `slice` defaults to 5 s, the best of the tuning sweep (below).
+   - `slice` defaults to 8 s. A 5 s slice lowered 401's stuck time (70.0 against 78.6) but cost throughput: 402 with the portal got 152 of 200 through by 120 s against 175, which misses the acceptance rule below (four times the no-portal 39 is 156).
 3. **A held agent waits beside the door, not in front of it.** It stands `holdBack` metres from the door and off its axis, so the admitted flow has a corridor through.
    - Waiting is not counted as being wedged, so it triggers no replans.
    - An agent already in the doorway always finishes crossing.
@@ -34,6 +34,18 @@ The 115 Stage A spike measured the textbook ORCA failure. When opposing dense fl
 
 - Portals are authored. Detecting narrow navmesh edges automatically is a later item.
 - A portal inside a dense crowd still lets waiting bodies drift. The hold point is a preference that ORCA resolves, not a wall.
+
+## Acceptance: the stuck limit is relative to one-way flow (owner, 2026-12-01)
+
+The research plan's limit was absolute: at most 10 stuck agent-seconds per 100 agents, 20 at 200. It was set before anything was measured, and the measurements showed it cannot be met by a door at that density. Stuck time grows much faster than the crowd: one-way flow through the same 2 m door with no portal leaves 3.8 agent-seconds at 50 agents (301), 19.3 at 100 (302) and 197.4 at 200 (303). Counter-flow through a portal can do better than one-way flow with no portal, but not ten times better.
+
+The owner replaced it with a relative limit and three companions, all asserted by the tests:
+1. **401's stuck time is at most half of one-way flow at the same size.** 401 measures the baseline itself in the same run (e03, 200 agents, 120 s), so it is never a number written down.
+2. **401: all 200 arrive by 180 s**, overlap at most 0.03 m, and no wall penetration (at most 1 mm, float slack).
+3. **402: the portal at least quadruples arrivals by 120 s** against the same scene without it.
+4. **303's baseline is pinned to 197.4 agent-seconds, plus or minus 10%**, so the reference cannot drift unseen.
+
+At acceptance (slice 8): 401 stuck 78.6 against a limit of 98.7 (half of 197.4); 200 of 200 arrived, overlap 0.0068 m, no wall penetration; 402 175 against 39 (4.5 times).
 
 ## What was tried against 401's stuck time (2026-11-30 to 2026-12-01)
 

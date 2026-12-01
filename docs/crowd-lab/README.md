@@ -88,7 +88,7 @@ The crowd block can ask for a navigation mesh instead of the terrain's grid:
 ## Portals (ADR-2224)
 
 ```json
-"portals": [{"a": [0.0, -1.15], "b": [0.0, 1.15], "approach": 8.0, "slice": 5.0, "holdBack": 3.5}]
+"portals": [{"a": [0.0, -1.15], "b": [0.0, 1.15], "approach": 8.0, "slice": 8.0, "holdBack": 3.5}]
 ```
 
 - A portal admits one direction at a time.
