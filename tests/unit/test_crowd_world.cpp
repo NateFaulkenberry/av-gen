@@ -338,6 +338,11 @@ TEST_CASE("crowd lab 201: obstacles and two openings, every agent through", "[cr
     }
 }
 
+// ADR-2224 (owner, 2026-12-01): the one-way baseline the portal's stuck limit is relative to -- 303, 200 agents
+// through e03's 2 m door for 120 s -- and the band it is pinned to so the reference cannot drift.
+constexpr double kOneWay200Stuck = 197.4;
+constexpr double kOneWay200Band = 0.10;
+
 TEST_CASE("crowd lab 301-303: a 2 m bottleneck at 50, 100 and 200 agents", "[crowd][lab][adr2229]") {
     if (!alienPresent()) {
         SKIP("the CC0 alien is not present");
@@ -357,6 +362,11 @@ TEST_CASE("crowd lab 301-303: a 2 m bottleneck at 50, 100 and 200 agents", "[cro
         CHECK(m.maxWallPenetration <= 0.01f);
         CHECK(m.arrived == m.agents);
         CHECK(m.maxPathsPerStep <= static_cast<std::uint32_t>(w.desc().pathsPerStep));
+        if (n == 200) {
+            // Pinned: 401's limit is half of this, so it may not drift unseen.
+            CHECK(m.stuckAgentSeconds >= kOneWay200Stuck * (1.0 - kOneWay200Band));
+            CHECK(m.stuckAgentSeconds <= kOneWay200Stuck * (1.0 + kOneWay200Band));
+        }
     }
 }
 
@@ -650,8 +660,15 @@ TEST_CASE("crowd lab 401: counter-flow through one 2 m door, taking turns at the
                 m.stuckAgentSeconds + m.heldSeconds, m.arrivedAt120, w.state().portalSwitches.at(0));
     CHECK(m.arrived == m.agents);
     CHECK(m.maxOverlap <= 0.03f);
-    CHECK(m.maxWallPenetration <= 0.01f);
-    CHECK(m.stuckAgentSeconds <= 10.0 * static_cast<double>(m.agents) / 100.0);
+    CHECK(m.maxWallPenetration <= 0.001f); // owner: no wall penetration (a millimetre of float slack)
+    // ADR-2224 (owner, 2026-12-01): stuck time is at most half of one-way flow through a 2 m door at the same
+    // size, with that baseline measured in this run (303's scene), not written down.
+    auto oneWay = loadLab("e03-bottleneck", 200);
+    const Metrics base = run(oneWay->composition->navigatedCrowd(), 120.0);
+    std::printf("crowd-lab 401: stuck %.1f agent-s against the same-run one-way baseline %.1f (limit %.1f)\n",
+                m.stuckAgentSeconds, base.stuckAgentSeconds, 0.5 * base.stuckAgentSeconds);
+    CHECK(base.arrived == base.agents);
+    CHECK(m.stuckAgentSeconds <= 0.5 * base.stuckAgentSeconds);
     CHECK(w.state().portalSwitches.at(0) >= 1);
 }
 
@@ -667,6 +684,8 @@ TEST_CASE("crowd lab 402: the same counter-flow without the portal is worse (the
                 a.arrived, a.stuckAgentSeconds, b.arrived, b.stuckAgentSeconds);
     // The teeth: the portal is what makes 401 pass. Without it ORCA jams (Stage A spike: 86 of 200 in 180 s).
     CHECK(a.arrived > b.arrived);
+    // ADR-2224 (owner, 2026-12-01): the portal at least quadruples arrivals by 120 s.
+    CHECK(a.arrived >= 4 * b.arrived);
 }
 
 TEST_CASE("crowd lab 403: a portal's turns are the same on a seek, a replay and any thread count", "[crowd][lab][crowd-portal][determinism][adr2224]") {

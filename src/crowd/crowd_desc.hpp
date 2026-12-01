@@ -102,7 +102,7 @@ struct PortalDesc {
     glm::vec2 a{0.0f};          // the doorway's two jambs, XZ
     glm::vec2 b{0.0f};
     float approach = 8.0f;      // metres either side within which agents are managed
-    float slice = 5.0f;         // seconds one direction may keep the door while the other waits
+    float slice = 8.0f;         // seconds one direction may keep the door while the other waits
     float holdBack = 3.5f;      // metres from the door a held agent waits
 };
 
