@@ -81,6 +81,14 @@ struct CrowdState {
     std::vector<std::int64_t> portalSliceStart;  // step the current direction was admitted at
     std::vector<std::uint32_t> portalSwitches;
     std::vector<std::int16_t> heldAt;
+    // ADR-2225 formations, one per group (index = group): the schedule entry shaping it (-1: none), its anchor --
+    // a virtual leader that walks the anchor path -- and whether the anchor has reached the destination.
+    std::vector<std::int32_t> formEntry;
+    std::vector<glm::vec2> formAnchor, formHeading, formVel;
+    std::vector<std::vector<glm::vec2>> formPath;
+    std::vector<std::uint16_t> formCursor;
+    std::vector<std::uint8_t> formDone;
+    std::vector<std::int16_t> formSlot; // per agent: its slot in its group's formation (-1: none)
     std::size_t scheduleCursor = 0;
     std::size_t pathCursor = 0;
     std::uint64_t replans = 0;
@@ -149,6 +157,15 @@ private:
     void assignCommand(std::size_t scheduleIndex, std::int64_t k);
     void servePaths();
     void updatePortals(std::int64_t k);
+    void updateFormations();
+    void assignFormation(std::size_t entryIndex, std::size_t gi, std::int64_t k);
+
+public:
+    // ADR-2225: where slot `j` of `count` stands for a formation entry, anchored at `anchor` facing `heading`.
+    [[nodiscard]] static glm::vec2 formationSlot(const ScheduleEntry& e, std::size_t j, std::size_t count,
+                                                 glm::vec2 anchor, glm::vec2 heading);
+
+private:
     [[nodiscard]] glm::vec2 clearOfStatics(glm::vec2 p, float body) const;
     [[nodiscard]] glm::vec2 preferredVelocity(std::size_t i);
     void recordCheckpoint();

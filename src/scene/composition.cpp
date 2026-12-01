@@ -9331,6 +9331,32 @@ void Composition::driveNavigatedCrowd(double seconds) {
         crowdDebugPoints_.emplace_back(w.b.x, y, w.b.y);
         crowdDebugColors_.emplace_back(1.0f, 1.0f, 1.0f, 1.0f);
     }
+    // ADR-2225: a formation's anchor (magenta cross, with its heading) and each member's slot (a small cyan cross).
+    const crowd::CrowdState& fs = crowd_.state();
+    const auto cross = [&](glm::vec2 p, float r, glm::vec4 c) {
+        crowdDebugPoints_.emplace_back(p.x - r, 0.08f, p.y);
+        crowdDebugPoints_.emplace_back(p.x + r, 0.08f, p.y);
+        crowdDebugColors_.push_back(c);
+        crowdDebugPoints_.emplace_back(p.x, 0.08f, p.y - r);
+        crowdDebugPoints_.emplace_back(p.x, 0.08f, p.y + r);
+        crowdDebugColors_.push_back(c);
+    };
+    for (std::size_t g = 0; g < fs.formEntry.size(); ++g) {
+        if (fs.formEntry[g] < 0) {
+            continue;
+        }
+        const glm::vec4 magenta(1.0f, 0.2f, 0.9f, 1.0f);
+        cross(fs.formAnchor[g], 0.6f, magenta);
+        const glm::vec2 tip = fs.formAnchor[g] + 1.5f * fs.formHeading[g];
+        crowdDebugPoints_.emplace_back(fs.formAnchor[g].x, 0.08f, fs.formAnchor[g].y);
+        crowdDebugPoints_.emplace_back(tip.x, 0.08f, tip.y);
+        crowdDebugColors_.push_back(magenta);
+    }
+    for (std::size_t i = 0; i < fs.formSlot.size(); ++i) {
+        if (fs.formSlot[i] >= 0 && fs.mode[i] != crowd::AgentMode::Arrived) {
+            cross(fs.goal[i], 0.2f, glm::vec4(0.2f, 0.9f, 1.0f, 1.0f));
+        }
+    }
 }
 
 void Composition::registerCrowdParameters(params::ParameterSet& params) {

@@ -45,7 +45,19 @@ enum class CommandKind : std::uint8_t {
     Goto,   // walk to a destination slot and stop there
     Wander, // walk to seeded points inside an area, dwelling between them
     Hold,   // stop where you are
+    // ADR-2225: walk as a shaped group. A virtual anchor navigates to the destination; each member keeps a slot
+    // around it. (Not ADR-2222's "formations", which are the bobbing islands' local navmeshes.)
+    Formation,
 };
+
+// The slot pattern of a Formation command, relative to its anchor and turned to the anchor's heading.
+enum class FormationShape : std::uint8_t {
+    Line,    // side by side, the anchor at the centre
+    Column,  // two abreast, one pair behind another, the anchor at the head
+    Wedge,   // a V opening backwards, the anchor at the point
+    Cluster, // a loose disc (a golden-angle spiral), the anchor at the centre
+};
+[[nodiscard]] const char* formationShapeName(FormationShape shape);
 [[nodiscard]] const char* commandKindName(CommandKind kind);
 
 // How a group's members are assigned slots in a destination.
@@ -66,6 +78,8 @@ struct ScheduleEntry {
     float stagger = 0.0f;           // seconds over which departures are spread (seeded per member)
     float dwellMin = 2.0f;          // Wander: seconds at each point
     float dwellMax = 5.0f;
+    FormationShape shape = FormationShape::Line; // Formation: the pattern
+    float spacing = 1.2f;                        // Formation: metres between neighbouring slots
 };
 
 struct GroupDesc {

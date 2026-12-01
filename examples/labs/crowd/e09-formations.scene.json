@@ -1,0 +1,876 @@
+{
+ "format": "avgen-scene",
+ "version": 1,
+ "name": "Crowd Lab e09: formations",
+ "camera": {
+  "mode": 1,
+  "position": [
+   6.0,
+   40.0,
+   22.0
+  ],
+  "target": [
+   6.0,
+   0.0,
+   0.0
+  ],
+  "fov": 50.0,
+  "orbitSpeed": 0.0
+ },
+ "environment": {
+  "background": [
+   0.03,
+   0.035,
+   0.05
+  ],
+  "skyIntensity": 0.0,
+  "lightFromEnvironment": false,
+  "volumeDensity": 0.0,
+  "shadowCascades": 2
+ },
+ "lights": [
+  {
+   "name": "sun",
+   "type": "directional",
+   "direction": [
+    -0.4,
+    -1.0,
+    -0.3
+   ],
+   "color": [
+    1.0,
+    0.97,
+    0.92
+   ],
+   "intensity": 3.0
+  }
+ ],
+ "navCellSize": 0.5,
+ "navBodyRadius": 0.3,
+ "nodes": [
+  {
+   "name": "ground",
+   "kind": "terrain",
+   "position": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "terrain": {
+    "chunkSize": 32.0,
+    "resolution": 16,
+    "lodLevels": 2,
+    "lodDistance": 120.0,
+    "viewDistance": 400.0,
+    "shadowDistance": 120.0,
+    "skirtDepth": 0.5,
+    "groundMottle": false,
+    "groundGlow": 0.0
+   },
+   "world": {
+    "name": "Crowd Lab e09: formations",
+    "seed": 2220,
+    "size": [
+     100.0,
+     100.0
+    ],
+    "baseHeight": 0.0,
+    "erosion": 0.0,
+    "seaLevel": -1000.0,
+    "layers": [
+     {
+      "frequency": 0.004,
+      "amplitude": 0.0
+     }
+    ],
+    "features": []
+   },
+   "material": {
+    "baseColor": [
+     0.18,
+     0.19,
+     0.21
+    ],
+    "roughness": 0.95,
+    "metallic": 0.0
+   }
+  },
+  {
+   "name": "e09-wall0-1",
+   "kind": "procedural",
+   "position": [
+    0.0,
+    1.25,
+    -5.575
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.3,
+      2.5,
+      8.85
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.55,
+      0.52,
+      0.48
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "e09-wall1-1",
+   "kind": "procedural",
+   "position": [
+    0.0,
+    1.25,
+    5.575
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.3,
+      2.5,
+      8.85
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.55,
+      0.52,
+      0.48
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "e09-wall2-1",
+   "kind": "procedural",
+   "position": [
+    -12.0,
+    1.25,
+    -10.0
+   ],
+   "rotation": [
+    0.0,
+    -90.0,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.3,
+      2.5,
+      24.0
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.55,
+      0.52,
+      0.48
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "e09-wall2-2",
+   "kind": "procedural",
+   "position": [
+    -24.0,
+    1.25,
+    0.0
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.3,
+      2.5,
+      20.0
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.55,
+      0.52,
+      0.48
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "e09-wall2-3",
+   "kind": "procedural",
+   "position": [
+    -12.0,
+    1.25,
+    10.0
+   ],
+   "rotation": [
+    0.0,
+    90.0,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.3,
+      2.5,
+      24.0
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.55,
+      0.52,
+      0.48
+     ],
+     "roughness": 0.85
+    }
+   }
+  },
+  {
+   "name": "f00",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    8.0,
+    0.0,
+    -12.0
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "troupe"
+   }
+  },
+  {
+   "name": "f01",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    9.4,
+    0.0,
+    -12.0
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "troupe"
+   }
+  },
+  {
+   "name": "f02",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    10.8,
+    0.0,
+    -12.0
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "troupe"
+   }
+  },
+  {
+   "name": "f03",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    12.2,
+    0.0,
+    -12.0
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "troupe"
+   }
+  },
+  {
+   "name": "f04",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    8.0,
+    0.0,
+    -10.6
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "troupe"
+   }
+  },
+  {
+   "name": "f05",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    9.4,
+    0.0,
+    -10.6
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "troupe"
+   }
+  },
+  {
+   "name": "f06",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    10.8,
+    0.0,
+    -10.6
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "troupe"
+   }
+  },
+  {
+   "name": "f07",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    12.2,
+    0.0,
+    -10.6
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "troupe"
+   }
+  },
+  {
+   "name": "f08",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    8.0,
+    0.0,
+    -9.2
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "troupe"
+   }
+  },
+  {
+   "name": "f09",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    9.4,
+    0.0,
+    -9.2
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "troupe"
+   }
+  },
+  {
+   "name": "f10",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    10.8,
+    0.0,
+    -9.2
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "troupe"
+   }
+  },
+  {
+   "name": "f11",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    12.2,
+    0.0,
+    -9.2
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "troupe"
+   }
+  },
+  {
+   "name": "f12",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    8.0,
+    0.0,
+    -7.8
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "troupe"
+   }
+  },
+  {
+   "name": "f13",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    9.4,
+    0.0,
+    -7.8
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "troupe"
+   }
+  },
+  {
+   "name": "f14",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    10.8,
+    0.0,
+    -7.8
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "troupe"
+   }
+  },
+  {
+   "name": "f15",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    12.2,
+    0.0,
+    -7.8
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "troupe"
+   }
+  }
+ ],
+ "crowd": {
+  "walls": [
+   {
+    "points": [
+     [
+      0.0,
+      -10.0
+     ],
+     [
+      0.0,
+      -1.15
+     ]
+    ],
+    "thickness": 0.3,
+    "height": 2.5
+   },
+   {
+    "points": [
+     [
+      0.0,
+      1.15
+     ],
+     [
+      0.0,
+      10.0
+     ]
+    ],
+    "thickness": 0.3,
+    "height": 2.5
+   },
+   {
+    "points": [
+     [
+      0.0,
+      -10.0
+     ],
+     [
+      -24.0,
+      -10.0
+     ],
+     [
+      -24.0,
+      10.0
+     ],
+     [
+      0.0,
+      10.0
+     ]
+    ],
+    "thickness": 0.3,
+    "height": 2.5
+   }
+  ],
+  "portals": [
+   {
+    "a": [
+     0.0,
+     -1.15
+    ],
+    "b": [
+     0.0,
+     1.15
+    ],
+    "approach": 8.0,
+    "slice": 8.0,
+    "holdBack": 3.5
+   }
+  ],
+  "groups": [
+   {
+    "name": "troupe",
+    "radius": 0.3,
+    "speed": [
+     0.95,
+     1.15
+    ],
+    "speedBuckets": 3,
+    "maxSpeed": 1.6,
+    "neighbourDist": 3.0,
+    "maxNeighbours": 10,
+    "timeHorizon": 2.0,
+    "turnRate": 6.0,
+    "seed": 901,
+    "gait": {
+     "walkSpeed": 1.0624,
+     "runSpeed": 2.2854,
+     "matchRate": true,
+     "rateMin": 0.5,
+     "rateMax": 1.6,
+     "blend": 0.2
+    },
+    "clips": {
+     "idle": "Idle",
+     "walk": "Walk",
+     "run": "Run"
+    }
+   }
+  ],
+  "schedule": [
+   {
+    "at": 0.5,
+    "group": "troupe",
+    "command": "formation",
+    "points": [
+     [
+      22.0,
+      10.0
+     ]
+    ],
+    "formation": {
+     "shape": "line",
+     "spacing": 1.1
+    }
+   },
+   {
+    "at": 30.0,
+    "group": "troupe",
+    "command": "formation",
+    "points": [
+     [
+      10.0,
+      -8.0
+     ]
+    ],
+    "formation": {
+     "shape": "wedge",
+     "spacing": 1.1
+    }
+   },
+   {
+    "at": 55.0,
+    "group": "troupe",
+    "command": "formation",
+    "points": [
+     [
+      26.0,
+      -6.0
+     ]
+    ],
+    "formation": {
+     "shape": "column",
+     "spacing": 1.1
+    }
+   },
+   {
+    "at": 80.0,
+    "group": "troupe",
+    "command": "formation",
+    "points": [
+     [
+      14.0,
+      4.0
+     ]
+    ],
+    "formation": {
+     "shape": "cluster",
+     "spacing": 1.1
+    }
+   },
+   {
+    "at": 100.0,
+    "group": "troupe",
+    "command": "formation",
+    "points": [
+     [
+      -12.0,
+      0.0
+     ]
+    ],
+    "formation": {
+     "shape": "line",
+     "spacing": 1.1
+    }
+   }
+  ]
+ }
+}

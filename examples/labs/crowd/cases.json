@@ -183,6 +183,51 @@
    ],
    "fps": 30.0,
    "seed": 0
+  },
+  {
+   "lab": "crowd",
+   "number": 901,
+   "title": "Formations: a line, a wedge, a column and a cluster",
+   "question": "Does a group of 16 keep its shape around a walking anchor, in each of the four patterns?",
+   "expectation": "During each leg, once the formation has set off (8 s in) and until its anchor arrives, the members' median distance from their slots is at most 0.3 m; all 16 arrive at the end of every leg; no overlap beyond 0.03 m and no wall penetration beyond 0.01 m (test 'crowd lab 901'). The crowd layer shows the magenta anchor and a cyan cross on every slot.",
+   "fixture": "examples/labs/crowd/e09-formations.json",
+   "timeSeconds": 20.0,
+   "size": [
+    960,
+    540
+   ],
+   "fps": 30.0,
+   "seed": 0
+  },
+  {
+   "lab": "crowd",
+   "number": 902,
+   "title": "Formations: a line crosses a 2 m door (a portal) and forms again",
+   "question": "Does a formation degrade to a queue at a door too narrow for it, and form again beyond it?",
+   "expectation": "The line cannot pass the door abreast: members queue through it one way at a time. Within 10 s of the last member crossing the door's line, the median slot error is back under 0.3 m, and all 16 arrive by 150 s (test 'crowd lab 902').",
+   "fixture": "examples/labs/crowd/e09-formations.json",
+   "timeSeconds": 112.0,
+   "size": [
+    960,
+    540
+   ],
+   "fps": 30.0,
+   "seed": 0
+  },
+  {
+   "lab": "crowd",
+   "number": 906,
+   "title": "Formations: the same on a seek, a replay and any thread count",
+   "question": "Is a formation's anchor and slot table checkpointed crowd state?",
+   "expectation": "A checkpointed seek with 8 threads equals a 1-thread replay from zero at five seconds across the legs (stateHash, test 'crowd lab 906').",
+   "fixture": "examples/labs/crowd/e09-formations.json",
+   "timeSeconds": 60.0,
+   "size": [
+    960,
+    540
+   ],
+   "fps": 30.0,
+   "seed": 0
   }
  ]
 }

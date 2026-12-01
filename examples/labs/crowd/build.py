@@ -182,6 +182,24 @@ def e04():
                  [-2.0, 34.0, 18.0], [-2.0, 0.0, 0.0]), 180.0
 
 
+def e09():
+    """Formations (ADR-2225): one group of 16 walks as a line, a wedge, a column and a cluster in turn on the open side of
+    e04's wall, then crosses its 2 m door (a portal) as a line -- it queues at the door and forms again beyond it."""
+    gap = 1.0 + 0.15
+    walls = [{"points": [[0.0, -10.0], [0.0, -gap]], "thickness": 0.3, "height": 2.5},
+             {"points": [[0.0, gap], [0.0, 10.0]], "thickness": 0.3, "height": 2.5},
+             {"points": [[0.0, -10.0], [-24.0, -10.0], [-24.0, 10.0], [0.0, 10.0]], "thickness": 0.3, "height": 2.5}]
+    nodes = [agent("f%02d" % i, "troupe", 8.0 + (i % 4) * 1.4, -12.0 + (i // 4) * 1.4, 0.0) for i in range(16)]
+    leg = lambda at, shape, x, z: {"at": at, "group": "troupe", "command": "formation", "points": [[x, z]],
+                                   "formation": {"shape": shape, "spacing": 1.1}}
+    crowd = {"walls": walls, "portals": [{"a": [0.0, -gap], "b": [0.0, gap], "approach": 8.0, "slice": 8.0, "holdBack": 3.5}],
+             "groups": [group("troupe", 901)],
+             "schedule": [leg(0.5, "line", 22.0, 10.0), leg(30.0, "wedge", 10.0, -8.0), leg(55.0, "column", 26.0, -6.0),
+                          leg(80.0, "cluster", 14.0, 4.0), leg(100.0, "line", -12.0, 0.0)]}
+    return scene("Crowd Lab e09: formations", 100.0, wall_nodes(walls, "e09") + nodes, crowd,
+                 [6.0, 40.0, 22.0], [6.0, 0.0, 0.0]), 150.0
+
+
 def e08():
     nodes = []
     for i, (x, z) in enumerate(lattice(30, -14.0, -6.0, 6, 1.4, 1.4)):
@@ -206,7 +224,8 @@ ENVIRONMENTS = [("e01-flat-plaza", "Crowd Lab e01: flat plaza", e01),
                 ("e02-obstacles", "Crowd Lab e02: obstacles and multiple paths", e02),
                 ("e03-bottleneck", "Crowd Lab e03: bottleneck", e03),
                 ("e04-intersecting", "Crowd Lab e04: intersecting groups through one door", e04),
-                ("e08-replay", "Crowd Lab e08: deterministic replay", e08)]
+                ("e08-replay", "Crowd Lab e08: deterministic replay", e08),
+                ("e09-formations", "Crowd Lab e09: formations", e09)]
 
 
 def dump(obj):
