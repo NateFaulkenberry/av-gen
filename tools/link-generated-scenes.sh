@@ -65,12 +65,15 @@ case "${1:-}" in
     --prune) mode=prune; shift ;;
 esac
 
-# path (relative to the repository) | the recipe that makes it
+# path (relative to the repository) | the recipe that makes it [| copy]
+# "copy": a writable real copy in the worktree instead of a read-only snapshot link. test_rift rewrites
+# rift.scene.json in place, and a read-only file fails ten [rift] cases (coordinator, 2026-12-01: the read-only rule
+# is Neon Dreams' scene only). A copy is the worktree's own file, so nothing can write through it.
 entries=(
     "examples/neon-dreams/scene|python3 examples/neon-dreams/build.py (needs meshes/_thirdparty and the linked assets)"
     "examples/rainbow-world/scene|python3 examples/rainbow-world/build.py (Blender 5, about 20 minutes)"
     "examples/musical-geography/scene|python3 examples/musical-geography/build.py (Blender)"
-    "examples/bioluminescent/rift.scene.json|python3 examples/bioluminescent/build.py"
+    "examples/bioluminescent/rift.scene.json|python3 examples/bioluminescent/build.py|copy"
     "examples/aurora-borealis/scene|python3 examples/aurora-borealis/build.py"
 )
 
@@ -142,11 +145,35 @@ exclude="$(git -C "$wt" rev-parse --git-path info/exclude)"
 [[ "$exclude" = /* ]] || exclude="$wt/$exclude"
 linked=0; kept=0; missing=0; refused=0
 for e in "${entries[@]}"; do
-    rel="${e%%|*}"; recipe="${e#*|}"
+    rel="${e%%|*}"; recipe="${e#*|}"; how="link"
+    if [[ "$recipe" == *"|copy" ]]; then recipe="${recipe%|copy}"; how="copy"; fi
     dest="$wt/$rel"; src="$primary/$rel"
     if $unlink; then
         if [[ -L "$dest" ]]; then rm "$dest"; echo "unlinked $rel"; fi
         continue
+    fi
+    if [[ "$how" == copy ]]; then
+        if [[ -L "$dest" ]]; then
+            echo "link-generated-scenes: $rel is a link; replacing it with a writable copy (tests rewrite it)" >&2
+            rm "$dest"
+        fi
+        if [[ -e "$dest" ]]; then
+            kept=$((kept + 1)); continue       # the worktree's own copy (or its own build's output): left alone
+        fi
+        if [[ ! -e "$src" ]]; then
+            echo "absent in the primary checkout too: $rel -- $recipe"
+            missing=$((missing + 1)); continue
+        fi
+        why="$(refusal "$rel")"
+        if [[ -n "$why" ]]; then
+            echo "NOT copied: $rel -- $why. Generate it in this worktree: $recipe"
+            refused=$((refused + 1)); continue
+        fi
+        mkdir -p "$(dirname "$dest")"
+        cp -p "$src" "$dest" && chmod u+w "$dest"
+        grep -qxF "$rel" "$exclude" 2>/dev/null || echo "$rel" >> "$exclude"
+        echo "copied $rel (a writable real file)"
+        linked=$((linked + 1)); continue
     fi
     if [[ -L "$dest" && ! -e "$dest" ]]; then
         echo "link-generated-scenes: $rel is a dangling link (its snapshot was pruned); relinking" >&2
