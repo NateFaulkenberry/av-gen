@@ -1,6 +1,7 @@
 #include "ai/capabilities.hpp"
 
 #include "api/describe.hpp"
+#include "api/renderers.hpp"
 #include "api/version.hpp"
 #include "app/engine.hpp"
 #include "scene/composition.hpp"
@@ -197,6 +198,8 @@ nlohmann::json capabilityDocument(const ToolRegistry& registry, const app::Engin
     // ADR-2152: what this build can parse, generated (api::featureList). Supported, not available: a
     // feature here is one the parser reads, which says nothing about this session's GPU, audio or files.
     out["features"] = api::featureList();
+    // ADR-2341: the renderers this build has (render.renderers has their settings schemas).
+    out["renderers"] = api::rendererList();
     out["domains"] = std::move(domains);
     out["thisSession"] = std::move(present);
     out["transaction"] =

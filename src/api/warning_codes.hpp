@@ -46,6 +46,10 @@ enum class FindingCode : std::uint8_t {
     ParameterUnknown,
     RouteDead,
     RouteHazard,
+    TraceDegraded,
+    TraceUnsupported,
+    TraceComposited,
+    TraceCaveat,
 };
 
 struct FindingCodeInfo {
@@ -55,7 +59,7 @@ struct FindingCodeInfo {
     std::string_view meaning;
 };
 
-inline constexpr std::array<FindingCodeInfo, 16> kFindingCodes = {{
+inline constexpr std::array<FindingCodeInfo, 20> kFindingCodes = {{
     {FindingCode::SchemaType, "schema.type", FindingSeverity::Error,
      "A value has the wrong JSON type for its key in the generated document schema (a string where a number "
      "belongs, an array of the wrong length is schema.invalid). `pointer` names the value."},
@@ -101,6 +105,19 @@ inline constexpr std::array<FindingCodeInfo, 16> kFindingCodes = {{
      "or target, a target that refuses modulation, a node that emits nothing. The message is the rule's."},
     {FindingCode::RouteHazard, "route.hazard", FindingSeverity::Info,
      "The route audit found an entry that reaches the picture but may not do what it says (a hazard rule)."},
+    {FindingCode::TraceDegraded, "trace.degraded", FindingSeverity::Warning,
+     "ADR-2341 (render.coverage, a hybrid job's result.trace.coverage): the path tracer draws this feature of the "
+     "frame by a documented approximation, not as the raster does. `feature` names it; the message says what was "
+     "done."},
+    {FindingCode::TraceUnsupported, "trace.unsupported", FindingSeverity::Warning,
+     "The path tracer does not draw this feature of the frame at all; the message says why. In a hybrid job it is "
+     "missing from the traced surfaces (and from their reflections, shadows and bounce light)."},
+    {FindingCode::TraceComposited, "trace.composited", FindingSeverity::Info,
+     "Hybrid only (traced-opaque mode, ADR-2252): the feature is not traced and the raster draws it around the traced "
+     "frame, at the traced depth (blended surfaces, water, the grid, refraction). Traced reflections, refraction and "
+     "bounce light do not see it."},
+    {FindingCode::TraceCaveat, "trace.caveat", FindingSeverity::Info,
+     "A property of the path tracer itself, true of every trace whatever the scene; `feature` is null."},
 }};
 
 [[nodiscard]] constexpr const FindingCodeInfo& findingCode(FindingCode id) {
@@ -117,7 +134,7 @@ inline constexpr std::array<FindingCodeInfo, 16> kFindingCodes = {{
     return true;
 }
 static_assert(findingCodesInOrder(), "kFindingCodes must list FindingCode in declaration order");
-static_assert(kFindingCodes.size() == static_cast<std::size_t>(FindingCode::RouteHazard) + 1,
+static_assert(kFindingCodes.size() == static_cast<std::size_t>(FindingCode::TraceCaveat) + 1,
               "every FindingCode needs a kFindingCodes entry");
 
 } // namespace avgen::api

@@ -252,8 +252,10 @@ int runCallCommand(int argc, char** argv, RenderBackendFactory renderBackend) {
     // ADR-2159: a render the calls started and did not wait for still finishes: this is the host thread, and nothing
     // else will step it once the process exits.
     for (bool more = host.stepJobs(); more; more = host.stepJobs()) {
-        if (host.jobStats().queued > 0 && !host.jobStats().running) {
-            std::this_thread::sleep_for(std::chrono::milliseconds{100}); // waiting for the GPU lock
+        const EngineHostJobStats stats = host.jobStats();
+        if ((stats.queued > 0 && !stats.running) || stats.tracing) {
+            // waiting for the GPU lock, or (ADR-2341) a hybrid frame tracing on the CPU
+            std::this_thread::sleep_for(std::chrono::milliseconds{100});
         }
     }
     for (const JobRecord& r : session.jobs().list()) {

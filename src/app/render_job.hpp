@@ -28,12 +28,18 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
 
 namespace avgen::app {
 
+// ADR-2341: what a frame hook says about the frame it was called for.
+enum class FrameHookStatus : std::uint8_t {
+    Ready,   // the frame may be encoded now
+    Pending, // not yet: call the hook again, for the same frame, on the next step
+};
 
 struct RenderProgress {
     std::uint64_t framesRendered = 0;  // submitted to the GPU
@@ -94,7 +100,10 @@ public:
     // renderer encodes it -- the one point where the scene a hybrid job traces is the scene this frame rasterises.
     // An error fails the job. Not called for the pre-roll and history frames, which are discarded (they draw raster
     // opaque, which only the temporal effects' history can see). Before `start()`.
-    using FrameHook = std::function<Result<void>(Engine&, const FrameTime&, rendering::SceneRenderer&)>;
+    // ADR-2341: `Pending` says the frame's CPU work is not done yet (a hybrid job's trace runs on its own thread, so
+    // the host that steps the job keeps answering calls). `step()` returns at once without encoding the frame, and the
+    // next `step()` calls the hook again for the SAME frame: the engine is not ticked or updated again in between.
+    using FrameHook = std::function<Result<FrameHookStatus>(Engine&, const FrameTime&, rendering::SceneRenderer&)>;
     void setFrameHook(FrameHook hook) { frameHook_ = std::move(hook); }
     // ADR-2256: waits until the GPU has finished every frame this job submitted and their readbacks are handed to the
     // encoders, so a caller can let go of the machine's GPU lock with nothing of its own still running on the device.
@@ -203,8 +212,10 @@ private:
     // deliverable is by converting the float image in place to save an allocation, and a const
     // reference makes that a compile error rather than a code review.
     void capturePreview(const gpu::ReadbackRing::Frame& frame);
-    [[nodiscard]] Result<void> renderOne();
+    // True when the frame was encoded; false when the frame hook said Pending (the frame is held for the next step).
+    [[nodiscard]] Result<bool> renderOne();
     FrameHook frameHook_;
+    std::optional<FrameTime> heldFrame_; // ADR-2341: the frame a Pending hook holds, re-offered on the next step
     // ADR-1932: the temporal history's pre-roll -- the frames before the range that the ring reads, rendered on the
     // real renderer and discarded, so a render of a range draws its first frame with the history a play-through had.
     [[nodiscard]] Result<std::uint32_t> temporalPreRoll();

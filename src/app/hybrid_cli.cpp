@@ -3,14 +3,13 @@
 #include "api/gpu_lock.hpp"
 #include "app/application.hpp"
 #include "app/engine.hpp"
+#include "app/hybrid_trace.hpp"
 #include "app/offline_render.hpp"
 #include "app/render_job.hpp"
 #include "app/render_settings.hpp"
 #include "core/log.hpp"
 #include "gpu/context.hpp"
 #include "pathtrace/denoise.hpp"
-#include "pathtrace/hybrid_frame.hpp"
-#include "pathtrace/snapshot.hpp"
 #include "rendering/scene_renderer.hpp"
 
 #include <fmt/format.h>
@@ -127,13 +126,12 @@ int runHybridCommand(const AppOptions& options, const std::filesystem::path& exe
         log::error("hybrid: {}", ok.error().message);
         return 2;
     }
-    pathtrace::TraceSettings traceSettings = traceSettingsFrom(trace, settings.width, settings.height);
-    traceSettings.captureFeatures = true;
-    traceSettings.holdout = true;
-    if (auto ok = traceSettings.validate(); !ok) {
-        log::error("hybrid: {}", ok.error().message);
+    auto made = hybridTraceSettings(trace, settings.width, settings.height);
+    if (!made) {
+        log::error("hybrid: {}", made.error().message);
         return 2;
     }
+    const pathtrace::TraceSettings traceSettings = *made;
     log::info("hybrid: {} {}x{} at {} fps, {:.3f}s to {:.3f}s; trace {} spp, depth {}, {} threads, seed {}",
               projectFile.string(), settings.width, settings.height, settings.fps, settings.startSeconds,
               settings.endSeconds, traceSettings.samplesPerPixel, traceSettings.maxDepth,
@@ -160,42 +158,24 @@ int runHybridCommand(const AppOptions& options, const std::filesystem::path& exe
     auto job = std::make_shared<RenderJob>(backend.context(), backend.shaders(), std::move(*engine), settings, base);
 
     // ---- the frame hook: settle the GPU, let the lock go, trace, take the lock back, hand the frame over ------
-    pathtrace::PathTracer tracer; // one for the range: its BVH is kept and only what moved is rebuilt (ADR-583)
-    pathtrace::SnapshotOptions snapshotOptions;
-    snapshotOptions.rasterOwnedPassThrough = true;
+    // One tracer for the range (app/hybrid_trace.hpp, shared with the API's hybrid jobs): its BVH is kept and only what
+    // moved is rebuilt (ADR-583).
+    HybridFrameTracer tracer(traceSettings, denoise);
     std::uint64_t frameIndex = 0;
-    double traceSeconds = 0.0;
     double waitSeconds = 0.0;
-    job->setFrameHook([&](Engine& eng, const FrameTime& time, rendering::SceneRenderer& renderer) -> Result<void> {
-        if (auto r = job->settleGpu(); !r) return r;
+    job->setFrameHook([&](Engine& eng, const FrameTime& time,
+                          rendering::SceneRenderer& renderer) -> Result<FrameHookStatus> {
+        if (auto r = job->settleGpu(); !r) return std::unexpected(r.error());
         lock.release(); // ours only: an ancestor's (gpu-lock.sh) is left held
-        const auto t0 = std::chrono::steady_clock::now();
-        const pathtrace::Snapshot snapshot = pathtrace::buildSnapshot(eng.scene(), nullptr, time.renderTime,
-                                                                      snapshotOptions);
-        if (frameIndex == 0) pathtrace::logCapabilities(snapshot);
-        if (snapshot.empty()) {
-            return fail("hybrid: the scene at {:.3f}s has no geometry the tracer can see", time.renderTime);
-        }
-        pathtrace::Framebuffer fb;
-        if (auto r = tracer.render(snapshot, traceSettings, fb); !r) return r;
-        double denoiseSeconds = 0.0;
-        if (denoise) {
-            const auto d0 = std::chrono::steady_clock::now();
-            if (auto r = pathtrace::denoiseHoldout(fb); !r) return r;
-            denoiseSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - d0).count();
-        }
-        auto frame = std::make_shared<const rendering::TracedFrame>(pathtrace::tracedFrameFrom(fb));
-        const double traced = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        auto frame = tracer.trace(eng, time.renderTime);
+        if (!frame) return std::unexpected(frame.error());
         double w = 0.0;
         if (!acquire(lock, w)) return fail("hybrid: the GPU lock was not re-acquired within AVGEN_GPU_LOCK_TIMEOUT");
-        traceSeconds += traced;
         waitSeconds += w;
-        log::info("hybrid: frame {} t={:.4f}s traced in {:.2f}s (bvh {:.0f} ms, render {:.0f} ms, denoise {:.0f} ms), "
-                  "lock wait {:.1f}s",
-                  frameIndex, time.renderTime, traced, tracer.stats().buildSeconds * 1000.0,
-                  tracer.stats().renderSeconds * 1000.0, denoiseSeconds * 1000.0, w);
+        log::info("hybrid: frame {} t={:.4f}s, lock wait {:.1f}s", frameIndex, time.renderTime, w);
         ++frameIndex;
-        return renderer.setTracedFrame(std::move(frame));
+        if (auto r = renderer.setTracedFrame(std::move(*frame)); !r) return std::unexpected(r.error());
+        return FrameHookStatus::Ready;
     });
 
     if (auto r = job->start(); !r) {
@@ -214,7 +194,7 @@ int runHybridCommand(const AppOptions& options, const std::filesystem::path& exe
         return 4;
     }
     log::info("hybrid: {} frame(s) written to {}, sequence hash {:016x}; tracing {:.1f}s, waiting for the lock {:.1f}s",
-              p.framesWritten, job->outputPath().string(), p.sequenceHash, traceSeconds, waitSeconds);
+              p.framesWritten, job->outputPath().string(), p.sequenceHash, tracer.progress().traceSeconds, waitSeconds);
     return 0;
 }
 

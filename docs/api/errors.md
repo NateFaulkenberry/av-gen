@@ -40,3 +40,7 @@ API level 3. A failed call returns `{success: false, error: {code, message, reco
 | `parameter.unknown` | warning | A path in the project's `parameters` that no registered parameter answers. It is not applied, and it is kept verbatim for the next save (ADR-2132). |
 | `route.dead` | warning | The route audit (ADR-902) found a route, track or effect that cannot reach the picture: an unknown source or target, a target that refuses modulation, a node that emits nothing. The message is the rule's. |
 | `route.hazard` | info | The route audit found an entry that reaches the picture but may not do what it says (a hazard rule). |
+| `trace.degraded` | warning | ADR-2341 (render.coverage, a hybrid job's result.trace.coverage): the path tracer draws this feature of the frame by a documented approximation, not as the raster does. `feature` names it; the message says what was done. |
+| `trace.unsupported` | warning | The path tracer does not draw this feature of the frame at all; the message says why. In a hybrid job it is missing from the traced surfaces (and from their reflections, shadows and bounce light). |
+| `trace.composited` | info | Hybrid only (traced-opaque mode, ADR-2252): the feature is not traced and the raster draws it around the traced frame, at the traced depth (blended surfaces, water, the grid, refraction). Traced reflections, refraction and bounce light do not see it. |
+| `trace.caveat` | info | A property of the path tracer itself, true of every trace whatever the scene; `feature` is null. |

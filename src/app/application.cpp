@@ -5811,8 +5811,10 @@ int Application::run() {
             if (!more) {
                 break;
             }
-            if (!host_->jobStats().running) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(100)); // waiting for the GPU lock
+            const api::EngineHostJobStats stats = host_->jobStats();
+            if (!stats.running || stats.tracing) {
+                // waiting for the GPU lock, or (ADR-2341) a hybrid frame tracing on the CPU
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
             }
         }
     }

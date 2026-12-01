@@ -7,10 +7,13 @@
 #include "api/engine_host.hpp"
 #include "api/gpu_lock.hpp"
 #include "api/jobs.hpp"
+#include "api/renderers.hpp"
 #include "api/session.hpp"
+#include "api/trace_coverage.hpp"
 #include "api/version.hpp"
 #include "app/engine.hpp"
 #include "core/hash.hpp"
+#include "pathtrace/denoise.hpp"
 #include "support/temp_dir.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -133,6 +136,8 @@ struct FakeStats {
     std::atomic<int> devices{0};
     std::atomic<int> started{0};
     int frameSleepMs = 0;
+    // ADR-2341: a renderer "hybrid" frame traces (progress().tracing) until the test clears this.
+    std::atomic<bool> traceHold{false};
 };
 
 class FakeJob final : public api::GpuRenderJob {
@@ -155,6 +160,23 @@ public:
         if (cancelled_ || done_ >= total_) {
             return true;
         }
+        // ADR-2341: as HybridFrameTracer behind RenderJob's frame hook -- the first step of a frame starts its trace
+        // and returns; the frame is encoded by the first step after the trace has ended.
+        if (q_.renderer == api::Renderer::Hybrid) {
+            if (!tracing_ && !traced_) {
+                tracing_ = true;
+                return false;
+            }
+            if (tracing_) {
+                if (stats_.traceHold) {
+                    return false;
+                }
+                tracing_ = false;
+                traced_ = true;
+                ++framesTraced_;
+            }
+        }
+        traced_ = false;
         if (stats_.frameSleepMs > 0) {
             std::this_thread::sleep_for(std::chrono::milliseconds(stats_.frameSleepMs));
         }
@@ -167,12 +189,28 @@ public:
         ++done_;
         return cancelled_ || done_ >= total_;
     }
-    void cancel() override { cancelled_ = true; }
+    void cancel() override {
+        cancelled_ = true;
+        tracing_ = false;
+    }
+    void interrupt() override {
+        if (tracing_) { // the trace stops and its work is dropped: the next step traces the frame again
+            tracing_ = false;
+            ++interruptions_;
+        }
+    }
     api::GpuJobProgress progress() const override {
         api::GpuJobProgress g;
         g.framesDone = done_;
         g.framesTotal = total_;
         g.framesWritten = done_;
+        if (q_.renderer == api::Renderer::Hybrid) {
+            g.tracing = tracing_ && stats_.traceHold;
+            g.traceStage = g.tracing ? "rendering" : "";
+            g.samplesDone = 3;
+            g.samplesTotal = q_.trace.samples;
+            g.framesTraced = framesTraced_;
+        }
         return g;
     }
     api::GpuJobOutcome outcome() const override {
@@ -185,6 +223,9 @@ public:
         }
         o.sequenceHash = seq;
         o.framesWritten = done_;
+        if (q_.renderer == api::Renderer::Hybrid) {
+            o.trace = json{{"renderer", "hybrid"}, {"framesTraced", framesTraced_}, {"interruptions", interruptions_}};
+        }
         return o;
     }
 
@@ -202,6 +243,10 @@ private:
     std::uint64_t total_ = 1;
     std::uint64_t done_ = 0;
     bool cancelled_ = false;
+    bool tracing_ = false;
+    bool traced_ = false;
+    std::uint64_t framesTraced_ = 0;
+    std::uint64_t interruptions_ = 0;
     std::vector<std::uint64_t> hashes_;
 };
 
@@ -1558,4 +1603,258 @@ TEST_CASE("render.capture and render.start name their camera and view; a Draft r
         (void)rig.host->stepJobs();
     }
     CHECK(rig.stats.created == created);
+
+// ---- ADR-2341: renderer "hybrid" through the API -------------------------------------------------------------------
+
+namespace {
+
+// Steps the host (this thread is the host's) until `done` says so about the job's record, or about 5 s pass.
+json stepUntil(Rig& rig, const std::string& id, const std::function<bool(const json&)>& done) {
+    json record;
+    for (int i = 0; i < 250; ++i) {
+        (void)rig.host->stepJobs();
+        record = rig.call("job.status", json{{"id", id}}).result;
+        if (done(record)) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds{20});
+    }
+    return record;
+}
+
+bool tracing(const json& r) { return r.at("trace").is_object() && r.at("trace").value("active", false); }
+
+} // namespace
+
+TEST_CASE("hybrid jobs: the machine lock is held for the whole job, the CPU trace included",
+          "[api][jobs][gpulock][adr2341]") {
+    Rig rig("hybrid_lock");
+    rig.stats.traceHold = true;
+    const std::string id = rig.start(json{{"range", "0:0.5"}, {"fps", 4}, {"output", "png"}, {"path", "h"},
+                                          {"renderer", "hybrid"}, {"pathtrace", {{"samples", 8}}}});
+    const json traced = stepUntil(rig, id, tracing);
+    INFO(traced.dump());
+    REQUIRE(tracing(traced));
+    CHECK(traced.at("state") == "running");
+    CHECK(traced.at("phase") == "tracing frame 1 of 2: rendering, 3 of 8 samples");
+    CHECK(traced.at("progress").get<double>() == 3.0 / 8.0 / 2.0); // a traced frame counts by its samples
+    CHECK(traced.at("trace").at("stage") == "rendering");
+    CHECK(traced.at("trace").at("frame") == 0);
+    CHECK(traced.at("trace").at("samplesTotal") == 8);
+    CHECK(traced.at("waitingForLock") == false);
+    // The lock is the job's throughout: nothing else's GPU job or timing run starts beside the CPU trace.
+    CHECK(api::readLockPid(rig.lockDir) == static_cast<long>(::getpid()));
+    CHECK(rig.host->jobStats().lockHeld);
+    CHECK(rig.host->jobStats().tracing);
+    for (int i = 0; i < 5; ++i) { // the host keeps polling a held trace; the job never lets the lock go
+        (void)rig.host->stepJobs();
+        CHECK(api::readLockPid(rig.lockDir) == static_cast<long>(::getpid()));
+    }
+    rig.stats.traceHold = false;
+    const json done = rig.wait(id);
+    INFO(done.dump());
+    CHECK(done.at("state") == "succeeded");
+    CHECK(done.at("trace").at("active") == false);
+    CHECK(done.at("request").at("renderer") == "hybrid");
+    CHECK(done.at("request").at("pathtrace").at("samples") == 8);
+    CHECK(done.at("provenance").at("render").at("renderer") == "hybrid");
+    CHECK(done.at("result").at("renderer") == "hybrid");
+    CHECK(done.at("result").at("trace").at("framesTraced") == 2);
+    CHECK_FALSE(done.at("result").at("lock").contains("releasedForTrace"));
+    CHECK(done.at("result").at("lock").at("waited") == false);
+    CHECK_FALSE(fs::exists(rig.lockDir)); // released at the end, as every job's
+}
+
+TEST_CASE("hybrid jobs: a cancel during a trace ends the job and releases the lock at once", "[api][jobs][adr2341]") {
+    Rig rig("hybrid_cancel");
+    rig.stats.traceHold = true;
+    const std::string id = rig.start(json{{"range", "0:1"}, {"fps", 4}, {"output", "png"}, {"path", "c"},
+                                          {"renderer", "hybrid"}});
+    REQUIRE(tracing(stepUntil(rig, id, tracing)));
+    REQUIRE(fs::exists(rig.lockDir));
+    REQUIRE(rig.call("job.cancel", json{{"id", id}}).success);
+    (void)rig.host->stepJobs(); // one step: the trace stops and the job finishes
+    const json done = recordOf(rig, id);
+    INFO(done.dump());
+    CHECK(done.at("state") == "cancelled");
+    CHECK(done.at("outputs").empty());
+    CHECK(done.at("trace").at("active") == false);
+    CHECK_FALSE(fs::exists(rig.lockDir));
+    CHECK_FALSE(rig.host->jobStats().lockHeld);
+}
+
+TEST_CASE("hybrid jobs: a show stops a running trace at its next check and the frame is traced again after it",
+          "[api][jobs][show][adr2341][adr2167]") {
+    Rig rig("hybrid_show");
+    ShowSwitch show;
+    show.install(*rig.host);
+    rig.stats.traceHold = true;
+    const std::string id = rig.start(json{{"range", "0:0.25"}, {"fps", 4}, {"output", "png"}, {"path", "s"},
+                                          {"renderer", "hybrid"}});
+    REQUIRE(tracing(stepUntil(rig, id, tracing)));
+    show.on = true;
+    for (int i = 0; i < 5; ++i) {
+        (void)rig.host->stepJobs();
+    }
+    const json paused = recordOf(rig, id);
+    INFO(paused.dump());
+    CHECK(paused.at("phase").get<std::string>().rfind("paused: show active (output)", 0) == 0);
+    CHECK(paused.at("framesDone") == 0);
+    CHECK_FALSE(rig.host->jobStats().tracing); // the show does not run beside a CPU trace
+    CHECK(rig.host->jobStats().pausedForShow);
+    show.on = false;
+    const json again = stepUntil(rig, id, tracing); // the same frame, traced again from its start
+    INFO(again.dump());
+    REQUIRE(tracing(again));
+    CHECK(again.at("trace").at("frame") == 0);
+    rig.stats.traceHold = false;
+    const json done = rig.wait(id);
+    INFO(done.dump());
+    CHECK(done.at("state") == "succeeded");
+    CHECK(done.at("result").at("trace").at("interruptions") == 1);
+    CHECK(done.at("result").at("trace").at("framesTraced") == 1);
+}
+
+TEST_CASE("hybrid jobs: renderer and pathtrace arguments -- the project's block, the request's on top, validated",
+          "[api][jobs][adr2341]") {
+    Rig rig("hybrid_args");
+    const auto refused = [&](const json& extra) {
+        json args{{"range", "0:0.25"}, {"fps", 4}, {"output", "png"}, {"path", "a"}};
+        args.update(extra);
+        return rig.call("render.start", args);
+    };
+    // A raster job takes no trace settings; the tracer alone is not a job renderer; an unknown renderer is refused.
+    api::CallResult r = refused(json{{"pathtrace", {{"samples", 8}}}});
+    REQUIRE_FALSE(r.success);
+    CHECK(r.error->code == ai::ToolErrorCode::InvalidArguments);
+    r = refused(json{{"renderer", "pathtrace"}});
+    REQUIRE_FALSE(r.success);
+    CHECK(r.error->code == ai::ToolErrorCode::Unsupported);
+    r = refused(json{{"renderer", "cycles"}});
+    REQUIRE_FALSE(r.success);
+    CHECK(r.error->code == ai::ToolErrorCode::InvalidArguments);
+    r = refused(json{{"renderer", "hybrid"}, {"pathtrace", {{"samples", 0}}}});
+    REQUIRE_FALSE(r.success);
+    CHECK(r.error->code == ai::ToolErrorCode::InvalidArguments);
+    r = refused(json{{"renderer", "hybrid"}, {"pathtrace", {{"bounces", 65}}}});
+    REQUIRE_FALSE(r.success);
+    // ADR-2340: traced-opaque mode is refused in the Draft view (ADR-2206's `view`), at submit.
+    r = refused(json{{"renderer", "hybrid"}, {"view", "draft"}});
+    REQUIRE_FALSE(r.success);
+    CHECK(r.error->code == ai::ToolErrorCode::InvalidArguments);
+    CHECK(r.error->details.at("field") == "view");
+    if (!pathtrace::denoiseAvailable()) {
+        r = refused(json{{"renderer", "hybrid"}, {"pathtrace", {{"denoise", true}}}});
+        REQUIRE_FALSE(r.success);
+        CHECK(r.error->code == ai::ToolErrorCode::Unavailable);
+    }
+    CHECK(rig.call("job.list").result.at("jobs").empty()); // a refusal leaves no record
+
+    // The defaults are the project's "pathtrace" block (ADR-366); the request's keys go on top of it.
+    const json defaults = api::traceSettingsJson(app::PathTraceSettings{});
+    r = rig.call("render.start", json{{"range", "0:0.25"}, {"fps", 4}, {"output", "png"}, {"path", "b"},
+                                      {"renderer", "hybrid"}, {"pathtrace", {{"samples", 6}, {"threads", 2}}}});
+    INFO(r.toWire().dump());
+    REQUIRE(r.success);
+    CHECK(r.result.at("renderer") == "hybrid");
+    const json trace = r.result.at("pathtrace");
+    CHECK(trace.at("samples") == 6);
+    CHECK(trace.at("threads") == 2);
+    CHECK(trace.at("bounces") == defaults.at("bounces"));
+    CHECK(trace.at("seed") == defaults.at("seed"));
+    CHECK(trace.at("denoise") == false);
+    // A raster job says so, with no trace settings.
+    r = rig.call("render.start", json{{"range", "0:0.25"}, {"fps", 4}, {"output", "png"}, {"path", "c"}});
+    REQUIRE(r.success);
+    CHECK(r.result.at("renderer") == "raster");
+    CHECK(r.result.at("pathtrace").is_null());
+    CHECK(rig.wait(*r.job).at("trace").is_null());
+}
+
+TEST_CASE("hybrid jobs: capability.list and render.renderers publish one renderer table", "[api][adr2341]") {
+    Rig rig("renderers", false);
+    const api::CallResult caps = rig.call("capability.list");
+    REQUIRE(caps.success);
+    CHECK(caps.result.at("renderers") == api::rendererList());
+    std::vector<std::string> ids;
+    for (const json& r : caps.result.at("renderers")) {
+        ids.push_back(r.at("id"));
+        CHECK(r.at("supported") == true);
+    }
+    CHECK(ids == std::vector<std::string>{"raster", "pathtrace", "hybrid"});
+    CHECK(caps.result.at("renderers").at(1).at("jobs") == false);
+    CHECK(caps.result.at("renderers").at(2).at("denoise").at("available") == pathtrace::denoiseAvailable());
+
+    const api::CallResult listed = rig.call("render.renderers");
+    INFO(listed.toWire().dump());
+    REQUIRE(listed.success);
+    const json renderers = listed.result.at("renderers");
+    REQUIRE(renderers.size() == 3);
+    const json hybrid = renderers.at(2);
+    CHECK(hybrid.at("id") == "hybrid");
+    CHECK(hybrid.at("argument") == "pathtrace");
+    CHECK(hybrid.at("defaults") == api::traceSettingsJson(app::PathTraceSettings{}));
+    const json samples = hybrid.at("settings").at("properties").at("samples");
+    CHECK(samples.at("minimum") == 1);
+    CHECK(samples.at("maximum") == 65536);
+    CHECK(hybrid.at("settings").at("properties").at("bounces").at("maximum") == 64);
+}
+
+TEST_CASE("hybrid jobs: coverage rows carry their finding codes; render.coverage answers for this project, CPU only",
+          "[api][adr2341]") {
+    pathtrace::CapabilityReport report;
+    report.note("meshes", pathtrace::Support::Full, "traced", 3);
+    report.note("fog", pathtrace::Support::Degraded, "approximated", 1);
+    report.note("particles", pathtrace::Support::Unsupported, "not traced", 2);
+    report.note("water", pathtrace::Support::Composited, "the raster draws it", 1);
+    report.caveat("no caustics");
+    const json c = api::traceCoverageJson(report);
+    REQUIRE(c.at("rows").size() == 4);
+    CHECK(c.at("rows").at(0).at("code").is_null());
+    CHECK(c.at("rows").at(1).at("code") == "trace.degraded");
+    CHECK(c.at("rows").at(2).at("code") == "trace.unsupported");
+    CHECK(c.at("rows").at(3).at("code") == "trace.composited");
+    CHECK(c.at("caveats") == json::array({"no caustics"}));
+    REQUIRE(c.at("findings").size() == 4); // the three that are not full, and the caveat
+    CHECK(c.at("findings").at(0).at("severity") == "warning");
+    CHECK(c.at("findings").at(2).at("severity") == "info");
+    CHECK(c.at("findings").at(3).at("code") == "trace.caveat");
+    CHECK(c.at("findings").at(3).at("feature").is_null());
+
+    Rig rig("coverage", false); // no GPU half: coverage needs none
+    const api::CallResult r = rig.call("render.coverage", json{{"time", 0.5}});
+    INFO(r.toWire().dump());
+    REQUIRE(r.success);
+    CHECK(r.result.at("renderer") == "hybrid");
+    CHECK(r.result.at("time").get<double>() == 0.5);
+    CHECK(r.result.at("rows").is_array());
+    CHECK_FALSE(r.result.at("caveats").empty()); // the tracer's own, true of every trace
+    for (const json& f : r.result.at("findings")) {
+        const std::string code = f.at("code");
+        CHECK(code.rfind("trace.", 0) == 0);
+    }
+    CHECK(r.result.at("cached") == false);
+    const api::CallResult raster = rig.call("render.coverage", json{{"renderer", "raster"}});
+    REQUIRE_FALSE(raster.success);
+    CHECK(raster.error->code == ai::ToolErrorCode::InvalidArguments);
+
+    // The same frame of the unchanged project again: a lookup. An edit (a new revision) evaluates afresh.
+    const api::CallResult again = rig.call("render.coverage", json{{"time", 0.5}});
+    REQUIRE(again.success);
+    CHECK(again.result.at("cached") == true);
+    CHECK(again.result.at("rows") == r.result.at("rows"));
+    REQUIRE(rig.call("parameter.set", json{{"path", "camera/fov"}, {"value", 70.0}}).success);
+    const api::CallResult edited = rig.call("render.coverage", json{{"time", 0.5}});
+    REQUIRE(edited.success);
+    CHECK(edited.result.at("cached") == false);
+
+    // A private project load competes with a show: refused BUSY, for every client kind.
+    ShowSwitch show;
+    show.install(*rig.host);
+    show.on = true;
+    const api::CallResult during = rig.call("render.coverage", json{{"time", 0.5}});
+    REQUIRE_FALSE(during.success);
+    CHECK(during.error->code == ai::ToolErrorCode::Busy);
+    show.on = false;
+    CHECK(rig.call("render.coverage", json{{"time", 0.5}}).success);
 }

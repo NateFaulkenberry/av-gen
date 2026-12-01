@@ -64,6 +64,11 @@ struct JobRecord {
     // timeout: the lock wait has its own limit (AVGEN_GPU_LOCK_TIMEOUT), after which the job fails BUSY.
     bool waitingForLock = false;
     std::string lockHolder; // who holds it, as the lock says, while waitingForLock
+    // ADR-2341: a hybrid job's trace as it runs: {active, stage, frame, samplesDone, samplesTotal, framesTraced}.
+    // `active` is true while a frame traces on the CPU (the job keeps the GPU lock); `stage` is TraceJob's
+    // name for what it is doing (building scene, building acceleration, rendering, denoising); `frame` the range frame
+    // being traced. Null for a raster job.
+    nlohmann::json trace = nullptr;
     nlohmann::json outputs = nlohmann::json::array();   // [{path, frame?, sha256, bytes}], partial ones too
     nlohmann::json result = nullptr;                    // on success: hashes, timing, lock, warnings
     std::optional<ai::ToolError> error;
@@ -127,6 +132,23 @@ enum class RenderFormat : std::uint8_t { Png, Exr, Video };
 enum class RenderHistory : std::uint8_t { Play, Seek };
 [[nodiscard]] const char* renderHistoryName(RenderHistory history);
 
+// ADR-2341: which renderer a job draws with. `raster` is every job before it. `hybrid` is traced-opaque mode
+// (ADR-2254..2259): the CPU path tracer draws the opaque surfaces and the raster everything else around them.
+// `pathtrace` (the tracer alone) is listed by render.renderers and capability.list but is not a job renderer yet:
+// `avgen --pathtrace` renders it.
+enum class Renderer : std::uint8_t { Raster, Hybrid };
+[[nodiscard]] const char* rendererName(Renderer renderer);
+
+// A hybrid job's trace: the project's "pathtrace" block (ADR-366) with the request's `pathtrace` object on top,
+// validated at submit as PathTraceSettings validates the block.
+struct RenderTrace {
+    std::uint32_t samples = 32;
+    std::uint32_t bounces = 3;
+    std::uint64_t seed = 0x853c49e6748fea9bULL;
+    std::uint32_t threads = 0; // 0: every core
+    bool denoise = false;
+};
+
 struct RenderRequest {
     std::string jobId;
     bool capture = false;                 // one frame, written to `file`
@@ -146,6 +168,8 @@ struct RenderRequest {
     app::RenderCamera camera;
     std::string cameraSource = "shot";
     rendering::ViewMode view = rendering::ViewMode::Full;
+    Renderer renderer = Renderer::Raster;
+    RenderTrace trace; // renderer: hybrid only
 };
 
 // ADR-2206: {source, name?, pose?} -- how a render request named its camera (api/render_tools.cpp).
@@ -158,6 +182,13 @@ struct GpuJobProgress {
     std::uint64_t historyDone = 0; // discarded frames before the range (history: play)
     std::uint64_t historyTotal = 0;
     std::uint64_t framesWritten = 0;
+    // ADR-2341, a hybrid job: a frame's trace runs on the CPU (the job has settled its GPU work and keeps the
+    // machine's GPU lock), in TraceJob's stage names, with the frame's samples so far.
+    bool tracing = false;
+    std::string traceStage;          // building scene, building acceleration, rendering, denoising
+    std::uint64_t framesTraced = 0;
+    std::uint32_t samplesDone = 0;   // of the frame being traced
+    std::uint32_t samplesTotal = 0;  // per frame
 };
 
 struct GpuJobOutcome {
@@ -169,6 +200,10 @@ struct GpuJobOutcome {
     std::uint64_t gpuErrors = 0;
     std::uint64_t pipelinesCreated = 0; // pipeline creations that landed during start, compiled or from a cache
     std::vector<rendering::DraftFeatureState> draftFeatures; // ADR-2206: the treatments a Draft render drew with
+    // ADR-2341, a hybrid job: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds,
+    // denoiseSeconds, interruptions} and `coverage`, the first traced frame's capability rows as render.coverage reports them.
+    // Null for a raster job.
+    nlohmann::json trace = nullptr;
 };
 
 // What a pipeline compile is doing, reported about every 30 ms while a job's start waits for one.
@@ -189,6 +224,9 @@ public:
     // Renders for about `budgetSeconds`. True when the job is complete, failed or cancelled.
     [[nodiscard]] virtual bool step(double budgetSeconds) = 0;
     virtual void cancel() = 0;
+    // ADR-2341: a show started. CPU work the job runs between steps (a hybrid frame's trace) stops at its next check,
+    // as for a cancel, and is redone from the start of the frame when the job is next stepped. Nothing else changes.
+    virtual void interrupt() {}
     [[nodiscard]] virtual GpuJobProgress progress() const = 0;
     [[nodiscard]] virtual GpuJobOutcome outcome() const = 0;
 };
