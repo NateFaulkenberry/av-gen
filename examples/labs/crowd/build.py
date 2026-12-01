@@ -172,7 +172,7 @@ def e04():
         cx, cy = i % 10, i // 10
         nodes.append(agent("o%03d" % i, "outbound", -3.0 - cx * 1.2, -8.0 + cy * 1.6, 90.0))
         nodes.append(agent("n%03d" % i, "inbound", 4.0 + cx * 1.2, -8.0 + cy * 1.6, -90.0))
-    crowd = {"walls": walls, "portals": [{"a": [0.0, -gap], "b": [0.0, gap], "approach": 8.0, "slice": 5.0, "holdBack": 3.5}],
+    crowd = {"walls": walls, "portals": [{"a": [0.0, -gap], "b": [0.0, gap], "approach": 8.0, "slice": 5.0, "holdBack": 1.0}],
              "groups": [group("outbound", 401), group("inbound", 402)],
              "schedule": [{"at": 0.5, "group": "outbound", "command": "goto",
                            "area": {"center": [17.0, 0.0], "halfExtents": [6.0, 10.0]}, "stagger": 0.5},

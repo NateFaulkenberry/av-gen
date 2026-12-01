@@ -5546,7 +5546,7 @@
     ],
     "approach": 8.0,
     "slice": 5.0,
-    "holdBack": 3.5
+    "holdBack": 1.0
    }
   ],
   "groups": [
