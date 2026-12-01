@@ -108,6 +108,7 @@ struct Metrics {
     double stuckAdmittedSeconds = 0.0;   // ...of which crossing in the admitted direction (queued in the flow)
     double stuckContraSeconds = 0.0;     // ...of which crossing against it, in the doorway (not held)
     double heldSeconds = 0.0;            // held at a portal (the deliberate wait; never counted as stuck)
+    std::size_t arrivedAt120 = 0;        // arrivals by 120 s (when the run reaches it)
     double maxStuckRunSeconds = 0.0; // the longest unbroken stuck stretch of any one agent
 };
 
@@ -130,6 +131,11 @@ Metrics run(crowd::CrowdWorld& w, double seconds) {
         w.advanceToStep(k);
         us.push_back(w.lastStep().microseconds);
         m.maxPathsPerStep = std::max(m.maxPathsPerStep, w.lastStep().pathQueries);
+        if (k == 120 * crowd::kStepsPerSecond) {
+            for (crowd::AgentMode mode : w.state().mode) {
+                m.arrivedAt120 += mode == crowd::AgentMode::Arrived ? 1 : 0;
+            }
+        }
         const auto& pos = w.state().pos;
         for (std::size_t i = 0; i < pos.size(); ++i) {
             if (w.state().mode[i] == crowd::AgentMode::Moving && w.state().heldAt[i] < 0 &&
@@ -637,9 +643,11 @@ TEST_CASE("crowd lab 401: counter-flow through one 2 m door, taking turns at the
     const Metrics m = run(w, 180.0);
     report("401 counter-flow with portal", m);
     std::printf("crowd-lab 401: stuck %.1f agent-s (near the portal %.1f: admitted way %.1f, against it in the doorway %.1f; "
-                "elsewhere %.1f), longest stuck run %.2f s | held (deliberate, not stuck) %.1f agent-s | portal switches %u\n",
+                "elsewhere %.1f), longest stuck run %.2f s | held (deliberate, not stuck) %.1f agent-s | non-moving total %.1f | "
+                "arrived by 120 s %zu | portal switches %u\n",
                 m.stuckAgentSeconds, m.stuckNearPortalSeconds, m.stuckAdmittedSeconds, m.stuckContraSeconds,
-                m.stuckAgentSeconds - m.stuckNearPortalSeconds, m.maxStuckRunSeconds, m.heldSeconds, w.state().portalSwitches.at(0));
+                m.stuckAgentSeconds - m.stuckNearPortalSeconds, m.maxStuckRunSeconds, m.heldSeconds,
+                m.stuckAgentSeconds + m.heldSeconds, m.arrivedAt120, w.state().portalSwitches.at(0));
     CHECK(m.arrived == m.agents);
     CHECK(m.maxOverlap <= 0.03f);
     CHECK(m.maxWallPenetration <= 0.01f);
