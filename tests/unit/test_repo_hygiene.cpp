@@ -9,6 +9,7 @@
 #include "support/generated_input.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -288,7 +289,53 @@ TEST_CASE("the worktree asset linker never links a generated input, and removes 
     CHECK((std::filesystem::last_write_time(owners) == before)); // (parenthesised: the clock rep is __int128, which Catch cannot print)
     // The premise: the script did link something, so "nothing generated was linked" is not "nothing was linked".
     CHECK(std::filesystem::is_symlink(wt / "assets" / "audio" / "manifest.json"));
+    // A score with only a "command" (tools/ci/generate-audio.sh's, not the build's) IS linked like any asset
+    // (2026-12-01: skipping every "command" entry left nine scores out of every new worktree). Checked where this
+    // checkout can see it, i.e. where the primary has it.
+    if (std::filesystem::exists(root / "assets" / "audio" / "glowmere-valley.wav")) {
+        CHECK(std::filesystem::is_symlink(wt / "assets" / "audio" / "glowmere-valley.wav"));
+    }
     std::filesystem::remove_all(scratch);
+}
+
+TEST_CASE("the inputs the build generates are exactly the manifest entries marked build: true", "[hygiene]") {
+    // tools/link-worktree-assets.sh skips the "build": true entries and links everything else; a build-generated input
+    // without the mark would be linked and then written through into the owner's checkout, and a mark on something
+    // the build does not make would leave it out of every worktree.
+    const std::filesystem::path root(AVGEN_SOURCE_DIR);
+    std::set<std::string> generated;
+    {
+        std::ifstream in(root / "tests" / "CMakeLists.txt");
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        REQUIRE(text.find("GenerateManifestInput.cmake") != std::string::npos);
+        const std::regex name(R"re(-DNAME=([A-Za-z0-9_.-]+))re");
+        for (auto it = std::sregex_iterator(text.begin(), text.end(), name); it != std::sregex_iterator(); ++it) {
+            generated.insert((*it)[1].str());
+        }
+    }
+    std::set<std::string> marked;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(root / "assets")) {
+        if (entry.path().filename() != "manifest.json" || !entry.is_regular_file()) {
+            continue;
+        }
+        std::ifstream in(entry.path());
+        const nlohmann::json doc = nlohmann::json::parse(in, nullptr, false);
+        if (!doc.is_object()) {
+            continue;
+        }
+        for (const auto& [key, value] : doc.items()) {
+            if (!value.is_array()) {
+                continue;
+            }
+            for (const auto& e : value) {
+                if (e.is_object() && e.value("build", false) && e.contains("name")) {
+                    marked.insert(e["name"].get<std::string>());
+                }
+            }
+        }
+    }
+    REQUIRE_FALSE(generated.empty()); // the premise: the groove's rule is found
+    CHECK(generated == marked);
 }
 
 TEST_CASE("the build's generated-input rule replaces a link with a real file and never writes through it", "[hygiene]") {
