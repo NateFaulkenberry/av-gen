@@ -194,10 +194,10 @@ def e09():
                                    "formation": {"shape": shape, "spacing": 1.1}}
     crowd = {"walls": walls, "portals": [{"a": [0.0, -gap], "b": [0.0, gap], "approach": 8.0, "slice": 8.0, "holdBack": 3.5}],
              "groups": [group("troupe", 901)],
-             "schedule": [leg(0.5, "line", 22.0, 10.0), leg(30.0, "wedge", 10.0, -8.0), leg(55.0, "column", 26.0, -6.0),
-                          leg(80.0, "cluster", 14.0, 4.0), leg(100.0, "line", -12.0, 0.0)]}
+             "schedule": [leg(0.5, "line", 22.0, 10.0), leg(40.0, "wedge", 10.0, -8.0), leg(75.0, "column", 26.0, -6.0),
+                          leg(110.0, "cluster", 14.0, 4.0), leg(140.0, "line", -12.0, 0.0)]}
     return scene("Crowd Lab e09: formations", 100.0, wall_nodes(walls, "e09") + nodes, crowd,
-                 [6.0, 40.0, 22.0], [6.0, 0.0, 0.0]), 150.0
+                 [6.0, 40.0, 22.0], [6.0, 0.0, 0.0]), 200.0
 
 
 def e08():

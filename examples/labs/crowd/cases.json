@@ -204,9 +204,9 @@
    "number": 902,
    "title": "Formations: a line crosses a 2 m door (a portal) and forms again",
    "question": "Does a formation degrade to a queue at a door too narrow for it, and form again beyond it?",
-   "expectation": "The line cannot pass the door abreast: members queue through it one way at a time. Some member is more than 2 m off its slot at the door (the line gave way). Within 10 s of the last member crossing the door's line, every walking member is back within 0.5 m of its slot; no overlap beyond 0.03 m and no wall penetration beyond 0.01 m, and all 16 arrive by 150 s (test 'crowd lab 902').",
+   "expectation": "The line cannot pass the door abreast: members queue through it one way at a time. Some member is more than 2 m off its slot at the door (the line gave way). Within 10 s of the last member crossing the door's line, every walking member is back within 0.5 m of its slot; no overlap beyond 0.03 m and no wall penetration beyond 0.01 m, and all 16 arrive by 200 s (test 'crowd lab 902').",
    "fixture": "examples/labs/crowd/e09-formations.json",
-   "timeSeconds": 112.0,
+   "timeSeconds": 152.0,
    "size": [
     960,
     540
@@ -221,7 +221,7 @@
    "question": "Is a formation's anchor and slot table checkpointed crowd state?",
    "expectation": "A checkpointed seek with 8 threads equals a 1-thread replay from zero at five seconds across the legs (stateHash, test 'crowd lab 906').",
    "fixture": "examples/labs/crowd/e09-formations.json",
-   "timeSeconds": 60.0,
+   "timeSeconds": 86.0,
    "size": [
     960,
     540

@@ -55,13 +55,16 @@ Group formations are a schedule command, so they are document data and seek-exac
 2. **The anchor.** A virtual leader starts at the members' centroid and gets one route to the destination when the command fires.
    - Each step it walks that route at the group's slowest cruise speed, scaled by the smaller of `clamp((3 - e) / 2, 0, 1)` and `clamp((4 - m) / 3, 0.25, 1)`. Here `e` is the members' mean distance from their slots and `m` the largest. So it waits for the group, and for a queue at a portal. It also slows for its worst straggler, but never below a quarter of its speed on that account, so one wedged member cannot freeze it. (Mean alone left two stragglers among 16 closing at 0.5 m/s: 902 took 10.3 s to form again.)
    - It skips to the next route corner whenever that corner is in plain sight, as agents do, so a grid route's chain of cell corners does not make it zigzag.
-   - Its heading turns toward the next corner no faster than the outermost slot can follow: `omega = clamp((0.95 maxSpeed - v) / reach, 0.1, 1.5)` rad/s, with `reach` the farthest slot from the anchor. (Turning at a flat 1.5 rad/s swung a 16-wide line's end slots faster than a member can walk, so the members lagged and the anchor, waiting for them, crawled.)
+   - Its heading turns toward the next corner no faster than the outermost slot can follow: `omega = clamp((0.95 maxSpeed - v) / reach, 0.1, 1.5)` rad/s, with `reach` the farthest slot from the anchor. (At a flat 1.5 rad/s the end slot of a 16-wide line would move at up to 12 m/s, far beyond any member.)
 3. **The slots.** They are placed relative to the anchor and turned to its heading:
    - line: side by side, the anchor at the centre;
    - column: two abreast, the anchor at the head;
    - wedge: a V opening backwards from the anchor;
    - cluster: a golden-angle spiral round the anchor.
-4. **Slot assignment** happens once, when the command fires. Slot j goes to the nearest member not yet placed, with ties broken by member order. It is a pure function of the positions at that step.
+4. **Slot assignment** happens once, when the command fires, as a pure function of the positions at that step (ties: member order).
+   - **Line, column and wedge:** members and slots are both ordered along the formation's own axes and paired in that order. A line is ordered left to right; a column and a wedge front to back, then left to right. Nobody crosses anybody to reach a slot.
+   - **Cluster:** slot j, centre outwards, goes to the nearest member not yet placed.
+   - (Nearest-member pairing for every shape had two members swap places when a wedge became a column. They blocked each other 1.3-1.7 m off their slots for the whole leg.)
 5. **Keeping station.** Each step a member's goal is its slot, pushed clear of static solids.
    - **In sight of the slot:** the member's preferred velocity is the anchor's velocity plus 1.5/s times the offset to the slot. It is capped at 0.95 of the group's maximum speed, or by the Reynolds arrive once the anchor has stopped.
    - **Out of sight** (round a corner, or beyond a door): the member asks the counted path queue for a route to the slot, but only when its current route ends more than 2 m from where the slot now is.

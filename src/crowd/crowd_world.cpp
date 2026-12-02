@@ -374,23 +374,52 @@ void CrowdWorld::assignFormation(std::size_t entryIndex, std::size_t gi, std::in
     state_.formPath[gi] = std::move(route);
     state_.formCursor[gi] = 0;
     state_.formDone[gi] = 0;
-    std::vector<std::uint8_t> placed(members.size(), 0);
-    for (std::size_t j = 0; j < members.size(); ++j) {
-        const glm::vec2 slot = formationSlot(e, j, members.size(), centroid, heading);
-        std::size_t best = members.size();
-        float bestD = 0.0f;
-        for (std::size_t m = 0; m < members.size(); ++m) {
-            if (placed[m] != 0) {
-                continue;
+    // Who takes which slot. Line, column and wedge: members and slots are both ordered along the formation's own axes
+    // (a line left to right; a column and a wedge front to back, then left to right) and paired in that order, so
+    // nobody crosses anybody to reach a slot -- two bodies swapping places block each other. A cluster has no order:
+    // slot j (centre outwards) takes the nearest member not yet placed. Ties: member order.
+    const glm::vec2 right(heading.y, -heading.x);
+    const auto axes = [&](glm::vec2 p) { return glm::vec2(glm::dot(p - centroid, right), glm::dot(p - centroid, heading)); };
+    if (e.shape == FormationShape::Cluster) {
+        std::vector<std::uint8_t> placed(members.size(), 0);
+        for (std::size_t j = 0; j < members.size(); ++j) {
+            const glm::vec2 slot = formationSlot(e, j, members.size(), centroid, heading);
+            std::size_t best = members.size();
+            float bestD = 0.0f;
+            for (std::size_t m = 0; m < members.size(); ++m) {
+                if (placed[m] != 0) {
+                    continue;
+                }
+                const float d = glm::length(state_.pos[members[m]] - slot);
+                if (best == members.size() || d < bestD) {
+                    best = m;
+                    bestD = d;
+                }
             }
-            const float d = glm::length(state_.pos[members[m]] - slot);
-            if (best == members.size() || d < bestD) {
-                best = m;
-                bestD = d;
-            }
+            placed[best] = 1;
+            state_.formSlot[members[best]] = static_cast<std::int16_t>(j);
         }
-        placed[best] = 1;
-        state_.formSlot[members[best]] = static_cast<std::int16_t>(j);
+    } else {
+        const bool lineOnly = e.shape == FormationShape::Line;
+        const auto before = [lineOnly](glm::vec2 a, glm::vec2 b) {
+            if (lineOnly || std::fabs(a.y - b.y) < 1e-4f) {
+                return a.x < b.x;
+            }
+            return a.y > b.y; // front first
+        };
+        std::vector<std::size_t> bySlot(members.size()), byMember(members.size());
+        std::vector<glm::vec2> slotAxes(members.size()), memberAxes(members.size());
+        for (std::size_t j = 0; j < members.size(); ++j) {
+            bySlot[j] = byMember[j] = j;
+            slotAxes[j] = axes(formationSlot(e, j, members.size(), centroid, heading));
+            memberAxes[j] = axes(state_.pos[members[j]]);
+        }
+        std::stable_sort(bySlot.begin(), bySlot.end(), [&](std::size_t a, std::size_t b) { return before(slotAxes[a], slotAxes[b]); });
+        std::stable_sort(byMember.begin(), byMember.end(),
+                         [&](std::size_t a, std::size_t b) { return before(memberAxes[a], memberAxes[b]); });
+        for (std::size_t r = 0; r < members.size(); ++r) {
+            state_.formSlot[members[byMember[r]]] = static_cast<std::int16_t>(bySlot[r]);
+        }
     }
     for (std::size_t m = 0; m < members.size(); ++m) {
         const std::size_t i = members[m];
