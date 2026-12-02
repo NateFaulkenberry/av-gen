@@ -712,7 +712,7 @@ namespace {
 
 // ADR-2225: the members of group 0's formation, their median distance from their slots, and whether it is walking.
 struct FormationSample {
-    float medianError = 0.0f;
+    float medianError = 0.0f, p90Error = 0.0f, maxError = 0.0f;
     std::size_t moving = 0, arrived = 0;
     bool anchorDone = false;
 };
@@ -735,6 +735,8 @@ FormationSample sampleFormation(const crowd::CrowdWorld& w) {
     if (!err.empty()) {
         std::sort(err.begin(), err.end());
         s.medianError = err[err.size() / 2];
+        s.p90Error = err[std::min(err.size() - 1, err.size() * 9 / 10)];
+        s.maxError = err.back();
     }
     s.anchorDone = !st.formDone.empty() && st.formDone[0] != 0;
     return s;
@@ -756,7 +758,7 @@ TEST_CASE("crowd lab 901: a formation keeps its shape in each of the four patter
     const float r = w.desc().groups.front().radius;
     float maxOverlap = 0.0f, maxWall = 0.0f;
     for (std::size_t leg = 0; leg + 1 < kLegStart.size(); ++leg) {
-        std::vector<float> medians;
+        std::vector<float> medians, p90s;
         const auto from = static_cast<std::int64_t>(std::ceil((kLegStart[leg] + 8.0) * crowd::kStepsPerSecond));
         const auto to = static_cast<std::int64_t>(std::floor((kLegStart[leg + 1] - 0.1) * crowd::kStepsPerSecond));
         std::size_t arrivedAtEnd = 0;
@@ -774,17 +776,24 @@ TEST_CASE("crowd lab 901: a formation keeps its shape in each of the four patter
             const FormationSample f = sampleFormation(w);
             if (k >= from && !f.anchorDone && f.moving > 0) {
                 medians.push_back(f.medianError);
+                p90s.push_back(f.p90Error);
             }
             arrivedAtEnd = f.arrived;
         }
         std::sort(medians.begin(), medians.end());
+        std::sort(p90s.begin(), p90s.end());
         const float typical = medians.empty() ? 1e9f : medians[medians.size() / 2];
         const float worst = medians.empty() ? 1e9f : medians.back();
-        std::printf("crowd-lab 901 %s: median slot error over the walk %.3f m (worst step %.3f m, %zu steps) | arrived %zu of 16\n",
-                    kLegShape[leg], static_cast<double>(typical), static_cast<double>(worst), medians.size(), arrivedAtEnd);
+        const float typical90 = p90s.empty() ? 1e9f : p90s[p90s.size() / 2];
+        const float worst90 = p90s.empty() ? 1e9f : p90s.back();
+        std::printf("crowd-lab 901 %s: slot error over the walk, median member %.3f m (worst step %.3f), 90th-percentile member "
+                    "%.3f m (worst step %.3f), %zu steps | arrived %zu of 16\n",
+                    kLegShape[leg], static_cast<double>(typical), static_cast<double>(worst), static_cast<double>(typical90),
+                    static_cast<double>(worst90), medians.size(), arrivedAtEnd);
         INFO(kLegShape[leg]);
         CHECK_FALSE(medians.empty());
         CHECK(typical <= 0.3f);
+        CHECK(typical90 <= 0.5f);
         CHECK(arrivedAtEnd == 16);
     }
     std::printf("crowd-lab 901: overlap max %.4f m, wall penetration max %.4f m\n", static_cast<double>(maxOverlap),
@@ -803,7 +812,7 @@ TEST_CASE("crowd lab 902: a line crosses a 2 m door as a queue and forms again b
     const float r = w.desc().groups.front().radius;
     std::int64_t lastCrossed = -1, reformed = -1;
     bool everHeld = false;
-    float maxOverlap = 0.0f;
+    float maxOverlap = 0.0f, maxWall = 0.0f, worstError = 0.0f;
     const auto end = static_cast<std::int64_t>(150 * crowd::kStepsPerSecond);
     for (std::int64_t k = w.step() + 1; k <= end; ++k) {
         w.advanceToStep(k);
@@ -815,26 +824,33 @@ TEST_CASE("crowd lab 902: a line crosses a 2 m door as a queue and forms again b
             for (std::size_t j = i + 1; j < st.pos.size(); ++j) {
                 maxOverlap = std::max(maxOverlap, 2.0f * r - glm::length(st.pos[i] - st.pos[j]));
             }
+            for (const crowd::OrcaSegment& s : w.walls()) {
+                maxWall = std::max(maxWall, r + s.radius - distToSegment(st.pos[i], s.a, s.b));
+            }
         }
         if (allIn && lastCrossed < 0) {
             lastCrossed = k;
         }
         const FormationSample f = sampleFormation(w);
-        if (lastCrossed >= 0 && reformed < 0 && (f.moving == 0 || f.medianError <= 0.3f)) {
+        worstError = std::max(worstError, f.maxError);
+        // Formed again: every member still walking is within 0.5 m of its slot (or none is walking).
+        if (lastCrossed >= 0 && reformed < 0 && (f.moving == 0 || f.maxError <= 0.5f)) {
             reformed = k;
         }
     }
     const FormationSample f = sampleFormation(w);
     std::printf("crowd-lab 902: last member through the door at %.2f s, formed again %.2f s later | arrived %zu of 16 by 150 s | "
-                "held at the portal: %s | overlap max %.4f m\n",
+                "held at the portal: %s | worst slot error at the door %.2f m | overlap max %.4f m, wall %.4f m\n",
                 static_cast<double>(lastCrossed) / crowd::kStepsPerSecond,
                 static_cast<double>(reformed - lastCrossed) / crowd::kStepsPerSecond, f.arrived, everHeld ? "yes" : "no",
-                static_cast<double>(maxOverlap));
+                static_cast<double>(worstError), static_cast<double>(maxOverlap), static_cast<double>(maxWall));
     CHECK(lastCrossed >= 0);
     CHECK(reformed >= 0);
     CHECK(reformed - lastCrossed <= 10 * crowd::kStepsPerSecond);
     CHECK(f.arrived == 16);
     CHECK(maxOverlap <= 0.03f);
+    CHECK(maxWall <= 0.01f);
+    CHECK(worstError > 2.0f); // the line did have to give way to the door (a queue), not walk through it abreast
 }
 
 TEST_CASE("crowd lab 906: a formation is the same on a seek, a replay and any thread count", "[crowd][lab][formation][determinism][adr2225]") {

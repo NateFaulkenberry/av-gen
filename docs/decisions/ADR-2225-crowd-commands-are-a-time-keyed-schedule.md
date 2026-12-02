@@ -69,7 +69,7 @@ Group formations are a schedule command, so they are document data and seek-exac
 7. **State.** The anchor, heading, route, cursor, done flag and each member's slot are `CrowdState`. They are checkpointed and hashed.
 
 **Tests:** `tests/unit/test_crowd_world.cpp`, on lab e09:
-- 901: each shape is kept while walking (median slot error at most 0.3 m), with no overlap or penetration;
-- 902: a line through e04's 2 m door forms again within 10 s of the last member crossing, and all 16 arrive;
+- 901: each shape is kept while walking (median member's slot error at most 0.3 m, the 90th-percentile member's at most 0.5 m), with no overlap or penetration;
+- 902: a line through e04's 2 m door gives way to a queue (some member more than 2 m off its slot), forms again within 10 s of the last member crossing (every walking member within 0.5 m of its slot), and all 16 arrive;
 - 906: a checkpointed 8-thread seek equals a 1-thread replay from zero across all the legs.
 
