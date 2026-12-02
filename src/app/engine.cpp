@@ -237,22 +237,29 @@ public:
     }
 
     // Without an entity replay to ride on (no composition, or a replay that was not exact): the
-    // pipeline alone, on the grid `EntityWorld::seekExact` steps -- k / 60, dt = 0 at zero, and one
-    // short step to a target between two instants.
+    // pipeline alone, on the grid `EntityWorld::seekExact` steps -- the seek's grid (ADR-2239: the
+    // engine's `seekStep_`, 1/60 unless a render job set its fps), instants spelled k / rate for an
+    // integral rate and k * dt otherwise, dt = 0 at zero, and one short step to a target between two instants.
     void runTo(double target) {
         reset();
-        constexpr double kRate = 60.0;
-        const double exactSteps = std::max(target, 0.0) * kRate;
+        const double dt = std::max(engine_.seekStep_, 1e-3);
+        const double rateReal = 1.0 / dt;
+        const double rateRound = std::round(rateReal);
+        const bool integralRate = std::abs(rateReal - rateRound) <= 1e-9;
+        const auto instant = [&](std::uint64_t k) {
+            return integralRate ? static_cast<double>(k) / rateRound : static_cast<double>(k) * dt;
+        };
+        const double exactSteps = std::max(target, 0.0) / dt;
         auto last = static_cast<std::uint64_t>(std::llround(exactSteps));
         const bool onGrid = std::abs(exactSteps - static_cast<double>(last)) <= 1e-6;
         if (!onGrid) {
             last = static_cast<std::uint64_t>(std::floor(exactSteps));
         }
         for (std::uint64_t k = 0; k <= last; ++k) {
-            build(static_cast<double>(k) / kRate, k == 0 ? 0.0 : 1.0 / kRate);
+            build(instant(k), k == 0 ? 0.0 : instant(k) - instant(k - 1));
         }
         if (!onGrid) {
-            build(target, target - static_cast<double>(last) / kRate);
+            build(target, target - instant(last));
         }
         lastBuilt_ = target;
     }
@@ -2820,6 +2827,15 @@ void Engine::stop() {
     seekSeconds(transport_.playStartSeconds());
 }
 
+void Engine::setSeekFrameRate(double fps) {
+    // ADR-2239. A rate the replay cannot step (zero, negative, NaN) leaves the grid alone: 60 Hz is a seek, a refusal
+    // here would be a render that cannot start.
+    if (!(fps > 0.0) || !std::isfinite(fps)) {
+        return;
+    }
+    seekStep_ = 1.0 / fps;
+}
+
 void Engine::seekSeconds(double seconds) {
     // ADR-182's control, and it is here rather than in the instrument on purpose: this is inside the
     // work a seek performs, so a calibration run slows the *pipeline* by a known amount and the
@@ -2874,8 +2890,8 @@ void Engine::seekSeconds(double seconds) {
     cueState_ = {};   // cues re-sync from the new position on the next frame
     cueApplied_ = false;
     // ADR-930: the frame a seek lands on carries the staging beats of the replay's last step, which is
-    // on the replay's 60 Hz grid (ADR-700), whatever step the frames before the jump took.
-    stagingStep_ = 1.0 / 60.0;
+    // on the replay's grid (ADR-700; ADR-2239: the seek's frame rate), whatever step the frames before the jump took.
+    stagingStep_ = seekStep_;
     // ADR-398. `PostSettings::exposureReset` has documented itself as "(scene change, timeline
     // seek)" since it was written, and until this line only the scene change ever set it:
     // `resetCameraState` had exactly one caller, the composition install. So a scrub reset the
@@ -2932,7 +2948,7 @@ void Engine::seekSeconds(double seconds) {
                                           entity::SeekBudget{.maxSeconds = 90.0,
                                                              .maxBodySteps = seekBodyStepBudget_,
                                                              .mode = seekMode},
-                                          1.0 / 60.0, signalReplay);
+                                          seekStep_, signalReplay); // ADR-2239: the play's grid
         }
         // Skinning has its own "a frame ago", and a seek makes that sentence false: the joints were
         // not anywhere a frame ago. Left alone, the first frame after every scrub carries joint

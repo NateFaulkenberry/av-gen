@@ -3983,8 +3983,8 @@ std::uint64_t Composition::replayInputKey() const {
 void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
                                    entity::SeekBudget budget, double step,
                                    entity::ReplaySignalSource* signals) {
-    // ADR-2225 (115): the one seek entry point seeks the navigated crowd too, to the same second on the
-    // same 1/60 grid. It keeps its own checkpoints (it reads no entity, no bus and no route); the day
+    // ADR-2225 (115): the one seek entry point seeks the navigated crowd too, to the same second, on the crowd's own
+    // fixed 1/60 grid whatever step the entity replay uses (ADR-2239: `step` is the play's frame grid). It keeps its own checkpoints (it reads no entity, no bus and no route); the day
     // it reads an entity, or an entity reads it, it joins the hooks below -- the mixed-scene test in
     // tests/unit/test_crowd_world.cpp ("crowd lab 804") is what holds the two seeks equal until then.
     crowd_.advanceTo(seconds);
