@@ -4,8 +4,10 @@
 // against the arriving frame's scene, so a burst before a range's start was never emitted, and `--particle-warmup
 // 240` left the reveal's frame byte-identical (R4 VERDICT). The render job's seek pre-roll now renders the real frames
 // over the longest lifetime among systems that can have live particles at the start -- computed per scene, 0 when none
-// can -- so the particles are the full render's EXACTLY (the coordinator's offline rule; no tolerance). The opt-out
-// (`RenderSettings::preRoll` false) is recorded, never silent.
+// can. A BURST system whose pool is empty at the pre-roll's start gets exactly the full render's particles (the
+// coordinator's offline rule, no tolerance). A CONTINUOUS emitter cannot: a spawn's pool slot, which its seed hashes,
+// depends on the pool's whole history (ADR-015), so it is checked statistically and the job warns that it is not
+// seam-exact. The opt-out (`RenderSettings::preRoll` false) is recorded, never silent.
 
 #include "app/engine.hpp"
 #include "app/render_job.hpp"
@@ -18,10 +20,13 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <string>
+#include <vector>
 
 using namespace avgen;
 namespace fs = std::filesystem;
@@ -131,57 +136,122 @@ TEST_CASE("the particle pre-roll is the longest lifetime among systems that can 
     writeProject("both.json", "both.scene.json", 2.0, 0.0, 1.0, "x");
     {
         auto e = loadAt("burst.json", 3.0);
-        CHECK(app::particlePreRollFrames(*e, 3.0, 30.0) == 45); // the burst is 1.0 s old: alive, 1.5 s = 45 frames
+        const app::ParticlePreRoll roll = app::particlePreRoll(*e, 3.0, 30.0);
+        CHECK(roll.frames == 45); // the burst is 1.0 s old: alive, 1.5 s = 45 frames
+        CHECK(roll.continuous.empty()); // a burst is not continuous
     }
     {
         auto e = loadAt("burst.json", 5.0);
-        CHECK(app::particlePreRollFrames(*e, 5.0, 30.0) == 0); // the only burst is 3 s old: nothing can be alive
+        CHECK(app::particlePreRoll(*e, 5.0, 30.0).frames == 0); // the only burst is 3 s old: nothing can be alive
     }
     {
         auto e = loadAt("burst.json", 1.0);
-        CHECK(app::particlePreRollFrames(*e, 1.0, 30.0) == 0); // the burst is still to come
+        CHECK(app::particlePreRoll(*e, 1.0, 30.0).frames == 0); // the burst is still to come
     }
     {
         auto e = loadAt("both.json", 5.0);
-        CHECK(app::particlePreRollFrames(*e, 5.0, 30.0) == 60); // the continuous emitter: its 2.0 s lifetime
+        const app::ParticlePreRoll roll = app::particlePreRoll(*e, 5.0, 30.0);
+        CHECK(roll.frames == 60); // the continuous emitter: its 2.0 s lifetime
+        CHECK(roll.continuous == std::vector<std::string>{"drizzle"});
     }
 }
+
+namespace {
+app::RenderProgress runJob(gpu::Context& ctx, gpu::ShaderLibrary& shaders, const char* project, bool preRoll) {
+    auto engine = std::make_unique<app::Engine>(app::EngineMode::Offline);
+    REQUIRE(engine->loadProject(project).has_value());
+    app::RenderSettings settings = engine->renderSettings();
+    settings.preRoll = preRoll;
+    app::RenderJob job(ctx, shaders, std::move(engine), settings, fs::path("."));
+    REQUIRE(job.start().has_value());
+    REQUIRE(job.run().has_value());
+    return job.progress();
+}
+
+struct Stats {
+    double meanLuma = 0.0;
+    std::size_t lit = 0; // pixels above a dim threshold: how much of the frame the particles cover
+};
+Stats stats(const std::vector<std::uint8_t>& rgba) {
+    Stats s;
+    const std::size_t n = rgba.size() / 4;
+    for (std::size_t i = 0; i < n; ++i) {
+        const double y = 0.2126 * rgba[i * 4] + 0.7152 * rgba[i * 4 + 1] + 0.0722 * rgba[i * 4 + 2];
+        s.meanLuma += y;
+        s.lit += y > 24.0 ? 1u : 0u;
+    }
+    s.meanLuma /= static_cast<double>(n);
+    return s;
+}
+} // namespace
 
 TEST_CASE("a range render starting inside a burst's life has the full render's particles, exactly",
           "[gpu][render][particles][r4][adr2235]") {
     auto ctx = makeContext();
     gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
     Fixture f("particle_preroll_gpu");
-    // The shell bursts at 2.0 s; the range starts 0.6 s into its sparks' life. 2.6 s is the full render's frame 78.
-    writeProject("full.json", "both.scene.json", 2.0, 0.0, 2.7, "full");
-    writeProject("range.json", "both.scene.json", 2.0, 2.6, 2.7, "range");
-    const auto run = [&](const char* project, bool preRoll) {
-        auto engine = std::make_unique<app::Engine>(app::EngineMode::Offline);
-        REQUIRE(engine->loadProject(project).has_value());
-        app::RenderSettings settings = engine->renderSettings();
-        settings.preRoll = preRoll;
-        app::RenderJob job(*ctx, shaders, std::move(engine), settings, fs::path("."));
-        REQUIRE(job.start().has_value());
-        REQUIRE(job.run().has_value());
-        return job.progress();
-    };
-    run("full.json", true);
-    const app::RenderProgress rolled = run("range.json", true);
-    writeProject("skipped.json", "both.scene.json", 2.0, 2.6, 2.7, "skipped");
-    const app::RenderProgress skipped = run("skipped.json", false);
+    // Bursts only. The shell bursts at 2.0 s; the range starts 0.6 s into its sparks' life. 2.6 s is the full
+    // render's frame 78. The pool is empty before the burst in both renders, so the spawns take the same slots.
+    writeProject("full.json", "burst.scene.json", 2.0, 0.0, 2.7, "full");
+    writeProject("range.json", "burst.scene.json", 2.0, 2.6, 2.7, "range");
+    writeProject("skipped.json", "burst.scene.json", 2.0, 2.6, 2.7, "skipped");
+    runJob(*ctx, shaders, "full.json", true);
+    const app::RenderProgress rolled = runJob(*ctx, shaders, "range.json", true);
+    const app::RenderProgress skipped = runJob(*ctx, shaders, "skipped.json", false);
     REQUIRE(ctx->errorCount() == 0);
 
-    // The pre-roll the job reports: the continuous emitter's 2.0 s (60 frames) is the longest live lifetime.
-    CHECK(rolled.preRollFrames == 60);
+    CHECK(rolled.preRollFrames == 45); // the shell's 1.5 s lifetime
     CHECK(rolled.preRollSeconds > 0.0);
     CHECK_FALSE(rolled.preRollSkipped);
-    // EXACT: the coordinator's offline rule, no tolerance for particles.
+    CHECK(rolled.seamWarning.empty()); // bursts only: seam-exact, no warning
+    // EXACT: the coordinator's offline rule, no tolerance, for a burst system.
     const auto full = frame(f.dir / "full", 78);
     CHECK(frame(f.dir / "range", 0) == full);
     CHECK(frame(f.dir / "range", 2) == frame(f.dir / "full", 80));
-    // The opt-out: recorded as skipped, no frames played -- and the picture is the one without the sparks' history,
-    // which is the control that the comparison above can see the difference.
+    // The opt-out: recorded as skipped, no frames played -- and the picture lacks the sparks, which is the control that
+    // the comparison above can see the difference.
     CHECK(skipped.preRollSkipped);
     CHECK(skipped.preRollFrames == 0);
     CHECK(frame(f.dir / "skipped", 0) != full);
+}
+
+TEST_CASE("a continuous emitter's range render matches the full render statistically, and says it is not seam-exact",
+          "[gpu][render][particles][r4][adr2235]") {
+    // A continuous emitter's particles take pool slots by the pool's history, so a range cannot have the full render's
+    // particles bit for bit (ADR-2235's documented gap). What it must have: the same particles in number, and a frame
+    // that differs only in which seeds landed where -- the same coverage and the same brightness, within the bounds
+    // below -- and the job must name the system in its seam warning.
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    Fixture f("particle_preroll_continuous");
+    writeProject("full.json", "both.scene.json", 2.0, 0.0, 5.1, "full");    // 5.0 s: frame 150; the shell long dead
+    writeProject("range.json", "both.scene.json", 2.0, 5.0, 5.1, "range");
+    runJob(*ctx, shaders, "full.json", true);
+    const app::RenderProgress rolled = runJob(*ctx, shaders, "range.json", true);
+    REQUIRE(ctx->errorCount() == 0);
+    CHECK(rolled.preRollFrames == 60);
+    CHECK(rolled.seamWarning == "continuous particle systems are not seam-exact: drizzle");
+
+    // Tolerances (stated, with their reasons): the drizzle emits 400 particles a second for 2 s, so ~800 are alive in
+    // both renders; the scatter of a different seed set moves the frame's mean luminance by well under 1% and the lit
+    // pixel count by a few percent. Bounds: mean luminance within 1.5% relative, lit pixels within 6% relative.
+    for (int k = 0; k < 3; ++k) {
+        const Stats a = stats(frame(f.dir / "full", 150 + k));
+        const Stats b = stats(frame(f.dir / "range", k));
+        INFO("frame " << k << ": mean luma " << a.meanLuma << " vs " << b.meanLuma << ", lit " << a.lit << " vs " << b.lit);
+        REQUIRE(a.lit > 0);
+        CHECK(std::abs(a.meanLuma - b.meanLuma) <= 0.015 * a.meanLuma);
+        CHECK(std::abs(static_cast<double>(a.lit) - static_cast<double>(b.lit)) <= 0.06 * static_cast<double>(a.lit));
+    }
+}
+
+TEST_CASE("no seam warning for a range from 0, or for a scene of bursts only", "[gpu][render][particles][r4][adr2235]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    Fixture f("particle_preroll_nowarn");
+    writeProject("from0.json", "both.scene.json", 2.0, 0.0, 0.1, "from0");      // continuous, but from 0
+    writeProject("bursts.json", "burst.scene.json", 2.0, 2.6, 2.7, "bursts");    // after 0, bursts only
+    CHECK(runJob(*ctx, shaders, "from0.json", true).seamWarning.empty());
+    CHECK(runJob(*ctx, shaders, "bursts.json", true).seamWarning.empty());
+    REQUIRE(ctx->errorCount() == 0);
 }

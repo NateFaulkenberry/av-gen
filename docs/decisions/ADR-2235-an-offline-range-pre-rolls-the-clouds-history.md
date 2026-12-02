@@ -74,9 +74,22 @@ fps)`, computed per scene:
 - A scene with no such system pays nothing. A scene whose bursts are all older than their lifetime pays nothing.
 
 **Why the real frames.** The pre-roll renders the frames themselves, engine and renderer together, with the timeline
-evaluated per frame. The bursts are therefore emitted exactly as in a render from 0. The particles' spawn key is the
-timeline's frame nonce (ADR-360), not the job's frame count, so the particles are **exact**. That is the coordinator's
-offline rule; there is no tolerance for particles.
+evaluated per frame. The bursts are therefore emitted exactly as in a render from 0.
+
+**What is exact, and the documented gap** (coordinator ruling, option a). A particle's randomness hashes (slot,
+timeline nonce, seed), and a spawn takes the lowest free slot of the previous frame's compaction (ADR-015). Which slot
+it gets therefore depends on the pool's whole history.
+
+- **Burst systems whose pool is empty at the pre-roll's start are byte-exact.** The spawns take the same slots in both
+  renders. Neon Dreams' fireworks are this case: each shell's systems burst once.
+- **Continuous emitters are not bit-exact under any finite pre-roll.** In a render from 0, older particles still hold
+  slots when the window opens. They match statistically, with the same alive count, coverage and brightness. The test
+  bounds them at mean luminance within 1.5% and lit pixels within 6%.
+- **The seam warning.** When a range starting after 0 has continuous emitters live at its start, the job warns
+  `continuous particle systems are not seam-exact: <names>`. The warning is in the log, in the job result's
+  `warnings`, and in `RenderProgress::seamWarning`. At the seam between two chunks, those particles jump.
+- **The real fix** is to seed a particle from its spawn rather than its slot (option b). That is its own engine item:
+  every particle render's output changes, and the owner checks the look.
 
 **The opt-out.**
 - Ways to request it: `RenderSettings::preRoll` false, CLI `--no-pre-roll`, or `preRoll: false` on `render.start`
