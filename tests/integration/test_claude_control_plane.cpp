@@ -266,6 +266,55 @@ TEST_CASE("After the child closes, the next request resumes the conversation fro
     CHECK(r.edits.history().undoSize() == 2);
 }
 
+TEST_CASE("A conversation begun before any project is open is adopted by the project that opens, not restarted",
+          "[integration][ai][claude][u20][adopt]") {
+    Rig r; // no project: the first request runs in the plane's scratch folder
+    r.rig.script({fake::Turn{"First.", {setParam("c1", "orb/scale", 2.0)}}, fake::Turn{"One."},
+                  fake::Turn{"Second.", {setParam("c2", "orb/scale", 2.5)}}, fake::Turn{"Two."}});
+    auto first = r.plane.submit("one");
+    REQUIRE(r.runUntil(first, ai::TaskState::Completed));
+    CHECK(first->outcome().summary == "One.");
+    const std::string session = r.plane.conversation().claudeSession;
+    REQUIRE_FALSE(session.empty());
+    // Create adopts the project the first request made (no journal session for it yet).
+    const fs::path project = r.rig.root / "Adopted";
+    fs::create_directories(project);
+    r.plane.setProject(project);
+    auto second = r.plane.submit("two");
+    REQUIRE(r.runUntil(second, ai::TaskState::Completed));
+    // The second iteration continues the script -- it is not iteration 1 replayed by a fresh conversation.
+    CHECK(second->outcome().summary == "Two.");
+    CHECK(r.plane.conversation().claudeSession == session);
+    const auto starts = r.rig.records("start");
+    REQUIRE(starts.size() == 2);
+    const auto argv1 = starts[1].at("argv").get<std::vector<std::string>>();
+    CHECK(fs::path(fake::Rig::flag(argv1, "--resume")).filename() == session + ".jsonl");
+    CHECK(fs::weakly_canonical(fs::path(starts[1].at("cwd").get<std::string>())) == fs::weakly_canonical(project));
+    REQUIRE(r.rig.records("resumed").size() == 1);
+    CHECK(r.rig.records("resumed")[0].at("priorUserMessages") == 1);
+    CHECK(r.edits.history().undoSize() == 2);
+}
+
+TEST_CASE("Moving from one open project to another still starts a new conversation", "[integration][ai][claude][u20][adopt]") {
+    Rig r;
+    const fs::path a = r.rig.root / "A";
+    const fs::path b = r.rig.root / "B";
+    fs::create_directories(a);
+    fs::create_directories(b);
+    r.plane.setProject(a);
+    r.rig.script({fake::Turn{"In A."}, fake::Turn{"In B."}});
+    auto first = r.plane.submit("a");
+    REQUIRE(r.runUntil(first, ai::TaskState::Completed));
+    const std::string sessionA = r.plane.conversation().claudeSession;
+    r.plane.setProject(b);
+    auto second = r.plane.submit("b");
+    REQUIRE(r.runUntil(second, ai::TaskState::Completed));
+    CHECK(r.plane.conversation().claudeSession != sessionA);
+    const auto starts = r.rig.records("start");
+    REQUIRE(starts.size() == 2);
+    CHECK(fake::Rig::flag(starts[1].at("argv").get<std::vector<std::string>>(), "--resume").empty());
+}
+
 TEST_CASE("A conversation named by the journal is resumed when the project is reopened", "[integration][ai][claude][u20]") {
     Rig r;
     const fs::path project = r.rig.root / "Reopened";
