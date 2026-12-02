@@ -223,6 +223,16 @@ void ControlPanel::drawInspectCanvas(app::Engine& engine, ImGuiID node,
                                      const std::function<bool(const CanvasRect&)>& overlay) {
     const std::uint64_t shownTexture = projection.active ? 0 : canvasTexture;
     bool overChrome = false;
+    // ADR-2363: a pinned render target is letterboxed at its own aspect here too, so a pick resolves to its pixel.
+    CanvasPlacement placement;
+    if (pinnedCanvas) {
+        const std::uint32_t pinW = pinnedCanvas->first;
+        const std::uint32_t pinH = pinnedCanvas->second;
+        const float pixelScale = std::max(ImGui::GetIO().DisplayFramebufferScale.x, 1.0f);
+        placement = [pinW, pinH, pixelScale](const CanvasRect& rect) {
+            return fitOutputFrame(rect, pinW, pinH, PreviewZoom{}, pixelScale);
+        };
+    }
     canvas_ = drawCanvasWindow(
         shownTexture, node,
         [&](const CanvasRect& rect, const PreviewFrame& frame) {
@@ -238,7 +248,7 @@ void ControlPanel::drawInspectCanvas(app::Engine& engine, ImGuiID node,
                 overChrome = overlay(image);
             }
         },
-        {}, 0, "Viewport###inspect.canvas");
+        placement, 0, "Viewport###inspect.canvas");
     if (overChrome) {
         canvas_.hovered = false;
     }
