@@ -12,6 +12,7 @@
 
 #include "app/engine.hpp"
 #include "app/render_settings.hpp"
+#include "params/timeline.hpp"
 #include "assets/video_writer.hpp"
 #include "core/error.hpp"
 #include "gpu/readback.hpp"
@@ -86,6 +87,19 @@ enum class RenderHistory : std::uint8_t { Seek, Play };
 struct ParticlePreRoll {
     std::uint64_t frames = 0;
     std::vector<std::string> continuous;
+    // The exact-tier systems: their lifetime and the tracks that drive their emission (pointers into the engine's
+    // timeline, valid while it is not edited -- i.e. for the pre-roll that asked).
+    struct Exact {
+        double life = 0.0;
+        std::vector<const params::Track*> tracks;
+    };
+    std::vector<Exact> exact;
+    // The latest pre-roll start at or before `candidate` (seconds) from which every exact-tier system is exact: one on
+    // which no exact system emits (a clock's first tick has dt = 0, so a rate owes nothing on it and a burst is born
+    // without its first step of motion -- a render from 0 has neither problem on that frame, so the pre-roll must not
+    // start on one), and before which each exact system's pool is provably empty (no emission in the lifetime before
+    // it). Repeats both until neither moves it; never below 0, where the range is a render from 0.
+    [[nodiscard]] double settleStart(double candidate, double fps) const;
 };
 [[nodiscard]] ParticlePreRoll particlePreRoll(Engine& engine, double start, double fps);
 

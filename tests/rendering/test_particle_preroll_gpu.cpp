@@ -335,3 +335,27 @@ TEST_CASE("an emitter the timeline cannot prove empty stays statistical and is n
     CHECK(roll.frames == 21); // one lifetime, statistically
     CHECK(roll.continuous == std::vector<std::string>{"rocket"});
 }
+
+TEST_CASE("a pre-roll never starts on a frame an exact system emits on: a burst exactly one lifetime back is exact",
+          "[gpu][render][particles][r4][adr2235]") {
+    // The shell bursts at 1.1 s and lives 1.5 s; the range starts at 2.6 s -- so one lifetime back is the burst's own
+    // frame. A clock's first tick has dt = 0: the burst would be born there without its first step of motion, which a
+    // render from 0 gives it. The pre-roll therefore starts one frame earlier: 46 frames, and the range is exact.
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    Fixture f("particle_preroll_edge");
+    writeProject("lengths.json", "burst.scene.json", 1.1, 0.0, 0.1, "x");
+    {
+        auto e = loadAt("lengths.json", 2.6);
+        CHECK(app::particlePreRoll(*e, 2.6, 30.0).frames == 46);
+    }
+    writeProject("full.json", "burst.scene.json", 1.1, 0.0, 2.7, "full");     // 2.6 s is frame 78
+    writeProject("range.json", "burst.scene.json", 1.1, 2.6, 2.7, "range");
+    runJob(*ctx, shaders, "full.json", true);
+    const app::RenderProgress rolled = runJob(*ctx, shaders, "range.json", true);
+    REQUIRE(ctx->errorCount() == 0);
+    CHECK(rolled.preRollFrames == 46);
+    CHECK(rolled.seamWarning.empty());
+    CHECK((frame(f.dir / "range", 0) == frame(f.dir / "full", 78)));
+    CHECK((frame(f.dir / "range", 2) == frame(f.dir / "full", 80)));
+}
