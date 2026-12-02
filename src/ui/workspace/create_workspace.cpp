@@ -582,7 +582,7 @@ void CreateWorkspace::draw(ImGuiID dockspace, bool rebuildLayout) {
     const ImGuiStyle& style = ImGui::GetStyle();
     float want = ImGui::GetFrameHeight() + style.WindowPadding.y * 2.0f + 2.0f;
     if (banner.shown) {
-        want += ImGui::GetTextLineHeightWithSpacing() * 2.0f + ImGui::GetFrameHeightWithSpacing() + 18.0f;
+        want += ImGui::GetTextLineHeightWithSpacing() + ImGui::GetFrameHeightWithSpacing() + 16.0f;
     }
     if (ImGuiDockNode* h = ImGui::DockBuilderGetNode(headerNode_); h != nullptr && std::abs(h->Size.y - want) > 1.0f) {
         ImGui::DockBuilderSetNodeSize(headerNode_, ImVec2(h->Size.x, want));
@@ -1103,6 +1103,8 @@ void CreateWorkspace::drawComposer() {
     ImGui::EndGroup();
     if (!status_.empty()) {
         muted(status_);
+    } else if (facts.taskRunning && currentPause()) {
+        muted("The iteration is paused. What you send now waits until it resumes or stops.");
     } else if (facts.taskRunning) {
         muted("The orchestrator is working. What you send now waits for its next turn.");
     } else if (const std::string note = journalNote(model_.journalFacts()); !note.empty()) {
