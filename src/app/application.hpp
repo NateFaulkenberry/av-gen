@@ -963,6 +963,9 @@ private:
     // else happens on a job worker. Reset first in the destructor, because it cancels the running
     // task and waits for it, and the panel holds a raw pointer to it.
     std::unique_ptr<ai::ControlPlane> ai_;
+    // --ai-script's throwaway Claude config folder: kept for the whole process (a later iteration resumes its
+    // transcripts), removed in ~Application after ai_.
+    std::filesystem::path aiScriptConfigDir_;
     bool liveControlAllowed_ = false; // ADR-2133's decision, recorded in the operator session's permissions (ADR-2320)
     AppSettings settings_;
     std::filesystem::path settingsPath_;

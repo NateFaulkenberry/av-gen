@@ -1459,6 +1459,10 @@ Application::~Application() {
     step("operator_");
     ai_.reset();
     step("ai_");
+    if (!aiScriptConfigDir_.empty()) { // the scripted run's throwaway account folder, after the plane that used it
+        std::error_code ec;
+        std::filesystem::remove_all(aiScriptConfigDir_, ec);
+    }
     panel_.reset();
     step("panel_");
     worldBuilder_.reset();
@@ -2008,15 +2012,6 @@ int Application::runAiTask() {
         log::error("ai: no control plane in this session");
         return 7;
     }
-    struct ScratchFolder {
-        std::filesystem::path path;
-        ~ScratchFolder() {
-            std::error_code ec;
-            if (!path.empty()) {
-                std::filesystem::remove_all(path, ec);
-            }
-        }
-    } scriptConfig;
     if (options_.aiScript) {
         // U-20: the scripted run drives the real bridge -- a `claude` child, the attach endpoint, the relay, the tool
         // runner, the transaction -- with the test build's fake `claude` (tests/tools/fake_claude.cpp) playing the
@@ -2045,12 +2040,18 @@ int Application::runAiTask() {
                        "set AVGEN_FAKE_CLAUDE");
             return 7;
         }
-        // A throwaway account folder: the fake needs no account, and no run of it touches a real one.
-        scriptConfig.path = std::filesystem::temp_directory_path(ec) / fmt::format("avgen-ai-script-{}", ::getpid());
-        std::filesystem::create_directories(scriptConfig.path, ec);
+        // A throwaway account folder: the fake needs no account, and no run of it touches a real one. It lives as long as
+        // the PROCESS, not this call: its transcripts are the conversation a later iteration in this run resumes (the
+        // scripted request runs before the project opens, and Create adopts the project afterwards -- 114's C0.3
+        // capture). Removed in ~Application.
+        if (aiScriptConfigDir_.empty()) {
+            aiScriptConfigDir_ =
+                std::filesystem::temp_directory_path(ec) / fmt::format("avgen-ai-script-{}", ::getpid());
+            std::filesystem::create_directories(aiScriptConfigDir_, ec);
+        }
         ai::ClaudeSetup setup;
         setup.executable = fake;
-        setup.configDir = scriptConfig.path;
+        setup.configDir = aiScriptConfigDir_;
         setup.account = "script";
         setup.extraEnvironment = {{"AVGEN_FAKE_CLAUDE_SCRIPT", script.string()}};
         ai_->setClaude(std::move(setup));
