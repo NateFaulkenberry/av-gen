@@ -750,7 +750,13 @@ Result<std::uint32_t> RenderJob::temporalPreRoll() {
         engine_->update(t);
     }
     const scene::TemporalSettings& temporal = engine_->scene().temporal;
-    const std::uint64_t wanted = static_cast<std::uint64_t>(temporal.ringLayers()) * temporal.captureStride();
+    const std::uint64_t ring = static_cast<std::uint64_t>(temporal.ringLayers()) * temporal.captureStride();
+    // R4 A: the clouds' temporal resolve is a renderer history the ring does not cover -- a range that starts
+    // mid-film began with none, so its first second of clouds was a single jittered march (the noise R4 measured on
+    // Neon Dreams). Play enough frames for it to converge to within a quarter of a level (Clouds::historyPreRollFrames).
+    // The same frames also give motion blur its previous camera (a range's first frame was drawn as a cut).
+    const std::uint64_t clouds = engine_->scene().clouds.historyPreRollFrames();
+    const std::uint64_t wanted = std::max(ring, clouds);
     const auto before = static_cast<std::uint64_t>(std::floor(settings_.startSeconds * settings_.fps + 1.0e-6));
     const auto frames = static_cast<std::uint32_t>(std::min(wanted, before));
     if (frames == 0) {
@@ -764,8 +770,9 @@ Result<std::uint32_t> RenderJob::temporalPreRoll() {
             return std::unexpected(r.error());
         }
     }
-    log::info("render: temporal pre-roll -- {} frame(s) from {:.3f}s, so the history at {:.3f}s is a play-through's",
-              frames, preStart, settings_.startSeconds);
+    log::info("render: temporal pre-roll -- {} frame(s) from {:.3f}s, so the history at {:.3f}s is a play-through's "
+              "(ring {}, clouds {})",
+              frames, preStart, settings_.startSeconds, ring, clouds);
     return frames;
 }
 

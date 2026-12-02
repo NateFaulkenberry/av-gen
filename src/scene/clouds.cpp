@@ -6,6 +6,9 @@
 
 #include <algorithm>
 #include <cmath>
+
+#include <algorithm>
+#include <cmath>
 #include <fstream>
 
 namespace avgen::scene {
@@ -992,6 +995,18 @@ glm::vec3 cloudBobOffset(const CloudBob& bob, double seconds) {
 
 glm::vec3 cloudBobReach(const CloudBob& bob) {
     return glm::abs(bob.amplitude) + glm::vec3(0.0f, bob.liftMax, 0.0f);
+}
+
+} // namespace avgen::scene
+
+namespace avgen::scene {
+
+std::uint32_t Clouds::historyPreRollFrames() const {
+    if (!active() || !(temporal > 0.0f)) {
+        return 0;
+    }
+    const double w = std::min(static_cast<double>(temporal), 0.97);
+    return static_cast<std::uint32_t>(std::ceil(std::log(1.0 / 1024.0) / std::log(w)));
 }
 
 } // namespace avgen::scene
