@@ -6339,7 +6339,7 @@
       "domain": "project",
       "inputSchema": {
         "additionalProperties": false,
-        "properties": null,
+        "properties": {},
         "type": "object"
       },
       "mcpName": "project_refresh_assets",
