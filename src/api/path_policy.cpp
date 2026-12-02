@@ -270,7 +270,16 @@ PathResult PathPolicy::resolveAssetId(std::string_view id) const {
     // registry may hand back the link already followed, so the named form is built from the id itself.
     const fs::path named = (folder / "assets" / fs::path(std::string(id.substr(kProject.size())))).lexically_normal();
     if (!pathInside(full, folder / "assets") && pathInsideAsNamed(named, folder / "assets")) {
-        full = named; // a link out of assets/: forRead judges where it leads
+        // A link under assets/ that leads out of it: an asset id never names a file outside the store, whatever the
+        // read roots say (the file may still be read by its path, under forRead's rule). Refused as the link it is.
+        const fs::path target = leadsTo(named);
+        return std::unexpected(refusal(
+            ai::ToolErrorCode::PermissionDenied,
+            fmt::format("'{}' is a link to '{}', outside the project's assets folder; an asset id never leaves it", id,
+                        target.string()),
+            "copy the file into the project (it is an external file), or name it by its path",
+            nlohmann::json{{"field", "sandbox"}, {"path", std::string(id)}, {"resolved", target.string()},
+                           {"link", true}}));
     }
     if (!pathInside(full, folder / "assets") && !pathInsideAsNamed(full, folder / "assets")) {
         return std::unexpected(refusal(
