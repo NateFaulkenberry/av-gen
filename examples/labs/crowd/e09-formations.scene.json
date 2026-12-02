@@ -812,7 +812,7 @@
     }
    },
    {
-    "at": 30.0,
+    "at": 40.0,
     "group": "troupe",
     "command": "formation",
     "points": [
@@ -827,7 +827,7 @@
     }
    },
    {
-    "at": 55.0,
+    "at": 75.0,
     "group": "troupe",
     "command": "formation",
     "points": [
@@ -842,7 +842,7 @@
     }
    },
    {
-    "at": 80.0,
+    "at": 110.0,
     "group": "troupe",
     "command": "formation",
     "points": [
@@ -857,7 +857,7 @@
     }
    },
    {
-    "at": 100.0,
+    "at": 140.0,
     "group": "troupe",
     "command": "formation",
     "points": [

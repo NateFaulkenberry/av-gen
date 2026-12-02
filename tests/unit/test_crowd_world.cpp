@@ -743,7 +743,7 @@ FormationSample sampleFormation(const crowd::CrowdWorld& w) {
 }
 
 // e09's legs: the second each starts and its shape (build.py).
-constexpr std::array<double, 5> kLegStart{0.5, 30.0, 55.0, 80.0, 100.0};
+constexpr std::array<double, 5> kLegStart{0.5, 40.0, 75.0, 110.0, 140.0};
 constexpr std::array<const char*, 5> kLegShape{"line", "wedge", "column", "cluster", "line through the door"};
 
 } // namespace
@@ -821,7 +821,7 @@ TEST_CASE("crowd lab 902: a line crosses a 2 m door as a queue and forms again b
     std::int64_t lastCrossed = -1, reformed = -1;
     bool everHeld = false;
     float maxOverlap = 0.0f, maxWall = 0.0f, worstError = 0.0f;
-    const auto end = static_cast<std::int64_t>(150 * crowd::kStepsPerSecond);
+    const auto end = static_cast<std::int64_t>(200 * crowd::kStepsPerSecond);
     for (std::int64_t k = w.step() + 1; k <= end; ++k) {
         w.advanceToStep(k);
         const crowd::CrowdState& st = w.state();
@@ -847,7 +847,7 @@ TEST_CASE("crowd lab 902: a line crosses a 2 m door as a queue and forms again b
         }
     }
     const FormationSample f = sampleFormation(w);
-    std::printf("crowd-lab 902: last member through the door at %.2f s, formed again %.2f s later | arrived %zu of 16 by 150 s | "
+    std::printf("crowd-lab 902: last member through the door at %.2f s, formed again %.2f s later | arrived %zu of 16 by 200 s | "
                 "held at the portal: %s | worst slot error at the door %.2f m | overlap max %.4f m, wall %.4f m\n",
                 static_cast<double>(lastCrossed) / crowd::kStepsPerSecond,
                 static_cast<double>(reformed - lastCrossed) / crowd::kStepsPerSecond, f.arrived, everHeld ? "yes" : "no",
@@ -870,8 +870,8 @@ TEST_CASE("crowd lab 906: a formation is the same on a seek, a replay and any th
     ref.setCheckpoints(false);
     auto seeker = loadLab("e09-formations", -1, 8);
     crowd::CrowdWorld& w = seeker->composition->navigatedCrowd();
-    w.advanceTo(130.0); // checkpoints across every leg, the way an editor's play leaves them
-    for (const double t : {12.3, 41.7, 66.0, 93.25, 118.5}) {
+    w.advanceTo(170.0); // checkpoints across every leg, the way an editor's play leaves them
+    for (const double t : {12.3, 51.7, 86.0, 123.25, 158.5}) {
         w.advanceTo(t);
         ref.advanceToStep(0);
         ref.advanceTo(t);
