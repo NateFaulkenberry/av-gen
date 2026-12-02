@@ -337,7 +337,7 @@ struct Clouds {
     float lobeMistReach = 0.0f;
 
     [[nodiscard]] bool active() const { return enabled && (!lobes.empty() || sea.enabled); }
-    // R4 A (ADR number pending): how many frames an offline render must play before a range for the clouds' temporal
+    // ADR-2235 (R4 A): how many frames an offline render must play before a range for the clouds' temporal
     // history to hold what a render from 0 would hold, to within a quarter of an 8-bit level. The resolve blends
     // weight `temporal` of the history (clamped to 0.97 as the renderer clamps it), so a history started N frames ago
     // differs from a converged one by at most temporal^N of the full range: N = ceil(log(1/1024) / log(temporal)).
