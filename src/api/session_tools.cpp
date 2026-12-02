@@ -9,10 +9,13 @@
 
 #include "ai/tool_api.hpp"
 #include "ai/tool_context.hpp"
+#include "api/asset_root.hpp"
 #include "api/session.hpp"
 #include "app/engine.hpp"
 
 #include <cmath>
+
+#include <fmt/format.h>
 
 #include <nlohmann/json.hpp>
 
@@ -95,7 +98,8 @@ void add(ai::ToolRegistry& r, std::string name, std::string title, std::string d
     tool.definition.outputSchema = std::move(output);
     tool.definition.annotations = std::move(annotations);
     // ADR-2172: `affected` replaced `changedTargets` at API level 3; session.info gained `uid` and the client's name.
-    if (tool.definition.name.starts_with("transaction.") || tool.definition.name == "session.info") {
+    if (tool.definition.name.starts_with("transaction.") || tool.definition.name == "session.info" ||
+        tool.definition.name == "project.refresh_assets") { // ADR-2208: new at level 3
         tool.definition.since = 3;
     }
     tool.execute = std::move(fn);
@@ -105,6 +109,24 @@ void add(ai::ToolRegistry& r, std::string name, std::string title, std::string d
 } // namespace
 
 void registerSessionTools(ai::ToolRegistry& registry) {
+    add(registry, "project.refresh_assets", "Refresh the asset report",
+        "ADR-2208: re-read where every file the project uses is -- one check per reference -- and report the asset "
+        "root as session.info.project does: projectFolder, assetRoot, assetRootState, degraded, the broken "
+        "references (unresolved[]), and the working ones outside the store (external[], unmanaged[]), each list "
+        "the first 50 with its count. Changes nothing; bumps no revision.",
+        schema::object({}), sessionAnnotations(true), assetRootReportSchema(),
+        [](const json&, ai::ToolContext& ctx) -> ai::ToolResult {
+            if (ctx.session() == nullptr) {
+                return noSession("project.refresh_assets");
+            }
+            json r = assetRootReport(ctx.engine(), ctx.paths());
+            const auto summary = fmt::format("asset root {}: {} broken, {} external, {} unmanaged",
+                                             r.at("assetRootState").get<std::string>(),
+                                             r.at("unresolvedCount").get<std::size_t>(),
+                                             r.at("externalCount").get<std::size_t>(),
+                                             r.at("unmanagedCount").get<std::size_t>());
+            return ai::ToolResult::ok(std::move(r), summary);
+        });
     add(registry, "session.info", "Session information",
         "Who this session is and what it may do: the client, the permissions (read roots, write roots, whether the "
         "open project's folder is writable, GPU, child processes), the engine and API versions, the project's "
@@ -127,7 +149,8 @@ void registerSessionTools(ai::ToolRegistry& registry) {
                         {"project", anything("{state, file, folder, writable, hasComposition}, and ADR-2208's asset "
                                              "root: {projectFolder, assetRoot, assetRootState: none | ok | missing | "
                                              "unwritable, degraded, unresolvedCount, unresolved[] {pointer, path, kind, "
-                                             "reason: missing | undecodable | refused, message}}")},
+                                             "reason: missing | undecodable | refused, message}, externalCount, "
+                                             "external[], unmanagedCount, unmanaged[] {pointer, path, kind, bytes}}")},
                         {"revisions", revisionsOutput()},
                         {"timePolicy", timePolicyOutput()},
                         {"transaction", anything("The open explicit transaction, or null")},

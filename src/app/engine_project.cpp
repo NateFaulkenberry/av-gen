@@ -1752,6 +1752,33 @@ nlohmann::json Engine::keptFileRef(const std::filesystem::path& file, const std:
     return assetRefJson(file, dir);
 }
 
+std::vector<Engine::FileReference> Engine::fileReferences() const {
+    std::vector<FileReference> out;
+    if (!audioPath_.empty()) {
+        out.push_back({"audio", "/assets/audio", audioPath_});
+    }
+    for (std::size_t i = 0; i < audioClips_.size(); ++i) {
+        if (!audioClips_[i].file.empty()) {
+            out.push_back({"audioClip", fmt::format("/assets/audioClips/{}/file", i), audioClips_[i].file});
+        }
+    }
+    for (std::size_t i = 0; i < stems_.size(); ++i) {
+        if (!stems_[i].source.file.empty()) {
+            out.push_back({"stem", fmt::format("/assets/stems/{}/file", i), stems_[i].source.file});
+        }
+    }
+    if (!environmentPath_.empty()) {
+        out.push_back({"environment", "/assets/environment", environmentPath_});
+    }
+    const auto& layers = shaderLayers_.layers();
+    for (std::size_t i = 0; i < layers.size(); ++i) {
+        if (layers[i] != nullptr && !layers[i]->path.empty()) {
+            out.push_back({"shader", fmt::format("/shaders/{}/path", i), layers[i]->path});
+        }
+    }
+    return out;
+}
+
 std::vector<Engine::UnresolvedReference> Engine::unresolvedReferences() const {
     std::vector<UnresolvedReference> out;
     const auto listed = [&](const std::string& key, bool clips) {

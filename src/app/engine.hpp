@@ -352,6 +352,15 @@ public:
         std::string reason;
     };
     [[nodiscard]] std::vector<UnresolvedReference> unresolvedReferences() const;
+    // ADR-2208: every file the project uses now, by where its reference sits in the project document: the audio,
+    // the clips, the stems, the environment map and the shader layers. Read from the live state, so it is current
+    // after an import as well as after a load. The scene document is a document, not a reference, and is not listed.
+    struct FileReference {
+        std::string kind;
+        std::string pointer;
+        std::filesystem::path file;
+    };
+    [[nodiscard]] std::vector<FileReference> fileReferences() const;
 
     // ---- route and parameter liveness (ADR-902) ------------------------------------------------
     // What the liveness rules read about this engine's project -- its bus, parameters, sources,

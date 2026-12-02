@@ -681,7 +681,12 @@ json outputSchemaFor(std::string_view name) {
                     {"unresolvedCount", schema::integer("Broken references, in all")},
                     {"unresolved", schema::array(any("{pointer, path, kind, reason: missing | undecodable | refused, "
                                                      "message}"),
-                                                 "The first 50 broken references")}},
+                                                 "The first 50 broken references")},
+                    {"externalCount", schema::integer("Working references outside the project folder (never degrading)")},
+                    {"external", schema::array(any("{pointer, path (absolute), kind, bytes}"), "The first 50")},
+                    {"unmanagedCount", schema::integer("Working references in the folder but outside assets/")},
+                    {"unmanaged", schema::array(any("{pointer, path (relative to the folder), kind, bytes}"),
+                                                "The first 50")}},
                    {"sceneKind", "parameterCount", "modulationRoutes", "hasAudio", "revisions"});
     }
     return nullptr;
@@ -995,9 +1000,14 @@ bool sameBytes(const std::filesystem::path& a, const std::filesystem::path& b) {
 // still names its bytes) and every other referenced file under the folder (imported audio, an environment) -- each
 // to the same relative path in the new folder. The old project file and its scene file are not copied: the save
 // writes the new project's own. Files outside the old folder stay where they are and are referenced from there.
+// ADR-2208 (113's read, 2): a file is copied as content only when the session may read where it leads
+// (forRead on its canonical path). A link out of the read roots is never materialised in the new folder; it is
+// left behind and named in `skipped`, for a warning.
 std::vector<std::pair<std::filesystem::path, std::filesystem::path>> folderCopies(app::Engine& engine,
                                                                                 const std::filesystem::path& from,
-                                                                                const std::filesystem::path& to) {
+                                                                                const std::filesystem::path& to,
+                                                                                const api::PathPolicy& paths,
+                                                                                std::vector<std::string>& skipped) {
     std::vector<std::pair<std::filesystem::path, std::filesystem::path>> out;
     std::error_code ec;
     const auto fromDir = std::filesystem::weakly_canonical(from, ec);
@@ -1014,6 +1024,10 @@ std::vector<std::pair<std::filesystem::path, std::filesystem::path>> folderCopie
     const auto add = [&](const std::filesystem::path& p) {
         if (p.empty() || !std::filesystem::is_regular_file(p, ec) || sameFile(p, engine.projectPath()) ||
             sameFile(p, engine.compositionPath())) {
+            return;
+        }
+        if (std::filesystem::is_symlink(std::filesystem::symlink_status(p, ec)) || !paths.forRead(p.string())) {
+            skipped.push_back(p.string());
             return;
         }
         if (auto rel = under(p); rel && seen.insert(*rel).second) {
@@ -1599,6 +1613,9 @@ void registerParameterTools(ToolRegistry& registry) {
                         {"scene", anything("The scene file written beside it, or null (no composition)")},
                         {"copied", schema::array(schema::string("path"),
                                                  "Files copied from the old project's folder, absolute")},
+                        {"notCopied", schema::array(schema::string("path"),
+                                                    "ADR-2208: links left behind -- a link out of the folders this "
+                                                    "session may read is never copied as content")},
                         {"previous", anything("The project file the session held before, or null")}},
                        {"name", "file", "exists", "copied"}, true),
         3,
@@ -1625,8 +1642,9 @@ void registerParameterTools(ToolRegistry& registry) {
             const std::filesystem::path fromDir = previous.empty() ? std::filesystem::path() : previous.parent_path();
             const std::filesystem::path toDir = file.parent_path();
             std::vector<std::pair<std::filesystem::path, std::filesystem::path>> copies;
+            std::vector<std::string> skippedLinks; // ADR-2208: links not materialised as content
             if (!fromDir.empty() && !sameFile(fromDir, toDir)) {
-                copies = folderCopies(engine, fromDir, toDir);
+                copies = folderCopies(engine, fromDir, toDir, ctx.paths(), skippedLinks);
                 for (const auto& [from, to] : copies) {
                     if (!overwrite && std::filesystem::exists(to, ec) && !sameBytes(from, to)) {
                         return existsConflict(to, "a different file",
@@ -1666,8 +1684,13 @@ void registerParameterTools(ToolRegistry& registry) {
                                        {"exists", std::filesystem::exists(file, ec)},
                                        {"scene", savedSceneJson(sceneFile)},
                                        {"copied", std::move(copied)},
+                                       {"notCopied", skippedLinks},
                                        {"previous", previous.empty() ? json(nullptr) : json(previous.string())}},
-                                  fmt::format("saved as '{}'", target->name));
+                                  skippedLinks.empty()
+                                      ? fmt::format("saved as '{}'", target->name)
+                                      : fmt::format("saved as '{}'; {} link(s) not copied (they lead outside the "
+                                                    "readable folders)",
+                                                    target->name, skippedLinks.size()));
         });
 
     addContract(registry, "project.open", "Open a project",
@@ -2114,6 +2137,8 @@ void registerParameterTools(ToolRegistry& registry) {
             for (const auto& entry : std::filesystem::recursive_directory_iterator(projectDir / "assets",
                                                                                      std::filesystem::directory_options::skip_permission_denied, ec)) {
                 if (!entry.is_regular_file(ec)) continue;
+                // ADR-2208 (113's read, 4): never read through a link the session may not read
+                if (entry.is_symlink(ec) && !ctx.paths().forRead(entry.path().string())) continue;
                 const std::string filename = entry.path().filename().string();
                 if (filename == "manifest.json" || filename.starts_with(".")) continue;
                 auto existing = sha256File(entry.path());
@@ -4593,6 +4618,7 @@ void registerAudioTools(ToolRegistry& registry) {
             for (const auto& entry : std::filesystem::recursive_directory_iterator(
                      projectDir / "assets", std::filesystem::directory_options::skip_permission_denied, ec)) {
                 if (!entry.is_regular_file(ec)) continue;
+                if (entry.is_symlink(ec) && !ctx.paths().forRead(entry.path().string())) continue; // ADR-2208
                 const std::string filename = entry.path().filename().string();
                 if (filename == "manifest.json" || filename.starts_with(".")) continue;
                 if (std::filesystem::file_size(entry.path(), ec) != bytes) continue;

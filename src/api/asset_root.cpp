@@ -30,12 +30,54 @@ const char* unresolvedReason(const std::string& text) {
     return "undecodable";
 }
 
+// True when `file` is `dir` or under it (both already canonical).
+bool under(const fs::path& file, const fs::path& dir) {
+    const fs::path rel = file.lexically_relative(dir);
+    return !rel.empty() && *rel.begin() != "..";
+}
+
 } // namespace
+
+const char* referenceScopeName(ReferenceScope scope) {
+    switch (scope) {
+    case ReferenceScope::Project: return "project";
+    case ReferenceScope::ProjectUnmanaged: return "project-unmanaged";
+    case ReferenceScope::External: return "external";
+    case ReferenceScope::Builtin: return "builtin";
+    }
+    return "external";
+}
+
+ClassifiedReference classifyReference(const fs::path& projectFolder, const fs::path& file, std::string_view written) {
+    ClassifiedReference out;
+    if (written.starts_with("builtin:")) {
+        out.scope = ReferenceScope::Builtin;
+        out.path = std::string(written);
+        return out;
+    }
+    std::error_code ec;
+    const fs::path folder = fs::weakly_canonical(projectFolder, ec);
+    const fs::path f = fs::weakly_canonical(file, ec);
+    const fs::path assets = folder / "assets";
+    if (!projectFolder.empty() && under(f, assets)) {
+        out.scope = ReferenceScope::Project;
+        out.path = f.lexically_relative(assets).generic_string();
+    } else if (!projectFolder.empty() && under(f, folder)) {
+        out.scope = ReferenceScope::ProjectUnmanaged;
+        out.path = f.lexically_relative(folder).generic_string();
+    } else {
+        out.scope = ReferenceScope::External;
+        out.path = f.string();
+    }
+    return out;
+}
 
 json assetRootReport(const app::Engine& engine, const PathPolicy& paths) {
     const fs::path folder = paths.projectFolder();
-    json out{{"projectFolder", nullptr}, {"assetRoot", nullptr}, {"assetRootState", "none"}, {"degraded", false},
-             {"unresolvedCount", 0},     {"unresolved", json::array()}};
+    json out{{"projectFolder", nullptr}, {"assetRoot", nullptr},    {"assetRootState", "none"},
+             {"degraded", false},        {"unresolvedCount", 0},     {"unresolved", json::array()},
+             {"externalCount", 0},       {"external", json::array()}, {"unmanagedCount", 0},
+             {"unmanaged", json::array()}};
     if (folder.empty() || engine.projectPath().empty()) {
         return out;
     }
@@ -66,12 +108,42 @@ json assetRootReport(const app::Engine& engine, const PathPolicy& paths) {
     }
     out["unresolvedCount"] = count;
     out["unresolved"] = std::move(unresolved);
+    // §4: the working references outside the store, by count and the first 50. Never degrading.
+    json external = json::array();
+    json unmanaged = json::array();
+    std::size_t externalCount = 0;
+    std::size_t unmanagedCount = 0;
+    for (const app::Engine::FileReference& r : engine.fileReferences()) {
+        std::error_code e2;
+        if (!fs::exists(r.file, e2)) {
+            continue; // broken: that is unresolved[]'s
+        }
+        const ClassifiedReference c = classifyReference(folder, r.file);
+        const auto bytes = fs::is_regular_file(r.file, e2) ? json(fs::file_size(r.file, e2)) : json(nullptr);
+        json entry{{"pointer", r.pointer}, {"path", c.path}, {"kind", r.kind}, {"bytes", bytes}};
+        if (c.scope == ReferenceScope::External) {
+            if (++externalCount <= kAssetListCap) external.push_back(std::move(entry));
+        } else if (c.scope == ReferenceScope::ProjectUnmanaged) {
+            if (++unmanagedCount <= kAssetListCap) unmanaged.push_back(std::move(entry));
+        }
+    }
+    out["externalCount"] = externalCount;
+    out["external"] = std::move(external);
+    out["unmanagedCount"] = unmanagedCount;
+    out["unmanaged"] = std::move(unmanaged);
     out["degraded"] = count > 0 || std::string_view(state) != "ok";
     return out;
 }
 
 json assetRootReportSchema() {
     namespace schema = ai::schema;
+    const auto anyRef = [] {
+        return schema::object({{"pointer", schema::string("JSON pointer into the project document")},
+                               {"path", schema::string("Where the file is")},
+                               {"kind", schema::string("audio, audioClip, stem, environment or shader")},
+                               {"bytes", typing::anyOf({json{{"type", "null"}}, schema::integer("size")}, "Its size")}},
+                              {}, true);
+    };
     json item = schema::object({{"pointer", schema::string("JSON pointer into the project document")},
                                 {"path", schema::string("The reference as the document has it")},
                                 {"kind", schema::string("scene, audio, audioClip, stem, environment or shader")},
@@ -87,7 +159,12 @@ json assetRootReportSchema() {
                                            {"none", "ok", "missing", "unwritable"})},
          {"degraded", schema::boolean("unresolvedCount > 0 or assetRootState is not ok")},
          {"unresolvedCount", schema::integer("Broken references, in all")},
-         {"unresolved", schema::array(item, "The first 50 broken references")}},
+         {"unresolved", schema::array(item, "The first 50 broken references")},
+         {"externalCount", schema::integer("Working references outside the project folder, in all (never degrading)")},
+         {"external", schema::array(anyRef(), "The first 50: {pointer, path (absolute), kind, bytes}")},
+         {"unmanagedCount", schema::integer("Working references inside the project folder but outside assets/")},
+         {"unmanaged", schema::array(anyRef(), "The first 50: {pointer, path (relative to the project folder), kind, "
+                                                "bytes}")}},
         {}, true);
 }
 
