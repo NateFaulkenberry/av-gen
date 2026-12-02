@@ -1006,13 +1006,15 @@ Result<void> RenderJob::renderDiscarded() {
     context_.queue().Submit(1, &commands);
     discardedInFlight_.push_back(context_.queue().OnSubmittedWorkDone(
         wgpu::CallbackMode::WaitAnyOnly, [](wgpu::QueueWorkDoneStatus, wgpu::StringView) {}));
-    while (discardedInFlight_.size() > kDiscardedInFlight) {
+    const std::size_t limit = discardedLimit_ > 0 ? discardedLimit_ : kDiscardedInFlight;
+    while (discardedInFlight_.size() > limit) {
         const bool ok = context_.waitFor(discardedInFlight_.front());
         discardedInFlight_.pop_front();
         if (!ok) {
             return avgen::fail("render: a discarded history frame did not complete in 10 s");
         }
     }
+    discardedPeak_ = std::max(discardedPeak_, discardedInFlight_.size());
     return {};
 }
 
@@ -1028,6 +1030,9 @@ Result<void> RenderJob::drainDiscarded() {
 }
 
 Result<bool> RenderJob::renderOne() {
+    if (rendered_ == 0) {
+        discardedAtRangeStart_ = discardedInFlight_.size();
+    }
     FrameTime time;
     if (heldFrame_) {
         time = *heldFrame_; // ADR-2341: the frame a Pending hook held; the engine is still at it
