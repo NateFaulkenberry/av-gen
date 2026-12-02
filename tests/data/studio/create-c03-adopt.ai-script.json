@@ -1,0 +1,17 @@
+{
+  "turns": [
+    {
+      "text": "First answer, from the request given on the command line before the project opened: the fog is now a little thicker.",
+      "toolCalls": [
+        {"id": "c1", "name": "parameter.set", "arguments": {"path": "scene/volumeDensity", "value": 0.08}}
+      ]
+    },
+    {
+      "text": "First answer, from the request given on the command line before the project opened: the fog is now a little thicker."
+    },
+    {
+      "delayMs": 1200,
+      "text": "Second answer, in the same conversation: I remember the fog from your first request, so I left it as it was."
+    }
+  ]
+}
