@@ -1,4 +1,5 @@
 #include "ai/engine_tools.hpp"
+#include "api/asset_root.hpp"
 #include "api/session.hpp"
 #include "api/open_for_write.hpp"
 #include "assets/asset_catalog.hpp"
@@ -670,7 +671,17 @@ json outputSchemaFor(std::string_view name) {
                     {"timelineTracks", schema::integer("Tracks")},
                     {"hasAudio", schema::boolean("The project has audio")},
                     {"revisions", any("{project, scene, savedAt, dirty}")},
-                    {"timePolicy", schema::string("The world clock's policy")}},
+                    {"timePolicy", schema::string("The world clock's policy")},
+                    // ADR-2208: the asset root (api::assetRootReport)
+                    {"projectFolder", any("The project folder (absolute), or null")},
+                    {"assetRoot", any("<projectFolder>/assets (absolute), or null")},
+                    {"assetRootState", schema::string("none, ok, missing or unwritable",
+                                                      {"none", "ok", "missing", "unwritable"})},
+                    {"degraded", schema::boolean("unresolvedCount > 0 or assetRootState is not ok")},
+                    {"unresolvedCount", schema::integer("Broken references, in all")},
+                    {"unresolved", schema::array(any("{pointer, path, kind, reason: missing | undecodable | refused, "
+                                                     "message}"),
+                                                 "The first 50 broken references")}},
                    {"sceneKind", "parameterCount", "modulationRoutes", "hasAudio", "revisions"});
     }
     return nullptr;
@@ -1270,6 +1281,7 @@ void registerProjectTools(ToolRegistry& registry) {
             // world clock's policy.
             j["revisions"] = api::revisionsJson(engine.revisions());
             j["timePolicy"] = app::timePolicyName(engine.timePolicy());
+            j.update(api::assetRootReport(engine, ctx.paths())); // ADR-2208
             j["playing"] = engine.isPlaying();
             j["positionSeconds"] = engine.positionSeconds();
             j["beats"] = engine.timelineClock().beats;
@@ -1492,6 +1504,14 @@ void registerParameterTools(ToolRegistry& registry) {
             }
             if (auto r = engine.saveProject(file); !r) {
                 return ToolResult::failure(ToolErrorCode::Unavailable, r.error().message);
+            }
+            // ADR-2208 (contract 4.1 §5): a new project starts with its asset store, `assets/manifest.json`, so its
+            // asset root is "ok" from the first moment. An existing manifest (a replaced project's) is kept as it is.
+            if (!std::filesystem::exists(assets::manifestPath(dir), ec)) {
+                std::filesystem::create_directories(dir / "assets", ec);
+                if (auto failed = writeProjectManifest(ctx, dir, assets::AssetManifest{})) {
+                    return std::move(*failed);
+                }
             }
             return ToolResult::ok(json{{"name", target->name},
                                        {"file", file.string()},

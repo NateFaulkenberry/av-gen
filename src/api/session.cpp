@@ -1,4 +1,5 @@
 #include "api/session.hpp"
+#include "api/asset_root.hpp"
 
 #include "ai/director_tools.hpp"
 #include "ai/engine_tools.hpp"
@@ -1046,6 +1047,7 @@ json Session::info(const json& toolNames) {
                  {"folder", folder.empty() ? json(nullptr) : json(folder.string())},
                  {"writable", paths.projectWritable()},
                  {"hasComposition", engine.composition() != nullptr}};
+    project.update(assetRootReport(engine, paths)); // ADR-2208: the asset root and what is broken under it
     std::size_t available = 0;
     std::size_t permitted = 0;
     json unavailable = json::array();
