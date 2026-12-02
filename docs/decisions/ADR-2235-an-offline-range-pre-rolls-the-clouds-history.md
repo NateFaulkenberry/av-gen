@@ -87,10 +87,22 @@ it gets therefore depends on the pool's whole history.
   every particle from that point on is byte-exact.
   - This covers burst systems, and intermittent emitters such as Neon Dreams' rockets: a rate run is pre-rolled back to
     its start, provided the lifetime before the run was clear.
-  - If the walk ends on a frame that itself emits, the pre-roll starts one frame earlier. A clock's first tick has
-    dt = 0, so a spawn rate owes nothing on it, and a run beginning exactly at the pre-roll's first frame would lose its
-    first frame of spawns. Found by the intermittent-emitter test in E2's gate.
-  - The reveal at 58.9667 s pre-rolls `fw10_rocket` back to one frame before 57.92 s, its run's start: 33 frames,
+  - **The pre-roll's first frame must be one no exact-tier system emits on.** This holds whichever term set the start:
+    the ring, the clouds, or a particle lifetime. A clock's first tick has dt = 0, which has two effects on that frame:
+    - a spawn rate owes nothing on it (`floor(rate*t) - floor(rate*(t - 0))`);
+    - a burst is born without its first step of motion.
+
+    A render from 0 has neither problem on that frame. So `ParticlePreRoll::settleStart` steps the start back one frame
+    at a time while an exact system emits on it, or while one's pool is not provably empty before it, until neither
+    moves it. A start that reaches 0 is a render from 0. Found by the intermittent-emitter test in E2's gate; made
+    general on the orchestrator's ruling.
+  - **The reference behaviour at t = 0.** A render's own first frame, at t = 0, also has dt = 0:
+    - a rate owes nothing there, as `floor(rate*0)` is 0 either way;
+    - a burst keyed at 0 is born on that frame without its first step of motion.
+
+    That is how the film is, and a range that pre-rolls back to 0 *is* that render, so ranges match it. They do not
+    "fix" it.
+  - The reveal at 58.9667 s pre-rolls `fw10_rocket` back to one frame before 57.92 s, its run's start (settleStart): 33 frames,
     against 21 for one lifetime.
 - **What cannot be proven stays statistical,** plays one lifetime, and is named in the seam warning:
   - a standing rate or burst that no track drives;

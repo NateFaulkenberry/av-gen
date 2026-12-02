@@ -736,6 +736,62 @@ Result<void> RenderJob::writePostStages() {
 // 60 s where a full render had seconds of history. The bound is the ring the settings at the range's start ask for
 // (layers x stride), clamped to the frames that exist before the start. The frames are rendered on the real renderer
 // -- history is what is being filled -- and nothing is read back or written.
+namespace {
+// Whether a track emits on the frame at `t` (a key within half a frame of it, or a value above 0 there), or anywhere
+// in [a, b).
+bool emitsOnFrame(const params::Track& t, double at, double step) {
+    for (const params::Key& k : t.keys) {
+        if (k.value[0] > 0.0f && k.time >= at - 0.5 * step && k.time < at + 0.5 * step) {
+            return true;
+        }
+    }
+    return t.evaluate(at)[0] > 0.0f;
+}
+bool emitsWithin(const params::Track& t, double a, double b, double step) {
+    a = std::max(0.0, a);
+    for (const params::Key& k : t.keys) {
+        if (k.value[0] > 0.0f && k.time >= a && k.time < b) {
+            return true;
+        }
+    }
+    for (double x = a; x < b; x += step) {
+        if (t.evaluate(x)[0] > 0.0f) {
+            return true;
+        }
+    }
+    return false;
+}
+} // namespace
+
+double ParticlePreRoll::settleStart(double candidate, double fps) const {
+    const double step = 1.0 / fps;
+    double s = candidate;
+    for (int guard = 0; guard < 100000 && s > 0.0; ++guard) {
+        bool moved = false;
+        for (const Exact& e : exact) {
+            for (const params::Track* t : e.tracks) {
+                if (emitsOnFrame(*t, s, step)) {
+                    s -= step; // never start on an emitting frame
+                    moved = true;
+                } else if (emitsWithin(*t, s - e.life, s, step)) {
+                    s -= step; // the pool is not provably empty here yet: keep walking back
+                    moved = true;
+                }
+                if (moved) {
+                    break;
+                }
+            }
+            if (moved) {
+                break;
+            }
+        }
+        if (!moved) {
+            return s;
+        }
+    }
+    return std::max(0.0, s);
+}
+
 ParticlePreRoll particlePreRoll(Engine& engine, double start, double fps) {
     // ADR-2235 part 2 (R4 E): the particles a render from 0 would have alive at `start`, and from how far back the
     // pre-roll must play for them to be the SAME particles.
@@ -822,17 +878,19 @@ ParticlePreRoll particlePreRoll(Engine& engine, double start, double fps) {
             }
             from = e;
         }
-        if (exact && earliestEmission(from, from + 0.5 * step) >= 0.0) {
-            // The pre-roll's first frame is drawn with dt = 0 (a clock's first tick), so a spawn rate owes nothing on
-            // it: a run that begins exactly at `from` would lose its first frame of spawns. Start one frame earlier --
-            // a frame the walk has just proven emits nothing.
-            from -= step;
+        if (exact) {
+            out.exact.push_back({life, tracks});
         }
         if (!exact) {
             from = start - life;
             out.continuous.push_back(s.name);
         }
         out.frames = std::max(out.frames, static_cast<std::uint64_t>(std::ceil((start - from) * fps - 1.0e-6)));
+    }
+    if (out.frames > 0 && !out.exact.empty()) {
+        // the start every exact system can share (temporalPreRoll settles it again after the ring and cloud terms)
+        const double settled = out.settleStart(start - static_cast<double>(out.frames) / fps, fps);
+        out.frames = static_cast<std::uint64_t>(std::llround((start - std::max(0.0, settled)) * fps));
     }
     return out;
 }
@@ -886,8 +944,16 @@ Result<std::uint32_t> RenderJob::temporalPreRoll() {
                   settings_.startSeconds);
         return 0u; // the caller seeks to the start, as for a pre-roll of 0
     }
-    const std::uint64_t wanted = std::max({ring, clouds, particles});
+    std::uint64_t wanted = std::max({ring, clouds, particles});
     const auto before = static_cast<std::uint64_t>(std::floor(settings_.startSeconds * settings_.fps + 1.0e-6));
+    // ADR-2235: whichever term set it (the ring, the clouds, a particle system's lifetime), the pre-roll may not start on
+    // a frame an exact-tier particle system emits on, nor where one's pool is not provably empty: settle it.
+    if (wanted > 0 && wanted < before && !live.exact.empty()) {
+        const double candidate = settings_.startSeconds - static_cast<double>(wanted) / settings_.fps;
+        const double settled = live.settleStart(candidate, settings_.fps);
+        wanted = settled <= 0.0 ? before
+                                : static_cast<std::uint64_t>(std::llround((settings_.startSeconds - settled) * settings_.fps));
+    }
     const auto frames = static_cast<std::uint32_t>(std::min(wanted, before));
     if (frames == 0) {
         return 0u;
