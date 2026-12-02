@@ -827,6 +827,9 @@ void EngineHost::finishActive() {
         {"frames", out.frameHashes.size()},
         {"framesWritten", out.framesWritten},
         {"historyFrames", g.historyTotal},
+        // ADR-2235: the seek path's pre-roll, or that it was skipped on request -- never silently absent
+        {"preRoll", out.preRollSkipped ? json("skipped")
+                                       : json{{"frames", out.preRollFrames}, {"seconds", out.preRollSeconds}}},
         {"frameHashes", std::move(hashes)},
         {"sequenceHash", hashHex(out.sequenceHash)},
         {"frameHash", out.frameHashes.empty() ? json(nullptr) : json(hashHex(out.frameHashes.back()))},

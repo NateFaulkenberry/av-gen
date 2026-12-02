@@ -141,6 +141,11 @@ struct RenderSettings {
     // continuous emitter without it is not a shot at t, it is a shot of the first 1/60th of a
     // second of a field that should have been running for minutes.
     std::uint32_t particleWarmUpFrames = 0;
+    // ADR-2235: the seek path's pre-roll -- the frames before a mid-film range that give it the history a render from
+    // 0 has (ADR-1932's ring, the clouds' resolve, the particles alive at the start). On by default; false is the
+    // quick-preview opt-out (`--no-pre-roll`, `preRoll: false` on render.start and render.capture), recorded in the
+    // job's result as skipped. A run setting, not saved with the project.
+    bool preRoll = true;
     // ADR-1119: the simulation checkpoint budget for THIS render (MB), on the renderer that produces it.
     std::uint64_t simCheckpointMb = 512;
     // ADR-186: which distance-based detail reductions this render is under. "tier" (the default)

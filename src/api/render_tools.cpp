@@ -205,6 +205,7 @@ json submittedSchema() {
          {"pathtrace", anything("renderer hybrid: the trace settings in effect {samples, bounces, seed, threads, "
                                 "denoise} (the project's \"pathtrace\" block with the request's on top); else null")},
          {"historyFrames", schema::integer("history: play -- frames rendered and discarded before the range")},
+         {"preRoll", schema::boolean("history: seek -- whether the range is pre-rolled (false: skipped on request)")},
          {"path", schema::string("Where the output goes (absolute)")},
          {"view", schema::string("ADR-2206: the view it draws", {"full", "draft"})},
          {"camera", anything("ADR-2206: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}")},
@@ -451,6 +452,7 @@ ToolResult submit(const json& args, ai::ToolContext& ctx, const std::string& too
     request.width = args.value("width", project.width);
     request.height = args.value("height", project.height);
     request.tier = args.value("tier", std::string{});
+    request.preRoll = args.value("preRoll", true); // ADR-2235
     if (!(request.fps > 0.0) || request.width == 0 || request.height == 0) {
         return ToolResult::failure(ToolErrorCode::InvalidArguments, "fps, width and height must be positive");
     }
@@ -562,6 +564,7 @@ ToolResult submit(const json& args, ai::ToolContext& ctx, const std::string& too
              {"renderer", rendererName(request.renderer)},
              {"pathtrace", traceJson(request)},
              {"historyFrames", historyFrames},
+             {"preRoll", request.preRoll},
              {"path", reported.string()},
              {"view", rendering::viewModeName(request.view)},
              {"camera", renderCameraJson(request)},
@@ -866,6 +869,9 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                         {"view", viewInputSchema()},
                         {"renderer", rendererArgSchema()},
                         {"pathtrace", pathtraceArgSchema()}},
+                        {"preRoll", schema::boolean("history: seek -- play the frames before it that its clouds and "
+                                                    "particles need (default true); false is a quick preview, "
+                                                    "recorded in the result as preRoll skipped")}},
                        {"path"}),
         renderAnnotations(), submittedSchema(),
         [](const json& args, ai::ToolContext& ctx) -> ToolResult {
@@ -928,6 +934,9 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                         {"view", viewInputSchema()},
                         {"renderer", rendererArgSchema()},
                         {"pathtrace", pathtraceArgSchema()}},
+                        {"preRoll", schema::boolean("history: seek -- play the frames before the range that its "
+                                                    "clouds and particles need (default true); false is a quick "
+                                                    "preview, recorded in the result as preRoll skipped")}},
                        {"range", "output", "path"}),
         renderAnnotations(), submittedSchema(),
         [](const json& args, ai::ToolContext& ctx) -> ToolResult {

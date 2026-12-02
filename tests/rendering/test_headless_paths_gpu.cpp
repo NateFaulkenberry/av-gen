@@ -314,3 +314,31 @@ TEST_CASE("headless paths: the range rule holds for a render job at the High tie
     requireRangeEqualsFull(wrapScene("examples/labs/shadow-lab.scene.json", "shadow-range-high"), 15.0 / kFps,
                            "shadow-range-high", "high");
 }
+
+TEST_CASE("headless paths: a seek capture records its pre-roll, and an opted-out one records it skipped (ADR-2235)",
+          "[gpu][headless-paths][adr2235]") {
+    // The job result must say what the range was given: the frames played before it (and their seconds), or that the
+    // request skipped them -- a quick preview's frames are not the film's, and that is never silent.
+    ApiRig rig(wrapScene("examples/labs/lighting-lab.scene.json", "preroll-result"), "preroll-result-api");
+    const auto capture = [&](bool preRoll, const std::string& file) {
+        const api::CallResult r = rig.session->call(
+            "render.capture", json{{"time", 0.5}, {"fps", kFps}, {"width", kW}, {"height", kH}, {"history", "seek"},
+                                   {"preRoll", preRoll}, {"path", (rig.root / file).string()}});
+        INFO(r.toWire().dump());
+        REQUIRE(r.success);
+        REQUIRE(r.job.has_value());
+        const api::CallResult w = rig.session->call("job.wait", json{{"id", *r.job}, {"timeoutMs", 900'000}});
+        INFO(w.toWire().dump());
+        REQUIRE(w.success);
+        REQUIRE(w.result.at("state") == "succeeded");
+        return w.result.at("result");
+    };
+    const json skipped = capture(false, "skipped.png");
+    INFO(skipped.dump());
+    CHECK(skipped.at("preRoll") == "skipped");
+    const json rolled = capture(true, "rolled.png");
+    INFO(rolled.dump());
+    REQUIRE(rolled.at("preRoll").is_object());
+    CHECK(rolled.at("preRoll").contains("frames")); // 0 here: the lighting lab has no clouds and no particles
+    CHECK(rolled.at("preRoll").contains("seconds"));
+}

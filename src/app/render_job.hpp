@@ -54,6 +54,12 @@ struct RenderProgress {
     // with the history a play-through had. Not counted in framesRendered or framesTotal.
     std::uint64_t historyFrames = 0;
     std::uint64_t historyFramesRendered = 0;
+    // ADR-2235: the seek path's pre-roll (ADR-1932's ring, the clouds' history, the particles alive at the start):
+    // frames rendered and discarded before the range, and the wall seconds they took. `preRollSkipped`: the render
+    // was asked not to (RenderSettings::preRoll false), so its range opens without that history.
+    std::uint64_t preRollFrames = 0;
+    double preRollSeconds = 0.0;
+    bool preRollSkipped = false;
     bool finished = false;
     bool cancelled = false;
     std::string error;                 // first error, empty when none
@@ -68,6 +74,11 @@ struct RenderProgress {
 // so frame f of the range is frame (start * fps + f) of a render from 0 -- the same pixels, not approximately.
 // Its cost grows with the start time, so it is spent in `step()`'s slices rather than in `start()`.
 enum class RenderHistory : std::uint8_t { Seek, Play };
+
+// ADR-2235 part 2: the frames a render must play before `start` for the particles a render from 0 would have alive
+// there -- the longest lifetime among systems that can have live particles at `start` (a continuous emitter, or a
+// burst within its lifetime before it; a route on the burst or the rate counts). 0 for a scene with none.
+[[nodiscard]] std::uint64_t particlePreRollFrames(Engine& engine, double start, double fps);
 
 class RenderJob {
 public:
@@ -241,6 +252,9 @@ private:
     std::unique_ptr<rendering::SceneRenderer> renderer_;
     rendering::DebugViewOptions debug_{}; // `--debug-draw`; every flag false by default
     RenderHistory history_ = RenderHistory::Seek;
+    std::uint64_t preRollFrames_ = 0;   // ADR-2235
+    double preRollSeconds_ = 0.0;
+    bool preRollSkipped_ = false;
     std::uint64_t historyTotal_ = 0;    // ADR-2159: frames to discard before the range (Play)
     std::uint64_t historyRendered_ = 0;
     // The 2D composition (ADR-083), installed as the renderer's overlay exactly as the live path
