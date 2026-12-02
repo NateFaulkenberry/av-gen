@@ -157,22 +157,19 @@ int runHybridCommand(const AppOptions& options, const std::filesystem::path& exe
     const std::filesystem::path base = std::filesystem::absolute(projectFile).parent_path();
     auto job = std::make_shared<RenderJob>(backend.context(), backend.shaders(), std::move(*engine), settings, base);
 
-    // ---- the frame hook: settle the GPU, let the lock go, trace, take the lock back, hand the frame over ------
+    // ---- the frame hook: settle the GPU, trace, hand the frame over -----------------------------------------
+    // ADR-2342: the lock is held for the whole run, trace included, as an API hybrid job holds it (ADR-2341): a heavy
+    // CPU trace is lock-worthy work, and a lock let go per frame would requeue the run behind the FIFO once a frame.
     // One tracer for the range (app/hybrid_trace.hpp, shared with the API's hybrid jobs): its BVH is kept and only what
     // moved is rebuilt (ADR-583).
     HybridFrameTracer tracer(traceSettings, denoise);
     std::uint64_t frameIndex = 0;
-    double waitSeconds = 0.0;
     job->setFrameHook([&](Engine& eng, const FrameTime& time,
                           rendering::SceneRenderer& renderer) -> Result<FrameHookStatus> {
         if (auto r = job->settleGpu(); !r) return std::unexpected(r.error());
-        lock.release(); // ours only: an ancestor's (gpu-lock.sh) is left held
         auto frame = tracer.trace(eng, time.renderTime);
         if (!frame) return std::unexpected(frame.error());
-        double w = 0.0;
-        if (!acquire(lock, w)) return fail("hybrid: the GPU lock was not re-acquired within AVGEN_GPU_LOCK_TIMEOUT");
-        waitSeconds += w;
-        log::info("hybrid: frame {} t={:.4f}s, lock wait {:.1f}s", frameIndex, time.renderTime, w);
+        log::info("hybrid: frame {} t={:.4f}s", frameIndex, time.renderTime);
         ++frameIndex;
         if (auto r = renderer.setTracedFrame(std::move(*frame)); !r) return std::unexpected(r.error());
         return FrameHookStatus::Ready;
@@ -193,8 +190,9 @@ int runHybridCommand(const AppOptions& options, const std::filesystem::path& exe
         log::error("hybrid: {} GPU validation error(s) during the render", backend.context().errorCount());
         return 4;
     }
-    log::info("hybrid: {} frame(s) written to {}, sequence hash {:016x}; tracing {:.1f}s, waiting for the lock {:.1f}s",
-              p.framesWritten, job->outputPath().string(), p.sequenceHash, tracer.progress().traceSeconds, waitSeconds);
+    log::info("hybrid: {} frame(s) written to {}, sequence hash {:016x}; tracing {:.1f}s (denoising {:.1f}s)",
+              p.framesWritten, job->outputPath().string(), p.sequenceHash, tracer.progress().traceSeconds,
+              tracer.progress().denoiseSeconds);
     return 0;
 }
 
