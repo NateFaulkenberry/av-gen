@@ -737,61 +737,96 @@ Result<void> RenderJob::writePostStages() {
 // (layers x stride), clamped to the frames that exist before the start. The frames are rendered on the real renderer
 // -- history is what is being filled -- and nothing is read back or written.
 ParticlePreRoll particlePreRoll(Engine& engine, double start, double fps) {
-    // ADR-2235 part 2 (R4 E): the particles a render from 0 would have alive at `start`. A system can have live
-    // particles there only if it emitted within one lifetime before it: a continuous emitter (spawnRate > 0, or a
-    // standing burst) always has; a burst-driven one (Neon Dreams' fireworks: a one-frame `burst` on a timeline track)
-    // only if a burst fell in [start - lifetime, start). Bursts the ADR-360 pool warm-up cannot see -- it re-runs the
-    // simulation against the arriving frame's scene, so a timeline burst before the start is never emitted -- are
-    // played in by rendering the real frames. A route on the burst or the rate is not a function of time this can
-    // read, so it counts as live. A scene with no such system pays nothing.
+    // ADR-2235 part 2 (R4 E): the particles a render from 0 would have alive at `start`, and from how far back the
+    // pre-roll must play for them to be the SAME particles.
+    //
+    // A system can have live particles at `start` only if it emitted within one lifetime before it. The pre-roll
+    // renders the real frames, so timeline bursts and rates are emitted as in a render from 0 (the ADR-360 pool warm-up
+    // cannot: it re-runs the simulation against the arriving frame's scene). But a particle's seed hashes its pool
+    // slot, and a spawn's slot depends on what the pool already holds (ADR-015) -- so the pre-roll must start where the
+    // pool was EMPTY in a render from 0 too. The timeline keys prove that: walk back from `start - lifetime`; while some
+    // emission falls in the lifetime before the candidate start, move the candidate to the earliest such emission. When
+    // the lifetime before it is clear, the pool was empty there and everything from it on is exact (an intermittent
+    // emitter, Neon Dreams' rockets: back to the start of the run).
+    //
+    // What cannot be proven stays statistical, plays one lifetime, and is named in `continuous` (the seam warning): a
+    // standing rate or burst not driven by a track, a route on either, a beat-timed, looped or non-replacing track, and
+    // a walk that reaches 0 (a system emitting since the song began).
     const scene::Scene& scene = engine.scene();
     ParticlePreRoll out;
+    const double step = 1.0 / fps;
     for (const scene::ParticleSystem& s : scene.particles) {
         const double life = std::max(0.0f, s.lifetimeMax);
         if (!(life > 0.0)) {
             continue;
         }
-        const std::string base = "particles/" + s.name + "/";
-        const auto drives = [&](const std::string& target) {
-            return target == base + "burst" || target == base + "spawnRate";
-        };
-        // `continuous`: it emits on frames before the start that are not one-frame pulses -- a rate, a standing burst,
-        // a route (which may fire on any frame). Its particles are not seam-exact (see ParticlePreRoll::continuous).
-        bool continuous = s.enabled && (s.spawnRate > 0.0f || s.burst > 0.0f);
-        for (const params::ModRoute& r : engine.modulator().routes()) {
-            continuous = continuous || (r.enabled && drives(r.target));
-        }
-        bool live = continuous;
-        const double t0 = std::max(0.0, start - life);
+        const std::string rateTarget = "particles/" + s.name + "/spawnRate";
+        const std::string burstTarget = "particles/" + s.name + "/burst";
+        std::vector<const params::Track*> tracks;
+        bool provable = true;
+        bool rateTracked = false;
+        bool burstTracked = false;
         for (const params::Track& track : engine.timeline().tracks()) {
-            if (live) {
-                break;
-            }
-            if (!track.enabled || !drives(track.target)) {
+            if (!track.enabled || (track.target != rateTarget && track.target != burstTarget)) {
                 continue;
             }
-            const bool rate = track.target == base + "spawnRate";
-            if (track.timeBase != params::TimeBase::Seconds || track.loopLength > 0.0) {
-                live = true; // not a plain function of the second: count it, rather than guess
-                continuous = true;
+            (track.target == rateTarget ? rateTracked : burstTracked) = true;
+            if (track.timeBase != params::TimeBase::Seconds || track.loopLength > 0.0 ||
+                track.mode != params::TrackMode::Replace) {
+                provable = false; // not a plain function of the second: counted, never guessed
+            }
+            tracks.push_back(&track);
+        }
+        for (const params::ModRoute& r : engine.modulator().routes()) {
+            if (r.enabled && (r.target == rateTarget || r.target == burstTarget)) {
+                provable = false;
+            }
+        }
+        // A value no track drives is standing: it emits on every frame, since the song began.
+        const bool standing = s.enabled && ((!rateTracked && s.spawnRate > 0.0f) || (!burstTracked && s.burst > 0.0f));
+        // The earliest emission in [a, b): a key with a value above 0 (a one-frame pulse between two samples is still a
+        // key), or a frame whose value is above 0. Negative when there is none.
+        const auto earliestEmission = [&](double a, double b) {
+            double best = -1.0;
+            a = std::max(0.0, a);
+            for (const params::Track* t : tracks) {
+                for (const params::Key& k : t->keys) {
+                    if (k.time >= a && k.time < b && k.value[0] > 0.0f && (best < 0.0 || k.time < best)) {
+                        best = k.time;
+                    }
+                }
+                for (double x = a; x < b && (best < 0.0 || x < best); x += step) {
+                    if (t->evaluate(x)[0] > 0.0f) {
+                        best = x;
+                        break;
+                    }
+                }
+            }
+            return best;
+        };
+        const bool unprovable = standing || !provable;
+        const bool live = unprovable || earliestEmission(start - life, start) >= 0.0;
+        if (!live) {
+            continue;
+        }
+        double from = start - life; // where the pre-roll must begin for this system
+        bool exact = !unprovable;
+        while (exact) {
+            const double e = earliestEmission(from - life, from);
+            if (e < 0.0) {
+                break; // the lifetime before `from` is clear: the pool is empty there in a render from 0 too
+            }
+            if (e <= 0.0) {
+                exact = false; // emitting since the song began: no empty pool to start from
                 break;
             }
-            // A key inside the window (a one-frame pulse between two samples is still a key), or a value above 0 at
-            // any frame of it. A spawn RATE above 0 in the window is continuous emission; a burst pulse is not.
-            for (const params::Key& k : track.keys) {
-                live = live || (k.time >= t0 && k.time < start && k.value[0] > 0.0f);
-            }
-            for (double t = t0; !live && t < start; t += 1.0 / fps) {
-                live = track.evaluate(t)[0] > 0.0f;
-            }
-            continuous = continuous || (live && rate);
+            from = e;
         }
-        if (live) {
-            out.frames = std::max(out.frames, static_cast<std::uint64_t>(std::ceil(life * fps - 1.0e-6)));
-            if (continuous) {
-                out.continuous.push_back(s.name);
-            }
+        if (!exact) {
+            from = start - life;
+            out.continuous.push_back(s.name);
         }
+        out.frames = std::max(out.frames, static_cast<std::uint64_t>(std::ceil((start - from) * fps - 1.0e-6)));
     }
     return out;
 }
