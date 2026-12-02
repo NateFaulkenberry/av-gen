@@ -124,7 +124,10 @@ void registerSessionTools(ai::ToolRegistry& registry) {
                                           "{pid, name}, path, attempts, lastAttemptMs, maxAttemptMs}}")},
                         {"permissions", anything("The session's fixed permissions")},
                         {"version", anything("api::version(): engine, revision, api level, formats")},
-                        {"project", anything("{state, file, folder, writable, hasComposition}")},
+                        {"project", anything("{state, file, folder, writable, hasComposition}, and ADR-2208's asset "
+                                             "root: {projectFolder, assetRoot, assetRootState: none | ok | missing | "
+                                             "unwritable, degraded, unresolvedCount, unresolved[] {pointer, path, kind, "
+                                             "reason: missing | undecodable | refused, message}}")},
                         {"revisions", revisionsOutput()},
                         {"timePolicy", timePolicyOutput()},
                         {"transaction", anything("The open explicit transaction, or null")},

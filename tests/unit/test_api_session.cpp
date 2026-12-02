@@ -116,6 +116,13 @@ fs::path createProject(api::Session& s, const std::string& name) {
     return fs::path(created.result.at("file").get<std::string>()).parent_path();
 }
 
+// ADR-2208: project.create writes an empty asset manifest, so "no import happened" is an empty manifest, not none.
+[[maybe_unused]] bool manifestHasNoAssets(const fs::path& file) {
+    std::ifstream in(file);
+    const json doc = json::parse(in, nullptr, false);
+    return doc.is_object() && doc.value("assets", json::array()).empty();
+}
+
 } // namespace
 
 // ---- paths and permissions -----------------------------------------------------------------------
@@ -356,13 +363,14 @@ TEST_CASE("A rollback deletes the files its transaction created", "[api][session
     CHECK(fs::exists(project / "assets" / "models" / "tree.glb"));
     CHECK(fs::exists(project / "assets" / "manifest.json"));
     const auto status = s->call("transaction.status", json::object());
-    CHECK(status.result.at("createdFiles").size() == 2);
+    // ADR-2208: project.create wrote the manifest, so the transaction created the model alone and replaced the manifest
+    CHECK(status.result.at("createdFiles").size() == 1);
     const auto back = s->call("transaction.rollback", json{{"id", id}});
     INFO(back.summary);
     REQUIRE(back.success);
-    CHECK(back.result.at("files").at("deleted").size() == 2);
+    CHECK(back.result.at("files").at("deleted").size() == 1);
     CHECK_FALSE(fs::exists(project / "assets" / "models" / "tree.glb"));
-    CHECK_FALSE(fs::exists(project / "assets" / "manifest.json"));
+    CHECK(manifestHasNoAssets(project / "assets" / "manifest.json")); // restored as it was before the import
     CHECK(fs::exists(root / "allowed" / "tree.glb")); // the source is never touched
     fs::remove(glb);
     fs::remove_all(root);
@@ -453,7 +461,7 @@ TEST_CASE("A rollback keeps a file the project or the scene names outside the tr
         const auto back = s->call("transaction.rollback", json{{"id", id}});
         REQUIRE(back.success);
         CHECK(fs::exists(project / "assets" / "models" / "tree.glb")); // the scene names it
-        CHECK_FALSE(fs::exists(project / "assets" / "manifest.json")); // nothing names this one
+        CHECK(manifestHasNoAssets(project / "assets" / "manifest.json")); // restored: nothing names the import's entry
         fs::remove(glb);
     }
     fs::remove_all(root);

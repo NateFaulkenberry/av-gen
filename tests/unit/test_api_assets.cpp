@@ -334,7 +334,10 @@ TEST_CASE("The import summary is the engine's load of the generated model", "[ap
         const auto r = rig.s->call("asset.import", json{{"file", (rig.read / "junk.glb").string()}});
         CHECK(code(r) == "UNSUPPORTED");
         CHECK_FALSE(fs::exists(rig.write / "summary" / "assets" / "models" / "junk.glb"));
-        CHECK_FALSE(fs::exists(rig.write / "summary" / "assets" / "manifest.json"));
+        // ADR-2208: project.create's empty manifest is left exactly as it was
+        std::ifstream in(rig.write / "summary" / "assets" / "manifest.json");
+        const json manifest = json::parse(in, nullptr, false);
+        CHECK(manifest.value("assets", json::array()).empty());
     }
 }
 

@@ -125,6 +125,23 @@
       "outputSchema": {
         "additionalProperties": true,
         "properties": {
+          "assetRoot": {
+            "description": "<projectFolder>/assets (absolute), or null"
+          },
+          "assetRootState": {
+            "description": "none, ok, missing or unwritable",
+            "enum": [
+              "none",
+              "ok",
+              "missing",
+              "unwritable"
+            ],
+            "type": "string"
+          },
+          "degraded": {
+            "description": "unresolvedCount > 0 or assetRootState is not ok",
+            "type": "boolean"
+          },
           "hasAudio": {
             "description": "The project has audio",
             "type": "boolean"
@@ -140,6 +157,9 @@
           "projectFile": {
             "description": "The project file's name, or null when never saved"
           },
+          "projectFolder": {
+            "description": "The project folder (absolute), or null"
+          },
           "revisions": {
             "description": "{project, scene, savedAt, dirty}"
           },
@@ -153,6 +173,17 @@
           },
           "timelineTracks": {
             "description": "Tracks",
+            "type": "integer"
+          },
+          "unresolved": {
+            "description": "The first 50 broken references",
+            "items": {
+              "description": "{pointer, path, kind, reason: missing | undecodable | refused, message}"
+            },
+            "type": "array"
+          },
+          "unresolvedCount": {
+            "description": "Broken references, in all",
             "type": "integer"
           }
         },
@@ -6310,7 +6341,7 @@
             "type": "string"
           },
           "project": {
-            "description": "{state, file, folder, writable, hasComposition}"
+            "description": "{state, file, folder, writable, hasComposition}, and ADR-2208's asset root: {projectFolder, assetRoot, assetRootState: none | ok | missing | unwritable, degraded, unresolvedCount, unresolved[] {pointer, path, kind, reason: missing | undecodable | refused, message}}"
           },
           "revisions": {
             "additionalProperties": false,
