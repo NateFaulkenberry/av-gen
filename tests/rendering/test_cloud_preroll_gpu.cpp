@@ -1,4 +1,4 @@
-// R4 A: an offline range render plays the clouds' temporal history in before its first frame.
+// ADR-2235 (R4 A): an offline range render plays the clouds' temporal history in before its first frame.
 //
 // The clouds' resolve (shaders/clouds_resolve.wgsl) blends each frame's jittered march into an accumulated history
 // (`clouds.temporal`, 0.85 by default). A range that started mid-film began with no history, so its first frames were
@@ -109,7 +109,7 @@ std::pair<std::size_t, int> compare(const std::vector<std::uint8_t>& a, const st
 
 } // namespace
 
-TEST_CASE("the clouds' history pre-roll length follows the temporal weight", "[clouds][render][r4]") {
+TEST_CASE("the clouds' history pre-roll length follows the temporal weight", "[clouds][render][r4][adr2235]") {
     scene::Clouds c;
     c.lobes.push_back(scene::CloudLobe{});
     REQUIRE(c.active());
@@ -127,7 +127,7 @@ TEST_CASE("the clouds' history pre-roll length follows the temporal weight", "[c
 }
 
 TEST_CASE("a range render opens with the clouds' history a render from 0 had, to within 1 level",
-          "[gpu][render][clouds][r4]") {
+          "[gpu][render][clouds][r4][adr2235]") {
     auto ctx = makeContext();
     gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
     const fs::path dir = testsupport::processTempDir() / "cloud_preroll";

@@ -751,7 +751,7 @@ Result<std::uint32_t> RenderJob::temporalPreRoll() {
     }
     const scene::TemporalSettings& temporal = engine_->scene().temporal;
     const std::uint64_t ring = static_cast<std::uint64_t>(temporal.ringLayers()) * temporal.captureStride();
-    // R4 A: the clouds' temporal resolve is a renderer history the ring does not cover -- a range that starts
+    // ADR-2235 (R4 A): the clouds' temporal resolve is a renderer history the ring does not cover -- a range that starts
     // mid-film began with none, so its first second of clouds was a single jittered march (the noise R4 measured on
     // Neon Dreams). Play enough frames for it to converge to within a quarter of a level (Clouds::historyPreRollFrames).
     // The same frames also give motion blur its previous camera (a range's first frame was drawn as a cut).
