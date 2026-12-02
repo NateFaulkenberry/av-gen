@@ -264,9 +264,14 @@ PathResult PathPolicy::resolveAssetId(std::string_view id) const {
     // The one resolver: the registry's own mapping, anchored to the project folder. A private registry,
     // because the engine's is anchored to the scene file's folder and belongs to the host thread.
     const assets::AssetRegistry anchor(folder);
-    const fs::path full = anchor.resolve(fs::path(std::string(id)));
+    fs::path full = anchor.resolve(fs::path(std::string(id)));
     // ADR-2208: an id names a file below assets/ AS NAMED (a link there is still that asset); whether it may be READ
-    // is forRead's canonical answer, and a write through it is refused. Climbing out with ".." is refused here.
+    // is forRead's canonical answer, and a write through it is refused. Climbing out with ".." is refused here. The
+    // registry may hand back the link already followed, so the named form is built from the id itself.
+    const fs::path named = (folder / "assets" / fs::path(std::string(id.substr(kProject.size())))).lexically_normal();
+    if (!pathInside(full, folder / "assets") && pathInsideAsNamed(named, folder / "assets")) {
+        full = named; // a link out of assets/: forRead judges where it leads
+    }
     if (!pathInside(full, folder / "assets") && !pathInsideAsNamed(full, folder / "assets")) {
         return std::unexpected(refusal(
             ai::ToolErrorCode::PermissionDenied,
