@@ -414,6 +414,11 @@ struct QualitySettings {
     float cloudStepScale = 1.0f;
     float cloudLightStepScale = 1.0f;
     std::uint32_t cloudErosionOctaves = 3;
+    // ADR-2380: the cloud march amortised -- a quarter of the march's pixels (half its resolution on each axis), and no
+    // march at all while nothing it depends on has changed (a parked, frozen frame re-composites the cached result).
+    // Set by Draft's clouds Reduced and by the live ladder's Low and Emergency rungs; never by a render's tier, so a
+    // Full or offline frame is untouched.
+    bool cloudAmortize = false;
 
     // The local-light budget of one tier. One place, so the shader's table and the CPU's cannot
     // drift apart.

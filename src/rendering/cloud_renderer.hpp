@@ -94,6 +94,8 @@ public:
     [[nodiscard]] bool ready() const { return static_cast<bool>(march_) && static_cast<bool>(composite_); }
     // ADR-2131: the bands the last frame's march was split into (1 = one pass, as before), and a test's budget
     [[nodiscard]] std::uint32_t lastMarchBands() const { return lastMarchBands_; }
+    // ADR-2380: the last frame composited the cached march instead of marching
+    [[nodiscard]] bool lastMarchSkipped() const { return lastMarchSkipped_; }
     void setMarchUnitsPerSubmit(std::uint64_t units) { unitsPerSubmit_ = units; }
 
 private:
@@ -143,6 +145,13 @@ private:
     bool historyValid_ = false;
     glm::mat4 lastViewProj_{1.0f};
     double lastTime_ = -1e30;
+    // ADR-2380: the amortised march's cache -- what the last march depended on, how many frames it has converged
+    // over, and which target holds its result.
+    std::uint64_t amortizeKey_ = 0;
+    int amortizeFrames_ = 0;
+    int amortizeSkipped_ = 0;
+    bool amortizeCached_ = false;
+    bool lastMarchSkipped_ = false;
 };
 
 } // namespace avgen::rendering

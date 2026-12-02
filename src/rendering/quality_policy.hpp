@@ -117,7 +117,8 @@ struct QualityPolicy {
                settings.refractionDispersion &&                          // ADR-1640
                settings.auroraStepScale == 1.0f &&                       // ADR-1651
                settings.cloudResolutionScale == 1.0f && settings.cloudStepScale == 1.0f && // ADR-2134
-               settings.cloudLightStepScale == 1.0f && settings.cloudErosionOctaves >= 3;
+               settings.cloudLightStepScale == 1.0f && settings.cloudErosionOctaves >= 3 &&
+               !settings.cloudAmortize; // ADR-2380: never amortised offline
     }
 };
 

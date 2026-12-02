@@ -299,6 +299,8 @@ void applyStageTwoCeilings(rendering::QualitySettings& q, const rendering::Quali
     q.cloudStepScale = std::min(base.cloudStepScale, rung.cloudStepScale);
     q.cloudLightStepScale = std::min(base.cloudLightStepScale, rung.cloudLightStepScale);
     q.cloudErosionOctaves = std::min(base.cloudErosionOctaves, rung.cloudErosionOctaves);
+    // ADR-2380: the cloud march amortised at the Low and Emergency rungs (and wherever the base asked for it)
+    q.cloudAmortize = base.cloudAmortize || rung.level == LiveQualityLevel::Low || rung.level == LiveQualityLevel::Emergency;
     // ADR-1816: off where the rung turns it off; never on where the base had it off. contactSteps is left as the base
     // set it, so turning the lever back on restores exactly the base's march.
     q.contactShadows = base.contactShadows && rung.contactShadows;

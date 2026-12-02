@@ -214,3 +214,36 @@ TEST_CASE("a ladder at its lowest level and still over budget says so once", "[u
     }
     CHECK(notices == 2);
 }
+
+TEST_CASE("the cloud march is amortised at the Low and Emergency rungs only, never by a tier or offline",
+          "[unit][resolution][clouds][adr2380]") {
+    for (const auto tier : {rendering::QualityTier::Preview, rendering::QualityTier::Realtime,
+                            rendering::QualityTier::High, rendering::QualityTier::Offline}) {
+        CHECK_FALSE(rendering::QualitySettings::forTier(tier).cloudAmortize);
+    }
+    for (const auto strategy :
+         {LiveQualityStrategy::Balanced, LiveQualityStrategy::ResolutionFirst, LiveQualityStrategy::EffectsFirst}) {
+        const auto& ladder = app::liveQualityLadder(strategy);
+        rendering::QualitySettings base;
+        for (std::size_t k = 0; k < ladder.size(); ++k) {
+            const bool expected = ladder[k].level == app::LiveQualityLevel::Low ||
+                                  ladder[k].level == app::LiveQualityLevel::Emergency;
+            CHECK(app::applyLiveRung(base, base, ladder[k], 0.38f).cloudAmortize == expected);
+        }
+        CHECK(ladder[3].level == app::LiveQualityLevel::Low);
+        CHECK(ladder[4].level == app::LiveQualityLevel::Emergency);
+        // a base that asked for it (Draft's clouds Reduced) keeps it at every rung
+        base.cloudAmortize = true;
+        CHECK(app::applyLiveRung(base, base, ladder[0], 0.38f).cloudAmortize);
+    }
+    // a project ceiling and the quality profiles are not rungs of the ladder: none of them amortises
+    for (const auto profile :
+         {app::QualityProfile::Quality, app::QualityProfile::Balanced, app::QualityProfile::Performance}) {
+        CHECK_FALSE(app::applyQualityProfile(rendering::QualitySettings{}, profile).cloudAmortize);
+    }
+    // and an offline render may not carry it
+    auto offline = rendering::QualityPolicy::forTier(rendering::QualityTier::Offline);
+    REQUIRE(offline.assertOfflineIsUncompromised());
+    offline.settings.cloudAmortize = true;
+    CHECK_FALSE(offline.assertOfflineIsUncompromised());
+}
