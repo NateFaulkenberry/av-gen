@@ -87,8 +87,11 @@ it gets therefore depends on the pool's whole history.
   every particle from that point on is byte-exact.
   - This covers burst systems, and intermittent emitters such as Neon Dreams' rockets: a rate run is pre-rolled back to
     its start, provided the lifetime before the run was clear.
-  - The reveal at 58.9667 s pre-rolls `fw10_rocket` back to 57.92 s, its run's start: 32 frames, against 21 for one
-    lifetime.
+  - If the walk ends on a frame that itself emits, the pre-roll starts one frame earlier. A clock's first tick has
+    dt = 0, so a spawn rate owes nothing on it, and a run beginning exactly at the pre-roll's first frame would lose its
+    first frame of spawns. Found by the intermittent-emitter test in E2's gate.
+  - The reveal at 58.9667 s pre-rolls `fw10_rocket` back to one frame before 57.92 s, its run's start: 33 frames,
+    against 21 for one lifetime.
 - **What cannot be proven stays statistical,** plays one lifetime, and is named in the seam warning:
   - a standing rate or burst that no track drives;
   - a route on either;

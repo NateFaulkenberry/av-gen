@@ -822,6 +822,12 @@ ParticlePreRoll particlePreRoll(Engine& engine, double start, double fps) {
             }
             from = e;
         }
+        if (exact && earliestEmission(from, from + 0.5 * step) >= 0.0) {
+            // The pre-roll's first frame is drawn with dt = 0 (a clock's first tick), so a spawn rate owes nothing on
+            // it: a run that begins exactly at `from` would lose its first frame of spawns. Start one frame earlier --
+            // a frame the walk has just proven emits nothing.
+            from -= step;
+        }
         if (!exact) {
             from = start - life;
             out.continuous.push_back(s.name);
