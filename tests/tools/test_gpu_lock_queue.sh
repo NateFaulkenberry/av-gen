@@ -236,8 +236,17 @@ settle 12
 # 12. A phase-1 copy of the script mixed in (it ignores .e/.i tickets): still never two on the GPU, sampled every
 #     50 ms besides the jobs' own check.
 : > "$T/log"
+# A job counts once: a job.sh forking an external command (mkdir, sleep, rmdir) shows, until that child execs, a second
+# process with the same command line, and the sampler would read that one job as two holders. So only a job.sh whose
+# parent is not itself a job.sh is a holder.
 ( while :; do
-    n=$(pgrep -f "^/bin/bash $T/job.sh" | wc -l | tr -d ' ')
+    n=0
+    for pid in $(pgrep -f "^/bin/bash $T/job.sh"); do
+        read -r parent cmd < <(ps -o ppid=,command= -p "$pid" 2>/dev/null)   # one read: the process as it is now
+        case "$cmd" in "/bin/bash $T/job.sh"*) ;; *) continue ;; esac        # gone, or already exec'd into its child
+        case "$(ps -o command= -p "${parent:-0}" 2>/dev/null)" in "/bin/bash $T/job.sh"*) continue ;; esac
+        n=$((n + 1))
+    done
     [ "$n" -gt 1 ] && echo "SHARED $n" >> "$T/log"
     sleep 0.05
   done ) &
