@@ -90,7 +90,12 @@
     `PERMISSION_DENIED {field: "sandbox", path, resolved, link: true}`, naming the target and how to grant it (a
     read root for the target's folder). `PathPolicy::namedInside` detects this case, and is never used to grant
     access.
-  - An `asset://project/` id may name a link under `assets/`, and `forRead` then judges it.
+  - **An `asset://project/` id never resolves through a link out of `assets/`.** Whatever the read roots say, the
+    refusal is `PERMISSION_DENIED {field: sandbox, path, resolved, link: true}`, naming the target. The file stays
+    readable by its path, under the rule above, and is classified `external`.
+    - This keeps the old guarantee that an id never names a file outside the store
+      (`test_api_assets.cpp`, "An asset id cannot leave the project's assets folder").
+    - It gives the specific link refusal instead of a generic one.
   - **Worktrees and the owner's Neon Dreams cast** are fixed with a read root, or a grant (slice 5), for the real
     target folder. The policy does not change.
   - Test (`test_api_asset_root.cpp`, the link case):
