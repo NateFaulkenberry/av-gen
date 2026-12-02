@@ -1603,6 +1603,7 @@ TEST_CASE("render.capture and render.start name their camera and view; a Draft r
         (void)rig.host->stepJobs();
     }
     CHECK(rig.stats.created == created);
+}
 
 // ---- ADR-2341: renderer "hybrid" through the API -------------------------------------------------------------------
 
