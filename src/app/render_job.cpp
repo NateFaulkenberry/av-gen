@@ -967,6 +967,9 @@ Result<std::uint32_t> RenderJob::temporalPreRoll() {
             return std::unexpected(r.error());
         }
     }
+    if (auto r = drainDiscarded(); !r) {
+        return std::unexpected(r.error());
+    }
     preRollFrames_ = frames;
     preRollSeconds_ = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
     log::info("render: temporal pre-roll -- {} frame(s) from {:.3f}s in {:.1f}s, so the history at {:.3f}s is a "
@@ -1001,6 +1004,26 @@ Result<void> RenderJob::renderDiscarded() {
     }
     wgpu::CommandBuffer commands = encoder.Finish();
     context_.queue().Submit(1, &commands);
+    discardedInFlight_.push_back(context_.queue().OnSubmittedWorkDone(
+        wgpu::CallbackMode::WaitAnyOnly, [](wgpu::QueueWorkDoneStatus, wgpu::StringView) {}));
+    while (discardedInFlight_.size() > kDiscardedInFlight) {
+        const bool ok = context_.waitFor(discardedInFlight_.front());
+        discardedInFlight_.pop_front();
+        if (!ok) {
+            return avgen::fail("render: a discarded history frame did not complete in 10 s");
+        }
+    }
+    return {};
+}
+
+Result<void> RenderJob::drainDiscarded() {
+    while (!discardedInFlight_.empty()) {
+        const bool ok = context_.waitFor(discardedInFlight_.front());
+        discardedInFlight_.pop_front();
+        if (!ok) {
+            return avgen::fail("render: a discarded history frame did not complete in 10 s");
+        }
+    }
     return {};
 }
 
@@ -1408,6 +1431,13 @@ bool RenderJob::step(int maxFrames, double budgetSeconds) {
                 break;
             }
             ++historyRendered_;
+            if (historyRendered_ == historyTotal_) {
+                if (auto r = drainDiscarded(); !r) {
+                    fail(r.error().message);
+                    cancelled_ = true;
+                    break;
+                }
+            }
             if (budgetSeconds > 0.0 &&
                 std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count() >= budgetSeconds) {
                 break;

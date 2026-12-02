@@ -254,6 +254,14 @@ private:
     // real renderer and discarded, so a render of a range draws its first frame with the history a play-through had.
     [[nodiscard]] Result<std::uint32_t> temporalPreRoll();
     [[nodiscard]] Result<void> renderDiscarded();
+    // ADR-2235: a discarded frame has no readback to throttle it, so nothing held the CPU back -- a 43-frame pre-roll
+    // queued every frame on the GPU at once and the range's first readback waited behind all of them, past the
+    // ring's 10 s timeout (Neon Dreams at 1080p: "readback ring: timed out waiting for frame 0"). Each discarded
+    // frame keeps its queue-done future here; renderDiscarded waits on the oldest past kDiscardedInFlight, and
+    // drainDiscarded waits on all of them before the range's first frame.
+    static constexpr std::size_t kDiscardedInFlight = 2;
+    std::deque<wgpu::Future> discardedInFlight_;
+    [[nodiscard]] Result<void> drainDiscarded();
     // ADR-2159: where a `Play` render starts playing (the frame-aligned time at or below 0 + the history's length,
     // which is `startSeconds` minus a whole number of frames), and how many frames it discards before the range.
     [[nodiscard]] double playStartSeconds() const;
