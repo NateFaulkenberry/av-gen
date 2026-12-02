@@ -200,13 +200,12 @@ TEST_CASE("headless paths: the crowd lab's e01 frame is the same played as sough
     requirePathParity(fs::path(AVGEN_SOURCE_DIR) / "examples/labs/crowd/e01-flat-plaza.json", 6.0, "crowd-e01-play", true);
 }
 
-// STILL KNOWN-FAILING after ADR-2218, so still hidden: the integration lab's e01 draws a different frame at 12 s after a
-// play than after a seek even with stateless AO (R3 gate, 2026-11-29: cli = api seek 05cd209f41a554f6, api play
-// differs), while crowd e01 -- the same crowd without the lights and the groove's routes -- now passes. So the remaining
-// difference is not AO and not the crowd: the routed lights' envelopes are the likely state (ADR-2159 names route
-// envelopes as path-dependent). Reported to the orchestrator; un-hide it with the fix.
-TEST_CASE("headless paths: the integration lab's e01 frame is the same played as sought (not AO; see above)",
-          "[gpu][headless-paths][adr2233][generated][.investigate]") {
+// ADR-2239: after ADR-2218 the integration lab's e01 still drew a different frame at 12 s after a play than after a
+// seek (R3 gate, 2026-11-29). Not AO and not the crowd: its `audio.bass -> scene/volumeDensity` route (attack 20 /
+// decay 400 ms) integrates per step, and the seek replayed it on a fixed 60 Hz grid ahead of a 30 fps play -- up to an
+// LSB on the fog for 48 frames, bit-exact at 60 fps (115 test labs, 2026-12-02). The replay now steps on the job's fps.
+TEST_CASE("headless paths: the integration lab's e01 frame is the same played as sought (ADR-2239)",
+          "[gpu][headless-paths][adr2233][adr2239][generated]") {
     AVGEN_REQUIRE_GENERATED(testsupport::generatedInput("assets/audio/lab-groove-120.wav"),
                             "python3 tools/make_test_audio.py assets/audio/lab-groove-120.wav --seconds 60");
     requirePathParity(fs::path(AVGEN_SOURCE_DIR) / "examples/labs/integration/e01-crowd-in-light.json", 12.0,
@@ -241,13 +240,13 @@ namespace {
 // The `--render` path: the project's own render block (its tier among it), with the size, frame rate and range on
 // top, exactly as `Application::runRenderToEnd` puts the CLI's flags on top of it. `tier` empty keeps the project's.
 std::string renderJobLastFrame(gpu::Context& ctx, gpu::ShaderLibrary& shaders, const fs::path& project, double start,
-                               double end, const fs::path& out, const std::string& tier) {
+                               double end, const fs::path& out, const std::string& tier, double fps = kFps) {
     auto engine = app::makeOfflineRenderEngine(project);
     REQUIRE(engine.has_value());
     app::RenderSettings s = (*engine)->renderSettings();
     s.width = kW;
     s.height = kH;
-    s.fps = kFps;
+    s.fps = fps;
     s.startSeconds = start;
     s.endSeconds = end;
     s.outputPath = out;
@@ -265,15 +264,16 @@ std::string renderJobLastFrame(gpu::Context& ctx, gpu::ShaderLibrary& shaders, c
 }
 
 // A render from 0 to t, and the frame at t rendered alone: the last frame of each must be the same picture.
-void requireRangeEqualsFull(const fs::path& project, double t, const std::string& tag, const std::string& tier) {
+void requireRangeEqualsFull(const fs::path& project, double t, const std::string& tag, const std::string& tier,
+                            double fps = kFps) {
     auto ctx = makeCtx();
     gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
     // A range's end is exclusive, so the full render runs half a frame past t to make t its last frame.
     const std::string full =
-        renderJobLastFrame(*ctx, shaders, project, 0.0, t + 0.5 / kFps, freshDir(tag + "-full"), tier);
-    const std::string alone = renderJobLastFrame(*ctx, shaders, project, t, t, freshDir(tag + "-alone"), tier);
-    INFO(tag << " (tier " << (tier.empty() ? std::string("the project's own") : tier) << "): the full render's last "
-             << "frame " << full << ", the frame alone " << alone);
+        renderJobLastFrame(*ctx, shaders, project, 0.0, t + 0.5 / fps, freshDir(tag + "-full"), tier, fps);
+    const std::string alone = renderJobLastFrame(*ctx, shaders, project, t, t, freshDir(tag + "-alone"), tier, fps);
+    INFO(tag << " (tier " << (tier.empty() ? std::string("the project's own") : tier) << ", " << fps
+             << " fps): the full render's last frame " << full << ", the frame alone " << alone);
     CHECK(full == alone);
 }
 } // namespace
@@ -296,6 +296,17 @@ TEST_CASE("headless paths: a range render from mid-film matches the full render'
         requireRangeEqualsFull(fs::path(AVGEN_SOURCE_DIR) / "examples/labs/crowd/e01-flat-plaza.json", 6.0,
                                "crowd-range", "");
     }
+}
+
+// ADR-2239: the routes' chains land where a render from 0 has them, at the job's own frame rate -- the project's 30 fps,
+// and 24 fps, which is not a divisor of the 60 Hz grid the replay used to step on.
+TEST_CASE("headless paths: a range render of the integration lab's e01 matches the full render at 30 and 24 fps (ADR-2239)",
+          "[gpu][headless-paths][adr2239][generated]") {
+    AVGEN_REQUIRE_GENERATED(testsupport::generatedInput("assets/audio/lab-groove-120.wav"),
+                            "python3 tools/make_test_audio.py assets/audio/lab-groove-120.wav --seconds 60");
+    const fs::path e01 = fs::path(AVGEN_SOURCE_DIR) / "examples/labs/integration/e01-crowd-in-light.json";
+    SECTION("30 fps") { requireRangeEqualsFull(e01, 12.0, "integration-range-30", "", 30.0); }
+    SECTION("24 fps") { requireRangeEqualsFull(e01, 12.0, "integration-range-24", "", 24.0); }
 }
 
 TEST_CASE("headless paths: the range rule holds for a render job at the High tier too (ADR-2218: the job, not the tier)",

@@ -75,8 +75,9 @@ constexpr std::array<Target, 5> kTargets{{
 
 struct Rig {
     app::Engine engine{app::EngineMode::Offline};
+    double rate = 60.0; // ADR-2239: the frame rate this rig plays at (a render job's fps)
 
-    explicit Rig(bool withComposition, bool withAudio = true) {
+    explicit Rig(bool withComposition, bool withAudio = true, double playRate = 60.0) : rate(playRate) {
         if (withComposition) {
             REQUIRE(engine.setCompositionJson(nlohmann::json::parse(kScene)).has_value());
         }
@@ -134,10 +135,10 @@ struct Rig {
     }
 
     void frame(long long k) {
-        engine.update(FrameTime{static_cast<double>(k) / 60.0, k == 0 ? 0.0 : 1.0 / 60.0, static_cast<std::uint64_t>(k)});
+        engine.update(FrameTime{static_cast<double>(k) / rate, k == 0 ? 0.0 : 1.0 / rate, static_cast<std::uint64_t>(k)});
     }
     // A seek's landing frame, as a render's first tick after its seek has it: the landed instant, dt 0.
-    void landing(long long k) { engine.update(FrameTime{static_cast<double>(k) / 60.0, 0.0, 0}); }
+    void landing(long long k) { engine.update(FrameTime{static_cast<double>(k) / rate, 0.0, 0}); }
 
     [[nodiscard]] std::array<float, kTargets.size()> values() {
         std::array<float, kTargets.size()> out{};
@@ -151,8 +152,9 @@ struct Rig {
 using Values = std::array<float, kTargets.size()>;
 
 // A play from zero, recording each frame's values at the frames asked for.
-std::vector<Values> play(bool withComposition, const std::vector<long long>& frames, bool withAudio = true) {
-    Rig rig(withComposition, withAudio);
+std::vector<Values> play(bool withComposition, const std::vector<long long>& frames, bool withAudio = true,
+                         double rate = 60.0) {
+    Rig rig(withComposition, withAudio, rate);
     std::vector<Values> out;
     long long k = 0;
     for (const long long f : frames) {
@@ -197,6 +199,41 @@ TEST_CASE("A seek lands delayed, smoothed and depth-scaled routes where a play d
     CHECK(before[0] != played[0][0]); // the delayed onset route
     CHECK(before[2] != played[0][2]); // the 1.5 s decay
     CHECK(before[3] == played[0][3]); // depth is stateless
+}
+
+// ADR-2239. A render job plays at its own fps, and the seek's replay used to step on a fixed 60 Hz grid: a chain
+// integrates per step, so an attack, a decay or a delay replayed at 60 Hz landed off a play at 30 or 24 fps (the
+// Integration Lab's e01: a 20/400 ms route up to an LSB off for 48 frames after a mid-film range's first frame,
+// bit-exact at --fps 60). A job tells the engine its rate before it seeks; the replay steps on it. Both seek paths: the
+// pipeline alone, and the entity replay (which steps the bodies on the same grid). 24 fps is not a divisor of 60.
+TEST_CASE("A seek replays on the frame rate the job plays at, so a 30 or 24 fps play lands exactly (ADR-2239)",
+          "[seek][modulation][adr901][adr2239]") {
+    for (const double rate : {30.0, 24.0}) {
+        for (const bool withComposition : {false, true}) {
+            const long long t = rate == 30.0 ? 94 : 75; // 3.133 s and 3.125 s: mid-attack on the click track
+            const auto played = play(withComposition, {t, t + 1, t + 2}, true, rate);
+            Rig rig(withComposition, true, rate);
+            rig.engine.setSeekFrameRate(rate);
+            rig.engine.seekSeconds(static_cast<double>(t) / rate);
+            rig.landing(t);
+            INFO("play and seek at " << rate << " fps, " << (withComposition ? "the entity replay" : "the pipeline alone"));
+            requireEqual(played[0], rig.values(), t, "landing");
+            rig.frame(t + 1);
+            requireEqual(played[1], rig.values(), t + 1, "played on");
+            rig.frame(t + 2);
+            requireEqual(played[2], rig.values(), t + 2, "played on");
+        }
+    }
+    // Control: the same 30 fps play, sought on the old 60 Hz grid (no rate set) -- the integrating chains land off it,
+    // so this case could fail. The delay-only and stateless routes do not integrate and agree on either grid.
+    const long long t = 94;
+    const auto played = play(false, {t}, true, 30.0);
+    Rig old(false, true, 30.0);
+    old.engine.seekSeconds(static_cast<double>(t) / 30.0);
+    old.landing(t);
+    const Values before = old.values();
+    CHECK((before[0] != played[0][0] || before[2] != played[0][2])); // the attack/decay routes
+    CHECK(before[3] == played[0][3]);                                 // depth is stateless
 }
 
 // A render job seeks twice to its first instant -- once for its pipeline warm-up frame and once for

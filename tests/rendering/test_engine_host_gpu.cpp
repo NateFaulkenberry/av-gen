@@ -168,7 +168,7 @@ std::size_t pixelsDiffering(const fs::path& a, const fs::path& b) {
 
 } // namespace
 
-TEST_CASE("engine host: a capture of frame N is frame N of a sequence from 0, in a fresh host too; seek is not",
+TEST_CASE("engine host: a capture of frame N is frame N of a sequence from 0, in a fresh host too, played or sought",
           "[gpu][api][jobs][adr2159]") {
     constexpr int kFrame = 12;
     std::string played;
@@ -192,8 +192,10 @@ TEST_CASE("engine host: a capture of frame N is frame N of a sequence from 0, in
         const std::size_t differing = pixelsDiffering(rig.root / "a.png", rig.root / "a-seek.png");
         WARN("history play " << played << ", seek " << seeked << ": " << differing << " of " << 160 * 90
                              << " pixels differ");
-        // The route's attack/decay envelope restarts at a seek: the seeked frame is not the played one.
-        CHECK(seeked != played);
+        // ADR-2159 measured the route's attack/decay envelope landing elsewhere after a seek: the seek replayed it on a
+        // 60 Hz grid ahead of this 24 fps job. ADR-2239: the job's seek replays on its own fps, so the seeked frame IS
+        // the played one (and `history: play` stays the default for what a replay cannot rebuild).
+        CHECK(seeked == played);
         // At frame 0 there is no history, and the two are the same render.
         CHECK(rig.capture(0, "play", "z-play.png") == rig.capture(0, "seek", "z-seek.png"));
     }
