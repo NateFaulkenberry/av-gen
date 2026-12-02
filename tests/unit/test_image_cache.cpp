@@ -12,7 +12,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <fstream>
 #include <unistd.h>
 
@@ -25,6 +27,7 @@ struct Recorder final : TextureSink {
     int creates = 0;
     std::uint32_t width = 0, height = 0;
     std::vector<std::array<std::uint32_t, 4>> writes;
+    std::vector<std::uint8_t> lastPixels; // the last write's RGBA, as handed to the GPU
     std::uint64_t id = 77;
     std::uint64_t create(std::uint32_t w, std::uint32_t h) override {
         ++creates;
@@ -32,10 +35,23 @@ struct Recorder final : TextureSink {
         height = h;
         return id;
     }
-    void write(std::uint32_t x, std::uint32_t y, std::uint32_t w, std::uint32_t h, const std::uint8_t*) override {
+    void write(std::uint32_t x, std::uint32_t y, std::uint32_t w, std::uint32_t h, const std::uint8_t* rgba) override {
         writes.push_back({x, y, w, h});
+        lastPixels.assign(rgba, rgba + static_cast<std::size_t>(w) * h * 4);
     }
 };
+
+std::filesystem::path pngRgba(const std::string& name, std::uint32_t w, std::uint32_t h, std::array<std::uint8_t, 4> c) {
+    const auto dir = std::filesystem::temp_directory_path() / ("avgen-image-cache-" + std::to_string(::getpid()));
+    std::filesystem::create_directories(dir);
+    const auto p = dir / name;
+    std::vector<std::uint8_t> rgba(static_cast<std::size_t>(w) * h * 4);
+    for (std::size_t i = 0; i < rgba.size(); i += 4) {
+        std::copy(c.begin(), c.end(), rgba.begin() + static_cast<std::ptrdiff_t>(i));
+    }
+    REQUIRE(assets::writePng(p, w, h, rgba).has_value());
+    return p;
+}
 
 std::filesystem::path png(const std::string& name, std::uint32_t w, std::uint32_t h, std::uint8_t value) {
     const auto dir = std::filesystem::temp_directory_path() / ("avgen-image-cache-" + std::to_string(::getpid()));
@@ -148,4 +164,24 @@ TEST_CASE("With no texture the cache says so instead of drawing", "[ui][kit][ima
     CHECK_FALSE(img.ready());
     CHECK(img.error.find("no texture") != std::string::npos);
     CHECK(cache.get("").error == "no file");
+}
+
+TEST_CASE("A solid colour comes out of the cache with the file's own RGB, within 1/255", "[ui][kit][images]") {
+    // The thumbnail is the file's pixels, downscaled: no colour-space conversion, no premultiplication.
+    auto sink = std::make_unique<Recorder>();
+    Recorder* rec = sink.get();
+    ImageCache cache(std::move(sink));
+    for (const std::array<std::uint8_t, 4> c : {std::array<std::uint8_t, 4>{200, 40, 90, 255},
+                                                std::array<std::uint8_t, 4>{12, 128, 250, 255},
+                                                std::array<std::uint8_t, 4>{180, 180, 180, 255}}) {
+        const auto file = pngRgba("solid-" + std::to_string(c[0]) + ".png", 1280, 720, c);
+        const ImageCache::Image img = settle(cache, file);
+        REQUIRE(img.ready());
+        REQUIRE(rec->lastPixels.size() == static_cast<std::size_t>(img.width) * img.height * 4);
+        for (std::size_t i = 0; i < rec->lastPixels.size(); i += 4) {
+            for (int k = 0; k < 4; ++k) {
+                REQUIRE(std::abs(int(rec->lastPixels[i + static_cast<std::size_t>(k)]) - int(c[static_cast<std::size_t>(k)])) <= 1);
+            }
+        }
+    }
 }
