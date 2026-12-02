@@ -122,6 +122,8 @@ public:
     [[nodiscard]] std::vector<std::filesystem::path> searchRoots() const;
     // Whether the session can read anything at all (any root, or the open project folder rule).
     [[nodiscard]] bool hasAnyRoot() const;
+    // ADR-2208: named inside a root before links are followed (never an access answer; see path_policy.cpp).
+    [[nodiscard]] bool namedInside(const std::filesystem::path& full) const;
     [[nodiscard]] const SessionPermissions& permissions() const { return permissions_; }
 
 private:

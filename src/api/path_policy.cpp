@@ -50,6 +50,27 @@ bool pathInside(const fs::path& full, const fs::path& root) {
     return !rel.empty() && *rel.begin() != "..";
 }
 
+// ADR-2208: the file's location as NAMED, before any link in it is followed, against the root in both its spellings.
+// Never an access decision -- access is always taken on the canonical path (a link inside a project must not be a
+// read hole: `assets/x.png -> ~/.ssh/id_ed25519`). It only says "this is a link out of a root", so the refusal can name
+// the target and how to grant it, and so an asset id may name a link under assets/ (which forRead then judges).
+bool pathInsideAsNamed(const fs::path& full, const fs::path& root) {
+    if (root.empty()) {
+        return false;
+    }
+    const fs::path a = full.lexically_normal();
+    for (const fs::path& b : {root.lexically_normal(), canonicalOrEmpty(root)}) {
+        if (b.empty()) {
+            continue;
+        }
+        const fs::path rel = a.lexically_relative(b);
+        if (!rel.empty() && *rel.begin() != "..") {
+            return true;
+        }
+    }
+    return false;
+}
+
 // 113's security read (2026-12-01): where a path finally leads. weakly_canonical keeps a DANGLING leaf link's own path
 // (its target does not exist), so a containment test on it passes and an open() then creates the file at the link's
 // target. This follows leaf links by hand (read_symlink, at most 40) and canonicalises what is left; for a dangling
@@ -189,15 +210,27 @@ std::vector<fs::path> PathPolicy::searchRoots() const {
     return out;
 }
 
-bool PathPolicy::inside(const fs::path& full, bool forWriting) const {
+bool PathPolicy::namedInside(const fs::path& full) const {
     for (const fs::path& root : permissions_.writeRoots) {
-        if (pathInside(full, root)) {
+        if (pathInsideAsNamed(full, root)) return true;
+    }
+    for (const fs::path& root : permissions_.readRoots) {
+        if (pathInsideAsNamed(full, root)) return true;
+    }
+    return permissions_.openProjectFolder && pathInsideAsNamed(full, projectFolder());
+}
+
+bool PathPolicy::inside(const fs::path& full, bool forWriting) const {
+    // Canonical only, for reads and writes alike (ADR-2208: a link is judged by where it leads).
+    const auto within = [&](const fs::path& root) { return pathInside(full, root); };
+    for (const fs::path& root : permissions_.writeRoots) {
+        if (within(root)) {
             return true;
         }
     }
     if (!forWriting) {
         for (const fs::path& root : permissions_.readRoots) {
-            if (pathInside(full, root)) {
+            if (within(root)) {
                 return true;
             }
         }
@@ -205,7 +238,7 @@ bool PathPolicy::inside(const fs::path& full, bool forWriting) const {
     const bool projectAllowed = permissions_.openProjectFolder &&
                                 (forWriting ? permissions_.projectAccess == ProjectAccess::ReadWrite
                                             : permissions_.projectAccess != ProjectAccess::None);
-    return projectAllowed && pathInside(full, projectFolder());
+    return projectAllowed && within(projectFolder());
 }
 
 PathResult PathPolicy::resolveAssetId(std::string_view id) const {
@@ -232,7 +265,9 @@ PathResult PathPolicy::resolveAssetId(std::string_view id) const {
     // because the engine's is anchored to the scene file's folder and belongs to the host thread.
     const assets::AssetRegistry anchor(folder);
     const fs::path full = anchor.resolve(fs::path(std::string(id)));
-    if (!pathInside(full, folder / "assets")) {
+    // ADR-2208: an id names a file below assets/ AS NAMED (a link there is still that asset); whether it may be READ
+    // is forRead's canonical answer, and a write through it is refused. Climbing out with ".." is refused here.
+    if (!pathInside(full, folder / "assets") && !pathInsideAsNamed(full, folder / "assets")) {
         return std::unexpected(refusal(
             ai::ToolErrorCode::PermissionDenied,
             fmt::format("'{}' leaves the project's assets folder", id),
@@ -248,9 +283,18 @@ std::string PathPolicy::assetIdFor(const fs::path& file) const {
         return {};
     }
     const assets::AssetRegistry anchor(folder);
-    const fs::path full = anchor.resolve(file);
-    // assetId tests the lexical relation; the containment answer is taken on the canonical form, as everywhere.
-    return pathInside(full, folder / "assets") ? anchor.assetId(full) : std::string{};
+    fs::path full = anchor.resolve(file);
+    // assetId tests the lexical relation; the containment answer is taken on the canonical form, as everywhere. A
+    // canonical file (forRead returns one) under a folder spelled another way (/var vs /private/var) is re-spelled
+    // under the folder first.
+    if (!pathInside(full, folder / "assets")) {
+        return {};
+    }
+    const fs::path rel = canonicalOrEmpty(full).lexically_relative(canonicalOrEmpty(folder));
+    if (!rel.empty() && *rel.begin() != "..") {
+        full = folder / rel;
+    }
+    return anchor.assetId(full);
 }
 
 PathResult PathPolicy::resolve(std::string_view given) const {
@@ -297,7 +341,22 @@ PathResult PathPolicy::forRead(std::string_view given) const {
     if (!resolved) {
         return resolved;
     }
-    if (!inside(*resolved, false)) {
+    const fs::path target = leadsTo(*resolved);
+    if (!inside(target, false)) {
+        // ADR-2208: a link inside a root that leads out of every root is refused like any outside file, but says so:
+        // the target, and that a read root (a grant) for the target's folder is how to read it. A dangling link and
+        // an existing one get the same answer (no existence oracle outside the roots).
+        if (namedInside(*resolved)) {
+            return std::unexpected(refusal(
+                ai::ToolErrorCode::PermissionDenied,
+                fmt::format("'{}' is a link to '{}', which is outside every folder this session may read", given,
+                            target.string()),
+                fmt::format("grant read access to '{}' (a read root for that folder), or copy the file into the "
+                            "project; a link never widens what a session may read",
+                            target.parent_path().string()),
+                nlohmann::json{{"field", "sandbox"}, {"path", std::string(given)}, {"resolved", target.string()},
+                               {"link", true}}));
+        }
         return std::unexpected(
             refusal(ai::ToolErrorCode::PermissionDenied,
                     fmt::format("'{}' is not inside a folder this session may read", given),
@@ -305,12 +364,13 @@ PathResult PathPolicy::forRead(std::string_view given) const {
                     nlohmann::json{{"path", std::string(given)}, {"resolved", resolved->string()}}));
     }
     std::error_code ec;
-    if (!fs::exists(*resolved, ec)) {
+    if (!fs::exists(target, ec)) {
         return std::unexpected(refusal(ai::ToolErrorCode::NotFound, fmt::format("'{}' does not exist", given),
                                        "asset.list_importable reports the files that are there",
                                        nlohmann::json{{"path", std::string(given)}, {"resolved", resolved->string()}}));
     }
-    return resolved;
+    // 113 (6): the caller opens the file the policy judged, not a spelling a link could swap underneath it.
+    return target;
 }
 
 PathResult PathPolicy::forWrite(std::string_view given) const {

@@ -142,6 +142,17 @@
             "description": "unresolvedCount > 0 or assetRootState is not ok",
             "type": "boolean"
           },
+          "external": {
+            "description": "The first 50",
+            "items": {
+              "description": "{pointer, path (absolute), kind, bytes}"
+            },
+            "type": "array"
+          },
+          "externalCount": {
+            "description": "Working references outside the project folder (never degrading)",
+            "type": "integer"
+          },
           "hasAudio": {
             "description": "The project has audio",
             "type": "boolean"
@@ -173,6 +184,17 @@
           },
           "timelineTracks": {
             "description": "Tracks",
+            "type": "integer"
+          },
+          "unmanaged": {
+            "description": "The first 50",
+            "items": {
+              "description": "{pointer, path (relative to the folder), kind, bytes}"
+            },
+            "type": "array"
+          },
+          "unmanagedCount": {
+            "description": "Working references in the folder but outside assets/",
             "type": "integer"
           },
           "unresolved": {
@@ -612,6 +634,14 @@
           "name": {
             "description": "The project's name (the file's stem)",
             "type": "string"
+          },
+          "notCopied": {
+            "description": "ADR-2208: links left behind -- a link out of the folders this session may read is never copied as content",
+            "items": {
+              "description": "path",
+              "type": "string"
+            },
+            "type": "array"
           },
           "previous": {
             "description": "The project file the session held before, or null"
@@ -6305,6 +6335,197 @@
         "supportsProgress": false,
         "undoable": false
       },
+      "description": "ADR-2208: re-read where every file the project uses is -- one check per reference -- and report the asset root as session.info.project does: projectFolder, assetRoot, assetRootState, degraded, the broken references (unresolved[]), and the working ones outside the store (external[], unmanaged[]), each list the first 50 with its count. Changes nothing; bumps no revision.",
+      "domain": "project",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": null,
+        "type": "object"
+      },
+      "mcpName": "project_refresh_assets",
+      "name": "project.refresh_assets",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "assetRoot": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "absolute",
+                "type": "string"
+              }
+            ],
+            "description": "The asset store, <projectFolder>/assets; null with no project"
+          },
+          "assetRootState": {
+            "description": "none (no project), ok, missing (nothing imported yet) or unwritable",
+            "enum": [
+              "none",
+              "ok",
+              "missing",
+              "unwritable"
+            ],
+            "type": "string"
+          },
+          "degraded": {
+            "description": "unresolvedCount > 0 or assetRootState is not ok",
+            "type": "boolean"
+          },
+          "external": {
+            "description": "The first 50: {pointer, path (absolute), kind, bytes}",
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "bytes": {
+                  "anyOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "description": "size",
+                      "type": "integer"
+                    }
+                  ],
+                  "description": "Its size"
+                },
+                "kind": {
+                  "description": "audio, audioClip, stem, environment or shader",
+                  "type": "string"
+                },
+                "path": {
+                  "description": "Where the file is",
+                  "type": "string"
+                },
+                "pointer": {
+                  "description": "JSON pointer into the project document",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "externalCount": {
+            "description": "Working references outside the project folder, in all (never degrading)",
+            "type": "integer"
+          },
+          "projectFolder": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "absolute",
+                "type": "string"
+              }
+            ],
+            "description": "The project folder: the containment and grant root; null with no project"
+          },
+          "unmanaged": {
+            "description": "The first 50: {pointer, path (relative to the project folder), kind, bytes}",
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "bytes": {
+                  "anyOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "description": "size",
+                      "type": "integer"
+                    }
+                  ],
+                  "description": "Its size"
+                },
+                "kind": {
+                  "description": "audio, audioClip, stem, environment or shader",
+                  "type": "string"
+                },
+                "path": {
+                  "description": "Where the file is",
+                  "type": "string"
+                },
+                "pointer": {
+                  "description": "JSON pointer into the project document",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "unmanagedCount": {
+            "description": "Working references inside the project folder but outside assets/",
+            "type": "integer"
+          },
+          "unresolved": {
+            "description": "The first 50 broken references",
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "kind": {
+                  "description": "scene, audio, audioClip, stem, environment or shader",
+                  "type": "string"
+                },
+                "message": {
+                  "description": "The loader's own words",
+                  "type": "string"
+                },
+                "path": {
+                  "description": "The reference as the document has it",
+                  "type": "string"
+                },
+                "pointer": {
+                  "description": "JSON pointer into the project document",
+                  "type": "string"
+                },
+                "reason": {
+                  "description": "Why it did not resolve",
+                  "enum": [
+                    "missing",
+                    "undecodable",
+                    "refused"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "unresolvedCount": {
+            "description": "Broken references, in all",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "since": 3,
+      "title": "Refresh the asset report"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
       "description": "Who this session is and what it may do: the client, the permissions (read roots, write roots, whether the open project's folder is writable, GPU, child processes), the engine and API versions, the project's state, the open transaction, and for every tool whether it is supported (in this build), available (usable in this host now: its hooks installed, a composition when it needs one) and permitted (allowed by these permissions). Pass `tools` for the three answers on named tools.",
       "domain": "session",
       "inputSchema": {
@@ -6341,7 +6562,7 @@
             "type": "string"
           },
           "project": {
-            "description": "{state, file, folder, writable, hasComposition}, and ADR-2208's asset root: {projectFolder, assetRoot, assetRootState: none | ok | missing | unwritable, degraded, unresolvedCount, unresolved[] {pointer, path, kind, reason: missing | undecodable | refused, message}}"
+            "description": "{state, file, folder, writable, hasComposition}, and ADR-2208's asset root: {projectFolder, assetRoot, assetRootState: none | ok | missing | unwritable, degraded, unresolvedCount, unresolved[] {pointer, path, kind, reason: missing | undecodable | refused, message}, externalCount, external[], unmanagedCount, unmanaged[] {pointer, path, kind, bytes}}"
           },
           "revisions": {
             "additionalProperties": false,
