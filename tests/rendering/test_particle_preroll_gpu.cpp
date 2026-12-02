@@ -248,13 +248,13 @@ TEST_CASE("a range render starting inside a burst's life has the full render's p
     CHECK(rolled.seamWarning.empty()); // bursts only: seam-exact, no warning
     // EXACT: the coordinator's offline rule, no tolerance, for a burst system.
     const auto full = frame(f.dir / "full", 78);
-    CHECK(frame(f.dir / "range", 0) == full);
-    CHECK(frame(f.dir / "range", 2) == frame(f.dir / "full", 80));
+    CHECK((frame(f.dir / "range", 0) == full));
+    CHECK((frame(f.dir / "range", 2) == frame(f.dir / "full", 80)));
     // The opt-out: recorded as skipped, no frames played -- and the picture lacks the sparks, which is the control that
     // the comparison above can see the difference.
     CHECK(skipped.preRollSkipped);
     CHECK(skipped.preRollFrames == 0);
-    CHECK(frame(f.dir / "skipped", 0) != full);
+    CHECK((frame(f.dir / "skipped", 0) != full));
 }
 
 TEST_CASE("a continuous emitter's range render matches the full render statistically, and says it is not seam-exact",
@@ -302,7 +302,8 @@ TEST_CASE("an intermittent emitter whose pool the timeline proves empty is pre-r
           "[gpu][render][particles][r4][adr2235]") {
     // The rocket's rate is on from 2.0 s to 2.5 s; its sparks live 0.7 s; the range starts at 2.8 s. One lifetime back
     // (2.1 s) the run is already going, so the pre-roll walks back to the run's start, 2.0 s -- and the 0.7 s before that
-    // hold no emission, so the pool was empty there in a render from 0 as well: 24 frames, exact.
+    // hold no emission, so the pool was empty there in a render from 0 as well. One frame more, so the run's first frame
+    // is not the pre-roll's dt = 0 frame: 25 frames, exact.
     auto ctx = makeContext();
     gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
     Fixture f("particle_preroll_intermittent");
@@ -310,7 +311,7 @@ TEST_CASE("an intermittent emitter whose pool the timeline proves empty is pre-r
     {
         auto e = loadAt("lengths.json", 2.8);
         const app::ParticlePreRoll roll = app::particlePreRoll(*e, 2.8, 30.0);
-        CHECK(roll.frames == 24);         // back to 2.0 s, not one lifetime (21)
+        CHECK(roll.frames == 25);         // back to 2.0 s and one frame before it (the run's first frame keeps its dt), not one lifetime (21)
         CHECK(roll.continuous.empty());   // proven: exact, no seam warning
     }
     writeRocketProject("full.json", 2.0, 2.5, 0.0, 2.9, "full");    // 2.8 s is frame 84
@@ -318,10 +319,10 @@ TEST_CASE("an intermittent emitter whose pool the timeline proves empty is pre-r
     runJob(*ctx, shaders, "full.json", true);
     const app::RenderProgress rolled = runJob(*ctx, shaders, "range.json", true);
     REQUIRE(ctx->errorCount() == 0);
-    CHECK(rolled.preRollFrames == 24);
+    CHECK(rolled.preRollFrames == 25);
     CHECK(rolled.seamWarning.empty());
-    CHECK(frame(f.dir / "range", 0) == frame(f.dir / "full", 84));
-    CHECK(frame(f.dir / "range", 2) == frame(f.dir / "full", 86));
+    CHECK((frame(f.dir / "range", 0) == frame(f.dir / "full", 84)));
+    CHECK((frame(f.dir / "range", 2) == frame(f.dir / "full", 86)));
 }
 
 TEST_CASE("an emitter the timeline cannot prove empty stays statistical and is named in the seam warning",
