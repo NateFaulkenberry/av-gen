@@ -152,20 +152,42 @@ if [ "${1:-}" = "--status" ]; then
 fi
 
 # The ticket: the next number above every ticket of every kind, made with `mkdir` (atomic), its pid arriving whole.
+# ADR-2325: the mkdir IS the claim. TICKET is set the moment it succeeds, before the pid is written, and the traps are
+# already in place, so a waiter stopped by INT or TERM in between still removes its own (pid-less) ticket -- the
+# directory is ours by construction -- instead of leaving it to stall the queue for UNOWNED_GRACE. A ticket is dropped
+# while its pid is ours or still absent; one naming another pid is not ours. (A kill -9 in that window runs no trap:
+# that ticket is still pruned after the grace, as before.)
+TICKET=""
+drop_ticket() {
+    [ -n "${TICKET:-}" ] || return 0
+    local p
+    p=$(cat "$TICKET/pid" 2>/dev/null)
+    if [ -z "$p" ] || [ "$p" = "$$" ]; then rm -rf "$TICKET"; fi
+    TICKET=""
+}
+trap 'drop_ticket' EXIT
+trap 'drop_ticket; exit 130' INT
+trap 'drop_ticket; exit 143' TERM
 mkdir -p "$QUEUE" 2>/dev/null
 last=$(tickets | tail -1)
 last=${last%%.*}
 n=$(( ${last:+10#$last} + 1 ))
-while [ -e "$QUEUE/$(printf '%010d' "$n").e" ] || [ -e "$QUEUE/$(printf '%010d' "$n").i" ] ||
-      ! mkdir "$QUEUE/$(printf '%010d' "$n")" 2>/dev/null; do n=$((n + 1)); done
-TICKET="$QUEUE/$(printf '%010d' "$n")"
+while :; do
+    claim="$QUEUE/$(printf '%010d' "$n")"
+    if [ ! -e "$claim.e" ] && [ ! -e "$claim.i" ] && mkdir "$claim" 2>/dev/null; then
+        TICKET="$claim"
+        break
+    fi
+    n=$((n + 1))
+done
+# Test hook (tests/tools/test_gpu_lock_queue.sh only): hold between the claim and the pid while the named file exists.
+if [ -n "${AVGEN_GPU_LOCK_TEST_CLAIM_PAUSE:-}" ]; then
+    : > "$TICKET/.claimed"
+    while [ -e "$AVGEN_GPU_LOCK_TEST_CLAIM_PAUSE" ]; do sleep 0.05; done
+fi
 echo "${AVGEN_AGENT:-$(basename "$PWD")}" > "$TICKET/holder"
 date +%s > "$TICKET/since"
 echo $$ > "$TICKET/pid.$$" && mv "$TICKET/pid.$$" "$TICKET/pid"
-drop_ticket() { [ -n "${TICKET:-}" ] && [ "$(cat "$TICKET/pid" 2>/dev/null)" = "$$" ] && rm -rf "$TICKET"; TICKET=""; }
-trap 'drop_ticket' EXIT
-trap 'drop_ticket; exit 130' INT
-trap 'drop_ticket; exit 143' TERM
 
 # Who is served next: the lowest live interactive ticket, else the lowest live plain or engine one. Dead, recycled
 # and long-ownerless tickets are pruned on the way.

@@ -584,6 +584,35 @@ TEST_CASE("gpu lock queue: a waiter whose ticket is not head makes no attempt", 
     CHECK(queueNames(queue).empty());
 }
 
+TEST_CASE("gpu lock queue: a ticket claimed but not yet given its pid is still dropped as ours", "[api][jobs][gpulock][adr2325]") {
+    const fs::path root = freshDir("queue_claim");
+    const fs::path dir = root / "avgen-gpu.lock";
+    const fs::path queue = root / "avgen-gpu.queue";
+    Child holder;
+    scriptStyleLock(dir, holder.pid, "another-agent");
+    {
+        api::GpuLock lock(dir, "tester");
+        REQUIRE(lock.tryAcquire() == api::GpuLockAttempt::Busy);
+        const fs::path ticket = lock.ticket();
+        REQUIRE(fs::exists(ticket / "pid"));
+        // The window between the claim (mkdir) and the pid: the ticket is ours, though it names nobody yet.
+        fs::remove(ticket / "pid");
+        lock.cancel();
+        CHECK_FALSE(fs::exists(ticket));
+    }
+    {
+        api::GpuLock lock(dir, "tester");
+        REQUIRE(lock.tryAcquire() == api::GpuLockAttempt::Busy);
+        const fs::path ticket = lock.ticket();
+        // A ticket that now names another live pid (pruned and reused by someone else) is theirs: left alone.
+        std::ofstream(ticket / "pid", std::ios::trunc) << holder.pid << "\n";
+        lock.cancel();
+        CHECK(fs::exists(ticket));
+        fs::remove_all(ticket);
+    }
+    CHECK(api::readLockPid(dir) == holder.pid);
+}
+
 TEST_CASE("gpu lock queue: release, cancel and the destructor drop the ticket", "[api][jobs][gpulock][adr2300]") {
     const fs::path root = freshDir("queue_drop");
     const fs::path dir = root / "avgen-gpu.lock";

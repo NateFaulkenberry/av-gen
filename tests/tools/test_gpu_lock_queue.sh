@@ -176,6 +176,25 @@ echo "$status" | head -1 | grep -q '^held by busy' || fail "--status holder line
 release busy
 wait
 
+# 8b. ADR-2325: a waiter stopped between its claim (the mkdir) and its pid removes its own ticket at once -- it does not
+#     sit pid-less in the queue for the 30 s grace. The test hook holds the waiter in that window.
+settle 8b
+rm -f "$T"/release.*
+AVGEN_AGENT=holder /bin/bash "$SCRIPT" "$T/job.sh" holder hold &
+wait_for '[ -s "$LOCK/pid" ]' 20 || fail "holder never took the lock (claim case)"
+: > "$T/claim-pause"
+AVGEN_GPU_LOCK_TEST_CLAIM_PAUSE="$T/claim-pause" AVGEN_AGENT=claimer /bin/bash "$SCRIPT" "$T/job.sh" claimer 0.1 &
+claimer=$!
+wait_for 'ls "$QUEUE"/*/.claimed >/dev/null 2>&1' 20 || fail "the claimer never reached the window between claim and pid"
+claimed=$(dirname "$(ls "$QUEUE"/*/.claimed 2>/dev/null | head -1)")
+[ -e "$claimed/pid" ] && fail "the paused claimer's ticket already had a pid"
+kill -TERM "$claimer"
+wait_for '! kill -0 "$claimer" 2>/dev/null' 10 || fail "a TERMed claimer kept going"
+[ -e "$claimed" ] && fail "a waiter TERMed between claim and pid left its ticket: $(basename "$claimed")"
+rm -f "$T/claim-pause"
+release holder
+wait
+
 # ---- ADR-2300: the engine's lock in the queue ----------------------------------------------------------------------
 [ -x "$PROBE" ] || { fail "no avgen_gpulock_probe at '$PROBE' (build the tests, or set AVGEN_GPULOCK_PROBE)"; PROBE=/usr/bin/false; }
 # Arrival order is set by the test: each launch waits for the previous waiter's own ticket (by name), never a sleep.
