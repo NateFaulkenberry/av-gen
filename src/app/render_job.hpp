@@ -146,6 +146,12 @@ public:
 
     [[nodiscard]] RenderProgress progress() const;
     [[nodiscard]] const RenderSettings& settings() const { return settings_; }
+    // ADR-2235 test hooks for the discarded-frame throttle: the most discarded frames ever left in flight after a
+    // submit, how many were still in flight when the range's first frame began (0: the pre-roll drained), and a cap
+    // override so a test can show the limit is what bounds the peak (0 restores kDiscardedInFlight).
+    [[nodiscard]] std::size_t discardedInFlightPeak() const { return discardedPeak_; }
+    [[nodiscard]] std::size_t discardedInFlightAtRangeStart() const { return discardedAtRangeStart_; }
+    void setDiscardedInFlightLimitForTest(std::size_t limit) { discardedLimit_ = limit; }
     [[nodiscard]] const std::filesystem::path& outputPath() const { return output_; }
     [[nodiscard]] Engine& engine() { return *engine_; }
     // ADR-2206: the Draft treatments this render drew with ([] for a Full render), for the job's result metadata.
@@ -261,6 +267,9 @@ private:
     // drainDiscarded waits on all of them before the range's first frame.
     static constexpr std::size_t kDiscardedInFlight = 2;
     std::deque<wgpu::Future> discardedInFlight_;
+    std::size_t discardedLimit_ = 0;
+    std::size_t discardedPeak_ = 0;
+    std::size_t discardedAtRangeStart_ = 0;
     [[nodiscard]] Result<void> drainDiscarded();
     // ADR-2159: where a `Play` render starts playing (the frame-aligned time at or below 0 + the history's length,
     // which is `startSeconds` minus a whole number of frames), and how many frames it discards before the range.

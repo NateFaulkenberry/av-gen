@@ -99,16 +99,27 @@ TEST_CASE("a render of a range opens with the temporal history a render from 0 h
     writeProject("range.json", true, 1.5, 2.0, "range");
     writeProject("off.json", false, 0.0, 2.0, "off");
     writeProject("offrange.json", false, 1.5, 2.0, "offrange");
-    const auto run = [&](const char* project) {
+    const auto run = [&](const char* project, std::size_t limit = 0) {
         auto engine = std::make_unique<app::Engine>(app::EngineMode::Offline);
         REQUIRE(engine->loadProject(project).has_value());
         app::RenderSettings settings = engine->renderSettings();
         app::RenderJob job(*ctx, shaders, std::move(engine), settings, fs::path("."));
+        job.setDiscardedInFlightLimitForTest(limit);
         REQUIRE(job.start().has_value());
         REQUIRE(job.run().has_value());
+        return std::pair{job.discardedInFlightPeak(), job.discardedInFlightAtRangeStart()};
     };
     run("full.json");
-    run("range.json");
+    // ADR-2235: the pre-roll (24 frames here) never leaves more than two discarded frames queued on the GPU, and none
+    // is still queued when the range's first frame -- the one the readback ring waits on -- begins. The cap is what
+    // bounds it: lowered to 1 by the hook, the peak follows.
+    const auto [peak, atStart] = run("range.json");
+    CHECK(peak == 2);
+    CHECK(atStart == 0);
+    writeProject("capped.json", true, 1.5, 2.0, "capped");
+    const auto [cappedPeak, cappedAtStart] = run("capped.json", 1);
+    CHECK(cappedPeak == 1);
+    CHECK(cappedAtStart == 0);
     run("off.json");
     run("offrange.json");
     setenv("AVGEN_NO_TEMPORAL_PREROLL", "1", 1); // the arm: the job as it was before ADR-1932
