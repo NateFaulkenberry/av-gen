@@ -156,6 +156,12 @@ Result<void> RenderJob::start() {
         }
     }
 
+    // ADR-2239: every seek this job makes -- the warm-up's, the history's, the range's -- replays on the grid the job
+    // plays at, so a range that starts mid-film lands where a render from zero stands at that frame: the routes'
+    // chains, the entities and the signal pipeline all integrate per step, and a 60 Hz replay ahead of a 30 fps play
+    // landed an attack/decay route up to an LSB off (Integration Lab e01, bit-exact at --fps 60).
+    engine_->setSeekFrameRate(settings_.fps);
+
     // ADR-2231: the camera this render looks through, set before the warm-up and the history so every frame the job
     // draws -- the ones it keeps and the ones it discards -- is through it. Film (the default) changes nothing.
     if (!settings_.camera.film()) {

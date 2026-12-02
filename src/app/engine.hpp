@@ -1162,6 +1162,12 @@ public:
     void togglePlay();
     void stop();
     void seekSeconds(double seconds);
+    // ADR-2239: the grid a seek replays on -- the entities, the signal pipeline and the routes' chains -- is the frame
+    // rate the frames after it are played at. A render job plays at its own fps and says so before its first seek; an
+    // engine nobody tells (the editor, live) keeps 60 Hz, the rate it plays at. Changing it drops the replay's
+    // checkpoints (they were taken on the other grid).
+    void setSeekFrameRate(double fps);
+    [[nodiscard]] double seekStepSeconds() const { return seekStep_; }
     // ADR-1168: replay the sources, the scene states and the routes from zero to `target` (seekSeconds calls it).
     void replayControl(double target);
 
@@ -1619,6 +1625,7 @@ private:
     // the entity world's event record (which a seek replays), so a route can key on a set piece.
     std::vector<std::pair<std::string, signals::SignalId>> stagingSignals_;
     double stagingStep_ = 1.0 / 60.0; // the last step taken; a seek resets it to the replay's grid
+    double seekStep_ = 1.0 / 60.0;    // ADR-2239: the seek replay's grid (setSeekFrameRate)
     void declareStagingSignals();
     void publishStagingSignals(const FrameTime& time);
     [[nodiscard]] std::vector<signals::SignalId> stagingEventsBefore(double renderTime, double step) const;
