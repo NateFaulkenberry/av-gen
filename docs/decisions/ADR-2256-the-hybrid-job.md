@@ -15,7 +15,8 @@
    engine is updated to the frame's `FrameTime` and before the renderer encodes it: the snapshot is that scene, so
    the trace and the raster see one instant (programs, effects, clouds). The pre-roll and history frames are not
    traced; they are discarded and only the temporal effects' history sees them.
-3. **The lock (tools/gpu-lock.sh's protocol, `api::GpuLock`).** Held for the device, the pipelines and the warm-up,
+3. **The lock (tools/gpu-lock.sh's protocol, `api::GpuLock`).** Superseded by ADR-2342: the run now holds it
+   throughout. Held for the device, the pipelines and the warm-up,
    then per frame: the job settles its GPU work (every readback handed over, the queue idle), releases the lock,
    traces, and takes it back for the raster. A hybrid run under `gpu-lock.sh` finds the lock its wrapper holds and
    keeps it. `AVGEN_GPU_LOCK_TIMEOUT` bounds each wait.

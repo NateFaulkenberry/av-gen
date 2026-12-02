@@ -1308,6 +1308,17 @@ Result<bool> RenderJob::renderOne() {
     if (rendered_ == 0) {
         discardedAtRangeStart_ = discardedInFlight_.size();
     }
+    if (!gpuBaselined_ && renderer_ && renderer_->timeline().available()) {
+        // ADR-2343: the warm-up, pre-roll and history frames' timestamps are read and set aside before the range's
+        // first frame, so the per-frame GPU time counts the range's frames only.
+        gpuBaselined_ = true;
+        context_.waitForQueue();
+        for (int i = 0; i < 25; ++i) {
+            renderer_->timeline().collect();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        gpuFramesSeen_ = renderer_->timeline().completedFrames();
+    }
     FrameTime time;
     if (heldFrame_) {
         time = *heldFrame_; // ADR-2341: the frame a Pending hook held; the engine is still at it
@@ -1414,6 +1425,7 @@ Result<bool> RenderJob::renderOne() {
     }
     log::trace("render frame {} t={:.4f} submitted ({} in flight)", rendered_, time.renderTime, ring_->inFlight());
     ++rendered_;
+    sampleGpuTime();
     if (auto r = drain(false); !r) {
         return std::unexpected(r.error());
     }
@@ -1623,11 +1635,37 @@ Result<void> RenderJob::drain(bool all) {
     return {};
 }
 
+// ADR-2343: the GPU's own time per frame, from the renderer's timestamp timeline (gpu::FrameTimeline), counted once
+// per landed frame. A diagnostic for the render's log; it reads, and never changes, what is drawn.
+void RenderJob::sampleGpuTime() {
+    if (!renderer_) {
+        return;
+    }
+    const gpu::FrameTimeline& tl = renderer_->timeline();
+    if (tl.completedFrames() == gpuFramesSeen_ || tl.frameMs() < 0.0) {
+        return;
+    }
+    gpuFramesSeen_ = tl.completedFrames();
+    ++gpuFramesTimed_;
+    gpuMsSum_ += tl.frameMs();
+    gpuMsMax_ = std::max(gpuMsMax_, tl.frameMs());
+}
+
 Result<void> RenderJob::finish() {
     if (ring_) {
         if (auto r = drain(true); !r) {
             fail(r.error().message);
         }
+    }
+    // ADR-2343: the last frames' timestamps land after the queue is idle; give them a moment (bounded) to be read.
+    if (renderer_ && renderer_->timeline().available() && rendered_ > 0) {
+        context_.waitForQueue();
+        for (int i = 0; i < 100 && gpuFramesTimed_ < rendered_; ++i) {
+            renderer_->timeline().collect();
+            sampleGpuTime();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        sampleGpuTime();
     }
     {
         std::lock_guard lock(mutex_);
@@ -1709,6 +1747,14 @@ Result<void> RenderJob::finish() {
               (rigRateLimitedMax_ > 0 || rigCulledMax_ > 0)
                   ? "  <-- the rig ladder reached the deliverable; distant characters slid or glided"
                   : "  (every rig posed at its authored rate at every distance)");
+        if (gpuFramesTimed_ > 0) {
+            log::info("render: GPU time per frame (timestamps): {} frame(s) timed, mean {:.2f} ms, max {:.2f} ms",
+                      gpuFramesTimed_, gpuMsSum_ / static_cast<double>(gpuFramesTimed_), gpuMsMax_);
+        } else {
+            log::info("render: GPU time per frame: not measured ({})",
+                      renderer_ && renderer_->timeline().available() ? "no frame's timestamps landed"
+                                                                     : "this device has no timestamp queries");
+        }
         log::info("render: the render thread waited {:.2f}s for the GPU (readback ring full) and {:.2f}s for the "
                   "encoders (queue full)",
                   ring_ ? ring_->blockedSeconds() : 0.0, encoderWaitSeconds_);
