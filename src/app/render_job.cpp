@@ -736,7 +736,7 @@ Result<void> RenderJob::writePostStages() {
 // 60 s where a full render had seconds of history. The bound is the ring the settings at the range's start ask for
 // (layers x stride), clamped to the frames that exist before the start. The frames are rendered on the real renderer
 // -- history is what is being filled -- and nothing is read back or written.
-std::uint64_t particlePreRollFrames(Engine& engine, double start, double fps) {
+ParticlePreRoll particlePreRoll(Engine& engine, double start, double fps) {
     // ADR-2235 part 2 (R4 E): the particles a render from 0 would have alive at `start`. A system can have live
     // particles there only if it emitted within one lifetime before it: a continuous emitter (spawnRate > 0, or a
     // standing burst) always has; a burst-driven one (Neon Dreams' fireworks: a one-frame `burst` on a timeline track)
@@ -745,7 +745,7 @@ std::uint64_t particlePreRollFrames(Engine& engine, double start, double fps) {
     // played in by rendering the real frames. A route on the burst or the rate is not a function of time this can
     // read, so it counts as live. A scene with no such system pays nothing.
     const scene::Scene& scene = engine.scene();
-    std::uint64_t frames = 0;
+    ParticlePreRoll out;
     for (const scene::ParticleSystem& s : scene.particles) {
         const double life = std::max(0.0f, s.lifetimeMax);
         if (!(life > 0.0)) {
@@ -755,10 +755,13 @@ std::uint64_t particlePreRollFrames(Engine& engine, double start, double fps) {
         const auto drives = [&](const std::string& target) {
             return target == base + "burst" || target == base + "spawnRate";
         };
-        bool live = s.enabled && (s.spawnRate > 0.0f || s.burst > 0.0f);
+        // `continuous`: it emits on frames before the start that are not one-frame pulses -- a rate, a standing burst,
+        // a route (which may fire on any frame). Its particles are not seam-exact (see ParticlePreRoll::continuous).
+        bool continuous = s.enabled && (s.spawnRate > 0.0f || s.burst > 0.0f);
         for (const params::ModRoute& r : engine.modulator().routes()) {
-            live = live || (r.enabled && drives(r.target));
+            continuous = continuous || (r.enabled && drives(r.target));
         }
+        bool live = continuous;
         const double t0 = std::max(0.0, start - life);
         for (const params::Track& track : engine.timeline().tracks()) {
             if (live) {
@@ -767,24 +770,30 @@ std::uint64_t particlePreRollFrames(Engine& engine, double start, double fps) {
             if (!track.enabled || !drives(track.target)) {
                 continue;
             }
+            const bool rate = track.target == base + "spawnRate";
             if (track.timeBase != params::TimeBase::Seconds || track.loopLength > 0.0) {
                 live = true; // not a plain function of the second: count it, rather than guess
+                continuous = true;
                 break;
             }
             // A key inside the window (a one-frame pulse between two samples is still a key), or a value above 0 at
-            // any frame of it.
+            // any frame of it. A spawn RATE above 0 in the window is continuous emission; a burst pulse is not.
             for (const params::Key& k : track.keys) {
                 live = live || (k.time >= t0 && k.time < start && k.value[0] > 0.0f);
             }
             for (double t = t0; !live && t < start; t += 1.0 / fps) {
                 live = track.evaluate(t)[0] > 0.0f;
             }
+            continuous = continuous || (live && rate);
         }
         if (live) {
-            frames = std::max(frames, static_cast<std::uint64_t>(std::ceil(life * fps - 1.0e-6)));
+            out.frames = std::max(out.frames, static_cast<std::uint64_t>(std::ceil(life * fps - 1.0e-6)));
+            if (continuous) {
+                out.continuous.push_back(s.name);
+            }
         }
     }
-    return frames;
+    return out;
 }
 
 Result<std::uint32_t> RenderJob::temporalPreRoll() {
@@ -794,14 +803,7 @@ Result<std::uint32_t> RenderJob::temporalPreRoll() {
     if (settings_.startSeconds <= 0.0 || std::getenv("AVGEN_NO_TEMPORAL_PREROLL") != nullptr) {
         return 0u;
     }
-    if (!settings_.preRoll) {
-        preRollSkipped_ = true;
-        log::warn("render: pre-roll SKIPPED (--no-pre-roll / preRoll: false): the range opens without the history a "
-                  "render from 0 has -- clouds unconverged, particles born before {:.3f}s missing, the first frame "
-                  "drawn as a cut. A quick preview, not the film's frames.",
-                  settings_.startSeconds);
-        return 0u;
-    }
+
     // The settings at the range's start: one engine update there (seek first, so it is the seeked state, as the real
     // first frame will see it).
     {
@@ -819,8 +821,30 @@ Result<std::uint32_t> RenderJob::temporalPreRoll() {
     // Neon Dreams). Play enough frames for it to converge to within a quarter of a level (Clouds::historyPreRollFrames).
     // The same frames also give motion blur its previous camera (a range's first frame was drawn as a cut).
     const std::uint64_t clouds = engine_->scene().clouds.historyPreRollFrames();
-    // ADR-2235 part 2 (R4 E): and the particles alive at the start (particlePreRollFrames above).
-    const std::uint64_t particles = particlePreRollFrames(*engine_, settings_.startSeconds, settings_.fps);
+    // ADR-2235 part 2 (R4 E): and the particles alive at the start (particlePreRoll above).
+    const ParticlePreRoll live = particlePreRoll(*engine_, settings_.startSeconds, settings_.fps);
+    const std::uint64_t particles = live.frames;
+    // ADR-2235: a continuous emitter's particles take pool slots by the pool's whole history, and their seeds hash the
+    // slot, so no finite pre-roll gives them a render from 0's particles: at the seam between two chunks they jump.
+    // Said in the job's result (the job warning sink collects warnings), with the systems named.
+    if (!live.continuous.empty()) {
+        std::string names;
+        for (const std::string& n : live.continuous) {
+            names += (names.empty() ? "" : ", ") + n;
+        }
+        seamWarning_ = "continuous particle systems are not seam-exact: " + names;
+        log::warn("render: {} (a range starting at {:.3f}s; their particles match a render from 0 statistically, not "
+                  "bit for bit -- ADR-2235)",
+                  seamWarning_, settings_.startSeconds);
+    }
+    if (!settings_.preRoll) {
+        preRollSkipped_ = true;
+        log::warn("render: pre-roll SKIPPED (--no-pre-roll / preRoll: false): the range opens without the history a "
+                  "render from 0 has -- clouds unconverged, particles born before {:.3f}s missing, the first frame "
+                  "drawn as a cut. A quick preview, not the film's frames.",
+                  settings_.startSeconds);
+        return 0u; // the caller seeks to the start, as for a pre-roll of 0
+    }
     const std::uint64_t wanted = std::max({ring, clouds, particles});
     const auto before = static_cast<std::uint64_t>(std::floor(settings_.startSeconds * settings_.fps + 1.0e-6));
     const auto frames = static_cast<std::uint32_t>(std::min(wanted, before));
@@ -1352,6 +1376,7 @@ RenderProgress RenderJob::progress() const {
     p.preRollFrames = preRollFrames_;
     p.preRollSeconds = preRollSeconds_;
     p.preRollSkipped = preRollSkipped_;
+    p.seamWarning = seamWarning_;
     p.historyFrames = historyTotal_;
     p.historyFramesRendered = historyRendered_;
     if (started_) {

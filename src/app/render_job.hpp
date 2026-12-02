@@ -60,6 +60,9 @@ struct RenderProgress {
     std::uint64_t preRollFrames = 0;
     double preRollSeconds = 0.0;
     bool preRollSkipped = false;
+    // ADR-2235: "continuous particle systems are not seam-exact: <names>" when a range starting after 0 has continuous
+    // emitters live at its start (also logged as a warning, which the job result's `warnings` carries); else empty.
+    std::string seamWarning;
     bool finished = false;
     bool cancelled = false;
     std::string error;                 // first error, empty when none
@@ -78,7 +81,13 @@ enum class RenderHistory : std::uint8_t { Seek, Play };
 // ADR-2235 part 2: the frames a render must play before `start` for the particles a render from 0 would have alive
 // there -- the longest lifetime among systems that can have live particles at `start` (a continuous emitter, or a
 // burst within its lifetime before it; a route on the burst or the rate counts). 0 for a scene with none.
-[[nodiscard]] std::uint64_t particlePreRollFrames(Engine& engine, double start, double fps);
+// `continuous` names the live systems that emit continuously (a rate, a standing burst, a route): their particles are
+// not seam-exact, because a spawn's pool slot -- which its seed hashes -- depends on the pool's whole history.
+struct ParticlePreRoll {
+    std::uint64_t frames = 0;
+    std::vector<std::string> continuous;
+};
+[[nodiscard]] ParticlePreRoll particlePreRoll(Engine& engine, double start, double fps);
 
 class RenderJob {
 public:
@@ -255,6 +264,7 @@ private:
     std::uint64_t preRollFrames_ = 0;   // ADR-2235
     double preRollSeconds_ = 0.0;
     bool preRollSkipped_ = false;
+    std::string seamWarning_;
     std::uint64_t historyTotal_ = 0;    // ADR-2159: frames to discard before the range (Play)
     std::uint64_t historyRendered_ = 0;
     // The 2D composition (ADR-083), installed as the renderer's overlay exactly as the live path
