@@ -5,6 +5,7 @@
 #include "gpu/frame_timeline.hpp"
 #include "gpu/resource_stats.hpp"
 #include "gpu/shader_library.hpp"
+#include "rendering/render_quality.hpp"
 #include "scene/scene.hpp"
 
 #include <glm/glm.hpp>
@@ -683,7 +684,9 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
     // The targets at the march's resolution, and whether last frame's result can be reused.
     // ADR-2134: the knobs below as the live ladder leaves them (the authored values exactly when it has not moved).
     const CloudMarchQuality mq = cloudMarchQuality(c, f.quality);
-    const float scale = mq.resolution;
+    // ADR-2380: amortised (Draft's clouds Reduced, the live ladder's Low/Emergency): a quarter of the pixels
+    const bool amortize = !standIn && f.quality != nullptr && f.quality->cloudAmortize;
+    const float scale = amortize ? std::max(mq.resolution * 0.5f, 0.0625f) : mq.resolution;
     const auto mw = std::max(1u, static_cast<std::uint32_t>(std::lround(static_cast<float>(f.width) * scale)));
     const auto mh = std::max(1u, static_cast<std::uint32_t>(std::lround(static_cast<float>(f.height) * scale)));
     ensureTargets(mw, mh);
@@ -833,6 +836,50 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
         }
     }
     context_->queue().WriteBuffer(uniforms_, 0, &u, sizeof(u));
+    // ADR-2380: what this march depends on -- the uniforms (less the per-frame jitter and history weight, and last
+    // frame's camera; the drift's clock is in them, so a playing frame always marches), this frame's camera and the
+    // march's size. When it matches the last march and that march has converged (kAmortizeSettle frames of the
+    // temporal resolve), the march and the resolve are skipped and the cached result is composited: a parked, frozen
+    // frame costs the composite alone. The scene depth the march was cut against is not in the key (an edit that moves
+    // a building does not touch the clouds' inputs), so a parked frame still re-marches one frame in kAmortizeRefresh:
+    // an edit's stale cut lasts at most that many frames.
+    constexpr int kAmortizeSettle = 8;
+    constexpr int kAmortizeRefresh = 8;
+    bool reuse = false;
+    if (amortize) {
+        CloudUniformGpu keyed = u;
+        keyed.frameInfo = glm::vec4(0.0f, 0.0f, keyed.frameInfo.z, keyed.frameInfo.w);
+        keyed.prevViewProj = glm::mat4(0.0f);
+        std::uint64_t marchKey = 1469598103934665603ull;
+        const auto mix = [&marchKey](const void* p, std::size_t n) {
+            const auto* b = static_cast<const unsigned char*>(p);
+            for (std::size_t i = 0; i < n; ++i) {
+                marchKey = (marchKey ^ b[i]) * 1099511628211ull;
+            }
+        };
+        mix(&keyed, sizeof(keyed));
+        mix(&f.viewProj, sizeof(f.viewProj));
+        mix(&mw, sizeof(mw));
+        mix(&mh, sizeof(mh));
+        if (marchKey == amortizeKey_ && f.historyValid && amortizeCached_) {
+            if (amortizeFrames_ < kAmortizeSettle) {
+                ++amortizeFrames_;
+            } else if (amortizeSkipped_ < kAmortizeRefresh - 1) {
+                reuse = true;
+                ++amortizeSkipped_;
+            } else {
+                amortizeSkipped_ = 0; // the refresh march
+            }
+        } else {
+            amortizeKey_ = marchKey;
+            amortizeFrames_ = 0;
+            amortizeSkipped_ = 0;
+        }
+    } else {
+        amortizeFrames_ = 0;
+        amortizeSkipped_ = 0;
+        amortizeCached_ = false;
+    }
 
     const auto bufferEntry = [](std::uint32_t binding, const wgpu::Buffer& b) {
         wgpu::BindGroupEntry e{};
@@ -888,6 +935,20 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
         enc.Draw(3);
         enc.End();
     };
+
+    // ADR-2380: nothing the march depends on has changed and it has converged: composite the cached result
+    lastMarchSkipped_ = reuse;
+    if (reuse) {
+        const wgpu::TextureView cached = temporal && historyValid_ ? historyView_[historyIndex_] : marchColorView_;
+        lastViewProj_ = f.viewProj;
+        lastTime_ = now;
+        pass("clouds.composite", {f.hdr}, true, composite_,
+             group("clouds-composite", compositeLayout_,
+                   {bufferEntry(0, *f.frameUniforms), bufferEntry(1, uniforms_), viewEntry(2, cached),
+                    viewEntry(3, marchDepthView_), viewEntry(4, f.linearDepth)}));
+        return;
+    }
+    amortizeCached_ = amortize;
 
     // 1. the march -- ADR-2131: in bands of rows when one pass would run long, each band but the first submitted after
     // the work before it has finished, so no command buffer holds more than a band of march. The first band clears

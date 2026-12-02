@@ -2367,6 +2367,7 @@ QualitySettings applyDraftCeilings(const QualitySettings& s, DraftTreatment shad
         q.cloudStepScale = std::min(q.cloudStepScale, 0.5f);
         q.cloudLightStepScale = std::min(q.cloudLightStepScale, 0.5f);
         q.cloudErosionOctaves = std::min(q.cloudErosionOctaves, 2u);
+        q.cloudAmortize = true; // ADR-2380: and amortised -- a quarter of the pixels, no march while nothing changed
     }
     if (motionBlurDof == DraftTreatment::Hidden) {
         q.motionBlur = false;

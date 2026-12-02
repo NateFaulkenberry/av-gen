@@ -19,6 +19,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <vector>
 
 using namespace avgen;
 namespace fs = std::filesystem;
@@ -324,6 +325,87 @@ TEST_CASE("the clouds' Draft treatments: Reduced (the default) is the cheap ladd
     auto back = r.renderToImage(s, t, W, H);
     REQUIRE(back.has_value());
     CHECK(gpu::hashImage(*back) == gpu::hashImage(*full));
+    CHECK(ctx->errorCount() == 0);
+}
+
+TEST_CASE("Draft's clouds Reduced amortise the march: a quarter of the pixels, and a parked frame composites the cached "
+          "result, re-marching one frame in eight; a moving clock always marches and Full never skips",
+          "[gpu][renderer][draft][clouds][adr2380]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    constexpr std::uint32_t W = 192, H = 108;
+    const scene::Scene s = cloudScene();
+    FrameTime t{};
+    t.renderTime = 1.0;
+    t.frameIndex = 30;
+    rendering::SceneRenderer r(*ctx, shaders);
+    REQUIRE(r.init().has_value());
+
+    // Full: the same parked frame a dozen times marches every time
+    for (int i = 0; i < 12; ++i) {
+        REQUIRE(r.renderToImage(s, t, W, H).has_value());
+        CHECK_FALSE(r.clouds().lastMarchSkipped());
+    }
+    CHECK_FALSE(r.effectiveQualitySettings().cloudAmortize);
+
+    const std::uint64_t compiledBefore = gpu::pipelineCompileProgress().started;
+    rendering::DraftRequest draft;
+    draft.mode = rendering::ViewMode::Draft;
+    CHECK(r.setDraft(draft).empty());
+    REQUIRE(r.draftTreatment("clouds") == rendering::DraftTreatment::Reduced);
+    CHECK(r.effectiveQualitySettings().cloudAmortize);
+    CHECK_FALSE(r.qualitySettings().cloudAmortize); // the request is kept as asked
+
+    // parked: the first frame and eight more settle the march, then seven composite the cache, then one refreshes
+    std::vector<bool> skipped;
+    std::vector<std::uint64_t> hashes;
+    for (int i = 0; i < 26; ++i) {
+        auto img = r.renderToImage(s, t, W, H);
+        REQUIRE(img.has_value());
+        skipped.push_back(r.clouds().lastMarchSkipped());
+        hashes.push_back(gpu::hashImage(*img));
+    }
+    for (int i = 0; i < 26; ++i) {
+        const bool expected = i >= 9 && (i - 9) % 8 != 7;
+        CHECK(skipped[static_cast<std::size_t>(i)] == expected);
+    }
+    // a composited cache is the frame it was cached from
+    CHECK(hashes[9] == hashes[8]);
+    CHECK(hashes[15] == hashes[8]);
+
+    // a moving clock marches every frame
+    for (int i = 0; i < 12; ++i) {
+        t.renderTime += 1.0 / 30.0;
+        ++t.frameIndex;
+        REQUIRE(r.renderToImage(s, t, W, H).has_value());
+        CHECK_FALSE(r.clouds().lastMarchSkipped());
+    }
+    // a cloud edit while parked is in the key: the next frame marches
+    for (int i = 0; i < 10; ++i) {
+        REQUIRE(r.renderToImage(s, t, W, H).has_value());
+    }
+    REQUIRE(r.clouds().lastMarchSkipped());
+    scene::Scene edited = s;
+    edited.clouds.sea.coverage = 0.4f;
+    REQUIRE(r.renderToImage(edited, t, W, H).has_value());
+    CHECK_FALSE(r.clouds().lastMarchSkipped());
+    // the half-resolution targets and the skip are sizes and branches: nothing was compiled
+    CHECK(gpu::pipelineCompileProgress().started == compiledBefore);
+
+    // back in Full: marching again, and the frame a renderer that never entered Draft draws
+    r.setDraft({});
+    CHECK_FALSE(r.effectiveQualitySettings().cloudAmortize);
+    for (int i = 0; i < 10; ++i) {
+        REQUIRE(r.renderToImage(s, t, W, H).has_value());
+        CHECK_FALSE(r.clouds().lastMarchSkipped());
+    }
+    auto back = r.renderToImage(s, t, W, H);
+    REQUIRE(back.has_value());
+    rendering::SceneRenderer fresh(*ctx, shaders);
+    REQUIRE(fresh.init().has_value());
+    auto ref = fresh.renderToImage(s, t, W, H);
+    REQUIRE(ref.has_value());
+    CHECK(gpu::hashImage(*back) == gpu::hashImage(*ref));
     CHECK(ctx->errorCount() == 0);
 }
 
