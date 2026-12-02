@@ -411,6 +411,7 @@ void GpuLock::takeTicket(const fs::path& queue) {
         if (::mkdir(dir.c_str(), 0777) != 0) {
             continue;
         }
+        ticket_ = dir; // ADR-2325: the mkdir is the claim; it is ours from here, before its pid is written
         std::ofstream(dir / "holder") << holderName_ << "\n";
         std::ofstream(dir / "since") << std::chrono::system_clock::to_time_t(std::chrono::system_clock::now()) << "\n";
         // The pid arrives whole, by rename, as the script's does.
@@ -420,7 +421,6 @@ void GpuLock::takeTicket(const fs::path& queue) {
             out << self << "\n";
         }
         fs::rename(partial, dir / "pid", ec);
-        ticket_ = dir;
         return;
     }
     log::warn("gpu-lock: could not take a ticket in {}; waiting without one", queue.string());
@@ -430,8 +430,10 @@ void GpuLock::dropTicket() {
     if (ticket_.empty()) {
         return;
     }
-    // Only while it still names us: a ticket somebody pruned and reused is theirs.
-    if (readLockPid(ticket_) == static_cast<long>(::getpid())) {
+    // Only while it still names us, or names nobody yet (ADR-2325: we claimed it with our mkdir and stopped before
+    // writing the pid). A ticket naming another pid -- one somebody pruned and reused -- is theirs.
+    const std::optional<long> pid = readLockPid(ticket_);
+    if (!pid || *pid == static_cast<long>(::getpid())) {
         std::error_code ec;
         fs::remove_all(ticket_, ec);
     }
