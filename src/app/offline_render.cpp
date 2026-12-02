@@ -166,6 +166,9 @@ api::GpuJobOutcome GpuJob::outcome() const {
     o.gpuErrors = backend_.context().errorCount() - errorsBefore_;
     o.pipelinesCreated = compiled_;
     o.draftFeatures = job_->draftState(); // ADR-2206
+    o.preRollFrames = p.preRollFrames;
+    o.preRollSeconds = p.preRollSeconds;
+    o.preRollSkipped = p.preRollSkipped;
     if (o.error.empty() && o.gpuErrors != 0) {
         o.error = fmt::format("{} GPU validation error(s) during the render", o.gpuErrors);
     }
@@ -275,6 +278,7 @@ Result<std::unique_ptr<api::GpuRenderJob>> GpuRenderBackend::create(const api::R
     if (auto ok = s.validate(); !ok) {
         return std::unexpected(ok.error());
     }
+    s.preRoll = q.preRoll; // ADR-2235
     std::unique_ptr<HybridFrameTracer> tracer;
     if (q.renderer == api::Renderer::Hybrid) {
         PathTraceSettings p = (*engine)->pathTraceSettings();

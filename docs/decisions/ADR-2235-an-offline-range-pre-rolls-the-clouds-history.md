@@ -1,13 +1,20 @@
-# ADR-2235: An offline range render pre-rolls the clouds' temporal history
+# ADR-2235: An offline range render pre-rolls the clouds' history and the particles alive at its start
 
 - **Status:** Accepted (2026-12-01).
-  - Programme 115 raster item R4, option A. Agent 2, on `eng/115-r4-cloud-preroll`.
-  - The coordinator approved A and E. E is ADR-2238. B and D are not pursued. F (the constant residual) goes to Agent 4.
+  - Programme 115 raster item R4, options A (part 1, `eng/115-r4-cloud-preroll`) and E (part 2,
+    `eng/115-r4-fireworks-preroll`, stacked on part 1). Agent 2.
+  - The coordinator approved A and E. They are one decision, in one function, under this number. B and D are not
+    pursued. F (the constant residual) goes to Agent 4.
 - **Amends:** ADR-1932 (the render job's temporal pre-roll), which covered only the scene's feedback ring.
 - **Code:**
   - `scene::Clouds::historyPreRollFrames()` (`src/scene/clouds.{hpp,cpp}`).
-  - `app::RenderJob::temporalPreRoll()` (`src/app/render_job.cpp`).
-- **Tests:** `tests/rendering/test_cloud_preroll_gpu.cpp` (`[adr2235]`).
+  - `app::RenderJob::temporalPreRoll()` and `app::particlePreRollFrames()` (`src/app/render_job.{hpp,cpp}`).
+  - `RenderSettings::preRoll`, `--no-pre-roll`, and `preRoll` on `render.start` and `render.capture`: the opt-out.
+  - `RenderProgress::preRoll*`, and `preRoll` in the job result.
+- **Tests (`[adr2235]`):**
+  - `tests/rendering/test_cloud_preroll_gpu.cpp`;
+  - `tests/rendering/test_particle_preroll_gpu.cpp`;
+  - `tests/rendering/test_headless_paths_gpu.cpp`: the job result records the pre-roll, or `preRoll: "skipped"`.
 - **Evidence:** `11-stage-b/02-volumetrics/08-r4-cloud-particle-history/VERDICT.md`.
 
 ## Problem
@@ -46,6 +53,46 @@ no-slowdown rule excludes that.
    - The same sky with the history off must still match the full render exactly. Everything else in a range-vs-full
      comparison stays exact.
 
+
+## Part 2 (R4 E): the particles alive at the start
+
+**The defect.**
+- Neon Dreams' fireworks are one-frame `burst`s on timeline tracks.
+- A range starting after a burst had none of its sparks. The ADR-360 pool warm-up does not help: it re-runs the
+  simulation against the arriving frame's scene and never re-evaluates the timeline, so a burst before the start is
+  never emitted. `--particle-warmup 240` left the reveal's frame byte-identical.
+- With the fireworks off, the one-frame range's MAE fell from 9.7 to 4.69: the other half of the difference.
+
+**Decision.** The pre-roll is max(ring, clouds, particles). The particle term is `particlePreRollFrames(engine, start,
+fps)`, computed per scene:
+- It is the longest `lifetimeMax`, in frames, among systems that can have live particles at the start.
+- A system counts when:
+  - it is a continuous emitter (`spawnRate` > 0, or a standing `burst`); or
+  - a timeline key or value on its `burst` or `spawnRate` falls in [start − lifetime, start); or
+  - a modulation route drives one of them. A route is not a function of time this can read, so it counts as live
+    rather than being guessed at.
+- A scene with no such system pays nothing. A scene whose bursts are all older than their lifetime pays nothing.
+
+**Why the real frames.** The pre-roll renders the frames themselves, engine and renderer together, with the timeline
+evaluated per frame. The bursts are therefore emitted exactly as in a render from 0. The particles' spawn key is the
+timeline's frame nonce (ADR-360), not the job's frame count, so the particles are **exact**. That is the coordinator's
+offline rule; there is no tolerance for particles.
+
+**The opt-out.**
+- Ways to request it: `RenderSettings::preRoll` false, CLI `--no-pre-roll`, or `preRoll: false` on `render.start`
+  and `render.capture`.
+- It skips the whole seek pre-roll, as a quick preview.
+- It is never silent:
+  - the log says SKIPPED;
+  - the job result's `preRoll` is `"skipped"`;
+  - otherwise the result carries `{frames, seconds}`.
+
+**Cost.**
+- Neon Dreams: 88 systems, longest live lifetime 4.4 s, so 133 frames. That is about 40–65 s per range start and per
+  seek capture.
+- Scenes without particles alive at the start pay nothing.
+- Per-frame cost is unchanged.
+
 ## Consequences
 
 **Cost.** About 43 frames, once per range start. The same applies once per `render.capture {history: seek}`, which
@@ -62,5 +109,4 @@ unchanged.
 The first frames now carry the history a render from 0 had.
 
 **Not covered here.**
-- The fireworks that a range starting at a burst does not have. That is ADR-2238 (E).
 - The constant ~0.9% residual from the engine's seek≠play family. That is F, with Agent 4.

@@ -341,6 +341,10 @@ std::string usageText() {
            "                      empty field (ADR-360). 0 (the default) is the bloom-in. Use at\n"
            "                      least the scene's longest particle lifetime, in frames; capped\n"
            "                      at 240\n"
+           "  --no-pre-roll       a render of a range that starts after 0: skip the pre-roll that gives\n"
+           "                      its first frames the history a render from 0 has (the clouds' resolve,\n"
+           "                      the particles alive at the start; ADR-2235). A quick preview only:\n"
+           "                      the frames are not the film's, and the render says so\n"
            "  --viewport-matches-render   lift the distance detail limits in the viewport too, so\n"
            "                      live playback shows what a render will (costs frame time)\n"
            "  --preview-mode <m>  open the canvas in workspace | outputFrame | outputPreview. The\n"
@@ -1122,6 +1126,8 @@ Result<AppOptions> parseArgsImpl(int argc, char** argv) {
             }
             options.simCheckpointMb = static_cast<std::uint64_t>(n);
             ++i;
+        } else if (arg == "--no-pre-roll") {
+            options.noPreRoll = true; // ADR-2235: a quick preview's opt-out, recorded in the render's log and result
         } else if (arg == "--particle-warmup") {
             auto v = need(i, "--particle-warmup");
             if (!v) return std::unexpected(v.error());
@@ -7811,6 +7817,7 @@ RenderSettings Application::renderSettingsFromOptions() const {
     s.view = rendering::viewModeFromName(options_.viewMode).value_or(rendering::ViewMode::Full); // ADR-2206
     // ADR-521: and the warm-up, for the same reason. See RenderSettings::particleWarmUpFrames.
     s.particleWarmUpFrames = options_.particleWarmUpFrames;
+    s.preRoll = !options_.noPreRoll; // ADR-2235
     s.simCheckpointMb = options_.simCheckpointMb; // ADR-1119, for the same reason
     // `--tier` used to reach the interactive renderer and stop there, so `--render out --tier
     // realtime` -- the fast proof everyone wants before committing an hour to a sequence -- still

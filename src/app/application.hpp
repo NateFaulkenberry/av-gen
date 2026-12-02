@@ -217,6 +217,8 @@ struct AppOptions {
     // and the field blooms in over one lifetime. Set it to at least the longest particle lifetime
     // in the scene, in frames, and the head of the range holds what a full render would have held.
     std::uint32_t particleWarmUpFrames = 0;
+    // --no-pre-roll: ADR-2235's quick-preview opt-out of the seek path's pre-roll (RenderSettings::preRoll).
+    bool noPreRoll = false;
     // --sim-checkpoint-mb: ADR-1119's budget for simulation checkpoints, megabytes (default 512; 0 = none).
     std::uint64_t simCheckpointMb = 512;
     std::optional<std::string> aovs; // ADR-242: --aov, auxiliary passes beside the beauty frames

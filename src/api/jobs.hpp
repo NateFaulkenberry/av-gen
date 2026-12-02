@@ -170,6 +170,7 @@ struct RenderRequest {
     rendering::ViewMode view = rendering::ViewMode::Full;
     Renderer renderer = Renderer::Raster;
     RenderTrace trace; // renderer: hybrid only
+    bool preRoll = true;                  // ADR-2235: false skips the seek path's pre-roll (quick previews; recorded)
 };
 
 // ADR-2206: {source, name?, pose?} -- how a render request named its camera (api/render_tools.cpp).
@@ -204,6 +205,9 @@ struct GpuJobOutcome {
     // denoiseSeconds, interruptions} and `coverage`, the first traced frame's capability rows as render.coverage reports them.
     // Null for a raster job.
     nlohmann::json trace = nullptr;
+    std::uint64_t preRollFrames = 0;    // ADR-2235: frames played and discarded before a seek range
+    double preRollSeconds = 0.0;
+    bool preRollSkipped = false;        // the request said preRoll: false
 };
 
 // What a pipeline compile is doing, reported about every 30 ms while a job's start waits for one.
