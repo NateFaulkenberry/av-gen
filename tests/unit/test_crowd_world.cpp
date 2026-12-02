@@ -758,7 +758,8 @@ TEST_CASE("crowd lab 901: a formation keeps its shape in each of the four patter
     const float r = w.desc().groups.front().radius;
     float maxOverlap = 0.0f, maxWall = 0.0f;
     for (std::size_t leg = 0; leg + 1 < kLegStart.size(); ++leg) {
-        std::vector<float> medians, p90s;
+        std::vector<float> medians, p90s, maxes;
+        double anchorDoneAt = -1.0;
         const auto from = static_cast<std::int64_t>(std::ceil((kLegStart[leg] + 8.0) * crowd::kStepsPerSecond));
         const auto to = static_cast<std::int64_t>(std::floor((kLegStart[leg + 1] - 0.1) * crowd::kStepsPerSecond));
         std::size_t arrivedAtEnd = 0;
@@ -777,19 +778,26 @@ TEST_CASE("crowd lab 901: a formation keeps its shape in each of the four patter
             if (k >= from && !f.anchorDone && f.moving > 0) {
                 medians.push_back(f.medianError);
                 p90s.push_back(f.p90Error);
+                maxes.push_back(f.maxError);
+            }
+            if (f.anchorDone && anchorDoneAt < 0.0) {
+                anchorDoneAt = static_cast<double>(k) / crowd::kStepsPerSecond;
             }
             arrivedAtEnd = f.arrived;
         }
         std::sort(medians.begin(), medians.end());
         std::sort(p90s.begin(), p90s.end());
+        std::sort(maxes.begin(), maxes.end());
         const float typical = medians.empty() ? 1e9f : medians[medians.size() / 2];
         const float worst = medians.empty() ? 1e9f : medians.back();
         const float typical90 = p90s.empty() ? 1e9f : p90s[p90s.size() / 2];
         const float worst90 = p90s.empty() ? 1e9f : p90s.back();
         std::printf("crowd-lab 901 %s: slot error over the walk, median member %.3f m (worst step %.3f), 90th-percentile member "
-                    "%.3f m (worst step %.3f), %zu steps | arrived %zu of 16\n",
+                    "%.3f m (worst step %.3f), worst member %.3f m typical, %zu steps | anchor arrived at %.1f s | arrived %zu of 16\n",
                     kLegShape[leg], static_cast<double>(typical), static_cast<double>(worst), static_cast<double>(typical90),
-                    static_cast<double>(worst90), medians.size(), arrivedAtEnd);
+                    static_cast<double>(worst90),
+                    maxes.empty() ? -1.0 : static_cast<double>(maxes[maxes.size() / 2]), medians.size(), anchorDoneAt,
+                    arrivedAtEnd);
         INFO(kLegShape[leg]);
         CHECK_FALSE(medians.empty());
         CHECK(typical <= 0.3f);
