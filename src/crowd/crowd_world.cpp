@@ -423,13 +423,15 @@ void CrowdWorld::updateFormations() {
         const GroupDesc& g = desc_.groups[gi];
         const std::vector<std::size_t>& members = members_[gi];
         const std::size_t count = members.size();
-        float errSum = 0.0f;
+        float errSum = 0.0f, errMax = 0.0f;
         std::size_t moving = 0;
         float slowest = 1e9f;
         for (const std::size_t i : members) {
             slowest = std::min(slowest, state_.cruise[i]);
             if (state_.mode[i] == AgentMode::Moving || state_.mode[i] == AgentMode::Arrived) {
-                errSum += glm::length(state_.pos[i] - state_.goal[i]);
+                const float err = glm::length(state_.pos[i] - state_.goal[i]);
+                errSum += err;
+                errMax = std::max(errMax, err);
                 ++moving;
             }
         }
@@ -440,7 +442,11 @@ void CrowdWorld::updateFormations() {
         state_.formVel[gi] = glm::vec2(0.0f);
         if (moving > 0 && state_.formDone[gi] == 0) {
             const float meanErr = errSum / static_cast<float>(moving);
-            float budget = slowest * std::clamp((3.0f - meanErr) / 2.0f, 0.0f, 1.0f) * kDtF;
+            // The group waits for its members (mean error: stops at 3 m) and slows for its worst straggler (from 1 m
+            // off its slot down to a quarter speed at 4 m -- never to a stop, so one wedged member cannot freeze it).
+            const float forMean = std::clamp((3.0f - meanErr) / 2.0f, 0.0f, 1.0f);
+            const float forWorst = std::clamp((4.0f - errMax) / 3.0f, 0.25f, 1.0f);
+            float budget = slowest * std::min(forMean, forWorst) * kDtF;
             const glm::vec2 before = anchor;
             while (budget > 0.0f && c < route.size()) {
                 const glm::vec2 to = route[c] - anchor;
