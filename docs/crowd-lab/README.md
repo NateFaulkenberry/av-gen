@@ -36,8 +36,8 @@ Everything is procedural or CC0: a flat procedural terrain, the crowd block's wa
 - **801:** a checkpointed seek equals a from-zero replay at ten random seconds.
 - **802:** the result is the same on 1, 4 and 8 threads.
 - **803:** a play equals a cold seek.
-- **901:** each formation shape is kept while walking (median slot error at most 0.3 m).
-- **902:** a line crosses a 2 m door as a queue and forms again within 10 s.
+- **901:** each formation shape is kept while walking (median slot error at most 0.3 m, 90th percentile at most 0.5 m).
+- **902:** a line crosses a 2 m door as a queue and forms again within 10 s (every member within 0.5 m of its slot).
 - **906:** a formation is the same on a seek, a replay and any thread count.
 
 ## Reading the debug layer
