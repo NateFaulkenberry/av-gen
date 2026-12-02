@@ -252,7 +252,8 @@ EngineHostJobStats EngineHost::jobStats() const {
     s.deviceCreated = backend_ && backend_->deviceCreated();
     s.lockHeld = lock_ && lock_->held();
     s.pausedForShow = heldForShow_ && active_ != nullptr;
-    s.tracing = tracing_;
+    // ADR-2341: the running job's frame traces now (asked of the job, not of the last step).
+    s.tracing = active_ != nullptr && active_->job->progress().tracing;
     return s;
 }
 
@@ -522,6 +523,16 @@ bool EngineHost::stepJobs() {
             // ADR-2341: a hybrid frame's trace stops at its next sample batch (job.cancel's check); the frame is traced
             // again from its start when the show stops. A show never runs beside a CPU trace.
             active_->job->interrupt();
+            if (active_->request.renderer == Renderer::Hybrid) {
+                const GpuJobProgress g = active_->job->progress();
+                active_->table->update(active_->id(), [&](JobRecord& r) {
+                    if (r.trace.is_object()) {
+                        r.trace["active"] = g.tracing; // false once the trace has stopped at its batch
+                        r.trace["stage"] = g.tracing ? json(g.traceStage) : json(nullptr);
+                        r.trace["samplesDone"] = g.tracing ? g.samplesDone : 0u;
+                    }
+                });
+            }
         }
         if (active_ && active_->table->cancelRequested(active_->id())) {
             active_->job->cancel();
