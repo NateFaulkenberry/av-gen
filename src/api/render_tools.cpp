@@ -641,8 +641,9 @@ ToolResult coverageAt(const json& args, ai::ToolContext& ctx) {
         if (const auto it = cache.answers.find(key); it != cache.answers.end()) {
             json out = it->second;
             out["cached"] = true;
-            return ToolResult::ok(std::move(out), fmt::format("{} at {:.3f} s: {} row(s) (cached)", renderer,
-                                                              out["time"].get<double>(), out["rows"].size()));
+            std::string summary = fmt::format("{} at {:.3f} s: {} row(s) (cached)", renderer,
+                                              out["time"].get<double>(), out["rows"].size());
+            return ToolResult::ok(std::move(out), std::move(summary));
         }
     }
     fs::path copy;

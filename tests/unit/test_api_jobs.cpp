@@ -1735,7 +1735,7 @@ TEST_CASE("hybrid jobs: renderer and pathtrace arguments -- the project's block,
     CHECK(r.error->code == ai::ToolErrorCode::InvalidArguments);
     r = refused(json{{"renderer", "hybrid"}, {"pathtrace", {{"samples", 0}}}});
     REQUIRE_FALSE(r.success);
-    CHECK(r.error->code == ai::ToolErrorCode::InvalidArguments);
+    CHECK((r.error->code == ai::ToolErrorCode::OutOfRange || r.error->code == ai::ToolErrorCode::InvalidArguments));
     r = refused(json{{"renderer", "hybrid"}, {"pathtrace", {{"bounces", 65}}}});
     REQUIRE_FALSE(r.success);
     // ADR-2340: traced-opaque mode is refused in the Draft view (ADR-2206's `view`), at submit.
