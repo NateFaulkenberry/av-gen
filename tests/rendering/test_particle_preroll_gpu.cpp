@@ -98,6 +98,47 @@ void writeProject(const fs::path& file, const std::string& scene, double burstAt
     std::ofstream(file) << j.dump(1);
 }
 
+// A rate-driven emitter (Neon Dreams' rockets: a spawn rate switched on for a run, then off), lifetime 0.7 s.
+nlohmann::json rocketScene() {
+    return {{"format", "avgen-scene"},
+            {"version", 1},
+            {"name", "rocket preroll"},
+            {"camera", {{"mode", 1}, {"position", {0.0, 3.0, 9.0}}, {"target", {0.0, 3.0, 0.0}}, {"fov", 50.0}}},
+            {"environment", {{"background", {0.02, 0.02, 0.04}}}},
+            {"nodes",
+             {{{"name", "rocket"},
+               {"kind", "particles"},
+               {"particles",
+                {{"enabled", true}, {"capacity", 4096}, {"seed", 5}, {"shape", "sphere"},
+                 {"position", {0.0, 1.0, 0.0}}, {"extent", {0.1, 0.1, 0.1}}, {"spawnRate", 0.0}, {"burst", 0.0},
+                 {"lifetimeMin", 0.5}, {"lifetimeMax", 0.7}, {"direction", {0.0, 1.0, 0.0}}, {"spread", 0.3},
+                 {"speedMin", 2.0}, {"speedMax", 3.0}, {"sizeStart", 0.05}, {"sizeEnd", 0.02},
+                 {"colorStart", {1.0, 0.9, 0.6, 1.0}}, {"colorEnd", {1.0, 0.3, 0.1, 1.0}}, {"emissive", 3.0}}}}}}};
+}
+
+// The rocket's rate: `on` from `t0` to `t1` (step keys), 0 elsewhere.
+void writeRocketProject(const fs::path& file, double t0, double t1, double start, double end, const std::string& out) {
+    nlohmann::json keys = nlohmann::json::array();
+    if (t0 > 0.0) {
+        keys.push_back({{"time", 0.0}, {"value", 0.0}, {"interp", "step"}});
+    }
+    keys.push_back({{"time", t0}, {"value", 300.0}, {"interp", "step"}});
+    keys.push_back({{"time", t1}, {"value", 0.0}, {"interp", "step"}});
+    const nlohmann::json j = {
+        {"format", "avgen-project"},
+        {"version", 4},
+        {"assets", {{"scene", {{"kind", "composition"}, {"path", "rocket.scene.json"}}}}},
+        {"timeline",
+         {{"enabled", true},
+          {"cues", nlohmann::json::array()},
+          {"tracks",
+           {{{"target", "particles/rocket/spawnRate"}, {"component", -1}, {"enabled", true}, {"timeBase", "seconds"},
+             {"mode", "replace"}, {"loopLength", 0.0}, {"keys", keys}}}}}},
+        {"render",
+         {{"width", 128}, {"height", 72}, {"fps", 30}, {"start", start}, {"end", end}, {"output", "png"}, {"path", out}}}};
+    std::ofstream(file) << j.dump(1);
+}
+
 std::vector<std::uint8_t> frame(const fs::path& dir, int i) {
     char name[32];
     std::snprintf(name, sizeof(name), "frame_%06d.png", i);
@@ -122,6 +163,7 @@ struct Fixture {
         fs::current_path(dir);
         std::ofstream("burst.scene.json") << particleScene(false).dump(1);
         std::ofstream("both.scene.json") << particleScene(true).dump(1);
+        std::ofstream("rocket.scene.json") << rocketScene().dump(1);
     }
     ~Fixture() { fs::current_path(previous); }
 };
@@ -254,4 +296,41 @@ TEST_CASE("no seam warning for a range from 0, or for a scene of bursts only", "
     CHECK(runJob(*ctx, shaders, "from0.json", true).seamWarning.empty());
     CHECK(runJob(*ctx, shaders, "bursts.json", true).seamWarning.empty());
     REQUIRE(ctx->errorCount() == 0);
+}
+
+TEST_CASE("an intermittent emitter whose pool the timeline proves empty is pre-rolled back to its run, exactly",
+          "[gpu][render][particles][r4][adr2235]") {
+    // The rocket's rate is on from 2.0 s to 2.5 s; its sparks live 0.7 s; the range starts at 2.8 s. One lifetime back
+    // (2.1 s) the run is already going, so the pre-roll walks back to the run's start, 2.0 s -- and the 0.7 s before that
+    // hold no emission, so the pool was empty there in a render from 0 as well: 24 frames, exact.
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    Fixture f("particle_preroll_intermittent");
+    writeRocketProject("lengths.json", 2.0, 2.5, 0.0, 0.1, "x");
+    {
+        auto e = loadAt("lengths.json", 2.8);
+        const app::ParticlePreRoll roll = app::particlePreRoll(*e, 2.8, 30.0);
+        CHECK(roll.frames == 24);         // back to 2.0 s, not one lifetime (21)
+        CHECK(roll.continuous.empty());   // proven: exact, no seam warning
+    }
+    writeRocketProject("full.json", 2.0, 2.5, 0.0, 2.9, "full");    // 2.8 s is frame 84
+    writeRocketProject("range.json", 2.0, 2.5, 2.8, 2.9, "range");
+    runJob(*ctx, shaders, "full.json", true);
+    const app::RenderProgress rolled = runJob(*ctx, shaders, "range.json", true);
+    REQUIRE(ctx->errorCount() == 0);
+    CHECK(rolled.preRollFrames == 24);
+    CHECK(rolled.seamWarning.empty());
+    CHECK(frame(f.dir / "range", 0) == frame(f.dir / "full", 84));
+    CHECK(frame(f.dir / "range", 2) == frame(f.dir / "full", 86));
+}
+
+TEST_CASE("an emitter the timeline cannot prove empty stays statistical and is named in the seam warning",
+          "[render][particles][r4][adr2235]") {
+    // The rate is on from 0 s: the walk back reaches the song's start, so there is no empty pool to begin from.
+    Fixture f("particle_preroll_unprovable");
+    writeRocketProject("since0.json", 0.0, 2.5, 0.0, 0.1, "x");
+    auto e = loadAt("since0.json", 2.2);
+    const app::ParticlePreRoll roll = app::particlePreRoll(*e, 2.2, 30.0);
+    CHECK(roll.frames == 21); // one lifetime, statistically
+    CHECK(roll.continuous == std::vector<std::string>{"rocket"});
 }

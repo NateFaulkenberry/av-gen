@@ -80,10 +80,22 @@ evaluated per frame. The bursts are therefore emitted exactly as in a render fro
 timeline nonce, seed), and a spawn takes the lowest free slot of the previous frame's compaction (ADR-015). Which slot
 it gets therefore depends on the pool's whole history.
 
-- **Burst systems whose pool is empty at the pre-roll's start are byte-exact.** The spawns take the same slots in both
-  renders. Neon Dreams' fireworks are this case: each shell's systems burst once.
-- **Continuous emitters are not bit-exact under any finite pre-roll.** In a render from 0, older particles still hold
-  slots when the window opens. They match statistically, with the same alive count, coverage and brightness. The test
+- **The pre-roll starts where the timeline proves the pool was empty** (orchestrator ruling). From one lifetime
+  before the start, it walks back: while an emission (a timeline key or frame value above 0 on the system's `burst` or
+  `spawnRate`) falls in the lifetime before the candidate start, the candidate moves back to the earliest such
+  emission. Once the lifetime before the candidate is clear, the pool was empty there in a render from 0 as well, and
+  every particle from that point on is byte-exact.
+  - This covers burst systems, and intermittent emitters such as Neon Dreams' rockets: a rate run is pre-rolled back to
+    its start, provided the lifetime before the run was clear.
+  - The reveal at 58.9667 s pre-rolls `fw10_rocket` back to 57.92 s, its run's start: 32 frames, against 21 for one
+    lifetime.
+- **What cannot be proven stays statistical,** plays one lifetime, and is named in the seam warning:
+  - a standing rate or burst that no track drives;
+  - a route on either;
+  - a track that is beat-timed, looped, or not Replace;
+  - a walk that reaches 0, meaning a system emitting since the song began.
+- **The unprovable emitters are not bit-exact under any finite pre-roll.** In a render from 0, older particles still
+  hold slots when the window opens. They match statistically, with the same alive count, coverage and brightness. The test
   bounds them at mean luminance within 1.5% and lit pixels within 6%.
 - **The seam warning.** When a range starting after 0 has continuous emitters live at its start, the job warns
   `continuous particle systems are not seam-exact: <names>`. The warning is in the log, in the job result's
