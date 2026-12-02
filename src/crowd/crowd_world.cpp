@@ -446,7 +446,14 @@ void CrowdWorld::updateFormations() {
             // off its slot down to a quarter speed at 4 m -- never to a stop, so one wedged member cannot freeze it).
             const float forMean = std::clamp((3.0f - meanErr) / 2.0f, 0.0f, 1.0f);
             const float forWorst = std::clamp((4.0f - errMax) / 3.0f, 0.25f, 1.0f);
-            float budget = slowest * std::min(forMean, forWorst) * kDtF;
+            const float speed = slowest * std::min(forMean, forWorst);
+            float budget = speed * kDtF;
+            // The route as a person walks it: skip to the next corner whenever it is in plain sight (a grid route
+            // is a chain of cell corners, and turning at each one swings the outer slots).
+            while (c + 1 < route.size() && surface_ != nullptr &&
+                   surface_->lineClear(anchor, route[c + 1], 0.9f * g.radius)) {
+                ++c;
+            }
             const glm::vec2 before = anchor;
             while (budget > 0.0f && c < route.size()) {
                 const glm::vec2 to = route[c] - anchor;
@@ -469,7 +476,14 @@ void CrowdWorld::updateFormations() {
                 if (glm::dot(want, want) > 1e-6f) {
                     want = glm::normalize(want);
                     const float turn = std::atan2(heading.x * want.y - heading.y * want.x, glm::dot(heading, want));
-                    const float a = std::clamp(turn, -1.5f * kDtF, 1.5f * kDtF);
+                    // Turn no faster than the outermost slot can follow: its speed is the anchor's plus omega x reach,
+                    // which must stay within 0.95 of the group's maximum.
+                    float reach = 0.5f;
+                    for (std::size_t j = 0; j < count; ++j) {
+                        reach = std::max(reach, glm::length(formationSlot(e, j, count, glm::vec2(0.0f), glm::vec2(0.0f, 1.0f))));
+                    }
+                    const float omega = std::clamp((0.95f * g.maxSpeed - speed) / reach, 0.1f, 1.5f);
+                    const float a = std::clamp(turn, -omega * kDtF, omega * kDtF);
                     heading = glm::vec2(heading.x * std::cos(a) - heading.y * std::sin(a),
                                         heading.x * std::sin(a) + heading.y * std::cos(a));
                     heading = glm::normalize(heading);

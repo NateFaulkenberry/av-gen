@@ -54,7 +54,8 @@ Group formations are a schedule command, so they are document data and seek-exac
 1. **The command.** `{"command": "formation", "points": [[x, z]] | "area": {...}, "formation": {"shape": "line|column|wedge|cluster", "spacing": metres}}`. The destination is the area's centre, or the first point.
 2. **The anchor.** A virtual leader starts at the members' centroid and gets one route to the destination when the command fires.
    - Each step it walks that route at the group's slowest cruise speed, scaled by the smaller of `clamp((3 - e) / 2, 0, 1)` and `clamp((4 - m) / 3, 0.25, 1)`. Here `e` is the members' mean distance from their slots and `m` the largest. So it waits for the group, and for a queue at a portal. It also slows for its worst straggler, but never below a quarter of its speed on that account, so one wedged member cannot freeze it. (Mean alone left two stragglers among 16 closing at 0.5 m/s: 902 took 10.3 s to form again.)
-   - Its heading turns toward the next corner at no more than 1.5 rad/s.
+   - It skips to the next route corner whenever that corner is in plain sight, as agents do, so a grid route's chain of cell corners does not make it zigzag.
+   - Its heading turns toward the next corner no faster than the outermost slot can follow: `omega = clamp((0.95 maxSpeed - v) / reach, 0.1, 1.5)` rad/s, with `reach` the farthest slot from the anchor. (Turning at a flat 1.5 rad/s swung a 16-wide line's end slots faster than a member can walk, so the members lagged and the anchor, waiting for them, crawled.)
 3. **The slots.** They are placed relative to the anchor and turned to its heading:
    - line: side by side, the anchor at the centre;
    - column: two abreast, the anchor at the head;
