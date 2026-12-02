@@ -217,6 +217,7 @@ bool ControlPlane::taskActive() const {
 Result<void> ControlPlane::ensureClaude() {
     ClaudeSessionConfig cfg;
     std::string resume;
+    fs::path scratch;
     {
         const std::lock_guard lock(configMutex_);
         if (project_.empty() && scratch_.empty()) {
@@ -238,6 +239,7 @@ Result<void> ControlPlane::ensureClaude() {
         cfg.relayArguments = relayArguments_;
         cfg.extraEnvironment = setup_.extraEnvironment;
         resume = resume_;
+        scratch = scratch_;
     }
     cfg.projectKey = claudeProjectKey(cfg.projectDir);
     cfg.roleText = claudeRoleText();
@@ -253,6 +255,11 @@ Result<void> ControlPlane::ensureClaude() {
     if (claude_) {
         const ClaudeSessionConfig& old = claude_->config();
         const bool sameProject = old.projectDir == cfg.projectDir;
+        // A conversation begun before any project was open (in the scratch folder) is ADOPTED by the first project
+        // that opens: the same Claude session, resumed from its transcript's absolute path -- not a fresh one
+        // (114's C0.3 finding: the first request of a New-project flow would otherwise be forgotten). A move from one
+        // real project to another still starts afresh (unless the journal names that project's own conversation).
+        const bool adopting = !scratch.empty() && old.projectDir == scratch && cfg.projectDir != scratch;
         const bool same = sameProject && old.executable == cfg.executable && old.configDir == cfg.configDir &&
                           old.transcriptsDir == cfg.transcriptsDir && old.model == cfg.model && old.effort == cfg.effort &&
                           old.maxTurns == cfg.maxTurns && old.relayExecutable == cfg.relayExecutable &&
@@ -260,9 +267,10 @@ Result<void> ControlPlane::ensureClaude() {
         if (same && (resume.empty() || resume == claude_->conversation())) {
             return {};
         }
-        if (sameProject && resume.empty()) {
-            // The same project on another account (or other settings): the same conversation, resumed from its
-            // transcript's absolute path wherever that is (the Claude accounts plan, section 4 (b), V5).
+        if ((sameProject || adopting) && resume.empty()) {
+            // The same project on another account (or other settings), or the scratch conversation adopted by the
+            // project that has just opened: the same conversation, resumed from its transcript's absolute path
+            // wherever that is (the Claude accounts plan, section 4 (b), V5).
             conversationId = claude_->conversation();
             transcript = claude_->transcriptFor(conversationId);
             existing = claude_->established();
