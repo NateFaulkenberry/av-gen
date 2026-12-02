@@ -109,13 +109,17 @@ inline constexpr ToolId job_wait{.name = "job.wait", .domain = "job", .execClass
 inline constexpr ToolId job_cancel{.name = "job.cancel", .domain = "job", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 3};
 inline constexpr ToolId output_list{.name = "output.list", .domain = "output", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 3};
 inline constexpr ToolId job_list{.name = "job.list", .domain = "job", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 3};
+inline constexpr ToolId render_renderers{.name = "render.renderers", .domain = "render", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 3};
+inline constexpr ToolId render_coverage{.name = "render.coverage", .domain = "render", .execClass = ExecClass::Job, .readOnly = true, .expensive = true, .hasOutputSchema = true, .since = 3};
+inline constexpr ToolId view_get_state{.name = "view.get_state", .domain = "view", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 3};
+inline constexpr ToolId view_set_mode{.name = "view.set_mode", .domain = "view", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 3};
 inline constexpr ToolId document_get{.name = "document.get", .domain = "document", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 2};
 inline constexpr ToolId document_validate{.name = "document.validate", .domain = "document", .execClass = ExecClass::Job, .readOnly = true, .expensive = true, .hasOutputSchema = true, .since = 2};
 inline constexpr ToolId document_patch{.name = "document.patch", .domain = "document", .execClass = ExecClass::Structural, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 2};
 inline constexpr ToolId project_validate{.name = "project.validate", .domain = "project", .execClass = ExecClass::Job, .readOnly = true, .expensive = true, .hasOutputSchema = true, .since = 2};
 
 // Every tool, in catalogue order.
-inline constexpr std::array<ToolId, 101> kAll{
+inline constexpr std::array<ToolId, 105> kAll{
     capability_list,
     capability_list_tools,
     project_get_state,
@@ -213,6 +217,10 @@ inline constexpr std::array<ToolId, 101> kAll{
     job_cancel,
     output_list,
     job_list,
+    render_renderers,
+    render_coverage,
+    view_get_state,
+    view_set_mode,
     document_get,
     document_validate,
     document_patch,
