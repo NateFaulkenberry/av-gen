@@ -238,6 +238,7 @@ TEST_CASE("Render job readback ring matches the synchronous path frame for frame
     REQUIRE(renderer.resize(settings.width, settings.height).has_value());
     FixedStepClock clock(settings.fps);
     clock.restartAt(settings.startSeconds);
+    engine->setSeekFrameRate(settings.fps); // ADR-2239: as the job does before its first seek
     engine->seekSeconds(settings.startSeconds);
     for (std::size_t i = 0; i < ringHashes.size(); ++i) {
         const FrameTime time = engine->tick(clock);
@@ -301,6 +302,7 @@ TEST_CASE("Render job writes a scene-linear EXR sequence deterministically", "[g
         renderer.setOfflineDeliverable(true); // ADR-2218, as on the ring test above
         FixedStepClock clock(settings.fps);
         clock.restartAt(settings.startSeconds);
+        engine->setSeekFrameRate(settings.fps); // ADR-2239: as the job does before its first seek
         engine->seekSeconds(settings.startSeconds);
         const FrameTime time = engine->tick(clock);
         engine->update(time);
