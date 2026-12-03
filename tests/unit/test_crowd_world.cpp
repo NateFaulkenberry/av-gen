@@ -780,7 +780,8 @@ TEST_CASE("crowd lab 901: a formation keeps its shape in each of the four patter
                 p90s.push_back(f.p90Error);
                 maxes.push_back(f.maxError);
             }
-            if (f.anchorDone && anchorDoneAt < 0.0) {
+            // (counted from the leg's own command: before it fires the flag is still the previous leg's)
+            if (f.anchorDone && anchorDoneAt < 0.0 && static_cast<double>(k) / crowd::kStepsPerSecond >= kLegStart[leg] + 0.05) {
                 anchorDoneAt = static_cast<double>(k) / crowd::kStepsPerSecond;
             }
             arrivedAtEnd = f.arrived;
