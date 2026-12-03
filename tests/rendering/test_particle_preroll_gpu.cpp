@@ -201,9 +201,16 @@ struct PoolsAtStart {
     std::uint32_t preRollFrames = 0;
     std::uint32_t simOnlyFrames = 0;
 };
-PoolsAtStart poolsAtStart(gpu::Context& ctx, gpu::ShaderLibrary& shaders, const char* project, bool simOnly) {
+PoolsAtStart poolsAtStart(gpu::Context& ctx, gpu::ShaderLibrary& shaders, const char* project, bool simOnly,
+                          bool autoExposure = false) {
     auto engine = std::make_unique<app::Engine>(app::EngineMode::Offline);
     REQUIRE(engine->loadProject(project).has_value());
+    if (autoExposure) {
+        auto* mode = engine->params().findAs<int>("camera/exposure/mode");
+        REQUIRE(mode != nullptr);
+        mode->setBase(1);
+        engine->params().resetFinals();
+    }
     app::RenderSettings settings = engine->renderSettings();
     app::RenderJob job(ctx, shaders, std::move(engine), settings, fs::path("."));
     job.setSimOnlyPreRollForTest(simOnly);
@@ -486,4 +493,21 @@ TEST_CASE("a simulate-only pre-roll leaves the particle pools a full pre-roll le
         CHECK(sim.preRollFrames > 1);
         checkSamePools(sim, full);
     }
+}
+
+TEST_CASE("a scene whose skipped passes keep state the particle frames cannot step pre-rolls in full",
+          "[gpu][render][particles][r4][adr2235][sim-only]") {
+    // ADR-2235: automatic exposure is an IIR that meters the drawn picture (ADR-385), so a frame that draws nothing
+    // cannot step it; the job then draws every pre-roll frame (and says so) rather than leave a different exposure.
+    // (A Post / Late shader layer with a persistent target takes the same path.)
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    Fixture f("particle_preroll_sim_only_fallback");
+    writeRocketProject("rocket.json", 2.0, 2.5, 2.8, 2.9, "rocket");
+    const PoolsAtStart manual = poolsAtStart(*ctx, shaders, "rocket.json", true, false);
+    const PoolsAtStart automatic = poolsAtStart(*ctx, shaders, "rocket.json", true, true);
+    REQUIRE(ctx->errorCount() == 0);
+    CHECK(manual.simOnlyFrames > 0);      // the control: the same scene with manual exposure does run sim-only
+    CHECK(automatic.simOnlyFrames == 0);  // automatic exposure: every frame drawn
+    CHECK(automatic.preRollFrames == manual.preRollFrames);
 }

@@ -14,6 +14,7 @@
 #include "params/timeline.hpp"
 #include "scene/composition.hpp"
 #include "scene/post_settings.hpp"
+#include "shaders/shader_layers.hpp"
 
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
@@ -966,9 +967,33 @@ Result<std::uint32_t> RenderJob::temporalPreRoll() {
     // simulate-only: the engine update and the particle and grid steps, no raster, clouds, post or readback. The pools
     // they leave are byte-identical to a full pre-roll's (test_particle_preroll_gpu). A scene with a portal pre-rolls
     // in full (the portal's world has particles of its own). AVGEN_PREROLL_ALL_FULL=1 is the measurement arm.
+    //
+    // What a simulate-only frame skips must carry no state into later frames, or the full frames after it would differ
+    // from a full pre-roll's. Audited (render() after the cut): the clouds' resolve and the ring (the full term covers
+    // them), motion blur's previous camera and models (one frame: the last pre-roll frame is full), AO (stateless in a
+    // job, ADR-2218), the froxels / volumes / shadow mask / water / SSR / distortion / SDFs (no history), the ecosystem
+    // (cleared every frame), the Astral flakes (a function of time: they catch up or re-simulate on their own clock).
+    // Two passes keep unbounded state the particle frames cannot step, so a scene with either pre-rolls in full:
+    // automatic exposure (an IIR metering the drawn picture, ADR-385) and a Post / Late shader layer with a persistent
+    // (feedback) target. Background layers run before the cut and are stepped.
+    const scene::Scene& at = engine_->scene();
+    const bool autoExposure = at.camera.exposure.mode == scene::ExposureSettings::Mode::Automatic ||
+                              at.post.exposure.mode == scene::ExposureSettings::Mode::Automatic;
+    bool feedbackLayer = false;
+    for (const auto& layer : engine_->shaderLayers().layers()) {
+        if (layer->enabled && layer->stage != shaders::LayerStage::Background) {
+            for (const auto& pass : layer->parsed.description.passes) {
+                feedbackLayer = feedbackLayer || pass.persistent;
+            }
+        }
+    }
     const std::uint64_t fullTerm = std::max<std::uint64_t>({ring, clouds, 1});
-    const bool simAllowed = simOnlyPreRoll_ && !engine_->scene().portal.active() &&
+    const bool simAllowed = simOnlyPreRoll_ && !at.portal.active() && !autoExposure && !feedbackLayer &&
                             std::getenv("AVGEN_PREROLL_ALL_FULL") == nullptr;
+    if (simOnlyPreRoll_ && (autoExposure || feedbackLayer) && frames > fullTerm) {
+        log::info("render: the pre-roll draws every frame -- {} keeps state the particle-only frames cannot step",
+                  autoExposure ? "automatic exposure" : "a Post/Late shader layer with a persistent target");
+    }
     const std::uint32_t simFrames =
         simAllowed && frames > fullTerm ? static_cast<std::uint32_t>(frames - fullTerm) : 0u;
     const auto began = std::chrono::steady_clock::now();
