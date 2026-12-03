@@ -3382,7 +3382,8 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         if (!registry_) registry_ = std::make_shared<std::unordered_map<const scene::Scene*, SceneRenderer*>>();
         (*registry_)[&scene] = this;
     }
-    const bool portalOn = !plain_ && scene.portal.active() && portalDepth_ < kMaxPortalDepth;
+    // ADR-2235: a simulate-only frame draws no portal view (the job never asks for one in a scene with a portal).
+    const bool portalOn = !simulateOnly_ && !plain_ && scene.portal.active() && portalDepth_ < kMaxPortalDepth;
     if (portalOn && scene.portal.crossed && !handingOff_) {
         handingOff_ = true;
         auto r = encodePortalView(encoder, scene, time, target.width, target.height, &target);
@@ -4936,6 +4937,14 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         stats_.particles = {};
     }
     stage(cpu.particlesMs);
+    // ADR-2235: a simulate-only frame (a render job's particle-only pre-roll) stops here. Everything the particle compute
+    // reads has been written for this frame above -- the field block, the spline table, the grid simulation's step,
+    // the frame context -- and nothing below writes what it reads next frame (prevViewProj feeds only the draw stage).
+    if (simulateOnly_) {
+        timeline_->resolve(encoder);
+        pool_->endFrame();
+        return {};
+    }
 
     // ---- procedural geometry (ADR-023): mesh/instance uploads, per-frame uniforms, effector pass ----
     // The scene places its procedurals itself in this phase: identity object matrices.

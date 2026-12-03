@@ -15,6 +15,8 @@
 #include "core/log.hpp"
 #include "gpu/context.hpp"
 #include "gpu/shader_library.hpp"
+#include "rendering/particle_renderer.hpp"
+#include "rendering/scene_renderer.hpp"
 #include "support/temp_dir.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -154,6 +156,95 @@ std::unique_ptr<app::Engine> loadAt(const char* project, double t) {
     return engine;
 }
 
+// ADR-2235 (sim-only pre-roll): a field-driven system -- a simulated ADR-032 grid (injected by a sphere, advected by a
+// spiral) that pushes the particles, the spiral itself as a velocity field, and a noise spawn mask -- so a frame that
+// skips the grid's step or the field block would leave different pools.
+nlohmann::json fieldScene() {
+    return {{"format", "avgen-scene"},
+            {"version", 1},
+            {"name", "field preroll"},
+            {"camera", {{"mode", 1}, {"position", {0.0, 3.0, 12.0}}, {"target", {0.0, 3.0, 0.0}}, {"fov", 55.0}}},
+            {"environment", {{"background", {0.02, 0.02, 0.04}}}},
+            {"grids",
+             {{{"name", "smoke"}, {"enabled", true}, {"mode", "scalar"}, {"wrap", "clamp"}, {"resolution", {16, 16, 16}},
+               {"boundsMin", {-6.0, -1.0, -6.0}}, {"boundsMax", {6.0, 11.0, 6.0}}, {"injectField", "source"},
+               {"velocityField", "lift"}, {"injectRate", 2.5}, {"advect", 1.0}, {"diffusion", 0.0},
+               {"diffuseIterations", 2}, {"dissipation", 0.12}, {"simRate", 60.0}, {"maxSubSteps", 4}, {"seed", 11},
+               {"seedAmount", 0.0}}}},
+            {"nodes",
+             {{{"name", "source"}, {"kind", "field"}, {"position", {0.0, 1.0, 0.0}},
+               {"field", {{"kind", "sphere"}, {"radius", 2.0}, {"softness", 1.0}, {"strength", 1.0},
+                          {"falloff", {{"kind", "smoothstep"}, {"inner", 0.0}, {"outer", 3.0}}}}}},
+              {{"name", "lift"}, {"kind", "field"}, {"position", {0.0, 0.0, 0.0}},
+               {"field", {{"kind", "spiral"}, {"axis", {0.0, 1.0, 0.0}}, {"spiralBias", 0.35}, {"strength", 4.0},
+                          {"falloff", {{"kind", "none"}}}}}},
+              {{"name", "smokeGrid"}, {"kind", "field"}, {"position", {0.0, 0.0, 0.0}},
+               {"field", {{"kind", "grid"}, {"reference", "smoke"}, {"strength", 1.0}, {"falloff", {{"kind", "none"}}}}}},
+              {{"name", "mask"}, {"kind", "field"}, {"position", {0.0, 0.0, 0.0}},
+               {"field", {{"kind", "noise"}, {"frequency", 0.6}, {"strength", 1.0}, {"falloff", {{"kind", "none"}}}}}},
+              {{"name", "motes"},
+               {"kind", "particles"},
+               {"particles",
+                {{"enabled", true}, {"capacity", 4096}, {"seed", 9}, {"shape", "box"}, {"position", {0.0, 1.0, 0.0}},
+                 {"extent", {3.0, 0.5, 3.0}}, {"spawnRate", 300.0}, {"lifetimeMin", 1.5}, {"lifetimeMax", 2.0},
+                 {"direction", {0.0, 1.0, 0.0}}, {"spread", 0.5}, {"speedMin", 0.5}, {"speedMax", 1.0},
+                 {"sizeStart", 0.04}, {"sizeEnd", 0.02}, {"emissive", 2.0}, {"emitMaskField", "mask"},
+                 {"fieldForces",
+                  {{{"field", "smokeGrid"}, {"mode", "force"}, {"strength", 3.0}},
+                   {{"field", "lift"}, {"mode", "velocity"}, {"strength", 0.4}}}}}}}}}};
+}
+
+// A range job whose pools are read, byte for byte, at its first frame (after the pre-roll). `simOnly` off plays every
+// pre-roll frame through the whole renderer: the reference.
+struct PoolsAtStart {
+    std::vector<rendering::ParticleRenderer::PoolBytes> pools;
+    std::uint32_t preRollFrames = 0;
+    std::uint32_t simOnlyFrames = 0;
+};
+PoolsAtStart poolsAtStart(gpu::Context& ctx, gpu::ShaderLibrary& shaders, const char* project, bool simOnly) {
+    auto engine = std::make_unique<app::Engine>(app::EngineMode::Offline);
+    REQUIRE(engine->loadProject(project).has_value());
+    app::RenderSettings settings = engine->renderSettings();
+    app::RenderJob job(ctx, shaders, std::move(engine), settings, fs::path("."));
+    job.setSimOnlyPreRollForTest(simOnly);
+    PoolsAtStart out;
+    bool read = false;
+    job.setFrameHook([&](app::Engine&, const FrameTime&, rendering::SceneRenderer& renderer) -> Result<void> {
+        if (read) {
+            return {};
+        }
+        read = true;
+        rendering::ParticleRenderer& particles = renderer.particles();
+        for (std::size_t i = 0; i < particles.systems(); ++i) {
+            auto bytes = particles.readPoolBytes(i);
+            if (!bytes) {
+                return std::unexpected(bytes.error());
+            }
+            out.pools.push_back(std::move(*bytes));
+        }
+        return {};
+    });
+    REQUIRE(job.start().has_value());
+    REQUIRE(job.run().has_value());
+    out.preRollFrames = job.progress().preRollFrames;
+    out.simOnlyFrames = job.preRollSimOnlyFrames();
+    REQUIRE(read);
+    return out;
+}
+
+void checkSamePools(const PoolsAtStart& sim, const PoolsAtStart& full) {
+    REQUIRE(sim.pools.size() == full.pools.size());
+    REQUIRE_FALSE(sim.pools.empty());
+    for (std::size_t i = 0; i < sim.pools.size(); ++i) {
+        INFO("system " << i);
+        CHECK((sim.pools[i].particles == full.pools[i].particles));
+        CHECK((sim.pools[i].deadList == full.pools[i].deadList));
+        CHECK((sim.pools[i].aliveList == full.pools[i].aliveList));
+        CHECK((sim.pools[i].counters == full.pools[i].counters));
+        CHECK((sim.pools[i].history == full.pools[i].history));
+    }
+}
+
 struct Fixture {
     fs::path dir;
     fs::path previous;
@@ -164,6 +255,7 @@ struct Fixture {
         std::ofstream("burst.scene.json") << particleScene(false).dump(1);
         std::ofstream("both.scene.json") << particleScene(true).dump(1);
         std::ofstream("rocket.scene.json") << rocketScene().dump(1);
+        std::ofstream("field.scene.json") << fieldScene().dump(1);
     }
     ~Fixture() { fs::current_path(previous); }
 };
@@ -358,4 +450,40 @@ TEST_CASE("a pre-roll never starts on a frame an exact system emits on: a burst 
     CHECK(rolled.seamWarning.empty());
     CHECK((frame(f.dir / "range", 0) == frame(f.dir / "full", 78)));
     CHECK((frame(f.dir / "range", 2) == frame(f.dir / "full", 80)));
+}
+
+TEST_CASE("a simulate-only pre-roll leaves the particle pools a full pre-roll leaves, byte for byte",
+          "[gpu][render][particles][r4][adr2235][sim-only]") {
+    // ADR-2235: the pre-roll frames beyond max(ring, clouds, 1) run simulate-only -- the engine update, the field block,
+    // the spline table, the ADR-032 grid's step and the particle passes, no raster, clouds, post or readback. The
+    // particle compute reads nothing a frame draws, so the pools at the range's first frame -- the particle records, the
+    // dead and alive lists (slot layout and order), the counters and the trail history -- are the same bytes as a
+    // pre-roll that drew every frame. Three scenes: an intermittent emitter (exact, 25 frames), a burst plus a
+    // continuous emitter (statistical, one lifetime), and a field-driven system (a simulated grid, a velocity field and
+    // a noise spawn mask).
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    Fixture f("particle_preroll_sim_only");
+    writeRocketProject("rocket.json", 2.0, 2.5, 2.8, 2.9, "rocket");
+    writeProject("both.json", "both.scene.json", 1.1, 5.0, 5.1, "both");
+    {
+        const nlohmann::json j = {
+            {"format", "avgen-project"},
+            {"version", 4},
+            {"assets", {{"scene", {{"kind", "composition"}, {"path", "field.scene.json"}}}}},
+            {"render", {{"width", 128}, {"height", 72}, {"fps", 30}, {"start", 3.0}, {"end", 3.1}, {"output", "png"},
+                        {"path", "field"}}}};
+        std::ofstream("field.json") << j.dump(1);
+    }
+    for (const char* project : {"rocket.json", "both.json", "field.json"}) {
+        INFO(project);
+        const PoolsAtStart sim = poolsAtStart(*ctx, shaders, project, true);
+        const PoolsAtStart full = poolsAtStart(*ctx, shaders, project, false);
+        REQUIRE(ctx->errorCount() == 0);
+        CHECK(sim.preRollFrames == full.preRollFrames);
+        CHECK(sim.simOnlyFrames + 1 == sim.preRollFrames); // no clouds, no ring: one full frame, the rest sim-only
+        CHECK(full.simOnlyFrames == 0);
+        CHECK(sim.preRollFrames > 1);
+        checkSamePools(sim, full);
+    }
 }

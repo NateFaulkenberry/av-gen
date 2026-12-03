@@ -152,6 +152,13 @@ public:
     [[nodiscard]] std::size_t discardedInFlightPeak() const { return discardedPeak_; }
     [[nodiscard]] std::size_t discardedInFlightAtRangeStart() const { return discardedAtRangeStart_; }
     void setDiscardedInFlightLimitForTest(std::size_t limit) { discardedLimit_ = limit; }
+    // ADR-2235 (sim-only pre-roll): off plays every pre-roll frame through the whole renderer (the reference the test
+    // compares against; AVGEN_PREROLL_ALL_FULL=1 does the same from outside). How many frames of the last pre-roll ran
+    // simulate-only.
+    void setSimOnlyPreRollForTest(bool on) { simOnlyPreRoll_ = on; }
+    [[nodiscard]] std::uint32_t preRollSimOnlyFrames() const { return preRollSimOnlyFrames_; }
+    // The renderer, for a test that reads the particle pools at the range's start (through the frame hook).
+    [[nodiscard]] rendering::SceneRenderer& rendererForTest() { return *renderer_; }
     [[nodiscard]] const std::filesystem::path& outputPath() const { return output_; }
     [[nodiscard]] Engine& engine() { return *engine_; }
     // ADR-2206: the Draft treatments this render drew with ([] for a Full render), for the job's result metadata.
@@ -259,7 +266,7 @@ private:
     // ADR-1932: the temporal history's pre-roll -- the frames before the range that the ring reads, rendered on the
     // real renderer and discarded, so a render of a range draws its first frame with the history a play-through had.
     [[nodiscard]] Result<std::uint32_t> temporalPreRoll();
-    [[nodiscard]] Result<void> renderDiscarded();
+    [[nodiscard]] Result<void> renderDiscarded(bool simulateOnly = false);
     // ADR-2235: a discarded frame has no readback to throttle it, so nothing held the CPU back -- a 43-frame pre-roll
     // queued every frame on the GPU at once and the range's first readback waited behind all of them, past the
     // ring's 10 s timeout (Neon Dreams at 1080p: "readback ring: timed out waiting for frame 0"). Each discarded
@@ -268,6 +275,8 @@ private:
     static constexpr std::size_t kDiscardedInFlight = 2;
     std::deque<wgpu::Future> discardedInFlight_;
     std::size_t discardedLimit_ = 0;
+    bool simOnlyPreRoll_ = true;
+    std::uint32_t preRollSimOnlyFrames_ = 0;
     std::size_t discardedPeak_ = 0;
     std::size_t discardedAtRangeStart_ = 0;
     [[nodiscard]] Result<void> drainDiscarded();

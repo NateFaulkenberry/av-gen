@@ -959,22 +959,35 @@ Result<std::uint32_t> RenderJob::temporalPreRoll() {
         return 0u;
     }
     const double preStart = settings_.startSeconds - static_cast<double>(frames) / settings_.fps;
+    // ADR-2235 (sim-only pre-roll): only the last max(ring, clouds, 1) frames need the whole renderer -- the ring and the
+    // clouds' resolve are renderer history, and the last frame gives motion blur its previous camera. The frames before
+    // them are there for the particles alone, and the particle compute reads nothing the frame draws (no depth, no
+    // scene target: its inputs are the field block, the spline table, the ADR-032 grid and its own pools), so they run
+    // simulate-only: the engine update and the particle and grid steps, no raster, clouds, post or readback. The pools
+    // they leave are byte-identical to a full pre-roll's (test_particle_preroll_gpu). A scene with a portal pre-rolls
+    // in full (the portal's world has particles of its own). AVGEN_PREROLL_ALL_FULL=1 is the measurement arm.
+    const std::uint64_t fullTerm = std::max<std::uint64_t>({ring, clouds, 1});
+    const bool simAllowed = simOnlyPreRoll_ && !engine_->scene().portal.active() &&
+                            std::getenv("AVGEN_PREROLL_ALL_FULL") == nullptr;
+    const std::uint32_t simFrames =
+        simAllowed && frames > fullTerm ? static_cast<std::uint32_t>(frames - fullTerm) : 0u;
     const auto began = std::chrono::steady_clock::now();
     clock_->restartAt(frameInstant(preStart, settings_.fps, 0));
     engine_->seekSeconds(preStart);
     for (std::uint32_t i = 0; i < frames; ++i) {
-        if (auto r = renderDiscarded(); !r) {
+        if (auto r = renderDiscarded(i < simFrames); !r) {
             return std::unexpected(r.error());
         }
     }
+    preRollSimOnlyFrames_ = simFrames;
     if (auto r = drainDiscarded(); !r) {
         return std::unexpected(r.error());
     }
     preRollFrames_ = frames;
     preRollSeconds_ = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
     log::info("render: temporal pre-roll -- {} frame(s) from {:.3f}s in {:.1f}s, so the history at {:.3f}s is a "
-              "play-through's (ring {}, clouds {}, particles {})",
-              frames, preStart, preRollSeconds_, settings_.startSeconds, ring, clouds, particles);
+              "play-through's (ring {}, clouds {}, particles {}; {} simulate-only)",
+              frames, preStart, preRollSeconds_, settings_.startSeconds, ring, clouds, particles, simFrames);
     return frames;
 }
 
@@ -990,7 +1003,7 @@ std::uint64_t RenderJob::playHistoryFrames() const {
     return static_cast<std::uint64_t>(std::floor(settings_.startSeconds * settings_.fps + 1.0e-6));
 }
 
-Result<void> RenderJob::renderDiscarded() {
+Result<void> RenderJob::renderDiscarded(bool simulateOnly) {
     const FrameTime time = engine_->tick(*clock_);
     engine_->setViewport(settings_.width, settings_.height);
     engine_->update(time);
@@ -999,8 +1012,11 @@ Result<void> RenderJob::renderDiscarded() {
                                                     engine_->barPhase()};
     wgpu::CommandEncoder encoder = context_.device().CreateCommandEncoder();
     const gpu::TargetView target{ldrView_, wgpu::TextureFormat::RGBA8Unorm, settings_.width, settings_.height};
-    if (auto r = renderer_->render(encoder, engine_->scene(), time, target, &shaderInputs); !r) {
-        return r;
+    renderer_->setSimulateOnly(simulateOnly); // ADR-2235: the particle-only pre-roll frames draw nothing
+    auto rendered = renderer_->render(encoder, engine_->scene(), time, target, &shaderInputs);
+    renderer_->setSimulateOnly(false);
+    if (!rendered) {
+        return rendered;
     }
     wgpu::CommandBuffer commands = encoder.Finish();
     context_.queue().Submit(1, &commands);
