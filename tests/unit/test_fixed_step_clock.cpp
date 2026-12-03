@@ -15,7 +15,7 @@
 using namespace avgen;
 
 namespace {
-// ADR-2235: where frame f of a clock started at `start` must be -- on the film's frame grid when the start is on it.
+// ADR-2383: where frame f of a clock started at `start` must be -- on the film's frame grid when the start is on it.
 double expected(double start, double fps, int f) {
     const double n = std::round(start * fps);
     return std::abs(start * fps - n) <= 1.0e-6 ? (n + f) / fps : start + static_cast<double>(f) / fps;
@@ -65,7 +65,7 @@ TEST_CASE("a seek or a restart leaves the render's clock stepping exactly 1/fps"
     CHECK(clock.tick().deltaTime == 1.0 / 60.0);
 }
 
-TEST_CASE("a clock started on the frame grid steps on the film's own instants", "[time][clock][adr2235]") {
+TEST_CASE("a clock started on the frame grid steps on the film's own instants", "[time][clock][adr2383]") {
     // A pre-roll for a range at 2.8 s, 25 frames back: its start is 2.8 - 25/30 = 1.9666666666666663, a hair below
     // frame 59's 1.9666666666666666. Stepped as start + k/fps it read the timeline 1 ulp early on 22 of 30 frames -- at
     // "2.0 s" 1.9999999999999998, where a step key at 2.0 has not switched yet and floor(300 t) is 599, not 600: the

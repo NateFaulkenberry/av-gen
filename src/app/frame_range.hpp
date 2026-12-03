@@ -60,7 +60,7 @@ struct FrameRange {
     // Frame f's time. `FixedStepClock` is the thing that actually drives a render and it only walks
     // forward from `restartAt`, so this is the answer to "what time IS frame f" for a caller that
     // needs to know out of order -- a progress line, a test, a resumed range. It is the same
-    // expression the clock uses (`core/time.cpp`), written once here so the two cannot drift.
+    // expression the clock uses: both call `frameInstant` (core/time, ADR-2383), so the two cannot drift.
     [[nodiscard]] double timeOf(std::uint64_t index) const;
 
     [[nodiscard]] Result<void> validate() const;
