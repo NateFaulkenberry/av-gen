@@ -303,6 +303,14 @@ public:
 
     // Blocking readback of a pool's counters (tests and tools only; waits for the GPU).
     [[nodiscard]] Result<ParticleCounts> readCounts(std::size_t systemIndex);
+    // ADR-2235 (sim-only pre-roll): a system's whole pool state, byte for byte -- the particle records, the dead list,
+    // the alive list (its slot order), the counters (counts and draw args) and the trail history. Diagnostic/test only
+    // (one synchronous readback per buffer). `systems` is how many pools exist.
+    struct PoolBytes {
+        std::vector<std::uint8_t> particles, deadList, aliveList, counters, history;
+    };
+    [[nodiscard]] Result<PoolBytes> readPoolBytes(std::size_t systemIndex);
+    [[nodiscard]] std::size_t systems() const { return pools_.size(); }
     // The indirect draw arguments the last compaction wrote: {billboard, ribbon} x
     // {vertexCount, instanceCount, firstVertex, firstInstance} (tests and tools only).
     [[nodiscard]] Result<std::array<std::uint32_t, 8>> readDrawArgs(std::size_t systemIndex);

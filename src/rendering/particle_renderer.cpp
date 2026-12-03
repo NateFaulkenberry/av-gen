@@ -598,10 +598,10 @@ void ParticleRenderer::ensurePool(std::size_t index, std::uint32_t capacity, std
     // CopySrc: readParticles (tests and tools) copies the pool out; no frame path reads it that way.
     pool.particles = buffer("particles-pool", static_cast<std::uint64_t>(capacity) * kParticleStride,
                             kStorage | wgpu::BufferUsage::CopySrc);
-    pool.deadList = buffer("particles-dead", listBytes, kStorage);
+    pool.deadList = buffer("particles-dead", listBytes, kStorage | wgpu::BufferUsage::CopySrc); // readPoolBytes (ADR-2235)
     pool.counters = buffer("particles-counters", kCountersBytes,
                            kStorage | wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::Indirect);
-    pool.aliveList = buffer("particles-alive", listBytes, kStorage);
+    pool.aliveList = buffer("particles-alive", listBytes, kStorage | wgpu::BufferUsage::CopySrc); // readPoolBytes (ADR-2235)
     pool.scratch = buffer("particles-scratch", scratchBytes, kStorage);
     // The history ring is the trail's whole cost: capacity * points * 16 bytes. A one-entry stub
     // keeps the bind group valid when the system has no trails, so trails really are free when off.
@@ -1617,6 +1617,33 @@ Result<ParticleCounts> ParticleRenderer::readCounts(std::size_t systemIndex) {
     std::uint32_t words[4];
     std::memcpy(words, bytes->data(), sizeof(words));
     return ParticleCounts{words[1], words[0]};
+}
+
+Result<ParticleRenderer::PoolBytes> ParticleRenderer::readPoolBytes(std::size_t systemIndex) {
+    if (systemIndex >= pools_.size() || !pools_[systemIndex].particles) {
+        return fail("particle system {} has no pool", systemIndex);
+    }
+    const Pool& pool = pools_[systemIndex];
+    PoolBytes out;
+    const auto read = [&](const wgpu::Buffer& buffer, std::vector<std::uint8_t>& into) -> Result<void> {
+        if (!buffer) {
+            return {};
+        }
+        auto bytes = gpu::readBuffer(context_, buffer, 0, buffer.GetSize());
+        if (!bytes) {
+            return std::unexpected(bytes.error());
+        }
+        into = std::move(*bytes);
+        return {};
+    };
+    for (auto [buffer, into] : {std::pair{&pool.particles, &out.particles}, std::pair{&pool.deadList, &out.deadList},
+                                std::pair{&pool.aliveList, &out.aliveList}, std::pair{&pool.counters, &out.counters},
+                                std::pair{&pool.history, &out.history}}) {
+        if (auto r = read(*buffer, *into); !r) {
+            return std::unexpected(r.error());
+        }
+    }
+    return out;
 }
 
 Result<std::array<std::uint32_t, 8>> ParticleRenderer::readDrawArgs(std::size_t systemIndex) {
