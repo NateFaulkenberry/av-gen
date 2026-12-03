@@ -1,6 +1,7 @@
 #include "core/time.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace avgen {
 
@@ -29,7 +30,21 @@ void RealtimeClock::seek(double renderTime) {
 }
 
 FixedStepClock::FixedStepClock(double fps, double startTime) : fps_(fps), startTime_(startTime) {
-    current_.renderTime = startTime;
+    setStart(startTime);
+    current_.renderTime = startTime_;
+}
+
+void FixedStepClock::setStart(double renderTime) {
+    const double frames = renderTime * fps_;
+    const double nearest = std::round(frames);
+    onGrid_ = std::abs(frames - nearest) <= 1.0e-6;
+    gridFrame_ = static_cast<std::int64_t>(nearest);
+    startTime_ = onGrid_ ? static_cast<double>(gridFrame_) / fps_ : renderTime;
+}
+
+double FixedStepClock::instant(std::uint64_t k) const {
+    return onGrid_ ? static_cast<double>(gridFrame_ + static_cast<std::int64_t>(k)) / fps_
+                   : startTime_ + static_cast<double>(k) / fps_;
 }
 
 FrameTime FixedStepClock::tick() {
@@ -45,7 +60,7 @@ FrameTime FixedStepClock::tick() {
     // 0 drifted up to 114 m from a seek or a trace of the same film, which all step exactly 1/fps
     // (ADR-990).
     current_.deltaTime = 1.0 / fps_;
-    current_.renderTime = startTime_ + static_cast<double>(current_.frameIndex) / fps_;
+    current_.renderTime = instant(current_.frameIndex);
     return current_;
 }
 
@@ -55,9 +70,9 @@ void FixedStepClock::restartAt(double renderTime) {
 }
 
 void FixedStepClock::seek(double renderTime) {
-    startTime_ = renderTime;
+    setStart(renderTime);
     current_.frameIndex = 0;
-    current_.renderTime = renderTime;
+    current_.renderTime = startTime_;
     current_.deltaTime = 0.0;
     started_ = true;
 }

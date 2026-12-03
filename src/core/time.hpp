@@ -71,15 +71,23 @@ public:
     FrameTime tick() override;
     [[nodiscard]] FrameTime current() const override { return current_; }
     void seek(double renderTime) override;
-    // Like seek, but the *next* tick returns `renderTime` itself with frame index 0 (offline
-    // renders: frame f is at start + f / fps).
+    // Like seek, but the *next* tick returns the start itself with frame index 0 (offline renders: frame f is at
+    // start + f / fps, on the film's frame grid when the start is on it -- `instant`).
     void restartAt(double renderTime);
     [[nodiscard]] double fps() const { return fps_; }
 
 private:
+    // ADR-2235: the instant of the k-th frame after the start. A start on the film's frame grid (start * fps within 1e-6
+    // of a whole frame N) is stepped on that grid -- (N + k) / fps, the very double a render from 0 gives frame N + k --
+    // so a range or a pre-roll that begins mid-film reads the timeline at bit-identical instants (a step key, the
+    // floor(rate * t) spawn count). Off the grid it is start + k / fps, as ADR-990 had it. From 0 the two are the same.
+    [[nodiscard]] double instant(std::uint64_t k) const;
+    void setStart(double renderTime);
     FrameTime current_{};
     double fps_;
     double startTime_;
+    std::int64_t gridFrame_ = 0;
+    bool onGrid_ = true;
     bool started_ = false;
 };
 
