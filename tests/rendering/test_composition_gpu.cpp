@@ -805,6 +805,10 @@ TEST_CASE("a frame rendered offline matches the same frame rendered live",
         auto engine = std::make_unique<app::Engine>(app::EngineMode::Offline);
         REQUIRE(engine->loadProject("show.json").has_value());
         app::RenderSettings settings = engine->renderSettings();
+        // ADR-2235: the orb's sparks are a standing emitter, so a job from 1.0 s pre-rolls them -- and the encode path
+        // below draws the seeked second without one. What this compares is the two encode paths, so the job is the
+        // seeked second too.
+        settings.preRoll = false;
         app::RenderJob job(*ctx, shaders, std::move(engine), settings, fs::path("."));
         REQUIRE(job.start().has_value());
         REQUIRE(job.run().has_value());
