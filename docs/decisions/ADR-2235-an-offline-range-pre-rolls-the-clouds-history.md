@@ -140,21 +140,9 @@ it gets therefore depends on the pool's whole history.
 - Scenes without particles alive at the start pay nothing.
 - Per-frame cost is unchanged.
 
-**The render clock runs on the film's frame grid.**
-- The problem: a pre-roll start is `start - frames/fps`, which lands a hair off the frame-grid instant a render from
-  0 gives that frame. The rocket's 2.8 s range, 25 frames back, starts at 1.9666666666666663 against frame 59's
-  1.9666666666666666.
-- `FixedStepClock` stepped `start + k/fps`. That read the timeline 1 ulp early on 22 of 30 frames. At "2.0 s" it read
-  1.9999999999999998, where:
-  - a step key at 2.0 has not switched yet;
-  - `floor(300·t)` is 599, not 600.
-  So the spawns differed from the full render's.
-- The rule: a start within 1e-6 frames of the grid now steps `(N + k)/fps`. That is the same double a render from 0
-  gives frame N + k.
-- An off-grid start keeps ADR-990's `start + k/fps`.
-- Renders from 0 are unchanged bit for bit, because N is 0.
-- Mid-film ranges and seeks change in the last bits, toward the render from 0.
-- Tested in `test_fixed_step_clock.cpp` `[adr2235]`.
+**The render clock runs on the film's frame grid.** The rocket's range needed the clock to read the timeline at a
+render from 0's instants. That is its own decision, ADR-2383: `frameInstant`, which `FixedStepClock` and
+`FrameRange::timeOf` share.
 
 **The discarded-frame throttle.**
 - The problem: a discarded frame has no readback to hold the CPU back. A 43-frame pre-roll queued all of its frames
@@ -165,6 +153,19 @@ it gets therefore depends on the pool's whole history.
 - Tested in the ADR-1932 range test: the peak is 2, none is in flight at the range's first frame, and a cap of 1
   bounds the peak to 1.
 - Proven at size by the E gate: 18 of 18 1080p and 12 of 12 4K Neon Dreams range starts exit 0.
+
+**A job and a synchronous render of the same mid-film second now differ wherever the scene has a standing emitter**
+(or clouds, or any history the pre-roll fills). The job pre-rolls. These user-facing paths draw the seeked second
+without a pre-roll, so their particles are the ADR-360 seek state, which is not the film's:
+
+- the editor viewport after a scrub or seek (the live renderer);
+- `avgen --headless --capture` / the benchmark loop with `--range S:` (`Application`, which seeks to the range
+  start and plays its frames, then captures the last);
+- `--live-capture` and the live profile run (`live_profile_run.cpp`);
+- director stills (`director_stills.cpp`), which render a scratch composition at t.
+
+These paths pre-roll and match the film: `--render`, `render.start`, and `render.capture {history: seek}` (all
+`RenderJob`). `render.capture {history: play}` renders from 0, so it is the film.
 
 **Tests that compare a job with a seeked render** opt out with `preRoll = false`: the render-job readback, EXR and
 composition encode-path tests. The orb scene's sparks are a standing emitter, so a mid-film job pre-rolls them. Those
