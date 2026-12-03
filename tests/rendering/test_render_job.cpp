@@ -97,6 +97,10 @@ app::RenderSettings smallSettings(const fs::path& out) {
     s.endSeconds = 1.5;
     s.outputPath = out;
     s.encoderThreads = 2;
+    // ADR-2235: the orb's sparks are a standing emitter, so a range from 0.5 s would pre-roll them, and the tests here
+    // check the job's readback and file paths against a synchronous render of the SEEKED second (renderToImage after
+    // seekSeconds). The pre-roll is tested where it is the subject (test_temporal_preroll_gpu, test_particle_preroll_gpu).
+    s.preRoll = false;
     return s;
 }
 

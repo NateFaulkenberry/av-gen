@@ -127,11 +127,48 @@ it gets therefore depends on the pool's whole history.
   - the job result's `preRoll` is `"skipped"`;
   - otherwise the result carries `{frames, seconds}`.
 
-**Cost.**
-- Neon Dreams: 88 systems, longest live lifetime 4.4 s, so 133 frames. That is about 40–65 s per range start and per
-  seek capture.
+**Cost.** Measured in the E gate on Neon Dreams, the pre-roll's own time per range start:
+
+| View | Pre-roll frames | 1080p | 4K |
+|---|---|---|---|
+| establish (20.0 s) | 312 | 121 s | 362 s |
+| quay (32.5 s) | 161 | 46 s | 134 s |
+| reveal (58.97 s) | 133 | 53 s | 188 s |
+
+- The settle step makes establish the long one. Its run walks back to 9.6 s.
+- The clouds alone (part 1) are 43 frames.
 - Scenes without particles alive at the start pay nothing.
 - Per-frame cost is unchanged.
+
+**The render clock runs on the film's frame grid.**
+- The problem: a pre-roll start is `start - frames/fps`, which lands a hair off the frame-grid instant a render from
+  0 gives that frame. The rocket's 2.8 s range, 25 frames back, starts at 1.9666666666666663 against frame 59's
+  1.9666666666666666.
+- `FixedStepClock` stepped `start + k/fps`. That read the timeline 1 ulp early on 22 of 30 frames. At "2.0 s" it read
+  1.9999999999999998, where:
+  - a step key at 2.0 has not switched yet;
+  - `floor(300·t)` is 599, not 600.
+  So the spawns differed from the full render's.
+- The rule: a start within 1e-6 frames of the grid now steps `(N + k)/fps`. That is the same double a render from 0
+  gives frame N + k.
+- An off-grid start keeps ADR-990's `start + k/fps`.
+- Renders from 0 are unchanged bit for bit, because N is 0.
+- Mid-film ranges and seeks change in the last bits, toward the render from 0.
+- Tested in `test_fixed_step_clock.cpp` `[adr2235]`.
+
+**The discarded-frame throttle.**
+- The problem: a discarded frame has no readback to hold the CPU back. A 43-frame pre-roll queued all of its frames
+  on the GPU at once, and the range's first readback waited behind them past its 10 s timeout. Neon Dreams at 1080p
+  exited 7.
+- `RenderJob::renderDiscarded` now keeps at most 2 in flight.
+- The pre-roll and the ADR-2159 Play history drain before the range's first frame.
+- Tested in the ADR-1932 range test: the peak is 2, none is in flight at the range's first frame, and a cap of 1
+  bounds the peak to 1.
+- Proven at size by the E gate: 18 of 18 1080p and 12 of 12 4K Neon Dreams range starts exit 0.
+
+**Tests that compare a job with a seeked render** opt out with `preRoll = false`: the render-job readback, EXR and
+composition encode-path tests. The orb scene's sparks are a standing emitter, so a mid-film job pre-rolls them. Those
+tests check I/O against a seek, not the pre-roll.
 
 ## Consequences
 
