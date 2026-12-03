@@ -1,6 +1,7 @@
 #include "app/frame_range.hpp"
 
 #include "core/log.hpp"
+#include "core/time.hpp"
 
 #include <fmt/format.h>
 
@@ -33,7 +34,7 @@ std::uint64_t FrameRange::frameCount(double resolvedEndSeconds) const {
 }
 
 double FrameRange::timeOf(std::uint64_t index) const {
-    return startSeconds + static_cast<double>(index) / fps;
+    return frameInstant(startSeconds, fps, index); // ADR-2383: the clock's own spelling
 }
 
 Result<void> FrameRange::validate() const {

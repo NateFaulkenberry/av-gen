@@ -9,6 +9,7 @@
 #include "app/frame_range.hpp"
 
 #include "app/render_settings.hpp"
+#include "core/time.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -328,4 +329,29 @@ TEST_CASE("A sequence of scene-linear frames hashes its floats, not its bytes", 
     const auto& hashes = driver.frameHashes();
     REQUIRE(hashes.size() == 4);
     CHECK(std::set<std::uint64_t>(hashes.begin(), hashes.end()).size() == 4);
+}
+
+TEST_CASE("a frame range and the render's clock name the same instant for every frame", "[frame-range][clock][adr2383]") {
+    // ADR-2383: FrameRange::timeOf promises the clock's own expression; both go through frameInstant. On the grid (a
+    // pre-roll's start, 2.8 - 25/30, a hair below frame 59) and off it (0.0125 s), at an integral and an NTSC rate.
+    for (const double fps : {30.0, 29.97}) {
+        for (const double start : {2.8 - 25.0 / 30.0, 0.0125, 0.0, 10.0}) {
+            app::FrameRange range;
+            range.fps = fps;
+            range.startSeconds = start;
+            FixedStepClock clock(fps);
+            clock.restartAt(start);
+            INFO("fps " << fps << " start " << start);
+            for (std::uint64_t k = 0; k < 600; ++k) {
+                REQUIRE(clock.tick().renderTime == range.timeOf(k));
+            }
+        }
+    }
+    // the grid rule is live in both: the pre-roll start lands on frame 59's double, not on start + 0/fps
+    app::FrameRange preRoll;
+    preRoll.fps = 30.0;
+    preRoll.startSeconds = 2.8 - 25.0 / 30.0;
+    CHECK(preRoll.timeOf(0) == 59.0 / 30.0);
+    CHECK(preRoll.timeOf(0) != 2.8 - 25.0 / 30.0);
+    CHECK(preRoll.timeOf(1) == 2.0);
 }
