@@ -131,7 +131,7 @@ TEST_CASE("App state: degraded comes from the asset report, with the reason for 
     CHECK(s.unresolved[1].reason == "undecodable");
     REQUIRE(s.issues.size() == 3);
     CHECK(s.issues[0] == "audio: song.wav (not found)");
-    CHECK(s.issues[1] == "environment: sky.exr (cannot be read: not an EXR)");
+    CHECK(s.issues[1] == "environment: sky.exr (can't be read: not an EXR)");
     CHECK(s.issues[2] == "stem: ../x/bass.wav (not allowed)");
     REQUIRE(hasBanner(s, BannerKind::Degraded));
     CHECK_THAT(s.banners.back().text, ContainsSubstring("3 files are missing"));
@@ -453,4 +453,25 @@ TEST_CASE("App state: free-text open warnings are warnings, not missing files", 
     facts.degradedDismissed = true; // Dismiss hides it for the session, as it does the degraded banner
     s = deriveAppState(infoOpen(), facts);
     CHECK_FALSE(hasBanner(s, BannerKind::Warnings));
+}
+
+TEST_CASE("App state: a missing file the report lists is not repeated by the engine's own warning for it",
+          "[studio][app_state]") {
+    const json unresolved = json::array({broken("audio", "audio/song.wav", "missing"),
+                                         broken("environment", "sky.hdr", "undecodable", "not an HDR image")});
+    OpenRecord open;
+    open.file = "/p/Tide Garden/Tide Garden.json";
+    open.warnings = {"audio: cannot open '/p/Tide Garden/audio/song.wav': No such file or directory",
+                     "environment: 'sky.hdr' is not an HDR (Radiance .hdr) image",
+                     "audio: another file.wav could not be decoded", // same prefix, a different file
+                     "route 29 does nothing"};
+    StudioFacts facts;
+    facts.lastOpen = open;
+    const AppState s = deriveAppState(infoWithReport("ok", unresolved), facts);
+    REQUIRE(s.issues.size() == 4);
+    CHECK(s.issues[0] == "audio: audio/song.wav (not found)");
+    CHECK(s.issues[1] == "environment: sky.hdr (can't be read: not an HDR image)");
+    CHECK(s.issues[2] == "audio: another file.wav could not be decoded");
+    CHECK(s.issues[3] == "route 29 does nothing");
+    CHECK(s.warnings.size() == 4); // the open's own list is untouched
 }

@@ -84,7 +84,7 @@ std::vector<AssetItem> itemsOf(const json& project, const char* key) {
 std::string unresolvedLine(const AssetItem& u) {
     std::string line = (u.kind.empty() ? std::string("file") : u.kind) + ": " + u.path;
     std::string why = u.reason == "missing"       ? "not found"
-                      : u.reason == "undecodable" ? "cannot be read"
+                      : u.reason == "undecodable" ? "can't be read"
                       : u.reason == "refused"     ? "not allowed"
                                                   : u.reason;
     // "missing" already says it; the loader's words add something only for the other reasons.
@@ -95,6 +95,20 @@ std::string unresolvedLine(const AssetItem& u) {
         line += " (" + why + ")";
     }
     return line;
+}
+
+// The prefix the engine's loader puts on a free-text warning about a reference of this kind; empty when it has none.
+const char* warningPrefix(const std::string& kind) {
+    if (kind == "audio" || kind == "audioClip") {
+        return "audio: ";
+    }
+    if (kind == "scene") {
+        return "scene: ";
+    }
+    if (kind == "environment") {
+        return "environment: ";
+    }
+    return "";
 }
 
 // The asset root's own sentence when it is not ok, in plain words.
@@ -112,6 +126,14 @@ std::string rootSentence(const std::string& state) {
 }
 
 } // namespace
+
+bool coveredByUnresolved(const std::string& warning, const std::vector<AssetItem>& unresolved) {
+    return std::ranges::any_of(unresolved, [&](const AssetItem& u) {
+        const std::string prefix = warningPrefix(u.kind);
+        return !prefix.empty() && !u.path.empty() && warning.starts_with(prefix) &&
+               warning.find(u.path, prefix.size()) != std::string::npos;
+    });
+}
 
 AppState deriveAppState(const json& info, const StudioFacts& facts) {
     AppState s;
@@ -175,7 +197,7 @@ AppState deriveAppState(const json& info, const StudioFacts& facts) {
             s.warnings = facts.lastOpen->warnings;
         }
         for (const std::string& w : s.warnings) {
-            if (std::ranges::find(s.issues, w) == s.issues.end()) {
+            if (std::ranges::find(s.issues, w) == s.issues.end() && !coveredByUnresolved(w, s.unresolved)) {
                 s.issues.push_back(w);
             }
         }

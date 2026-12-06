@@ -48,6 +48,11 @@ struct AssetItem {
     std::string message; // unresolved only: the loader's own words
 };
 
+// True when `warning` is the engine's free-text line for a reference that `unresolved` already lists: it opens with the
+// loader's own prefix for that kind ("audio: ", "scene: ", "environment: ") and names the reference's path. Anything
+// else is a different warning and stays (A1b follow-up: a missing file showed twice).
+[[nodiscard]] bool coveredByUnresolved(const std::string& warning, const std::vector<AssetItem>& unresolved);
+
 // The answer to the last project open Studio made (`project.open`, or the local load the legacy menus use).
 struct OpenRecord {
     std::filesystem::path file;          // what was asked for

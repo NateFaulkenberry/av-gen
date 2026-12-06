@@ -72,7 +72,9 @@ OverviewModel buildOverview(const AppState& state, const json& ps, const std::fi
             for (const json& line : *w) {
                 // The open's warnings (state.issues) and the project state's warnings are the engine's one list
                 // seen twice; a line already shown is not shown again (owner report, 2026-11-30).
-                if (line.is_string() && std::ranges::find(m.attention, line.get<std::string>()) == m.attention.end()) {
+                // And a line the structured report already covers (same kind, same path) is not shown twice.
+                if (line.is_string() && std::ranges::find(m.attention, line.get<std::string>()) == m.attention.end() &&
+                    !coveredByUnresolved(line.get<std::string>(), state.unresolved)) {
                     m.attention.push_back(line.get<std::string>());
                 }
             }
