@@ -1395,6 +1395,7 @@ private:
     // audio or the controls changed re-records, a base or a key changed only re-composes. Live: the composition reads
     // the live ground. Called before every frame's entity step and before a seek's replay.
     void refreshTileMotion();
+    void refreshCrowdMotion();
     struct TileRouteRecord {
         std::uint64_t key = 0;
         double rate = 60.0;
@@ -1410,6 +1411,8 @@ private:
     };
     TileRouteRecord tileRouteRecord_;
     std::uint64_t tileMotionComposedKey_ = 0;
+    std::uint64_t crowdSeriesKey_ = 0;                    // ADR-2225: refreshCrowdMotion's last result
+    const scene::Composition* crowdSeriesComp_ = nullptr;
     // Shared by loadComposition and setCompositionJson: detach, swap, attach, reapply.
     [[nodiscard]] Result<void> installComposition(std::unique_ptr<scene::Composition> composition);
     void installController(std::unique_ptr<scene::SceneController> controller);

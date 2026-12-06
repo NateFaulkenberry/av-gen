@@ -31,6 +31,7 @@
 #include <glm/glm.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -105,6 +106,17 @@ struct AgentPose {
     double activityStart = 0.0;        // when the activity began (the cross-fade's start)
 };
 
+// ADR-2225 amendment (B3b part 2): what a group's parameters say at a step. The crowd is a function of these like it is of
+// the block, so each is a pure function of the step: the engine samples them on the 1/60 grid (base, timeline tracks and,
+// from the recorder, routes), never from the frame being drawn.
+struct GroupInput {
+    float speedScale = 1.0f; // multiplies the group's cruise speeds; 0.5..1.5, snapped to kSpeedScaleQuantum
+};
+inline constexpr float kSpeedScaleMin = 0.5f;
+inline constexpr float kSpeedScaleMax = 1.5f;
+inline constexpr float kSpeedScaleQuantum = 0.05f; // 21 levels, 1.0 among them: the walking rate takes few values (ADR-2116 sharing)
+[[nodiscard]] float quantiseSpeedScale(float scale);
+
 struct StepStats {
     double microseconds = 0.0; // thread CPU of the last step
     std::uint32_t pathQueries = 0;
@@ -140,6 +152,13 @@ public:
     // What the checkpoints were taken under: the block, the agents, the surface.
     [[nodiscard]] std::uint64_t inputKey() const { return inputKey_; }
 
+    // The group inputs (`fn(group, step)`). `key` says what they are a function of: a different key drops the
+    // checkpoints and starts again from step 0, because states taken under other inputs are not the states these
+    // inputs would give. Null (the default): every input at its neutral value.
+    using InputFn = std::function<GroupInput(int group, std::int64_t step)>;
+    void setInputs(InputFn fn, std::uint64_t key);
+    [[nodiscard]] std::uint64_t inputsKey() const { return inputsKey_; }
+
     [[nodiscard]] const StepStats& lastStep() const { return lastStep_; }
     [[nodiscard]] std::size_t checkpointCount() const { return checkpoints_.size(); }
     [[nodiscard]] std::size_t checkpointBytes() const;
@@ -169,6 +188,7 @@ private:
     [[nodiscard]] glm::vec2 clearOfStatics(glm::vec2 p, float body) const;
     [[nodiscard]] glm::vec2 preferredVelocity(std::size_t i);
     void recordCheckpoint();
+    [[nodiscard]] float cruiseOf(std::size_t i) const;
 
     CrowdDesc desc_;
     std::vector<AgentInit> agents_;
@@ -179,6 +199,9 @@ private:
     CrowdState state_;
     std::map<std::int64_t, CrowdState> checkpoints_;
     std::uint64_t inputKey_ = 0;
+    InputFn inputFn_;
+    std::uint64_t inputsKey_ = 0;
+    std::vector<float> speedScale_; // per group, this step's (quantised) scale; transient, derived from the step
     bool checkpointsOn_ = true;
     int threads_ = 1;
     StepStats lastStep_;

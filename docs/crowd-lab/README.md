@@ -101,6 +101,10 @@ The crowd block can ask for a navigation mesh instead of the terrain's grid:
 - The direction switches when the admitted side is clear, or after `slice` seconds when someone is waiting.
 - The portal line is green, with a tick showing which way it admits.
 
+## Crowd parameters (ADR-2225 amendment)
+
+Each crowd name has parameters `crowds/<group>/...`. `look`, `sway`, `lag` and `lookTarget` pose the members (ADR-2117). `speedScale` (0.5 to 1.5, snapped to 0.05) multiplies the group's cruise speeds, and steers the simulation: offline it is the base plus the timeline's tracks sampled on the 1/60 grid, so a seek equals a play. A route whose chain integrates onto one is refused at bind, with a message; a smoothing route is not. `tests/unit/test_crowd_params.cpp`.
+
 ## The crowd block
 
 A scene's navigated crowd is its top-level `crowd` object. It is document data, read by `crowd::crowdFromJson` (`src/crowd/crowd_desc.cpp`). Every key is optional unless marked, and unknown top-level keys are refused.

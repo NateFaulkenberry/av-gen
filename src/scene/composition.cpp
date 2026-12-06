@@ -3987,6 +3987,7 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
     // fixed 1/60 grid whatever step the entity replay uses (ADR-2239: `step` is the play's frame grid). It keeps its own checkpoints (it reads no entity, no bus and no route); the day
     // it reads an entity, or an entity reads it, it joins the hooks below -- the mixed-scene test in
     // tests/unit/test_crowd_world.cpp ("crowd lab 804") is what holds the two seeks equal until then.
+    syncCrowdInputs();
     crowd_.advanceTo(seconds);
     staging_.reset(&entityWorld_, &params);
     seekPlacementLive_ = false;
@@ -9233,8 +9234,82 @@ void Composition::installCrowd() {
     }
     crowd_.configure(crowdDesc_, std::move(agents), use);
     crowdSurface_ = std::move(surface);
+    syncCrowdInputs();
     log::info("crowd: {} agent(s) in {} group(s), surface {}, input key {:016x}", crowd_.size(),
               crowdDesc_.groups.size(), use != nullptr ? nav::navBackendName(use->backend()) : "none", crowd_.inputKey());
+}
+
+std::vector<params::IParameter*> Composition::crowdSimulationParameters() const {
+    std::vector<params::IParameter*> out;
+    for (const CrowdParams& c : crowds_) {
+        if (c.speedScale != nullptr) {
+            out.push_back(c.speedScale);
+        }
+    }
+    return out;
+}
+
+void Composition::setCrowdSeries(std::shared_ptr<const ParamSeries> series) {
+    crowdSeries_ = std::move(series);
+    syncCrowdInputs();
+}
+
+// ADR-2225 amendment: what the crowd's inputs are a function of, and the function. Offline a group's scale at step k is
+// its base (or, where the timeline moves it, the series' sample k); live it is this frame's final, there being no seek.
+// The key is what the checkpoints are valid under: the bases and the series' own key.
+void Composition::syncCrowdInputs() {
+    if (crowd_.empty()) {
+        return;
+    }
+    std::uint64_t key = crowdLive_ ? 0x11feull : 0x0ff1ull;
+    const auto mix = [&key](std::uint64_t v) { key ^= v + 0x9e3779b97f4a7c15ull + (key << 6) + (key >> 2); };
+    std::vector<const CrowdParams*> byGroup(crowdDesc_.groups.size(), nullptr);
+    for (std::size_t g = 0; g < crowdDesc_.groups.size(); ++g) {
+        for (const CrowdParams& c : crowds_) {
+            if (c.name == crowdDesc_.groups[g].name) {
+                byGroup[g] = &c;
+            }
+        }
+        if (byGroup[g] != nullptr && byGroup[g]->speedScale != nullptr) {
+            mix(std::bit_cast<std::uint32_t>(byGroup[g]->speedScale->baseComponent(0)));
+        }
+    }
+    if (crowdLive_) {
+        crowd_.setInputs(
+            [byGroup](int g, std::int64_t) {
+                crowd::GroupInput in;
+                const CrowdParams* c = byGroup[static_cast<std::size_t>(g)];
+                if (c != nullptr && c->speedScale != nullptr) {
+                    in.speedScale = c->speedScale->value();
+                }
+                return in;
+            },
+            key);
+        return;
+    }
+    const std::shared_ptr<const ParamSeries> series = crowdSeries_;
+    if (series != nullptr) {
+        mix(series->key);
+    }
+    crowd_.setInputs(
+        [byGroup, series](int g, std::int64_t step) {
+            crowd::GroupInput in;
+            const CrowdParams* c = byGroup[static_cast<std::size_t>(g)];
+            if (c == nullptr || c->speedScale == nullptr) {
+                return in;
+            }
+            in.speedScale = c->speedScale->baseComponent(0);
+            if (series != nullptr) {
+                for (const auto& [q, values] : series->values) {
+                    if (q == c->speedScale && !values.empty()) {
+                        const auto k = static_cast<std::size_t>(std::max<std::int64_t>(step, 0));
+                        in.speedScale = values[std::min(k, values.size() - 1)];
+                    }
+                }
+            }
+            return in;
+        },
+        key);
 }
 
 void Composition::driveNavigatedCrowd(double seconds) {
@@ -9243,6 +9318,7 @@ void Composition::driveNavigatedCrowd(double seconds) {
     if (crowd_.empty() || params_ == nullptr) {
         return;
     }
+    syncCrowdInputs();
     crowd_.advanceTo(seconds);
     const crowd::CrowdState& st = crowd_.state();
     for (std::size_t i = 0; i < crowd_.size(); ++i) {
@@ -9361,7 +9437,7 @@ void Composition::driveNavigatedCrowd(double seconds) {
 
 void Composition::registerCrowdParameters(params::ParameterSet& params) {
     for (const CrowdParams& c : crowds_) {
-        for (const char* leaf : {"look", "sway", "lag", "lookTarget"}) {
+        for (const char* leaf : {"look", "sway", "lag", "lookTarget", "speedScale"}) {
             params.remove(prefix_ + "crowds/" + c.name + "/" + leaf);
         }
     }
@@ -9378,6 +9454,8 @@ void Composition::registerCrowdParameters(params::ParameterSet& params) {
         c.sway = &params.add(floatDesc(base + "sway", 0.0f, 0.0f, 1.0f, 0.0f, 1.0f));
         c.lag = &params.add(floatDesc(base + "lag", 0.0f, -600.0f, 600.0f, 0.0f, 10.0f));
         c.lookTarget = &params.add(vec3Desc(base + "lookTarget", glm::vec3(0.0f), -1e5f, 1e5f, -1e3f, 1e3f));
+        c.speedScale = &params.add(floatDesc(base + "speedScale", 1.0f, crowd::kSpeedScaleMin, crowd::kSpeedScaleMax,
+                                             crowd::kSpeedScaleMin, crowd::kSpeedScaleMax));
         crowds_.push_back(c);
     }
 }

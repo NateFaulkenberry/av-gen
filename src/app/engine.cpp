@@ -1923,6 +1923,8 @@ Result<void> Engine::setCompositionJson(const nlohmann::json& document) {
 
 Result<void> Engine::installComposition(std::unique_ptr<scene::Composition> composition) {
     auto comp = std::move(composition);
+    crowdSeriesKey_ = 0; // ADR-2225: the new composition has none of the crowd's inputs yet
+    crowdSeriesComp_ = nullptr;
     const float masterGain = modulator_.masterGain;
     detachSceneParameters();
     params_.clear();
@@ -2929,6 +2931,7 @@ void Engine::seekSeconds(double seconds) {
         // happening.
         composition->clearCameraEventState();
         refreshTileMotion(); // ADR-1998: the song's ground, which the replay's bodies stand on and are thrown by
+        refreshCrowdMotion(); // ADR-2225: the crowd's inputs on its own grid, before it seeks
         // No camera position and no distance-detail flag: a seek that culled by distance was a
         // function of where the camera happened to be, and ADR-267 measured that at 50.263 m over
         // eight explorers at thirty seconds. What used to be saved by skipping distant bodies is
@@ -3335,6 +3338,99 @@ void Engine::refreshTileMotion() {
     }
     tileMotionComposedKey_ = ck;
     comp->setTileMotionSeries(series->values.empty() ? nullptr : std::move(series));
+}
+
+// ---- ADR-2225 amendment: the navigated crowd's parameters over the song -------------------------------------------------
+//
+// The crowd is the state after floor(t * 60) fixed steps, so what steers it (`crowds/<group>/speedScale`) has to be a
+// function of the step, not of the frame being drawn. Offline the timeline's tracks are evaluated on that grid here, as
+// a play builds a final (the base, then each track in order, ADR-018). Live there is no seek and the crowd reads the
+// live final. A track on a beat clock needs the song's beats and a route needs the recorder; until the recorder
+// carries them (below) the parameter stays on its base for either, and says so.
+void Engine::refreshCrowdMotion() {
+    scene::Composition* comp = composition();
+    if (comp == nullptr) {
+        return;
+    }
+    if (mode_ != EngineMode::Offline) {
+        comp->setCrowdLive(true);
+        if (crowdSeriesKey_ != 0) {
+            comp->setCrowdSeries(nullptr);
+            crowdSeriesKey_ = 0;
+        }
+        crowdSeriesComp_ = comp;
+        return;
+    }
+    comp->setCrowdLive(false);
+    const std::vector<params::IParameter*> inputs = comp->crowdSimulationParameters();
+    const double duration = durationSeconds();
+    std::uint64_t h = 0xc20bd5eed2225ull;
+    const auto mix = [&h](std::uint64_t v) { h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2); };
+    const auto bits = [](float f) { return static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(f)); };
+    mix(std::bit_cast<std::uint64_t>(duration));
+    std::vector<std::pair<params::IParameter*, std::vector<const params::Track*>>> moved;
+    for (params::IParameter* q : inputs) {
+        std::vector<const params::Track*> tracks;
+        if (timeline_.enabled) {
+            for (const params::Track& tr : timeline_.tracks()) {
+                if (tr.enabled && tr.param == q && tr.component <= 0) {
+                    if (tr.timeBase == params::TimeBase::Beats) {
+                        if (modulator_.firstReport("crowd-beat-track|" + tr.target)) {
+                            log::warn("crowd: the beat-timed track on '{}' is not read by the crowd yet (its recorder arrives "
+                                      "with the route record); the parameter stays on its base for it", tr.target);
+                        }
+                        continue;
+                    }
+                    tracks.push_back(&tr);
+                }
+            }
+        }
+        if (tracks.empty()) {
+            continue;
+        }
+        mix(std::hash<std::string>{}(q->path()));
+        mix(bits(q->baseComponent(0)));
+        for (const params::Track* tr : tracks) {
+            mix(static_cast<std::uint64_t>(tr->mode));
+            mix(std::bit_cast<std::uint64_t>(tr->loopLength));
+            for (const params::Key& key : tr->keys) {
+                mix(std::bit_cast<std::uint64_t>(key.time));
+                mix(bits(key.value[0]));
+                mix(static_cast<std::uint64_t>(key.interp));
+                mix(bits(key.tangentIn[0]));
+                mix(bits(key.tangentOut[0]));
+            }
+        }
+        moved.emplace_back(q, std::move(tracks));
+    }
+    const std::uint64_t key = moved.empty() ? 0 : (h == 0 ? 1 : h);
+    if (key == crowdSeriesKey_ && comp == crowdSeriesComp_) {
+        return;
+    }
+    crowdSeriesKey_ = key;
+    crowdSeriesComp_ = comp;
+    if (moved.empty()) {
+        comp->setCrowdSeries(nullptr);
+        return;
+    }
+    auto series = std::make_shared<scene::ParamSeries>();
+    series->rate = 60.0;
+    series->key = key;
+    const std::size_t samples = static_cast<std::size_t>(std::floor(std::max(duration, 0.0) * series->rate)) + 2;
+    for (auto& [q, tracks] : moved) {
+        const float lo = q->hardMin(0);
+        const float hi = q->hardMax(0);
+        std::vector<float> values(samples);
+        for (std::size_t k = 0; k < samples; ++k) {
+            float v = q->baseComponent(0);
+            for (const params::Track* tr : tracks) {
+                v = std::clamp(params::applyTrackMode(tr->mode, v, tr->evaluate(static_cast<double>(k) / series->rate)[0]), lo, hi);
+            }
+            values[k] = v;
+        }
+        series->values.emplace_back(q, std::move(values));
+    }
+    comp->setCrowdSeries(std::move(series));
 }
 
 void Engine::replayControl(double target) {
@@ -5624,6 +5720,7 @@ void Engine::update(const FrameTime& time) {
         bus_.set(stateIndexSignal_, static_cast<float>(std::max(0, states_.currentIndex())));
     }
     refreshTileMotion(); // ADR-1998: the ground's music over the song, before anything stands on the ground
+    refreshCrowdMotion(); // ADR-2225: the navigated crowd's parameters over the song, before it walks
     params_.resetFinals();
     timeline_.apply(timelineClock_); // automation: the first modulation layer (ADR-018)
     // Spatial reactivity, between automation and the routes (ADR-097). After timeline_.apply so a

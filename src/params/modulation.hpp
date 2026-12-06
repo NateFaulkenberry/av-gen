@@ -14,6 +14,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace avgen::params {
@@ -91,6 +92,11 @@ struct ModRoute {
     IParameter* targetParam = nullptr;
     float lastOutput = 0.0f;       // for UI display
 };
+
+// ADR-2225 amendment: the navigated crowd's simulation parameters (`.../crowds/<group>/speedScale`, `gather`,
+// `density`). The crowd is replayed from its own checkpoints, so what steers it must be a pure function of time; a
+// route whose chain integrates carries history the crowd's replay does not have, and `Modulator::bind` refuses it.
+[[nodiscard]] bool isCrowdSimulationParameter(std::string_view path);
 
 class Modulator {
 public:
