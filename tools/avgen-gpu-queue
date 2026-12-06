@@ -578,13 +578,23 @@ def cmd_watch(_args):
     import tty
     interactive = sys.stdin.isatty()
     old = None
+    alt = False
     try:
         if interactive:
             old = termios.tcgetattr(sys.stdin)
             tty.setcbreak(sys.stdin.fileno())
+        # A full-screen view redrawn in place, like `top`: the alternate screen keeps the refreshes out of the
+        # scrollback (a plain clear pushes every frame into it in VS Code's terminal and Terminal.app), and each
+        # frame overwrites the last line by line, erasing each line's tail and everything below, so nothing flickers.
+        if sys.stdout.isatty():
+            sys.stdout.write("\x1b[?1049h\x1b[?25l")
+            alt = True
         while True:
-            text = render(snapshot())
-            sys.stdout.write("\x1b[H\x1b[2J" + text + "\n\n  [refreshing every 2 s; q or Ctrl-C quits]\n")
+            text = render(snapshot()) + "\n\n  [refreshing every 2 s; q or Ctrl-C quits]"
+            if alt:
+                sys.stdout.write("\x1b[H" + "\n".join(line + "\x1b[K" for line in text.split("\n")) + "\x1b[J")
+            else:
+                sys.stdout.write(text + "\n\n")
             sys.stdout.flush()
             if interactive:
                 r, _, _ = select.select([sys.stdin], [], [], 2.0)
@@ -597,7 +607,10 @@ def cmd_watch(_args):
     finally:
         if old is not None:
             termios.tcsetattr(sys.stdin, termios.TCSADRAIN, old)
-        sys.stdout.write("\n")
+        if alt:
+            sys.stdout.write("\x1b[?25h\x1b[?1049l")  # cursor back, and the normal screen as it was
+        else:
+            sys.stdout.write("\n")
     return 0
 
 
