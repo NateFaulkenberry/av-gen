@@ -74,6 +74,13 @@ struct ThreadInputs {
 };
 [[nodiscard]] std::vector<ThreadRow> buildThread(const ThreadInputs& in);
 
+// What "Copy" puts on the clipboard: one row's text (a Person, Orchestrator or Waiting message, an error's title and
+// text, a status line), and the whole conversation as plain text with a speaker on each message and a heading per
+// iteration. Both are verbatim: nothing is rewritten for the clipboard.
+[[nodiscard]] bool rowCopyable(const ThreadRow& row);
+[[nodiscard]] std::string rowText(const ThreadRow& row);
+[[nodiscard]] std::string conversationText(const std::vector<ThreadRow>& rows);
+
 // The system cards of one iteration, in order (the part of `buildThread` that reads the live task and the outcome).
 [[nodiscard]] std::vector<ThreadRow> systemCards(const Iteration& it, const std::function<std::string(const std::string&)>& accountLabel);
 

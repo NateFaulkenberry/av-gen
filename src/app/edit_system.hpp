@@ -192,6 +192,8 @@ public:
     // What the menu should say: "Undo Move 3 objects", or plain "Undo" with nothing to undo. The
     // description comes from the command, so the menu says what will actually happen.
     [[nodiscard]] std::string menuLabel(EditAction action) const;
+    // The line the last undo or redo logged ("undo: Iteration 3: ..."), empty before one happened.
+    [[nodiscard]] const std::string& lastReplayNote() const { return lastReplayNote_; }
 
     // ---- project revisions (ADR-2154) ----------------------------------------------------------
     // The engine whose revisions this history bumps; null (the default, and every test that only
@@ -224,6 +226,7 @@ private:
     // ADR-2154: history state id -> the project revision it was reached at, valid for `epoch_`.
     std::unordered_map<std::uint64_t, std::uint64_t> stateRevisions_;
     std::uint64_t epoch_ = 0;
+    std::string lastReplayNote_;
 };
 
 } // namespace avgen::app

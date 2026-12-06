@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cctype>
 #include <cstring>
 
 namespace avgen::ui::workspace {
@@ -269,9 +270,10 @@ void CreateWorkspace::registerCommands() {
         c.category = "Create";
         // Text scope: Cmd+Enter while typing the message. The app's key dispatch leaves a text field alone, so the
         // composer resolves the chord through the registry itself (`drawComposer`).
-        c.keys = {*shell::KeyChord::parse("Cmd+Return")};
+        c.keys = {*shell::KeyChord::parse("Cmd+Return")}; // Enter sends too (the composer); Shift+Enter is a new line
         c.scope = shell::Scope::text();
-        c.help = "send your message to the orchestrator; while an iteration runs it waits for the next turn";
+        c.help = "send your message to the orchestrator (Enter; Shift+Enter for a new line); while an iteration runs it "
+                 "waits for the next turn";
         c.gate = [this] { return sendGate(composerFacts()); };
         c.run = [this] { send(); };
         add(std::move(c));
@@ -333,6 +335,14 @@ void CreateWorkspace::send() {
         return;
     }
     std::string text(draft_.c_str());
+    // A newline typed with Ctrl/Cmd+Enter before the send, or a draft of blanks, is not part of the message.
+    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back())) != 0) {
+        text.pop_back();
+    }
+    if (text.empty() && facts.waiting == 0) {
+        std::fill(draft_.begin(), draft_.end(), '\0');
+        return;
+    }
     if (sendAction(facts) == SendAction::Queue) {
         // The orchestrator is mid-turn: the message waits for its next one.
         model_.queue(std::move(text));
@@ -483,7 +493,31 @@ void CreateWorkspace::update() {
             }
         }
     }
+    nameIterationEdits();
     refreshResults(std::chrono::steady_clock::now());
+}
+
+void CreateWorkspace::nameIterationEdits() {
+    if (edits == nullptr) {
+        return;
+    }
+    // An iteration's edit is pushed under the person's request; rename it once its number is known, so Edit > Undo
+    // says which iteration it takes back.
+    for (const Iteration& it : model_.log().iterations()) {
+        if (!it.task || !it.task->finished() || labelled_.count(it.id) != 0) {
+            continue;
+        }
+        const std::uint64_t state = it.task->outcome().editState;
+        if (state == 0) {
+            labelled_.insert(it.id);
+            continue;
+        }
+        if (edits->history().relabel(state, fmt::format("Iteration {}: {}", it.n, it.request))) {
+            labelled_.insert(it.id);
+        } else if (!edits->history().isUndone(state)) {
+            labelled_.insert(it.id); // trimmed away: nothing left to name
+        }
+    }
 }
 
 const Iteration* CreateWorkspace::selected() const {
@@ -622,7 +656,8 @@ void CreateWorkspace::drawHeader(const LimitBanner& banner) {
     const shell::GateContext ctx = gates ? gates() : shell::GateContext{};
     // Right: Stop always; Approve and Reject only while a decision waits; Details.
     const float pad = style.FramePadding.x * 2.0f;
-    float right = ImGui::CalcTextSize("Stop").x + ImGui::CalcTextSize("Details").x + pad * 2.0f + style.ItemSpacing.x * 2.0f;
+    float right = ImGui::CalcTextSize("Stop").x + ImGui::CalcTextSize("Details").x + ImGui::CalcTextSize("Copy chat").x +
+                  pad * 3.0f + style.ItemSpacing.x * 3.0f;
     if (h.decision) {
         right += ImGui::CalcTextSize("Approve").x + ImGui::CalcTextSize("Reject").x + pad * 2.0f +
                  style.ItemSpacing.x * 2.0f;
@@ -662,6 +697,19 @@ void CreateWorkspace::drawHeader(const LimitBanner& banner) {
             status_ = "Rejected; nothing was changed";
         }
         ImGui::EndDisabled();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Copy chat")) {
+        ThreadInputs in;
+        in.log = &model_.log();
+        in.waiting = &model_.waiting();
+        in.notices = &notices_;
+        in.accountLabel = [this](const std::string& id) { return accountLabel(id); };
+        ImGui::SetClipboardText(conversationText(buildThread(in)).c_str());
+        status_ = "Copied the conversation";
+    }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+        ImGui::SetTooltip("Copy the whole conversation as plain text");
     }
     ImGui::SameLine();
     {
@@ -782,7 +830,7 @@ void CreateWorkspace::drawThreadRegion() {
     } else if (empty) {
         if (ImGui::BeginChild("thread", ImVec2(0.0f, threadH), ImGuiChildFlags_None)) {
             kit::emptyState(kit::icon::kCreate, "Describe the world you want",
-                            "Write to the orchestrator below and send it with Cmd+Enter. It looks at the project "
+                            "Write to the orchestrator below and send it with Enter. It looks at the project "
                             "first, makes the change as one iteration, and answers here; its renders appear on the "
                             "right. Try one of these:");
             const float w = std::min(ImGui::GetContentRegionAvail().x - 32.0f, 440.0f);
@@ -934,7 +982,28 @@ void CreateWorkspace::drawRow(const ThreadRow& row, float width) {
             }
         }
         const float textW = cardW - 20.0f;
-        if (row.kind == ThreadRowKind::Orchestrator) {
+        // Copy puts this message's text on the clipboard; Select shows it as a read-only field so a range can be
+        // dragged out and copied with Cmd+C.
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Button, 0);
+        ImGui::PushStyleColor(ImGuiCol_Text, p.textMuted);
+        if (ImGui::SmallButton("Copy")) {
+            ImGui::SetClipboardText(rowText(row).c_str());
+            status_ = "Copied the message";
+        }
+        ImGui::SameLine();
+        const bool selecting = selectKey_ == row.key;
+        if (ImGui::SmallButton(selecting ? "Done" : "Select")) {
+            selectKey_ = selecting ? std::string() : row.key;
+        }
+        ImGui::PopStyleColor(2);
+        if (selecting) {
+            std::string buf = row.text;
+            const float boxH = ImGui::CalcTextSize(buf.c_str(), nullptr, false, textW - 16.0f).y +
+                               ImGui::GetStyle().FramePadding.y * 2.0f + 4.0f;
+            ImGui::InputTextMultiline("##select", buf.data(), buf.size() + 1, ImVec2(textW, boxH),
+                                      ImGuiInputTextFlags_ReadOnly | ImGuiInputTextFlags_WordWrap);
+        } else if (row.kind == ThreadRowKind::Orchestrator) {
             richText(row.text, textW);
         } else {
             ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + textW);
@@ -1053,7 +1122,7 @@ void CreateWorkspace::drawComposer() {
         ImGui::PopStyleColor();
     }
     const shell::GateContext ctx = gates ? gates() : shell::GateContext{};
-    const float sendW = ImGui::CalcTextSize("Send  Cmd+Enter").x + style.FramePadding.x * 2.0f;
+    const float sendW = ImGui::CalcTextSize("Send").x + style.FramePadding.x * 2.0f;
     const float h = ImGui::GetTextLineHeight() * 3.0f + style.FramePadding.y * 2.0f;
     // Attach (notes and results) arrives with notes (C1).
     ImGui::BeginGroup();
@@ -1067,13 +1136,21 @@ void CreateWorkspace::drawComposer() {
     }
     // The draft stays editable while an iteration runs (Send then keeps it for the next turn) and during a show.
     const float boxW = std::max(100.0f, ImGui::GetContentRegionAvail().x - sendW - style.ItemSpacing.x);
-    ImGui::InputTextMultiline("##message", draft_.data(), draft_.size(), ImVec2(boxW, h),
-                              ImGuiInputTextFlags_AllowTabInput);
+    // Enter sends; Shift+Enter (and Ctrl+Enter) insert a new line. Enter validates the field, which then drops its
+    // focus, so it is given back to keep typing.
+    const bool entered = ImGui::InputTextMultiline(
+        "##message", draft_.data(), draft_.size(), ImVec2(boxW, h),
+        ImGuiInputTextFlags_AllowTabInput | ImGuiInputTextFlags_EnterReturnsTrue |
+            ImGuiInputTextFlags_CtrlEnterForNewLine | ImGuiInputTextFlags_WordWrap);
     const bool typing = ImGui::IsItemActive();
+    if (entered && commands != nullptr) {
+        (void)commands->invoke(cmd::kSend, ctx);
+        focusComposer_ = true;
+    }
     if (draft_[0] == '\0' && !typing) {
         const ImVec2 min = ImGui::GetItemRectMin();
         ImGui::GetWindowDrawList()->AddText(ImVec2(min.x + style.FramePadding.x, min.y + style.FramePadding.y),
-                                            p.textDisabled, "Message the orchestrator. Cmd+Enter sends.");
+                                            p.textDisabled, "Message the orchestrator. Enter sends, Shift+Enter adds a line.");
     }
     // Cmd+Enter, resolved through the registry with the text field's focus, so it is the command the palette lists.
     if (typing && commands != nullptr &&
@@ -1094,7 +1171,7 @@ void CreateWorkspace::drawComposer() {
     if (commands != nullptr) {
         if (const shell::Command* c = commands->find(cmd::kSend)) {
             ImGui::PushStyleColor(ImGuiCol_Button, p.accentMuted);
-            if (kit::gatedButton("Send  Cmd+Enter", commands->gateOf(*c, ctx), ImVec2(sendW, 0.0f))) {
+            if (kit::gatedButton("Send", commands->gateOf(*c, ctx), ImVec2(sendW, 0.0f))) {
                 (void)commands->invoke(cmd::kSend, ctx);
             }
             ImGui::PopStyleColor();
@@ -1308,7 +1385,17 @@ void CreateWorkspace::drawDetails(ImGuiID dockspace) {
     }
     const IterationStatus s = statusOf(*it);
     kit::chip("details-state", fmt::format("{} {}", glyphFor(s), statusLabel(s, rolledBack(*it))), 0, colourFor(s));
+    const bool undone = edits != nullptr && it->task && it->task->finished() &&
+                        edits->history().isUndone(it->task->outcome().editState);
+    if (undone) {
+        ImGui::SameLine();
+        kit::chip("details-undone", "Undone", 0, palette().warning);
+    }
     ImGui::SameLine();
+    if (undone) {
+        muted("Edit > Redo brings it back");
+        ImGui::SameLine();
+    }
     if (it->task) {
         muted(fmt::format("{} step(s)  \xc2\xb7  {:.1f} s", it->task->toolCallsSoFar(), it->task->elapsedSeconds()));
     } else {
