@@ -192,7 +192,7 @@ Result<void> RenderJob::start() {
         // up where it will start playing, so its engine has seen nothing a render from 0 did not.
         const double warmAt = history_ == RenderHistory::Play ? playStartSeconds() : settings_.startSeconds;
         FixedStepClock warmClock(settings_.fps);
-        warmClock.restartAt(warmAt);
+        warmClock.restartAt(frameInstant(warmAt, settings_.fps, 0));
         engine_->seekSeconds(warmAt);
         const FrameTime t = engine_->tick(warmClock);
         engine_->setViewport(settings_.width, settings_.height);
@@ -501,7 +501,7 @@ Result<void> RenderJob::start() {
         // ADR-2159: play from (near) 0 and discard up to the range in `step()`. This subsumes the temporal pre-roll:
         // the whole history is rendered, not only the ring's length of it.
         historyTotal_ = playHistoryFrames();
-        clock_->restartAt(playStartSeconds());
+        clock_->restartAt(frameInstant(playStartSeconds(), settings_.fps, 0));
         engine_->seekSeconds(playStartSeconds());
         log::info("render: history play -- {} frame(s) from {:.3f}s rendered and discarded before {:.3f}s",
                   historyTotal_, playStartSeconds(), settings_.startSeconds);
@@ -511,7 +511,7 @@ Result<void> RenderJob::start() {
             return std::unexpected(preRolled.error());
         }
         if (*preRolled == 0) {
-            clock_->restartAt(settings_.startSeconds);
+            clock_->restartAt(frameInstant(settings_.startSeconds, settings_.fps, 0));
             engine_->seekSeconds(settings_.startSeconds);
         }
     }
@@ -907,7 +907,7 @@ Result<std::uint32_t> RenderJob::temporalPreRoll() {
     // first frame will see it).
     {
         FixedStepClock probe(settings_.fps);
-        probe.restartAt(settings_.startSeconds);
+        probe.restartAt(frameInstant(settings_.startSeconds, settings_.fps, 0));
         engine_->seekSeconds(settings_.startSeconds);
         const FrameTime t = engine_->tick(probe);
         engine_->setViewport(settings_.width, settings_.height);
@@ -960,7 +960,7 @@ Result<std::uint32_t> RenderJob::temporalPreRoll() {
     }
     const double preStart = settings_.startSeconds - static_cast<double>(frames) / settings_.fps;
     const auto began = std::chrono::steady_clock::now();
-    clock_->restartAt(preStart);
+    clock_->restartAt(frameInstant(preStart, settings_.fps, 0));
     engine_->seekSeconds(preStart);
     for (std::uint32_t i = 0; i < frames; ++i) {
         if (auto r = renderDiscarded(); !r) {

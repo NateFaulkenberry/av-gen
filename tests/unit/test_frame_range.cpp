@@ -340,7 +340,7 @@ TEST_CASE("a frame range and the render's clock name the same instant for every 
             range.fps = fps;
             range.startSeconds = start;
             FixedStepClock clock(fps);
-            clock.restartAt(start);
+            clock.restartAt(range.timeOf(0));
             INFO("fps " << fps << " start " << start);
             for (std::uint64_t k = 0; k < 600; ++k) {
                 REQUIRE(clock.tick().renderTime == range.timeOf(k));

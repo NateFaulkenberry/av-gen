@@ -87,7 +87,8 @@ private:
 // (start * fps within 1e-6 of a whole frame N) is stepped on that grid -- (N + k) / fps, the very double a render from 0
 // gives frame N + k -- so a range, a pre-roll or a seek that begins mid-film reads the timeline at bit-identical instants
 // (a step key, the floor(rate * t) spawn count). Off the grid it is start + k / fps (ADR-990). From 0 the two agree.
-// The one spelling: FixedStepClock steps on it and FrameRange::timeOf answers with it.
+// The one spelling: FixedStepClock steps on it from frame 1 and FrameRange::timeOf answers with it. The clock's frame 0 is
+// the start it was given, exactly (restartAt's contract); a film that begins mid-film passes frameInstant(start, fps, 0).
 [[nodiscard]] double frameInstant(double start, double fps, std::uint64_t k);
 
 } // namespace avgen

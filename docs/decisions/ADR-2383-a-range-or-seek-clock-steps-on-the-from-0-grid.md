@@ -63,3 +63,14 @@ edges.
 At a non-integral rate such as 29.97, ADR-2239's `runTo` and `seekExact` spell replay instants as `k·dt`, while this
 clock spells `(N + k)/fps`. The last bits can differ, so range == full is not guaranteed at NTSC rates. The fix is
 for 2239's replay to spell `k/fps`, by passing the rate rather than `dt`, or to call `frameInstant`.
+
+## Amendment: the clock's frame 0 is the start, the film snaps its own start
+
+`frameInstant` snapped frame 0 too, so a clock restarted at an arbitrary second (an interactive seek, a test's
+`restartAt(seconds)`) answered with `N / fps`, which can be one ulp from the second asked for. That broke
+`restartAt`'s contract (the next tick returns the start itself). Now `FixedStepClock` hands out its start exactly at
+frame 0 and steps on the grid from frame 1; `frameInstant` and `FrameRange::timeOf` are unchanged. The offline film
+callers (`FrameRange`, the render job's warm-up, probe, history play, range start and pre-roll start) pass
+`frameInstant(start, fps, 0)` themselves, so a range's frame 0 is still frame N's double from a render from 0. A unit
+test pins `restartAt(t)` then `tick` for on- and off-grid t at 24, 30 and 60 fps. The two clock tests that restarted
+a film at the raw start now restart at the snapped one.

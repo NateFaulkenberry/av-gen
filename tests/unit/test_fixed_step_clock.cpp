@@ -76,7 +76,7 @@ TEST_CASE("a clock started on the frame grid steps on the film's own instants", 
         film.push_back(full.tick().renderTime);
     }
     FixedStepClock range(30.0);
-    range.restartAt(2.8 - 25.0 / 30.0);
+    range.restartAt(frameInstant(2.8 - 25.0 / 30.0, 30.0, 0)); // a film's caller snaps its start; the clock hands it back
     int ulpOff = 0;
     for (int k = 0; k < 30; ++k) {
         const FrameTime t = range.tick();
@@ -89,4 +89,18 @@ TEST_CASE("a clock started on the frame grid steps on the film's own instants", 
     off.restartAt(0.0125);
     CHECK(off.tick().renderTime == 0.0125);
     CHECK(off.tick().renderTime == 0.0125 + 1.0 / 30.0);
+}
+
+TEST_CASE("restartAt(t) then tick returns t exactly, on or off the fps grid", "[fixed_step_clock][adr2383]") {
+    for (const double fps : {24.0, 30.0, 60.0}) {
+        for (const double t : {0.0, 0.0125, 1.0 / 3.0, 2.8, 2.8 - 25.0 / 30.0, 59.0 / 30.0, 7.0 / 24.0, 101.0 / 60.0}) {
+            FixedStepClock clock(fps);
+            clock.restartAt(t);
+            const FrameTime first = clock.tick();
+            REQUIRE(first.frameIndex == 0);
+            REQUIRE(first.renderTime == t);
+            clock.seek(t);
+            REQUIRE(clock.current().renderTime == t);
+        }
+    }
 }
