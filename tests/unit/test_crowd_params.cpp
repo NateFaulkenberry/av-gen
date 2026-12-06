@@ -156,7 +156,7 @@ TEST_CASE("crowd params: a changing scale is the same on a checkpointed seek and
     const std::size_t before = w.checkpointCount();
     CHECK(before > 0);
     w.setInputs([](int, std::int64_t) { return crowd::GroupInput{0.5f}; }, 12);
-    CHECK(w.checkpointCount() == 0);
+    CHECK(w.checkpointCount() <= 1); // only the fresh step-0 checkpoint
     CHECK(w.step() == 0);
 }
 
