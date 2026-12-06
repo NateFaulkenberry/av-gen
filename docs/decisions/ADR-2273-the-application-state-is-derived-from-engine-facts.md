@@ -56,3 +56,12 @@ point 2.
 - `session::ProjectView` carries the report verbatim (`assets`); before this, the typed view dropped it and the
   application state never saw it.
 - Out of scope here: bundling external files into the project and import destinations.
+
+### Note (A1b follow-ups, 2026-12-06)
+
+- A broken file listed in the report's `unresolved[]` is shown once. The engine also writes a free-text warning for it
+  ("audio: ...", "scene: ...", "environment: ..."); Overview drops that line when it opens with the loader's prefix for
+  the entry's kind and names the entry's path. Other warnings, including ones with the same prefix for another file,
+  stay. The match is on kind and path, not on the sentence.
+- A file that exists but cannot be decoded already arrives as `reason: "undecodable"` (ADR-2208 §4), so no engine work
+  was needed. Overview words it "can't be read" (with the loader's message), apart from "not found" for a missing file.
