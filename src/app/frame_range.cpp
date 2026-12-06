@@ -165,7 +165,8 @@ Result<void> FrameSequenceDriver::start(const FrameRange& range, double audioSec
     total_ = range_.frameCount(end_);
 
     clock_ = FixedStepClock(range_.fps);
-    clock_.restartAt(range_.startSeconds);
+    // frame 0 is the film's own instant (ADR-2383), the same double timeOf(0) answers with
+    clock_.restartAt(frameInstant(range_.startSeconds, range_.fps, 0));
 
     if (auto ok = source_.begin(range_, total_); !ok) {
         return ok;

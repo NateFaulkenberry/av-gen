@@ -39,14 +39,14 @@ double frameInstant(double start, double fps, std::uint64_t k) {
 }
 
 FixedStepClock::FixedStepClock(double fps, double startTime) : fps_(fps), startTime_(startTime) {
-    current_.renderTime = frameInstant(startTime_, fps_, 0);
+    current_.renderTime = startTime_;
 }
 
 FrameTime FixedStepClock::tick() {
     if (!started_) {
         started_ = true;
         current_.deltaTime = 0.0;
-        current_.renderTime = frameInstant(startTime_, fps_, 0);
+        current_.renderTime = startTime_; // the start itself, bit for bit; the grid snap applies from frame 1
         return current_;
     }
     current_.frameIndex += 1;
@@ -67,7 +67,7 @@ void FixedStepClock::restartAt(double renderTime) {
 void FixedStepClock::seek(double renderTime) {
     startTime_ = renderTime;
     current_.frameIndex = 0;
-    current_.renderTime = frameInstant(startTime_, fps_, 0);
+    current_.renderTime = startTime_;
     current_.deltaTime = 0.0;
     started_ = true;
 }
