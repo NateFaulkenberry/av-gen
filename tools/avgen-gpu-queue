@@ -422,21 +422,58 @@ def snapshot():
     return snap
 
 
+# Colour only on a terminal, and never under NO_COLOR (https://no-color.org).
+_COLOUR = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+_SGR = {"bold": "1", "dim": "2", "red": "31", "green": "32", "yellow": "33", "blue": "34", "magenta": "35",
+        "cyan": "36", "grey": "90", "inv-green": "30;42", "inv-yellow": "30;43", "inv-red": "97;41", "inv-blue": "97;44"}
+
+
+def paint(text, *styles):
+    if not _COLOUR or not styles:
+        return text
+    return "\x1b[%sm%s\x1b[0m" % (";".join(_SGR[x] for x in styles), text)
+
+
+def short_command(cmd):
+    """A command as a person reads it: each absolute path cut to its last two parts."""
+    if not cmd:
+        return cmd
+    out = []
+    for tok in cmd.split():
+        if tok.startswith("/") and tok.count("/") > 2:
+            tok = ".../" + "/".join(tok.rstrip("/").split("/")[-2:])
+        out.append(tok)
+    return " ".join(out)
+
+
+def term_width():
+    try:
+        import shutil
+        return max(shutil.get_terminal_size((140, 40)).columns, 60)
+    except Exception:
+        return 140
+
+
+KIND_STYLE = {"script": ("cyan",), "engine": ("blue",), "interactive": ("magenta",), "owner pause": ("yellow", "bold")}
+
+
 def render(snap):
     lines = []
     ts = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(snap["now"]))
     op, h = snap["owner_pause"], snap["holder"]
+    W = term_width()
     if op and h and h["frozen"] and not h["owner"]:
-        banner = "FORCE-PAUSED (by owner): holder frozen with SIGSTOP"
+        banner = paint(" FORCE-PAUSED ", "inv-red", "bold") + paint(" by owner: holder frozen with SIGSTOP", "red")
     elif op and op["holding"]:
-        banner = "PAUSED (by owner): the GPU is held, nothing else runs"
+        banner = paint(" PAUSED ", "inv-yellow", "bold") + paint(" by owner: the GPU is held, nothing else runs", "yellow")
     elif op:
-        banner = "PAUSE REQUESTED (by owner): waiting for the current holder to finish, then holds"
+        banner = paint(" PAUSE REQUESTED ", "inv-yellow", "bold") + paint(
+            " by owner: waits for the current job to finish, then holds", "yellow")
     elif h:
-        banner = "HELD"
+        banner = paint(" BUSY ", "inv-blue", "bold")
     else:
-        banner = "FREE"
-    lines.append("GPU LOCK  %s    %s" % (banner, ts))
+        banner = paint(" FREE ", "inv-green", "bold")
+    lines.append("%s  %s    %s" % (paint("GPU LOCK", "bold"), banner, paint(ts, "grey")))
     est_notes = False
     if op:
         stopped = op["state"].get("stopped") or []
@@ -445,20 +482,23 @@ def render(snap):
             len(stopped)))
     if h:
         el = fmt_dur(h["elapsed"]) if h["elapsed"] is not None else "?"
-        lines.append("  holder : %s (%s)  pid %s  running %s%s" % (
-            h["agent"], h["kind"], h["pid"], el, "  [FROZEN: SIGSTOP]" if h["frozen"] else ""))
-        lines.append("           command: %s" % clip(h["command"], 150))
+        lines.append("")
+        lines.append("  %s %s %s  pid %s  running %s%s" % (
+            paint("NOW RUNNING", "bold"), paint(h["agent"], "bold", "green"), paint("(%s)" % h["kind"], *KIND_STYLE.get(h["kind"], ())),
+            h["pid"], paint(el, "bold"), paint("  [FROZEN: SIGSTOP]", "red", "bold") if h["frozen"] else ""))
+        lines.append("           command: %s" % paint(clip(short_command(h["command"]), W - 21), "grey"))
         if h["running"]:
-            lines.append("           running: %s" % clip(h["running"], 150))
+            lines.append("           running: %s" % paint(clip(short_command(h["running"]), W - 21), "grey"))
         if h["owner"]:
             lines.append("           until `avgen-gpu-queue resume`")
         elif h["est"] is not None:
             est_notes = True
             left = h["est"] * 60 - (h["elapsed"] or 0)
-            lines.append("           ESTIMATE %s total, %s" % (
-                fmt_min(h["est"]), ("%s left" % fmt_dur(left)) if left > 0 else "past its estimate"))
+            lines.append("           estimate %s total, %s" % (
+                fmt_min(h["est"]), paint("%s left" % fmt_dur(left), "green", "bold") if left > 0
+                else paint("past its estimate", "yellow")))
         else:
-            lines.append("           ESTIMATE unknown")
+            lines.append("           estimate %s" % paint("unknown", "grey"))
     elif not snap["queue"]:
         lines.append("  nobody holds it and nobody is queued")
     # ETA clock, minutes from now until each job FINISHES. Blocked by an owner pause: after "resume", unknown.
@@ -471,13 +511,14 @@ def render(snap):
     blocked = False
     if snap["queue"]:
         lines.append("")
-        lines.append("  QUEUE, in the order it is served (interactive first, then by ticket number)")
-        lines.append("  %-3s %-12s %-12s %-18s %-8s %-12s %-12s %s" % (
-            "#", "ticket", "kind", "agent", "waiting", "est.", "ETA", "command"))
+        lines.append("  %s %s" % (paint("QUEUE", "bold"), paint("in the order it is served (interactive first, then by ticket)", "grey")))
+        lines.append(paint("  %-3s %-12s %-12s %-18s %-8s %-12s %-12s %s" % (
+            "#", "ticket", "kind", "agent", "waiting", "est.", "ETA", "command"), "dim"))
+        cmd_w = max(W - 2 - 4 - 13 - 13 - 19 - 9 - 13 - 13, 12)
         for e in snap["queue"]:
             if e["state"] == "dead":
-                lines.append("  --  #%-9d %-12s %-18s dead (will be pruned by the next waiter)" % (
-                    e["number"], e["kind"], clip(e["agent"], 18)))
+                lines.append(paint("  --  #%-9d %-12s %-18s dead (will be pruned by the next waiter)" % (
+                    e["number"], e["kind"], clip(e["agent"], 18)), "grey"))
                 continue
             if e["kind"] == "owner pause":
                 est_s, eta_s = "until resume", "-"
@@ -495,14 +536,19 @@ def render(snap):
                 else:
                     eta = None
                     eta_s = "unknown"
-            lines.append("  %-3d %-12s %-12s %-18s %-8s %-12s %-12s %s" % (
-                snap["queue"].index(e) + 1, e["ticket"], e["kind"], clip(e["agent"], 18),
-                fmt_dur(e["waiting"]) if e["waiting"] is not None else "?", est_s, eta_s, clip(e["command"], 100)))
+            wait_s = fmt_dur(e["waiting"]) if e["waiting"] is not None else "?"
+            wait_c = ("red",) if (e["waiting"] or 0) >= 3 * 3600 else ("yellow",) if (e["waiting"] or 0) >= 3600 else ()
+            lines.append("  %-3d %s %s %s %s %s %s %s" % (
+                snap["queue"].index(e) + 1, paint("%-12s" % e["ticket"], "grey"),
+                paint("%-12s" % e["kind"], *KIND_STYLE.get(e["kind"], ())), paint("%-18s" % clip(e["agent"], 18), "bold"),
+                paint("%-8s" % wait_s, *wait_c), "%-12s" % est_s,
+                paint("%-12s" % eta_s, "green") if eta_s not in ("unknown", "-", "after resume") else paint("%-12s" % eta_s, "grey"),
+                paint(clip(short_command(e["command"]), cmd_w), "grey")))
     if est_notes:
         lines.append("")
-        lines.append("  Times are ESTIMATES (full avgen_tests ~%d min, full avgen_render_tests ~%d min, a filtered run"
+        lines.append(paint("  Times are ESTIMATES (full avgen_tests ~%d min, full avgen_render_tests ~%d min, a filtered run"
                      " ~%d min; a hold script is summed from the runs it names). ETA = from now until that job ends."
-                     % (EST_FULL_CPU, EST_FULL_RENDER, EST_FILTERED))
+                     % (EST_FULL_CPU, EST_FULL_RENDER, EST_FILTERED), "grey"))
     return "\n".join(lines)
 
 
