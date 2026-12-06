@@ -103,6 +103,10 @@ public:
     void setRelay(std::filesystem::path executable, std::vector<std::string> arguments = {"mcp", "--attach"});
     void setLimits(TaskLimits limits);
     [[nodiscard]] TaskLimits limits() const;
+    // U-4 (ADR-2391): whether the assistant may call the project lifecycle tools. Off by default (plan J7): the person
+    // opens, closes and saves. On, the engine's refusal to discard unsaved work or write over a file is a decision the
+    // person answers, never a default. Applies to the next message.
+    void setAgentMayChangeProject(bool allowed);
     // True when there is a `claude` to run, an account folder to run it in and a relay for it to start.
     [[nodiscard]] bool configured() const;
     // Why not, in a sentence a person can act on. Empty when configured.
@@ -162,8 +166,22 @@ public:
     // U-20, a Paused task (plan section 6): resume continues it on the current setup (switch accounts first with
     // `setClaude`), telling the model which tool calls were cut off; stop ends it, keeping its changes (commit) or
     // undoing them (roll back). Main thread. False when the current task is not Paused.
+    // U-4, a task Held for a show: resume (after the show ended; false while it still runs) lets its writes through
+    // again, and tells the model which were refused if it had already ended its turn; stop works from any hold, keeping
+    // what was done or undoing it. A task Held for a decision resumes by `answerDecision`, not by this.
     bool resumeCurrentTask();
     bool stopCurrentTask(bool keepChanges);
+    // ---- U-4: decisions and holds (ADR-2391) ---------------------------------------------------------------------
+    // The decision the current task waits on, or empty. Main thread (or any).
+    [[nodiscard]] std::optional<Decision> pendingDecision() const;
+    // The person's answer: an option id the decision offers. The call it raised completes (or is refused as the person's
+    // "no") and the task goes on. False, with `why`, when `id` is not the open decision or the option is not offered.
+    bool answerDecision(const std::string& id, const std::string& option, std::string* why = nullptr);
+    // Every decision closed, as the journal's records, is passed here (the Create journal appends it). Any thread.
+    void setDecisionSink(std::function<void(const DecisionRecord&)> sink);
+    // What session.info reports under "assistant": the current task's state and hold, the open decision. Null when no
+    // task is current. Installed on the host by the constructor.
+    [[nodiscard]] nlohmann::json assistantInfo() const;
     void clearHistory();
 
     // ---- the frame loop's only obligation --------------------------------------------------------
@@ -174,6 +192,7 @@ public:
 
 private:
     struct Drive;
+    [[nodiscard]] bool resumeHeld(const std::shared_ptr<AgentTask>& task);
     [[nodiscard]] std::shared_ptr<AgentTask> start(std::shared_ptr<AgentTask> task, bool resume);
     void runIteration(AgentTask& task, bool resume);
     void drive(AgentTask& task, Drive& d);
@@ -200,6 +219,7 @@ private:
     std::string resume_;
     std::chrono::milliseconds idleClose_{std::chrono::minutes{10}};
     std::function<std::string()> primer_;
+    bool agentMayChangeProject_ = false;
 
     std::mutex claudeMutex_; // claude_: the worker drives it, the main thread may end it between tasks
     std::unique_ptr<ClaudeSession> claude_;

@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <filesystem>
 
 namespace avgen::ai {
 using nlohmann::json;
@@ -53,6 +54,23 @@ ToolRunner::~ToolRunner() {
 
 api::AttachCallHook ToolRunner::hook() {
     return [this](const api::AttachCall& call, api::AttachReply reply) {
+        // U-4: a write that arrives while the task is Held is refused at once, not queued behind the call that waits
+        // for the person. Reads still queue and run in order.
+        if (const Tool* t = session_->tools().find(call.tool); t != nullptr && !t->definition.annotations.readOnly) {
+            std::optional<json> refused;
+            {
+                const std::lock_guard lock(mutex_);
+                if (!stopping_ && task_ != nullptr && (showHeld_ || decision_)) {
+                    refused_.push_back(call.tool);
+                    refreshHoldLocked();
+                    refused = holdRefusalLocked(call.tool).toWire();
+                }
+            }
+            if (refused) {
+                reply(std::move(*refused));
+                return;
+            }
+        }
         {
             const std::lock_guard lock(mutex_);
             if (!stopping_) {
@@ -74,6 +92,14 @@ void ToolRunner::begin(std::shared_ptr<AgentTask> task, TaskLimits limits) {
     closing_ = false;
     budgetFired_ = false;
     cutOff_.clear();
+    showHeld_ = false;
+    showEnded_ = false;
+    showReasons_.clear();
+    refused_.clear();
+    decision_.reset();
+    answer_.reset();
+    heldTotal_ = 0.0;
+    heldClock_.reset();
     transaction_.clear();
     snapshotId_.clear();
     changes_.clear();
@@ -167,9 +193,27 @@ void ToolRunner::runOne(Pending& pending) {
     std::function<void(const std::string&)> budget;
     std::string refusedWhy;
     {
+        const std::lock_guard lock(mutex_);
+        task = task_;
+    }
+    // U-4: before a write, ask the host whether a show is running now (not a frame ago).
+    if (const Tool* t = session_->tools().find(call.tool);
+        task != nullptr && t != nullptr && !t->definition.annotations.readOnly && !task->finished()) {
+        checkShowNow(*task);
+    }
+    bool holdRefused = false;
+    {
         std::unique_lock lock(mutex_);
         task = task_;
-        if (task == nullptr || task->finished() || closing_) {
+        if (const Tool* t = session_->tools().find(call.tool);
+            task != nullptr && t != nullptr && !t->definition.annotations.readOnly && (showHeld_ || decision_)) {
+            refused_.push_back(call.tool);
+            refreshHoldLocked();
+            holdRefused = true;
+        }
+        if (holdRefused) {
+            refusedWhy = "hold";
+        } else if (task == nullptr || task->finished() || closing_) {
             refusedWhy = "none";
         } else if (task->cancel().cancelled()) {
             refusedWhy = "cancelled";
@@ -178,7 +222,8 @@ void ToolRunner::runOne(Pending& pending) {
             refusedWhy = "held";
         } else if (toolCalls_ >= limits_.maxToolCalls) {
             refusedWhy = "tool";
-        } else if (std::chrono::duration<double>(std::chrono::steady_clock::now() - began_).count() > limits_.maxSeconds) {
+        } else if (std::chrono::duration<double>(std::chrono::steady_clock::now() - began_).count() - heldSecondsLocked() >
+                   limits_.maxSeconds) {
             refusedWhy = "time";
         }
         if ((refusedWhy == "tool" || refusedWhy == "time") && !budgetFired_) {
@@ -195,6 +240,10 @@ void ToolRunner::runOne(Pending& pending) {
     }
     if (refusedWhy == "cancelled") {
         pending.reply(refusal(ToolErrorCode::Cancelled, "the person stopped this request", "stop"));
+        return;
+    }
+    if (refusedWhy == "hold") {
+        pending.reply(holdRefusal(call.tool).toWire());
         return;
     }
     if (refusedWhy == "held") {
@@ -225,7 +274,9 @@ void ToolRunner::runOne(Pending& pending) {
     if (definition != nullptr && definition->definition.annotations.mutatesProject) {
         openTransaction(*task);
     }
-    task->setState(TaskState::ExecutingTools);
+    if (task->state() != TaskState::Held) {
+        task->setState(TaskState::ExecutingTools);
+    }
     {
         Activity a;
         a.kind = ActivityKind::ToolStarted;
@@ -332,7 +383,7 @@ json ToolRunner::invoke(const api::AttachCall& call, AgentTask& task, bool& succ
     artifacts.observation = task.observation();
     // Q5: the arguments go as the model wrote them. A lifecycle tool's refusal to discard unsaved work is the
     // engine's default and stays (and the endpoint does not offer the lifecycle tools at all).
-    const api::CallResult called = session_->call(call.tool, call.arguments, options, &artifacts);
+    const api::CallResult called = callGated(call, task, options, &artifacts);
     if (!called.success && called.error && called.error->code == ToolErrorCode::Cancelled) {
         return finish(ToolResult::failure(ToolErrorCode::Cancelled,
                                           fmt::format("'{}' did not run: the request was cancelled or the application "
@@ -424,6 +475,422 @@ json ToolRunner::invoke(const api::AttachCall& call, AgentTask& task, bool& succ
     return called.toWire();
 }
 
+// ---- U-4: holds and decisions (ADR-2391) ---------------------------------------------------------------------------
+
+bool ToolRunner::holdable(TaskState state) {
+    return state == TaskState::Preparing || state == TaskState::WaitingForModel || state == TaskState::ExecutingTools ||
+           state == TaskState::Held;
+}
+
+double ToolRunner::heldSecondsLocked() const {
+    double total = heldTotal_;
+    if (heldClock_) {
+        total += std::chrono::duration<double>(std::chrono::steady_clock::now() - *heldClock_).count();
+    }
+    return total;
+}
+
+double ToolRunner::heldSeconds() const {
+    const std::lock_guard lock(mutex_);
+    return heldSecondsLocked();
+}
+
+// Under `mutex_`. Derives the task's hold (and its state) from the runner's flags.
+void ToolRunner::refreshHoldLocked() {
+    if (task_ == nullptr) {
+        return;
+    }
+    AgentTask& task = *task_;
+    const bool held = showHeld_ || decision_.has_value();
+    if (held && !heldClock_) {
+        heldClock_ = std::chrono::steady_clock::now();
+        holdSince_ = task.elapsedSeconds();
+    } else if (!held && heldClock_) {
+        heldTotal_ += std::chrono::duration<double>(std::chrono::steady_clock::now() - *heldClock_).count();
+        heldClock_.reset();
+    }
+    if (held && holdable(task.state())) {
+        TaskHold h;
+        h.reason = decision_ ? TaskHold::Reason::Decision : TaskHold::Reason::Show;
+        h.decision = decision_;
+        h.showReasons = showHeld_ ? showReasons_ : std::vector<std::string>{};
+        h.showEnded = showHeld_ && showEnded_;
+        h.refused = refused_;
+        h.since = holdSince_;
+        task.setHold(std::move(h));
+        if (task.state() != TaskState::Held) {
+            task.setState(TaskState::Held);
+        }
+    } else if (!held && task.state() == TaskState::Held) {
+        task.setHold(std::nullopt);
+        task.setState(running_ ? TaskState::ExecutingTools : TaskState::WaitingForModel);
+    } else if (!held) {
+        task.setHold(std::nullopt);
+    }
+}
+
+void ToolRunner::refreshHold() {
+    const std::lock_guard lock(mutex_);
+    refreshHoldLocked();
+}
+
+api::CallResult ToolRunner::holdRefusal(const std::string& tool) {
+    const std::lock_guard lock(mutex_);
+    return holdRefusalLocked(tool);
+}
+
+api::CallResult ToolRunner::holdRefusalLocked(const std::string& tool) const {
+    json details{{"field", "hold"}};
+    std::string message;
+    std::string recovery;
+    {
+        if (decision_) {
+            details["reason"] = "decision";
+            details["decision"] = decision_->id;
+            message = fmt::format("'{}' did not run: the request is held while the person answers a question ({})", tool,
+                                  decision_->prompt);
+            recovery = "make no changes; wait, or end your turn and say what you were about to do";
+        } else {
+            std::string reasons;
+            for (const std::string& r : showReasons_) {
+                reasons += (reasons.empty() ? "" : ", ") + r;
+            }
+            details["reason"] = "show";
+            details["reasons"] = showReasons_;
+            details["showEnded"] = showEnded_;
+            message = showEnded_ ? fmt::format("'{}' did not run: the show has ended but the person has not resumed this "
+                                               "request",
+                                               tool)
+                                 : fmt::format("'{}' did not run: a show is running ({}), so changes are held", tool, reasons);
+            recovery = "make no more changes; end your turn and say what you were about to do. The request continues "
+                       "when the person resumes it";
+        }
+    }
+    return api::CallResult::refused(ToolError{ToolErrorCode::Busy, std::move(message), std::move(recovery), std::move(details)});
+}
+
+void ToolRunner::noteShow(const api::ShowState& show) {
+    const std::lock_guard lock(mutex_);
+    if (task_ == nullptr || task_->finished() || closing_) {
+        return;
+    }
+    if (show.active) {
+        if (!holdable(task_->state())) {
+            return; // Paused or waiting for approval: held at the first write after it resumes
+        }
+        std::vector<std::string> names;
+        for (const api::ShowReason r : show.reasons) {
+            names.emplace_back(api::showReasonName(r));
+        }
+        const bool began = !showHeld_;
+        showHeld_ = true;
+        showEnded_ = false;
+        showReasons_ = names;
+        refreshHoldLocked();
+        if (began) {
+            Activity a;
+            a.kind = ActivityKind::Hold;
+            a.title = "Held: a show is running";
+            a.detail = show.reasonsText();
+            a.success = true;
+            a.data = json{{"reason", "show"}, {"show", names}};
+            task_->append(std::move(a));
+        }
+    } else if (showHeld_ && !showEnded_) {
+        showEnded_ = true;
+        refreshHoldLocked();
+        Activity a;
+        a.kind = ActivityKind::Hold;
+        a.title = "The show ended";
+        a.detail = "the request stays held until the person resumes it";
+        a.data = json{{"reason", "show"}, {"ended", true}};
+        task_->append(std::move(a));
+    }
+}
+
+void ToolRunner::checkShowNow(AgentTask& task) {
+    api::ShowState show;
+    bool read = false;
+    if (session_->onHost([&](app::Engine&) { show = session_->host().showState(); read = true; }, task.cancel(),
+                         std::chrono::milliseconds{5'000}) &&
+        read) {
+        noteShow(show);
+    }
+}
+
+bool ToolRunner::taskBound() const {
+    const std::lock_guard lock(mutex_);
+    return task_ != nullptr && !task_->finished() && !closing_;
+}
+
+bool ToolRunner::resumeFromShow(bool stillRunning) {
+    const std::lock_guard lock(mutex_);
+    if (!showHeld_ || stillRunning) {
+        return false;
+    }
+    showHeld_ = false;
+    showEnded_ = false;
+    showReasons_.clear();
+    refused_.clear();
+    refreshHoldLocked();
+    return true;
+}
+
+bool ToolRunner::showHeldWithRefusals() const {
+    const std::lock_guard lock(mutex_);
+    return showHeld_ && !refused_.empty();
+}
+
+bool ToolRunner::showHeld() const {
+    const std::lock_guard lock(mutex_);
+    return showHeld_;
+}
+
+std::vector<std::string> ToolRunner::takeRefused() {
+    const std::lock_guard lock(mutex_);
+    std::vector<std::string> out;
+    out.swap(refused_);
+    return out;
+}
+
+std::optional<Decision> ToolRunner::pendingDecision() const {
+    const std::lock_guard lock(mutex_);
+    return decision_;
+}
+
+void ToolRunner::setDecisionSink(std::function<void(const DecisionRecord&)> sink) {
+    const std::lock_guard lock(mutex_);
+    decisionSink_ = std::move(sink);
+}
+
+bool ToolRunner::answerDecision(const std::string& id, const std::string& option, std::string* why) {
+    {
+        const std::lock_guard lock(mutex_);
+        if (!decision_ || decision_->id != id || answer_) {
+            if (why != nullptr) {
+                *why = "there is no open decision with that id";
+            }
+            return false;
+        }
+        if (!decision_->offers(option)) {
+            if (why != nullptr) {
+                *why = fmt::format("the decision does not offer '{}'", option);
+            }
+            return false;
+        }
+        answer_ = option;
+        answerBy_ = "person";
+    }
+    changed_.notify_all();
+    return true;
+}
+
+// Raises `decision` on the task and waits, with no timeout, for the person. Runs on the runner's worker.
+ToolRunner::Answer ToolRunner::awaitDecision(AgentTask& task, Decision& decision) {
+    Answer out;
+    {
+        const std::lock_guard lock(mutex_);
+        decision.id = fmt::format("{}/d{}", task.id(), ++decisionCounter_);
+        decision_ = decision;
+        answer_.reset();
+        out.raisedAt = task.elapsedSeconds();
+        Activity a;
+        a.kind = ActivityKind::Decision;
+        a.title = "Decision needed";
+        a.detail = decision.prompt;
+        a.data = json{{"raised", true}, {"decision", decision.toJson()}};
+        task.append(std::move(a));
+        refreshHoldLocked();
+    }
+    {
+        std::unique_lock lock(mutex_);
+        while (!answer_ && !stopping_ && !closing_ && !task.cancel().cancelled()) {
+            changed_.wait_for(lock, std::chrono::milliseconds{50});
+        }
+        if (answer_) {
+            out.option = *answer_;
+            out.by = answerBy_;
+        } else {
+            out.option = task.cancel().cancelled() ? "stopped" : "cancelled";
+            out.by = "stop";
+        }
+        decision_.reset();
+        answer_.reset();
+        refreshHoldLocked();
+    }
+    out.answeredAt = task.elapsedSeconds();
+    return out;
+}
+
+void ToolRunner::closeDecision(AgentTask& task, const Decision& decision, const Answer& answer, bool applied,
+                               std::string note) {
+    DecisionRecord rec;
+    rec.decision = decision;
+    rec.task = task.id();
+    rec.answer = answer.option;
+    rec.answeredBy = answer.by;
+    rec.applied = applied;
+    rec.note = std::move(note);
+    rec.raisedAt = answer.raisedAt;
+    rec.answeredAt = answer.answeredAt;
+    Activity a;
+    a.kind = ActivityKind::Decision;
+    a.title = "Decision answered";
+    a.detail = fmt::format("{}: {}", decision.prompt, answer.option);
+    a.success = applied;
+    a.data = json{{"raised", false}, {"record", rec.toJson()}};
+    task.append(std::move(a));
+    task.recordDecision(rec);
+    std::function<void(const DecisionRecord&)> sink;
+    {
+        const std::lock_guard lock(mutex_);
+        sink = decisionSink_;
+    }
+    if (sink) {
+        sink(rec);
+    }
+}
+
+namespace {
+
+// A destructive tool the transaction cannot undo, outside the project lifecycle (whose refusals are decisions of their
+// own): asked before it runs.
+bool needsConfirmation(const Tool& tool) {
+    const ToolAnnotations& a = tool.definition.annotations;
+    return a.destructive && !a.undoable && !a.readOnly && tool.definition.domain() != "project";
+}
+
+Decision confirmation(const api::AttachCall& call, const Tool& tool) {
+    Decision d;
+    d.kind = DecisionKind::YesNo;
+    d.tool = call.tool;
+    d.prompt = fmt::format("Allow the assistant to run '{}'? {}", tool.definition.title,
+                           "It cannot be undone with the rest of the request.");
+    d.options = {{"yes", "Yes, do it", true}, {"no", "No", false}};
+    d.defaultOption = "no";
+    d.subject = json{{"tool", call.tool}, {"arguments", call.arguments}};
+    return d;
+}
+
+// The refusal an engine tool answers with when the unsaved work, or the file that exists, is the person's to settle.
+std::optional<Decision> decisionFor(const api::AttachCall& call, const json& args, const ToolError& error) {
+    const json& details = error.details;
+    Decision d;
+    d.tool = call.tool;
+    if (error.code == ToolErrorCode::FailedPrecondition && details.is_object() && details.value("dirty", false) &&
+        args.value("ifDirty", std::string("refuse")) != "discard") {
+        d.kind = DecisionKind::SaveDiscardCancel;
+        std::string file;
+        if (details.contains("file") && details["file"].is_string()) {
+            file = std::filesystem::path(details["file"].get<std::string>()).filename().string();
+        }
+        d.prompt = fmt::format("The open project{} has unsaved changes, and the assistant wants to run '{}', which would "
+                               "replace it. What should happen to them?",
+                               file.empty() ? std::string{} : fmt::format(" '{}'", file), call.tool);
+        d.options = {{"save", "Save, then continue", false},
+                     {"discard", "Discard the changes and continue", true},
+                     {"cancel", "Cancel", false}};
+        d.defaultOption = "cancel";
+        d.subject = json{{"tool", call.tool}, {"arguments", args}, {"file", details.value("file", json(nullptr))},
+                         {"revisions", details.value("revisions", json(nullptr))}};
+        return d;
+    }
+    if (error.code == ToolErrorCode::Conflict && details.is_object() && details.value("field", std::string{}) == "ifExists" &&
+        args.value("ifExists", std::string("refuse")) == "refuse") {
+        d.kind = DecisionKind::YesNo;
+        const bool version = call.tool == "asset.import";
+        d.prompt = fmt::format("{}. {}", error.message,
+                               version ? "Import it as a new version beside the old one?" : "Replace it?");
+        d.options = {{"yes", version ? "Yes, import it beside the old one" : "Yes, replace it", !version}, {"no", "No", false}};
+        d.defaultOption = "no";
+        d.subject = json{{"tool", call.tool}, {"arguments", args}, {"path", details.value("path", json(nullptr))}};
+        return d;
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+// The call, with the person's say where the engine's answer is theirs to give (U-4; the Q5 refusals become decisions).
+api::CallResult ToolRunner::callGated(const api::AttachCall& call, AgentTask& task, api::CallOptions& options,
+                                      api::CallArtifacts* artifacts) {
+    const Tool* tool = session_->tools().find(call.tool);
+    json args = call.arguments;
+    const auto declined = [&](const Decision& d, const Answer& a) {
+        json details{{"field", "decision"}, {"decision", d.id}, {"answer", a.option}};
+        return api::CallResult::refused(
+            ToolError{ToolErrorCode::PermissionDenied,
+                      a.by == "person" ? fmt::format("the person chose '{}': '{}' did not run", a.option, call.tool)
+                                       : fmt::format("'{}' did not run: the request was stopped while it waited for the "
+                                                     "person",
+                                                     call.tool),
+                      "do not retry it; carry on without it, or tell the person what you could not do",
+                      std::move(details)});
+    };
+    const auto showStops = [&](const Decision& d, const Answer& a) -> std::optional<api::CallResult> {
+        checkShowNow(task);
+        if (!showHeld()) {
+            return std::nullopt;
+        }
+        closeDecision(task, d, a, false, "not applied: a show is running");
+        {
+            const std::lock_guard lock(mutex_);
+            refused_.push_back(call.tool);
+            refreshHoldLocked();
+        }
+        return holdRefusal(call.tool);
+    };
+
+    if (tool != nullptr && needsConfirmation(*tool)) {
+        Decision recorded = confirmation(call, *tool);
+        // Held from here: the answer is the person's, and the call has not run.
+        const Answer answer = awaitDecision(task, recorded);
+        if (answer.option != "yes") {
+            closeDecision(task, recorded, answer, false, "declined");
+            return declined(recorded, answer);
+        }
+        if (auto stop = showStops(recorded, answer)) {
+            return *stop;
+        }
+        closeDecision(task, recorded, answer, true, {});
+    }
+
+    api::CallResult called = session_->call(call.tool, args, options, artifacts);
+    // A call can need two answers in a row (a project that exists, then a project with unsaved work): each is asked.
+    for (int round = 0; round < 3 && !called.success && called.error; ++round) {
+        const std::optional<Decision> asked = decisionFor(call, args, *called.error);
+        if (!asked) {
+            break;
+        }
+        Decision recorded = *asked;
+        const Answer answer = awaitDecision(task, recorded);
+        if (answer.option == "cancel" || answer.option == "no" || answer.option == "stopped" ||
+            answer.option == "cancelled") {
+            closeDecision(task, recorded, answer, false, "declined");
+            return declined(recorded, answer);
+        }
+        if (auto stop = showStops(recorded, answer)) {
+            return *stop;
+        }
+        if (answer.option == "save") {
+            const api::CallResult saved = session_->call("project.save", json::object(), options);
+            if (!saved.success) {
+                closeDecision(task, recorded, answer, false,
+                              "the save failed: " + (saved.error ? saved.error->message : saved.summary));
+                return saved;
+            }
+            args.erase("ifDirty");
+        } else if (answer.option == "discard") {
+            args["ifDirty"] = "discard";
+        } else if (answer.option == "yes") {
+            args["ifExists"] = call.tool == "asset.import" ? "version" : "overwrite";
+        }
+        closeDecision(task, recorded, answer, true, {});
+        called = session_->call(call.tool, args, options, artifacts);
+    }
+    return called;
+}
+
 void ToolRunner::close(bool commit, TaskOutcome& outcome, const std::string& why) {
     std::shared_ptr<AgentTask> task;
     {
@@ -444,8 +911,21 @@ void ToolRunner::close(bool commit, TaskOutcome& outcome, const std::string& why
         transaction_.clear();
         outcome.toolCalls = toolCalls_;
         outcome.snapshotId = snapshotId_;
+        showHeld_ = false;
+        showEnded_ = false;
+        showReasons_.clear();
+        refused_.clear();
+        decision_.reset();
+        answer_.reset();
+        if (heldClock_) {
+            heldTotal_ += std::chrono::duration<double>(std::chrono::steady_clock::now() - *heldClock_).count();
+            heldClock_.reset();
+        }
         task_.reset();
         held_ = false;
+    }
+    if (task != nullptr) {
+        task->setHold(std::nullopt);
     }
     if (transaction.empty()) {
         return;

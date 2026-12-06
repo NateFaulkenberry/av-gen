@@ -70,22 +70,26 @@ struct ControlPlane::Drive {
     int turn = 0;
     std::atomic<bool> budget{false}; // a cap was reached (the runner's or the wall clock's)
     bool interrupted = false;        // the budget's SIGINT was sent
+    bool parked = false;             // U-4: the turn ended while a show held its writes; waits for the person
 };
 
 ControlPlane::ControlPlane(app::Engine& engine, app::JobSystem* jobs, api::SessionOptions options)
     : jobs_(jobs), ownedHost_(std::make_unique<api::EngineHost>(engine, api::EngineHostOptions{})), host_(ownedHost_.get()),
       session_(makeSession(std::move(options), *host_)), runner_(std::make_unique<ToolRunner>(*session_)) {
+    host_->local().setAssistantInfo([this] { return assistantInfo(); });
     log::info("ai: control plane ready -- {} tool(s) across {} domain(s)", tools().size(), tools().domains().size());
 }
 
 ControlPlane::ControlPlane(api::EngineHost& host, app::JobSystem* jobs, api::SessionOptions options)
     : jobs_(jobs), host_(&host), session_(makeSession(std::move(options), *host_)),
       runner_(std::make_unique<ToolRunner>(*session_)) {
+    host_->local().setAssistantInfo([this] { return assistantInfo(); });
     log::info("ai: control plane ready -- {} tool(s) across {} domain(s)", tools().size(), tools().domains().size());
 }
 
 ControlPlane::~ControlPlane() {
     shutdown();
+    host_->local().setAssistantInfo({}); // the host outlives the plane
     {
         const std::lock_guard lock(claudeMutex_);
         claude_.reset();
@@ -116,6 +120,11 @@ void ControlPlane::setRelay(fs::path executable, std::vector<std::string> argume
     const std::lock_guard lock(configMutex_);
     relay_ = std::move(executable);
     relayArguments_ = std::move(arguments);
+}
+
+void ControlPlane::setAgentMayChangeProject(bool allowed) {
+    const std::lock_guard lock(configMutex_);
+    agentMayChangeProject_ = allowed;
 }
 
 void ControlPlane::setLimits(TaskLimits limits) {
@@ -238,6 +247,7 @@ Result<void> ControlPlane::ensureClaude() {
         cfg.relayExecutable = relay_;
         cfg.relayArguments = relayArguments_;
         cfg.extraEnvironment = setup_.extraEnvironment;
+        cfg.offerProjectLifecycle = agentMayChangeProject_;
         resume = resume_;
         scratch = scratch_;
     }
@@ -263,7 +273,8 @@ Result<void> ControlPlane::ensureClaude() {
         const bool same = sameProject && old.executable == cfg.executable && old.configDir == cfg.configDir &&
                           old.transcriptsDir == cfg.transcriptsDir && old.model == cfg.model && old.effort == cfg.effort &&
                           old.maxTurns == cfg.maxTurns && old.relayExecutable == cfg.relayExecutable &&
-                          old.relayArguments == cfg.relayArguments && old.extraEnvironment == cfg.extraEnvironment;
+                          old.relayArguments == cfg.relayArguments && old.extraEnvironment == cfg.extraEnvironment &&
+                          old.offerProjectLifecycle == cfg.offerProjectLifecycle;
         if (same && (resume.empty() || resume == claude_->conversation())) {
             return {};
         }
@@ -419,9 +430,14 @@ void ControlPlane::runIteration(AgentTask& task, bool resume) {
         runner_->setBudgetHandler([raw](const std::string&) { raw->budget.store(true); });
         runner_->begin(borrowed(task), limits());
     }
+    {
+        // Registered while it runs (U-4): a resume from a hold finds the drive either way, and says which.
+        const std::lock_guard lock(driveMutex_);
+        drives_[&task] = d;
+    }
     drive(task, *d);
     const std::lock_guard lock(driveMutex_);
-    if (task.state() == TaskState::Paused) {
+    if (task.state() == TaskState::Paused || d->parked) {
         drives_[&task] = d;
     } else {
         drives_.erase(&task);
@@ -532,8 +548,9 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
     const auto cancelPath = [&] {
         // Stop: the running call is cancelled (the task's token reaches it), the iteration rolls back, then SIGINT
         // ends the child's turn; a child that does not answer within seconds is stopped (the next message resumes).
-        task.setState(TaskState::RollingBack);
-        runner_->close(false, d.outcome, "cancelled, so every change made by this task was undone together");
+        const bool keep = task.keepOnStop(); // U-4: Stop from a hold may keep what was done
+        task.setState(keep ? TaskState::Validating : TaskState::RollingBack);
+        runner_->close(keep, d.outcome, "cancelled, so every change made by this task was undone together");
         claude->interrupt();
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
         bool ended = false;
@@ -544,6 +561,20 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
         }
         if (!ended) {
             claude->stop();
+        }
+        if (keep) {
+            d.outcome.success = true;
+            d.outcome.cancelled = false;
+            d.outcome.summary = d.finalText.empty()
+                                    ? fmt::format("Stopped; {} tool call(s) kept.", d.outcome.toolCalls)
+                                    : d.finalText;
+            Activity a;
+            a.kind = ActivityKind::TaskFinished;
+            a.title = "Stopped, changes kept";
+            a.detail = d.outcome.summary;
+            task.append(std::move(a));
+            task.finish(d.outcome);
+            return;
         }
         finishFailed("cancelled", true);
     };
@@ -585,7 +616,8 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
             return;
         }
         if (!d.interrupted) {
-            const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - d.began).count();
+            const double elapsed =
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - d.began).count() - runner_->heldSeconds();
             if (elapsed > limits.maxSeconds && !d.budget.load()) {
                 Activity a;
                 a.kind = ActivityKind::Note;
@@ -770,6 +802,24 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
         }
     }
 
+    // U-4: the turn ended while a show held the agent's writes, and some were refused: nothing is committed and the task
+    // is not done. It waits (transaction open) for the person to resume it, or stop it, keeping or undoing the work.
+    {
+        const std::lock_guard lock(driveMutex_);
+        if (runner_->showHeldWithRefusals()) {
+            d.parked = true;
+            d.outcome.summary = d.finalText;
+            task.holdOutcome(d.outcome);
+            Activity a;
+            a.kind = ActivityKind::Hold;
+            a.title = "Held: the request was cut short by a show";
+            a.detail = "its changes so far are not committed; resume it when the show ends, or stop it";
+            a.data = json{{"reason", "show"}, {"parked", true}};
+            task.append(std::move(a));
+            runner_->refreshHold();
+            return;
+        }
+    }
     // Success, or a budget stop: read the resulting state back and commit (sections 18 and 33).
     task.setState(TaskState::Validating);
     runner_->close(true, d.outcome, {});
@@ -868,8 +918,62 @@ std::shared_ptr<AgentTask> ControlPlane::regenerateCurrentTask() {
     return start(std::move(task), false);
 }
 
+bool ControlPlane::resumeHeld(const std::shared_ptr<AgentTask>& task) {
+    const std::optional<TaskHold> hold = task->hold();
+    if (!hold || hold->decision) {
+        return false; // a decision resumes by its answer
+    }
+    // The host's show now, not the last frame's: this runs on the main thread.
+    const bool stillRunning = host_->showState().active;
+    if (stillRunning) {
+        return false;
+    }
+    std::shared_ptr<Drive> d;
+    bool parked = false;
+    {
+        const std::lock_guard lock(driveMutex_);
+        if (const auto it = drives_.find(task.get()); it != drives_.end()) {
+            d = it->second;
+        }
+        parked = d && d->parked;
+        if (!runner_->resumeFromShow(false)) {
+            return false;
+        }
+        if (parked) {
+            d->parked = false;
+        }
+    }
+    Activity a;
+    a.kind = ActivityKind::Hold;
+    a.title = "Resumed";
+    a.detail = "the show is over; the request continues";
+    a.data = json{{"reason", "show"}, {"resumed", true}};
+    task->append(std::move(a));
+    if (!parked) {
+        return true; // the model's turn is still running; its next write goes through
+    }
+    std::vector<std::string> refused = hold->refused;
+    for (std::string& r : runner_->takeRefused()) {
+        refused.push_back(std::move(r));
+    }
+    std::string list;
+    for (const std::string& r : refused) {
+        list += (list.empty() ? "" : ", ") + r;
+    }
+    d->message = fmt::format("A show was running, so your changes were held; it has ended and the person resumed this "
+                             "request. These calls were refused: {}. Continue the request.",
+                             list.empty() ? std::string("none") : list);
+    d->interrupted = false;
+    task->setHold(std::nullopt);
+    task->setState(TaskState::WaitingForModel);
+    return start(task, true) != nullptr;
+}
+
 bool ControlPlane::resumeCurrentTask() {
     std::shared_ptr<AgentTask> task = currentTask();
+    if (task != nullptr && task->state() == TaskState::Held) {
+        return resumeHeld(task);
+    }
     if (task == nullptr || task->state() != TaskState::Paused) {
         return false;
     }
@@ -900,6 +1004,7 @@ bool ControlPlane::resumeCurrentTask() {
     d->interrupted = false;
     task->setPause(std::nullopt);
     runner_->release();
+    runner_->refreshHold();
     Activity a;
     a.kind = ActivityKind::Note;
     a.title = "Resumed";
@@ -912,26 +1017,39 @@ bool ControlPlane::resumeCurrentTask() {
 
 bool ControlPlane::stopCurrentTask(bool keepChanges) {
     std::shared_ptr<AgentTask> task = currentTask();
-    if (task == nullptr || task->state() != TaskState::Paused) {
+    if (task == nullptr || (task->state() != TaskState::Paused && task->state() != TaskState::Held)) {
         return false;
     }
+    const bool held = task->state() == TaskState::Held;
     std::shared_ptr<Drive> d;
     {
         const std::lock_guard lock(driveMutex_);
         if (const auto it = drives_.find(task.get()); it != drives_.end()) {
+            if (held && !it->second->parked) {
+                // The model's turn is still running: the iteration's own cancel path ends it, keeping or undoing.
+                task->setKeepOnStop(keepChanges);
+                task->requestCancel();
+                return true;
+            }
             d = it->second;
             drives_.erase(it);
         }
     }
+    if (held && d == nullptr) {
+        task->setKeepOnStop(keepChanges);
+        task->requestCancel();
+        return true;
+    }
     TaskOutcome outcome = d ? d->outcome : task->outcome();
-    runner_->close(keepChanges, outcome, "stopped after a usage limit, and undone as one");
+    runner_->close(keepChanges, outcome, held ? "stopped while held, and undone as one" : "stopped after a usage limit, and undone as one");
     outcome.success = keepChanges;
     outcome.cancelled = !keepChanges;
     outcome.summary = d ? d->finalText : std::string();
     if (!keepChanges) {
-        outcome.error = "stopped and undone after a usage limit";
+        outcome.error = held ? "stopped and undone while held" : "stopped and undone after a usage limit";
     } else if (outcome.summary.empty()) {
-        outcome.summary = fmt::format("Stopped after a usage limit; {} tool call(s) kept.", outcome.toolCalls);
+        outcome.summary = fmt::format("Stopped {}; {} tool call(s) kept.", held ? "while held" : "after a usage limit",
+                                      outcome.toolCalls);
     }
     Activity a;
     a.kind = ActivityKind::TaskFinished;
@@ -956,9 +1074,35 @@ void ControlPlane::cancelCurrentTask() {
         (void)stopCurrentTask(false);
         return;
     }
+    if (task->state() == TaskState::Held) {
+        (void)stopCurrentTask(false); // Stop works from a hold; the person chose to undo, or `stopCurrentTask(true)` keeps
+        return;
+    }
     if (!task->finished()) {
         task->requestCancel();
     }
+}
+
+std::optional<Decision> ControlPlane::pendingDecision() const { return runner_->pendingDecision(); }
+
+bool ControlPlane::answerDecision(const std::string& id, const std::string& option, std::string* why) {
+    return runner_->answerDecision(id, option, why);
+}
+
+void ControlPlane::setDecisionSink(std::function<void(const DecisionRecord&)> sink) {
+    runner_->setDecisionSink(std::move(sink));
+}
+
+json ControlPlane::assistantInfo() const {
+    const std::shared_ptr<AgentTask> task = currentTask();
+    if (task == nullptr) {
+        return nullptr;
+    }
+    const std::optional<TaskHold> hold = task->hold();
+    return json{{"task", {{"id", task->id()}, {"state", taskStateName(task->state())}, {"prompt", task->prompt()}}},
+                {"held", hold.has_value()},
+                {"hold", hold ? hold->toJson() : json(nullptr)},
+                {"decision", hold && hold->decision ? hold->decision->toJson() : json(nullptr)}};
 }
 
 void ControlPlane::clearHistory() {
@@ -970,6 +1114,10 @@ void ControlPlane::clearHistory() {
 }
 
 std::size_t ControlPlane::pump(double budgetMs) {
+    // U-4: the show, once per frame, on the host thread. A show that opens holds a running task before its next write.
+    if (runner_->taskBound()) {
+        runner_->noteShow(host_->showState());
+    }
     const std::size_t ran = session_->pump(budgetMs);
     endChildIfDue();
     return ran;

@@ -23,6 +23,7 @@ IterationStatus statusOf(ai::TaskState state, const ai::TaskOutcome& outcome) {
     case ai::TaskState::Cancelled: return IterationStatus::Stopped;
     case ai::TaskState::Rejected: return IterationStatus::Declined;
     case ai::TaskState::Paused: return IterationStatus::Paused;
+    case ai::TaskState::Held: return IterationStatus::NeedsDecision; // U-4: a decision or a show hold needs the person
     default: break;
     }
     (void)outcome;

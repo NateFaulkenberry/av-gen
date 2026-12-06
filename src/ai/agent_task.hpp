@@ -40,11 +40,15 @@ namespace avgen::ai {
 //   Preparing -> WaitingForModel <-> ExecutingTools -> Validating -> Completed
 //                         \                          \-> AwaitingApproval -> Committing -> Completed
 //                          \-> Paused (a usage limit, a sign-in)          \-> Rejected
+//                          \-> Held (U-4: a decision is asked, or a show is running); back to the state it left
 //
 // A task whose model proposed a plan (`director.propose_plan`) does not finish: it waits, having changed nothing,
 // until the person approves -- the commit then runs on the main thread in one transaction and is verified -- or
 // rejects, which changes nothing at all. A Paused task is not finished either: its transaction is open and the
-// person resumes it or stops it (ControlPlane::resumeCurrentTask, stopCurrentTask).
+// person resumes it or stops it (ControlPlane::resumeCurrentTask, stopCurrentTask). A Held task (U-4, ADR-2391) is
+// not finished either, and is not the same thing: Paused is the account's, Held is the project's -- the engine needs
+// the person's answer (`TaskHold::Reason::Decision`) or an audience is watching (`Show`). Calls that write do not run
+// while it lasts; the transaction stays open; Stop works.
 enum class TaskState : std::uint8_t {
     Idle,
     Preparing,        // gathering context
@@ -59,6 +63,7 @@ enum class TaskState : std::uint8_t {
     Cancelled,
     Rejected,         // the person said no; the project is as it was
     Paused,           // U-20: a usage limit or a needed sign-in; the transaction stays open
+    Held,             // U-4: a decision is asked, or a show is running; nothing writes; the transaction stays open
 };
 [[nodiscard]] const char* taskStateName(TaskState state);
 [[nodiscard]] bool taskStateIsTerminal(TaskState state);
@@ -99,6 +104,8 @@ enum class ActivityKind : std::uint8_t {
     TransactionRolledBack,
     Note,
     TaskFinished,
+    Hold,          // U-4: the task was held, or the hold ended; `data` says why
+    Decision,      // U-4: a decision was raised or answered; `data` is the decision's record
 };
 [[nodiscard]] const char* activityKindName(ActivityKind kind);
 
@@ -115,7 +122,62 @@ struct Activity {
     // U-20: the agent role whose connection made the call ("avgen"; one MCP server entry per role). Empty for the
     // iteration's own steps.
     std::string agent;
+    // U-4: structured detail for the kinds that have one (Hold, Decision); null otherwise.
+    nlohmann::json data;
 };
+
+// ---- U-4: decisions and holds (ADR-2391) ---------------------------------------------------------------------------
+
+// What the engine asks the person. Two kinds to start: the dirty-project switch (save, discard or cancel) and a plain
+// yes/no (replace a file that exists, allow a destructive tool). The options are the engine's, the labels are words a
+// person reads, and `defaultOption` is never a destructive one.
+enum class DecisionKind : std::uint8_t { SaveDiscardCancel, YesNo };
+[[nodiscard]] const char* decisionKindName(DecisionKind kind);
+
+struct DecisionOption {
+    std::string id;     // "save", "discard", "cancel"; "yes", "no"
+    std::string label;  // "Save, then continue"
+    bool destructive = false; // it throws something away; a UI draws it as such and never defaults to it
+};
+
+struct Decision {
+    std::string id;     // unique within the run: "<task id>/d<n>"
+    DecisionKind kind = DecisionKind::YesNo;
+    std::string prompt;
+    std::vector<DecisionOption> options;
+    std::string defaultOption;
+    std::string tool;   // the call that raised it
+    nlohmann::json subject = nlohmann::json::object(); // what it is about: file, revisions, path, the arguments
+    [[nodiscard]] nlohmann::json toJson() const;
+    [[nodiscard]] bool offers(const std::string& option) const;
+};
+
+// One decision, once it is closed: the journal's record. `answer` is an option id, or "stopped" / "cancelled" when the
+// task ended before the person answered.
+struct DecisionRecord {
+    Decision decision;
+    std::string task;
+    std::string answer;
+    std::string answeredBy; // "person" | "stop" | "engine"
+    bool applied = false;   // the answer's action ran (a save, a discard); false when it was a refusal
+    std::string note;       // why not applied, or what happened
+    double raisedAt = 0.0;  // seconds since the task started
+    double answeredAt = 0.0;
+    [[nodiscard]] nlohmann::json toJson() const;
+};
+
+// Why a task is Held. Both parts can hold at once (a decision is open when a show starts).
+struct TaskHold {
+    enum class Reason : std::uint8_t { Decision, Show };
+    Reason reason = Reason::Show;
+    std::optional<Decision> decision;       // the open one, when `reason` is Decision
+    std::vector<std::string> showReasons;   // "output", "share", "performance"
+    bool showEnded = false;                 // the show has ended; the task waits for the person to resume it
+    std::vector<std::string> refused;       // the writes refused while held, by tool name, in order
+    double since = 0.0;                     // seconds since the task started
+    [[nodiscard]] nlohmann::json toJson() const;
+};
+[[nodiscard]] const char* taskHoldReasonName(TaskHold::Reason reason);
 
 struct TaskLimits {
     int maxIterations = 12;   // model turns: Claude Code's --max-turns
@@ -203,6 +265,14 @@ public:
     // U-20: why the task is Paused; empty unless it is (or was, until resumed).
     [[nodiscard]] std::optional<TaskPause> pause() const;
     void setPause(std::optional<TaskPause> pause);
+    // U-4: why the task is Held; empty unless it is. And the decisions it closed, oldest first.
+    [[nodiscard]] std::optional<TaskHold> hold() const;
+    void setHold(std::optional<TaskHold> hold);
+    [[nodiscard]] std::vector<DecisionRecord> decisions() const;
+    void recordDecision(DecisionRecord record);
+    // U-4: Stop from a hold may keep what was done (commit) instead of undoing it. Read by the iteration's cancel path.
+    [[nodiscard]] bool keepOnStop() const { return keepOnStop_.load(std::memory_order_acquire); }
+    void setKeepOnStop(bool keep) { keepOnStop_.store(keep, std::memory_order_release); }
 
 private:
     std::string id_;
@@ -210,6 +280,7 @@ private:
     std::atomic<TaskState> state_{TaskState::Idle};
     std::atomic<int> toolCalls_{0};
     std::atomic<bool> summarised_{false};
+    std::atomic<bool> keepOnStop_{false};
     CancelToken cancel_;
     mutable std::mutex mutex_;
     std::vector<Activity> activities_;
@@ -218,6 +289,8 @@ private:
     std::string briefing_;
     std::optional<ToolContext::Proposal> proposal_;
     std::optional<TaskPause> pause_;
+    std::optional<TaskHold> hold_;
+    std::vector<DecisionRecord> decisions_;
     nlohmann::json observation_; // ADR-767: the last watch's observation, for the tools that follow it
 public:
     [[nodiscard]] nlohmann::json observation() const;

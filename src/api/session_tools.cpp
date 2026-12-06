@@ -144,6 +144,10 @@ void registerSessionTools(ai::ToolRegistry& registry) {
                         {"show", anything("ADR-2167/2176: {active, reasons[] (output | share | performance), "
                                           "remainingSeconds|null, gpuLock: null | {held, contended, holder: null | "
                                           "{pid, name}, path, attempts, lastAttemptMs, maxAttemptMs}}")},
+                        {"assistant", anything("U-4 (ADR-2391): null, or the assistant's current task {task {id, state, "
+                                               "prompt}, held, hold {reason: decision | show, decision, show {reasons[], "
+                                               "ended}, refused[], since}, decision {id, kind, prompt, options[], default, "
+                                               "tool, subject}|null}")},
                         {"permissions", anything("The session's fixed permissions")},
                         {"version", anything("api::version(): engine, revision, api level, formats")},
                         {"project", anything("{state, file, folder, writable, hasComposition}, and ADR-2208's asset "

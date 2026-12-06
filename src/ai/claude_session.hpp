@@ -76,6 +76,8 @@ struct ClaudeSessionConfig {
     std::vector<std::string> relayArguments{"mcp", "--attach"}; // the socket path is appended
     std::filesystem::path runParentDir;    // where the attach run folder is made (absolute; short for AF_UNIX)
     std::vector<std::pair<std::string, std::string>> extraEnvironment; // the test harness's; scrubbed names dropped
+    // U-4: the assistant may call the project lifecycle tools (open, create, close, save, save as). Off: the person's.
+    bool offerProjectLifecycle = false;
     std::chrono::milliseconds stopGrace{3000};
 
     [[nodiscard]] Result<void> validate() const;

@@ -237,9 +237,12 @@ std::optional<std::string> readTicketLine(int fd, std::chrono::steady_clock::tim
 
 } // namespace
 
-bool attachOffersTool(std::string_view tool) {
+bool attachOffersTool(std::string_view tool, bool lifecycle) {
     if (tool.starts_with("transaction.") || tool == kPerformanceModeSetter) {
         return false;
+    }
+    if (lifecycle) {
+        return true;
     }
     return std::find(std::begin(kNeverOffered), std::end(kNeverOffered), tool) == std::end(kNeverOffered);
 }
@@ -514,8 +517,8 @@ struct AttachEndpoint::State {
         po.identifyClient = false;
         po.socket = true;
         po.role = role;
-        po.offered = [role, narrow = options.offered](std::string_view tool) {
-            return attachOffersTool(tool) && (!narrow || narrow(role, tool));
+        po.offered = [role, narrow = options.offered, lifecycle = options.offerProjectLifecycle](std::string_view tool) {
+            return attachOffersTool(tool, lifecycle) && (!narrow || narrow(role, tool));
         };
         po.callHook = options.hook;
         po.connectionCancel = c.cancel;

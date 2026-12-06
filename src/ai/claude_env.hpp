@@ -39,7 +39,8 @@ inline constexpr std::string_view kScrubbedPrefix = "CLAUDE_CODE_";
 
 // U-20 (ADR-2322), the assistant's session: as above, plus CLAUDE_CODE_PROJECT_DIR_NAME=`projectDirName` (one path
 // component, refused otherwise) and `extra` variables after the scrub, each replacing an inherited one; an extra with
-// a scrubbed name is dropped, never passed.
+// a scrubbed name is dropped, never passed. Also CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=0 (U-4: a held tool call must not
+// be aborted for being quiet; see ADR-2391).
 struct SessionVariables {
     std::string projectDirName;
     std::vector<std::pair<std::string, std::string>> extra;

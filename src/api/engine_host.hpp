@@ -130,6 +130,7 @@ public:
     [[nodiscard]] bool showRunning() override { return local_.showRunning(); }
     [[nodiscard]] std::optional<double> showRemainingSeconds() override { return local_.showRemainingSeconds(); }
     [[nodiscard]] ShowState showState() override { return local_.showState(); }
+    [[nodiscard]] nlohmann::json assistantInfo() override { return local_.assistantInfo(); }
     [[nodiscard]] ViewHost* view() override { return local_.view(); } // ADR-2204: Studio's viewport, when it borrows
     [[nodiscard]] std::optional<ShowLockState> showLock() override;
     // ADR-2159: a backend is installed and no device creation has failed. No device is created to answer.

@@ -54,7 +54,9 @@ inline constexpr const char* kAttachTicketEnv = "AVGEN_ATTACH_TICKET";
 // The tools no attached role is ever offered: `transaction.*` (the runner owns transactions), the project lifecycle
 // (`project.create`, `project.open`, `project.close`, `project.save`, `project.save_as`: the person's, Q-N9) and the
 // performance-mode setter (E48).
-[[nodiscard]] bool attachOffersTool(std::string_view tool);
+// `lifecycle` (U-4, ADR-2391; off by default): the five project lifecycle tools are offered too, so that an assistant the
+// person allowed to switch projects can ask, and the engine's refusal to discard unsaved work becomes a decision card.
+[[nodiscard]] bool attachOffersTool(std::string_view tool, bool lifecycle = false);
 
 // A process's start time, as an opaque value comparable only with another answer from this function on this machine
 // (macOS: microseconds since the epoch; Linux: clock ticks since boot). Empty when there is no such process or it has
@@ -71,6 +73,8 @@ struct AttachOptions {
     Session* session = nullptr;
     // Every `tools/call` goes through it, on the host thread. Empty: `Session::call` directly (tests).
     AttachCallHook hook;
+    // Offer the project lifecycle tools as well (`attachOffersTool`'s `lifecycle`). Default: the person's alone.
+    bool offerProjectLifecycle = false;
     // Narrows what a role is offered, beside `attachOffersTool`, which always applies. Empty: the base set.
     std::function<bool(std::string_view role, std::string_view tool)> offered;
     // How long a connection may take to send its ticket, and to wait for `registerChild`.

@@ -75,6 +75,8 @@ TEST_CASE("The child environment always scrubs the credential variables and the 
     // Always set: the account's folder (never the Mac's ~/.claude), and the project's key.
     CHECK(ai::claude_env::environmentValue(*env, "CLAUDE_CONFIG_DIR") == "/prefs/claude/accounts/acc-1");
     CHECK(ai::claude_env::environmentValue(*env, "CLAUDE_CODE_PROJECT_DIR_NAME") == "p-0123456789abcdef");
+    // U-4: a held tool call must not be aborted for being quiet (Claude Code's 30-minute stdio idle limit).
+    CHECK(ai::claude_env::environmentValue(*env, "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT") == "0");
     std::size_t configDirs = 0;
     for (const std::string& e : *env) {
         configDirs += e.rfind("CLAUDE_CONFIG_DIR=", 0) == 0 ? 1 : 0;
@@ -89,6 +91,7 @@ TEST_CASE("The child environment always scrubs the credential variables and the 
         const auto e = ai::claude_env::accountEnvironment("/prefs/claude/accounts/acc-2", parent);
         REQUIRE(e.has_value());
         CHECK_FALSE(has(*e, "CLAUDE_CODE_PROJECT_DIR_NAME"));
+        CHECK_FALSE(has(*e, "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT"));
         CHECK_FALSE(has(*e, "ANTHROPIC_API_KEY"));
         CHECK(ai::claude_env::environmentValue(*e, "CLAUDE_CONFIG_DIR") == "/prefs/claude/accounts/acc-2");
     }

@@ -1072,6 +1072,7 @@ json Session::info(const json& toolNames) {
              {"policy", hostPolicyName(policy_)},
              {"showRunning", policy_ == HostPolicy::Live && host_->showRunning()},
              {"show", showInfoJson(*host_)},
+             {"assistant", host_->assistantInfo()},
              {"permissions", std::move(permissionsJson)},
              {"version", version().toJson()},
              {"project", std::move(project)},

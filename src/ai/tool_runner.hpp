@@ -19,12 +19,19 @@
 // What changed: the transaction closes when the ControlPlane says the iteration ended (`close`: commit on a success
 // `result`, roll back on Stop or failure), and a lifecycle tool's `ifDirty` is no longer forced to `discard` (Q5).
 //
+// Holds (U-4, ADR-2391): a task is Held while a decision is open or a show runs. A call that writes is refused at once
+// while either lasts (BUSY, `details.field == "hold"`); reads still run. A call whose refusal is the person's to settle
+// (an `ifDirty` or `ifExists` refusal, a destructive tool the transaction cannot undo) is parked on the worker until the
+// person answers, with no timeout; the answer is applied and the call completes, or it is refused as the person's "no".
+//
 // Calls run one at a time, in arrival order, on the runner's worker. A call that arrives with no iteration open, or
 // while the iteration is held (a usage-limit pause), is refused with a structured error the model can read.
 
 #include "ai/agent_task.hpp"
 #include "ai/transaction.hpp"
 #include "api/attach_call.hpp"
+#include "api/session.hpp"
+#include "api/show_state.hpp"
 
 #include <condition_variable>
 #include <deque>
@@ -73,6 +80,32 @@ public:
     void close(bool commit, TaskOutcome& outcome, const std::string& why);
     [[nodiscard]] bool transactionOpen() const;
     [[nodiscard]] int toolCalls() const;
+    // ---- U-4: holds and decisions (ADR-2391) -------------------------------------------------------------------
+    // The host's show, as the host reports it. Called once per frame by the ControlPlane (host thread) and before every
+    // write by the runner itself. A show that starts holds the bound task (a running one, between its calls); one that
+    // ends leaves it held, `showEnded`, until `resumeFromShow`. Any thread.
+    void noteShow(const api::ShowState& show);
+    // A task is bound and could be held (it is running, not paused or waiting for approval).
+    [[nodiscard]] bool taskBound() const;
+    // The person resumes after a show: clears the hold. False when no show hold is open, or the last observed show is
+    // still running (`stillRunning` when the caller read the host's show itself).
+    [[nodiscard]] bool resumeFromShow(bool stillRunning);
+    // True when a show hold is open and a write was refused under it (the model's turn may end with work undone).
+    [[nodiscard]] bool showHeldWithRefusals() const;
+    [[nodiscard]] bool showHeld() const;
+    // The writes refused since the hold began (or the last `takeRefused`), by tool name.
+    [[nodiscard]] std::vector<std::string> takeRefused();
+    // The open decision, if any; and the person's answer to it. False when `id` is not the open one, or `option` is not
+    // one it offers (`why` says which). Any thread.
+    [[nodiscard]] std::optional<Decision> pendingDecision() const;
+    [[nodiscard]] bool answerDecision(const std::string& id, const std::string& option, std::string* why = nullptr);
+    // The task's holds so far, in seconds: the time budgets do not run while a task waits for a person.
+    [[nodiscard]] double heldSeconds() const;
+    // Called (on the runner's worker) when a decision closes: the journal's record. Never under a runner lock.
+    void setDecisionSink(std::function<void(const DecisionRecord&)> sink);
+    // Re-derives the task's state from the holds (after a resume from a pause, say).
+    void refreshHold();
+
     // Called (on the worker) when a cap is reached, once per iteration, with "tool" or "time".
     void setBudgetHandler(std::function<void(const std::string& which)> handler);
 
@@ -91,6 +124,23 @@ private:
     [[nodiscard]] nlohmann::json invoke(const api::AttachCall& call, AgentTask& task, bool& success,
                                         std::string& summary);
     void openTransaction(AgentTask& task);
+    // U-4
+    [[nodiscard]] api::CallResult callGated(const api::AttachCall& call, AgentTask& task, api::CallOptions& options,
+                                            api::CallArtifacts* artifacts);
+    struct Answer {
+        std::string option; // an option id, "stopped" or "cancelled"
+        std::string by;     // "person" | "stop" | "engine"
+        double raisedAt = 0.0;
+        double answeredAt = 0.0;
+    };
+    [[nodiscard]] Answer awaitDecision(AgentTask& task, Decision& decision); // sets decision.id
+    void closeDecision(AgentTask& task, const Decision& decision, const Answer& answer, bool applied, std::string note);
+    void refreshHoldLocked();
+    [[nodiscard]] double heldSecondsLocked() const;
+    [[nodiscard]] static bool holdable(TaskState state);
+    [[nodiscard]] api::CallResult holdRefusalLocked(const std::string& tool) const;
+    [[nodiscard]] api::CallResult holdRefusal(const std::string& tool);
+    void checkShowNow(AgentTask& task);
 
     api::Session* session_;
     std::atomic<int> turn_{0};
@@ -108,6 +158,20 @@ private:
     std::vector<std::string> cutOff_;
     std::function<void(const std::string&)> budget_;
     bool budgetFired_ = false;
+
+    // U-4 (under `mutex_`)
+    bool showHeld_ = false;
+    bool showEnded_ = false;
+    std::vector<std::string> showReasons_;
+    std::vector<std::string> refused_;
+    std::optional<Decision> decision_;
+    std::optional<std::string> answer_;
+    std::string answerBy_;
+    int decisionCounter_ = 0;
+    double holdSince_ = 0.0;
+    double heldTotal_ = 0.0;
+    std::optional<std::chrono::steady_clock::time_point> heldClock_;
+    std::function<void(const DecisionRecord&)> decisionSink_;
 
     // The iteration's, touched only by the worker and by `close` once the worker is idle.
     std::string transaction_;

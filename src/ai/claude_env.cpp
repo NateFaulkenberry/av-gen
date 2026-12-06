@@ -70,6 +70,10 @@ Result<std::vector<std::string>> accountEnvironment(const std::filesystem::path&
     if (!project.empty()) {
         env->push_back("CLAUDE_CODE_PROJECT_DIR_NAME=" + project);
     }
+    // U-4 (ADR-2391): a decision or a show hold keeps one `tools/call` open for as long as the person takes. Claude Code
+    // aborts a stdio MCP call that has neither answered nor sent progress for 30 minutes unless this is 0 (docs:
+    // code.claude.com/docs/en/mcp); the hard limit, MCP_TOOL_TIMEOUT, defaults to about 28 hours.
+    env->push_back("CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=0");
     for (const auto& [name, value] : session.extra) {
         if (name.empty() || name.find('=') != std::string::npos || isScrubbed(name)) {
             continue;
