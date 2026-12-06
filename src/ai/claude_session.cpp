@@ -322,6 +322,7 @@ Result<void> ClaudeSession::launch() {
     ao.parentDir = config_.runParentDir;
     ao.session = session_;
     ao.hook = hook_;
+    ao.offerProjectLifecycle = config_.offerProjectLifecycle;
     auto endpoint = api::AttachEndpoint::start(std::move(ao));
     if (!endpoint) {
         return std::unexpected(endpoint.error());

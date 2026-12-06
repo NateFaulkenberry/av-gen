@@ -2,6 +2,7 @@
 
 #include <fmt/format.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 
@@ -30,6 +31,7 @@ const char* taskStateName(TaskState state) {
     case TaskState::Failed: return "Failed";
     case TaskState::Cancelled: return "Cancelled";
     case TaskState::Paused: return "Paused";
+    case TaskState::Held: return "Held";
     }
     return "Idle";
 }
@@ -54,6 +56,8 @@ const char* activityKindName(ActivityKind kind) {
     case ActivityKind::TransactionRolledBack: return "transaction-rolled-back";
     case ActivityKind::Note: return "note";
     case ActivityKind::TaskFinished: return "task-finished";
+    case ActivityKind::Hold: return "hold";
+    case ActivityKind::Decision: return "decision";
     }
     return "note";
 }
@@ -154,6 +158,79 @@ const char* taskPauseReasonName(TaskPause::Reason reason) {
     case TaskPause::Reason::SignIn: return "sign-in";
     }
     return "usage-limit";
+}
+
+std::optional<TaskHold> AgentTask::hold() const {
+    const std::lock_guard lock(mutex_);
+    return hold_;
+}
+
+void AgentTask::setHold(std::optional<TaskHold> hold) {
+    const std::lock_guard lock(mutex_);
+    hold_ = std::move(hold);
+}
+
+std::vector<DecisionRecord> AgentTask::decisions() const {
+    const std::lock_guard lock(mutex_);
+    return decisions_;
+}
+
+void AgentTask::recordDecision(DecisionRecord record) {
+    const std::lock_guard lock(mutex_);
+    decisions_.push_back(std::move(record));
+}
+
+const char* decisionKindName(DecisionKind kind) {
+    switch (kind) {
+    case DecisionKind::SaveDiscardCancel: return "save_discard_cancel";
+    case DecisionKind::YesNo: return "yes_no";
+    }
+    return "yes_no";
+}
+
+const char* taskHoldReasonName(TaskHold::Reason reason) {
+    switch (reason) {
+    case TaskHold::Reason::Decision: return "decision";
+    case TaskHold::Reason::Show: return "show";
+    }
+    return "show";
+}
+
+bool Decision::offers(const std::string& option) const {
+    return std::any_of(options.begin(), options.end(), [&](const DecisionOption& o) { return o.id == option; });
+}
+
+nlohmann::json Decision::toJson() const {
+    nlohmann::json opts = nlohmann::json::array();
+    for (const DecisionOption& o : options) {
+        opts.push_back({{"id", o.id}, {"label", o.label}, {"destructive", o.destructive}});
+    }
+    return nlohmann::json{{"id", id},
+                          {"kind", decisionKindName(kind)},
+                          {"prompt", prompt},
+                          {"options", std::move(opts)},
+                          {"default", defaultOption},
+                          {"tool", tool},
+                          {"subject", subject}};
+}
+
+nlohmann::json DecisionRecord::toJson() const {
+    return nlohmann::json{{"decision", decision.toJson()},
+                          {"task", task},
+                          {"answer", answer},
+                          {"answeredBy", answeredBy},
+                          {"applied", applied},
+                          {"note", note},
+                          {"raisedAt", raisedAt},
+                          {"answeredAt", answeredAt}};
+}
+
+nlohmann::json TaskHold::toJson() const {
+    return nlohmann::json{{"reason", taskHoldReasonName(reason)},
+                          {"decision", decision ? decision->toJson() : nlohmann::json(nullptr)},
+                          {"show", {{"reasons", showReasons}, {"ended", showEnded}}},
+                          {"refused", refused},
+                          {"since", since}};
 }
 
 Usage& Usage::operator+=(const Usage& other) {

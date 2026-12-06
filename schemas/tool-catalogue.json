@@ -6547,6 +6547,9 @@
       "outputSchema": {
         "additionalProperties": true,
         "properties": {
+          "assistant": {
+            "description": "U-4 (ADR-2391): null, or the assistant's current task {task {id, state, prompt}, held, hold {reason: decision | show, decision, show {reasons[], ended}, refused[], since}, decision {id, kind, prompt, options[], default, tool, subject}|null}"
+          },
           "client": {
             "description": "{kind, name, version}"
           },

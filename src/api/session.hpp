@@ -183,6 +183,9 @@ public:
     // ADR-2167: the show with its reasons (api/show_state.hpp). The default is the two answers above, with no
     // reasons; a host that knows them says so. `showRunning()` is `showState().active` on every host here.
     [[nodiscard]] virtual ShowState showState();
+    // U-4 (ADR-2391): the assistant's current task, its hold and the decision it waits on, for `session.info`. Null:
+    // none (a host with no assistant, or no task).
+    [[nodiscard]] virtual nlohmann::json assistantInfo() { return nullptr; }
     // ADR-2167: the machine GPU lock as the host's show holds it; nothing on a host that never has a show.
     [[nodiscard]] virtual std::optional<ShowLockState> showLock() { return std::nullopt; }
     // Whether this host can run GPU work (ADR-2155). When it cannot, a tool whose permissions include "gpu"
@@ -231,6 +234,9 @@ public:
     void setWatchHook(ai::WatchHook hook) { watch_ = std::move(hook); }
     void setEvaluationHook(ai::EvaluationHook hook) { evaluation_ = std::move(hook); }
     void setProfileHook(ai::ProfileHook hook) { profile_ = std::move(hook); }
+    [[nodiscard]] nlohmann::json assistantInfo() override { return assistantInfo_ ? assistantInfo_() : nlohmann::json(nullptr); }
+    // Studio's ControlPlane installs it; cleared (empty) when the plane is destroyed.
+    void setAssistantInfo(std::function<nlohmann::json()> info) { assistantInfo_ = std::move(info); }
     // A show that is running or not, with no reasons (the tests' form).
     void setShowPredicate(std::function<bool()> running, std::function<std::optional<double>()> remaining = {}) {
         show_ = [running = std::move(running), remaining = std::move(remaining)] {
@@ -258,6 +264,7 @@ private:
     ai::EvaluationHook evaluation_;
     ai::ProfileHook profile_;
     std::function<ShowState()> show_;
+    std::function<nlohmann::json()> assistantInfo_;
     bool performanceMode_ = false;
     std::vector<app::TimePolicy> offered_;
     ViewHost* view_ = nullptr; // ADR-2204
