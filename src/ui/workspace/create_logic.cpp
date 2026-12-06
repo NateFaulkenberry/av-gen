@@ -2,11 +2,13 @@
 
 #include "ai/control_plane.hpp"
 #include "core/log.hpp"
+#include "ui/edit_history.hpp"
 #include "ui/workspace/create_claude.hpp"
 
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <cctype>
 
 namespace avgen::ui::workspace {
 
@@ -365,6 +367,32 @@ Gate undoIterationGate(const Iteration* it, std::uint64_t historyState, bool his
     case ui::TaskUndo::None: break;
     }
     return {GateState::Disabled, "This iteration changed nothing that can be undone", {}};
+}
+
+void nameIterationEdits(const IterationLog& log, EditHistory& history, std::set<std::string>& done) {
+    for (const Iteration& it : log.iterations()) {
+        if (!it.task || !it.task->finished() || done.count(it.id) != 0) {
+            continue;
+        }
+        const std::uint64_t state = it.task->outcome().editState;
+        if (state == 0) {
+            done.insert(it.id);
+            continue;
+        }
+        if (history.relabel(state, fmt::format("Iteration {}: {}", it.n, it.request))) {
+            done.insert(it.id);
+        } else if (!history.isUndone(state)) {
+            done.insert(it.id); // trimmed away: nothing left to name
+        }
+    }
+}
+
+std::string composerSendText(std::string_view draft) {
+    std::size_t end = draft.size();
+    while (end > 0 && std::isspace(static_cast<unsigned char>(draft[end - 1])) != 0) {
+        --end;
+    }
+    return std::string(draft.substr(0, end));
 }
 
 // ---- Steps -------------------------------------------------------------------------------------------------------

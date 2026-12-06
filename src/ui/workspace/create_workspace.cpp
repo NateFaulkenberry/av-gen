@@ -402,11 +402,7 @@ void CreateWorkspace::send() {
     if (!sendGate(facts).enabled()) {
         return;
     }
-    std::string text(draft_.c_str());
-    // A newline typed with Ctrl/Cmd+Enter before the send, or a draft of blanks, is not part of the message.
-    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back())) != 0) {
-        text.pop_back();
-    }
+    std::string text = composerSendText(draft_.c_str());
     if (text.empty() && facts.waiting == 0) {
         std::fill(draft_.begin(), draft_.end(), '\0');
         return;
@@ -566,25 +562,8 @@ void CreateWorkspace::update() {
 }
 
 void CreateWorkspace::nameIterationEdits() {
-    if (edits == nullptr) {
-        return;
-    }
-    // An iteration's edit is pushed under the person's request; rename it once its number is known, so Edit > Undo
-    // says which iteration it takes back.
-    for (const Iteration& it : model_.log().iterations()) {
-        if (!it.task || !it.task->finished() || labelled_.count(it.id) != 0) {
-            continue;
-        }
-        const std::uint64_t state = it.task->outcome().editState;
-        if (state == 0) {
-            labelled_.insert(it.id);
-            continue;
-        }
-        if (edits->history().relabel(state, fmt::format("Iteration {}: {}", it.n, it.request))) {
-            labelled_.insert(it.id);
-        } else if (!edits->history().isUndone(state)) {
-            labelled_.insert(it.id); // trimmed away: nothing left to name
-        }
+    if (edits != nullptr) {
+        workspace::nameIterationEdits(model_.log(), edits->history(), labelled_);
     }
 }
 
@@ -947,6 +926,8 @@ void CreateWorkspace::drawThread(float height) {
             switch (rows[i].kind) {
             case ThreadRowKind::Section: est = line; break;
             case ThreadRowKind::Status: est = text; break;
+            case ThreadRowKind::Activity:
+            case ThreadRowKind::Working: est = line; break;
             case ThreadRowKind::Error: est = text + line * 2.0f + 12.0f; break;
             default: est = text + line + 16.0f; break;
             }
@@ -1103,6 +1084,39 @@ void CreateWorkspace::drawRow(const ThreadRow& row, float width) {
         split.Merge(dl);
         ImGui::SetCursorScreenPos(ImVec2(at.x, bottomY));
         ImGui::Dummy(ImVec2(width, 0.0f));
+        break;
+    }
+    case ThreadRowKind::Activity: {
+        // One tool call: a status glyph, what it did, what it touched. Compact, indented under the orchestrator.
+        const ImU32 colour = row.failed ? p.error : row.running ? p.agent : row.undone ? p.textMuted : p.success;
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + kAvatar + 10.0f);
+        ImGui::PushStyleColor(ImGuiCol_Text, colour);
+        ImGui::TextUnformatted(row.failed ? kit::icon::kFailed : row.running ? kit::icon::kBusy : kit::icon::kCheck);
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Text, row.undone ? p.textMuted : p.text);
+        ImGui::TextUnformatted(row.title.c_str());
+        ImGui::PopStyleColor();
+        if (!row.text.empty()) {
+            ImGui::SameLine();
+            kit::monoText(fitLine(row.text, std::max(40.0f, width - kAvatar - 40.0f - ImGui::CalcTextSize(row.title.c_str()).x)),
+                          p.textMuted);
+        }
+        if (row.undone) {
+            ImGui::SameLine();
+            muted("rolled back");
+        }
+        break;
+    }
+    case ThreadRowKind::Working: {
+        // The orchestrator is working: a pulsing dot and its current step. Stop is in the header, enabled throughout.
+        const float pulse = 0.55f + 0.45f * std::sin(static_cast<float>(ImGui::GetTime()) * 4.0f);
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + kAvatar + 10.0f);
+        ImGui::PushStyleColor(ImGuiCol_Text, withAlpha(p.agent, pulse));
+        ImGui::TextUnformatted(kit::icon::kDot);
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        muted(fitLine(row.text, std::max(40.0f, width - kAvatar - 40.0f)));
         break;
     }
     case ThreadRowKind::Status: {

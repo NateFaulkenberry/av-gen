@@ -48,6 +48,8 @@ enum class ThreadRowKind : std::uint8_t {
     Error,        // a kit error block: a failure
     Status,       // a muted centred line: a notice, a recovery, a pause
     Waiting,      // a message kept for the orchestrator's next turn
+    Activity,     // one tool call of the running (or finished) iteration: a compact row, `title` and `text`
+    Working,      // the live "Working" row at the end of a running iteration
 };
 
 struct ThreadRow {
@@ -60,6 +62,11 @@ struct ThreadRow {
     std::string recovery;  // Error: what happened to the work ("Everything it changed was rolled back together.")
     std::string at;        // ISO-8601, shown relative
     std::size_t feedback = 0; // Person: notes on results sent with it (C1); 0 draws nothing
+    // Activity: where the call stands. `running` until its result; `failed` when the tool refused or errored; `undone`
+    // when it changed the project and the iteration was rolled back (Stop, a failure).
+    bool running = false;
+    bool failed = false;
+    bool undone = false;
 };
 
 // Per-iteration notices the view adds this run (an account switch). Keyed by iteration id.
@@ -80,6 +87,16 @@ struct ThreadInputs {
 [[nodiscard]] bool rowCopyable(const ThreadRow& row);
 [[nodiscard]] std::string rowText(const ThreadRow& row);
 [[nodiscard]] std::string conversationText(const std::vector<ThreadRow>& rows);
+
+// The live events of one iteration, from its task's own steps, in the order they happened (the orchestrator's text as
+// its own message, one compact row per tool call, "Working" while it runs). `finalText` is the orchestrator's closing
+// message, when the journal already holds it: when the last text block is equal to it, `*closingShown` is set and the
+// caller leaves the journal's copy out (the block stands for it, where it was said). Empty for an iteration
+// read from the journal (it has no task). More than `kVisibleSteps` consecutive calls show the newest ones and a line
+// saying how many are folded into Details > Steps.
+inline constexpr std::size_t kVisibleSteps = 6;
+[[nodiscard]] std::vector<ThreadRow> liveRows(const Iteration& it, std::string_view finalText,
+                                              bool* closingShown = nullptr);
 
 // The system cards of one iteration, in order (the part of `buildThread` that reads the live task and the outcome).
 [[nodiscard]] std::vector<ThreadRow> systemCards(const Iteration& it, const std::function<std::string(const std::string&)>& accountLabel);

@@ -43,6 +43,10 @@ namespace avgen::ai {
 class ControlPlane;
 } // namespace avgen::ai
 
+namespace avgen::ui {
+class EditHistory;
+} // namespace avgen::ui
+
 namespace avgen::ui::workspace {
 
 // The command ids the workspace registers (the palette, Cmd+Enter, the card's buttons).
@@ -175,6 +179,14 @@ enum class SendAction : std::uint8_t { Start, Queue };
 // Undo iteration (ADR-752's rule, `taskUndoState`): offered only while the iteration's edit is the newest on the one
 // history, so it is exactly one Cmd+Z. `historyState`/`historyCanUndo` are the edit history's now.
 [[nodiscard]] session::Gate undoIterationGate(const Iteration* it, std::uint64_t historyState, bool historyCanUndo);
+
+// Names the history entry of each finished iteration "Iteration N: <request>" (once its number is known), so Edit > Undo
+// says which iteration it takes back. `done` holds the iterations already named or with nothing to name.
+void nameIterationEdits(const IterationLog& log, EditHistory& history, std::set<std::string>& done);
+
+// What a Send puts in the log: the draft with its trailing blanks cut (a newline typed before the send, or a draft of
+// blanks, is not part of the message). Enter and Cmd+Enter both send this.
+[[nodiscard]] std::string composerSendText(std::string_view draft);
 
 // ---- Steps -------------------------------------------------------------------------------------------------------
 

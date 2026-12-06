@@ -95,3 +95,34 @@ height from the wrapped text), so it looks like plain text and behaves like a ch
 Cmd+A, Cmd+C, and a right-click menu (Copy: the selection, or the whole message when none; Select all). The orchestrator's headings, bullets and code blocks
 are one field per block (`blockPlainText`: inline bold and code marks are dropped from the text). A selection stays
 within one field; ImGui cannot select across several. **Copy chat** remains for the whole conversation.
+
+## Amendment (2026-12-06, later): the thread shows an iteration as it happens
+
+- **Cause.** Claude Code's stream was never buffered: the control plane already read each `assistant` message as it came and
+  appended the model's text (`Plan`, `ModelText`) and every tool call (`ToolStarted`, `ToolCompleted`) to the task's
+  steps, live. The Create thread (decision 2) was built from the journal's messages and the failure cards only, with
+  "tool calls are not in it": the person's message and the orchestrator's closing words were the only rows, and the
+  closing words are journaled when the task ends. A 26-second, 15-call iteration therefore drew nothing until its last
+  frame.
+- **Live rows.** For an iteration with a live task, `liveRows` adds, in the order they happened: each assistant text
+  block as its own Orchestrator message, one compact **Activity** row per tool call (the tool's title and a short target:
+  the call's `path`/`name`/`id` and its scalar `value`, set on the step as `Activity::target`), running until its result,
+  and a **Working** row at the end ("Working: <current step> (N steps, S s)"). More than six calls in a row show the newest
+  six and a "N earlier steps: Details > Steps" line. The closing message is the journal's; a last text block equal to it is
+  not shown twice. The rows use the existing row kinds' path (Orchestrator) or two new kinds (Activity, Working), so the
+  per-message text widget is unchanged. Stop was already enabled in every non-terminal state and stays so.
+- **Stop.** Unchanged: it cancels the running call, rolls the iteration's transaction back as one, and ends Claude Code's
+  turn. The thread now says what it had applied: "Stopped after N steps. It had changed <step: target>; ... All of it was
+  rolled back." (from the steps whose tool mutates the project, `Activity::mutates`), and those steps' rows read "rolled
+  back". One transaction and one undo entry per iteration are unchanged (the entry is recorded at commit).
+- **Stop waits for the exit.** Measured on the real Claude Code (2.1.330): a SIGINT ends the turn (`result` at +0.05 s) and
+  the process exits about 0.4 s later. The plane used to call the child ended at the `result`; a message sent in that gap
+  was written to a child that was leaving and failed with "stopped before it answered (exit 0)". It now waits for the exit
+  (1.5 s after the `result`, 5 s at most, then the process group is stopped), so the next message always resumes the same
+  conversation. Stop to end: 0.4 to 0.6 s in four real runs.
+- **Caps.** An iteration ended by the turn, tool or time cap keeps what it did and may have no closing message; the thread
+  says so ("Turn budget reached: stopped after 13 model turn(s)").
+- **Harness.** `tests/integration/test_create_live_harness.cpp` (hidden `[.create-live]`, `AVGEN_CREATE_LIVE=<scenario>`)
+  drives Create on the real Claude Code through Studio's own launch setup with no person, and records a timestamped timeline
+  (thread rows, steps, Stop, end, Undo, the parameters read back). `nameIterationEdits` and `composerSendText` moved from the
+  view into `create_logic` so the harness and the view run the same code.
