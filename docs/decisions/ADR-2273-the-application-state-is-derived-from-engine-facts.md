@@ -35,3 +35,24 @@ Save As, Close and Import.
 ## Revisit triggers
 
 - The one-writer rule in Phase C1 may refuse Save while an agent task works.
+
+## Amendment (A1b, 2026-12-06): the degraded banner is keyed on the engine's asset-root report
+
+ADR-2208's report (`session.info.project`, `project.get_state`, `project.refresh_assets`) replaces the draft reading in
+point 2.
+
+- Degraded is the report's `degraded` (`unresolvedCount > 0` or `assetRootState` not `ok`). Studio computes the same
+  sum only when an engine sends the parts without the flag. The open's own `unresolved[]` no longer decides anything,
+  so the report and the banner cannot disagree after a fix.
+- The banner has one sentence per root state (`none`, `missing`, `unwritable`) and, when files are broken, "N files
+  are missing"; Overview lists each broken reference with its reason (`missing`, `undecodable`, `refused`).
+- `external[]` and `unmanaged[]` are information: Overview lists them (counts and the first 50 paths) and they never
+  raise the banner.
+- The open's free-text warnings keep their separate "N warnings when this project opened" banner, shown when the
+  project is not degraded, and are still listed in Overview.
+- "Check again" on the banner calls `project.refresh_assets` (read-only, no revision bump). Its answer overlays
+  `session.info` until the project's revision or generation moves, because the call bumps no revision and the next
+  `session.info` would otherwise put the stale answer back.
+- `session::ProjectView` carries the report verbatim (`assets`); before this, the typed view dropped it and the
+  application state never saw it.
+- Out of scope here: bundling external files into the project and import destinations.

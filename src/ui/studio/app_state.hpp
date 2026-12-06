@@ -6,7 +6,7 @@
 // knows (that it is still compiling shaders, that it is in the middle of an open, the last open's answer, who closed
 // the project), to what the shell shows. It holds no project data and infers nothing the engine reports: dirty is
 // `revisions.dirty`, a show is `show.active` (never "the transport is playing"), read-only is `project.writable`,
-// degraded is the open's warnings (and `project.degraded` once the engine reports it; see below).
+// degraded is the engine's own `degraded` (ADR-2208: unresolvedCount > 0 or an asset root that is not ok).
 //
 // States coexist: an open project can be dirty, degraded, an example and under a show at once. So the answer is one
 // phase (what fills the window) plus flags, the banners in the order they stack, and the availability of the
@@ -37,6 +37,16 @@ enum class AppPhase : std::uint8_t {
     Project, // a project (or a scratch session) is open
 };
 [[nodiscard]] const char* appPhaseName(AppPhase phase);
+
+// One reference from the engine's asset-root report (ADR-2208): a broken one (`reason` set), or a working one outside
+// the asset store (external, or unmanaged).
+struct AssetItem {
+    std::string pointer;
+    std::string path;
+    std::string kind;
+    std::string reason;  // unresolved only: "missing" | "undecodable" | "refused"
+    std::string message; // unresolved only: the loader's own words
+};
 
 // The answer to the last project open Studio made (`project.open`, or the local load the legacy menus use).
 struct OpenRecord {
@@ -96,11 +106,16 @@ struct AppState {
     bool example = false;
     bool scratch = false;
     bool degraded = false;
-    std::vector<std::string> issues;          // the open's warnings and unresolved references, one line each
+    std::vector<std::string> issues;          // what the asset report says is wrong, then the open's warnings, one line each
+    std::vector<std::string> warnings;        // the open's free-text warnings (never a missing file)
     std::optional<std::size_t> unresolvedCount; // engine-reported (asset-root contract), when present
     std::optional<std::size_t> externalCount;   // engine-reported (asset-root contract), when present
+    std::optional<std::size_t> unmanagedCount;  // in the project folder, outside assets/ (information only)
+    std::vector<AssetItem> unresolved;          // the first 50 broken references, with the reason each
+    std::vector<AssetItem> external;            // the first 50 working references outside the project folder
+    std::vector<AssetItem> unmanaged;           // the first 50 working references in the folder, outside assets/
     std::optional<std::string> assetRoot;       // engine-reported (asset-root contract), when present
-    std::optional<std::string> assetRootState;  // "ok" | "missing" | "unwritable" (asset-root contract), when present
+    std::optional<std::string> assetRootState;  // "none" | "ok" | "missing" | "unwritable" (asset-root contract), when present
 
     // The show (session.info.show).
     bool showActive = false;

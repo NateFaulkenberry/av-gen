@@ -97,38 +97,145 @@ TEST_CASE("App state: opening replaces the body and refuses every lifecycle acti
     CHECK_FALSE(s.save.enabled);
 }
 
-TEST_CASE("App state: degraded from the open's warnings, for the project that open produced", "[studio][app_state]") {
+namespace {
+
+// session.info.project with ADR-2208's asset-root report in it.
+json infoWithReport(const char* rootState, json unresolved = json::array(), bool withFlag = true) {
+    json j = infoOpen();
+    j["project"]["assetRootState"] = rootState;
+    j["project"]["unresolvedCount"] = unresolved.size();
+    j["project"]["unresolved"] = unresolved;
+    j["project"]["externalCount"] = 0;
+    j["project"]["external"] = json::array();
+    j["project"]["unmanagedCount"] = 0;
+    j["project"]["unmanaged"] = json::array();
+    if (withFlag) {
+        j["project"]["degraded"] = !unresolved.empty() || std::string(rootState) != "ok";
+    }
+    return j;
+}
+
+json broken(const char* kind, const char* path, const char* reason, const char* message = "") {
+    return json{{"pointer", "/x"}, {"path", path}, {"kind", kind}, {"reason", reason}, {"message", message}};
+}
+
+} // namespace
+
+TEST_CASE("App state: degraded comes from the asset report, with the reason for each file", "[studio][app_state]") {
+    const json unresolved = json::array({broken("audio", "song.wav", "missing"),
+                                         broken("environment", "sky.exr", "undecodable", "not an EXR"),
+                                         broken("stem", "../x/bass.wav", "refused")});
+    AppState s = deriveAppState(infoWithReport("ok", unresolved), {});
+    CHECK(s.degraded);
+    REQUIRE(s.unresolved.size() == 3);
+    CHECK(s.unresolved[1].reason == "undecodable");
+    REQUIRE(s.issues.size() == 3);
+    CHECK(s.issues[0] == "audio: song.wav (not found)");
+    CHECK(s.issues[1] == "environment: sky.exr (cannot be read: not an EXR)");
+    CHECK(s.issues[2] == "stem: ../x/bass.wav (not allowed)");
+    REQUIRE(hasBanner(s, BannerKind::Degraded));
+    CHECK_THAT(s.banners.back().text, ContainsSubstring("3 files are missing"));
+    CHECK_THAT(s.banners.back().text, ContainsSubstring("saving keeps the references"));
+
+    // Dismissed for the session: still degraded (Overview's issues), no banner.
+    StudioFacts facts;
+    facts.degradedDismissed = true;
+    s = deriveAppState(infoWithReport("ok", unresolved), facts);
+    CHECK(s.degraded);
+    CHECK_FALSE(hasBanner(s, BannerKind::Degraded));
+
+    // The open's own unresolved list no longer decides anything: the report does.
+    OpenRecord open;
+    open.file = "/p/Tide Garden/Tide Garden.json";
+    open.unresolved = json::array({broken("scene", "scene.json", "missing")});
+    StudioFacts opened;
+    opened.lastOpen = open;
+    s = deriveAppState(infoWithReport("ok"), opened);
+    CHECK_FALSE(s.degraded);
+    CHECK(s.issues.empty());
+    CHECK(s.banners.empty());
+}
+
+TEST_CASE("App state: each asset root state has its own wording", "[studio][app_state]") {
+    AppState s = deriveAppState(infoWithReport("ok"), {});
+    CHECK_FALSE(s.degraded);
+    CHECK(s.banners.empty());
+
+    s = deriveAppState(infoWithReport("missing"), {});
+    CHECK(s.degraded);
+    REQUIRE(hasBanner(s, BannerKind::Degraded));
+    CHECK_THAT(s.banners.back().text, ContainsSubstring("assets folder is missing"));
+    CHECK_THAT(s.banners.back().text, ContainsSubstring("first import creates it"));
+    CHECK_THAT(s.banners.back().text, !ContainsSubstring("files are missing"));
+    CHECK_THAT(s.issues.front(), ContainsSubstring("assets folder is missing"));
+
+    s = deriveAppState(infoWithReport("unwritable"), {});
+    CHECK(s.degraded);
+    REQUIRE(hasBanner(s, BannerKind::Degraded));
+    CHECK_THAT(s.banners.back().text, ContainsSubstring("cannot be written to"));
+
+    s = deriveAppState(infoWithReport("none"), {});
+    CHECK(s.degraded);
+    REQUIRE(hasBanner(s, BannerKind::Degraded));
+    CHECK_THAT(s.banners.back().text, ContainsSubstring("no assets folder"));
+
+    // A bad root and broken files say both.
+    s = deriveAppState(infoWithReport("unwritable", json::array({broken("audio", "a.wav", "missing")})), {});
+    REQUIRE(hasBanner(s, BannerKind::Degraded));
+    CHECK_THAT(s.banners.back().text, ContainsSubstring("cannot be written to"));
+    CHECK_THAT(s.banners.back().text, ContainsSubstring("1 file is missing"));
+    CHECK(s.issues.size() == 2);
+
+    // Without the engine's flag the parts decide (an engine that sends them without it).
+    s = deriveAppState(infoWithReport("missing", json::array(), false), {});
+    CHECK(s.degraded);
+}
+
+TEST_CASE("App state: external and unmanaged files are information, never degraded", "[studio][app_state]") {
+    json j = infoWithReport("ok");
+    j["project"]["externalCount"] = 60;
+    j["project"]["external"] = json::array({{{"pointer", "/a"}, {"path", "/Music/song.wav"}, {"kind", "audio"}}});
+    j["project"]["unmanagedCount"] = 2;
+    j["project"]["unmanaged"] = json::array({{{"pointer", "/b"}, {"path", "stems/bass.wav"}, {"kind", "stem"}}});
+    const AppState s = deriveAppState(j, {});
+    CHECK_FALSE(s.degraded);
+    CHECK(s.banners.empty());
+    CHECK(s.issues.empty());
+    CHECK(s.externalCount == 60u);
+    CHECK(s.unmanagedCount == 2u);
+    REQUIRE(s.external.size() == 1);
+    CHECK(s.external[0].path == "/Music/song.wav");
+    REQUIRE(s.unmanaged.size() == 1);
+    CHECK(s.unmanaged[0].path == "stems/bass.wav");
+}
+
+TEST_CASE("App state: free-text open warnings stay their own banner beside the report", "[studio][app_state]") {
     StudioFacts facts;
     OpenRecord open;
     open.file = "/p/Tide Garden/Tide Garden.json";
     open.warnings = {"audio 'song.wav' not found"};
-    open.unresolved = json::array({{{"kind", "scene"}, {"path", "scene.json"}, {"reason", "missing"}, {"pointer", "/x"}}});
     facts.lastOpen = open;
-    AppState s = deriveAppState(infoOpen(), facts);
-    CHECK(s.degraded);
-    REQUIRE(s.issues.size() == 2);
-    CHECK(s.issues[0] == "audio 'song.wav' not found");
-    CHECK(s.issues[1] == "scene: scene.json (missing)");
-    REQUIRE(hasBanner(s, BannerKind::Degraded));
-    CHECK_THAT(s.banners.back().text, ContainsSubstring("1 file is missing"));
-    CHECK_THAT(s.banners.back().text, ContainsSubstring("saving keeps the references"));
+    AppState s = deriveAppState(infoWithReport("ok"), facts);
+    CHECK_FALSE(s.degraded);
+    REQUIRE(hasBanner(s, BannerKind::Warnings));
+    CHECK(s.banners.back().text == "1 warning when this project opened.");
 
-    // Dismissed for the session: still degraded (Overview's issues), no banner.
-    facts.degradedDismissed = true;
-    s = deriveAppState(infoOpen(), facts);
+    // Degraded wins the one slot, and the warning is still listed for Overview.
+    s = deriveAppState(infoWithReport("ok", json::array({broken("audio", "song.wav", "missing")})), facts);
     CHECK(s.degraded);
-    CHECK_FALSE(hasBanner(s, BannerKind::Degraded));
+    CHECK(hasBanner(s, BannerKind::Degraded));
+    CHECK_FALSE(hasBanner(s, BannerKind::Warnings));
+    REQUIRE(s.issues.size() == 2);
+    CHECK(s.issues[1] == "audio 'song.wav' not found");
 
     // Another project is open now (an agent opened it): that open's warnings are not about this one.
-    facts.degradedDismissed = false;
     s = deriveAppState(infoOpen("/p/Other/Other.json"), facts);
-    CHECK_FALSE(s.degraded);
-    CHECK(s.issues.empty());
+    CHECK(s.warnings.empty());
 }
 
 TEST_CASE("App state: the engine's own degraded fields are read when it sends them, never invented",
           "[studio][app_state]") {
-    // Programme 115's asset-root contract: session.info.project gains these. Until then they are absent.
+    // ADR-2208: session.info.project carries these; an engine that sends none leaves them absent.
     AppState s = deriveAppState(infoOpen(), {});
     CHECK_FALSE(s.unresolvedCount.has_value());
     CHECK_FALSE(s.externalCount.has_value());
@@ -311,10 +418,11 @@ TEST_CASE("App state: banners stack in a fixed order", "[studio][app_state]") {
     facts.exampleFiles = {"/e/e.json"};
     OpenRecord open;
     open.file = "/e/e.json";
-    // A structured unresolved reference: only that (or the engine's flag) may say files are missing.
-    open.unresolved = json::array({{{"kind", "audio"}, {"path", "song.wav"}, {"reason", "missing"}}});
     facts.lastOpen = open;
-    const AppState s = deriveAppState(infoOpen("/e/e.json", false, false), facts);
+    json info = infoWithReport("ok", json::array({broken("audio", "song.wav", "missing")}));
+    info["project"]["file"] = "/e/e.json";
+    info["project"]["writable"] = false;
+    const AppState s = deriveAppState(info, facts);
     REQUIRE(s.banners.size() == 3);
     CHECK(s.banners[0].kind == BannerKind::ReadOnly);
     CHECK(s.banners[1].kind == BannerKind::Example);

@@ -270,3 +270,43 @@ TEST_CASE("Opening a project lands where it was left; an example in place asks o
         REQUIRE(rig.settle());
     }
 }
+
+TEST_CASE("Check again: project.refresh_assets updates the banner without a revision bump", "[studio][controller]") {
+    Rig rig;
+    NewProjectRequest r;
+    r.name = "Tide Garden";
+    REQUIRE(rig.controller->newProject(r));
+    REQUIRE(rig.settle());
+    REQUIRE(rig.until([&] { return rig.store.session.projectOpen(); }));
+    REQUIRE(rig.until([&] { return rig.controller->appState().assetRootState.has_value(); }));
+    CHECK(rig.controller->appState().assetRootState == "ok");
+    CHECK_FALSE(rig.controller->appState().degraded);
+
+    // The folder changes behind Studio's back: session.info (as the store last saw it) still says ok.
+    const fs::path assets = rig.projects / "Tide Garden" / "assets";
+    REQUIRE(fs::is_directory(assets));
+    fs::remove_all(assets);
+    CHECK_FALSE(rig.controller->appState().degraded);
+
+    const std::uint64_t before = rig.store.session.revisions.project;
+    REQUIRE(rig.controller->refreshAssets());
+    for (int i = 0; i < 2000 && rig.controller->refreshingAssets(); ++i) {
+        rig.op->session().pump();
+        rig.client->beginFrame();
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    REQUIRE_FALSE(rig.controller->refreshingAssets());
+    const AppState s = rig.controller->appState();
+    CHECK(s.assetRootState == "missing");
+    CHECK(s.degraded);
+    REQUIRE(!s.banners.empty());
+    CHECK(s.banners.back().kind == BannerKind::Degraded);
+    CHECK_THAT(s.banners.back().text, ContainsSubstring("assets folder is missing"));
+    CHECK(rig.store.session.revisions.project == before); // read-only: no revision moved
+
+    // Nothing open: nothing to check.
+    REQUIRE(rig.controller->close());
+    REQUIRE(rig.settle());
+    REQUIRE(rig.until([&] { return !rig.store.session.projectOpen(); }));
+    CHECK_FALSE(rig.controller->refreshAssets());
+}
