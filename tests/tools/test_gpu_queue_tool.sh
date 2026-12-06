@@ -98,15 +98,15 @@ AVGEN_AGENT=w2 /bin/bash "$SCRIPT" "$T/job.sh" w2 0.2 & arrive w2
 fake_ticket .e eng1; E1=$FAKE_DIR; EPID=$FAKE_PID
 fake_ticket .i show1; I1=$FAKE_DIR; IPID=$FAKE_PID
 out=$("$TOOL" status)
-echo "$out" | grep -q 'HELD' || fail "status banner: $(echo "$out" | head -1)"
-echo "$out" | grep -q 'holder : holder1' || fail "status holder line: $out"
+echo "$out" | grep -q 'BUSY' || fail "status banner: $(echo "$out" | head -1)"
+echo "$out" | grep -q 'NOW RUNNING holder1' || fail "status holder line: $out"
 echo "$out" | grep -q "pid $(holder_pid)" || fail "status shows no holder pid: $out"
 echo "$out" | grep 'command:' | grep -q 'job.sh holder1 hold' || fail "status shows no holder command: $out"
 order=$(echo "$out" | awk '/^  [0-9]+ +[0-9]{10}/ { printf "%s ", $3 }')
 [ "$order" = "interactive script script engine " ] || fail "status serve order was '$order', expected 'interactive script script engine'"
 agents=$(echo "$out" | awk '/^  [0-9]+ +[0-9]{10}/ { printf "%s ", $4 }')
 [ "$agents" = "show1 w1 w2 eng1 " ] || fail "status agents were '$agents', expected 'show1 w1 w2 eng1'"
-echo "$out" | grep -q 'ESTIMATE' || fail "status shows no labelled estimate: $out"
+echo "$out" | grep -q 'estimate' || fail "status shows no labelled estimate: $out"
 drop_fake_i() { kill -9 "$IPID" 2>/dev/null; rm -rf "$I1"; kill -9 "$EPID" 2>/dev/null; rm -rf "$E1"; }
 drop_fake_i
 release holder1
@@ -166,7 +166,7 @@ grep -q 'end h' "$T/log" || fail "the holder did not finish naturally"
 sleep 1.5
 grep -qE 'start w[12]' "$T/log" && fail "a queued waiter ran while the GPU was paused: $(tr '\n' ',' < "$T/log")"
 out=$("$TOOL" status)
-echo "$out" | head -1 | grep -q 'PAUSED (by owner)' || fail "status while paused: $(echo "$out" | head -1)"
+echo "$out" | head -1 | grep -q 'PAUSED  by owner' || fail "status while paused: $(echo "$out" | head -1)"
 [ "$(echo "$out" | grep -cE '^  [0-9]+ +[0-9]{10} +script')" = 2 ] || fail "paused status does not list the two waiting jobs: $out"
 "$TOOL" pause | grep -q 'already paused' || fail "a second pause was not recognised"
 "$TOOL" resume >/dev/null
@@ -183,7 +183,7 @@ grep -q 'action=resume' "$ACTIONS" || fail "resume was not logged: $(cat "$ACTIO
 settle 2b
 "$TOOL" pause >/dev/null
 wait_for '[ -s "$LOCK/pid" ]' 10 || fail "pause on a free GPU did not take the lock"
-"$TOOL" status | head -1 | grep -q 'PAUSED (by owner)' || fail "status of a held free-GPU pause: $("$TOOL" status | head -1)"
+"$TOOL" status | head -1 | grep -q 'PAUSED  by owner' || fail "status of a held free-GPU pause: $("$TOOL" status | head -1)"
 "$TOOL" resume >/dev/null
 [ -d "$LOCK" ] && fail "resume left the lock behind"
 
@@ -309,7 +309,7 @@ wait_for '[ -s "$LOCK/pid" ]' 10 || fail "pause on a free GPU did not hold (phas
 AVGEN_AGENT=old2 /bin/bash "$PHASE1" "$T/job.sh" old2 0.2 &
 sleep 1.5
 grep -q 'start old2' "$T/log" && fail "an old-format waiter ran while the GPU was paused"
-"$TOOL" status | grep -q 'PAUSED (by owner)' || fail "status of a pause with an old-format waiter"
+"$TOOL" status | grep -q 'PAUSED  by owner' || fail "status of a pause with an old-format waiter"
 "$TOOL" resume >/dev/null
 wait_for 'grep -q "end old2" "$T/log"' 30 || fail "the old-format waiter never ran after resume"
 wait
