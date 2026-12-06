@@ -49,6 +49,24 @@ void Modulator::clearRoutes() {
     bound_ = false;
 }
 
+bool isCrowdSimulationParameter(std::string_view path) {
+    const std::size_t slash = path.rfind('/');
+    if (slash == std::string_view::npos) {
+        return false;
+    }
+    const std::string_view leaf = path.substr(slash + 1);
+    if (leaf != "speedScale" && leaf != "gather" && leaf != "density") {
+        return false;
+    }
+    const std::string_view head = path.substr(0, slash);
+    const std::size_t group = head.rfind('/');
+    if (group == std::string_view::npos) {
+        return false;
+    }
+    const std::string_view parent = head.substr(0, group);
+    return parent == "crowds" || parent.ends_with("/crowds");
+}
+
 Result<void> Modulator::bind(const signals::SignalBus& bus, ParameterSet& params) {
     std::string problems;
     std::size_t failed = 0;
@@ -99,6 +117,13 @@ Result<void> Modulator::bind(const signals::SignalBus& bus, ParameterSet& params
             reject(route, i,
                    fmt::format("component {} out of range for '{}' ({} components)", route.component,
                                route.target, target->componentCount()));
+            continue;
+        }
+        if (route.chain.integrate && isCrowdSimulationParameter(route.target)) {
+            reject(route, i,
+                   fmt::format("'{}' steers the navigated crowd, which is replayed from checkpoints; a route that "
+                               "integrates carries history a replay does not have, so it is refused (use a "
+                               "smoothing chain, or a timeline track)", route.target));
             continue;
         }
         signals::SignalId depthId = signals::kInvalidSignal;

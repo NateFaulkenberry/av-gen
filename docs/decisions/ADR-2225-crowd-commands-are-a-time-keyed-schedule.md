@@ -77,3 +77,18 @@ Group formations are a schedule command, so they are document data and seek-exac
 - 902: a line through e04's 2 m door gives way to a queue (some member more than 2 m off its slot), forms again within 10 s of the last member crossing (every walking member within 0.5 m of its slot), and all 16 arrive;
 - 906: a checkpointed 8-thread seek equals a 1-thread replay from zero across all the legs.
 
+
+## Amendment (2026-12-06, phase B3b part 2): the crowd's parameters
+
+Item 3 above said parameters under `crowds/<group>/…` would arrive in B3 and that integrated routes onto them would be refused. This is that. `crowds/<group>/…` is where ADR-2117's `look`, `sway`, `lag` and `lookTarget` already live; the group's name is the one crowd concept (115 O2).
+
+1. **Simulation parameters.** `speedScale` (0.5..1.5, default 1), `gather` (0..1, default 0) and `density` (0.5..2, default 1) change what the crowd *does*, so they are inputs of the 1/60 step, never of the frame being drawn. `CrowdWorld::setInputs(fn, key)` takes `fn(group, step)`; the step's inputs are `fn` at that step.
+   - `look`, `sway`, `lag` and `lookTarget` stay pose-only inputs, read per frame (ADR-2117).
+2. **`speedScale`** multiplies every member's cruise speed (the seeded, bucketed draw of ADR-2226). The scale is clamped to 0.5..1.5 and snapped to steps of 0.05, so the walking rate takes a few values and pose sharing (ADR-2116) survives; 1.0 is exact, and a scale of 1 leaves every state bit unchanged. A scale above 1 never takes a member past `maxSpeed`.
+3. **`gather`** *(part 2, piece D)* blends each member's goal toward the group's destination: 0 is the member's own goal (its slot, wander point or spot in the area), 1 is the destination's centre. Clamped; the same step function as above.
+4. **`density`** *(piece D)* scales the spacing between slots (a formation's `spacing`, and the spacing a destination area holds the group at). Clamped; the same step function.
+5. **Where the values come from.** Offline: the base, then the timeline's tracks (ADR-018 order), sampled by the engine on the 1/60 grid (`Engine::refreshCrowdMotion`); the series' content key and the bases are the crowd's *inputs key*. A different key drops the crowd's checkpoints and starts again from step 0, exactly as a changed block does. Live there is no seek, so the crowd reads this frame's final value. Routes onto them are recorded over the song by the engine's one recorder (piece C, the ADR-1998 record generalised); until that lands a route onto a crowd parameter does not move the offline crowd.
+6. **Integrated routes are refused.** A route whose chain integrates (`chain.integrate`) onto `…/crowds/<group>/{speedScale,gather,density}` is rejected by `Modulator::bind` with a message naming the parameter and the reason; it does not bind and moves nothing. A route that smooths (attack, decay) is allowed: its replay is exact (ADR-901, ADR-2239). The refusal is kept after ADR-2239 because the crowd replays from its own checkpoints, not from the route's chain.
+7. **A beat-timed track** onto a simulation parameter is not read until the recorder carries the song's beats (piece C); it is reported once and the parameter stays on its base for it.
+
+**Tests (part 2):** `tests/unit/test_crowd_params.cpp`: the quantiser; the path rule; the refusal (and that a smoothing route and an integrating route elsewhere bind); scale 1 is bit-identical to no inputs and a larger scale walks farther; a changing scale equals a replay from zero on a checkpointed seek, and a new key drops the checkpoints; the composition registers `speedScale` and reads its base.

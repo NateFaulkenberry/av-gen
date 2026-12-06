@@ -150,6 +150,40 @@ void CrowdWorld::configure(CrowdDesc desc, std::vector<AgentInit> agents, const 
     reset();
 }
 
+float quantiseSpeedScale(float scale) {
+    if (!(scale == scale)) {
+        return 1.0f;
+    }
+    const float c = std::clamp(scale, kSpeedScaleMin, kSpeedScaleMax);
+    return std::round(c / kSpeedScaleQuantum) * kSpeedScaleQuantum;
+}
+
+void CrowdWorld::setInputs(InputFn fn, std::uint64_t key) {
+    if (key == inputsKey_ && static_cast<bool>(fn) == static_cast<bool>(inputFn_)) {
+        inputFn_ = std::move(fn);
+        return;
+    }
+    inputFn_ = std::move(fn);
+    inputsKey_ = key;
+    checkpoints_.clear();
+    if (!agents_.empty()) {
+        reset();
+    }
+}
+
+// The agent's cruise speed this step: its drawn speed times its group's scale (never past what avoidance may use, when
+// the scale raises it). Scale 1 is the drawn speed exactly.
+float CrowdWorld::cruiseOf(std::size_t i) const {
+    const float base = state_.cruise[i];
+    const auto g = static_cast<std::size_t>(agents_[i].group);
+    const float s = g < speedScale_.size() ? speedScale_[g] : 1.0f;
+    if (s == 1.0f) {
+        return base;
+    }
+    const float v = base * s;
+    return s > 1.0f ? std::min(v, std::max(base, desc_.groups[g].maxSpeed)) : v;
+}
+
 void CrowdWorld::reset() {
     const std::size_t n = agents_.size();
     CrowdState s;
@@ -456,7 +490,7 @@ void CrowdWorld::updateFormations() {
         std::size_t moving = 0;
         float slowest = 1e9f;
         for (const std::size_t i : members) {
-            slowest = std::min(slowest, state_.cruise[i]);
+            slowest = std::min(slowest, cruiseOf(i));
             if (state_.mode[i] == AgentMode::Moving || state_.mode[i] == AgentMode::Arrived) {
                 const float err = glm::length(state_.pos[i] - state_.goal[i]);
                 errSum += err;
@@ -696,7 +730,7 @@ glm::vec2 CrowdWorld::preferredVelocity(std::size_t i) {
         if (d < 0.3f) {
             return glm::vec2(0.0f);
         }
-        return to * (std::min(state_.cruise[i], d) / d);
+        return to * (std::min(cruiseOf(i), d) / d);
     }
     if (state_.formSlot[i] >= 0) {
         // ADR-2225: in sight of its slot, a member keeps station: the anchor's velocity plus a pull onto the slot.
@@ -704,7 +738,7 @@ glm::vec2 CrowdWorld::preferredVelocity(std::size_t i) {
         const glm::vec2 to = state_.goal[i] - state_.pos[i];
         if (surface_ == nullptr || surface_->lineClear(state_.pos[i], state_.goal[i], 0.9f * g.radius)) {
             glm::vec2 v = state_.formVel[gi] + to * 1.5f;
-            const float cap = state_.formDone[gi] != 0 ? state_.cruise[i] * std::clamp(glm::length(to) / 1.5f, 0.15f, 1.0f)
+            const float cap = state_.formDone[gi] != 0 ? cruiseOf(i) * std::clamp(glm::length(to) / 1.5f, 0.15f, 1.0f)
                                                        : 0.95f * g.maxSpeed;
             const float sp = glm::length(v);
             return sp > cap ? v * (cap / sp) : v;
@@ -740,7 +774,7 @@ glm::vec2 CrowdWorld::preferredVelocity(std::size_t i) {
     if (d < 1e-4f) {
         return glm::vec2(0.0f);
     }
-    float speed = state_.cruise[i];
+    float speed = cruiseOf(i);
     if (c == last) {
         speed *= std::clamp(d / 1.5f, 0.15f, 1.0f); // arrive (Reynolds)
     } else {
@@ -755,6 +789,12 @@ void CrowdWorld::stepOnce() {
     lastStep_.pathExpansions = 0;
     const std::int64_t k = state_.step + 1;
     const std::size_t n = agents_.size();
+    speedScale_.assign(desc_.groups.size(), 1.0f);
+    if (inputFn_) {
+        for (std::size_t g = 0; g < speedScale_.size(); ++g) {
+            speedScale_[g] = quantiseSpeedScale(inputFn_(static_cast<int>(g), k).speedScale);
+        }
+    }
     applySchedule(k);
     for (std::size_t i = 0; i < n; ++i) {
         if (state_.mode[i] == AgentMode::Departing && state_.departAt[i] <= k) {

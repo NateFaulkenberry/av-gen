@@ -704,6 +704,14 @@ struct AimFollow {
 // answer to move, which is the arm that fails if this ever hashes nothing (ADR-182).
 [[nodiscard]] std::uint64_t textureTableDigest(const std::vector<TextureData>& textures);
 
+// Parameters' final values on a fixed grid (sample k at k / rate): what the engine hands the composition for the
+// parameters a surface must read as a function of song time (ADR-1998's ground, ADR-2225's crowd inputs).
+struct ParamSeries {
+    double rate = 60.0;
+    std::vector<std::pair<const params::IParameter*, std::vector<float>>> values;
+    std::uint64_t key = 0; // what it was made from
+};
+
 class Composition final : public SceneController, public stage::IVisualPlacement {
 public:
     Composition(assets::AssetRegistry& registry, std::string name = "composition");
@@ -2181,9 +2189,13 @@ private:
         params::Parameter<float>* sway = nullptr;
         params::Parameter<float>* lag = nullptr;
         params::Parameter<glm::vec3>* lookTarget = nullptr;
+        params::Parameter<float>* speedScale = nullptr; // ADR-2225 amendment: multiplies the navigated group's cruise speeds
     };
     std::vector<CrowdParams> crowds_;
     void registerCrowdParameters(params::ParameterSet& params);
+    std::shared_ptr<const ParamSeries> crowdSeries_;
+    bool crowdLive_ = false;
+    void syncCrowdInputs();
     void driveCrowds();
     // ADR-2223/2225 (115): the navigated crowd. Its members are the nodes whose `animation.crowd`
     // names one of its groups (one crowd concept, 115 O2); it walks on `crowdSurface_` (ADR-2220).
@@ -2739,6 +2751,14 @@ public:
     [[nodiscard]] const FlightTable& flightTable() const { return flightTable_; }
     [[nodiscard]] const FlightSpec& flightResolved() const { return flightResolved_; }
 
+    // ---- ADR-2225 amendment (B3b part 2): the navigated crowd's parameters as a function of the step ----
+    // The parameters that steer the simulation (`crowds/<group>/speedScale`): what the engine samples on the 1/60 grid.
+    [[nodiscard]] std::vector<params::IParameter*> crowdSimulationParameters() const;
+    // Their values on that grid (base + timeline) for the ones the timeline moves; null: every one at its base. Offline
+    // only: the crowd's checkpoints are keyed on it. Live (no seek) the crowd reads this frame's final values.
+    void setCrowdSeries(std::shared_ptr<const ParamSeries> series);
+    void setCrowdLive(bool live) { crowdLive_ = live; }
+
     // ---- ADR-1998: the moving ground's music as a function of song time ----
     // The parameters that move the ground's height (the swell, the trains, the breath, the drift, the rings and what
     // triggers and places them): what the engine samples over the song. Empty with no moving ground.
@@ -2747,11 +2767,7 @@ public:
     // timeline moves; the others are their bases. Offline the engine makes it from the analysed song, so every surface
     // -- the drawn ground, the bodies' stance and plan, the crest that throws them -- reads the same music at the
     // same instant on a play and on a seek. Null: the routes' finals are drawn and the bodies plan on the bases.
-    struct TileMotionSeries {
-        double rate = 60.0;
-        std::vector<std::pair<const params::IParameter*, std::vector<float>>> values;
-        std::uint64_t key = 0; // what it was made from
-    };
+    using TileMotionSeries = ParamSeries;
     void setTileMotionSeries(std::shared_ptr<const TileMotionSeries> series);
     // Live (no seek, the analysis is real time): the bodies read the live ground -- this frame's finals and live
     // rings, and the last frame's, so a swell's rise reaches the crest a body feels.
