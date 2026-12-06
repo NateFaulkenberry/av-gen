@@ -1713,6 +1713,15 @@ void Application::initStudioShell() {
         }
     };
     create_->client = operatorClient_.get(); // C0.3: `output.list` for the Results
+    create_->nodeExists = [this](const std::string& node) {
+        const scene::Composition* comp = engine_ != nullptr ? engine_->composition() : nullptr;
+        return comp != nullptr && comp->findNode(node) != nullptr;
+    };
+    create_->revealNode = [this](const std::string& node) {
+        if (inspect_ != nullptr) {
+            inspect_->revealNode(node); // selects through the store, then switches to Inspect
+        }
+    };
     // C0.3: the Claude accounts (C0.1) for the limit banner, and choosing one there as the account menu does.
     create_->accounts = [this] {
         std::vector<ui::workspace::AccountChoice> out;

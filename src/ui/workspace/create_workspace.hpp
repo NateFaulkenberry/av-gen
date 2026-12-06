@@ -73,6 +73,10 @@ public:
     kit::ImageCache* images = nullptr;        // the kit's one image cache: the result thumbnails
     std::function<shell::GateContext()> gates; // the shell's gate context, now
     std::function<void()> openSettings;        // Settings, on the assistant's section
+    // C1 (ADR-2281): the change-set card's node rows. `nodeExists` asks the live scene (rows for a node that is gone read
+    // as removed); `revealNode` selects the node in the store's one selection and switches to Inspect.
+    std::function<bool(const std::string& node)> nodeExists;
+    std::function<void(const std::string& node)> revealNode;
     // C0.3: the Claude accounts (C0.1's model), for the limit banner's "Switch to <label> and resume" and the labels.
     std::function<std::vector<AccountChoice>()> accounts;
     std::function<bool(const std::string& id)> chooseAccount; // makes it the active account; true when it is now

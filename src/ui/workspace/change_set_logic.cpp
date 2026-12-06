@@ -41,6 +41,9 @@ std::string plural(std::size_t n, const char* one, const char* many) {
     return fmt::format("{} {}", n, n == 1 ? one : many);
 }
 
+// True for a path that lives under a node ("nodes/Glow/opacity"), whose owner is then the node's name.
+bool isNodePath(const std::string& path) { return path.rfind("nodes/", 0) == 0; }
+
 // "nodes/Glow/emissiveBoost" -> "Glow"; "scene/volumeDensity" -> "scene".
 std::string owner(const std::string& path) {
     const std::size_t slash = path.find('/');
@@ -67,7 +70,8 @@ std::vector<ChangeGroup> groupAffected(const nlohmann::json& affected) {
         for (const auto& [key, sign] : {std::pair{"added", "+"}, std::pair{"removed", "-"}, std::pair{"changed", "~"}}) {
             const auto items = list(nodes, key);
             for (const nlohmann::json& n : items) {
-                g.rows.push_back({text(n), key, false});
+                // A removed node is no longer there to select.
+                g.rows.push_back({text(n), key, false, std::string(key) == "removed" ? std::string{} : text(n), false});
             }
             if (!items.empty()) {
                 parts.push_back(fmt::format("{}{}", sign, plural(items.size(), "node", "nodes")));
@@ -82,11 +86,13 @@ std::vector<ChangeGroup> groupAffected(const nlohmann::json& affected) {
         ChangeGroup g{"Look", {}, {}};
         const nlohmann::json& params = member(affected, "parameters");
         std::map<std::string, std::size_t> byOwner;
+        std::map<std::string, bool> ownerIsNode;
         std::vector<std::string> order;
         std::size_t total = 0;
         for (const char* key : {"changed", "added", "removed"}) {
             for (const nlohmann::json& p : list(params, key)) {
                 const std::string o = owner(text(p));
+                ownerIsNode[o] = ownerIsNode[o] || isNodePath(text(p));
                 if (byOwner[o]++ == 0) {
                     order.push_back(o);
                 }
@@ -94,7 +100,7 @@ std::vector<ChangeGroup> groupAffected(const nlohmann::json& affected) {
             }
         }
         for (const std::string& o : order) {
-            g.rows.push_back({o, plural(byOwner[o], "value", "values"), false});
+            g.rows.push_back({o, plural(byOwner[o], "value", "values"), false, ownerIsNode[o] ? o : std::string{}, false});
         }
         if (total > 0) {
             g.summary = plural(total, "value", "values");
@@ -150,6 +156,17 @@ std::vector<ChangeGroup> groupAffected(const nlohmann::json& affected) {
         }
     }
     return out;
+}
+
+void resolveNodes(std::vector<ChangeGroup>& groups, const std::function<bool(const std::string&)>& exists) {
+    for (ChangeGroup& g : groups) {
+        for (ChangeRow& r : g.rows) {
+            if (!r.node.empty() && exists && !exists(r.node)) {
+                r.gone = true;
+                r.detail += ", now removed"; // "3 values, now removed", "added, now removed"
+            }
+        }
+    }
 }
 
 } // namespace avgen::ui::workspace

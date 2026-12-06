@@ -63,6 +63,7 @@ struct JournalOutcome {
     int toolCalls = 0;
     int modelTurns = 0;
     std::vector<std::string> changedTargets; // transaction.changedTargets, verbatim
+    nlohmann::json affected;                 // transaction.affected (U-8): the engine's whole block, null when absent
     std::optional<std::uint64_t> tokensIn;
     std::optional<std::uint64_t> tokensOut;
     std::string at;

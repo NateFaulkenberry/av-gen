@@ -168,6 +168,24 @@ TEST_CASE("A prompt produces real engine modifications inside one transaction",
         CHECK(std::find(outcome.changedTargets.begin(), outcome.changedTargets.end(),
                         "scene/keyLight") != outcome.changedTargets.end());
     }
+    SECTION("and the outcome keeps the whole affected block, not only the parameter paths (U-8)") {
+        REQUIRE(outcome.affected.is_object());
+        for (const char* member : {"parameters", "nodes", "routes", "files"}) {
+            INFO(member);
+            CHECK(outcome.affected.contains(member));
+        }
+        // The flat list is the block's parameter paths, so the two cannot drift.
+        std::vector<std::string> fromBlock;
+        for (const char* kind : {"changed", "added", "removed"}) {
+            for (const json& path : outcome.affected.at("parameters").at(kind)) {
+                fromBlock.push_back(path.get<std::string>());
+            }
+        }
+        std::sort(fromBlock.begin(), fromBlock.end());
+        CHECK(fromBlock == outcome.changedTargets);
+        REQUIRE(outcome.affected.at("jobs").is_array()); // the job ids the transaction started (none here)
+        CHECK(outcome.affected.at("jobs").empty());
+    }
     SECTION("one transaction opened once, committed once") {
         const auto activities = task->activities();
         CHECK(countActivities(activities, ai::ActivityKind::TransactionOpened) == 1);
@@ -600,4 +618,26 @@ TEST_CASE("Claude settings carry the assistant's model, effort and limits, and r
         REQUIRE_FALSE(refused.has_value());
         CHECK(refused.error().message.find("credential") != std::string::npos);
     }
+}
+
+TEST_CASE("A route the assistant adds reaches the outcome as a route, not as nothing (U-8)", "[integration][ai][u8]") {
+    Session s;
+    REQUIRE(s.engine.loadComposition(helixScene()).has_value());
+    s.script({
+        turn("Wiring the bass to the fog.",
+             {call("c1", "modulation.create",
+                   json{{"source", "audio.bass"}, {"target", "scene/volumeDensity"}, {"amount", 0.5}})}),
+        turn("The fog now follows the bass."),
+    });
+    auto task = s.plane.submit("make the fog follow the bass");
+    REQUIRE(s.runToCompletion(task));
+    REQUIRE(task->state() == ai::TaskState::Completed);
+
+    const ai::TaskOutcome outcome = task->outcome();
+    REQUIRE(outcome.affected.is_object());
+    INFO(outcome.affected.dump(2));
+    REQUIRE(outcome.affected.at("routes").at("added").size() == 1);
+    CHECK(outcome.affected.at("routes").at("added")[0].at("source") == "audio.bass");
+    CHECK(outcome.affected.at("routes").at("added")[0].at("target") == "scene/volumeDensity");
+    CHECK(outcome.changedTargets.empty()); // the old flat list said nothing changed
 }

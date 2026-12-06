@@ -6,6 +6,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <set>
+#include <string>
+
 using namespace avgen::ui::workspace;
 using nlohmann::json;
 
@@ -59,4 +62,81 @@ TEST_CASE("Grouping is tolerant and shows only what changed", "[ui][create][chan
     REQUIRE(g.size() == 1);
     CHECK(g[0].rows[0].label == "audio.high -> a/b [2]");
     CHECK(g[0].summary == "-1 route");
+}
+
+// ---- C1: rows that select a node in Inspect ----------------------------------------------------------------------
+
+namespace {
+const json kAffected = {
+    {"parameters",
+     {{"changed", {"scene/volumeDensity", "nodes/Glow/opacity"}},
+      {"added", {"nodes/Pulse/scale"}},
+      {"removed", {"nodes/Old/scale"}}}},
+    {"nodes", {{"added", {"Pulse"}}, {"removed", {"Old"}}, {"changed", {"Glow"}}}},
+};
+const ChangeRow* rowNamed(const std::vector<ChangeGroup>& groups, const char* group, const char* label) {
+    for (const ChangeGroup& g : groups) {
+        if (g.name == group) {
+            for (const ChangeRow& r : g.rows) {
+                if (r.label == label) {
+                    return &r;
+                }
+            }
+        }
+    }
+    return nullptr;
+}
+} // namespace
+
+TEST_CASE("Scene and Look rows name the node a click selects; domains and removed nodes name none",
+          "[ui][create][changeset][c1]") {
+    const auto groups = groupAffected(kAffected);
+    const ChangeRow* pulse = rowNamed(groups, "Scene", "Pulse");
+    const ChangeRow* glow = rowNamed(groups, "Scene", "Glow");
+    const ChangeRow* old = rowNamed(groups, "Scene", "Old");
+    REQUIRE((pulse && glow && old));
+    CHECK(pulse->node == "Pulse");
+    CHECK(glow->node == "Glow");
+    CHECK(old->node.empty()); // removed by this very change: nothing to select
+    CHECK_FALSE(selectable(*old));
+    // Look: a node's values select the node; the `scene` domain is not a node.
+    CHECK(rowNamed(groups, "Look", "Glow")->node == "Glow");
+    CHECK(rowNamed(groups, "Look", "scene")->node.empty());
+    CHECK_FALSE(selectable(*rowNamed(groups, "Look", "scene")));
+    // A route or a file never selects.
+    const auto other = groupAffected(json{{"routes", {{"added", {{{"source", "audio.bass"}, {"target", "a/b"}}}}}},
+                                          {"files", {{"created", {"models/x.glb"}}}}});
+    for (const ChangeGroup& g : other) {
+        for (const ChangeRow& r : g.rows) {
+            CHECK_FALSE(selectable(r));
+        }
+    }
+}
+
+TEST_CASE("A row whose node no longer exists reads as removed and does not select", "[ui][create][changeset][c1]") {
+    auto groups = groupAffected(kAffected);
+    const std::set<std::string> live{"Glow"}; // Pulse was added and has since been deleted; Old is long gone
+    resolveNodes(groups, [&](const std::string& n) { return live.contains(n); });
+    const ChangeRow* glow = rowNamed(groups, "Scene", "Glow");
+    const ChangeRow* pulse = rowNamed(groups, "Scene", "Pulse");
+    REQUIRE((glow && pulse));
+    CHECK(selectable(*glow));
+    CHECK_FALSE(glow->gone);
+    CHECK(pulse->gone);
+    CHECK_FALSE(selectable(*pulse));
+    CHECK(pulse->detail == "added, now removed");
+    const ChangeRow* pulseValues = rowNamed(groups, "Look", "Pulse");
+    REQUIRE(pulseValues);
+    CHECK(pulseValues->gone);
+    CHECK(pulseValues->detail == "1 value, now removed");
+    CHECK(selectable(*rowNamed(groups, "Look", "Glow")));
+    // The domain row and the already-removed node row are untouched.
+    CHECK_FALSE(rowNamed(groups, "Look", "scene")->gone);
+    CHECK_FALSE(rowNamed(groups, "Scene", "Old")->gone);
+}
+
+TEST_CASE("With no scene to ask, rows stay selectable", "[ui][create][changeset][c1]") {
+    auto groups = groupAffected(kAffected);
+    resolveNodes(groups, {});
+    CHECK(selectable(*rowNamed(groups, "Scene", "Pulse")));
 }

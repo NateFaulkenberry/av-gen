@@ -137,7 +137,10 @@ struct TaskOutcome {
     // The editor-history state this task's commit produced, 0 when it pushed none (ADR-752). The
     // host undoes the task through its history with it; the AI layer never interprets it.
     std::uint64_t editState = 0;
-    std::vector<std::string> changedTargets;
+    std::vector<std::string> changedTargets; // the parameter paths in `affected`, sorted: the flat list
+    // U-8 (ADR-2281): the committed transaction's whole `affected` block as the engine reported it -- parameters, nodes,
+    // routes, files and `jobs` (the job ids the transaction started). Null when nothing was committed.
+    nlohmann::json affected;
 };
 
 // The shared object the worker writes and the UI reads. Everything mutable is behind the mutex or

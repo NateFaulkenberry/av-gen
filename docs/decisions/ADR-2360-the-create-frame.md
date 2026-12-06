@@ -68,7 +68,7 @@ composer) was approved at gate 3; the owner approved restyling it.
 ## Consequences
 
 - Approve and Reject keep today's plan-approval logic; C1 binds them to the decision gate.
-- The author on a card is "Orchestrator" for every iteration's result until per-call attribution (U-8 / E7').
+- The author on a card is "Orchestrator" for every iteration's result until per-call attribution (E7'; U-8 has landed and keeps the job ids, but not who made each call).
 - Badges beyond Clip, comparisons, the viewer window, notes and the Attach button are C1.
 - Waiting messages live in memory: closing Studio drops them (they were never sent).
 

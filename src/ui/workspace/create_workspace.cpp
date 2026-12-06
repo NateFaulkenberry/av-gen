@@ -1441,18 +1441,12 @@ void CreateWorkspace::drawChanges(const Iteration& it) {
               true);
         return;
     }
-    // [NEEDS U-8] The transaction's whole `affected` block, grouped (ADR-2281), once the control plane keeps it in its
-    // outcome and the journal copies it; until then the flat list of parameter paths.
-    const nlohmann::json* affected = nullptr;
-    if (outcome->raw.is_object()) {
-        if (const auto t = outcome->raw.find("transaction"); t != outcome->raw.end() && t->is_object()) {
-            if (const auto a = t->find("affected"); a != t->end() && a->is_object()) {
-                affected = &*a;
-            }
-        }
-    }
+    // ADR-2281, U-8: the transaction's whole `affected` block, grouped; an iteration recorded before the journal kept it
+    // has only the flat list of parameter paths.
+    const nlohmann::json* affected = outcome->affected.is_object() ? &outcome->affected : nullptr;
     if (affected != nullptr) {
-        const std::vector<ChangeGroup> groups = groupAffected(*affected);
+        std::vector<ChangeGroup> groups = groupAffected(*affected);
+        resolveNodes(groups, nodeExists);
         if (groups.empty()) {
             muted("Nothing changed.", true);
         }
@@ -1461,8 +1455,20 @@ void CreateWorkspace::drawChanges(const Iteration& it) {
             ImGui::SetNextItemOpen(true, ImGuiCond_Once);
             if (ImGui::TreeNode(label.c_str())) {
                 for (const ChangeRow& r : g.rows) {
-                    ImGui::PushStyleColor(ImGuiCol_Text, r.warning ? p.warning : p.text);
-                    ImGui::BulletText("%s", r.label.c_str());
+                    // C1: a Scene or Look row selects its node in Inspect (the store's one selection, ADR-2364); a row
+                    // for a node that no longer exists is muted and does nothing.
+                    const bool canSelect = selectable(r) && revealNode != nullptr;
+                    ImGui::PushStyleColor(ImGuiCol_Text, r.gone ? p.textMuted : r.warning ? p.warning : p.text);
+                    ImGui::Bullet();
+                    ImGui::SameLine();
+                    if (canSelect) {
+                        if (ImGui::Selectable((r.label + "###row-" + g.name + "-" + r.label).c_str(), false,
+                                              ImGuiSelectableFlags_None, ImVec2(ImGui::CalcTextSize(r.label.c_str()).x, 0.0f))) {
+                            revealNode(r.node);
+                        }
+                    } else {
+                        ImGui::TextUnformatted(r.label.c_str());
+                    }
                     ImGui::PopStyleColor();
                     ImGui::SameLine();
                     muted(r.detail);
@@ -1484,7 +1490,7 @@ void CreateWorkspace::drawChanges(const Iteration& it) {
             }
             ImGui::TreePop();
         }
-        muted("Nodes, routes and files are listed once the engine reports them.", true);
+        muted("Recorded before nodes, routes and files were kept.", true);
     }
 }
 
