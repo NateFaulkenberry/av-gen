@@ -79,6 +79,10 @@ public:
     bool saveAs(const std::filesystem::path& location, const std::string& name);
     bool importFiles(ImportRequest request);
     bool check(const std::filesystem::path& file);
+    // "Check again" on the degraded banner: project.refresh_assets re-reads every reference (ADR-2208). Read-only, so
+    // it is allowed while a flow runs; false when one is already in flight or no project is open.
+    bool refreshAssets();
+    [[nodiscard]] bool refreshingAssets() const { return refreshInFlight_; }
     // Recent's Locate and Remove (Studio preferences; no Session call).
     bool locate(const std::filesystem::path& from, const std::filesystem::path& to);
     bool removeRecent(const std::filesystem::path& file);
@@ -151,6 +155,10 @@ private:
     std::string lastFile_;      // the project the store last reported
     std::string expectedFile_;  // a project our own flow just made current, until the store reports it
     std::optional<shell::WorkspaceId> landing_; // where a project this controller created lands
+    nlohmann::json assetReport_ = nullptr; // project.refresh_assets's last answer, for assetKey_'s project revision
+    std::uint64_t assetKey_ = 0;
+    bool refreshInFlight_ = false;
+    [[nodiscard]] std::uint64_t revisionKey() const;
     nlohmann::json projectState_ = nullptr;
     std::uint64_t stateKey_ = 0; // generation x revisions the cached project.get_state belongs to
     bool stateInFlight_ = false;

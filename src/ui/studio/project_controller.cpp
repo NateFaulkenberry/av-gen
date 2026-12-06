@@ -3,6 +3,7 @@
 #include "ai/tool_api.hpp"
 #include "ui/session/operator_session.hpp"
 #include "ui/session/tool_ids.gen.hpp"
+#include "ui/session/views.hpp"
 
 #include <cctype>
 #include <system_error>
@@ -196,6 +197,33 @@ bool ProjectController::importFiles(ImportRequest request) {
 }
 
 bool ProjectController::check(const fs::path& file) { return start(makeCheckProjectFlow(file), "check"); }
+
+std::uint64_t ProjectController::revisionKey() const {
+    const SessionSlice& s = store_->session;
+    return (s.generation << 40) ^ (s.revisions.project << 20) ^ s.revisions.scene ^ 1;
+}
+
+bool ProjectController::refreshAssets() {
+    if (refreshInFlight_ || !store_->session.projectOpen()) {
+        return false;
+    }
+    refreshInFlight_ = true;
+    const std::uint64_t key = revisionKey();
+    std::weak_ptr<bool> alive = alive_;
+    session::CallSpec spec;
+    spec.onDone = [this, alive, key](const api::CallResult& r) {
+        if (!alive.lock()) {
+            return;
+        }
+        refreshInFlight_ = false;
+        if (r.success && key == revisionKey()) {
+            assetReport_ = session::assetReportOf(r.result);
+            assetKey_ = key;
+        }
+    };
+    (void)client_->call(tool::project_refresh_assets, json::object(), std::move(spec));
+    return true;
+}
 
 bool ProjectController::locate(const fs::path& from, const fs::path& to) {
     if (!recent_->relocate(from, to)) {
@@ -412,10 +440,11 @@ void ProjectController::service() {
         closingOurselves_ = false;
         projectState_ = nullptr;
         stateKey_ = 0;
+        assetReport_ = nullptr;
     }
     // project.get_state for Overview, once per project revision; never in steady state.
     if (!file.empty()) {
-        const std::uint64_t key = (s.generation << 40) ^ (s.revisions.project << 20) ^ s.revisions.scene ^ 1;
+        const std::uint64_t key = revisionKey();
         if (key != stateKey_ && !stateInFlight_) {
             stateKey_ = key;
             stateInFlight_ = true;
@@ -456,7 +485,17 @@ StudioFacts ProjectController::studioFacts() const {
 AppState ProjectController::appState(bool compiling) const {
     StudioFacts f = studioFacts();
     f.compiling = compiling;
-    return deriveAppState(store_->session.known ? infoJsonFromStore(*store_) : json(nullptr), f);
+    if (!store_->session.known) {
+        return deriveAppState(json(nullptr), f);
+    }
+    json info = infoJsonFromStore(*store_);
+    // A "Check again" answer is newer than session.info until the project's revision moves (it bumps none itself).
+    if (assetReport_.is_object() && assetKey_ == revisionKey() && info.at("project").is_object()) {
+        for (const auto& [key, value] : assetReport_.items()) {
+            info["project"][key] = value;
+        }
+    }
+    return deriveAppState(info, f);
 }
 
 HomeModel ProjectController::home(ExampleFilter filter) const {
@@ -476,6 +515,11 @@ json infoJsonFromStore(const StudioStore& store) {
                  {"folder", s.project.folder.empty() ? json(nullptr) : json(s.project.folder)},
                  {"writable", s.project.writable},
                  {"hasComposition", s.project.hasComposition}};
+    if (s.project.assets.is_object()) {
+        for (const auto& [key, value] : s.project.assets.items()) {
+            project[key] = value;
+        }
+    }
     json show{{"active", store.show.active},
               {"reasons", store.show.reasons},
               {"remainingSeconds", store.show.remainingSeconds ? json(*store.show.remainingSeconds) : json(nullptr)},

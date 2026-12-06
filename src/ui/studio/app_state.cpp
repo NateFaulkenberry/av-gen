@@ -69,25 +69,46 @@ std::string plural(std::size_t n, const char* one, const char* many) {
     return std::to_string(n) + " " + (n == 1 ? one : many);
 }
 
-// What the degraded banner and Overview's issues list say: the free-text warnings, then each structured
-// unresolved reference the open reported.
-std::vector<std::string> issuesOf(const OpenRecord& open) {
-    std::vector<std::string> out = open.warnings;
-    if (open.unresolved.is_array()) {
-        for (const json& u : open.unresolved) {
-            const std::string kind = text(u, "kind");
-            const std::string path = text(u, "path");
-            const std::string reason = text(u, "reason");
-            std::string line = (kind.empty() ? std::string("file") : kind) + ": " + path;
-            if (!reason.empty()) {
-                line += " (" + reason + ")";
-            }
-            if (std::ranges::find(out, line) == out.end()) {
-                out.push_back(std::move(line));
-            }
+std::vector<AssetItem> itemsOf(const json& project, const char* key) {
+    std::vector<AssetItem> out;
+    if (const json& list = member(project, key); list.is_array()) {
+        for (const json& u : list) {
+            out.push_back({text(u, "pointer"), text(u, "path"), text(u, "kind"), text(u, "reason"),
+                           text(u, "message")});
         }
     }
     return out;
+}
+
+// What a person reads for one broken reference: the kind and path, then why.
+std::string unresolvedLine(const AssetItem& u) {
+    std::string line = (u.kind.empty() ? std::string("file") : u.kind) + ": " + u.path;
+    std::string why = u.reason == "missing"       ? "not found"
+                      : u.reason == "undecodable" ? "cannot be read"
+                      : u.reason == "refused"     ? "not allowed"
+                                                  : u.reason;
+    // "missing" already says it; the loader's words add something only for the other reasons.
+    if (!u.message.empty() && u.reason != "missing") {
+        why += why.empty() ? u.message : ": " + u.message;
+    }
+    if (!why.empty()) {
+        line += " (" + why + ")";
+    }
+    return line;
+}
+
+// The asset root's own sentence when it is not ok, in plain words.
+std::string rootSentence(const std::string& state) {
+    if (state == "missing") {
+        return "This project's assets folder is missing: nothing has been imported into it yet, and the first import creates it.";
+    }
+    if (state == "unwritable") {
+        return "This project's assets folder cannot be written to, so imports into it will fail.";
+    }
+    if (state == "none") {
+        return "This project has no assets folder to check.";
+    }
+    return "This project's assets folder is not ready (" + state + ").";
 }
 
 } // namespace
@@ -121,6 +142,10 @@ AppState deriveAppState(const json& info, const StudioFacts& facts) {
             s.assetRootState = rootState;
         }
         s.externalCount = count(project, "externalCount");
+        s.unmanagedCount = count(project, "unmanagedCount");
+        s.unresolved = itemsOf(project, "unresolved");
+        s.external = itemsOf(project, "external");
+        s.unmanaged = itemsOf(project, "unmanaged");
         if (const std::string root = text(project, "assetRoot"); !root.empty()) {
             s.assetRoot = root;
         }
@@ -131,23 +156,29 @@ AppState deriveAppState(const json& info, const StudioFacts& facts) {
     // D5: a session that was never saved is never dirty, so only an open project (or scratch work) can be.
     s.dirty = (open || s.scratch) && flag(member(info, "revisions"), "dirty");
 
-    // Degraded: the warnings of the open that produced this project, and the engine's own flag once it sends one.
-    if (open && facts.lastOpen && !facts.lastOpen->error && samePath(facts.lastOpen->file, s.file)) {
-        s.issues = issuesOf(*facts.lastOpen);
-    }
-    // Not from unresolvedCount: the contract's draft counts working external references there too, and an external
-    // file is not a missing one. The engine's `degraded` and a root that is not "ok" are its own word.
+    // Degraded is the engine's word (ADR-2208): `degraded`, which is unresolvedCount > 0 or a root that is not "ok".
+    // Studio computes it only when an older engine sends the parts without the flag. External and unmanaged files
+    // are information and never degrade a project. The open's free-text warnings (a route that does nothing, an
+    // unknown parameter) are warnings, never missing files (owner report, 2026-11-30).
     const bool rootBad = s.assetRootState && *s.assetRootState != "ok";
-    // Degraded means files are missing, so it comes only from what can say so: the open's structured unresolved
-    // references, the engine's `degraded` flag, or a root that is not "ok". Free-text warnings (a route that does
-    // nothing, an unknown parameter) are shown as warnings, never as missing files (owner report, 2026-11-30).
-    const bool structuredMissing = facts.lastOpen && facts.lastOpen->unresolved.is_array() &&
-                                   !facts.lastOpen->unresolved.empty() && samePath(facts.lastOpen->file, s.file);
-    s.degraded = open && (structuredMissing || flag(project, "degraded") || rootBad);
+    const bool reported = member(project, "degraded").is_boolean();
+    s.degraded = open && (reported ? flag(project, "degraded")
+                                   : (s.unresolvedCount.value_or(0) > 0 || rootBad));
     if (open && rootBad) {
-        s.issues.insert(s.issues.begin(), *s.assetRootState == "missing"
-                                              ? std::string("This project's assets folder is missing")
-                                              : std::string("This project's assets folder cannot be written"));
+        s.issues.push_back(rootSentence(*s.assetRootState));
+    }
+    if (open) {
+        for (const AssetItem& u : s.unresolved) {
+            s.issues.push_back(unresolvedLine(u));
+        }
+        if (facts.lastOpen && !facts.lastOpen->error && samePath(facts.lastOpen->file, s.file)) {
+            s.warnings = facts.lastOpen->warnings;
+        }
+        for (const std::string& w : s.warnings) {
+            if (std::ranges::find(s.issues, w) == s.issues.end()) {
+                s.issues.push_back(w);
+            }
+        }
     }
 
     // The show.
@@ -202,18 +233,21 @@ AppState deriveAppState(const json& info, const StudioFacts& facts) {
                                                   "make it your own project."});
     }
     if (s.degraded && !facts.degradedDismissed) {
-        std::size_t n = s.unresolvedCount.value_or(0);
-        if (n == 0 && facts.lastOpen && facts.lastOpen->unresolved.is_array()) {
-            n = facts.lastOpen->unresolved.size();
+        std::size_t n = s.unresolvedCount.value_or(s.unresolved.size());
+        std::string message;
+        if (rootBad) {
+            message = rootSentence(*s.assetRootState);
         }
-        s.banners.push_back(
-            {BannerKind::Degraded,
-             (n == 0 ? std::string("Some files are missing.")
-                     : plural(n, "file is missing.", "files are missing.")) +
-                 " The project still opens, and saving keeps the references."});
-    } else if (open && !s.issues.empty() && !facts.degradedDismissed) {
+        if (n > 0) {
+            message += (message.empty() ? "" : " ") + plural(n, "file is missing.", "files are missing.") +
+                    " The project still opens, and saving keeps the references.";
+        } else if (message.empty()) {
+            message = "Some files are missing. The project still opens, and saving keeps the references.";
+        }
+        s.banners.push_back({BannerKind::Degraded, std::move(message)});
+    } else if (open && !s.degraded && !s.warnings.empty() && !facts.degradedDismissed) {
         s.banners.push_back({BannerKind::Warnings,
-                             plural(s.issues.size(), "warning", "warnings") + " when this project opened."});
+                             plural(s.warnings.size(), "warning", "warnings") + " when this project opened."});
     }
 
     // The lifecycle actions.

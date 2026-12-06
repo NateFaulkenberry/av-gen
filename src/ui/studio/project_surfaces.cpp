@@ -545,6 +545,9 @@ std::vector<shell::ShellBanner> projectBanners(ProjectController& c, StudioStore
             break;
         case BannerKind::Degraded:
         case BannerKind::Warnings:
+            if (b.kind == BannerKind::Degraded) {
+                row.actions.push_back({"Check again", [&c] { (void)c.refreshAssets(); }});
+            }
             row.actions.push_back({"Review", [&store] { (void)store.setWorkspace(shell::WorkspaceId::Overview); }});
             row.actions.push_back({"Dismiss", [&c] { c.dismissDegraded(); }});
             break;
@@ -604,6 +607,13 @@ void drawOverview(ProjectController& c, StudioStore& store, const AppState& stat
     }
     for (const std::string& f : m.facts) {
         ImGui::BulletText("%s", f.c_str());
+    }
+    if (!m.elsewhere.empty()) {
+        heading("Files kept elsewhere");
+        muted("These work. They are listed so you know where they are.");
+        for (const std::string& line : m.elsewhere) {
+            ImGui::BulletText("%s", line.c_str());
+        }
     }
     heading("Needs attention");
     if (m.attention.empty()) {

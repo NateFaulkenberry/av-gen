@@ -29,6 +29,9 @@ struct OverviewModel {
     std::string saveState;       // "Saved" | "Unsaved changes" | "Saving..." | "Read-only"
     std::vector<std::string> facts;     // "154 nodes", "67 routes", "No music yet", ...
     std::vector<std::string> attention; // the degraded issues, then the project's own warnings
+    // Information only, never a warning (ADR-2208): working files outside the project's assets/ folder, each line
+    // "Outside this project: <path>" or "In the project folder, not in assets/: <path>", then "and N more".
+    std::vector<std::string> elsewhere;
     std::string resultsNote;     // what Latest results shows in this build
     std::vector<OverviewAction> next;
 };

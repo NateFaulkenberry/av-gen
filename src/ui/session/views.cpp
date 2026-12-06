@@ -98,6 +98,25 @@ TransactionView parseTransaction(const json& j, std::vector<std::string>* proble
     return v;
 }
 
+json assetReportOf(const json& source) {
+    static constexpr const char* kKeys[] = {"projectFolder",  "assetRoot",      "assetRootState", "degraded",
+                                            "unresolvedCount", "unresolved",     "externalCount",  "external",
+                                            "unmanagedCount",  "unmanaged"};
+    json out = nullptr;
+    if (!source.is_object()) {
+        return out;
+    }
+    for (const char* key : kKeys) {
+        if (const auto it = source.find(key); it != source.end()) {
+            if (out.is_null()) {
+                out = json::object();
+            }
+            out[key] = *it;
+        }
+    }
+    return out;
+}
+
 SessionInfoView parseSessionInfo(const json& j, std::vector<std::string>* problems) {
     SessionInfoView v;
     const Reader r{j, "session.info", problems};
@@ -117,6 +136,7 @@ SessionInfoView parseSessionInfo(const json& j, std::vector<std::string>* proble
     project.str("folder", v.project.folder);
     project.boolean("writable", v.project.writable);
     project.boolean("hasComposition", v.project.hasComposition);
+    v.project.assets = assetReportOf(j.contains("project") ? j.at("project") : json());
     if (const json* rev = r.find("revisions")) {
         v.revisions = parseRevisions(*rev, problems);
     }

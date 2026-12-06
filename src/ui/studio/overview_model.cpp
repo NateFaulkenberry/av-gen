@@ -49,6 +49,22 @@ OverviewModel buildOverview(const AppState& state, const json& ps, const std::fi
         m.facts.push_back(count(static_cast<std::int64_t>(*state.externalCount), "file lives outside this project",
                                 "files live outside this project"));
     }
+    if (state.unmanagedCount && *state.unmanagedCount > 0) {
+        m.facts.push_back(count(static_cast<std::int64_t>(*state.unmanagedCount),
+                                "file is in the project folder but not in assets/",
+                                "files are in the project folder but not in assets/"));
+    }
+    const auto listed = [&m](const std::vector<AssetItem>& items, std::optional<std::size_t> total,
+                             const char* label, const char* more) {
+        for (const AssetItem& item : items) {
+            m.elsewhere.push_back(std::string(label) + ": " + item.path);
+        }
+        if (total && *total > items.size()) {
+            m.elsewhere.push_back("and " + std::to_string(*total - items.size()) + " more " + more);
+        }
+    };
+    listed(state.external, state.externalCount, "Outside this project", "outside this project");
+    listed(state.unmanaged, state.unmanagedCount, "In the project folder, not in assets/", "in the project folder");
 
     m.attention = state.issues;
     if (ps.is_object()) {

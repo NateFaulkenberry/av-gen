@@ -40,6 +40,10 @@ struct ProjectView {
     std::string folder;
     bool writable = false;
     bool hasComposition = false;
+    // ADR-2208's asset-root report as the engine sent it (projectFolder, assetRoot, assetRootState, degraded,
+    // unresolvedCount/unresolved[], externalCount/external[], unmanagedCount/unmanaged[]): verbatim, null when the
+    // engine sent none of it. The Studio's application state reads it; nothing here interprets it.
+    nlohmann::json assets = nullptr;
     [[nodiscard]] bool open() const { return state == "open"; }
     friend bool operator==(const ProjectView&, const ProjectView&) = default;
 };
@@ -131,6 +135,9 @@ struct JobView {
 };
 
 // Parsers. Each collects what did not parse into `problems` (empty on a clean parse) and never throws.
+// The asset-root report's fields out of `session.info.project`, `project.get_state` or `project.refresh_assets`
+// (ADR-2208), verbatim; null when none is present.
+[[nodiscard]] nlohmann::json assetReportOf(const nlohmann::json& source);
 [[nodiscard]] SessionInfoView parseSessionInfo(const nlohmann::json& j, std::vector<std::string>* problems = nullptr);
 [[nodiscard]] RevisionsView parseRevisions(const nlohmann::json& j, std::vector<std::string>* problems = nullptr);
 [[nodiscard]] TransactionView parseTransaction(const nlohmann::json& j, std::vector<std::string>* problems = nullptr);
