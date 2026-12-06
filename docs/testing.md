@@ -15,6 +15,9 @@ cmake --preset tsan && cmake --build --preset tsan && ctest --preset tsan   # Th
 ./build/debug/tests/avgen_tests "[audio][device]"  # tests needing an output device (SKIP if none)
 ```
 
+The GPU is shared: every GPU run goes through `tools/gpu-lock.sh`. To see who holds it and who is queued, or to pause
+or kill, the owner uses `tools/avgen-gpu-queue` (`docs/development/gpu-queue-tool.md`, ADR-2392).
+
 ## Which build to run
 
 **Verify a change against `--preset release`.** Debug is for stepping through a failure, not for
