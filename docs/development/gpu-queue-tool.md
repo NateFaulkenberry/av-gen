@@ -7,7 +7,7 @@ Terminal only. It reads and drives the shared GPU lock without changing it: `too
 
 ```sh
 tools/avgen-gpu-queue                 # status: who holds the GPU, who is queued, estimated times (read-only)
-tools/avgen-gpu-queue watch           # the same, refreshed every 2 s; q or Ctrl-C quits (read-only)
+tools/avgen-gpu-queue watch           # the same, redrawn in place every 2 s (full screen, like top); q or Ctrl-C quits (read-only)
 tools/avgen-gpu-queue pause           # let the current job finish, then hold the GPU until resume (non-destructive)
 tools/avgen-gpu-queue force-pause     # pause AND freeze the current job with SIGSTOP (DESTRUCTIVE)
 tools/avgen-gpu-queue resume          # continue anything frozen, release the pause; the queue carries on in order
