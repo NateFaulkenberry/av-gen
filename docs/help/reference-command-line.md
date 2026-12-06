@@ -238,6 +238,7 @@ a run that had any.
 | `AVGEN_NO_TILE_MOTION` | a tiles ground's bodies read the planning surface, not the song's recorded ground (before ADR-1998) |
 | `AVGEN_THROW_ADR1998` | a crest throw at the swing's fastest rise, with no crouch (ADR-1998's timing, before ADR-2000) |
 | `AVGEN_THROW_LANDSCAPE` | a crest throw read on the landscape alone, not the drawn tile (ADR-2001, before ADR-2002) |
+| `AVGEN_PREROLL_ALL_FULL` | an offline range's pre-roll draws every frame in full (set to any value), not only the last frames, with the earlier ones simulate-only for the particles (ADR-2235). A measurement arm: it costs more and is for comparing the two |
 
 ## Exit codes
 
