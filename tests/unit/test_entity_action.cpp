@@ -1098,7 +1098,7 @@ TEST_CASE("an action names an activity and never a clip", "[entity][action][anim
 
 // ---- §29/§47 budget ------------------------------------------------------------------------------
 
-TEST_CASE("an entity under orders is not culled by distance", "[entity][action][performance]") {
+TEST_CASE("an entity under orders is not culled by distance", "[entity][action][performance][needs-lock]") {
     entity::EntityDesc hero = heroDesc();
     hero.cullDistance = 10.0f;
     hero.actions = {wait(0.5, "work")};
@@ -1126,7 +1126,7 @@ TEST_CASE("an entity under orders is not culled by distance", "[entity][action][
 }
 
 TEST_CASE("a crowd under orders costs microseconds per frame, not milliseconds",
-          "[entity][action][performance]") {
+          "[entity][action][performance][needs-lock]") {
     std::vector<entity::EntityDesc> descs;
     std::vector<std::pair<std::string, glm::vec3>> nodes;
     constexpr int kCount = 500;

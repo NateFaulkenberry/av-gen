@@ -657,7 +657,7 @@ TEST_CASE("without the exclusion, the same target is picked twice", "[stage][dir
     CHECK(picked[1] == "near");
 }
 
-TEST_CASE("the search does not scan the scene every frame", "[stage][director][performance]") {
+TEST_CASE("the search does not scan the scene every frame", "[stage][director][performance][needs-lock]") {
     // The brief's performance requirement, as a measurement rather than a promise. Sixty frames at
     // a half-second search interval is at most three rebuilds, and the candidate set is the tagged
     // entities rather than everything in the world.

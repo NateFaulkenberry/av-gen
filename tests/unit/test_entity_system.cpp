@@ -275,7 +275,7 @@ TEST_CASE("a route and a behaviour compose on one property", "[entity][modulatio
     CHECK(position->base().y == 10.0f);
 }
 
-TEST_CASE("behaviour work is budgeted by distance", "[entity][performance]") {
+TEST_CASE("behaviour work is budgeted by distance", "[entity][performance][needs-lock]") {
     entity::EntityDesc d = craftDesc();
     d.fullDetailDistance = 50.0f;
     d.coarseInterval = 0.25f;
@@ -454,7 +454,7 @@ TEST_CASE("a steep hillside is rejected as too steep", "[entity][navigation]") {
 
 // ---- cost --------------------------------------------------------------------------------------
 
-TEST_CASE("ticking a crowd of entities costs microseconds, not milliseconds", "[entity][performance]") {
+TEST_CASE("ticking a crowd of entities costs microseconds, not milliseconds", "[entity][performance][needs-lock]") {
     // The minimum of several runs, never the median: this machine runs other agents' benchmarks,
     // and contention can only ever make a measurement slower than the truth.
     constexpr int kEntities = 64;
@@ -567,7 +567,7 @@ TEST_CASE("a profile that is not there is an error naming the file", "[entity][d
     CHECK_THAT(read.error().message, ContainsSubstring("no-such-profile.json"));
 }
 
-TEST_CASE("A coarse entity holds its pose on the frames it skips", "[entity][performance]") {
+TEST_CASE("A coarse entity holds its pose on the frames it skips", "[entity][performance][needs-lock]") {
     // The bug: past `fullDetailDistance` the character flickered between two places in the world.
     //
     // Parameter *finals* are rebuilt from bases at the top of every engine update, so an entity that
@@ -634,7 +634,7 @@ TEST_CASE("A coarse entity holds its pose on the frames it skips", "[entity][per
 // standing where the budget left it. The pair matters more than either half: the live path must
 // still skip -- these bands are why a world of characters fits in a frame -- and the lifted path
 // must actually reach the entity, not merely be passed a flag nothing reads.
-TEST_CASE("lifting the distance bands keeps a distant entity alive", "[entity][performance][limits]") {
+TEST_CASE("lifting the distance bands keeps a distant entity alive", "[entity][performance][limits][needs-lock]") {
     entity::EntityDesc d = craftDesc();
     d.fullDetailDistance = 50.0f;
     d.coarseInterval = 0.25f;

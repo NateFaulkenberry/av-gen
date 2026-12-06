@@ -30,7 +30,7 @@ void frame(PhaseProfiler& prof, int work, double ms, int group) {
 
 } // namespace
 
-TEST_CASE("Phase groups separate interleaved arms", "[core][performance]") {
+TEST_CASE("Phase groups separate interleaved arms", "[core][performance][needs-lock]") {
     PhaseProfiler prof;
     const int work = prof.phase("work");
     prof.nameGroup(0, "A");
@@ -93,7 +93,7 @@ TEST_CASE("Phase groups separate interleaved arms", "[core][performance]") {
 // doing -- so the first frames of a block belong to neither arm. They must be dropped, not folded
 // into the arm that follows them: a block of 90 frames carrying 12 of somebody else's is a 13%
 // error in one direction, which is larger than most of the differences being looked for.
-TEST_CASE("Unlabelled frames belong to no arm", "[core][performance]") {
+TEST_CASE("Unlabelled frames belong to no arm", "[core][performance][needs-lock]") {
     PhaseProfiler prof;
     const int work = prof.phase("work");
 
@@ -114,7 +114,7 @@ TEST_CASE("Unlabelled frames belong to no arm", "[core][performance]") {
     CHECK(prof.spikes(50.0) == 4);
 }
 
-TEST_CASE("A group with no frames reports nothing rather than zero", "[core][performance]") {
+TEST_CASE("A group with no frames reports nothing rather than zero", "[core][performance][needs-lock]") {
     // A summary of an empty population is not "0.000 ms", which would read as "this arm was free".
     // `samples == 0` is what says the column has nothing behind it.
     PhaseProfiler prof;
@@ -127,7 +127,7 @@ TEST_CASE("A group with no frames reports nothing rather than zero", "[core][per
     CHECK(prof.frameSummary(3).samples == 0);
 }
 
-TEST_CASE("The csv carries the group so an interleaved run can be split later", "[core][performance]") {
+TEST_CASE("The csv carries the group so an interleaved run can be split later", "[core][performance][needs-lock]") {
     PhaseProfiler prof;
     const int work = prof.phase("work");
     frame(prof, work, 1.0, 0);

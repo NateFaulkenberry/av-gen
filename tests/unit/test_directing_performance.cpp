@@ -75,7 +75,7 @@ void playTo(app::Engine& engine, double seconds) {
 } // namespace
 
 TEST_CASE("Rook runs past Umbra: the performance, its events and its cue, played from zero",
-          "[directing][performance][benchmark]") {
+          "[directing][performance][benchmark][needs-lock]") {
     testsupport::skipUnlessGlowmereBenchmarkAssetsPresent();
     auto engine = benchmark();
     const SceneFacts facts = app::sceneFactsFor(*engine);
@@ -160,7 +160,7 @@ TEST_CASE("Rook runs past Umbra: the performance, its events and its cue, played
 }
 
 TEST_CASE("a walk_to stops short of its target, from a mark on the line from the character's anchor",
-          "[directing][performance][benchmark]") {
+          "[directing][performance][benchmark][needs-lock]") {
     testsupport::skipUnlessGlowmereBenchmarkAssetsPresent();
     auto engine = benchmark();
     const SceneFacts facts = app::sceneFactsFor(*engine);
@@ -189,7 +189,7 @@ TEST_CASE("a walk_to stops short of its target, from a mark on the line from the
 }
 
 TEST_CASE("the validator on performances: starts, targets, collisions, and what is not compiled yet",
-          "[directing][performance][validate][benchmark]") {
+          "[directing][performance][validate][benchmark][needs-lock]") {
     testsupport::skipUnlessGlowmereBenchmarkAssetsPresent();
     auto engine = benchmark();
     const SceneFacts facts = app::sceneFactsFor(*engine);
@@ -249,7 +249,7 @@ TEST_CASE("the validator on performances: starts, targets, collisions, and what 
 }
 
 TEST_CASE("a chase that rises over its character and passes it moves behind, over, then ahead, played",
-          "[directing][performance][camera][benchmark]") {
+          "[directing][performance][camera][benchmark][needs-lock]") {
     testsupport::skipUnlessGlowmereBenchmarkAssetsPresent();
     // ADR-760. The camera is measured in Rook's frame while the shot plays -- behind and low, then
     // above, then in front looking back -- which is the claim the plan makes, not a key's value.
@@ -298,7 +298,7 @@ TEST_CASE("a chase that rises over its character and passes it moves behind, ove
 }
 
 TEST_CASE("revising a chase's distance moves the camera, and undoing the revision moves it back",
-          "[directing][performance][camera]") {
+          "[directing][performance][camera][needs-lock]") {
     // ADR-760: the offset is now a parameter, and `ParameterSet::add` keeps an existing parameter's
     // value -- so a rig revised in place would keep the OLD distance unless the install writes it.
     auto engine = benchmark();
@@ -326,7 +326,7 @@ TEST_CASE("revising a chase's distance moves the camera, and undoing the revisio
 }
 
 TEST_CASE("an entry blend is live state: a baked plan refuses it, a directed plan is warned",
-          "[directing][performance][determinism]") {
+          "[directing][performance][determinism][needs-lock]") {
     testsupport::skipUnlessGlowmereBenchmarkAssetsPresent();
     // ADR-820 / ADR-758: a non-zero entrySeconds starts from wherever the simulation had the body.
     auto engine = benchmark();

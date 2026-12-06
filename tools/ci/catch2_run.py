@@ -216,6 +216,10 @@ def run_shards(args, processes: list[dict]) -> list[dict]:
         # Each shard gets its own TMPDIR: tests write fixtures under temp_directory_path(), and two
         # processes of the same binary would otherwise share (and delete) each other's files.
         env = dict(os.environ, TMPDIR=str(tmp) + "/")
+        if os.environ.get("AVGEN_SHARD_PRELOAD"):
+            # tools/gate/framework_probe.c (ADR-2390): preload into the shard only, never into this script or `nice`
+            # (a SIP binary drops DYLD_* for everything it starts); each shard logs to its own TMPDIR.
+            env.update(DYLD_INSERT_LIBRARIES=os.environ["AVGEN_SHARD_PRELOAD"], AVGEN_PROBE_LOG="shard")
         log = open(out / f"shard-{i}.log", "wb")
         print(f"[catch2_run] shard {i}{' (' + spec['label'] + ')' if spec.get('label') else ''}: "
               f"{' '.join(cmd)}", flush=True)

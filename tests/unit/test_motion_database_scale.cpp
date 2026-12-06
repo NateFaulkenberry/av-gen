@@ -289,7 +289,7 @@ Latency timeQueries(const scene::MotionDatabase& db, const scene::MotionQuery& b
 
 } // namespace
 
-TEST_CASE("the real Glowmere database, built and benchmarked", "[motionscale][phaseC][aliens]") {
+TEST_CASE("the real Glowmere database, built and benchmarked", "[motionscale][phaseC][aliens][needs-lock]") {
     if (!fs::exists(alienGlb())) {
         SKIP("the Glowmere alien is not present");
     }

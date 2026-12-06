@@ -91,7 +91,7 @@ TEST_CASE("an edit invalidates: version bump, valid to invalid in place, and res
     CHECK(s.meshValid(static_cast<MeshId>(s.meshes.size() - 1)));
 }
 
-TEST_CASE("Scene::bounds per-frame cost no longer scales with index count", "[scene][adr1806][performance]") {
+TEST_CASE("Scene::bounds per-frame cost no longer scales with index count", "[scene][adr1806][performance][needs-lock]") {
     Scene s;
     for (int i = 0; i < 16; ++i) {
         const MeshId m = s.addMesh(makePlane(100.0f, 400)); // 320k triangles each, 5.1M total

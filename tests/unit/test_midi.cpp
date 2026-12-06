@@ -336,7 +336,7 @@ TEST_CASE("MidiInput open reports missing backend or missing filter match", "[co
     }
 }
 
-TEST_CASE("MidiInput receives from a virtual source through the OS", "[control][midi][device]") {
+TEST_CASE("MidiInput receives from a virtual source through the OS", "[control][midi][device][needs-lock]") {
     if (!hasMidiBackend()) {
         SKIP("no MIDI backend on this platform");
     }
@@ -417,7 +417,7 @@ TEST_CASE("MidiInput receives from a virtual source through the OS", "[control][
 }
 
 TEST_CASE("MidiInput with a wildcard filter auto-connects sources that appear later",
-          "[control][midi][device]") {
+          "[control][midi][device][needs-lock]") {
     if (!hasMidiBackend()) {
         SKIP("no MIDI backend on this platform");
     }
@@ -532,7 +532,7 @@ TEST_CASE("MidiInput with a wildcard filter auto-connects sources that appear la
 // parsed into on CoreMIDI's thread), drains it, and destroys it with packets still in flight.
 // Under ThreadSanitizer this reported the parser-state and inbox races before ADR-880.
 TEST_CASE("MidiInput survives open, drain and destroy while a source is streaming",
-          "[control][midi][device][adr880]") {
+          "[control][midi][device][adr880][needs-lock]") {
     if (!hasMidiBackend()) {
         SKIP("no MIDI backend on this platform");
     }

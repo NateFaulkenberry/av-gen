@@ -81,7 +81,7 @@ TEST_CASE("AudioPlayer without a source is inert", "[audio][player]") {
     CHECK_FALSE(player.hasSource());
 }
 
-TEST_CASE("AudioPlayer advances position while playing and freezes on pause", "[audio][device]") {
+TEST_CASE("AudioPlayer advances position while playing and freezes on pause", "[audio][device][needs-lock]") {
     AudioPlayer player;
     requireSource(player, stereoSine(2.0));
     CHECK(player.hasSource());
@@ -108,7 +108,7 @@ TEST_CASE("AudioPlayer advances position while playing and freezes on pause", "[
     CHECK(frozen >= afterPlay);
 }
 
-TEST_CASE("AudioPlayer seek moves the position and marks the analysis stream", "[audio][device]") {
+TEST_CASE("AudioPlayer seek moves the position and marks the analysis stream", "[audio][device][needs-lock]") {
     AudioPlayer player;
     requireSource(player, stereoSine(2.0));
     auto& stream = player.analysisStream();
@@ -157,7 +157,7 @@ TEST_CASE("AudioPlayer seek moves the position and marks the analysis stream", "
     CHECK(player.positionFrames() == 0);
 }
 
-TEST_CASE("AudioPlayer reaches the end and restarts from zero on play", "[audio][device]") {
+TEST_CASE("AudioPlayer reaches the end and restarts from zero on play", "[audio][device][needs-lock]") {
     AudioPlayer player;
     requireSource(player, stereoSine(0.3));
     const auto frames = player.source()->frameCount();
@@ -183,7 +183,7 @@ TEST_CASE("AudioPlayer reaches the end and restarts from zero on play", "[audio]
     CHECK(player.positionFrames() == 0);
 }
 
-TEST_CASE("AudioPlayer releases the device on setSource(nullptr)", "[audio][device]") {
+TEST_CASE("AudioPlayer releases the device on setSource(nullptr)", "[audio][device][needs-lock]") {
     AudioPlayer player;
     requireSource(player, stereoSine(0.5));
     CHECK(player.hasSource());
@@ -197,7 +197,7 @@ TEST_CASE("AudioPlayer releases the device on setSource(nullptr)", "[audio][devi
     CHECK_FALSE(player.play().has_value());
 }
 
-TEST_CASE("AudioPlayer accepts a 22050 Hz mono source", "[audio][device]") {
+TEST_CASE("AudioPlayer accepts a 22050 Hz mono source", "[audio][device][needs-lock]") {
     AudioPlayer player;
     constexpr std::uint32_t rate = 22050;
     const auto mono = testsupport::sine(220.0f, rate, rate / 2, 0.25f);

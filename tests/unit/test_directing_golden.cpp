@@ -162,7 +162,7 @@ TEST_CASE("golden Director plans compile, apply, round-trip and recompile exactl
 
 #include <chrono>
 
-TEST_CASE("the Director's own costs on the benchmark, measured", "[directing][performance][benchmark]") {
+TEST_CASE("the Director's own costs on the benchmark, measured", "[directing][performance][benchmark][needs-lock]") {
     // Spec §37: measure, do not assume. Facts are a copy of the scene's plans, sequence, cameras,
     // effects and every parameter base (5,500+ on this film); compilation is arithmetic over them;
     // applying reinstalls the sequence and the cameras. Reported, and bounded loosely in an optimised

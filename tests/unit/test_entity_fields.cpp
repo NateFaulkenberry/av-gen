@@ -784,7 +784,7 @@ TEST_CASE("a field follows its source", "[entity][field]") {
 
 // ---- §47: the budget -------------------------------------------------------------------------
 
-TEST_CASE("the field pass is a grid, not a scan", "[entity][field][performance]") {
+TEST_CASE("the field pass is a grid, not a scan", "[entity][field][performance][needs-lock]") {
     // The brief's constraint: not O(entities x volumes) per frame. A crowd of 512 across a square
     // kilometre with 16 small fields in it: the number of exact tests must be a small fraction of
     // 512 x 16, and it is the grid that makes it so.
@@ -870,7 +870,7 @@ TEST_CASE("the field pass is a grid, not a scan", "[entity][field][performance]"
     CHECK(perFrame < 1600.0); // a tenth of a 60 fps frame, the same budget the entity tick has
 }
 
-TEST_CASE("a distant entity does not pay for a field query every frame", "[entity][field][performance]") {
+TEST_CASE("a distant entity does not pay for a field query every frame", "[entity][field][performance][needs-lock]") {
     // §29's three bands, applied to the field pass: the same fullDetailDistance / coarseInterval /
     // cullDistance an entity already carries for its behaviours.
     entity::EntityDesc near = npc(0);

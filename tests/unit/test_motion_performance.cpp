@@ -204,7 +204,7 @@ Measurement measure(const scene::Skeleton& sk, const std::vector<scene::Animatio
 
 } // namespace
 
-TEST_CASE("the per-character cost of the motion stack, measured", "[perf][phaseB][aliens]") {
+TEST_CASE("the per-character cost of the motion stack, measured", "[perf][phaseB][aliens][needs-lock]") {
     if (!fs::exists(alienPath())) {
         SKIP("the Glowmere alien is not present");
     }

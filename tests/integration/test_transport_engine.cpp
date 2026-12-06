@@ -423,7 +423,7 @@ TEST_CASE("The project's frame rate is the one it renders at", "[integration][tr
 
 // ---- cost ---------------------------------------------------------------------------------------
 
-TEST_CASE("Refreshing the transport costs nothing per frame", "[integration][transport][performance]") {
+TEST_CASE("Refreshing the transport costs nothing per frame", "[integration][transport][performance][needs-lock]") {
     // `refreshTransport` runs once per tick, and it walks the timeline's tracks and the sequence's
     // shots, actors, overlays and events to find the longest thing in the project. That is a scan,
     // per frame, and a scan per frame is exactly the kind of thing that is free in a test project and
