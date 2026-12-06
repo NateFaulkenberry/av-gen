@@ -81,13 +81,13 @@ Synthetic signals live in `tests/support/synth.hpp` (sine, silence, seeded noise
 click track). Test WAV fixtures are generated at test time into the temp directory; no real
 recordings are needed.
 
-## Forty-three ways a green suite has lied
+## Forty-four ways a green suite has lied
 
 Every one of these has happened on this project, most of them on 2026-09-19/20 when several agents
 were building concurrently. They divide into **three** families, and the third is the one to read if
 you are short of time, because it is the only one the exit code cannot save you from.
 
-- **Family A — the run did not happen as you think** (entries 1-3, 12, 18, 31, 32, 34).
+- **Family A — the run did not happen as you think** (entries 1-3, 12, 18, 31, 32, 34, 44).
 - **Family B — the run happened and you read it wrong** (entries 4-8, 11).
 - **Family C — the scan, the filter or the control was looking where the effect could not reach**
   (entries 13-17, 19, 33, 36, 37, 41, 42, 43; 9 and 10 are its older members, from before it had a name).
@@ -1254,6 +1254,22 @@ a wound.
    - **Before handing back audio-reactivity work, run `python3 tools/check_response_range.py`** (and
      `--gain -24`). It traces the three real test tracks and exits 1 when a response level misses its
      range target. It skips cleanly where the tracks are absent, so it is a local check, not CI's.
+44. **A hold was spent on a gate that could not pass, and the log had no durations to say what else the hold
+   cost.** In the gate logs, at least three whole holds of the lock (47 to 59 minutes of CPU suite each, after queue
+   waits of 3 to 13 hours) ran on a tree whose assets were not linked: 238, 286 and 247 cases skipped, 24 and 27
+   failed. Others ran a binary that was not the head the gate meant to test. None of that needs the GPU or a ticket
+   to find out. And no full gate log had a per-case duration, so "which cases make the hold long" could only be
+   guessed from gaps between log lines (ADR-2390).
+   - **Run `tools/gate/preflight.sh --tree <worktree>` BEFORE taking a ticket** (about 15 to 45 s, no GPU, no lock).
+     It refuses unless the tracked files are clean, the binary's revision is HEAD (and was built clean), `ninja`
+     has nothing left to build, every asset in `tools/ci/test-assets.list` is present with no dangling link, and
+     about a hundred cheap cases pass. It prints `PREFLIGHT OK` or one line per failed check, and exits 3.
+   - **Run every suite through `tools/gate/run-binary.sh LOG BINARY [args]`**, or pass `-d yes` yourself. The log
+     then ends with the binary's own `BINARY_EXIT=<n>` and Catch2's duration list, and
+     `tools/gate/slowest.py LOG -n 20` prints the slowest entries. (`tools/ci/catch2_run.py` already passed it.)
+   - The preflight cannot predict the skip count from `--list-tests`: a skip is a runtime decision. It checks the
+     inputs the skips come from instead. After the suite, the skip count is still the check (29, plus the one
+     expected failure at `test_character_lab_slopes.cpp:187`).
 
 ## End to end (`tools/ci/e2e.py`)
 
