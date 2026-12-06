@@ -291,12 +291,25 @@ def filtered_run(tokens):
 def estimate_tokens(tokens, depth=0):
     """Estimated minutes for a command given as tokens, or None for 'unknown'."""
     tokens = [w for t in tokens for w in t.split()]  # `bash -c "avgen_tests [x]"` is one token
+    # A chained command (`bash -c "A > log; B > log"`, `A && B`) runs every binary it names in this one hold, so sum
+    # them all: counting only the first made a CPU-then-GPU hold read "past its estimate" halfway through.
+    tokens = [w for t in tokens for w in re.split(r"(;|&&|\|\|)", t) if w]
+    total, found = 0, False
     for i, t in enumerate(tokens):
-        base = os.path.basename(t)
+        base = os.path.basename(t.rstrip(";"))
         if base in ("avgen_tests", "avgen_render_tests"):
-            if filtered_run(tokens[i + 1:]):
-                return EST_FILTERED
-            return EST_FULL_CPU if base == "avgen_tests" else EST_FULL_RENDER
+            found = True
+            seg = []
+            for w in tokens[i + 1:]:
+                if w in (";", "&&", "||"):
+                    break
+                seg.append(w)
+            if filtered_run(seg):
+                total += EST_FILTERED
+            else:
+                total += EST_FULL_CPU if base == "avgen_tests" else EST_FULL_RENDER
+    if found:
+        return total
     if depth == 0:
         for t in tokens:
             if t.endswith(".sh") and os.path.isfile(t) and os.path.basename(t) != "gpu-lock.sh":
