@@ -160,11 +160,25 @@ struct AgentTask {
     // Set by the control plane's projection (A2): the task has ended, however it ended (done, rolled back, failed,
     // cancelled, rejected, declined). The state's words are for people; this is what code decides with.
     bool finished = false;
+    // C1 (the one-writer guard and the status bar's agent item): what the task is doing, as a value code decides with.
+    // Working is the default so a projection that does not say keeps the guard on (the safe side). A state this build
+    // does not know is Held or Working, never Deciding.
+    enum class Phase : std::uint8_t {
+        Working,  // running: it holds the writer
+        Paused,   // a usage limit or a sign-in: its transaction is still open, so it still holds the writer
+        Held,     // waiting on a decision about a call (U-4): its transaction is open, so it holds the writer
+        Deciding, // a plan waits for the person: nothing has changed, nobody holds the writer
+    };
+    Phase phase = Phase::Working;
+    std::string step; // the step it is on ("scene.set_parameter"), empty when the task does not say
+    // The task can change the project, so the person's own edits are refused until it ends or is stopped.
+    [[nodiscard]] bool holdsWriter() const { return !finished && phase != Phase::Deciding; }
 };
 
 struct AgentsSlice {
     std::vector<AgentTask> tasks;
     [[nodiscard]] const AgentTask* active() const; // the first not finished
+    [[nodiscard]] const AgentTask* writer() const; // the first that holds the writer (the one-writer guard)
     [[nodiscard]] int needsYou() const;
 };
 

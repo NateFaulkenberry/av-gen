@@ -41,3 +41,15 @@ workspaces and Perform, and a status bar that states engine facts only.
 ## Revisit triggers
 
 - A1, A2, A3 and A5 filling the workspaces; Perform (Phase F).
+
+## Amendment (Phase C1, 2026-12-06): the agent and jobs items
+
+The status bar's agent item reads the task's phase and step: "Claude working: <step>" (the request until the first
+tool), "Claude paused", "Claude held: <request>", "Claude: needs your decision"; it is cut at 36 characters and tinted
+as a waiting state when it is not Working. The jobs item keeps "Jobs N, <phase> NN%" and gains a tooltip listing up to
+five unfinished jobs from the merged JobFeed (ADR-2267) and a "+N more" count. Both click: the agent item opens Create;
+a job opens where its output lands (the assistant's in Create, the others in Advanced's Render panel until the Render
+workspace exists), through `ShellHost::revealPanel`. The text and targets are in `status_logic` (`agentText`,
+`agentTip`, `jobsTip`, `agentTarget`, `jobTarget`) and are tested without ImGui. Gap: the engine has no host-scoped
+`job.list` (E29/U-10), so the feed still reads the three tables through adapters, and a job carries no output path, so
+a click goes to the place, not to the file.

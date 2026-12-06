@@ -32,3 +32,10 @@ access layer, each panel would spell tool names, choose its own threading and bl
 ## Revisit triggers
 
 - Engine change notifications (E16) or a host-scoped job list (U-10): the poller and the job adapters shrink, the client does not change.
+
+## Amendment (Phase C1, 2026-12-06): the write gate
+
+`SessionClient::setWriteGate` takes a function returning a reason (empty: free). While it returns one, a tool that
+changes the project (`ToolId::mutatesProject`) is refused in `call` with `BUSY {field: "writer"}`: the handle is done at
+once, `onDone` runs, the engine never sees it, and `refusedWrites()` counts it. Reads, jobs and the session tools are
+not the gate's. The decision is `ui/studio/write_guard.hpp` (ADR-2268's amendment).

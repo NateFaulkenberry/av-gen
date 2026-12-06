@@ -512,3 +512,45 @@ TEST_CASE("Jumping to a point in the history is the steps you would have taken",
         CHECK(edits.history().undoLabel() == "D");
     }
 }
+
+TEST_CASE("The write gate refuses every action that writes, and only those (C1, the one-writer guard)",
+          "[app][edits][writer]") {
+    app::Engine engine(app::EngineMode::Offline);
+    app::EditSystem edits;
+    FakeContext editor("World", {app::EditAction::Delete, app::EditAction::Cut, app::EditAction::Paste,
+                                 app::EditAction::Duplicate, app::EditAction::Copy, app::EditAction::SelectAll,
+                                 app::EditAction::SelectNone});
+    edits.addContext(editor);
+    ui::EditCommand command("Move 3 objects");
+    command.params.push_back(ui::ParamChange{"nodes/a/position", {0.0f}, {1.0f}});
+    edits.history().push(std::move(command));
+
+    std::string reason; // empty: nobody holds the writer
+    edits.setWriteGate([&] { return reason; });
+    CHECK(edits.writeRefusal().empty());
+    CHECK(edits.execute(app::EditAction::Delete, engine)); // idle: free
+    CHECK(edits.refusedWrites() == 0);
+
+    reason = "Claude is working. Stop to edit.";
+    CHECK(edits.writeRefusal() == reason);
+    for (const app::EditAction a : {app::EditAction::Undo, app::EditAction::Redo, app::EditAction::Cut,
+                                    app::EditAction::Paste, app::EditAction::Duplicate, app::EditAction::Delete}) {
+        INFO(app::editActionName(a));
+        CHECK(app::EditSystem::writesProject(a));
+        CHECK_FALSE(edits.execute(a, engine));
+    }
+    CHECK(edits.refusedWrites() == 6);
+    CHECK(edits.history().canUndo()); // the undo did not run
+    CHECK(edits.jumpTo(0, engine) == 0); // a jump is built from undo, so it is refused too
+    editor.performed.clear();
+    for (const app::EditAction a : {app::EditAction::Copy, app::EditAction::SelectAll, app::EditAction::SelectNone}) {
+        INFO(app::editActionName(a));
+        CHECK_FALSE(app::EditSystem::writesProject(a));
+        CHECK(edits.execute(a, engine)); // reading and selecting stay allowed
+    }
+    CHECK(editor.performed.size() == 3);
+
+    reason.clear(); // the task ended, or Stop rolled it back
+    CHECK(edits.execute(app::EditAction::Undo, engine));
+    CHECK_FALSE(edits.history().canUndo());
+}
