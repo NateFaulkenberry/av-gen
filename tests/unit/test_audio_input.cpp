@@ -68,7 +68,7 @@ TEST_CASE("AudioInput gain clamps and the closed state is inert", "[audio][input
 }
 
 TEST_CASE("AudioInput captures from the default device into the analysis stream",
-          "[audio][input][device]") {
+          "[audio][input][device][needs-lock]") {
     AudioInput input;
     requireOpen(input);
     CHECK(input.isOpen());

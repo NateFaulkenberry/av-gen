@@ -2352,7 +2352,7 @@ TEST_CASE("examples/world/glowmere-stylized.scene.json declares the elder as its
 // getter for the flag: what matters is whether the world is flattened again, and the version is
 // what the renderer watches to decide whether to re-upload every buffer.
 TEST_CASE("Setting an environment map never re-flattens the world",
-          "[scene][composition][performance]") {
+          "[scene][composition][performance][needs-lock]") {
     // ADR-346 strengthened this. It used to read "setting the *same* map again does not re-flatten",
     // because a new map did: `setEnvironmentMap` marked the composition dirty and `dirty_` has no
     // granularity, so changing one texture id re-flattened everything -- 273-293 ms for 557 entities
@@ -2417,7 +2417,7 @@ TEST_CASE("Setting an environment map never re-flattens the world",
 // Two properties matter and both are pinned here. Offline must be untouched, because the deferral
 // reads a wall clock; and the live editor must still converge, because geometry that is quietly and
 // permanently wrong is worse than geometry that is briefly late.
-TEST_CASE("Procedural regeneration is deferred only when a budget is set", "[scene][composition][performance]") {
+TEST_CASE("Procedural regeneration is deferred only when a budget is set", "[scene][composition][performance][needs-lock]") {
     assets::AssetRegistry registry;
     registry.setBaseDirectory(tempDir());
     params::ParameterSet params;
@@ -2498,7 +2498,7 @@ TEST_CASE("Procedural regeneration is deferred only when a budget is set", "[sce
 //
 // The counter is the assertion, not a timing: a wall clock on this machine is a statement about
 // what else was running, and "none where there were two" is not.
-TEST_CASE("An untouched composition regenerates no procedural geometry", "[scene][composition][performance]") {
+TEST_CASE("An untouched composition regenerates no procedural geometry", "[scene][composition][performance][needs-lock]") {
     assets::AssetRegistry registry;
     registry.setBaseDirectory(tempDir());
     params::ParameterSet params;
@@ -2578,7 +2578,7 @@ TEST_CASE("An untouched composition regenerates no procedural geometry", "[scene
 // real scene would additionally depend on a wall clock and on which of several code paths happened
 // to have flattened the object first, neither of which this is about.
 TEST_CASE("The interactive rebuild policy defers a drag and always converges",
-          "[scene][composition][performance]") {
+          "[scene][composition][performance][needs-lock]") {
     using State = scene::Composition::ProceduralRebuildState;
 
     SECTION("nothing to do when the object is already at the wanted hash") {

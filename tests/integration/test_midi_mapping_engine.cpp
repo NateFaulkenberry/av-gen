@@ -166,7 +166,7 @@ TEST_CASE("user mappings and tombstones survive a project save and load; the def
 }
 
 TEST_CASE("a device switched off is seen but not applied; an unplugged device's held notes are released",
-          "[integration][midi][mapping][device]") {
+          "[integration][midi][mapping][device][needs-lock]") {
     app::Engine engine(app::EngineMode::Offline);
     control::ControlMap map = quietMap();
     control::MidiBinding gate;
@@ -300,7 +300,7 @@ std::pair<double, double> runFrames(app::Engine& engine, FixedStepClock& clock, 
 } // namespace
 
 TEST_CASE("a CC flood from several devices costs the frame little, stays bounded and keeps note order",
-          "[integration][midi][mapping][perf]") {
+          "[integration][midi][mapping][perf][needs-lock]") {
     app::Engine engine(app::EngineMode::Offline);
     engine.control().setMap(floodMap());
     FixedStepClock clock(30.0);
@@ -325,7 +325,7 @@ TEST_CASE("a CC flood from several devices costs the frame little, stays bounded
 }
 
 TEST_CASE("an unthrottled flood is bounded, loses no note and keeps every knob's final position",
-          "[integration][midi][mapping][perf]") {
+          "[integration][midi][mapping][perf][needs-lock]") {
     app::Engine engine(app::EngineMode::Offline);
     engine.control().setMap(floodMap());
     FixedStepClock clock(30.0);
@@ -345,7 +345,7 @@ TEST_CASE("an unthrottled flood is bounded, loses no note and keeps every knob's
     CHECK(engine.controlSource().value("gate") == 0.0f);
 }
 
-TEST_CASE("Learn and play through a real CoreMIDI virtual source", "[integration][midi][mapping][device]") {
+TEST_CASE("Learn and play through a real CoreMIDI virtual source", "[integration][midi][mapping][device][needs-lock]") {
     if (!control::hasMidiBackend()) {
         SKIP("no MIDI backend on this platform");
     }

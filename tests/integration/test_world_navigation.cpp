@@ -446,7 +446,7 @@ TEST_CASE("seeking to a time puts the walker where that time would have put it",
     CHECK(first.z == again.z);
 }
 
-TEST_CASE("navigation costs what it claims to", "[integration][glowmere][navigation][performance]") {
+TEST_CASE("navigation costs what it claims to", "[integration][glowmere][navigation][performance][needs-lock]") {
     const fs::path root = AVGEN_SOURCE_DIR;
     if (!glowmereAvailable(root)) {
         SKIP("Glowmere's assets are not installed");

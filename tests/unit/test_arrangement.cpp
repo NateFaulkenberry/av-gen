@@ -315,7 +315,7 @@ TEST_CASE("An absurd arrangement is refused rather than allocated", "[audio][arr
     CHECK_FALSE(mixed.has_value()); // a hand-edited start time must not be the last allocation
 }
 
-TEST_CASE("Mixing a piece costs what a load costs", "[audio][arrangement][performance]") {
+TEST_CASE("Mixing a piece costs what a load costs", "[audio][arrangement][performance][needs-lock]") {
     // The price of the mixdown design: a pass over every sample whenever the arrangement is edited.
     // Worth measuring rather than assuming, because it happens on the UI thread when a clip is
     // dragged.

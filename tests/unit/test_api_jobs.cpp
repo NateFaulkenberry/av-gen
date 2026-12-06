@@ -496,6 +496,31 @@ TEST_CASE("gpu lock: the script's ticket queue grants in arrival order and never
     CHECK(WEXITSTATUS(status) == 0);
 }
 
+TEST_CASE("gpu lock: a pre-ADR-2390 copy of the script and the current one queue fairly against each other",
+          "[api][jobs][gpulock][adr2390]") {
+    // ADR-2390 moves the untagged CPU suite off the lock without touching the ticket format or the lock path. Queued
+    // agents still run their own worktrees' older copies of the script, so a frozen copy and the current one alternate
+    // on one queue in a private TMPDIR; the unlocked lane must add no ticket. Exit code is the verdict.
+    const fs::path test = fs::path(AVGEN_SOURCE_DIR) / "tests" / "tools" / "test_gpu_lock_interop.sh";
+    REQUIRE(fs::exists(test));
+    const fs::path log = freshDir("lock_interop_test") / "out.log";
+    const std::string line = fmt::format("/bin/bash '{}' >'{}' 2>&1", test.string(), log.string());
+    const int status = std::system(line.c_str());
+    REQUIRE(WIFEXITED(status));
+    std::string out;
+    {
+        std::ifstream in(log);
+        std::string l;
+        while (std::getline(in, l)) {
+            if (l.rfind("FAIL", 0) == 0 || l.rfind("gpu-lock interop:", 0) == 0) {
+                out += l + "\n";
+            }
+        }
+    }
+    INFO(out);
+    CHECK(WEXITSTATUS(status) == 0);
+}
+
 // ---- ADR-2300: the engine's lock takes a ticket ------------------------------------------------------------
 
 TEST_CASE("gpu lock queue: a ticket's command line is read the way ps reads it", "[api][jobs][gpulock][adr2300]") {
@@ -941,7 +966,7 @@ TEST_CASE("engine host jobs: a job waits for the machine lock a live process hol
 }
 
 TEST_CASE("engine host jobs: job.wait blocks the caller, never the host; calls stay answered while a job runs",
-          "[api][jobs]") {
+          "[api][jobs][needs-lock]") {
     Rig rig("offhost");
     rig.stats.frameSleepMs = 20; // 40 frames: about 0.8 s of "GPU"
     std::thread hostThread([&] { rig.host->run(*rig.session); });
@@ -1278,7 +1303,7 @@ TEST_CASE("show lock: the show takes the machine lock without waiting and releas
 
 TEST_CASE("show lock: another process's lock never stalls the show; the contention is reported and the lock taken "
           "when it frees",
-          "[api][jobs][show][gpulock][adr2167]") {
+          "[api][jobs][show][gpulock][adr2167][needs-lock]") {
     Rig rig("show_contended", true, [](api::EngineHostOptions& o) { o.showLockRetrySeconds = 0.0; });
     ShowSwitch show;
     show.install(*rig.host);

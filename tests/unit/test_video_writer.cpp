@@ -134,7 +134,7 @@ void writeToneWav(const std::filesystem::path& path, double seconds = 1.0) {
 
 } // namespace
 
-TEST_CASE("video writer: describeVideoBackends reports what is available", "[assets][video]") {
+TEST_CASE("video writer: describeVideoBackends reports what is available", "[assets][video][needs-lock]") {
     const std::string description = assets::describeVideoBackends();
     CHECK(!description.empty());
     CHECK(description.find("native:") != std::string::npos);
@@ -142,7 +142,7 @@ TEST_CASE("video writer: describeVideoBackends reports what is available", "[ass
     CHECK(assets::nativeCodecs().empty() == !assets::hasNativeVideo());
 }
 
-TEST_CASE("video writer: native backend writes every codec", "[assets][video]") {
+TEST_CASE("video writer: native backend writes every codec", "[assets][video][needs-lock]") {
     if (!assets::hasNativeVideo()) {
         SKIP("no native video backend on this platform");
     }
@@ -164,7 +164,7 @@ TEST_CASE("video writer: native backend writes every codec", "[assets][video]") 
     }
 }
 
-TEST_CASE("video writer: native backend accepts a non-integer frame rate", "[assets][video]") {
+TEST_CASE("video writer: native backend accepts a non-integer frame rate", "[assets][video][needs-lock]") {
     if (!assets::hasNativeVideo()) {
         SKIP("no native video backend on this platform");
     }
@@ -183,7 +183,7 @@ TEST_CASE("video writer: native backend accepts a non-integer frame rate", "[ass
     CHECK_THAT(info->durationSeconds, WithinAbs(30.0 / 29.97, 0.02));
 }
 
-TEST_CASE("video writer: native backend muxes audio", "[assets][video]") {
+TEST_CASE("video writer: native backend muxes audio", "[assets][video][needs-lock]") {
     if (!assets::hasNativeVideo()) {
         SKIP("no native video backend on this platform");
     }
@@ -221,7 +221,7 @@ TEST_CASE("video writer: native backend muxes audio", "[assets][video]") {
 // data for 30 s", about twenty-six frames from the end of a 2700 frame render, on every codec, and
 // it made a full-length render with sound impossible. Nothing caught it because every other audio
 // test writes a clip shorter than its tone.
-TEST_CASE("video writer: video that outlasts its audio still finishes", "[assets][video]") {
+TEST_CASE("video writer: video that outlasts its audio still finishes", "[assets][video][needs-lock]") {
     if (!assets::hasNativeVideo()) {
         SKIP("no native video backend on this platform");
     }
@@ -248,7 +248,7 @@ TEST_CASE("video writer: video that outlasts its audio still finishes", "[assets
     }
 }
 
-TEST_CASE("video writer: a wrong-size frame is a sticky error", "[assets][video]") {
+TEST_CASE("video writer: a wrong-size frame is a sticky error", "[assets][video][needs-lock]") {
     if (!assets::hasNativeVideo()) {
         SKIP("no native video backend on this platform");
     }
@@ -267,7 +267,7 @@ TEST_CASE("video writer: a wrong-size frame is a sticky error", "[assets][video]
     CHECK(!std::filesystem::exists(out.path));
 }
 
-TEST_CASE("video writer: native backend rejects impossible settings", "[assets][video]") {
+TEST_CASE("video writer: native backend rejects impossible settings", "[assets][video][needs-lock]") {
     if (!assets::hasNativeVideo()) {
         SKIP("no native video backend on this platform");
     }
@@ -310,7 +310,7 @@ TEST_CASE("video writer: native backend rejects impossible settings", "[assets][
     }
 }
 
-TEST_CASE("video writer: settings are validated before choosing a backend", "[assets][video]") {
+TEST_CASE("video writer: settings are validated before choosing a backend", "[assets][video][needs-lock]") {
     TempFile out("invalid.mp4");
     SECTION("unknown backend") {
         auto settings = smallClip("h264");
@@ -342,7 +342,7 @@ TEST_CASE("video writer: settings are validated before choosing a backend", "[as
     }
 }
 
-TEST_CASE("video writer: findFfmpeg honours a hint", "[assets][video]") {
+TEST_CASE("video writer: findFfmpeg honours a hint", "[assets][video][needs-lock]") {
     // A stand-in executable: the search only checks that the file exists and is executable.
     TempDir dir("ffmpeg_hint_dir");
     const auto fake = dir.path / "ffmpeg";
@@ -355,7 +355,7 @@ TEST_CASE("video writer: findFfmpeg honours a hint", "[assets][video]") {
 // audio input has been fed to roughly the same time. Frames come from another thread (as RenderJob
 // does) and the test fails with a message instead of hanging.
 TEST_CASE("video writer: long clips with audio do not stall when fed from another thread",
-          "[assets][video]") {
+          "[assets][video][needs-lock]") {
     if (!assets::hasNativeVideo()) {
         SKIP("no native video backend on this platform");
     }
@@ -419,7 +419,7 @@ TEST_CASE("video writer: long clips with audio do not stall when fed from anothe
 }
 
 #ifndef _WIN32
-TEST_CASE("video writer: ffmpeg backend drives an external process", "[assets][video]") {
+TEST_CASE("video writer: ffmpeg backend drives an external process", "[assets][video][needs-lock]") {
     // A shell script plays ffmpeg, so the spawn / pipe / exit-status / stderr plumbing is covered
     // even where no ffmpeg is installed.
     TempDir dir("fake_ffmpeg_dir");
@@ -476,7 +476,7 @@ TEST_CASE("video writer: ffmpeg backend drives an external process", "[assets][v
 // this test a hostage to what some other test happens to leave behind, so it starts a thread of its
 // own and holds it there across the failing write.
 TEST_CASE("video writer: a dying encoder does not kill the process when other threads are running",
-          "[assets][video]") {
+          "[assets][video][needs-lock]") {
     TempDir dir("sigpipe_ffmpeg_dir");
     const auto fake = dir.path / "ffmpeg";
     // Exits without reading stdin, so writes hit EPIPE once the pipe buffer fills.
@@ -526,7 +526,7 @@ TEST_CASE("video writer: a dying encoder does not kill the process when other th
 }
 #endif
 
-TEST_CASE("video writer: ffmpeg backend encodes libx264 through a pipe", "[assets][video]") {
+TEST_CASE("video writer: ffmpeg backend encodes libx264 through a pipe", "[assets][video][needs-lock]") {
     const auto ffmpeg = assets::findFfmpeg();
     if (ffmpeg.empty()) {
         SKIP("ffmpeg not found (set AVGEN_FFMPEG or install it on PATH)");
@@ -574,7 +574,7 @@ TEST_CASE("video writer: ffmpeg backend encodes libx264 through a pipe", "[asset
     }
 }
 
-TEST_CASE("A written movie says what its pixels mean", "[video][color]") {
+TEST_CASE("A written movie says what its pixels mean", "[video][color][needs-lock]") {
     // ADR-365. Every file this backend produced from ADR-020 until now was untagged: no
     // AVVideoColorPropertiesKey, no -color_primaries. Players guess, and on an SDR deliverable the
     // guess is usually right, which is why it survived -- but a delivery is not a guess and nothing
@@ -598,7 +598,7 @@ TEST_CASE("A written movie says what its pixels mean", "[video][color]") {
     CHECK(info->colorMatrix == "ITU_R_709_2");
 }
 
-TEST_CASE("The probe reports an untagged file as untagged", "[video][color]") {
+TEST_CASE("The probe reports an untagged file as untagged", "[video][color][needs-lock]") {
     // THE CONTROL (ADR-182). `colorTagged()` has to be able to come out false, or the test above is
     // asserting that a function which always returns true returns true. This writes a file with the
     // tags stripped -- the state the shipping backend was in until ADR-365 -- through the ffmpeg

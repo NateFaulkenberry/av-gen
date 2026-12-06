@@ -237,7 +237,7 @@ TEST_CASE("§82: an identical build is reused, a changed one is rebuilt", "[moti
 }
 
 TEST_CASE("§37: the runtime loads the real Glowmere database without extracting a feature",
-          "[motiondb][io][phaseC][aliens]") {
+          "[motiondb][io][phaseC][aliens][needs-lock]") {
     auto glowmere = testsupport::glowmereMotion();
     if (!glowmere) {
         SKIP("the Glowmere alien is not present");

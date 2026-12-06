@@ -137,7 +137,7 @@ std::vector<Transform> pointList() {
 } // namespace
 
 TEST_CASE("transform-invariant kinds move their records instead of regenerating, bit-identically",
-          "[procedural][performance][adr2138]") {
+          "[procedural][performance][adr2138][needs-lock]") {
     SECTION("single, linear, grid, radial and spiral") {
         for (const DistributionKind kind : {DistributionKind::Single, DistributionKind::Linear, DistributionKind::Grid,
                                             DistributionKind::Radial, DistributionKind::Spiral}) {
@@ -218,7 +218,7 @@ TEST_CASE("transform-invariant kinds move their records instead of regenerating,
 }
 
 TEST_CASE("where the transform reaches the records another way, every move regenerates as before",
-          "[procedural][performance][adr2138]") {
+          "[procedural][performance][adr2138][needs-lock]") {
     SECTION("a hue field is sampled at the world position") {
         ProceduralGeometry g = boxObject(DistributionKind::Grid);
         g.materialVariation.hueField = 0.5f;
@@ -271,7 +271,7 @@ TEST_CASE("where the transform reaches the records another way, every move regen
 }
 
 TEST_CASE("the reuse checks the inputs no hash covers, and steps aside when one moved",
-          "[procedural][performance][adr2138]") {
+          "[procedural][performance][adr2138][needs-lock]") {
     ProceduralGeometry g = boxObject(DistributionKind::Points);
     g.distribution.setPoints(pointList());
     auto mesh = std::make_shared<MeshData>(makeSourceMesh(g.source).value());
@@ -329,7 +329,7 @@ TEST_CASE("the reuse checks the inputs no hash covers, and steps aside when one 
 // The composition end to end: a procedural node whose position moves every frame (as a bob does) regenerates once
 // and then only moves.
 TEST_CASE("a procedural node moved every frame regenerates once, then only moves its records",
-          "[scene][composition][performance][adr2138]") {
+          "[scene][composition][performance][adr2138][needs-lock]") {
     assets::AssetRegistry registry;
     registry.setBaseDirectory(testsupport::processTempDir());
     params::ParameterSet params;

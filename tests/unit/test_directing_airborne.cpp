@@ -136,7 +136,7 @@ TEST_CASE("the owner's acceptance case: Rook cannot leap Umbra, and says what wo
 }
 
 TEST_CASE("a hop compiles to the engine's arc, its clip once, and its peak as a marker; played, the body flies it",
-          "[directing][airborne][performance][benchmark]") {
+          "[directing][airborne][performance][benchmark][needs-lock]") {
     testsupport::skipUnlessGlowmereBenchmarkAssetsPresent();
     auto engine = benchmark();
     const SceneFacts facts = app::sceneFactsFor(*engine);

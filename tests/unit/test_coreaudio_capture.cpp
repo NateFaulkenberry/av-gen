@@ -62,7 +62,7 @@ double powerAt(const std::vector<float>& x, double hz, double rate) {
 
 } // namespace
 
-TEST_CASE("Core Audio capture: every channel of a two-stream device, each where it belongs", "[coreaudio][audio]") {
+TEST_CASE("Core Audio capture: every channel of a two-stream device, each where it belongs", "[coreaudio][audio][needs-lock]") {
     AVGEN_REQUIRE_AUDIO_DEVICE_TESTS();
     requireBlackHole();
     if (!audio::coreAudioDevicePresent(kMic)) {
@@ -96,7 +96,7 @@ TEST_CASE("Core Audio capture: every channel of a two-stream device, each where 
     CHECK(input.stats().gaps == 0u);
 }
 
-TEST_CASE("Core Audio capture: a device that disappears mid-capture reads disconnected at once", "[coreaudio][audio]") {
+TEST_CASE("Core Audio capture: a device that disappears mid-capture reads disconnected at once", "[coreaudio][audio][needs-lock]") {
     AVGEN_REQUIRE_AUDIO_DEVICE_TESTS();
     requireBlackHole();
     testsupport::PrivateAggregate aggregate("com.avgen.test.stems.unplug", {kBlackHole});
@@ -135,7 +135,7 @@ TEST_CASE("Core Audio capture: a device that disappears mid-capture reads discon
 }
 
 TEST_CASE("Core Audio capture: on BlackHole 2ch the main stream carries the same samples as the plain miniaudio path",
-          "[coreaudio][audio]") {
+          "[coreaudio][audio][needs-lock]") {
     AVGEN_REQUIRE_AUDIO_DEVICE_TESTS();
     requireBlackHole();
     testsupport::TonePlayer tone(kBlackHole, 440.0, 1250.0);
@@ -181,7 +181,7 @@ TEST_CASE("Core Audio capture: on BlackHole 2ch the main stream carries the same
 
 TEST_CASE("Core Audio capture: the engine takes the Core Audio path for sources and the plain path without; a device that "
           "comes back is reopened",
-          "[coreaudio][audio][engine]") {
+          "[coreaudio][audio][engine][needs-lock]") {
     AVGEN_REQUIRE_AUDIO_DEVICE_TESTS();
     requireBlackHole();
     app::Engine engine(app::EngineMode::Live);

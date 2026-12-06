@@ -14,7 +14,7 @@
 
 using namespace avgen;
 
-TEST_CASE("Engine survives rapid control edits during live playback", "[audio][device][stress]") {
+TEST_CASE("Engine survives rapid control edits during live playback", "[audio][device][stress][needs-lock]") {
     constexpr std::uint32_t rate = 48000;
     auto mono = testsupport::mix(testsupport::clickTrack(120.0f, rate, rate * 4), testsupport::sine(60.0f, rate, rate * 4, 0.3f));
     auto file = audio::AudioFile::fromInterleaved(testsupport::interleave(mono, 2), 2, rate);

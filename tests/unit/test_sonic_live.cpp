@@ -437,7 +437,7 @@ TEST_CASE("A project with sonic.live turns live input on in the live editor, and
     CHECK(doc["sonic"]["live"] == true);
 }
 
-TEST_CASE("A real CoreMIDI source reaches notes.* through the editor's MIDI input", "[sonic][adr1025][device]") {
+TEST_CASE("A real CoreMIDI source reaches notes.* through the editor's MIDI input", "[sonic][adr1025][device][needs-lock]") {
     if (!control::hasMidiBackend()) {
         SKIP("no MIDI backend on this platform");
     }

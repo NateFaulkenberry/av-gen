@@ -285,7 +285,7 @@ TEST_CASE("note names: middle C (60) is C4", "[midi][mapping]") {
     CHECK(midiNoteName(127) == "G9");
 }
 
-TEST_CASE("device and channel filtering, duplicate names, reconnection and the name fallback", "[midi][mapping][device]") {
+TEST_CASE("device and channel filtering, duplicate names, reconnection and the name fallback", "[midi][mapping][device][needs-lock]") {
     Rig rig;
     MidiBinding keys = ccTo(1, "keys");
     keys.device = "100";
@@ -650,7 +650,7 @@ TEST_CASE("mappings apply in precedence order and a scene change activates its o
     CHECK(rig.targets.params["p"].value == 1.0f); // in "t" only the default applies
 }
 
-TEST_CASE("mapping lookup stays cheap with a thousand assignments", "[midi][mapping][perf]") {
+TEST_CASE("mapping lookup stays cheap with a thousand assignments", "[midi][mapping][perf][needs-lock]") {
     Rig rig;
     for (int i = 0; i < 1000; ++i) {
         MidiBinding b = ccTo(i % 128, "ch" + std::to_string(i % 64));
