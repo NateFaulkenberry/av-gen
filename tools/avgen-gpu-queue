@@ -1,0 +1,900 @@
+#!/usr/bin/env -S python3 -I
+"""avgen-gpu-queue: the owner's terminal view of the shared GPU lock and its queue, with pause / force-pause / resume
+/ kill. It sits BESIDE tools/gpu-lock.sh and src/api/gpu_lock.cpp and changes neither: it speaks their protocol
+(ADR-2390).
+
+  tools/avgen-gpu-queue [status]            what holds the GPU, who is queued, estimated times      (read-only)
+  tools/avgen-gpu-queue watch               the same, refreshed every 2 s; q or Ctrl-C quits        (read-only)
+  tools/avgen-gpu-queue pause               wait for the holder to finish, then hold the GPU          (non-destructive)
+  tools/avgen-gpu-queue force-pause         pause AND freeze the current holder (SIGSTOP)             (DESTRUCTIVE)
+  tools/avgen-gpu-queue resume              continue anything frozen, release the owner pause        (safe)
+  tools/avgen-gpu-queue kill <ticket|pid|holder> [--yes]   kill a holder or a queued job            (DESTRUCTIVE)
+  tools/avgen-gpu-queue help
+
+THE NAME CONTAINS "avgen" ON PURPOSE. A `.i` (interactive) ticket is live only while its pid is alive and its command
+line contains `avgen` (gpu-lock.sh `ticket_alive`, gpu_lock.cpp `ticketAlive`); the owner pause's holder process is this
+file, so its ticket counts. Do not rename it.
+
+The state lives in ${TMPDIR:-/tmp}: avgen-gpu.lock / avgen-gpu.queue (the lock's own), avgen-gpu.owner-pause (this
+tool's state, JSON), avgen-gpu.owner-actions.log (one line per action, for a coordinator to read).
+"""
+import errno
+import fcntl
+import json
+import os
+import re
+import select
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+TMP = os.environ.get("TMPDIR") or "/tmp"
+LOCK = os.path.join(TMP, "avgen-gpu.lock")
+QUEUE = os.path.join(TMP, "avgen-gpu.queue")
+STATE = os.path.join(TMP, "avgen-gpu.owner-pause")
+ACTIONS = os.path.join(TMP, "avgen-gpu.owner-actions.log")
+UNOWNED_GRACE = 30  # seconds, the same as gpu-lock.sh and GpuLock::kUnownedGraceSeconds
+TICKET_RE = re.compile(r"^[0-9]{10}(\.[ei])?$")
+HOLD_ARG = "__hold"
+
+# Rough durations, in minutes. ESTIMATES: label them as such wherever they are shown.
+EST_FULL_CPU = 47
+EST_FULL_RENDER = 65
+EST_FILTERED = 3
+
+
+# ---------------------------------------------------------------------------------------------- processes
+
+def alive(pid):
+    if not pid or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError as e:
+        return e.errno == errno.EPERM
+
+
+def procs():
+    """{pid: (ppid, state, command)} for every process, from one ps call."""
+    out = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,state=,command="], capture_output=True, text=True).stdout
+    table = {}
+    for line in out.splitlines():
+        parts = line.split(None, 3)
+        if len(parts) >= 3 and parts[0].isdigit() and parts[1].isdigit():
+            table[int(parts[0])] = (int(parts[1]), parts[2], parts[3] if len(parts) > 3 else "")
+    return table
+
+
+def command_of(pid):
+    out = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout
+    return out.strip()
+
+
+def descendants(pid, table):
+    """Every descendant of pid, deepest first (children before the parent that spawned them)."""
+    kids = {}
+    for p, (pp, _s, _c) in table.items():
+        kids.setdefault(pp, []).append(p)
+    order = []
+
+    def walk(p):
+        for k in sorted(kids.get(p, [])):
+            walk(k)
+            order.append(k)
+
+    walk(pid)
+    return order
+
+
+def agent_of_process(pid):
+    """AVGEN_AGENT from the process environment (`ps -E`), or None when it cannot be read."""
+    out = subprocess.run(["ps", "-Eww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout
+    m = re.search(r"(?:^|\s)AVGEN_AGENT=(\S+)", out)
+    return m.group(1) if m else None
+
+
+def ancestors_of_self(table):
+    out, p = set(), os.getpid()
+    for _ in range(64):
+        out.add(p)
+        p = table.get(p, (0,))[0]
+        if p <= 1:
+            break
+    return out
+
+
+# ---------------------------------------------------------------------------------------------- the protocol
+
+def read_text(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def read_pid(path):
+    t = read_text(path)
+    return int(t) if t.isdigit() and int(t) > 0 else None
+
+
+def mtime(path):
+    try:
+        return os.stat(path).st_mtime
+    except OSError:
+        return None
+
+
+def birthtime(path):
+    try:
+        st = os.stat(path)
+        return getattr(st, "st_birthtime", st.st_mtime)
+    except OSError:
+        return None
+
+
+def list_tickets():
+    try:
+        names = os.listdir(QUEUE)
+    except OSError:
+        return []
+    return sorted(n for n in names if TICKET_RE.match(n))  # C collation: a plain ticket before a suffixed one
+
+
+def ticket_alive(name, pid):
+    """The script's `ticket_alive`: a gpu-lock process for a plain ticket, an `avgen` process for .e / .i."""
+    if not alive(pid):
+        return False
+    cmd = command_of(pid)
+    return ("avgen" in cmd) if name.endswith((".e", ".i")) else ("gpu-lock" in cmd)
+
+
+def ticket_state(name):
+    """'live', 'claiming' (no pid yet, inside the grace), or 'dead'. Read-only: never prunes."""
+    d = os.path.join(QUEUE, name)
+    pid = read_pid(os.path.join(d, "pid"))
+    if pid:
+        return "live" if ticket_alive(name, pid) else "dead"
+    m = mtime(d)
+    return "claiming" if m is not None and time.time() - m <= UNOWNED_GRACE else "dead"
+
+
+def serve_order():
+    """Ticket names in the order they are served: interactive first, then plain and engine by number."""
+    ts = list_tickets()
+    return [t for t in ts if t.endswith(".i")] + [t for t in ts if not t.endswith(".i")]
+
+
+def head_ticket(prune):
+    """The script's `head_ticket`: lowest live .i, else lowest live other. `prune` mirrors its pruning of dead ones."""
+    first = None
+    for t in list_tickets():
+        d = os.path.join(QUEUE, t)
+        pid = read_pid(os.path.join(d, "pid"))
+        if pid:
+            if not ticket_alive(t, pid):
+                if prune and read_pid(os.path.join(d, "pid")) == pid:
+                    shutil.rmtree(d, ignore_errors=True)
+                continue
+        elif os.path.isdir(d):
+            m = mtime(d) or time.time()
+            if time.time() - m > UNOWNED_GRACE:
+                if prune:
+                    shutil.rmtree(d, ignore_errors=True)
+                continue
+        else:
+            continue
+        if t.endswith(".i"):
+            return t
+        if first is None:
+            first = t
+    return first
+
+
+def write_whole(path, text):
+    """The pid arrives whole, by rename, as `echo $$ > pid.$$ && mv pid.$$ pid` does."""
+    tmp = "%s.%d" % (path, os.getpid())
+    with open(tmp, "w") as f:
+        f.write(text)
+    os.rename(tmp, path)
+
+
+def take_ticket(suffix, holder):
+    os.makedirs(QUEUE, exist_ok=True)
+    nums = [int(t[:10]) for t in list_tickets()]
+    n = (max(nums) if nums else 0) + 1
+    while True:
+        base = os.path.join(QUEUE, "%010d" % n)
+        if not any(os.path.exists(base + s) for s in ("", ".e", ".i")):
+            try:
+                os.mkdir(base + suffix)
+                break
+            except FileExistsError:
+                pass
+        n += 1
+    d = base + suffix
+    with open(os.path.join(d, "holder"), "w") as f:
+        f.write(holder + "\n")
+    with open(os.path.join(d, "since"), "w") as f:
+        f.write("%d\n" % int(time.time()))
+    write_whole(os.path.join(d, "pid"), "%d\n" % os.getpid())
+    return d
+
+
+def lock_info():
+    """(held, pid, holder_name, since_epoch) for the lock directory."""
+    if not os.path.isdir(LOCK):
+        return (False, None, "", None)
+    return (True, read_pid(os.path.join(LOCK, "pid")), read_text(os.path.join(LOCK, "holder")), birthtime(LOCK))
+
+
+# ---------------------------------------------------------------------------------------------- owner-pause state
+
+class StateLock:
+    """flock on a side file, so pause, force-pause and resume do not interleave a read-modify-write."""
+
+    def __enter__(self):
+        self.f = open(STATE + ".lk", "w")
+        fcntl.flock(self.f, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *a):
+        fcntl.flock(self.f, fcntl.LOCK_UN)
+        self.f.close()
+
+
+def load_state():
+    try:
+        with open(STATE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def save_state(st):
+    write_whole(STATE, json.dumps(st, indent=1) + "\n")
+
+
+def state_holder_ok(st):
+    """True while the state file's holder process is the live owner-pause holder (not a recycled pid)."""
+    pid = (st or {}).get("holder_pid")
+    return bool(pid) and alive(pid) and HOLD_ARG in command_of(pid) and "avgen-gpu-queue" in command_of(pid)
+
+
+def log_action(action, pids, agent, note=""):
+    line = "%s action=%s pids=%s agent=%s%s\n" % (
+        time.strftime("%Y-%m-%dT%H:%M:%S"), action, ",".join(str(p) for p in pids) or "-", agent or "-",
+        (" " + note) if note else "")
+    with open(ACTIONS, "a") as f:
+        f.write(line)
+
+
+# ---------------------------------------------------------------------------------------------- estimates
+
+SCRIPT_BIN = re.compile(r"\bavgen_(render_)?tests\b")
+
+
+def filtered_run(tokens):
+    """Does an avgen_tests / avgen_render_tests invocation (tokens after the binary) carry a Catch filter?"""
+    for t in tokens:
+        if re.match(r"^(\d?>|\||&|;|<)", t):
+            return False  # a redirect, pipe or `&&` ends the arguments
+        if t.startswith("-"):
+            continue
+        return True  # any other argument is a test spec / tag filter
+    return False
+
+
+def estimate_tokens(tokens, depth=0):
+    """Estimated minutes for a command given as tokens, or None for 'unknown'."""
+    tokens = [w for t in tokens for w in t.split()]  # `bash -c "avgen_tests [x]"` is one token
+    for i, t in enumerate(tokens):
+        base = os.path.basename(t)
+        if base in ("avgen_tests", "avgen_render_tests"):
+            if filtered_run(tokens[i + 1:]):
+                return EST_FILTERED
+            return EST_FULL_CPU if base == "avgen_tests" else EST_FULL_RENDER
+    if depth == 0:
+        for t in tokens:
+            if t.endswith(".sh") and os.path.isfile(t) and os.path.basename(t) != "gpu-lock.sh":
+                return estimate_script(t)
+    return None
+
+
+def estimate_script(path):
+    """Sum the avgen_tests / avgen_render_tests runs a hold script's own lines make; None if it runs neither."""
+    total, found = 0, False
+    try:
+        with open(path, errors="replace") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        m = SCRIPT_BIN.search(s)
+        if not m:
+            continue
+        found = True
+        rest = s[m.end():]
+        has_filter = re.search(r"\[[^\]]+\]", rest) or re.search(r"""\s["'][A-Za-z]""", rest)
+        full = EST_FULL_RENDER if m.group(1) else EST_FULL_CPU
+        total += EST_FILTERED if has_filter else full
+    return total if found else None
+
+
+def wrapper_args(cmd):
+    """The command the user asked gpu-lock.sh to run: everything after `gpu-lock.sh` in a wrapper's command line."""
+    m = re.search(r"gpu-lock\.sh\s+(.*)$", cmd)
+    return m.group(1) if m else cmd
+
+
+def split_cmd(s):
+    import shlex
+    try:
+        return shlex.split(s)
+    except ValueError:
+        return s.split()
+
+
+# ---------------------------------------------------------------------------------------------- the snapshot
+
+def fmt_dur(sec):
+    sec = int(max(sec, 0))
+    if sec >= 3600:
+        return "%dh%02dm" % (sec // 3600, (sec % 3600) // 60)
+    if sec >= 60:
+        return "%dm%02ds" % (sec // 60, sec % 60)
+    return "%ds" % sec
+
+
+def fmt_min(m):
+    return "~%d min" % m if m < 120 else "~%dh%02dm" % (m // 60, m % 60)
+
+
+def clip(s, n):
+    return s if len(s) <= n else s[: n - 1] + "…"
+
+
+def snapshot():
+    """Everything status shows, as plain data."""
+    now = time.time()
+    table = procs()
+    st = load_state()
+    st_ok = state_holder_ok(st)
+    held, lpid, lname, lsince = lock_info()
+    snap = {"now": now, "owner_pause": None, "holder": None, "queue": []}
+    if st_ok:
+        snap["owner_pause"] = {"state": st, "holding": bool(held and lpid == st["holder_pid"])}
+    if held:
+        h = {"pid": lpid, "agent": lname or "?", "elapsed": (now - lsince) if lsince else None,
+             "command": "", "running": "", "est": None, "kind": "script", "frozen": False, "owner": False}
+        if lpid and lpid in table:
+            cmd = table[lpid][2]
+            h["frozen"] = "T" in table[lpid][1]
+            env_agent = agent_of_process(lpid)
+            if env_agent:
+                h["agent"] = env_agent
+            if "gpu-lock" in cmd:
+                h["command"] = wrapper_args(cmd)
+                for d in descendants(lpid, table):
+                    if "T" in table[d][1]:
+                        h["frozen"] = True
+                kids = [table[k][2] for k in descendants(lpid, table) if not table[k][2].startswith("sleep")]
+                if kids and kids[-1] not in h["command"] and h["command"] not in kids[-1]:
+                    h["running"] = kids[-1]
+            else:
+                h["kind"] = "engine"
+                h["command"] = cmd
+            h["est"] = estimate_tokens(split_cmd(h["command"]))
+        if snap["owner_pause"] and lpid == st["holder_pid"]:
+            h["owner"] = True
+            h["kind"] = "owner pause"
+            h["command"] = "(owner pause holding the GPU)"
+        if st_ok and st.get("stopped"):
+            h["frozen"] = True
+        snap["holder"] = h
+    for t in serve_order():
+        d = os.path.join(QUEUE, t)
+        pid = read_pid(os.path.join(d, "pid"))
+        state = ticket_state(t)
+        since = read_text(os.path.join(d, "since"))
+        e = {"ticket": t, "number": int(t[:10]), "state": state, "pid": pid,
+             "agent": read_text(os.path.join(d, "holder")) or "?",
+             "waiting": (now - int(since)) if since.isdigit() else None,
+             "kind": {"e": "engine", "i": "interactive"}.get(t[-1] if "." in t else "", "script"),
+             "command": "", "est": None}
+        if pid and pid in table:
+            cmd = table[pid][2]
+            e["command"] = wrapper_args(cmd) if "gpu-lock" in cmd else cmd
+            e["est"] = estimate_tokens(split_cmd(e["command"]))
+            ea = agent_of_process(pid)
+            if ea and e["agent"] == "?":
+                e["agent"] = ea
+        if snap["owner_pause"] and pid == st["holder_pid"]:
+            e["kind"] = "owner pause"
+            e["command"] = "(waiting for the holder to finish, then holds)"
+        snap["queue"].append(e)
+    return snap
+
+
+def render(snap):
+    lines = []
+    ts = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(snap["now"]))
+    op, h = snap["owner_pause"], snap["holder"]
+    if op and h and h["frozen"] and not h["owner"]:
+        banner = "FORCE-PAUSED (by owner): holder frozen with SIGSTOP"
+    elif op and op["holding"]:
+        banner = "PAUSED (by owner): the GPU is held, nothing else runs"
+    elif op:
+        banner = "PAUSE REQUESTED (by owner): waiting for the current holder to finish, then holds"
+    elif h:
+        banner = "HELD"
+    else:
+        banner = "FREE"
+    lines.append("GPU LOCK  %s    %s" % (banner, ts))
+    est_notes = False
+    if op:
+        stopped = op["state"].get("stopped") or []
+        lines.append("  owner pause: holder pid %s, since %s, %d frozen process(es)" % (
+            op["state"].get("holder_pid"), time.strftime("%H:%M:%S", time.localtime(op["state"].get("started", 0))),
+            len(stopped)))
+    if h:
+        el = fmt_dur(h["elapsed"]) if h["elapsed"] is not None else "?"
+        lines.append("  holder : %s (%s)  pid %s  running %s%s" % (
+            h["agent"], h["kind"], h["pid"], el, "  [FROZEN: SIGSTOP]" if h["frozen"] else ""))
+        lines.append("           command: %s" % clip(h["command"], 150))
+        if h["running"]:
+            lines.append("           running: %s" % clip(h["running"], 150))
+        if h["owner"]:
+            lines.append("           until `avgen-gpu-queue resume`")
+        elif h["est"] is not None:
+            est_notes = True
+            left = h["est"] * 60 - (h["elapsed"] or 0)
+            lines.append("           ESTIMATE %s total, %s" % (
+                fmt_min(h["est"]), ("%s left" % fmt_dur(left)) if left > 0 else "past its estimate"))
+        else:
+            lines.append("           ESTIMATE unknown")
+    elif not snap["queue"]:
+        lines.append("  nobody holds it and nobody is queued")
+    # ETA clock, minutes from now until each job FINISHES. Blocked by an owner pause: after "resume", unknown.
+    eta = None if (h and h["owner"]) else 0.0
+    if h and not h["owner"]:
+        if h["est"] is None:
+            eta = None
+        else:
+            eta = max(h["est"] * 60 - (h["elapsed"] or 0), 0) / 60.0
+    blocked = False
+    if snap["queue"]:
+        lines.append("")
+        lines.append("  QUEUE, in the order it is served (interactive first, then by ticket number)")
+        lines.append("  %-3s %-12s %-12s %-18s %-8s %-12s %-12s %s" % (
+            "#", "ticket", "kind", "agent", "waiting", "est.", "ETA", "command"))
+        for e in snap["queue"]:
+            if e["state"] == "dead":
+                lines.append("  --  #%-9d %-12s %-18s dead (will be pruned by the next waiter)" % (
+                    e["number"], e["kind"], clip(e["agent"], 18)))
+                continue
+            if e["kind"] == "owner pause":
+                est_s, eta_s = "until resume", "-"
+                blocked = True
+                eta = None
+            else:
+                est_s = fmt_min(e["est"]) if e["est"] is not None else "unknown"
+                if e["est"] is not None:
+                    est_notes = True
+                if blocked:
+                    eta_s = "after resume"
+                elif eta is not None and e["est"] is not None:
+                    eta += e["est"]
+                    eta_s = fmt_min(eta)
+                else:
+                    eta = None
+                    eta_s = "unknown"
+            lines.append("  %-3d %-12s %-12s %-18s %-8s %-12s %-12s %s" % (
+                snap["queue"].index(e) + 1, e["ticket"], e["kind"], clip(e["agent"], 18),
+                fmt_dur(e["waiting"]) if e["waiting"] is not None else "?", est_s, eta_s, clip(e["command"], 100)))
+    if est_notes:
+        lines.append("")
+        lines.append("  Times are ESTIMATES (full avgen_tests ~%d min, full avgen_render_tests ~%d min, a filtered run"
+                     " ~%d min; a hold script is summed from the runs it names). ETA = from now until that job ends."
+                     % (EST_FULL_CPU, EST_FULL_RENDER, EST_FILTERED))
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------------------------- the holder process
+
+def hold_main():
+    """The detached background holder: take an interactive ticket, wait for the head, mkdir the lock, hold it."""
+    stop = []
+
+    def on_signal(_sig, _frm):
+        stop.append(1)
+
+    for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(s, on_signal)
+    me = os.getpid()
+    ticket = None
+    owned = False
+    try:
+        ticket = take_ticket(".i", "owner-pause")
+        while not stop:
+            head = head_ticket(prune=True)
+            if head and os.path.join(QUEUE, head) == ticket:
+                try:
+                    os.mkdir(LOCK)
+                except OSError:
+                    pass
+                else:
+                    write_whole(os.path.join(LOCK, "pid"), "%d\n" % me)
+                    with open(os.path.join(LOCK, "holder"), "w") as f:
+                        f.write("owner-pause\n")
+                    owned = True
+                    shutil.rmtree(ticket, ignore_errors=True)
+                    ticket = None
+                    break
+            # What gpu-lock.sh does while it waits: reclaim a lock whose holder died, or one that never got a pid.
+            hp = read_pid(os.path.join(LOCK, "pid"))
+            if hp:
+                if not alive(hp) and read_pid(os.path.join(LOCK, "pid")) == hp:
+                    shutil.rmtree(LOCK, ignore_errors=True)
+            elif os.path.isdir(LOCK):
+                m = mtime(LOCK) or time.time()
+                if time.time() - m > UNOWNED_GRACE:
+                    shutil.rmtree(LOCK, ignore_errors=True)
+            time.sleep(0.2)
+        # Held until resume: which removes the state file (and signals us). The file is written just after this
+        # process starts, so "vanished" only counts once it has been seen (or never appeared for 10 s).
+        seen, t0 = False, time.time()
+        while owned and not stop:
+            if os.path.exists(STATE):
+                seen = True
+            elif seen or time.time() - t0 > 10:
+                break
+            time.sleep(0.2)
+    finally:
+        # Release only our own: the lock while its pid is still ours, the ticket while it names us (or nobody).
+        if owned and read_pid(os.path.join(LOCK, "pid")) == me:
+            shutil.rmtree(LOCK, ignore_errors=True)
+        if ticket:
+            tp = read_pid(os.path.join(ticket, "pid"))
+            if tp is None or tp == me:
+                shutil.rmtree(ticket, ignore_errors=True)
+
+
+# ---------------------------------------------------------------------------------------------- commands
+
+def cmd_status(_args):
+    print(render(snapshot()))
+    return 0
+
+
+def cmd_watch(_args):
+    import termios
+    import tty
+    interactive = sys.stdin.isatty()
+    old = None
+    try:
+        if interactive:
+            old = termios.tcgetattr(sys.stdin)
+            tty.setcbreak(sys.stdin.fileno())
+        while True:
+            text = render(snapshot())
+            sys.stdout.write("\x1b[H\x1b[2J" + text + "\n\n  [refreshing every 2 s; q or Ctrl-C quits]\n")
+            sys.stdout.flush()
+            if interactive:
+                r, _, _ = select.select([sys.stdin], [], [], 2.0)
+                if r and sys.stdin.read(1).lower() == "q":
+                    break
+            else:
+                time.sleep(2.0)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if old is not None:
+            termios.tcsetattr(sys.stdin, termios.TCSADRAIN, old)
+        sys.stdout.write("\n")
+    return 0
+
+
+def start_pause():
+    """Start the background holder. Returns (holder_pid, already_paused)."""
+    with StateLock():
+        st = load_state()
+        if st and state_holder_ok(st):
+            return st["holder_pid"], True
+        if st:
+            os.unlink(STATE)  # a stale file: its holder is gone
+        proc = subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), HOLD_ARG],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                start_new_session=True, close_fds=True)
+        save_state({"holder_pid": proc.pid, "started": int(time.time()), "stopped": []})
+        return proc.pid, False
+
+
+def cmd_pause(_args):
+    pid, already = start_pause()
+    if already:
+        print("already paused (holder pid %d)." % pid)
+        print(render(snapshot()))
+        return 0
+    log_action("pause", [pid], None, "requested")
+    deadline = time.time() + 5
+    while time.time() < deadline and not any(
+            read_pid(os.path.join(QUEUE, t, "pid")) == pid for t in list_tickets()) and not (
+            lock_info()[1] == pid):
+        time.sleep(0.05)
+    print("pause requested. The current holder is NOT interrupted; the owner pause is served next after it")
+    print("(ahead of queued jobs) and then holds the GPU until `avgen-gpu-queue resume`.")
+    print(render(snapshot()))
+    return 0
+
+
+def stop_tree(root, own_pid):
+    """SIGSTOP root and every descendant, parent first, rescanning for forks. Returns [(pid, command)]."""
+    table = procs()
+    protect = ancestors_of_self(table) | {own_pid}
+    done = {}
+    for _ in range(4):
+        tree = [root] + list(reversed(descendants(root, table)))
+        fresh = [p for p in tree if p in table and p not in done and p not in protect and "T" not in table[p][1]]
+        if not fresh:
+            break
+        for p in fresh:
+            try:
+                os.kill(p, signal.SIGSTOP)
+                done[p] = table[p][2]
+            except OSError:
+                pass
+        time.sleep(0.05)
+        table = procs()
+    return sorted(done.items())
+
+
+def cmd_force_pause(_args):
+    print("WARNING: force-pause FREEZES the current holder (SIGSTOP).")
+    print("         A stopped run's timing-sensitive results are not evidence, and its agent may need to rerun.")
+    print("         `avgen-gpu-queue resume` continues it.")
+    pid, already = start_pause()
+    if not already:
+        log_action("pause", [pid], None, "requested (by force-pause)")
+    held, lpid, lname, _ = lock_info()
+    froze = []
+    agent = lname
+    if held and lpid and lpid != pid and alive(lpid):
+        agent = agent_of_process(lpid) or lname
+        with StateLock():
+            st = load_state() or {"holder_pid": pid, "started": int(time.time()), "stopped": []}
+            froze = stop_tree(lpid, pid)
+            # Re-check: it must still have been the lock's holder (a finish in between would make this a stranger).
+            st["stopped"] = (st.get("stopped") or []) + [{"pid": p, "command": c} for p, c in froze]
+            st["frozen_lock_pid"] = lpid
+            save_state(st)
+        log_action("force-pause", [p for p, _ in froze], agent, "holder-pid=%d" % lpid)
+        print("froze %d process(es): %s" % (len(froze), ", ".join(str(p) for p, _ in froze)))
+    else:
+        print("nobody holds the GPU right now: nothing to freeze (the owner pause just holds it when it is free).")
+        log_action("force-pause", [], agent, "nothing to freeze")
+    print(render(snapshot()))
+    return 0
+
+
+def cmd_resume(_args):
+    with StateLock():
+        st = load_state()
+        if not st:
+            print("no owner pause is active.")
+            return 0
+        conted = []
+        for e in st.get("stopped") or []:
+            p = e["pid"]
+            # Only the process we stopped, not a recycled pid.
+            if alive(p) and command_of(p) == e["command"]:
+                try:
+                    os.kill(p, signal.SIGCONT)
+                    conted.append(p)
+                except OSError:
+                    pass
+        hp = st.get("holder_pid")
+        if hp and state_holder_ok(st):
+            os.kill(hp, signal.SIGTERM)
+            for _ in range(100):
+                if not alive(hp):
+                    break
+                time.sleep(0.05)
+            if alive(hp):
+                os.kill(hp, signal.SIGKILL)
+                time.sleep(0.1)
+                # A SIGKILLed holder ran no cleanup: release what is provably its own.
+                if read_pid(os.path.join(LOCK, "pid")) == hp:
+                    shutil.rmtree(LOCK, ignore_errors=True)
+                for t in list_tickets():
+                    if read_pid(os.path.join(QUEUE, t, "pid")) == hp:
+                        shutil.rmtree(os.path.join(QUEUE, t), ignore_errors=True)
+        try:
+            os.unlink(STATE)
+        except OSError:
+            pass
+    log_action("resume", conted, None, "released owner pause (holder pid %s)" % hp)
+    print("resumed: continued %d frozen process(es), released the owner pause." % len(conted))
+    print(render(snapshot()))
+    return 0
+
+
+def confirm(prompt, yes):
+    if yes:
+        return True
+    try:
+        return input(prompt + " [y/N] ").strip().lower() in ("y", "yes")
+    except EOFError:
+        return False
+
+
+def terminate(pids, grace=6.0):
+    """TERM (then CONT, so a frozen process can act on it), wait, KILL what is left. pids: children first."""
+    for p in pids:
+        try:
+            os.kill(p, signal.SIGTERM)
+            os.kill(p, signal.SIGCONT)
+        except OSError:
+            pass
+        end = time.time() + grace
+        while alive(p) and time.time() < end:
+            time.sleep(0.05)
+        if alive(p):
+            try:
+                os.kill(p, signal.SIGKILL)
+            except OSError:
+                pass
+            time.sleep(0.1)
+
+
+def resolve_target(arg):
+    """-> ('holder', pid) | ('ticket', name) | ('pid', pid) | (None, reason)."""
+    held, lpid, _n, _s = lock_info()
+    if arg == "holder":
+        if not held or not lpid:
+            return (None, "nobody holds the GPU")
+        return ("holder", lpid)
+    m = re.match(r"^#?(\d{1,10})(\.[ei])?$", arg)
+    if m:
+        want = int(m.group(1))
+        # An int is a ticket number when one matches, and a pid when a process in the lock or queue has it.
+        for t in list_tickets():
+            if int(t[:10]) == want and (not m.group(2) or t.endswith(m.group(2))):
+                return ("ticket", t)
+        if arg.isdigit():
+            if held and lpid == want:
+                return ("holder", lpid)
+            for t in list_tickets():
+                if read_pid(os.path.join(QUEUE, t, "pid")) == want:
+                    return ("ticket", t)
+            if held and lpid and want in descendants(lpid, procs()):
+                return ("pid", want)
+    return (None, "'%s' is not the lock's holder, a queued ticket, a queued job's pid, or a process under the holder" % arg)
+
+
+def cmd_kill(args):
+    yes = "--yes" in args or "-y" in args
+    rest = [a for a in args if a not in ("--yes", "-y")]
+    if len(rest) != 1:
+        print("usage: avgen-gpu-queue kill <ticket|pid|holder> [--yes]")
+        return 2
+    kind, target = resolve_target(rest[0])
+    if kind is None:
+        print("refusing: %s." % target)
+        return 1
+    st = load_state()
+    ophid = st["holder_pid"] if st and state_holder_ok(st) else None
+    table = procs()
+    if kind == "holder":
+        pid = target
+        if pid == ophid:
+            print("the holder is the owner pause: use `avgen-gpu-queue resume`, not kill.")
+            return 1
+        kids = descendants(pid, table)
+        agent = agent_of_process(pid) or lock_info()[2]
+        print("KILL the lock holder: agent %s, pid %d, %s" % (agent, pid, clip(table.get(pid, (0, 0, "?"))[2], 120)))
+        for k in kids:
+            print("   and its child pid %d: %s" % (k, clip(table[k][2], 100)))
+        if not confirm("This destroys that run.", yes):
+            print("not killed.")
+            return 1
+        terminate(kids)          # the binary first: killing only the wrapper leaves the binary running and the lock held
+        terminate([pid])
+        log_action("kill-holder", kids + [pid], agent)
+        # Release: the wrapper's trap removes its own lock; an ownerless one is reclaimed as the protocol does.
+        end = time.time() + 5
+        while os.path.isdir(LOCK) and time.time() < end:
+            lp = read_pid(os.path.join(LOCK, "pid"))
+            if lp == pid and not alive(pid):
+                break
+            if lp is not None and lp != pid:
+                break  # already taken by the next job
+            time.sleep(0.1)
+        lp = read_pid(os.path.join(LOCK, "pid"))
+        if os.path.isdir(LOCK) and lp == pid and not alive(pid):
+            shutil.rmtree(LOCK, ignore_errors=True)
+            print("the lock was still named for the dead holder: reclaimed it (stale-lock rule).")
+        gone = [p for p in kids + [pid] if alive(p)]
+        print("holder killed; %s." % ("STILL ALIVE: %s" % gone if gone else "no process of it is left"))
+        _, nlp, nname, _ = lock_info()
+        print("the lock is %s." % ("free" if not os.path.isdir(LOCK) else "now held by %s (pid %s)" % (nname, nlp)))
+        return 0 if not gone else 1
+    if kind == "pid":
+        kids = descendants(target, table)
+        print("KILL pid %d (under the holder): %s" % (target, clip(table[target][2], 120)))
+        if not confirm("This kills part of the running job.", yes):
+            print("not killed.")
+            return 1
+        terminate(kids + [target])
+        log_action("kill-pid", kids + [target], lock_info()[2])
+        return 0
+    # a queued ticket
+    d = os.path.join(QUEUE, target)
+    pid = read_pid(os.path.join(d, "pid"))
+    agent = read_text(os.path.join(d, "holder"))
+    if pid and pid == ophid:
+        print("that ticket is the owner pause: use `avgen-gpu-queue resume`, not kill.")
+        return 1
+    if not pid or not ticket_alive(target, pid):
+        print("ticket %s has no live process; pruning the dead ticket (the protocol does the same)." % target)
+        if confirm("Remove it?", yes):
+            shutil.rmtree(d, ignore_errors=True)
+            log_action("prune-ticket", [pid or 0], agent, target)
+        return 0
+    kids = descendants(pid, table)
+    print("KILL queued %s ticket #%d: agent %s, pid %d, %s" % (
+        {"e": "engine", "i": "interactive"}.get(target[-1] if "." in target else "", "script"),
+        int(target[:10]), agent, pid, clip(table[pid][2], 120)))
+    if not confirm("That job will never run.", yes):
+        print("not killed.")
+        return 1
+    terminate(kids)
+    terminate([pid])
+    log_action("kill-waiter", kids + [pid], agent, target)
+    if os.path.isdir(d) and read_pid(os.path.join(d, "pid")) == pid and not alive(pid):
+        shutil.rmtree(d, ignore_errors=True)
+    print("waiter killed; ticket %s %s." % (target, "still present" if os.path.isdir(d) else "removed"))
+    return 0
+
+
+HELP = """avgen-gpu-queue: see and control the shared GPU lock and its queue (terminal only, by design: ADR-2390).
+
+  status                         what holds the GPU, the queue in serve order, ESTIMATED times       read-only
+  watch                          status, refreshed every 2 s (q or Ctrl-C quits)                      read-only
+  pause                          wait for the holder to finish, then hold the GPU until resume        non-destructive
+                                 (never pre-empts the holder; queued agents just keep waiting)
+  force-pause                    pause, AND freeze the holder's process tree with SIGSTOP             DESTRUCTIVE
+                                 (its timing-sensitive results are not evidence; its agent may rerun)
+  resume                         SIGCONT anything frozen, release the owner pause; the queue goes on  safe
+  kill <ticket|pid|holder> [--yes]   kill the holder (binary first, then wrapper) or a queued job      DESTRUCTIVE
+                                 (asks y/N unless --yes; only things in the lock or queue)
+  help                           this text
+
+Actions are logged to ${TMPDIR:-/tmp}/avgen-gpu.owner-actions.log. Times are rough estimates, not measurements."""
+
+
+def main(argv):
+    if argv and argv[0] == HOLD_ARG:
+        hold_main()
+        return 0
+    cmd = argv[0] if argv else "status"
+    rest = argv[1:]
+    table = {"status": cmd_status, "watch": cmd_watch, "pause": cmd_pause, "force-pause": cmd_force_pause,
+             "resume": cmd_resume, "kill": cmd_kill}
+    if cmd in ("help", "-h", "--help"):
+        print(HELP)
+        return 0
+    if cmd not in table:
+        print("unknown command '%s'\n" % cmd + HELP)
+        return 2
+    return table[cmd](rest)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
