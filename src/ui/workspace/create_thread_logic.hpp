@@ -74,7 +74,7 @@ struct ThreadInputs {
 };
 [[nodiscard]] std::vector<ThreadRow> buildThread(const ThreadInputs& in);
 
-// What "Copy" puts on the clipboard: one row's text (a Person, Orchestrator or Waiting message, an error's title and
+// What "Copy chat" (and an error's copied text) uses: one row's text (a Person, Orchestrator or Waiting message, an error's title and
 // text, a status line), and the whole conversation as plain text with a speaker on each message and a heading per
 // iteration. Both are verbatim: nothing is rewritten for the clipboard.
 [[nodiscard]] bool rowCopyable(const ThreadRow& row);
@@ -98,6 +98,9 @@ struct TextBlock {
 };
 [[nodiscard]] std::vector<TextBlock> parseBlocks(std::string_view text);
 [[nodiscard]] std::vector<TextSpan> parseSpans(std::string_view line);
+// The text a block's selectable field holds (and so what Cmd+C copies): its spans joined, markers gone. It is built
+// once per frame from the row's text, so the same row gives the same bytes every frame and the selection holds.
+[[nodiscard]] std::string blockPlainText(const TextBlock& block);
 
 // ---- the header --------------------------------------------------------------------------------------------------
 

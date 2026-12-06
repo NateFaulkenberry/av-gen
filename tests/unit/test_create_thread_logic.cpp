@@ -383,7 +383,7 @@ TEST_CASE("The usage meter says what Claude Code reported, and nothing without t
     CHECK(usageMeterFrom(true, "acc-a", "Studio", u, now, false).text == "Weekly: OK");
 }
 
-TEST_CASE("Copy puts a message's own text on the clipboard, and the conversation reads as plain text",
+TEST_CASE("A message's text and the whole conversation read as plain text",
           "[ui][create][thread]") {
     ThreadRow section;
     section.kind = ThreadRowKind::Section;
@@ -408,4 +408,17 @@ TEST_CASE("Copy puts a message's own text on the clipboard, and the conversation
     CHECK(all.find("You: Thicken the fog") != std::string::npos);
     CHECK(all.find("Orchestrator: I raised the density to 0.25.") != std::string::npos);
     CHECK(all.find("Error: set_param: out of range") != std::string::npos);
+}
+
+TEST_CASE("A message's selectable text is stable per frame and carries no markers", "[ui][create][thread]") {
+    const std::string text = "Raised **fog** to `0.25`.\n\n- one\n- two\n\n```\ncode line\n```";
+    const auto a = parseBlocks(text);
+    const auto b = parseBlocks(text);
+    REQUIRE(a.size() == b.size());
+    REQUIRE(a.size() >= 3);
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        CHECK(blockPlainText(a[i]) == blockPlainText(b[i])); // same bytes every frame: the selection holds
+    }
+    CHECK(blockPlainText(a[0]) == "Raised fog to 0.25.");
+    CHECK(blockPlainText(a.back()).find("code line") != std::string::npos);
 }

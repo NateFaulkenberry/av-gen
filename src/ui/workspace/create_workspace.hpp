@@ -141,9 +141,6 @@ private:
     bool focusComposer_ = false;
     bool detailsOpen_ = false;
     std::string status_;
-    // The message whose text is shown selectable (read-only field) instead of drawn, so a range can be dragged and
-    // copied; empty: none.
-    std::string selectKey_;
     // Iterations whose edit in the history has been named "Iteration N: ..." (the Undo menu says which).
     std::set<std::string> labelled_;
     ThreadNotices notices_;
