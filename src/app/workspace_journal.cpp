@@ -86,6 +86,9 @@ nlohmann::json outcomeRecord(const JournalOutcome& o) {
     nlohmann::json txn = j.contains("transaction") && j["transaction"].is_object() ? j["transaction"]
                                                                                   : nlohmann::json::object();
     txn["changedTargets"] = o.changedTargets;
+    if (o.affected.is_object()) {
+        txn["affected"] = o.affected;
+    }
     j["transaction"] = std::move(txn);
     if (o.tokensIn || o.tokensOut) {
         j["usage"] = {{"in", o.tokensIn.value_or(0)}, {"out", o.tokensOut.value_or(0)}};
@@ -200,6 +203,11 @@ std::optional<JournalOutcome> parseOutcome(const nlohmann::json& j) {
                     o.changedTargets.push_back(s.get<std::string>());
                 }
             }
+        }
+    }
+    if (const auto t = j.find("transaction"); t != j.end() && t->is_object()) {
+        if (const auto a = t->find("affected"); a != t->end() && a->is_object()) {
+            o.affected = *a;
         }
     }
     if (const auto u = j.find("usage"); u != j.end() && u->is_object()) {

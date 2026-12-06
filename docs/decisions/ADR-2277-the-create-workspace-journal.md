@@ -38,6 +38,6 @@ the project document (Q7), and travelling with the project folder (Q-N10).
 
 ## Revisit triggers
 
-- API level 3 and the control-plane change U-8: the outcome copies the transaction's whole `affected` block and the
-  job ids.
+- ~~API level 3 and the control-plane change U-8~~ (done, 2026-12-06, ADR-2281 amendment): the outcome copies the
+  transaction's whole `affected` block, job ids included, and the outcome record writes it as `transaction.affected`.
 - Phase C1: `note`, `noteStatus`, `reviewSet` and result records.

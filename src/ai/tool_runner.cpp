@@ -473,13 +473,17 @@ void ToolRunner::close(bool commit, TaskOutcome& outcome, const std::string& why
     const json& committed = closed.result;
     if (committed.is_object()) {
         // ADR-2174: every parameter path the iteration moved, added or removed.
-        if (const auto a = committed.find("affected"); a != committed.end() && a->contains("parameters")) {
-            for (const char* kind : {"changed", "added", "removed"}) {
-                for (const auto& path : (*a)["parameters"].value(kind, json::array())) {
-                    outcome.changedTargets.push_back(path.get<std::string>());
+        if (const auto a = committed.find("affected"); a != committed.end() && a->is_object()) {
+            // U-8: the whole block (nodes, routes, files and job ids too), not only the parameter paths.
+            outcome.affected = *a;
+            if (a->contains("parameters")) {
+                for (const char* kind : {"changed", "added", "removed"}) {
+                    for (const auto& path : (*a)["parameters"].value(kind, json::array())) {
+                        outcome.changedTargets.push_back(path.get<std::string>());
+                    }
                 }
+                std::sort(outcome.changedTargets.begin(), outcome.changedTargets.end());
             }
-            std::sort(outcome.changedTargets.begin(), outcome.changedTargets.end());
         }
         outcome.editState = committed.value("editState", std::uint64_t{0});
     }

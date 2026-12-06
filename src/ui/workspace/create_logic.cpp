@@ -112,6 +112,7 @@ app::JournalOutcome outcomeFrom(std::string iterationId, IterationStatus status,
     j.toolCalls = o.toolCalls;
     j.modelTurns = o.iterations;
     j.changedTargets = o.changedTargets;
+    j.affected = o.affected;
     if (o.usage.inputTokens > 0 || o.usage.outputTokens > 0) {
         j.tokensIn = o.usage.inputTokens;
         j.tokensOut = o.usage.outputTokens;

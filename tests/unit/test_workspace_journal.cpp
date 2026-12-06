@@ -83,6 +83,24 @@ TEST_CASE("Journal records round-trip through the fold", "[ui][create][journal]"
     CHECK(s.lastNumber() == 1);
 }
 
+TEST_CASE("The outcome record carries the whole affected block, and a reopened journal reads it back (U-8)",
+          "[ui][create][journal][u8]") {
+    const json affected = {{"parameters", {{"changed", {"scene/fog"}}, {"added", json::array()}, {"removed", json::array()}}},
+                           {"nodes", {{"added", {"Glow"}}, {"removed", json::array()}, {"changed", json::array()}}},
+                           {"routes", {{"added", {{{"source", "audio.bass"}, {"target", "scene/fog"}}}}}},
+                           {"files", {{"created", {"models/heart.glb"}}}},
+                           {"jobs", {"s-1/job-5"}}};
+    JournalOutcome o = outcome("s-1/task-1", "completed", {"scene/fog"});
+    o.affected = affected;
+    std::string text = line(iterationRecord(iteration("s-1/task-1", 1, "grow a glow"))) + line(outcomeRecord(o));
+    const JournalState s = foldJournal(text);
+    REQUIRE(s.iterations.size() == 1);
+    REQUIRE(s.iterations.front().outcome);
+    CHECK(s.iterations.front().outcome->affected == affected); // nodes, routes, files and the job ids too
+    // No block, no member: an outcome that committed nothing writes none.
+    CHECK_FALSE(outcomeRecord(outcome("s-1/task-2", "failed"))["transaction"].contains("affected"));
+}
+
 TEST_CASE("The outcome record keeps the transaction block's shape and fields it does not know", "[ui][create][journal]") {
     const json rec = outcomeRecord(outcome("s-1/task-1", "failed", {"a/b"}));
     CHECK(rec["v"] == kJournalVersion);

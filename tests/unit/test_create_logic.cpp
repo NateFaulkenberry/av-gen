@@ -200,6 +200,7 @@ TEST_CASE("The log writes an iteration when it sees a task and an outcome copied
     o.toolCalls = 3;
     o.iterations = 2;
     o.changedTargets = {"scene/bloom", "scene/emissive"};
+    o.affected = json{{"nodes", {{"added", {"Glow"}}}}, {"jobs", {"s-1/job-2"}}};
     o.usage.inputTokens = 900;
     o.usage.outputTokens = 80;
     running->finish(o);
@@ -218,6 +219,7 @@ TEST_CASE("The log writes an iteration when it sees a task and an outcome copied
     CHECK(out["toolCalls"] == 3);
     CHECK(out["modelTurns"] == 2);
     CHECK(out["transaction"]["changedTargets"] == json::array({"scene/bloom", "scene/emissive"}));
+    CHECK(out["transaction"]["affected"] == o.affected); // U-8: the whole block, job ids included
     CHECK(out["usage"]["in"] == 900);
     CHECK(log.unfinished().empty());
     CHECK(log.sync({foreign, running}, "again").empty()); // written once
