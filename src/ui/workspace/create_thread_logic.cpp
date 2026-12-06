@@ -629,4 +629,12 @@ std::string conversationText(const std::vector<ThreadRow>& rows) {
     return out;
 }
 
+std::string blockPlainText(const TextBlock& block) {
+    std::string out;
+    for (const TextSpan& sp : block.spans) {
+        out += sp.text;
+    }
+    return out;
+}
+
 } // namespace avgen::ui::workspace

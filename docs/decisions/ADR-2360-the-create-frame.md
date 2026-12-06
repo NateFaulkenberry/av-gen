@@ -76,9 +76,8 @@ composer) was approved at gate 3; the owner approved restyling it.
 
 - **Enter sends, Shift+Enter inserts a line** (the composer's field validates on Enter and is refocused; Cmd/Ctrl+Enter
   still sends through the registry). The button reads "Send"; trailing blanks are trimmed from the sent text.
-- **Thread text is copyable.** Every message has **Copy** (its text, verbatim) and **Select** (the text becomes a
-  read-only field a range can be dragged out of and copied with Cmd+C); the header has **Copy chat** (the whole
-  conversation as plain text, `conversationText`). All through ImGui's clipboard.
+- **Thread text is copyable.** The header has **Copy chat** (the whole conversation as plain text,
+  `conversationText`). All through ImGui's clipboard.
 - **Stop.** No UI cause was found: the header's Stop gate is `taskRunning = !task->finished()`, true in every
   non-terminal state (tested for all of them). The tool calls apply to the live project as they run and the undo entry
   is recorded once, at commit, so "the first change appeared" and "the iteration is nearly done" were 24 s apart in the
@@ -87,3 +86,12 @@ composer) was approved at gate 3; the owner approved restyling it.
   "Iteration N: <request>" once the Create view knows N (`EditHistory::relabel`), and the menu cuts a long label at 48
   bytes on a character boundary. `EditHistory::isUndone(state)` lets Details show **Undone** (and "Edit > Redo brings it
   back") on an iteration whose edit was taken back. The transaction model is unchanged.
+
+## Amendment (2026-12-06, later): the thread's text is selectable in place
+
+The per-message **Copy** and **Select** buttons and the select mode are gone. Every message, error card and status line
+draws its text as a frameless, transparent, read-only multiline `InputText` (`ImGuiInputTextFlags_WordWrap`, no scrollbar,
+height from the wrapped text), so it looks like plain text and behaves like a chat window: drag, double-click a word,
+Cmd+A, Cmd+C, and a right-click menu (Copy: the selection, or the whole message when none; Select all). The orchestrator's headings, bullets and code blocks
+are one field per block (`blockPlainText`: inline bold and code marks are dropped from the text). A selection stays
+within one field; ImGui cannot select across several. **Copy chat** remains for the whole conversation.

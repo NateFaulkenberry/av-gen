@@ -206,24 +206,94 @@ void flowSpans(const std::vector<TextSpan>& spans, float width, ImU32 colour) {
     ImGui::Dummy(ImVec2(width, y + lineH));
 }
 
-// The orchestrator's text: headings, lists and code, nothing more.
-void richText(std::string_view text, float width) {
+// Text that looks like plain text and behaves like text in any chat window: a frameless, transparent, read-only
+// multiline field sized to its wrapped height, so a drag selects, a double-click picks a word, Cmd+A takes the whole
+// message and Cmd+C copies. The field has no scrollbar and exactly fits its text, so the mouse wheel falls through
+// to the thread. `id` must be stable per piece of text (the row key plus a part index): the selection lives in it.
+void selectableText(const std::string& id, std::string_view text, float width, ImU32 colour,
+                    const std::string* whole = nullptr) {
+    if (text.empty()) {
+        return;
+    }
+    const std::string buf(text);
+    const float lineH = ImGui::GetTextLineHeight();
+    const float h = std::max(lineH, ImGui::CalcTextSize(buf.c_str(), nullptr, false, std::max(10.0f, width - 1.0f)).y) + 2.0f;
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, 0);
+    ImGui::PushStyleColor(ImGuiCol_Border, 0);
+    ImGui::PushStyleColor(ImGuiCol_Text, colour);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 0.0f);
+    ImGui::InputTextMultiline(("##sel" + id).c_str(), const_cast<char*>(buf.c_str()), buf.size() + 1,
+                              ImVec2(width, h), ImGuiInputTextFlags_ReadOnly | ImGuiInputTextFlags_WordWrap);
+    ImGui::PopStyleVar(3);
+    ImGui::PopStyleColor(3);
+    // The right-click menu: Copy (the selection, or the whole message when nothing is selected) and Select all.
+    // `whole` is the text of the entire message (several fields can make one message); null: this field's text.
+    static std::string selection; // captured at the click: opening the popup takes the field's focus
+    static ImGuiID selectAllId = 0;
+    const ImGuiID fieldId = ImGui::GetItemID();
+    if (selectAllId == fieldId) {
+        if (ImGuiInputTextState* state = ImGui::GetInputTextState(fieldId)) {
+            state->SelectAll();
+            selectAllId = 0;
+        }
+    }
+    const bool rightClicked = ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right);
+    ImGui::PushID(id.c_str());
+    if (rightClicked) {
+        selection.clear();
+        if (const ImGuiInputTextState* state = ImGui::GetInputTextState(fieldId); state && state->HasSelection()) {
+            const int a = std::min(state->GetSelectionStart(), state->GetSelectionEnd());
+            const int b = std::max(state->GetSelectionStart(), state->GetSelectionEnd());
+            if (a >= 0 && static_cast<std::size_t>(b) <= buf.size()) {
+                selection = buf.substr(static_cast<std::size_t>(a), static_cast<std::size_t>(b - a));
+            }
+        }
+        ImGui::OpenPopup("##msgmenu");
+    }
+    if (ImGui::BeginPopup("##msgmenu")) {
+        if (ImGui::MenuItem("Copy")) {
+            ImGui::SetClipboardText(!selection.empty() ? selection.c_str()
+                                    : whole != nullptr ? whole->c_str()
+                                                       : std::string(text).c_str());
+        }
+        if (ImGui::MenuItem("Select all")) {
+            ImGui::ActivateItemByID(fieldId);
+            selectAllId = fieldId;
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::PopID();
+}
+
+// The orchestrator's text: headings, lists and code, each block a selectable field (inline bold and `code` marks are
+// dropped from the text, so what is copied is what is read).
+void richText(const std::string& key, std::string_view text, float width, const std::string& whole) {
     const Palette& p = palette();
     bool first = true;
+    int index = 0;
     for (const TextBlock& b : parseBlocks(text)) {
         if (!first) {
             ImGui::Dummy(ImVec2(0.0f, 2.0f));
         }
         first = false;
+        const std::string id = key + "/" + std::to_string(index++);
+        const std::string plain = blockPlainText(b);
         switch (b.kind) {
-        case TextBlockKind::Paragraph:
-        case TextBlockKind::Heading: flowSpans(b.spans, width, p.text); break;
+        case TextBlockKind::Paragraph: selectableText(id, plain, width, p.text, &whole); break;
+        case TextBlockKind::Heading: {
+            kit::StrongScope strong;
+            selectableText(id, plain, width, p.text, &whole);
+            break;
+        }
         case TextBlockKind::Bullet: {
             const float indent = ImGui::CalcTextSize("\xe2\x80\xa2 ").x + 4.0f;
             const ImVec2 at = ImGui::GetCursorScreenPos();
             ImGui::GetWindowDrawList()->AddText(at, p.textMuted, "\xe2\x80\xa2");
             ImGui::SetCursorScreenPos(ImVec2(at.x + indent, at.y));
-            flowSpans(b.spans, std::max(20.0f, width - indent), p.text);
+            selectableText(id, plain, std::max(20.0f, width - indent), p.text, &whole);
+            ImGui::SetCursorScreenPos(ImVec2(at.x, ImGui::GetCursorScreenPos().y));
             break;
         }
         case TextBlockKind::Code: {
@@ -233,9 +303,7 @@ void richText(std::string_view text, float width) {
             const ImVec2 size = ImGui::CalcTextSize(code.c_str(), nullptr, false, width - 12.0f);
             ImGui::GetWindowDrawList()->AddRectFilled(at, ImVec2(at.x + width, at.y + size.y + 10.0f), p.raised, 3.0f);
             ImGui::SetCursorScreenPos(ImVec2(at.x + 6.0f, at.y + 5.0f));
-            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width - 12.0f);
-            ImGui::TextUnformatted(code.c_str());
-            ImGui::PopTextWrapPos();
+            selectableText(id, code, width - 12.0f, p.text, &whole);
             ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + size.y + 10.0f));
             ImGui::Dummy(ImVec2(width, 0.0f));
             break;
@@ -982,35 +1050,10 @@ void CreateWorkspace::drawRow(const ThreadRow& row, float width) {
             }
         }
         const float textW = cardW - 20.0f;
-        // Copy puts this message's text on the clipboard; Select shows it as a read-only field so a range can be
-        // dragged out and copied with Cmd+C.
-        ImGui::SameLine();
-        ImGui::PushStyleColor(ImGuiCol_Button, 0);
-        ImGui::PushStyleColor(ImGuiCol_Text, p.textMuted);
-        if (ImGui::SmallButton("Copy")) {
-            ImGui::SetClipboardText(rowText(row).c_str());
-            status_ = "Copied the message";
-        }
-        ImGui::SameLine();
-        const bool selecting = selectKey_ == row.key;
-        if (ImGui::SmallButton(selecting ? "Done" : "Select")) {
-            selectKey_ = selecting ? std::string() : row.key;
-        }
-        ImGui::PopStyleColor(2);
-        if (selecting) {
-            std::string buf = row.text;
-            const float boxH = ImGui::CalcTextSize(buf.c_str(), nullptr, false, textW - 16.0f).y +
-                               ImGui::GetStyle().FramePadding.y * 2.0f + 4.0f;
-            ImGui::InputTextMultiline("##select", buf.data(), buf.size() + 1, ImVec2(textW, boxH),
-                                      ImGuiInputTextFlags_ReadOnly | ImGuiInputTextFlags_WordWrap);
-        } else if (row.kind == ThreadRowKind::Orchestrator) {
-            richText(row.text, textW);
+        if (row.kind == ThreadRowKind::Orchestrator) {
+            richText(row.key, row.text, textW, rowText(row));
         } else {
-            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + textW);
-            ImGui::PushStyleColor(ImGuiCol_Text, row.kind == ThreadRowKind::Waiting ? p.textMuted : p.text);
-            ImGui::TextUnformatted(row.text.c_str());
-            ImGui::PopStyleColor();
-            ImGui::PopTextWrapPos();
+            selectableText(row.key, row.text, textW, row.kind == ThreadRowKind::Waiting ? p.textMuted : p.text);
         }
         // The feedback sub-row: the notes sent with this message (C1). Nothing when there are none.
         if (row.kind == ThreadRowKind::Person && row.feedback > 0) {
@@ -1035,9 +1078,23 @@ void CreateWorkspace::drawRow(const ThreadRow& row, float width) {
         split.SetCurrentChannel(dl, 1);
         ImGui::SetCursorScreenPos(ImVec2(at.x + 10.0f, at.y + 6.0f));
         ImGui::BeginGroup();
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width - 20.0f);
-        kit::errorBlock(row.title, row.text, row.recovery);
-        ImGui::PopTextWrapPos();
+        {
+            ImGui::PushStyleColor(ImGuiCol_Text, p.error);
+            ImGui::TextUnformatted(kit::icon::kError);
+            ImGui::PopStyleColor();
+            ImGui::SameLine();
+            const float full = std::max(40.0f, width - 20.0f);
+            const float bodyW = std::max(40.0f, full - ImGui::CalcTextSize(kit::icon::kError).x - ImGui::GetStyle().ItemSpacing.x);
+            const std::string whole = rowText(row);
+            selectableText(row.key + "/m", row.text, bodyW, p.text, &whole);
+            if (!row.recovery.empty()) {
+                selectableText(row.key + "/r", row.recovery, full, p.textMuted, &whole);
+            }
+            if (!row.title.empty()) {
+                kit::MonoScope mono;
+                selectableText(row.key + "/c", row.title, full, p.textDisabled, &whole);
+            }
+        }
         ImGui::EndGroup();
         const float bottomY = ImGui::GetItemRectMax().y + 6.0f;
         split.SetCurrentChannel(dl, 0);
@@ -1050,16 +1107,12 @@ void CreateWorkspace::drawRow(const ThreadRow& row, float width) {
     }
     case ThreadRowKind::Status: {
         const float w = ImGui::CalcTextSize(row.text.c_str()).x;
-        ImGui::PushStyleColor(ImGuiCol_Text, p.textMuted);
-        if (w <= width) {
-            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (width - w) * 0.5f);
-            ImGui::TextUnformatted(row.text.c_str());
+        if (w <= width - 8.0f) {
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (width - w - 8.0f) * 0.5f);
+            selectableText(row.key, row.text, w + 8.0f, p.textMuted);
         } else {
-            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
-            ImGui::TextUnformatted(row.text.c_str());
-            ImGui::PopTextWrapPos();
+            selectableText(row.key, row.text, width, p.textMuted);
         }
-        ImGui::PopStyleColor();
         break;
     }
     }
