@@ -596,3 +596,29 @@ TEST_CASE("Create through the bound seam: a usage limit and a sign-in pause the 
     CHECK_FALSE(claude::resume(plane)); // nothing is paused now
     std::filesystem::remove_all(folder);
 }
+
+TEST_CASE("Stop is offered in every state an iteration is not finished, including while its tools apply changes",
+          "[ui][create]") {
+    using ai::TaskState;
+    for (TaskState state : {TaskState::Preparing, TaskState::WaitingForModel, TaskState::ExecutingTools,
+                            TaskState::Validating, TaskState::RollingBack, TaskState::AwaitingApproval,
+                            TaskState::Committing, TaskState::Paused}) {
+        auto task = std::make_shared<ai::AgentTask>("make it warmer");
+        task->setState(state);
+        REQUIRE_FALSE(task->finished());
+        ComposerFacts f;
+        f.hasPlane = true;
+        f.configured = true;
+        f.projectOpen = true;
+        f.taskRunning = !task->finished(); // exactly what CreateModel::composerFacts derives
+        CHECK(stopGate(f).enabled());
+    }
+    for (TaskState state : {TaskState::Completed, TaskState::Failed, TaskState::Cancelled, TaskState::Rejected}) {
+        auto task = std::make_shared<ai::AgentTask>("done");
+        task->setState(state);
+        ComposerFacts f;
+        f.hasPlane = true;
+        f.taskRunning = !task->finished();
+        CHECK_FALSE(stopGate(f).enabled());
+    }
+}

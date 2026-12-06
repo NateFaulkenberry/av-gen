@@ -409,6 +409,51 @@ TEST_CASE("An assistant's task becomes one entry in the history", "[app][edits][
     }
 }
 
+TEST_CASE("Undoing an assistant iteration restores the values, is logged and named, and moves the revision",
+          "[app][edits][ai]") {
+    app::Engine engine(app::EngineMode::Offline);
+    app::EditSystem edits;
+    FakeFallback fallback;
+    app::EditHistoryTransactionSink sink(engine, edits, fallback);
+    engine.newComposition();
+    edits.attach(&engine);
+    params::IParameter& fog =
+        engine.params().add(params::ParamDesc<float>{.path = "test/fog", .defaultValue = 0.1f, .hardMin = 0.0f, .hardMax = 1.0f});
+    params::IParameter& sky =
+        engine.params().add(params::ParamDesc<float>{.path = "test/sky", .defaultValue = 0.2f, .hardMin = 0.0f, .hardMax = 1.0f});
+    const std::string request =
+        "Make the scene much warmer: change the sky, the fog colour and the lights, one at a time, and explain each";
+
+    sink.begin(request);
+    fog.setBaseComponent(0, 0.7f);
+    sky.setBaseComponent(0, 0.9f);
+    sink.commit(request);
+    const std::uint64_t state = edits.history().stateId();
+    const std::uint64_t revisionAfterTask = engine.revisions().project;
+    REQUIRE(edits.history().undoSize() == 1);
+    CHECK_FALSE(edits.history().isUndone(state));
+
+    // The Create view names it by its number once it knows it.
+    REQUIRE(edits.history().relabel(state, "Iteration 3: " + request));
+    const std::string menu = edits.menuLabel(app::EditAction::Undo);
+    CHECK(menu.rfind("Undo Iteration 3: Make the scene", 0) == 0);
+    CHECK(menu.size() < 70); // a long request is cut for the menu, the history keeps it whole
+    CHECK(edits.history().undoLabel() == "Iteration 3: " + request);
+
+    REQUIRE(edits.execute(app::EditAction::Undo, engine));
+    CHECK(fog.baseComponent(0) == 0.1f); // both parameters back to the pre-iteration values
+    CHECK(sky.baseComponent(0) == 0.2f);
+    CHECK(edits.lastReplayNote() == "undo: Iteration 3: " + request); // the one info line, naming what was undone
+    CHECK(edits.history().isUndone(state));
+    CHECK(engine.revisions().project != revisionAfterTask); // viewport and inspector key off the revision
+    CHECK(edits.menuLabel(app::EditAction::Redo).rfind("Redo Iteration 3", 0) == 0);
+
+    REQUIRE(edits.execute(app::EditAction::Redo, engine));
+    CHECK(fog.baseComponent(0) == 0.7f);
+    CHECK_FALSE(edits.history().isUndone(state));
+    CHECK(edits.lastReplayNote().rfind("redo: Iteration 3", 0) == 0);
+}
+
 TEST_CASE("Jumping to a point in the history is the steps you would have taken", "[app][edits]") {
     app::Engine engine(app::EngineMode::Offline);
     engine.newComposition();

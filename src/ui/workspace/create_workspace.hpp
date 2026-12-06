@@ -40,6 +40,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -119,6 +120,7 @@ private:
     void drawThreadRegion();
     void drawThread(float height);
     void drawRow(const ThreadRow& row, float width);
+    void nameIterationEdits();
     void drawComposer();
     void drawResults();
     void drawCard(const ResultCard& card, float width);
@@ -135,6 +137,11 @@ private:
     bool focusComposer_ = false;
     bool detailsOpen_ = false;
     std::string status_;
+    // The message whose text is shown selectable (read-only field) instead of drawn, so a range can be dragged and
+    // copied; empty: none.
+    std::string selectKey_;
+    // Iterations whose edit in the history has been named "Iteration N: ..." (the Undo menu says which).
+    std::set<std::string> labelled_;
     ThreadNotices notices_;
     std::deque<std::string> scriptedSends_;
     ResultFilter filter_ = ResultFilter::Everything;

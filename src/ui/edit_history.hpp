@@ -371,6 +371,11 @@ public:
     // once a command has fallen off the bottom, "no commands" means the document as it stood after
     // that one, which is a different document from the one the session opened with.
     [[nodiscard]] std::uint64_t stateId() const;
+    // True when the command that made document state `state` has been undone and can be redone.
+    [[nodiscard]] bool isUndone(std::uint64_t state) const;
+    // Renames the command that made `state`, on either stack. False when it is no longer there. The label is shown
+    // after "Undo"/"Redo"; the assistant's iteration is named once the Create view knows its number.
+    bool relabel(std::uint64_t state, std::string label);
     // Bumps on every change -- push, undo, redo, clear. A panel can compare it against what it drew
     // last rather than re-reading the whole stack every frame.
     [[nodiscard]] std::uint64_t revision() const { return revision_; }

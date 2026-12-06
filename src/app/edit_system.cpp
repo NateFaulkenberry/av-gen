@@ -136,7 +136,10 @@ bool EditSystem::execute(EditAction action, Engine& engine) {
             return false;
         }
         std::vector<std::string> selection;
+        const std::string label = history_.undoLabel();
         report(history_.undo(engine, &selection), "undo");
+        lastReplayNote_ = "undo: " + label;
+        log::info("{}", lastReplayNote_);
         announceSelection(selection);
         return true;
     }
@@ -145,7 +148,10 @@ bool EditSystem::execute(EditAction action, Engine& engine) {
             return false;
         }
         std::vector<std::string> selection;
+        const std::string label = history_.redoLabel();
         report(history_.redo(engine, &selection), "redo");
+        lastReplayNote_ = "redo: " + label;
+        log::info("{}", lastReplayNote_);
         announceSelection(selection);
         return true;
     }
@@ -182,11 +188,23 @@ std::string EditSystem::menuLabel(EditAction action) const {
     const std::string name = editActionName(action);
     // Undo and redo name the command they would act on, so the menu says what will happen rather
     // than inviting the user to find out. Everything else is already its own description.
+    // A long label (an assistant iteration carries the person's whole request) is cut at a character boundary.
+    const auto brief = [](const std::string& label) {
+        constexpr std::size_t kMax = 48;
+        if (label.size() <= kMax) {
+            return label;
+        }
+        std::size_t cut = kMax;
+        while (cut > 0 && (static_cast<unsigned char>(label[cut]) & 0xC0) == 0x80) {
+            --cut;
+        }
+        return label.substr(0, cut) + "...";
+    };
     if (action == EditAction::Undo && history_.canUndo()) {
-        return name + " " + history_.undoLabel();
+        return name + " " + brief(history_.undoLabel());
     }
     if (action == EditAction::Redo && history_.canRedo()) {
-        return name + " " + history_.redoLabel();
+        return name + " " + brief(history_.redoLabel());
     }
     return name;
 }

@@ -598,4 +598,35 @@ LimitBanner limitBannerFor(const std::optional<claude::Pause>& pause, const std:
     return b;
 }
 
+bool rowCopyable(const ThreadRow& row) {
+    return row.kind != ThreadRowKind::Section;
+}
+
+std::string rowText(const ThreadRow& row) {
+    if (row.kind == ThreadRowKind::Error) {
+        return row.title.empty() ? row.text : row.title + ": " + row.text;
+    }
+    return row.text;
+}
+
+std::string conversationText(const std::vector<ThreadRow>& rows) {
+    std::string out;
+    for (const ThreadRow& row : rows) {
+        if (!out.empty()) {
+            out += "\n\n";
+        }
+        switch (row.kind) {
+        case ThreadRowKind::Section:
+            out += "--- Iteration " + std::to_string(row.n) + (row.title.empty() ? "" : " (" + row.title + ")") + " ---";
+            break;
+        case ThreadRowKind::Person: out += "You: " + row.text; break;
+        case ThreadRowKind::Waiting: out += "You (waiting): " + row.text; break;
+        case ThreadRowKind::Orchestrator: out += "Orchestrator: " + row.text; break;
+        case ThreadRowKind::Error: out += "Error: " + rowText(row); break;
+        case ThreadRowKind::Status: out += "[" + row.text + "]"; break;
+        }
+    }
+    return out;
+}
+
 } // namespace avgen::ui::workspace

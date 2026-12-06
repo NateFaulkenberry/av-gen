@@ -464,6 +464,26 @@ std::uint64_t EditHistory::stateId() const {
     return undoIds_.empty() ? baseId_ : undoIds_.back();
 }
 
+bool EditHistory::isUndone(std::uint64_t state) const {
+    return state != 0 && std::find(redoIds_.begin(), redoIds_.end(), state) != redoIds_.end();
+}
+
+bool EditHistory::relabel(std::uint64_t state, std::string label) {
+    for (std::size_t i = 0; i < undoIds_.size() && i < undo_.size(); ++i) {
+        if (undoIds_[i] == state) {
+            undo_[i].label = std::move(label);
+            return true;
+        }
+    }
+    for (std::size_t i = 0; i < redoIds_.size() && i < redo_.size(); ++i) {
+        if (redoIds_[i] == state) {
+            redo_[i].label = std::move(label);
+            return true;
+        }
+    }
+    return false;
+}
+
 void EditHistory::trim() {
     if (capacity_ == 0) {
         return;

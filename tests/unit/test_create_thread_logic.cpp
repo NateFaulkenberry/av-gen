@@ -382,3 +382,30 @@ TEST_CASE("The usage meter says what Claude Code reported, and nothing without t
     u.utilization.reset();
     CHECK(usageMeterFrom(true, "acc-a", "Studio", u, now, false).text == "Weekly: OK");
 }
+
+TEST_CASE("Copy puts a message's own text on the clipboard, and the conversation reads as plain text",
+          "[ui][create][thread]") {
+    ThreadRow section;
+    section.kind = ThreadRowKind::Section;
+    section.n = 1;
+    section.title = "Done";
+    ThreadRow you;
+    you.kind = ThreadRowKind::Person;
+    you.text = "Thicken the fog";
+    ThreadRow bot;
+    bot.kind = ThreadRowKind::Orchestrator;
+    bot.text = "I raised the density to 0.25.\n\n- fog density";
+    ThreadRow err;
+    err.kind = ThreadRowKind::Error;
+    err.title = "set_param";
+    err.text = "out of range";
+    CHECK_FALSE(rowCopyable(section));
+    CHECK(rowCopyable(you));
+    CHECK(rowText(bot) == bot.text); // verbatim, markdown and all
+    CHECK(rowText(err) == "set_param: out of range");
+    const std::string all = conversationText({section, you, bot, err});
+    CHECK(all.find("--- Iteration 1 (Done) ---") == 0);
+    CHECK(all.find("You: Thicken the fog") != std::string::npos);
+    CHECK(all.find("Orchestrator: I raised the density to 0.25.") != std::string::npos);
+    CHECK(all.find("Error: set_param: out of range") != std::string::npos);
+}

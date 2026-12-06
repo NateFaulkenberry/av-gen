@@ -71,3 +71,19 @@ composer) was approved at gate 3; the owner approved restyling it.
 - The author on a card is "Orchestrator" for every iteration's result until per-call attribution (U-8 / E7').
 - Badges beyond Clip, comparisons, the viewer window, notes and the Attach button are C1.
 - Waiting messages live in memory: closing Studio drops them (they were never sent).
+
+## Amendment (2026-12-06): the first live demo on a real account
+
+- **Enter sends, Shift+Enter inserts a line** (the composer's field validates on Enter and is refocused; Cmd/Ctrl+Enter
+  still sends through the registry). The button reads "Send"; trailing blanks are trimmed from the sent text.
+- **Thread text is copyable.** Every message has **Copy** (its text, verbatim) and **Select** (the text becomes a
+  read-only field a range can be dragged out of and copied with Cmd+C); the header has **Copy chat** (the whole
+  conversation as plain text, `conversationText`). All through ImGui's clipboard.
+- **Stop.** No UI cause was found: the header's Stop gate is `taskRunning = !task->finished()`, true in every
+  non-terminal state (tested for all of them). The tool calls apply to the live project as they run and the undo entry
+  is recorded once, at commit, so "the first change appeared" and "the iteration is nearly done" were 24 s apart in the
+  demo (transaction opened 06:33:33, committed 06:33:57); the demo script now asks for six separate changes.
+- **Undo of an iteration.** `EditSystem` logs one info line per undo or redo ("undo: <label>"); the entry is renamed
+  "Iteration N: <request>" once the Create view knows N (`EditHistory::relabel`), and the menu cuts a long label at 48
+  bytes on a character boundary. `EditHistory::isUndone(state)` lets Details show **Undone** (and "Edit > Redo brings it
+  back") on an iteration whose edit was taken back. The transaction model is unchanged.
