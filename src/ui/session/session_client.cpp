@@ -144,6 +144,18 @@ CallHandle SessionClient::call(const ToolId& tool, nlohmann::json args, CallSpec
         return CallHandle(s);
     }
 
+    // The one-writer guard: a call that would change the project while an agent task holds the writer never leaves.
+    if (tool.mutatesProject && writeGate_) {
+        if (std::string why = writeGate_(); !why.empty()) {
+            ++refusedWrites_;
+            s->route = RouteTaken::Refused;
+            ai::ToolError error{ai::ToolErrorCode::Busy, why, "stop the task, or wait for it to finish",
+                                nlohmann::json{{"field", "writer"}}};
+            deliver(s, api::CallResult::refused(std::move(error)));
+            return CallHandle(s);
+        }
+    }
+
     // Identical in-flight reads share one call.
     if (tool.readOnly && s->spec.route != Route::Inline) {
         std::string key = std::string(tool.name) + "\n" + s->args.dump();

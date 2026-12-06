@@ -319,6 +319,12 @@ void ControlPanel::contributeCommands(shell::CommandRegistry& registry, app::Eng
                 if (edits == nullptr) {
                     return session::Gate{session::GateState::Hidden, "no edit system", {}};
                 }
+                // C1: while an agent task holds the writer, every action that writes says why it cannot.
+                if (app::EditSystem::writesProject(action)) {
+                    if (std::string why = edits->writeRefusal(); !why.empty()) {
+                        return session::Gate{session::GateState::Busy, std::move(why), "when the task ends or is stopped"};
+                    }
+                }
                 return edits->canExecute(action) ? session::Gate::ok()
                                                  : session::Gate{session::GateState::Disabled, "Nothing to do", {}};
             });
@@ -434,6 +440,13 @@ void ControlPanel::contributeCommands(shell::CommandRegistry& registry, app::Eng
     bindHelp("help.performance", "performance/diagnosis");
 }
 
+void ControlPanel::revealPanel(std::string_view panelId) {
+    layout_.setVisible(panelId, true);
+    if (onRevealAdvanced) {
+        onRevealAdvanced();
+    }
+}
+
 void ControlPanel::openHelpTopic(const std::string& topic) {
     if (bool* open = layout_.slot("Help"); open != nullptr) {
         *open = true;
@@ -529,7 +542,8 @@ void ControlPanel::drawPanels(app::Engine& engine, const FrameStats& stats) {
     // floating; docked, the node decides. The dock hint applies to a window ImGui has no settings
     // for -- a brand-new panel lands in its own region instead of over the world, and one the user
     // deliberately tore off stays torn off.
-    const auto panel = [this](std::string_view id, ImVec2 floatingSize, auto&& body) {
+    // `edits`: the panel writes the project, so it is drawn disabled while an agent task holds the writer (C1).
+    const auto panel = [this](std::string_view id, ImVec2 floatingSize, auto&& body, bool edits = true) {
         bool* open = layout_.slot(id);
         if (open == nullptr || !*open) {
             return;
@@ -553,6 +567,10 @@ void ControlPanel::drawPanels(app::Engine& engine, const FrameStats& stats) {
             // each `BeginChild` that holds prose carries its own guard (Help's article, Settings'
             // content, the AI conversation, the graph inspector).
             const WrapText wrapPanelText;
+            const bool locked = writeLocked && edits;
+            if (locked) {
+                ImGui::BeginDisabled();
+            }
             // Reserve a column for labels. ImGui draws a widget's label to its *right*, and these
             // panels are full of sliders at the default item width -- which is most of the window --
             // so every label ran off the edge and was clipped: "Foreground" read as "Foregroun",
@@ -575,8 +593,21 @@ void ControlPanel::drawPanels(app::Engine& engine, const FrameStats& stats) {
             ImGui::PushItemWidth(-std::min(labelColumn, avail * 0.5f));
             body();
             ImGui::PopItemWidth();
+            if (locked) {
+                ImGui::EndDisabled();
+            }
         }
         ImGui::End();
+    };
+    // The transport is navigation, not an edit: it stays live inside a locked panel.
+    const auto live = [this](auto&& draw) {
+        if (writeLocked) {
+            ImGui::EndDisabled();
+        }
+        draw();
+        if (writeLocked) {
+            ImGui::BeginDisabled();
+        }
     };
 
     panel("World Builder", ImVec2(400, 620), [&] { drawWorldBuilderWindow(engine); });
@@ -595,7 +626,7 @@ void ControlPanel::drawPanels(app::Engine& engine, const FrameStats& stats) {
         // The transport across the top of the timeline, where the timeline is. Drawn here rather
         // than inside SequencePanel so that one TransportBar serves both places and the time format
         // a person picks in one is the format they get in the other.
-        transport.draw(engine);
+        live([&] { transport.draw(engine); });
         ImGui::Separator();
         // The sequencer joins the editor's one undo stack rather than keeping its own; see the note
         // on `SequencePanel::edits`.
@@ -603,16 +634,17 @@ void ControlPanel::drawPanels(app::Engine& engine, const FrameStats& stats) {
         sequence.draw(engine);
     });
     panel("Control", ImVec2(420, 300), [&] {
-        drawTransport(engine);
+        live([&] { drawTransport(engine); });
         ImGui::Separator();
         drawResponse(engine);
         ImGui::Separator();
-        drawPerformance(engine, stats);
+        live([&] { drawPerformance(engine, stats); });
     });
-    panel("Performance", ImVec2(560, 700), [&] { drawPerformanceDashboard(engine, stats); });
-    panel("Analysis", ImVec2(520, 620), [&] { drawAnalysis(engine); });
-    panel("Live", ImVec2(420, 460), [&] { drawLive(engine); });
-    panel("MIDI", ImVec2(900, 520), [&] { midi.draw(engine); }); // ADR-1704
+    // Measurement and performer panels: not project edits (Live and MIDI are the performer's controls, A5 O-A5-2).
+    panel("Performance", ImVec2(560, 700), [&] { drawPerformanceDashboard(engine, stats); }, false);
+    panel("Analysis", ImVec2(520, 620), [&] { drawAnalysis(engine); }, false);
+    panel("Live", ImVec2(420, 460), [&] { drawLive(engine); }, false);
+    panel("MIDI", ImVec2(900, 520), [&] { midi.draw(engine); }, false); // ADR-1704
     panel("Modulation", ImVec2(560, 420), [&] { drawModulation(engine); });
     panel("Graph", ImVec2(900, 560), [&] { drawGraphWindow(engine); });
     // Full item width: the label column the other panels reserve is for sliders, and an article
@@ -629,9 +661,9 @@ void ControlPanel::drawPanels(app::Engine& engine, const FrameStats& stats) {
         }
         ImGui::End();
     }
-    panel("AI", ImVec2(460, 620), [&] { ai.draw(engine); });
-    panel("Director", ImVec2(520, 640), [&] { director.draw(engine); });
-    panel("Settings", ImVec2(560, 520), [&] { settings.draw(engine); });
+    panel("AI", ImVec2(460, 620), [&] { ai.draw(engine); }, false); // Stop lives here
+    panel("Director", ImVec2(520, 640), [&] { director.draw(engine); }, false);
+    panel("Settings", ImVec2(560, 520), [&] { settings.draw(engine); }, false);
 }
 
 void ControlPanel::drawGraphWindow(app::Engine& engine) {

@@ -1664,6 +1664,11 @@ void Application::initStudioShell() {
     if (auto r = ui::shell::registerStudioCommands(commands_); !r) {
         log::error("studio: the command table is inconsistent: {}", r.error().message);
     }
+    // C1: the one-writer guard's gate, read from the live agents slice on every ask.
+    edits_.setWriteGate([store = store_.get()] { return ui::studio::writerRefusal(store->agents); });
+    if (operatorClient_ != nullptr) {
+        operatorClient_->setWriteGate([store = store_.get()] { return ui::studio::writerRefusal(store->agents); });
+    }
     panel_->contributeCommands(commands_, *engine_);
     // A legacy panel, the Help panel or the Advanced layout was asked for: show Advanced (scratch when no project).
     panel_->onRevealAdvanced = [this] {
@@ -2093,6 +2098,36 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     if (projectUi_ != nullptr) {
         host.banners = ui::studio::projectBanners(*projectUi_, *store_, projectSurfaces_); // the shell's strip
     }
+    // C1, the one-writer guard: while an agent task holds the writer the legacy panels draw disabled, the viewport
+    // editor is read-only, and a banner on every workspace says why and offers Stop (which rolls the task back).
+    const bool writerHeld = store_->agents.writer() != nullptr;
+    panel_->writeLocked = writerHeld;
+    panel_->editor.readOnly = panel_->editor.readOnly || writerHeld;
+    if (writerHeld) {
+        ui::shell::ShellBanner row;
+        row.tone = ui::shell::ShellBanner::Tone::Warning;
+        row.text = ui::studio::writerBannerText(store_->agents);
+        row.actions.push_back({"Stop", [this] {
+                                   if (create_ != nullptr) {
+                                       create_->stop();
+                                   }
+                               }});
+        host.banners.push_back(std::move(row));
+    }
+    // Every refused edit raises one notice (the keyboard and the menus reach the edit system, which counts them).
+    if (const std::uint64_t refused = edits_.refusedWrites() + operatorClient_->refusedWrites();
+        refused != seenRefusedWrites_) {
+        seenRefusedWrites_ = refused;
+        ui::studio::Notification n;
+        n.severity = ui::studio::Severity::Warning;
+        n.title = ui::studio::writerRefusal(store_->agents);
+        if (n.title.empty()) {
+            n.title = "The edit was refused while a task held the project.";
+        }
+        n.source = "Studio";
+        (void)store_->notify(std::move(n), host.now);
+    }
+    host.revealPanel = [this](std::string_view id) { panel_->revealPanel(id); };
     host.recentProjects = panel_->recentProjects;
     for (const auto& [topic, title] : {std::pair{"start/welcome", "Help Contents"},
                                        std::pair{"start/how-it-works", "How AV Gen Works"},

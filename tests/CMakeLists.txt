@@ -165,6 +165,7 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/ui/kit/tokens.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/kit/kit_logic.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/studio/store.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/studio/write_guard.cpp" # C1: the one-writer guard
     "${CMAKE_SOURCE_DIR}/src/ui/shell/workspaces.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/shell/commands.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/shell/command_table.cpp"

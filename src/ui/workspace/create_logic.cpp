@@ -273,6 +273,17 @@ bool rolledBack(const Iteration& it) {
     return it.outcome && it.outcome->rolledBack;
 }
 
+std::string currentStep(const ai::AgentTask& task) {
+    // The newest tool the task started (a model turn between tools has no step of its own).
+    const std::vector<ai::Activity> all = task.activities();
+    for (auto a = all.rbegin(); a != all.rend(); ++a) {
+        if (a->kind == ai::ActivityKind::ToolStarted && !a->title.empty()) {
+            return a->title;
+        }
+    }
+    return {};
+}
+
 std::vector<studio::AgentTask> agentsProjection(const IterationLog& log) {
     std::vector<studio::AgentTask> out;
     const auto& its = log.iterations();
@@ -288,6 +299,12 @@ std::vector<studio::AgentTask> agentsProjection(const IterationLog& log) {
         t.agent = "Assistant";
         t.needsYou = s == IterationStatus::NeedsDecision ? 1 : 0;
         t.finished = isTerminal(s);
+        t.phase = s == IterationStatus::NeedsDecision ? studio::AgentTask::Phase::Deciding
+                  : s == IterationStatus::Paused      ? studio::AgentTask::Phase::Paused
+                                                      : studio::AgentTask::Phase::Working;
+        if (!t.finished && i->task != nullptr) {
+            t.step = currentStep(*i->task);
+        }
         out.push_back(std::move(t));
     }
     return out;

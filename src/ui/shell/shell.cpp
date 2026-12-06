@@ -495,6 +495,13 @@ void StudioShell::drawBannerStrip(ShellHost& host) {
 
 // ---- the status bar -------------------------------------------------------------------------------------------------
 
+void StudioShell::openStatusTarget(ShellHost& host, const StatusTarget& target) {
+    switchTo(host, target.workspace);
+    if (!target.panel.empty() && host.store->workspace.current == target.workspace && host.revealPanel) {
+        host.revealPanel(target.panel);
+    }
+}
+
 void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
     const kit::Metrics& m = kit::metrics();
     const Palette& p = palette();
@@ -534,12 +541,22 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
     if (const std::string jobs = jobsText(store.jobs); !jobs.empty()) {
         const bool held = store.jobs.headline && store.jobs.headline->job.heldOrWaiting();
         Item it{std::string(kit::icon::kJobs) + " " + jobs, held ? p.held : p.processing, 0, 3};
-        it.tip = "Every job, from your renders, the assistant and the Render panel. Held and paused are states, "
-                 "not failures.";
+        it.tip = jobsTip(store.jobs);
+        if (store.jobs.headline) {
+            it.click = [this, &host, target = jobTarget(*store.jobs.headline)] { openStatusTarget(host, target); };
+        }
         left.push_back(std::move(it));
     }
     if (const std::string agent = agentText(store.agents); !agent.empty()) {
-        left.push_back({std::string(kit::icon::kAgent) + " " + agent, p.agent, 0, 4});
+        Item it{std::string(kit::icon::kAgent) + " " + agent, p.agent, 0, 4};
+        // Held and paused are states the person can act on: they read as waiting, not as the agent's own colour.
+        const studio::AgentTask* task = store.agents.active();
+        if (task != nullptr && task->phase != studio::AgentTask::Phase::Working) {
+            it.colour = p.held;
+        }
+        it.tip = agentTip(store.agents);
+        it.click = [this, &host] { openStatusTarget(host, agentTarget()); };
+        left.push_back(std::move(it));
     }
     if (const std::string assets = assetChipText(host.assets); !assets.empty()) {
         left.push_back({std::string(kit::icon::kExternal) + " " + assets, p.warning, 0, 4});
@@ -593,6 +610,12 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
         }
         if (!it.tip.empty() && ImGui::IsItemHovered()) {
             ImGui::SetTooltip("%s", it.tip.c_str());
+        }
+        if (it.click && ImGui::IsItemHovered()) {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                it.click();
+            }
         }
     }
 

@@ -146,6 +146,8 @@ private:
 [[nodiscard]] bool rolledBack(const Iteration& it);
 
 // The store's `agents` projection: this run's iterations, newest first.
+// The newest tool the task started, for the status bar ("scene.set_parameter"); empty before its first one.
+[[nodiscard]] std::string currentStep(const ai::AgentTask& task);
 [[nodiscard]] std::vector<studio::AgentTask> agentsProjection(const IterationLog& log);
 
 // ---- the gates ---------------------------------------------------------------------------------------------------

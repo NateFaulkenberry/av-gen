@@ -36,6 +36,7 @@
 #include "ui/edit_history.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -174,7 +175,18 @@ public:
     void setFocus(EditContext* context);
     [[nodiscard]] EditContext* focus() const { return focus_; }
 
-    // Would this do something? The menu greys an item on a false, and the keyboard ignores it, so
+    // C1, the one-writer guard (Studio's side of rule W1; ui/studio/write_guard.hpp). While the gate returns a reason,
+    // every action that WRITES the project is refused here: Undo, Redo, Cut, Paste, Duplicate, Delete, whichever editor
+    // or key or menu asked, and `jumpTo`, which is built from them. Copy, Select All and Select None never write and
+    // are never refused. The gate is asked on every call (it reads the live agents slice); an empty string means free.
+    void setWriteGate(std::function<std::string()> gate) { writeGate_ = std::move(gate); }
+    // Why writing is refused right now; empty when it is not.
+    [[nodiscard]] std::string writeRefusal() const { return writeGate_ ? writeGate_() : std::string{}; }
+    // How many calls to `execute` the gate has refused (the host raises one notice when this moves).
+    [[nodiscard]] std::uint64_t refusedWrites() const { return refusedWrites_; }
+    [[nodiscard]] static bool writesProject(EditAction action);
+
+    // Would this do something? (About the history and the editors, not the write gate: see `writeRefusal`.) The menu greys an item on a false, and the keyboard ignores it, so
     // the two cannot disagree about what is available.
     [[nodiscard]] bool canExecute(EditAction action) const;
     // Does it. False when nothing could.
@@ -227,6 +239,8 @@ private:
     std::unordered_map<std::uint64_t, std::uint64_t> stateRevisions_;
     std::uint64_t epoch_ = 0;
     std::string lastReplayNote_;
+    std::function<std::string()> writeGate_;
+    std::uint64_t refusedWrites_ = 0;
 };
 
 } // namespace avgen::app

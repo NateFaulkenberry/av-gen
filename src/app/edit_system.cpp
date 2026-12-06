@@ -115,7 +115,24 @@ void EditSystem::announceSelection(const std::vector<std::string>& names) {
     }
 }
 
+bool EditSystem::writesProject(EditAction action) {
+    switch (action) {
+    case EditAction::Undo:
+    case EditAction::Redo:
+    case EditAction::Cut:
+    case EditAction::Paste:
+    case EditAction::Duplicate:
+    case EditAction::Delete: return true;
+    case EditAction::Copy:
+    case EditAction::SelectAll:
+    case EditAction::SelectNone: return false;
+    }
+    return true;
+}
+
 bool EditSystem::canExecute(EditAction action) const {
+    // Not asked of the write gate: "could this do something" is about the history and the editors. The menu reads the
+    // gate itself (to say why), and the keyboard reaches `execute`, which refuses and counts it.
     switch (action) {
     case EditAction::Undo:
         return history_.canUndo();
@@ -128,6 +145,13 @@ bool EditSystem::canExecute(EditAction action) const {
 }
 
 bool EditSystem::execute(EditAction action, Engine& engine) {
+    if (writesProject(action)) {
+        if (const std::string why = writeRefusal(); !why.empty()) {
+            ++refusedWrites_;
+            log::info("edit refused ({}): {}", editActionName(action), why);
+            return false;
+        }
+    }
     // Undo and redo are the system's own: they act on the history rather than on a document, and no
     // editor is entitled to a private answer about them. This is what makes history global -- an
     // undo takes back the last edit whoever made it, which is the one thing a user is certain of.

@@ -194,6 +194,20 @@ TEST_CASE("The log writes an iteration when it sees a task and an outcome copied
     CHECK(log.unfinished().size() == 1);
     CHECK(log.sync({foreign, running}, "later").empty()); // nothing new, nothing finished
 
+    // C1: the projection carries what the one-writer guard and the status bar decide with.
+    {
+        ai::Activity started;
+        started.kind = ai::ActivityKind::ToolStarted;
+        started.title = "scene.set_parameter";
+        running->append(started);
+        const auto live = agentsProjection(log);
+        REQUIRE(live.size() == 1);
+        CHECK(live[0].phase == ui::studio::AgentTask::Phase::Working);
+        CHECK(live[0].holdsWriter()); // a running task holds the writer
+        CHECK(live[0].step == "scene.set_parameter");
+        CHECK(currentStep(*running) == "scene.set_parameter");
+    }
+
     ai::TaskOutcome o;
     o.success = true;
     o.summary = "It glows.";

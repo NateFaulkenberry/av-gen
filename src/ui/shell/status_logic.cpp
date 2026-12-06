@@ -69,12 +69,98 @@ std::string jobsText(const studio::JobsSlice& jobs) {
     return out;
 }
 
+namespace {
+
+// At most `max` characters, cut at a character boundary, with an ellipsis.
+std::string brief(const std::string& text, std::size_t max) {
+    if (text.size() <= max) {
+        return text;
+    }
+    std::size_t cut = max;
+    while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80) {
+        --cut;
+    }
+    return text.substr(0, cut) + "...";
+}
+
+std::string agentName(const studio::AgentTask& t) {
+    return t.agent.empty() || t.agent == "Assistant" ? std::string("Claude") : t.agent;
+}
+
+} // namespace
+
 std::string agentText(const studio::AgentsSlice& agents) {
     const studio::AgentTask* t = agents.active();
     if (t == nullptr) {
         return {};
     }
-    return (t->agent.empty() ? std::string("Agent") : t->agent) + ": " + t->label;
+    const std::string name = agentName(*t);
+    switch (t->phase) {
+    case studio::AgentTask::Phase::Working:
+        return name + " working: " + brief(t->step.empty() ? t->label : t->step, 36);
+    case studio::AgentTask::Phase::Paused: return name + " paused";
+    case studio::AgentTask::Phase::Deciding: return name + ": needs your decision";
+    case studio::AgentTask::Phase::Held: break;
+    }
+    return name + " held: " + brief(t->label, 36);
+}
+
+std::string agentTip(const studio::AgentsSlice& agents) {
+    const studio::AgentTask* t = agents.active();
+    if (t == nullptr) {
+        return {};
+    }
+    std::string out = t->label;
+    if (!t->step.empty()) {
+        out += "\nStep: " + t->step;
+    }
+    out += t->holdsWriter() ? "\nYour edits are paused while it holds the project. Stop it to edit."
+                            : "\nNothing has changed yet.";
+    out += "\nClick to open Create.";
+    return out;
+}
+
+std::string jobsTip(const studio::JobsSlice& jobs, std::size_t maxLines) {
+    if (jobs.unfinished == 0) {
+        return {};
+    }
+    std::string out;
+    std::size_t shown = 0;
+    std::size_t unfinished = 0;
+    for (const session::JobEntry& e : jobs.jobs) {
+        if (e.job.finished()) {
+            continue;
+        }
+        ++unfinished;
+        if (shown >= maxLines) {
+            continue;
+        }
+        ++shown;
+        const session::JobView& j = e.job;
+        std::string line = (e.source.empty() ? std::string(session::jobOriginName(e.origin)) : e.source) + ": " +
+                           (j.tool.empty() ? j.kind : j.tool);
+        if (j.heldOrWaiting() || j.state == api::JobState::Queued) {
+            line += " " + (j.phase.empty() ? std::string("queued") : j.phase);
+        } else {
+            line += " " + (j.phase.empty() ? std::string("running") : j.phase) + " " +
+                    std::to_string(static_cast<int>(std::lround(j.progress * 100.0))) + "%";
+        }
+        out += (out.empty() ? "" : "\n") + line;
+    }
+    if (unfinished > shown) {
+        out += "\n+" + std::to_string(unfinished - shown) + " more";
+    }
+    out += "\nClick to open where the output lands.";
+    return out;
+}
+
+StatusTarget agentTarget() { return {WorkspaceId::Create, {}}; }
+
+StatusTarget jobTarget(const session::JobEntry& job) {
+    if (job.origin == session::JobOrigin::Assistant) {
+        return {WorkspaceId::Create, {}};
+    }
+    return {WorkspaceId::Advanced, "Render"};
 }
 
 std::string assetChipText(const AssetRootFacts& f) {

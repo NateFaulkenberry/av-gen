@@ -129,10 +129,20 @@ public:
     // When this client last completed a call that changed the project (the poller's fast window).
     [[nodiscard]] std::optional<std::chrono::steady_clock::time_point> lastMutation() const { return lastMutation_; }
 
+    // C1, the one-writer guard (ui/studio/write_guard.hpp). While the gate returns a reason, a tool that changes the
+    // project (`ToolId::mutatesProject`) is refused here with BUSY {field: "writer"} and never reaches the engine: the
+    // call completes at once, its handle is done and `onDone` runs. Reads, jobs and the session tools (save, open,
+    // close) are not the gate's: the project flows have their own guards (A1). Asked on every call.
+    void setWriteGate(std::function<std::string()> gate) { writeGate_ = std::move(gate); }
+    // Calls the gate has refused since this client was made.
+    [[nodiscard]] std::uint64_t refusedWrites() const { return refusedWrites_; }
+
     [[nodiscard]] api::Session& session() { return *session_; }
     [[nodiscard]] const Options& options() const { return options_; }
 
 private:
+    std::function<std::string()> writeGate_;
+    std::uint64_t refusedWrites_ = 0;
     friend class GestureTransaction;
     void attach(GestureTransaction* g);
     void detach(GestureTransaction* g);

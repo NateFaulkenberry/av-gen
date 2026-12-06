@@ -30,6 +30,15 @@ const AgentTask* AgentsSlice::active() const {
     return nullptr;
 }
 
+const AgentTask* AgentsSlice::writer() const {
+    for (const AgentTask& t : tasks) {
+        if (t.holdsWriter()) {
+            return &t;
+        }
+    }
+    return nullptr;
+}
+
 int AgentsSlice::needsYou() const {
     int n = 0;
     for (const AgentTask& t : tasks) {

@@ -7,7 +7,7 @@
 //   [menus: File Edit Camera View Help]                                                    (the macOS-style menu bar)
 //   [Tide Garden ●   Overview Create Inspect Edit Render Advanced        Go to... ⌘K   SHOW · output   Perform]
 //   [ workspace body: that workspace's own dock tree ]
-//   [Unsaved · rev 41 | SHOW · output | GPU lock: held | Jobs 2 · rendering 34% | Agent: ... | 01:23.40 |  🔔 2  60 fps]
+//   [Unsaved · rev 41 | SHOW · output | GPU lock: held | Jobs 2 · rendering 34% | Claude working: ... | 01:23.40 |  🔔 2  60 fps]
 //
 // Every word on the bars comes from the store (status_logic.hpp). The shell owns no project state and makes no engine
 // call of its own: a workspace switch is the store's, and everything else is a command.
@@ -89,6 +89,8 @@ struct ShellHost {
     std::function<void(char prefix, const std::string& text)> find;
     std::function<PaletteFound()> found;
     std::function<void(const PaletteItem&)> choose;
+    // C1: a status item's click opens a legacy panel by id ("Render") in the Advanced workspace the shell just entered.
+    std::function<void(std::string_view panel)> revealPanel;
     AssetRootFacts assets; // unknown until the engine reports them
     // The banners to show this frame, in order (empty: no strip, and the workspace takes the space).
     std::vector<ShellBanner> banners;
@@ -141,6 +143,7 @@ private:
     void drawPalette(ShellHost& host);
     void drawSettings(ShellHost& host);
     void switchTo(ShellHost& host, WorkspaceId id);
+    void openStatusTarget(ShellHost& host, const StatusTarget& target);
 
     kit::ModalPolicy modals_;
     bool paletteWanted_ = false;

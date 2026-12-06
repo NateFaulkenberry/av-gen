@@ -53,6 +53,7 @@
 #include "ui/studio/project_controller.hpp"
 #include "ui/studio/project_surfaces.hpp"
 #include "ui/studio/store.hpp"
+#include "ui/studio/write_guard.hpp"
 #include "ui/shell/commands.hpp"
 #include "ui/kit/image_cache.hpp"
 #include "ui/shell/shell.hpp"
@@ -792,6 +793,7 @@ private:
     // ADR-2365: Inspect never writes to the project; while it is the current workspace the world editor is read-only
     // and the viewport's navigation never reaches the film's camera.
     [[nodiscard]] bool inspectReadOnly() const;
+    std::uint64_t seenRefusedWrites_ = 0; // C1: refused edits already announced
     bool frameAllRequested_ = false; // Shift-F, or Inspect's "Frame all"
     // ADR-2368: what a capture asks Inspect to show (--capture-ui-open inspect:..., palette:...).
     void serviceInspectCapture();

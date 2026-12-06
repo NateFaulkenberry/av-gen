@@ -393,10 +393,17 @@ public:
     void contributeCommands(shell::CommandRegistry& registry, app::Engine& engine);
     // The File menu's lists (Open Recent, Examples, Engineering Labs), drawn by the shell inside File.
     void drawMenuExtension(std::string_view menu, int section);
+    // Shows a legacy panel by its window id ("Render") and the Advanced workspace it lives in (a status item's click).
+    void revealPanel(std::string_view panelId);
     // Opens the Help panel on a topic (and the Advanced workspace, where it lives).
     void openHelpTopic(const std::string& topic);
     // Set by the host: show the Advanced workspace (a legacy panel or the Help panel was asked for).
     std::function<void()> onRevealAdvanced;
+    // C1, the one-writer guard: set each frame by the host while an agent task holds the writer. The panels that edit
+    // the project are drawn disabled (a visual state on top of the real gate in the edit system and the Session
+    // client), and the transport, the performance and analysis views, Help, Settings and the assistant panels stay
+    // live. The viewport editor goes read-only through `editor.readOnly`, which the host sets with this.
+    bool writeLocked = false;
 
     // Where the canvas ended up this frame. The host sizes the next frame's render target, the
     // camera's aspect and every click's coordinates from this, so it is the shell's one output.
