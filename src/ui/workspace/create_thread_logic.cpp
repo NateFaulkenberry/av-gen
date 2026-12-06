@@ -5,6 +5,7 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <ctime>
 #include <set>
@@ -103,6 +104,76 @@ std::string relativeTime(std::string_view iso, std::chrono::system_clock::time_p
 
 // ---- the thread --------------------------------------------------------------------------------------------------
 
+namespace {
+
+std::string trimmed(std::string_view text) {
+    std::size_t a = 0;
+    std::size_t b = text.size();
+    while (a < b && std::isspace(static_cast<unsigned char>(text[a])) != 0) {
+        ++a;
+    }
+    while (b > a && std::isspace(static_cast<unsigned char>(text[b - 1])) != 0) {
+        --b;
+    }
+    return std::string(text.substr(a, b - a));
+}
+
+// "Set parameter: fog.color -> 0.8"
+std::string stepLine(const ai::Activity& a) {
+    return a.target.empty() ? a.detail : a.detail + ": " + a.target;
+}
+
+} // namespace
+
+namespace {
+
+// One thing that happened in a task: the model's text, or a tool call with its started and finished records folded.
+struct LiveEvent {
+    bool text = false;
+    std::string body; // text
+    ai::Activity call;
+    bool running = false;
+    bool failed = false;
+    std::size_t index = 0; // the step's position in the task's list: stable, so it keys the row
+};
+
+std::vector<LiveEvent> liveEventsOf(const ai::AgentTask& task) {
+    const std::vector<ai::Activity> steps = task.activities();
+    std::vector<LiveEvent> events;
+    for (std::size_t i = 0; i < steps.size(); ++i) {
+        const ai::Activity& a = steps[i];
+        if ((a.kind == ai::ActivityKind::Plan && a.title == "Plan") || a.kind == ai::ActivityKind::ModelText) {
+            if (!trimmed(a.detail).empty()) {
+                LiveEvent e;
+                e.text = true;
+                e.body = a.detail;
+                e.index = i;
+                events.push_back(std::move(e));
+            }
+        } else if (a.kind == ai::ActivityKind::ToolStarted) {
+            LiveEvent e;
+            e.call = a;
+            e.running = true;
+            e.index = i;
+            events.push_back(std::move(e));
+        } else if (a.kind == ai::ActivityKind::ToolCompleted || a.kind == ai::ActivityKind::ToolFailed) {
+            for (LiveEvent& e : events) {
+                if (!e.text && e.running && e.call.title == a.title) {
+                    e.running = false;
+                    e.failed = a.kind == ai::ActivityKind::ToolFailed;
+                    e.call.target = a.target.empty() ? e.call.target : a.target;
+                    e.call.mutates = a.mutates;
+                    e.call.durationMs = a.durationMs;
+                    break;
+                }
+            }
+        }
+    }
+    return events;
+}
+
+} // namespace
+
 std::vector<ThreadRow> systemCards(const Iteration& it, const std::function<std::string(const std::string&)>& label) {
     std::vector<ThreadRow> out;
     const auto row = [&](ThreadRowKind kind, std::string key, std::string text, std::string title = {},
@@ -127,10 +198,14 @@ std::vector<ThreadRow> systemCards(const Iteration& it, const std::function<std:
         // The live task's own record: a step that failed is a card; a later success says it recovered.
         const std::vector<ai::Activity> steps = it.task->activities();
         std::size_t failures = 0;
+        std::size_t budgets = 0;
         bool recoveredAfterLast = false;
         for (std::size_t i = 0; i < steps.size(); ++i) {
             const ai::Activity& a = steps[i];
-            if (a.kind == ai::ActivityKind::ToolFailed) {
+            if (a.kind == ai::ActivityKind::Note && !a.success && a.title.ends_with(" budget reached")) {
+                // A cap ended the iteration with what was done kept (no closing message may follow): say so.
+                row(ThreadRowKind::Status, fmt::format("budget{}", ++budgets), a.title + ": " + a.detail);
+            } else if (a.kind == ai::ActivityKind::ToolFailed) {
                 ++failures;
                 recoveredAfterLast = false;
                 row(ThreadRowKind::Error, fmt::format("fail{}", failures), a.detail.empty() ? a.title : a.detail,
@@ -169,16 +244,133 @@ std::vector<ThreadRow> systemCards(const Iteration& it, const std::function<std:
             back ? "Everything it changed was rolled back together." : "");
         break;
     }
-    case IterationStatus::Stopped:
-        row(ThreadRowKind::Status, "stopped",
-            back ? "Stopped. What it changed was rolled back." : "Stopped.");
+    case IterationStatus::Stopped: {
+        // What it had applied when it was stopped, from its own steps (a finished task keeps them for this run).
+        std::vector<std::string> applied;
+        std::size_t calls = 0;
+        if (it.task) {
+            for (const LiveEvent& e : liveEventsOf(*it.task)) {
+                if (!e.text && !e.running && !e.failed) {
+                    ++calls;
+                    if (e.call.mutates) {
+                        applied.push_back(stepLine(e.call));
+                    }
+                }
+            }
+        }
+        std::string text = calls > 0 ? fmt::format("Stopped after {} step{}.", calls, calls == 1 ? "" : "s")
+                                     : std::string("Stopped.");
+        if (!applied.empty()) {
+            text += back ? " It had changed " : " It changed ";
+            for (std::size_t i = 0; i < applied.size() && i < 8; ++i) {
+                text += (i == 0 ? "" : "; ") + applied[i];
+            }
+            if (applied.size() > 8) {
+                text += fmt::format("; and {} more", applied.size() - 8);
+            }
+            text += back ? ". All of it was rolled back." : ".";
+        } else if (it.task) {
+            text += " Nothing had been changed.";
+        } else if (back) {
+            text += " What it changed was rolled back.";
+        }
+        row(ThreadRowKind::Status, "stopped", std::move(text));
         break;
+    }
     case IterationStatus::Declined: row(ThreadRowKind::Status, "declined", "Declined. Nothing changed."); break;
     case IterationStatus::NoOutcome:
         row(ThreadRowKind::Status, "no-outcome",
             "Studio closed before this iteration finished, so its outcome was not recorded.");
         break;
     default: break;
+    }
+    return out;
+}
+
+
+std::vector<ThreadRow> liveRows(const Iteration& it, std::string_view finalText, bool* closingShown) {
+    if (closingShown != nullptr) {
+        *closingShown = false;
+    }
+    std::vector<ThreadRow> out;
+    if (!it.task) {
+        return out;
+    }
+    const bool back = rolledBack(it);
+    std::vector<LiveEvent> events = liveEventsOf(*it.task);
+    // The closing message is the journal's: when the last text block IS it, that block stands for it (the thread leaves
+    // the journal's copy out), in the place it was said, so the same words are never shown twice.
+    const std::string closing = trimmed(finalText);
+    if (!closing.empty() && closingShown != nullptr) {
+        for (std::size_t i = events.size(); i-- > 0;) {
+            if (events[i].text) {
+                *closingShown = trimmed(events[i].body) == closing;
+                break;
+            }
+        }
+    }
+    // Pass 2: rows. A long run of calls keeps its newest `kVisibleSteps` and says how many it folded.
+    std::size_t i = 0;
+    while (i < events.size()) {
+        if (events[i].text) {
+            ThreadRow r;
+            r.kind = ThreadRowKind::Orchestrator;
+            r.key = fmt::format("{}/live{}", it.id, events[i].index);
+            r.iteration = it.id;
+            r.n = it.n;
+            r.text = events[i].body;
+            out.push_back(std::move(r));
+            ++i;
+            continue;
+        }
+        std::size_t j = i;
+        while (j < events.size() && !events[j].text) {
+            ++j;
+        }
+        const std::size_t run = j - i;
+        std::size_t from = i;
+        if (run > kVisibleSteps) {
+            from = j - kVisibleSteps;
+            ThreadRow r;
+            r.kind = ThreadRowKind::Status;
+            r.key = fmt::format("{}/fold{}", it.id, events[i].index);
+            r.iteration = it.id;
+            r.n = it.n;
+            r.text = fmt::format("{} earlier step{}: Details > Steps", from - i, from - i == 1 ? "" : "s");
+            out.push_back(std::move(r));
+        }
+        for (std::size_t k = from; k < j; ++k) {
+            ThreadRow r;
+            r.kind = ThreadRowKind::Activity;
+            r.key = fmt::format("{}/step{}", it.id, events[k].index);
+            r.iteration = it.id;
+            r.n = it.n;
+            r.title = events[k].call.detail.empty() ? events[k].call.title : events[k].call.detail;
+            r.text = events[k].call.target;
+            r.running = events[k].running;
+            r.failed = events[k].failed;
+            r.undone = back && events[k].call.mutates && !events[k].failed && !events[k].running;
+            out.push_back(std::move(r));
+        }
+        i = j;
+    }
+    if (statusOf(it) == IterationStatus::Working) {
+        ThreadRow r;
+        r.kind = ThreadRowKind::Working;
+        r.key = it.id + "/working";
+        r.iteration = it.id;
+        r.n = it.n;
+        std::string now = "Waiting for the model";
+        for (std::size_t k = events.size(); k-- > 0;) {
+            if (!events[k].text && events[k].running) {
+                now = stepLine(events[k].call);
+                break;
+            }
+        }
+        const int calls = it.task->toolCallsSoFar();
+        r.text = fmt::format("Working: {} ({} step{}, {:.0f} s)", now, calls, calls == 1 ? "" : "s",
+                             it.task->elapsedSeconds());
+        out.push_back(std::move(r));
     }
     return out;
 }
@@ -246,6 +438,18 @@ std::vector<ThreadRow> buildThread(const ThreadInputs& in) {
             r.at = it.at;
             rows.push_back(std::move(r));
         }
+        bool closingShown = false;
+        {
+            std::string closing;
+            for (const app::JournalMessage& m : messages) {
+                if (m.iteration == it.id && m.role == "orchestrator") {
+                    closing = m.text;
+                }
+            }
+            for (ThreadRow& live : liveRows(it, closing, &closingShown)) {
+                rows.push_back(std::move(live));
+            }
+        }
         for (ThreadRow& card : systemCards(it, in.accountLabel)) {
             rows.push_back(std::move(card));
         }
@@ -264,7 +468,9 @@ std::vector<ThreadRow> buildThread(const ThreadInputs& in) {
         }
         for (const app::JournalMessage& m : messages) {
             if (m.iteration == it.id && m.role == "orchestrator") {
-                rows.push_back(messageRow(m, it.n));
+                if (!closingShown) {
+                    rows.push_back(messageRow(m, it.n));
+                }
                 placed.insert(m.id);
             }
         }
@@ -624,6 +830,11 @@ std::string conversationText(const std::vector<ThreadRow>& rows) {
         case ThreadRowKind::Orchestrator: out += "Orchestrator: " + row.text; break;
         case ThreadRowKind::Error: out += "Error: " + rowText(row); break;
         case ThreadRowKind::Status: out += "[" + row.text + "]"; break;
+        case ThreadRowKind::Activity:
+            out += "  - " + row.title + (row.text.empty() ? "" : ": " + row.text) +
+                   (row.failed ? " (failed)" : row.undone ? " (rolled back)" : "");
+            break;
+        case ThreadRowKind::Working: out += "[" + row.text + "]"; break;
         }
     }
     return out;

@@ -30,6 +30,47 @@ json refusal(ToolErrorCode code, std::string message, std::string recovery = {})
     return api::CallResult::refused(ToolError{code, std::move(message), std::move(recovery), nullptr}).toWire();
 }
 
+// A short subject for a call, for the thread's activity row: the first of the usual "which thing" arguments, then its
+// value when it is a scalar ("fog.color -> [1, 0.6, 0.3]"). Cut at 72 bytes on a character boundary.
+std::string callTarget(const json& arguments) {
+    if (!arguments.is_object()) {
+        return {};
+    }
+    const auto scalar = [](const json& v) -> std::string {
+        if (v.is_string()) {
+            return v.get<std::string>();
+        }
+        if (v.is_number() || v.is_boolean() || v.is_array()) {
+            return v.dump();
+        }
+        return {};
+    };
+    std::string what;
+    for (const char* key : {"path", "name", "id", "node", "target", "preset", "query", "key", "kind"}) {
+        if (const auto it = arguments.find(key); it != arguments.end()) {
+            what = scalar(*it);
+            if (!what.empty()) {
+                break;
+            }
+        }
+    }
+    if (const auto it = arguments.find("value"); it != arguments.end()) {
+        const std::string v = scalar(*it);
+        if (!v.empty()) {
+            what += (what.empty() ? "" : " -> ") + v;
+        }
+    }
+    constexpr std::size_t kMax = 72;
+    if (what.size() > kMax) {
+        std::size_t cut = kMax;
+        while (cut > 0 && (static_cast<unsigned char>(what[cut]) & 0xC0) == 0x80) {
+            --cut;
+        }
+        what = what.substr(0, cut) + "...";
+    }
+    return what;
+}
+
 } // namespace
 
 ToolRunner::ToolRunner(api::Session& session) : session_(&session) {
@@ -284,6 +325,8 @@ void ToolRunner::runOne(Pending& pending) {
         a.detail = definition != nullptr ? definition->definition.title : "unknown tool";
         a.iteration = turn_.load(std::memory_order_relaxed);
         a.agent = call.role;
+        a.target = callTarget(call.arguments);
+        a.mutates = definition != nullptr && definition->definition.annotations.mutatesProject;
         task->append(std::move(a));
     }
     const auto began = std::chrono::steady_clock::now();
@@ -305,6 +348,8 @@ void ToolRunner::runOne(Pending& pending) {
         a.success = success;
         a.iteration = turn_.load(std::memory_order_relaxed);
         a.agent = call.role;
+        a.target = callTarget(call.arguments);
+        a.mutates = definition != nullptr && definition->definition.annotations.mutatesProject;
         task->append(std::move(a));
     }
     if (!task->finished() && task->state() == TaskState::ExecutingTools) {

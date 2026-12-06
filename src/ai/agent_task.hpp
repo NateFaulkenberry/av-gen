@@ -124,6 +124,12 @@ struct Activity {
     std::string agent;
     // U-4: structured detail for the kinds that have one (Hold, Decision); null otherwise.
     nlohmann::json data;
+
+    // A tool call's short subject ("fog.color -> 0.8"), set on ToolStarted and ToolCompleted/ToolFailed so the thread
+    // can say what a step touched without parsing `detail`. Empty for the iteration's own steps.
+    std::string target;
+    // The tool changes the project (its annotation), so Stop's "what it had changed" list can name it.
+    bool mutates = false;
 };
 
 // ---- U-4: decisions and holds (ADR-2391) ---------------------------------------------------------------------------

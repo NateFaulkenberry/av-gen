@@ -552,14 +552,23 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
         task.setState(keep ? TaskState::Validating : TaskState::RollingBack);
         runner_->close(keep, d.outcome, "cancelled, so every change made by this task was undone together");
         claude->interrupt();
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
-        bool ended = false;
-        while (!ended && std::chrono::steady_clock::now() < deadline) {
+        // The child is done when it has EXITED, not when its turn's `result` arrived: a SIGINT makes `claude -p` end
+        // the turn and then exit a moment later (measured 2026-12-06: result at +0.05 s, exit 0 at +0.4 s). A message
+        // sent in that gap was written to a child that was leaving, and failed with "stopped before it answered". So
+        // after the result it gets 1.5 s to go, then its process group is stopped; the next message resumes either way.
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+        bool exited = false;
+        bool turnEnded = false;
+        while (!exited && std::chrono::steady_clock::now() < deadline) {
             if (auto e = claude->nextEvent(kPoll); e && e->child == launch) {
-                ended = e->kind == ClaudeSessionEvent::Kind::Exited || e->stream.kind == StreamKind::Result;
+                exited = e->kind == ClaudeSessionEvent::Kind::Exited;
+                if (!turnEnded && e->kind == ClaudeSessionEvent::Kind::Stream && e->stream.kind == StreamKind::Result) {
+                    turnEnded = true;
+                    deadline = std::min(deadline, std::chrono::steady_clock::now() + std::chrono::milliseconds{1500});
+                }
             }
         }
-        if (!ended) {
+        if (!exited) {
             claude->stop();
         }
         if (keep) {
