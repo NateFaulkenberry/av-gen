@@ -36,6 +36,22 @@ what it changed back), per resource, from the two documents the transaction alre
 | `files` | `{created, replaced, overwritten, deleted}`: commit, what the calls wrote; rollback, what it restored and deleted |
 | `jobs` | the jobs started inside the transaction (empty until jobs carry session-unique ids) |
 
+## Who did it (ADR-2405)
+
+Every call runs as an **actor**, `{role, delegation?}`. The session names it: a Studio session (`studio`, `studio-agent`)
+takes it from the in-process caller's `CallOptions::actor` (Studio's runner sets it from the attach ticket's role) and
+defaults to `person` and `assistant`; every other client (`json-rpc`, `mcp`, `cli`) is `<kind>:<name from initialize>`
+and `CallOptions::actor` is ignored for it. No tool argument can set it.
+
+- `transaction.begin`/`status` report `callLog`: one entry per call that changed, wrote or started something:
+  `{seq, tool, actor, ok, changes[{target, detail}], files[], job?}`.
+- `affected.attribution` (commit and rollback): `parameters` {path: actors}, `routes` [{route, actors}], `nodes`
+  {name: actors}, `files` {path: actors}, `jobs` {id: actors}. A target no call named is `["unattributed"]`.
+  `unnamedCalls` lists the mutating calls that named nothing (a tool without `changes`). A change target `"*"`
+  (`world.generate`) attributes every target to its call. A parameter of a node is named by a call's `nodes/<node>`.
+- A job's `provenance.actor` (so `output.list` items carry it); an imported asset's manifest entry `importedBy` (kept in the manifest; the result is the same on every transport)
+  `asset.import`'s result).
+
 It replaces level 2's `changedTargets`, which listed parameter values only: a transaction that added a route
 reported "0 parameter value(s) changed".
 

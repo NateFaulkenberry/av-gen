@@ -291,6 +291,10 @@ public:
     // The last observation this task's watch returned (its `observation` object), attached to a plan
     // that places items on events and carries none of its own.
     void setObservation(nlohmann::json observation) { observation_ = std::move(observation); }
+    // ADR-2405: who is making this call ({role, delegation}), set by the session from its own state and never from the
+    // call's arguments. Null for a bare context. A tool that records provenance (a job, an imported asset) reads it.
+    void setActor(nlohmann::json actor) { actor_ = std::move(actor); }
+    [[nodiscard]] const nlohmann::json& actor() const { return actor_; }
     [[nodiscard]] const nlohmann::json& observation() const { return observation_; }
     [[nodiscard]] PerformanceSnapshot performance() const {
         return performance_ ? performance_() : PerformanceSnapshot{};
@@ -338,6 +342,7 @@ private:
     CancelToken cancel_;
     api::PathPolicy paths_;
     api::Session* session_ = nullptr;
+    nlohmann::json actor_ = nullptr;
     SnapshotStore* snapshots_ = nullptr;
     std::vector<FileEvent> files_;
     std::vector<CallWarning> warnings_;

@@ -7930,6 +7930,9 @@
           "provenance": {
             "additionalProperties": true,
             "properties": {
+              "actor": {
+                "description": "ADR-2405: {role, delegation?}: who submitted the job (\"person\", \"assistant\", an attached role, or \"<client kind>:<client name>\"); null in a context no session made"
+              },
               "documents": {
                 "description": "{scene, project}: the content hashes document.get reports, at submit"
               },
@@ -8286,6 +8289,9 @@
           "provenance": {
             "additionalProperties": true,
             "properties": {
+              "actor": {
+                "description": "ADR-2405: {role, delegation?}: who submitted the job (\"person\", \"assistant\", an attached role, or \"<client kind>:<client name>\"); null in a context no session made"
+              },
               "documents": {
                 "description": "{scene, project}: the content hashes document.get reports, at submit"
               },
@@ -8459,6 +8465,9 @@
           "provenance": {
             "additionalProperties": true,
             "properties": {
+              "actor": {
+                "description": "ADR-2405: {role, delegation?}: who submitted the job (\"person\", \"assistant\", an attached role, or \"<client kind>:<client name>\"); null in a context no session made"
+              },
               "documents": {
                 "description": "{scene, project}: the content hashes document.get reports, at submit"
               },
@@ -8638,6 +8647,9 @@
           "provenance": {
             "additionalProperties": true,
             "properties": {
+              "actor": {
+                "description": "ADR-2405: {role, delegation?}: who submitted the job (\"person\", \"assistant\", an attached role, or \"<client kind>:<client name>\"); null in a context no session made"
+              },
               "documents": {
                 "description": "{scene, project}: the content hashes document.get reports, at submit"
               },
@@ -8817,6 +8829,9 @@
           "provenance": {
             "additionalProperties": true,
             "properties": {
+              "actor": {
+                "description": "ADR-2405: {role, delegation?}: who submitted the job (\"person\", \"assistant\", an attached role, or \"<client kind>:<client name>\"); null in a context no session made"
+              },
               "documents": {
                 "description": "{scene, project}: the content hashes document.get reports, at submit"
               },
@@ -9112,6 +9127,9 @@
                 "provenance": {
                   "additionalProperties": true,
                   "properties": {
+                    "actor": {
+                      "description": "ADR-2405: {role, delegation?}: who submitted the job (\"person\", \"assistant\", an attached role, or \"<client kind>:<client name>\"); null in a context no session made"
+                    },
                     "documents": {
                       "description": "{scene, project}: the content hashes document.get reports, at submit"
                     },

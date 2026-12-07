@@ -95,6 +95,27 @@ json ClientInfo::toJson() const {
     return json{{"kind", clientKindName(kind)}, {"name", name}, {"version", version}};
 }
 
+json Actor::toJson() const {
+    json j{{"role", role}};
+    if (!delegation.empty()) {
+        j["delegation"] = delegation;
+    }
+    return j;
+}
+
+Actor Session::effectiveActor(const CallOptions& options) const {
+    const ClientInfo c = client();
+    // Only a session the host made for Studio's own use may name an actor; a client of any other kind (JSON-RPC, MCP,
+    // CLI) is named from what it is and what it called itself, so no client can pass as Studio's agent.
+    if (isStudioClient(c.kind)) {
+        if (options.actor && !options.actor->role.empty()) {
+            return *options.actor;
+        }
+        return Actor{c.kind == ClientKind::Studio ? "person" : "assistant", {}};
+    }
+    return Actor{std::string(clientKindName(c.kind)) + ":" + c.name, {}};
+}
+
 json ToolAvailability::toJson(std::string_view name) const {
     json j{{"name", std::string(name)}, {"supported", supported}, {"available", available}, {"permitted", permitted}};
     if (!unavailableReason.empty()) {
@@ -638,6 +659,8 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
     ai::ToolContext ctx(engine);
     prepareContext(ctx, pathsNow());
     ctx.setCancelToken(options.cancel);
+    const Actor actor = effectiveActor(options);
+    ctx.setActor(actor.toJson());
     ctx.onProgress = options.onProgress;
     if (artifacts != nullptr) {
         ctx.setObservation(artifacts->observation);
@@ -693,6 +716,25 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
         }
     } else if (joined != nullptr) {
         ++joined->calls;
+        if (mutating || !out.changes.empty() || out.job) {
+            json entry{{"seq", joined->callLog.size() + 1}, {"tool", name}, {"actor", actor.toJson()}, {"ok", true}};
+            json changes = json::array();
+            for (const ai::ChangeRecord& c : out.changes) {
+                changes.push_back(json{{"target", c.target}, {"detail", c.detail}});
+            }
+            entry["changes"] = std::move(changes);
+            json files = json::array();
+            for (const ai::ToolContext::FileEvent& e : ctx.files()) {
+                if (e.kind != ai::ToolContext::FileEvent::Kind::Used) {
+                    files.push_back(e.path.string());
+                }
+            }
+            entry["files"] = std::move(files);
+            if (out.job) {
+                entry["job"] = *out.job;
+            }
+            joined->callLog.push_back(std::move(entry));
+        }
         if (a.mutatesProject) {
             // Bumped once, at commit. A call that moved the counters itself (a save inside the transaction
             // records everything before it) resets the debt to what came after it.
@@ -836,10 +878,101 @@ json Session::transactionJson(const OpenTransaction& t) const {
                 {"state", "open"},
                 {"partial", t.partial},
                 {"calls", t.calls},
+                {"callLog", t.callLog},
                 {"irreversible", t.irreversible},
                 {"createdFiles", t.files.createdFiles()},
                 {"rollbackPoint", t.rollbackPoint.empty() ? json(nullptr) : json(t.rollbackPoint)},
                 {"backedBy", std::string(sink_->kind())}};
+}
+
+// ADR-2405: for each target the transaction's `affected` names, the actors whose calls named it (in `changes`, `files` or
+// as a job), or ["unattributed"]. A route is matched by its target parameter; a node by its name appearing in a change
+// target ("nodes/<name>..." or "scene/nodes/<name>..." or the bare name). `unnamedCalls` lists the mutating calls that
+// named nothing at all: the candidates for a target left "unattributed".
+json Session::attribution(const json& affected, const json& callLog) {
+    const auto actorsFor = [&](const auto& matches) {
+        std::vector<std::string> roles;
+        for (const json& call : callLog) {
+            if (matches(call)) {
+                const std::string role = call.at("actor").value("role", std::string{});
+                if (std::find(roles.begin(), roles.end(), role) == roles.end()) {
+                    roles.push_back(role);
+                }
+            }
+        }
+        return roles.empty() ? json::array({"unattributed"}) : json(roles);
+    };
+    const auto named = [](const json& call, const std::function<bool(const std::string&)>& test) {
+        for (const json& c : call.at("changes")) {
+            const std::string target = c.value("target", std::string{});
+            if (target == "*" || test(target)) { // "*": a call that replaced the whole scene (world.generate)
+                return true;
+            }
+        }
+        return false;
+    };
+    const auto nodeMention = [](const std::string& target, const std::string& node) {
+        return target == node || target.find("nodes/" + node) != std::string::npos ||
+               target.find("/" + node + "/") != std::string::npos || target.starts_with(node + "/") ||
+               target.find("[" + node + "]") != std::string::npos;
+    };
+    json out{{"parameters", json::object()}, {"routes", json::array()}, {"nodes", json::object()},
+             {"files", json::object()},      {"jobs", json::object()},   {"unnamedCalls", json::array()}};
+    const json& params = affected.at("parameters");
+    for (const char* kind : {"changed", "added", "removed"}) {
+        for (const json& p : params.at(kind)) {
+            const std::string path = p.get<std::string>();
+            out["parameters"][path] = actorsFor([&](const json& call) {
+                // A parameter of a node the call created or deleted is named by "nodes/<node>".
+                const std::size_t first = path.starts_with("nodes/") ? 6 : 0;
+                const std::string node = path.substr(first, path.find('/', first) - first);
+                return named(call, [&](const std::string& t) { return t == path || t == "nodes/" + node; });
+            });
+        }
+    }
+    const json& routes = affected.at("routes");
+    for (const char* kind : {"changed", "added", "removed"}) {
+        for (const json& r : routes.at(kind)) {
+            const std::string target = r.value("target", std::string{});
+            out["routes"].push_back(json{{"route", r}, {"actors", actorsFor([&](const json& call) {
+                                                           return named(call, [&](const std::string& t) {
+                                                               return t == target;
+                                                           });
+                                                       })}});
+        }
+    }
+    const json& nodes = affected.at("nodes");
+    for (const char* kind : {"changed", "added", "removed"}) {
+        for (const json& n : nodes.at(kind)) {
+            const std::string name = n.get<std::string>();
+            out["nodes"][name] = actorsFor([&](const json& call) {
+                return named(call, [&](const std::string& t) { return nodeMention(t, name); });
+            });
+        }
+    }
+    const json& files = affected.at("files");
+    for (const char* kind : {"created", "replaced", "overwritten", "deleted"}) {
+        for (const json& f : files.at(kind)) {
+            const std::string path = f.is_string() ? f.get<std::string>() : f.dump();
+            out["files"][path] = actorsFor([&](const json& call) {
+                for (const json& cf : call.value("files", json::array())) {
+                    if (cf == f) {
+                        return true;
+                    }
+                }
+                return false;
+            });
+        }
+    }
+    for (const json& j : affected.at("jobs")) {
+        out["jobs"][j.get<std::string>()] = actorsFor([&](const json& call) { return call.value("job", std::string{}) == j.get<std::string>(); });
+    }
+    for (const json& call : callLog) {
+        if (call.at("changes").empty() && call.at("files").empty() && !call.contains("job")) {
+            out["unnamedCalls"].push_back(json{{"seq", call.at("seq")}, {"tool", call.at("tool")}, {"actor", call.at("actor")}});
+        }
+    }
+    return out;
 }
 
 ai::ToolResult Session::beginTransaction(const std::string& label) {
@@ -885,6 +1018,7 @@ ai::ToolResult Session::commitTransaction(const std::string& id) {
                              {"overwritten", t.files.unrestorable()},
                              {"deleted", json::array()}};
     affected["jobs"] = t.jobs;
+    affected["attribution"] = attribution(affected, t.callLog);
     const std::size_t changedCount = affected["parameters"]["changed"].size() + affected["parameters"]["added"].size() +
                                      affected["parameters"]["removed"].size();
     json out = transactionJson(t);
@@ -949,6 +1083,7 @@ ai::ToolResult Session::rollbackTransaction(const std::string& id) {
                              {"overwritten", json::array()},
                              {"deleted", files.deleted}};
     affected["jobs"] = t.jobs;
+    affected["attribution"] = attribution(affected, t.callLog);
     out["affected"] = std::move(affected);
     markTransactionJobs(t.jobs, "rolled-back");
     out["files"] = files.toJson();
