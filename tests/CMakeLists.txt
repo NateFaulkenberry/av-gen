@@ -185,6 +185,7 @@ target_sources(avgen_tests PRIVATE
     # ADR-2360 (C0.3): the Create frame's thread, results and Claude Code seam; the kit's image cache; the usage meter.
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/create_claude.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/create_thread_logic.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/workspace/create_decision_logic.cpp" # C1: decision cards and the show-hold card
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/create_results_logic.cpp"
     # C1: the result viewer's decisions and the review set's planner.
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/result_viewer_logic.cpp"

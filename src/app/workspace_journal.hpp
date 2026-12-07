@@ -162,6 +162,32 @@ struct JournalNote {
 };
 [[nodiscard]] bool knownNoteKind(std::string_view kind);
 [[nodiscard]] bool knownNoteStatus(std::string_view status);
+// U-4 (decision gates): a `decision` record, one question the engine asked the person and how it was closed. The
+// engine does not write the journal; Studio appends the control plane's `DecisionRecord` as one of these. Superseded by
+// id like a message.
+//   {"v":1,"type":"decision","id":"<iteration>/d1","iteration":"...","kind":"save_discard_cancel","prompt":"...",
+//    "tool":"project.close","options":[{"id":"save","label":"...","destructive":false},...],"default":"cancel",
+//    "answer":"cancel","answeredBy":"person","applied":false,"note":"","at":"..."}
+struct JournalDecisionOption {
+    std::string id;
+    std::string label;
+    bool destructive = false;
+};
+struct JournalDecision {
+    std::string id;
+    std::string iteration;
+    std::string kind;   // "save_discard_cancel" | "yes_no"
+    std::string prompt;
+    std::string tool;
+    std::vector<JournalDecisionOption> options;
+    std::string defaultOption;
+    std::string answer;     // an option id, or "stopped" / "cancelled"
+    std::string answeredBy; // "person" | "stop" | "engine"
+    bool applied = false;
+    std::string note;
+    std::string at;
+    nlohmann::json raw;
+};
 
 struct JournalReadReport {
     std::size_t lines = 0;          // non-empty lines seen
@@ -179,6 +205,7 @@ struct JournalState {
     std::optional<JournalSession> session;    // the last `session` record
     JournalReadReport report;
     std::vector<JournalNote> notes;           // C1: the notes, in the order each id first appeared (deleted ones too)
+    std::vector<JournalDecision> decisions;   // U-4: the closed decisions, in the order each id first appeared
     std::vector<JournalMessage> messages;     // C0.3: the thread's messages, in the order each id first appeared
     std::optional<JournalReviewSet> reviewSet; // C1: the last `reviewset` record
     std::vector<JournalReview> reviews;        // C1: one per iteration, in the order each first appeared
@@ -205,6 +232,9 @@ struct JournalState {
 // iteration's request and outcome (state, summary, error, what changed), oldest first, at most `cap` bytes: the oldest
 // are dropped first. Plain text; never a credential (the journal holds none).
 [[nodiscard]] std::string journalPrimer(const JournalState& journal, std::size_t cap = 8000);
+
+[[nodiscard]] nlohmann::json decisionRecord(const JournalDecision& decision);
+[[nodiscard]] std::optional<JournalDecision> parseDecision(const nlohmann::json& record);
 
 [[nodiscard]] nlohmann::json messageRecord(const JournalMessage& message);
 [[nodiscard]] std::optional<JournalMessage> parseMessage(const nlohmann::json& record);

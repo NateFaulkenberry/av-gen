@@ -2592,7 +2592,10 @@ int Application::runAiTask() {
     // `--capture-ui` photographs it -- rather than waiting out the deadline and cancelling it.
     const auto waiting = [&] { return task->state() == ai::TaskState::AwaitingApproval; };
     const auto paused = [&] { return task->state() == ai::TaskState::Paused; };
-    while (!task->finished() && !waiting() && !paused()) {
+    // A Held task (a decision or a show, U-4) waits for the person too: a batch run stops there and leaves it to the
+    // session, whose Create thread draws its card (`--capture-ui` photographs it).
+    const auto held = [&] { return task->state() == ai::TaskState::Held; };
+    while (!task->finished() && !waiting() && !paused() && !held()) {
         ai_->pump();
         const std::vector<ai::Activity> activities = task->activities();
         for (std::size_t i = reported; i < activities.size(); ++i) {
@@ -2614,6 +2617,11 @@ int Application::runAiTask() {
     ai_->pump();
     if (waiting()) {
         log::info("ai: a plan is proposed and waiting for approval; nothing has been changed");
+        return 0;
+    }
+    if (held()) {
+        log::info("ai: held for {}; nothing further runs until the person answers or stops it",
+                  task->hold() && task->hold()->reason == ai::TaskHold::Reason::Decision ? "a decision" : "a show");
         return 0;
     }
     if (paused()) {

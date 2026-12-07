@@ -1,0 +1,13 @@
+{
+  "turns": [
+    {
+      "text": "The drums stem is the one muddying the low end, so I will take it out of the mix.",
+      "toolCalls": [
+        {"id": "c1", "name": "audio.remove_stem", "arguments": {"key": "drums"}}
+      ]
+    },
+    {
+      "text": "Done."
+    }
+  ]
+}

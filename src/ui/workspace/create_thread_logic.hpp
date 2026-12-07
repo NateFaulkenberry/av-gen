@@ -19,6 +19,7 @@
 
 #include "app/workspace_journal.hpp"
 #include "ui/workspace/create_claude.hpp"
+#include "ui/workspace/create_decision_logic.hpp"
 #include "ui/workspace/create_logic.hpp"
 
 #include <chrono>
@@ -50,6 +51,8 @@ enum class ThreadRowKind : std::uint8_t {
     Waiting,      // a message kept for the orchestrator's next turn
     Activity,     // one tool call of the running (or finished) iteration: a compact row, `title` and `text`
     Working,      // the live "Working" row at the end of a running iteration
+    Decision,     // a closed decision: a compact row ("Discard your unsaved changes? You chose Cancel.")
+    Held,         // a Held task's card (U-4): a decision with its options, or the show hold; `card` says which
 };
 
 struct ThreadRow {
@@ -67,6 +70,8 @@ struct ThreadRow {
     bool running = false;
     bool failed = false;
     bool undone = false;
+    // Held: the card (its buttons are the plane's: answerDecision, resumeCurrentTask, stopCurrentTask).
+    HeldCard card;
 };
 
 // Per-iteration notices the view adds this run (an account switch). Keyed by iteration id.

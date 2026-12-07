@@ -187,3 +187,32 @@ and the Note tool works there.
   without the person asking, which is worse than none.
 - Tests: `tests/unit/test_notes_viewer_logic.cpp` (the mapping through zoom/pan/wipe/side by side, the gesture, the pointer
   rules, the hit tests).
+## Amendment (2026-12-07): decision cards and the show-hold card (C1)
+
+Built on the engine's decision gates (ADR-2391). A task the engine holds is Held, for a question or for a show; the Create
+frame draws what the person needs to settle it, in the thread, and the engine's own contract is unchanged.
+
+- **Status wording.** Held is the project's, not the account's, so it has its own words and no longer reads "Needs your
+  decision" (that stays the Director's plan): **Waiting for you** (a decision), **Held while the show runs**, **Show ended:
+  Resume?**. `IterationStatus` gains `HeldDecision`, `HeldShow` and `ShowEnded`, refined from `task->hold()`; the header chip,
+  the section marker and the status bar's agent item use them, and the writer guard still counts a Held task as holding the
+  writer. Approve and Reject stay for a Director plan only.
+- **The card.** One inline thread row (kind Held), built by `create_decision_logic` from `hold()` and the open decision: the
+  engine's prompt and option labels, verbatim; a destructive option drawn as destructive; the default (cancel or no) is the
+  first button and never a destructive one; no countdown, because there is no timeout. A decision's card wins when a show
+  also holds, with the line that an answer given during a show is recorded but not applied. The buttons are the plane's:
+  `answerDecision(id, option)`; `resumeCurrentTask()` on the show card once the show has ended (it is refused while the show
+  runs, and there is no override); and Stop as **Keep what it did** or **Undo now**, which during a show reads **Undo now
+  (the audience may see a stall)**. The header's Stop button on a Held task keeps under a running show and undoes
+  otherwise; the legacy AI panel draws no card, and its Cancel already stops a Held task.
+- **The journal.** The engine does not write it. `CreateModel` installs `ControlPlane::setDecisionSink`, queues each closed
+  `DecisionRecord` (the sink runs on any thread) and appends `{"v":1,"type":"decision","id","iteration","kind","prompt",
+  "tool","options","default","answer","answeredBy","applied","note","at"}` on the next frame; an older reader skips it as an
+  unknown type. `foldJournal` reads it (superseded by id, unknown fields kept), `IterationLog` keeps it on its iteration, and
+  the thread shows each closed decision as a compact row ("<prompt> You chose Cancel." / "Stopped before you answered." / "...
+  but it was not applied: <why>"), live or after the project is reopened.
+- **Lifecycle tools.** `setAgentMayChangeProject` stays false by default (the owner's call); the Save / Discard / Cancel card
+  is tested with a test-only flip.
+- **Capture.** A batch `--ai-script` run now stops at a Held task and leaves it to the session, as it does for a Director
+  proposal, so `--capture-ui` can photograph the card.
+- Tests: `tests/unit/test_create_decisions.cpp`, `[ui][decisions]`.

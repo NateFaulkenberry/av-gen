@@ -4,6 +4,7 @@
 #include "core/log.hpp"
 #include "ui/edit_history.hpp"
 #include "ui/workspace/create_claude.hpp"
+#include "ui/workspace/create_decision_logic.hpp"
 
 #include <fmt/format.h>
 
@@ -25,7 +26,7 @@ IterationStatus statusOf(ai::TaskState state, const ai::TaskOutcome& outcome) {
     case ai::TaskState::Cancelled: return IterationStatus::Stopped;
     case ai::TaskState::Rejected: return IterationStatus::Declined;
     case ai::TaskState::Paused: return IterationStatus::Paused;
-    case ai::TaskState::Held: return IterationStatus::NeedsDecision; // U-4: a decision or a show hold needs the person
+    case ai::TaskState::Held: return IterationStatus::HeldDecision; // U-4; the hold's reason refines it (statusOf(Iteration))
     default: break;
     }
     (void)outcome;
@@ -63,6 +64,9 @@ std::string_view statusLabel(IterationStatus status, bool rolledBack) {
     case IterationStatus::Declined: return "Declined, nothing changed";
     case IterationStatus::NoOutcome: return "No outcome recorded";
     case IterationStatus::Paused: return "Paused";
+    case IterationStatus::HeldDecision: return "Waiting for you";
+    case IterationStatus::HeldShow: return "Held while the show runs";
+    case IterationStatus::ShowEnded: return "Show ended: Resume?";
     }
     return {};
 }
@@ -77,13 +81,21 @@ std::string_view agentStateName(IterationStatus status, bool rolledBack) {
     case IterationStatus::Declined: return "cancelled";
     case IterationStatus::NoOutcome: return "failed";
     case IterationStatus::Paused: return "paused";
+    case IterationStatus::HeldDecision: return "awaiting decision";
+    case IterationStatus::HeldShow:
+    case IterationStatus::ShowEnded: return "held";
     }
     return "failed";
 }
 
 bool isTerminal(IterationStatus status) {
     return status != IterationStatus::Working && status != IterationStatus::NeedsDecision &&
-           status != IterationStatus::Paused;
+           status != IterationStatus::Paused && !isHeld(status);
+}
+
+bool isHeld(IterationStatus status) {
+    return status == IterationStatus::HeldDecision || status == IterationStatus::HeldShow ||
+           status == IterationStatus::ShowEnded;
 }
 
 std::string personMessageId(std::string_view iteration, std::size_t k) { return fmt::format("{}/p{}", iteration, k); }
@@ -140,8 +152,30 @@ void IterationLog::reset(app::JournalState journal, std::string runToken, std::s
         it.request = std::move(j.request);
         it.at = std::move(j.at);
         it.outcome = std::move(j.outcome);
+        for (const app::JournalDecision& d : journal.decisions) {
+            if (d.iteration == it.id) {
+                it.decisions.push_back(d);
+            }
+        }
         iterations_.push_back(std::move(it));
     }
+}
+
+bool IterationLog::addDecision(const app::JournalDecision& decision) {
+    for (Iteration& it : iterations_) {
+        if (it.id != decision.iteration) {
+            continue;
+        }
+        for (app::JournalDecision& d : it.decisions) {
+            if (d.id == decision.id) {
+                d = decision;
+                return true;
+            }
+        }
+        it.decisions.push_back(decision);
+        return true;
+    }
+    return false;
 }
 
 std::vector<nlohmann::json> IterationLog::sync(const std::vector<std::shared_ptr<ai::AgentTask>>& tasks,
@@ -263,6 +297,14 @@ IterationStatus statusOf(const Iteration& it) {
         if (!it.task->finished() && claude::pauseOf(*it.task)) {
             return IterationStatus::Paused;
         }
+        if (!it.task->finished() && it.task->state() == ai::TaskState::Held) {
+            if (const auto hold = it.task->hold()) {
+                if (hold->reason == ai::TaskHold::Reason::Decision) {
+                    return IterationStatus::HeldDecision;
+                }
+                return hold->showEnded ? IterationStatus::ShowEnded : IterationStatus::HeldShow;
+            }
+        }
         return statusOf(it.task->state(), {});
     }
     return statusFromJournal(it.outcome);
@@ -299,10 +341,14 @@ std::vector<studio::AgentTask> agentsProjection(const IterationLog& log) {
         t.label = fmt::format("#{} {}", i->n, i->request);
         t.state = std::string(agentStateName(s, rolledBack(*i)));
         t.agent = "Assistant";
-        t.needsYou = s == IterationStatus::NeedsDecision ? 1 : 0;
+        t.needsYou = (s == IterationStatus::NeedsDecision || s == IterationStatus::HeldDecision ||
+                      s == IterationStatus::ShowEnded)
+                         ? 1
+                         : 0;
         t.finished = isTerminal(s);
         t.phase = s == IterationStatus::NeedsDecision ? studio::AgentTask::Phase::Deciding
                   : s == IterationStatus::Paused      ? studio::AgentTask::Phase::Paused
+                  : isHeld(s)                         ? studio::AgentTask::Phase::Held
                                                       : studio::AgentTask::Phase::Working;
         if (!t.finished && i->task != nullptr) {
             t.step = currentStep(*i->task);
@@ -613,6 +659,7 @@ void CreateModel::update(std::chrono::system_clock::time_point now) {
         } else {
             if (plane != nullptr) {
                 write(log_.sync(plane->history(), at), journalFile_, journalWritable_); // the old project's last news
+                drainDecisions(at);
             }
             for (const Iteration* it : log_.unfinished()) {
                 pending_.push_back({it->task, it->id, journalFile_, journalWritable_});
@@ -635,6 +682,8 @@ void CreateModel::update(std::chrono::system_clock::time_point now) {
     if (plane != nullptr && sawProject_) {
         log_.setAccount(claude::activeAccount(*plane));
         write(log_.sync(plane->history(), at, now), journalFile_, journalWritable_);
+        installDecisionSink();
+        drainDecisions(at);
         // U-20: a `session` record whenever this project's Claude conversation (or the account it ran on) changes.
         if (const ai::ClaudeConversation c = plane->conversation();
             c.generation != sessionGeneration_ && !c.claudeSession.empty()) {
@@ -667,6 +716,42 @@ void CreateModel::update(std::chrono::system_clock::time_point now) {
     }
     settleNotes();
     store->setAgentTasks(agentsProjection(log_));
+}
+
+void CreateModel::installDecisionSink() {
+    if (plane == nullptr || sinkPlane_ == plane) {
+        return;
+    }
+    sinkPlane_ = plane;
+    plane->setDecisionSink([queue = decisions_](const ai::DecisionRecord& r) {
+        const std::lock_guard lock(queue->mutex);
+        queue->closed.push_back(r);
+    });
+}
+
+void CreateModel::drainDecisions(std::string_view at) {
+    std::vector<ai::DecisionRecord> closed;
+    {
+        const std::lock_guard lock(decisions_->mutex);
+        closed.swap(decisions_->closed);
+    }
+    for (const ai::DecisionRecord& r : closed) {
+        const std::string iteration = runToken_ + "/" + r.task;
+        if (log_.find(iteration) != nullptr) {
+            const app::JournalDecision d = journalDecisionFrom(r, iteration, runToken_, std::string(at));
+            (void)log_.addDecision(d);
+            write({app::decisionRecord(d)}, journalFile_, journalWritable_);
+            continue;
+        }
+        // An iteration of a project no longer open: its decision goes to its own journal.
+        for (const Pending& p : pending_) {
+            if (p.iterationId == iteration) {
+                write({app::decisionRecord(journalDecisionFrom(r, iteration, runToken_, std::string(at)))}, p.journal,
+                      p.writable);
+                break;
+            }
+        }
+    }
 }
 
 bool CreateModel::submit(std::vector<std::string> messages, std::chrono::system_clock::time_point now) {
