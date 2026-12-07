@@ -186,7 +186,7 @@ struct TaskHold {
 [[nodiscard]] const char* taskHoldReasonName(TaskHold::Reason reason);
 
 struct TaskLimits {
-    int maxIterations = 12;   // model turns: Claude Code's --max-turns
+    int maxIterations = 25;   // model turns: Claude Code's --max-turns
     int maxToolCalls = 64;
     double maxSeconds = 300.0;
 };
