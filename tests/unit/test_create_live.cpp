@@ -316,7 +316,8 @@ TEST_CASE("Create thread: a multi-change iteration shows several events over the
             maxRows = std::max(maxRows, rows.size());
         }
         // Stop is available at every moment of the run.
-        CHECK(stopGate(b.model.composerFacts(false)).enabled());
+        // (the task may end between the loop test and here; `finished` only ever goes one way)
+        CHECK((stopGate(b.model.composerFacts(false)).enabled() || task->finished()));
         std::this_thread::sleep_for(std::chrono::milliseconds{15});
     }
     b.frame();
