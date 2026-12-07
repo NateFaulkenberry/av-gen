@@ -499,6 +499,13 @@ bool CreateWorkspace::captureOpen(const std::string& what) {
         }
         return false;
     }
+    if (what.starts_with("create-viewer:")) {
+        if (const auto m = modeFromName(what.substr(14))) {
+            captureMode_ = *m;
+            return true;
+        }
+        return false;
+    }
     if (what.starts_with("create-send:")) {
         scriptedSends_.push_back(what.substr(12));
         return true;
@@ -547,6 +554,7 @@ void CreateWorkspace::update() {
         outputs_ = nlohmann::json();
         outputsKnown_ = false;
         outputsError_.clear();
+        viewer_.reset();
     }
     // A capture's scripted messages: each as the person's, once nothing runs.
     if (!scriptedSends_.empty()) {
@@ -559,6 +567,9 @@ void CreateWorkspace::update() {
     }
     nameIterationEdits();
     refreshResults(std::chrono::steady_clock::now());
+    if (client != nullptr && store != nullptr) {
+        reviewDriver_.tick(model_, *client, *store, now); // C1: the review set's renders, for a finished iteration
+    }
 }
 
 void CreateWorkspace::nameIterationEdits() {
@@ -1275,6 +1286,25 @@ void CreateWorkspace::drawResults() {
     }
     ImGui::AlignTextToFramePadding();
     heading("Results");
+    if (store != nullptr && store->session.projectOpen()) {
+        // C1: the review set. Every finished iteration renders its moments; this is the project's switch for it.
+        ImGui::SameLine();
+        bool on = model_.review().enabled();
+        if (ImGui::Checkbox("Review frames", &on)) {
+            model_.append(model_.review().setEnabled(on, app::journalTime(std::chrono::system_clock::now())));
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Render a few fixed moments after each iteration, so iterations compare like for like.");
+        }
+        const Iteration* newest = model_.log().newest();
+        if (newest != nullptr && newest->outcome && newest->outcome->state == "completed" &&
+            model_.review().reviewOf(newest->id) == nullptr && !model_.review().busy()) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Render now")) {
+                model_.review().requestRender(newest->id);
+            }
+        }
+    }
     {
         const float comboW = 150.0f;
         ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 8.0f, ImGui::GetWindowContentRegionMax().x - comboW));
@@ -1310,17 +1340,33 @@ void CreateWorkspace::drawResults() {
         ImGui::End();
         return;
     }
-    std::map<std::string, std::string> sources;
-    for (const session::JobEntry& j : store->jobs.jobs) {
-        sources[j.job.id] = j.source;
-    }
-    const std::vector<ResultGroup> groups =
-        groupResults(parseOutputs(outputs_), iterationWindows(model_.log()), filter_, sources);
-    if (groups.empty()) {
-        kit::emptyState(kit::icon::kRender,
-                        filter_ == ResultFilter::Everything ? "No results yet" : "Nothing matches this filter",
+    const std::vector<ResultGroup> everything = resultGroups(ResultFilter::Everything);
+    if (everything.empty()) {
+        kit::emptyState(kit::icon::kRender, "No results yet",
                         "The renders the orchestrator makes in each iteration appear here, newest first. Renders made "
                         "by hand show under Other results.");
+        ImGui::End();
+        return;
+    }
+    const std::vector<ResultGroup> groups = filter_ == ResultFilter::Everything ? everything : resultGroups(filter_);
+    // C1: the result viewer over the rail (single, A|B wipe, side by side, flip), once there is a still to show.
+    viewer_.images = viewerImages;
+    if (!pickable(everything).empty()) {
+        const float avail = ImGui::GetContentRegionAvail().y;
+        const float viewerH = std::clamp(avail * 0.62f, std::min(avail, 220.0f), std::max(220.0f, avail - 150.0f));
+        std::string note;
+        if (const Iteration* newest = model_.log().newest()) {
+            note = model_.review().whyNoReview(newest->id, ReviewDriver::factsOf(*store), model_.log());
+        }
+        viewer_.draw(everything, ImVec2(0.0f, viewerH), note);
+        if (captureMode_ && viewer_.state().mode != *captureMode_ && !viewer_.state().b.empty()) {
+            setMode(viewer_.state(), *captureMode_);
+            captureMode_.reset();
+        }
+        ImGui::Dummy(ImVec2(0.0f, 2.0f));
+    }
+    if (groups.empty()) {
+        muted("Nothing matches this filter.");
         ImGui::End();
         return;
     }
@@ -1348,6 +1394,15 @@ void CreateWorkspace::drawResults() {
     ImGui::End();
 }
 
+std::vector<ResultGroup> CreateWorkspace::resultGroups(ResultFilter filter) const {
+    std::map<std::string, std::string> sources;
+    for (const session::JobEntry& j : store->jobs.jobs) {
+        sources[j.job.id] = j.source;
+    }
+    return groupResults(parseOutputs(outputs_), iterationWindows(model_.log()), filter, sources,
+                        model_.review().attachments());
+}
+
 void CreateWorkspace::drawCard(const ResultCard& card, float width) {
     const Palette& p = palette();
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -1357,8 +1412,27 @@ void CreateWorkspace::drawCard(const ResultCard& card, float width) {
     const float cardH = thumbH + lineH * 2.0f + 10.0f;
     ImGui::InvisibleButton("##card", ImVec2(width, cardH));
     const bool hovered = ImGui::IsItemHovered();
+    // C1: a click shows the result in the viewer as A; Shift-click or the menu compares against it as B.
+    const bool isA = card.job == viewer_.state().a;
+    const bool isB = !viewer_.state().b.empty() && card.job == viewer_.state().b;
+    if (card.kind == ResultKind::Still && !card.image.empty() && card.present) {
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
+            (ImGui::GetIO().KeyShift ? pickB : pickA)(viewer_.state(), card.job);
+        }
+        if (ImGui::BeginPopupContextItem("##cardmenu")) {
+            if (ImGui::MenuItem("Show as A")) {
+                pickA(viewer_.state(), card.job);
+            }
+            if (ImGui::MenuItem("Compare against this (B)")) {
+                pickB(viewer_.state(), card.job);
+            }
+            ImGui::EndPopup();
+        }
+    }
     dl->AddRectFilled(at, ImVec2(at.x + width, at.y + cardH), p.raised, 4.0f);
-    dl->AddRect(at, ImVec2(at.x + width, at.y + cardH), hovered ? p.borderStrong : p.border, 4.0f);
+    dl->AddRect(at, ImVec2(at.x + width, at.y + cardH),
+                isA ? p.accent : isB ? p.agent : hovered ? p.borderStrong : p.border, 4.0f, 0,
+                isA || isB ? 2.0f : 1.0f);
     // The thumbnail: the output's own PNG, downscaled, letterboxed; its kind's icon until it is ready.
     const ImVec2 t0(at.x + 1.0f, at.y + 1.0f);
     const ImVec2 t1(at.x + width - 1.0f, at.y + thumbH);
@@ -1390,6 +1464,22 @@ void CreateWorkspace::drawCard(const ResultCard& card, float width) {
         const ImVec2 sz = ImGui::CalcTextSize(icon);
         dl->AddText(ImVec2((t0.x + t1.x - sz.x) * 0.5f, (t0.y + t1.y - sz.y) * 0.5f), p.textDisabled, icon);
     }
+    {
+        // The viewer's picks, and a result made from an earlier state of the scene.
+        const auto badge = [&](const char* text, ImU32 colour, ImVec2 corner, bool rightAligned) {
+            const ImVec2 sz = ImGui::CalcTextSize(text);
+            const float x = rightAligned ? corner.x - sz.x - 8.0f : corner.x;
+            dl->AddRectFilled(ImVec2(x, corner.y), ImVec2(x + sz.x + 8.0f, corner.y + sz.y + 2.0f),
+                              withAlpha(p.ground, 0.85f), 3.0f);
+            dl->AddText(ImVec2(x + 4.0f, corner.y + 1.0f), colour, text);
+        };
+        if (isA || isB) {
+            badge(isA ? "A" : "B", isA ? p.accent : p.agent, ImVec2(t1.x - 6.0f, t0.y + 6.0f), true);
+        }
+        if (card.older) {
+            badge("older version", p.warning, ImVec2(t0.x + 6.0f, t1.y - ImGui::GetTextLineHeight() - 6.0f), false);
+        }
+    }
     if (card.kind == ResultKind::Clip) {
         const char* badge = "\xe2\x96\xb6 Clip";
         const ImVec2 sz = ImGui::CalcTextSize(badge);
@@ -1413,7 +1503,9 @@ void CreateWorkspace::drawCard(const ResultCard& card, float width) {
             tip += "\n" + why;
         }
         tip += card.current ? "\nMade from the scene as it is now." : "\nMade from an earlier state of the scene.";
-        tip += "\nThe result viewer arrives in a later update.";
+        tip += card.kind == ResultKind::Still && card.present
+                   ? "\nClick to show it in the viewer as A; Shift-click to compare against it as B."
+                   : "\nClips open in the system player, not in the viewer.";
         ImGui::SetTooltip("%s", tip.c_str());
     }
 }

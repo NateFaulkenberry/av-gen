@@ -1454,6 +1454,7 @@ Application::~Application() {
     inspect_.reset(); // ADR-2365: it calls through the operator's client
     create_.reset();
     imageCache_.reset(); // ADR-2360: its texture before the device; its decode thread joined
+    viewerImageCache_.reset();
     projectUi_.reset(); // ADR-2272: it calls through the operator's client
     operatorPoller_.reset();
     operatorClient_.reset();
@@ -2073,8 +2074,21 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     if (imageCache_ != nullptr) {
         imageCache_->pump();
     }
+    if (viewerImageCache_ == nullptr && context_ != nullptr) {
+        // The result viewer's pictures: 1920 x 1080 slots (six in a 4096 atlas), so A, B and a few more stay resident.
+        ui::kit::ImageCache::Options viewerOptions;
+        viewerOptions.atlas = 4096;
+        viewerOptions.slotWidth = 1920;
+        viewerOptions.slotHeight = 1080;
+        viewerOptions.uploadsPerFrame = 2;
+        viewerImageCache_ = std::make_unique<ui::kit::ImageCache>(viewerOptions, ui::kit::makeGpuTextureSink(*context_));
+    }
+    if (viewerImageCache_ != nullptr) {
+        viewerImageCache_->pump();
+    }
     if (create_ != nullptr) {
         create_->images = imageCache_.get();
+        create_->viewerImages = viewerImageCache_.get();
         create_->update(); // every frame, whichever workspace shows: the journal, the agents slice, the project reset
         host.drawWorkspace = [this](ui::shell::WorkspaceId id, ImGuiID dockspace, bool rebuild) {
             if (id == ui::shell::WorkspaceId::Create) {

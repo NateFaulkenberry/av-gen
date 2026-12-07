@@ -106,6 +106,28 @@ nlohmann::json sessionRecord(const JournalSession& session) {
     return j;
 }
 
+nlohmann::json reviewSetRecord(const JournalReviewSet& set) {
+    nlohmann::json moments = nlohmann::json::array();
+    for (const JournalMoment& m : set.moments) {
+        moments.push_back({{"name", m.name}, {"time", m.time}});
+    }
+    return {{"v", kJournalVersion}, {"type", "reviewset"}, {"enabled", set.enabled}, {"moments", std::move(moments)},
+            {"at", set.at}};
+}
+
+nlohmann::json reviewRecord(const JournalReview& review) {
+    nlohmann::json jobs = nlohmann::json::array();
+    for (const JournalReviewJob& j : review.jobs) {
+        nlohmann::json e{{"moment", j.moment}, {"time", j.time}, {"job", j.job}, {"path", j.path}};
+        if (!j.error.empty()) {
+            e["error"] = j.error;
+        }
+        jobs.push_back(std::move(e));
+    }
+    return {{"v", kJournalVersion}, {"type", "review"}, {"iteration", review.iteration}, {"jobs", std::move(jobs)},
+            {"at", review.at}};
+}
+
 std::string journalPrimer(const JournalState& journal, std::size_t cap) {
     std::vector<std::string> entries;
     for (const JournalIteration& it : journal.iterations) {
@@ -309,6 +331,51 @@ JournalState foldJournal(std::string_view text) {
                 *existing = std::move(*m);
             } else {
                 state.messages.push_back(std::move(*m));
+            }
+            ++r.records;
+        } else if (type == "reviewset") {
+            JournalReviewSet set;
+            if (const auto e = j.find("enabled"); e != j.end() && e->is_boolean()) {
+                set.enabled = e->get<bool>();
+            }
+            if (const auto m = j.find("moments"); m != j.end() && m->is_array()) {
+                for (const nlohmann::json& e : *m) {
+                    if (e.is_object() && !stringOr(e, "name").empty() && e.contains("time") && e["time"].is_number()) {
+                        set.moments.push_back({stringOr(e, "name"), e["time"].get<double>()});
+                    }
+                }
+            }
+            set.at = stringOr(j, "at");
+            state.reviewSet = std::move(set);
+            ++r.records;
+        } else if (type == "review") {
+            JournalReview review;
+            review.iteration = stringOr(j, "iteration");
+            if (review.iteration.empty()) {
+                ++r.invalid;
+                continue;
+            }
+            if (const auto a = j.find("jobs"); a != j.end() && a->is_array()) {
+                for (const nlohmann::json& e : *a) {
+                    if (!e.is_object()) {
+                        continue;
+                    }
+                    JournalReviewJob rj;
+                    rj.moment = stringOr(e, "moment");
+                    rj.time = e.contains("time") && e["time"].is_number() ? e["time"].get<double>() : 0.0;
+                    rj.job = stringOr(e, "job");
+                    rj.path = stringOr(e, "path");
+                    rj.error = stringOr(e, "error");
+                    review.jobs.push_back(std::move(rj));
+                }
+            }
+            review.at = stringOr(j, "at");
+            auto existing = std::find_if(state.reviews.begin(), state.reviews.end(),
+                                         [&](const JournalReview& e) { return e.iteration == review.iteration; });
+            if (existing != state.reviews.end()) {
+                *existing = std::move(review);
+            } else {
+                state.reviews.push_back(std::move(review));
             }
             ++r.records;
         } else {

@@ -59,6 +59,12 @@ std::vector<ResultCard> parseOutputs(const nlohmann::json& result) {
             c.at = str(o, "finished");
         }
         c.manifest = str(o, "manifest");
+        if (const auto prov = o.find("provenance"); prov != o.end() && prov->is_object()) {
+            if (const auto r = prov->find("render"); r != prov->end() && r->is_object()) {
+                c.tier = str(*r, "tier");
+                c.history = str(*r, "history");
+            }
+        }
         if (const auto cur = o.find("current"); cur != o.end() && cur->is_boolean()) {
             c.current = cur->get<bool>();
         }
@@ -146,7 +152,8 @@ std::optional<ResultFilter> filterFromName(std::string_view name) {
 }
 
 std::vector<ResultGroup> groupResults(std::vector<ResultCard> cards, const std::vector<IterationWindow>& windows,
-                                      ResultFilter filter, const std::map<std::string, std::string>& sources) {
+                                      ResultFilter filter, const std::map<std::string, std::string>& sources,
+                                      const std::map<std::string, ResultAttachment>& attached) {
     // Newest iteration first, then Other results.
     std::vector<ResultGroup> groups;
     for (auto w = windows.rbegin(); w != windows.rend(); ++w) {
@@ -158,9 +165,20 @@ std::vector<ResultGroup> groupResults(std::vector<ResultCard> cards, const std::
             (filter == ResultFilter::Clips && c.kind != ResultKind::Clip)) {
             continue;
         }
+        c.older = !c.current;
         const auto made = parseIsoTime(c.at);
         const IterationWindow* owner = nullptr;
-        if (made) {
+        if (const auto a = attached.find(c.job); a != attached.end()) {
+            for (const IterationWindow& w : windows) {
+                if (w.id == a->second.iteration) {
+                    owner = &w;
+                    c.moment = a->second.moment;
+                    c.momentTime = a->second.time;
+                    c.title = a->second.moment;
+                }
+            }
+        }
+        if (owner == nullptr && made) {
             for (const IterationWindow& w : windows) {
                 if (owner == nullptr && *made >= w.from && (!w.to || *made <= *w.to)) {
                     // The earliest window that holds it: journal times are whole seconds, so an iteration's end and
@@ -198,6 +216,12 @@ std::vector<ResultGroup> groupResults(std::vector<ResultCard> cards, const std::
     groups.push_back(std::move(other));
     std::erase_if(groups, [](const ResultGroup& g) { return g.cards.empty(); });
     const auto newestFirst = [](const ResultCard& a, const ResultCard& b) {
+        if (a.review() != b.review()) {
+            return b.review(); // the iteration's own renders, then its review moments
+        }
+        if (a.review() && a.momentTime != b.momentTime) {
+            return a.momentTime < b.momentTime;
+        }
         const auto ta = parseIsoTime(a.at);
         const auto tb = parseIsoTime(b.at);
         if (ta && tb && *ta != *tb) {
