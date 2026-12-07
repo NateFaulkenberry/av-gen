@@ -1,7 +1,7 @@
 # ADR-2320: The assistant is a `StudioAgent` session, distinct from the person's `Studio` session
 
 - Status: Accepted (2026-11-29), eng/claude-attach (U-18; plan `114-studio-ui-overhaul/05-claude-accounts/PLAN.md` §2.3)
-- Code: `api/session.*` (`ClientKind::StudioAgent`, `isStudioClient`, `mayReceiveGrants`, `maySetPerformanceMode`,
+- Code: `api/session.*` (`ClientKind::StudioAgent`, `exemptFromLivePolicy` (ADR-2412; was `isStudioClient`), `mayReceiveGrants`, `maySetPerformanceMode`,
   `kPerformanceModeSetter`), `ai/control_plane.*` (`studioSessionOptions`), `app/application.*` (`initControlPlane`)
 - Tests: `tests/unit/test_api_attach.cpp` `[adr2320]`
 
@@ -56,5 +56,5 @@ trusting the client. A permission flag could be narrowed or widened by mistake a
 
 ## Revisit triggers
 
-- E5 lands: remove `StudioAgent` from `isStudioClient`'s live-policy exemption.
+- E5 landed (ADR-2412): `StudioAgent` is no longer exempt from the live policy; `isStudioClient` is replaced by `exemptFromLivePolicy`.
 - The performance-mode tool or U-2's grants land: they must call `maySetPerformanceMode` / `mayReceiveGrants`.
