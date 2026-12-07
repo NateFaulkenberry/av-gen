@@ -484,6 +484,87 @@ bool EditHistory::relabel(std::uint64_t state, std::string label) {
     return false;
 }
 
+bool EditHistory::setAuthor(std::uint64_t state, std::string author) {
+    for (std::size_t i = 0; i < undoIds_.size() && i < undo_.size(); ++i) {
+        if (undoIds_[i] == state) {
+            undo_[i].author = std::move(author);
+            return true;
+        }
+    }
+    for (std::size_t i = 0; i < redoIds_.size() && i < redo_.size(); ++i) {
+        if (redoIds_[i] == state) {
+            redo_[i].author = std::move(author);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool EditHistory::setAffected(std::uint64_t state, nlohmann::json affected) {
+    for (std::size_t i = 0; i < undoIds_.size() && i < undo_.size(); ++i) {
+        if (undoIds_[i] == state) {
+            undo_[i].affected = std::move(affected);
+            return true;
+        }
+    }
+    for (std::size_t i = 0; i < redoIds_.size() && i < redo_.size(); ++i) {
+        if (redoIds_[i] == state) {
+            redo_[i].affected = std::move(affected);
+            return true;
+        }
+    }
+    return false;
+}
+
+std::vector<EditHistory::Entry> EditHistory::undoEntries() const {
+    std::vector<Entry> out;
+    out.reserve(undo_.size());
+    for (std::size_t i = 0; i < undo_.size() && i < undoIds_.size(); ++i) {
+        out.push_back({undoIds_[i], &undo_[i], false});
+    }
+    return out;
+}
+
+std::vector<EditHistory::Entry> EditHistory::redoEntries() const {
+    // The redo stack is kept with the next-to-be-redone LAST (it is a stack); the list shows it first.
+    std::vector<Entry> out;
+    out.reserve(redo_.size());
+    for (std::size_t i = redo_.size(); i-- > 0;) {
+        if (i < redoIds_.size()) {
+            out.push_back({redoIds_[i], &redo_[i], true});
+        }
+    }
+    return out;
+}
+
+std::string authorLabel(const EditCommand& command) { return command.author.empty() ? std::string("You") : command.author; }
+
+nlohmann::json compactAffected(const nlohmann::json& affected, std::size_t cap) {
+    if (affected.is_array()) {
+        if (affected.size() <= cap) {
+            return affected;
+        }
+        nlohmann::json out = nlohmann::json::array();
+        for (std::size_t i = 0; i < cap; ++i) {
+            out.push_back(affected[i]);
+        }
+        return out;
+    }
+    if (!affected.is_object()) {
+        return affected;
+    }
+    nlohmann::json out = nlohmann::json::object();
+    for (const auto& [key, value] : affected.items()) {
+        if (value.is_array() && value.size() > cap) {
+            out[key] = compactAffected(value, cap);
+            out[key + "More"] = value.size() - cap; // "changedMore": 1180
+        } else {
+            out[key] = compactAffected(value, cap);
+        }
+    }
+    return out;
+}
+
 void EditHistory::trim() {
     if (capacity_ == 0) {
         return;

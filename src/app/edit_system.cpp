@@ -252,6 +252,19 @@ void EditSystem::attach(Engine* engine) {
 
 void EditSystem::clearHistory() { history_.clear(); }
 
+std::optional<std::uint64_t> EditSystem::savedState() const {
+    if (engine_ == nullptr) {
+        return std::nullopt;
+    }
+    const std::uint64_t saved = engine_->revisions().savedAt;
+    for (const auto& [state, revision] : stateRevisions_) {
+        if (revision == saved) {
+            return state;
+        }
+    }
+    return std::nullopt;
+}
+
 namespace {
 
 // A command that changes the composition's structure rather than only parameter values.

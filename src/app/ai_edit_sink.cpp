@@ -31,8 +31,15 @@ void EditHistoryTransactionSink::commit(const std::string& label) {
         return; // a task that changed nothing is not an edit, and must not leave an entry
     }
     log::info("ai: '{}' recorded as one undoable edit ({} thing(s))", label, command.touched());
+    command.author = author_;
     edits_->history().push(std::move(command));
     committedState_ = edits_->history().stateId();
+}
+
+void EditHistoryTransactionSink::noteAffected(const nlohmann::json& affected) {
+    if (committedState_ != 0) {
+        (void)edits_->history().setAffected(committedState_, ui::compactAffected(affected));
+    }
 }
 
 void EditHistoryTransactionSink::abort() {

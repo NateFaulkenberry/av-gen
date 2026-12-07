@@ -146,6 +146,10 @@ public:
     // only hands it to the host, which undoes the task through its history when that state is
     // still current. This is how "Undo this task" stops being a second undo mechanism.
     [[nodiscard]] virtual std::uint64_t committedEditState() const { return 0; }
+    // ADR-2406: what the transaction just committed changed, per resource (the `affected` block of the Session's
+    // `transaction.commit`), offered after `committedEditState` is read so a sink that records history can attach it to
+    // the entry it made. Called only when a commit succeeded; the default ignores it.
+    virtual void noteAffected(const nlohmann::json& /*affected*/) {}
     // The snapshot id an open group restores on abort, or empty when the sink keeps none (ADR-2153: a
     // transaction reports it, so `project.restore_snapshot` can reach the same point later).
     [[nodiscard]] virtual std::string rollbackPoint() const { return {}; }

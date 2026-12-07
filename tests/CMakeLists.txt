@@ -190,6 +190,14 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/ui/shell/usage_meter_logic.cpp"
     # ADR-2364..2369 (D1): Inspect's ImGui-free halves (the one selection's readers, the inspection model).
     ${AVGEN_UI_INSPECT_SOURCES})
+# ADR-2406 (Phase E): the property row's logic and Session halves, and Edit's ImGui-free models (parameter search,
+# the history list, the pointer-to-editor table and the Problems merge). Globbed for src/ui/edit/ so a file added there
+# is tested without touching this list; the row's drawing half (ui/kit/property_row.cpp) is not on it.
+file(GLOB AVGEN_UI_EDIT_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/ui/edit/*.cpp")
+target_sources(avgen_tests PRIVATE
+    ${AVGEN_UI_EDIT_SOURCES}
+    "${CMAKE_SOURCE_DIR}/src/ui/kit/property_row_logic.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/kit/row_session.cpp")
 target_link_libraries(avgen_tests PRIVATE avgen_core Catch2::Catch2WithMain)
 avgen_set_warnings(avgen_tests)
 # The stem-analysis fixture (stems-multichannel M1): generated into the build tree by tools/make_stem_fixture.py before

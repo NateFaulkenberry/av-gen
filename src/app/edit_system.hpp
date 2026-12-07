@@ -38,6 +38,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -222,6 +223,10 @@ public:
     // A project boundary: the old history describes a document that is gone, and undoing into it
     // would edit the new one. Changes no revision: the load that caused it already reset them.
     void clearHistory();
+    // The history state whose project revision is the one the last save recorded (ADR-2406: the history list's saved
+    // marker), or nullopt when none of the states this history remembers is the saved document (a save that came
+    // after an edit this history cannot vouch for, or no engine attached).
+    [[nodiscard]] std::optional<std::uint64_t> savedState() const;
 
 private:
     [[nodiscard]] EditContext* contextFor(EditAction action) const;
