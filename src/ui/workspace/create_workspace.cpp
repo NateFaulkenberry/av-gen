@@ -701,10 +701,11 @@ void CreateWorkspace::drawHeader(const LimitBanner& banner) {
     kit::chip("create-state", h.chip, withAlpha(role, 0.18f), role);
     ImGui::SameLine();
     const shell::GateContext ctx = gates ? gates() : shell::GateContext{};
-    // Right: Stop always; Approve and Reject only while a decision waits; Details.
+    // Right: Approve and Reject only while a decision waits; Copy chat; Details. Stop is the composer's button while
+    // an iteration runs (owner, 2026-12-07: the Send button becomes Stop, as in a chat app).
     const float pad = style.FramePadding.x * 2.0f;
-    float right = ImGui::CalcTextSize("Stop").x + ImGui::CalcTextSize("Details").x + ImGui::CalcTextSize("Copy chat").x +
-                  pad * 3.0f + style.ItemSpacing.x * 3.0f;
+    float right = ImGui::CalcTextSize("Details").x + ImGui::CalcTextSize("Copy chat").x + pad * 2.0f +
+                  style.ItemSpacing.x * 2.0f;
     if (h.decision) {
         right += ImGui::CalcTextSize("Approve").x + ImGui::CalcTextSize("Reject").x + pad * 2.0f +
                  style.ItemSpacing.x * 2.0f;
@@ -723,13 +724,6 @@ void CreateWorkspace::drawHeader(const LimitBanner& banner) {
         ImGui::SetTooltip("%s", line.c_str());
     }
     ImGui::SameLine(std::max(ImGui::GetCursorPosX(), endX));
-    if (commands != nullptr) {
-        if (const shell::Command* c = commands->find(cmd::kStop)) {
-            if (kit::gatedButton("Stop", commands->gateOf(*c, ctx))) {
-                (void)commands->invoke(cmd::kStop, ctx);
-            }
-        }
-    }
     if (h.decision && plane != nullptr) {
         const Iteration* it = model_.log().newest();
         const bool current = it != nullptr && it->task != nullptr && it->task == plane->currentTask();
@@ -1189,7 +1183,7 @@ void CreateWorkspace::drawComposer() {
         ImGui::PopStyleColor();
     }
     const shell::GateContext ctx = gates ? gates() : shell::GateContext{};
-    const float sendW = ImGui::CalcTextSize("Send").x + style.FramePadding.x * 2.0f;
+    const float sendW = std::max(ImGui::CalcTextSize("Send").x, ImGui::CalcTextSize("Stop").x) + style.FramePadding.x * 2.0f;
     const float h = ImGui::GetTextLineHeight() * 3.0f + style.FramePadding.y * 2.0f;
     // Attach (notes and results) arrives with notes (C1).
     ImGui::BeginGroup();
@@ -1236,7 +1230,17 @@ void CreateWorkspace::drawComposer() {
     ImGui::BeginGroup();
     ImGui::Dummy(ImVec2(0.0f, h - ImGui::GetFrameHeight() - style.ItemSpacing.y));
     if (commands != nullptr) {
-        if (const shell::Command* c = commands->find(cmd::kSend)) {
+        // While an iteration can be stopped and the box is empty, the button is Stop (a chat app's send/stop button).
+        // Typing turns it back into Send, which queues the message for the next turn; Enter always sends.
+        const shell::Command* stopCmd = commands->find(cmd::kStop);
+        const bool showStop = draft_[0] == '\0' && stopCmd != nullptr && commands->gateOf(*stopCmd, ctx).enabled();
+        if (showStop) {
+            ImGui::PushStyleColor(ImGuiCol_Button, p.accentMuted);
+            if (kit::gatedButton("Stop", commands->gateOf(*stopCmd, ctx), ImVec2(sendW, 0.0f))) {
+                (void)commands->invoke(cmd::kStop, ctx);
+            }
+            ImGui::PopStyleColor();
+        } else if (const shell::Command* c = commands->find(cmd::kSend)) {
             ImGui::PushStyleColor(ImGuiCol_Button, p.accentMuted);
             if (kit::gatedButton("Send", commands->gateOf(*c, ctx), ImVec2(sendW, 0.0f))) {
                 (void)commands->invoke(cmd::kSend, ctx);

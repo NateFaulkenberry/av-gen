@@ -59,7 +59,4 @@ struct GuardDecision {
 // as their gate.
 [[nodiscard]] std::string writerRefusal(const AgentsSlice& agents);
 
-// The banner across the workspace while a task holds the writer; empty when none does.
-[[nodiscard]] std::string writerBannerText(const AgentsSlice& agents);
-
 } // namespace avgen::ui::studio

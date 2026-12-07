@@ -126,3 +126,14 @@ within one field; ImGui cannot select across several. **Copy chat** remains for 
   drives Create on the real Claude Code through Studio's own launch setup with no person, and records a timestamped timeline
   (thread rows, steps, Stop, end, Undo, the parameters read back). `nameIterationEdits` and `composerSendText` moved from the
   view into `create_logic` so the harness and the view run the same code.
+
+## Amendment (2026-12-07): Stop is the composer's button; no writer banner
+
+The owner, after the live demo, made two changes:
+- **No writer banner.** The one-writer guard's banner with Stop came and went with every task, and moved the whole
+  window. It is gone. The status bar's agent item says Claude is working and opens Create, and a refused edit still
+  raises its notice.
+- **Send becomes Stop.** While an iteration can be stopped and the message box is empty, the composer's Send button
+  reads **Stop** and runs the same command (`create.stop`), as a chat app's send button does. Typing turns it back
+  into Send, which queues the message for the next turn as before; Enter always sends. The header no longer has its
+  own Stop, so nothing in the header changes width while a task runs.
