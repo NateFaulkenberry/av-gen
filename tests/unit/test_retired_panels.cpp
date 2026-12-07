@@ -39,6 +39,9 @@ TEST_CASE("The retired panels' files and symbols are gone from the tree", "[ui][
             if (!e.is_regular_file() || (ext != ".cpp" && ext != ".hpp" && ext != ".txt" && ext != ".mm")) {
                 continue;
             }
+            if (e.path().filename() == "test_retired_panels.cpp") {
+                continue; // it names the files it looks for
+            }
             ++files;
             const std::string text = read(e.path());
             for (const std::string& needle : needles) {
