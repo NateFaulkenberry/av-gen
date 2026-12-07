@@ -531,7 +531,7 @@ TEST_CASE("The write gate refuses every action that writes, and only those (C1, 
     CHECK(edits.execute(app::EditAction::Delete, engine)); // idle: free
     CHECK(edits.refusedWrites() == 0);
 
-    reason = "Claude is working. Stop to edit.";
+    reason = "Claude is working. Press Stop in Create to edit.";
     CHECK(edits.writeRefusal() == reason);
     for (const app::EditAction a : {app::EditAction::Undo, app::EditAction::Redo, app::EditAction::Cut,
                                     app::EditAction::Paste, app::EditAction::Duplicate, app::EditAction::Delete}) {

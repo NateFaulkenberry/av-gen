@@ -82,7 +82,7 @@ TEST_CASE("Working: every writing source is refused with the reason; reading, se
         const st::GuardDecision d = st::decide(s, working);
         CHECK_FALSE(d.allowed);
         CHECK_FALSE(static_cast<bool>(d));
-        CHECK(d.reason == "Claude is working. Stop to edit.");
+        CHECK(d.reason == "Claude is working. Press Stop in Create to edit.");
     }
     for (const st::EditSource s : kFree) {
         INFO(st::editSourceName(s));
@@ -143,7 +143,7 @@ TEST_CASE("The Session client refuses a mutating tool while the gate holds, and 
     const auto baseOf = [&] { return engine.params().find("orb/scale")->baseComponent(0); };
     const float before = baseOf();
 
-    reason = "Claude is working. Stop to edit.";
+    reason = "Claude is working. Press Stop in Create to edit.";
     bool called = false;
     us::CallSpec spec;
     spec.onDone = [&](const api::CallResult&) { called = true; };
