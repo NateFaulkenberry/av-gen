@@ -39,7 +39,7 @@ While an agent task can change the project, the person's own edits are refused. 
   the task; the state's words are never parsed.
 - **One decision, `ui/studio/write_guard.{hpp,cpp}`.** `decide(EditSource, AgentsSlice)` is pure: the sources that write
   (slider, inspector field, gizmo, undo and redo, edit commands, timeline, a mutating Session call) are refused with
-  "Claude is working. Stop to edit." (or the paused and held wording); reading, navigating, selecting, scrubbing, view
+  "Claude is working. Press Stop in Create to edit." (or the paused and held wording); reading, navigating, selecting, scrubbing, view
   changes, Save and Stop are never refused.
 - **Where it is enforced**, each place asking the same `writerRefusal`: `EditSystem::execute` (Undo, Redo, Cut, Paste,
   Duplicate, Delete, and so `jumpTo`; the menu gate says why); `SessionClient::call` (a `mutatesProject` tool completes
