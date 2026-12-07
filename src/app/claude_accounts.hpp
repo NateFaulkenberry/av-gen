@@ -57,7 +57,7 @@ struct AccountRecord {
 // U-20 (ADR-2322): the assistant's caps. Tool calls and wall time are the ToolRunner's; turns are Claude Code's
 // --max-turns. Mirrors `ai::TaskLimits` without depending on src/ai.
 struct AssistantLimits {
-    int maxIterations = 12;
+    int maxIterations = 25;
     int maxToolCalls = 64;
     double maxSeconds = 300.0;
     friend bool operator==(const AssistantLimits&, const AssistantLimits&) = default;

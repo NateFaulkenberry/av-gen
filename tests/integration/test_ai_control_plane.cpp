@@ -612,7 +612,7 @@ TEST_CASE("Claude settings carry the assistant's model, effort and limits, and r
     REQUIRE(defaults.has_value());
     CHECK(defaults->model == "opus");
     CHECK(defaults->effort == "high");
-    CHECK(defaults->limits.maxIterations == 12);
+    CHECK(defaults->limits.maxIterations == 25);
     for (const json& bad : {json{{"apiKey", "sk-test"}}, json{{"limits", json{{"oauthToken", "t"}}}}}) {
         const auto refused = app::claude::ClaudeSettings::fromJson(bad);
         REQUIRE_FALSE(refused.has_value());

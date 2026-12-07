@@ -109,7 +109,7 @@ TEST_CASE("The claude child: Studio's argv and environment, the project folder, 
     const auto argv = start.at("argv").get<std::vector<std::string>>();
     CHECK(fake::Rig::flag(argv, "--add-dir") == project.string());
     CHECK(fake::Rig::flag(argv, "--allowedTools") == "mcp__avgen__*,Read(" + project.string() + "/**)");
-    CHECK(fake::Rig::flag(argv, "--max-turns") == "12");
+    CHECK(fake::Rig::flag(argv, "--max-turns") == "25");
     for (const std::string& a : argv) {
         CHECK(a.find("AVGEN_ATTACH_TICKET") == std::string::npos);
     }
