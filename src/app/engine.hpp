@@ -1114,6 +1114,28 @@ public:
     // ADR-1632: the stem-set check against the current mix (its per-stem findings are also in each StemState::mix).
     [[nodiscard]] const audio::StemSetCheck& stemSetCheck() const { return stemSet_; }
 
+    // ---- the project document, block by block (ADR-2397, E1) ------------------------------------------------------
+    //
+    // The blocks `document.patch {document: "project"}` can write, each by the reader `loadProject` uses and the writer
+    // `projectDocument` uses (one function each, so a patch, a load, a save, a transaction's rollback and an undo cannot
+    // disagree about what a block is). A block's value is the JSON the project holds under its key; null is the block
+    // absent, which is the default and what a load of a document without it gives.
+    //
+    // Keys: live, feeds, assets.stems, assets.audio (`assets.audio` or `assets.audioClips`, an object holding either),
+    // transport, render, pathtrace, sequence, cameraShotSpans, effects, sources.
+    [[nodiscard]] static std::span<const std::string_view> patchableProjectBlocks();
+    // The directory a block's file references are relative to: the project's own, as `projectDocument` writes them.
+    [[nodiscard]] std::filesystem::path projectBlockDir() const;
+    // The block as a save writes it now.
+    [[nodiscard]] nlohmann::json projectBlock(std::string_view key) const;
+    // Document-only: reads `value` with the load's readers and says what is wrong with it. The load forgives a warning;
+    // this does not. Changes nothing.
+    [[nodiscard]] Result<void> checkProjectBlock(std::string_view key, const nlohmann::json& value) const;
+    // Checks every block, then installs them, in the order the load installs them. All or nothing: a block that fails to
+    // install puts the blocks already installed back, and the result says so. The blocks already differ from the
+    // project's (the caller compares); an unchanged block is a reinstall.
+    [[nodiscard]] Result<void> applyProjectBlocks(const std::map<std::string, nlohmann::json>& blocks);
+
     // ---- feeds (ADR-1580, ADR-1581) ---------------------------------------------------------------
     //
     // Which analysis source drives the beat clock and feeds each part of `response.*` (audio/feeds.hpp; saved as the
@@ -1838,6 +1860,15 @@ private:
     // ADR-1020: the Sonic Garden's setup (character spec, notes, timbre track) and the audio it analysed.
     std::shared_ptr<sonic::SonicSetup> sonic_;
     std::optional<LiveQualityStrategy> liveQualityStrategy_; // ADR-1084
+    // ADR-2397: the per-block writers and installers `projectDocument`, `loadProject` and the block API share.
+    [[nodiscard]] nlohmann::json liveBlockJson() const;
+    [[nodiscard]] nlohmann::json transportBlockJson() const;
+    void applyTransportBlock(const nlohmann::json* block);
+    [[nodiscard]] nlohmann::json audioAssetsJson(const std::filesystem::path& dir) const;
+    [[nodiscard]] nlohmann::json stemsJson(const std::filesystem::path& dir) const;
+    [[nodiscard]] nlohmann::json shotSpansJson() const;
+    [[nodiscard]] Result<void> applyProjectBlock(std::string_view key, const nlohmann::json& value);
+
     LiveProjectSettings liveSettings_;                        // ADR-1100
     std::uint64_t liveSettingsRevision_ = 0;
     std::uint64_t sonicRevision_ = 0;

@@ -61,9 +61,36 @@ std::map<std::string, std::string> captureParents(Engine& engine) {
     return out;
 }
 
+constexpr std::string_view kCapturedBlocks[] = {"live",      "feeds",           "assets.stems", "assets.audio",
+                                                "transport", "render",          "pathtrace",    "cameraShotSpans"};
+
 } // namespace
 
+std::span<const std::string_view> capturedProjectBlocks() { return kCapturedBlocks; }
+
+std::string_view recordMeasuring(std::string_view block) {
+    if (block == "sequence") {
+        return "timeline";
+    }
+    if (block == "effects") {
+        return "effects";
+    }
+    if (block == "sources") {
+        return "automation";
+    }
+    for (const std::string_view captured : kCapturedBlocks) {
+        if (captured == block) {
+            return "blocks";
+        }
+    }
+    return {};
+}
+
 void EditCapture::begin(Engine& engine) {
+    blocks_.clear();
+    for (const std::string_view key : kCapturedBlocks) {
+        blocks_.emplace(std::string(key), engine.projectBlock(key));
+    }
     bases_ = captureBases(engine);
     sequence_ = engine.sequence();
     sequenceJson_ = sequence_.toJson();
@@ -91,6 +118,7 @@ void EditCapture::begin(Engine& engine) {
 void EditCapture::cancel() {
     open_ = false;
     bases_.clear();
+    blocks_.clear();
     unrecoverable_.clear();
 }
 
@@ -220,6 +248,22 @@ ui::EditCommand EditCapture::finish(Engine& engine, std::string label) {
             command.automation->sourcesBefore = std::move(sources_);
             command.automation->sourcesAfter = sourcesNow;
         }
+    }
+
+    // ---- the project blocks (ADR-2397, U-14) ----------------------------------------------------------------------
+    {
+        auto change = std::make_unique<ui::ProjectBlocksChange>();
+        for (auto& [key, was] : blocks_) {
+            nlohmann::json now = engine.projectBlock(key);
+            if (now != was) {
+                change->before.emplace(key, std::move(was));
+                change->after.emplace(key, std::move(now));
+            }
+        }
+        if (!change->after.empty()) {
+            command.blocks = std::move(change);
+        }
+        blocks_.clear();
     }
 
     // ---- parameter bases, last: only paths that existed at both ends ---------------------------

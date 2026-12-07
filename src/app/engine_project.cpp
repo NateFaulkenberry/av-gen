@@ -7,6 +7,7 @@
 #include "api/version.hpp"
 #include "audio/capture_coreaudio.hpp"
 #include "app/project_paths.hpp"
+#include "app/source_document.hpp"
 
 #include "scene/authored_cut.hpp"
 
@@ -485,6 +486,80 @@ TransportBlock readTransport(const nlohmann::json& block) {
     return out;
 }
 
+// ADR-1084, ADR-1100: the project's `live` block, as the load reads it. Every problem goes to `warn` and the field is
+// left unset; `loadProject` forgives them (a project opens), `document.patch` refuses them (ADR-2397).
+struct LiveBlock {
+    LiveProjectSettings settings;
+    std::optional<LiveQualityStrategy> strategy;
+};
+
+LiveBlock readLiveBlock(const nlohmann::json* live, const std::function<void(std::string)>& warn) {
+    LiveBlock out;
+    if (live == nullptr) {
+        return out;
+    }
+    if (!live->is_object()) {
+        warn("live: must be an object");
+        return out;
+    }
+    LiveProjectSettings& ls = out.settings;
+    if (live->contains("targetFps")) {
+        // ADR-1360: named rather than silently ignored, so a project written before it says why its number
+        // no longer applies.
+        warn("live.targetFps is no longer read: the Live panel's Target is the one live frame-rate target "
+             "for every scene (ADR-1360)");
+    }
+    if (const auto v = live->find("profile"); v != live->end()) {
+        const auto p = v->is_string() ? qualityProfileFromToken(v->get<std::string>()) : std::nullopt;
+        if (p) {
+            ls.profile = *p;
+        } else {
+            warn("live.profile must be quality, balanced or performance");
+        }
+    }
+    if (const auto v = live->find("minimumLevel"); v != live->end()) {
+        const auto l = v->is_string() ? liveQualityLevelFromToken(v->get<std::string>()) : std::nullopt;
+        if (l) {
+            ls.minimumLevel = *l;
+        } else {
+            warn("live.minimumLevel must be ultra, high, medium, low or emergency");
+        }
+    }
+    if (const auto v = live->find("priority"); v != live->end()) {
+        std::vector<std::string> groups;
+        if (v->is_array()) {
+            for (const auto& g : *v) {
+                groups.push_back(g.is_string() ? g.get<std::string>() : std::string("?"));
+            }
+        }
+        std::string error;
+        if (v->is_array() && ladderFromPriority(groups, error)) {
+            ls.priority = std::move(groups);
+        } else {
+            warn("live.priority: " + (error.empty() ? std::string("must be an array of group names") : error));
+        }
+    }
+    if (const auto v = live->find("overrides"); v != live->end()) {
+        std::string error;
+        if (auto c = ceilingFromJsonText(v->dump(), error)) {
+            ls.overrides = *c;
+        } else {
+            warn("live.overrides: " + error);
+        }
+    }
+    if (const auto hint = live->find("qualityStrategy"); hint != live->end()) {
+        const std::string token = hint->is_string() ? hint->get<std::string>() : std::string{};
+        if (const auto strategy = liveQualityStrategyFromToken(token)) {
+            out.strategy = *strategy;
+        } else {
+            warn(fmt::format("live.qualityStrategy '{}' is not one of resolution_first, balanced, effects_first; "
+                             "using balanced",
+                             token));
+        }
+    }
+    return out;
+}
+
 // The top-level keys that only mean something against the project's own scene: written by `projectDocument` only
 // while that scene is loaded, so a scene that did not resolve keeps them as the document had them.
 constexpr std::string_view kSceneOwnedKeys[] = {"sceneNodes", "heroes", "effects", "lights", "cameraDirection",
@@ -651,6 +726,118 @@ Result<void> preflightProject(const nlohmann::json& doc) try {
 // unsaved-changes check at ADR-440 compares against it. One function, so a save and a dirty
 // check cannot disagree about what the project is.
 
+// The `live` block, each field only when the project stated it (an unstated hint stays unstated, so the default can
+// move without rewriting every project that never chose); null when it states nothing.
+nlohmann::json Engine::liveBlockJson() const {
+    nlohmann::json live = nlohmann::json::object();
+    if (liveQualityStrategy_) {
+        live["qualityStrategy"] = std::string(liveQualityStrategyToken(*liveQualityStrategy_));
+    }
+    if (liveSettings_.profile) {
+        live["profile"] = std::string(qualityProfileToken(*liveSettings_.profile));
+    }
+    if (liveSettings_.minimumLevel) {
+        live["minimumLevel"] = std::string(liveQualityLevelToken(*liveSettings_.minimumLevel));
+    }
+    if (!liveSettings_.priority.empty()) {
+        live["priority"] = liveSettings_.priority;
+    }
+    if (liveSettings_.overrides) {
+        live["overrides"] = nlohmann::json::parse(ceilingJsonText(*liveSettings_.overrides));
+    }
+    return live.empty() ? nlohmann::json() : live;
+}
+
+// The transport's persistent half: the loop only when one was set, and the artist's tempo (only the artist's -- a
+// detected or embedded tempo is recomputed, and persisting it would make a measurement look like a decision). The
+// playing state, the position and the rate are how you are working, not what the piece is. Null when empty.
+nlohmann::json Engine::transportBlockJson() const {
+    nlohmann::json block = nlohmann::json::object();
+    if (const TransportLoop& loop = transport_.loop(); loop.enabled || loop.endSeconds > loop.startSeconds) {
+        block["loop"] = {{"enabled", loop.enabled}, {"start", loop.startSeconds}, {"end", loop.endSeconds}};
+    }
+    if (tempoOverride_.available) {
+        block["tempo"] = {{"bpm", tempoOverride_.bpm}, {"source", audio::tempoProvenanceToken(tempoOverride_.source)}};
+        if (beatAnchor_) {
+            block["tempo"]["anchor"] = *beatAnchor_; // ADR-1783: the marked beat
+        }
+    }
+    return block.empty() ? nlohmann::json() : block;
+}
+
+// `assets.audio` (one plain clip) or `assets.audioClips` (anything richer), never both; empty when no audio is loaded.
+// One plain clip is written as it always was -- a single reference -- so every project made before arrangements existed
+// round-trips byte for byte; two places naming the audio is two places to disagree about it.
+nlohmann::json Engine::audioAssetsJson(const std::filesystem::path& dir) const {
+    nlohmann::json assets = nlohmann::json::object();
+    const bool plainSingle =
+        audioClips_.size() == 1 && audioClips_.front() == audio::AudioClip{audioClips_.front().file};
+    if (plainSingle && !audioPath_.empty()) {
+        assets["audio"] = assetRefJson(audioPath_, dir);
+    } else if (!audioClips_.empty()) {
+        nlohmann::json list = nlohmann::json::array();
+        for (const audio::AudioClip& clip : audioClips_) {
+            nlohmann::json item = nlohmann::json::object();
+            item["file"] = keptFileRef(clip.file, dir); // ADR-2164: a missing clip as it was written
+            // Only what differs from the default, so a clip that was merely dropped on the timeline
+            // reads as one line rather than as eight fields of zero.
+            if (clip.startSeconds != 0.0) item["start"] = clip.startSeconds;
+            if (clip.inSeconds != 0.0) item["in"] = clip.inSeconds;
+            if (clip.durationSeconds != 0.0) item["duration"] = clip.durationSeconds;
+            if (clip.gain != 1.0f) item["gain"] = clip.gain;
+            if (clip.fadeInSeconds != 0.0) item["fadeIn"] = clip.fadeInSeconds;
+            if (clip.fadeOutSeconds != 0.0) item["fadeOut"] = clip.fadeOutSeconds;
+            if (!clip.enabled) item["enabled"] = false;
+            if (!clip.name.empty()) item["name"] = clip.name;
+            list.push_back(std::move(item));
+        }
+        assets["audioClips"] = std::move(list);
+    }
+    return assets;
+}
+
+// `assets.stems` (ADR-1520): analysis-only files, never part of the arrangement; null when there are none.
+nlohmann::json Engine::stemsJson(const std::filesystem::path& dir) const {
+    if (stems_.empty()) {
+        return nlohmann::json();
+    }
+        nlohmann::json list = nlohmann::json::array();
+        for (const StemState& stem : stems_) {
+            nlohmann::json item = nlohmann::json::object();
+            item["key"] = stem.source.key;
+            item["label"] = stem.source.label;
+            item["file"] = keptFileRef(stem.source.file, dir); // ADR-2164
+            if (stem.source.offsetSeconds != 0.0) item["offset"] = stem.source.offsetSeconds;
+            if (stem.source.role != audio::SourceRole::Other) item["role"] = audio::sourceRoleName(stem.source.role); // ADR-1630
+            if (stem.source.gainDb != 0.0f) item["gainDb"] = stem.source.gainDb; // ADR-1582
+            list.push_back(std::move(item));
+        }
+        return list;
+}
+
+// The director's cut as `cameraShotSpans` (ADR-207); null when there is none.
+nlohmann::json Engine::shotSpansJson() const {
+    if (shotSpans_.empty()) {
+        return nlohmann::json();
+    }
+    nlohmann::json spans = nlohmann::json::array();
+    for (const world::ShotSpan& span : shotSpans_) {
+        nlohmann::json entry{{"start", span.start},
+                             {"end", span.end},
+                             {"travel", span.travel},
+                             {"spotlight", span.spotlight},
+                             {"subject", span.subject},
+                             {"subjectPosition", {span.subjectPosition.x, span.subjectPosition.y, span.subjectPosition.z}},
+                             {"subjectRadius", span.subjectRadius}};
+        if (!span.handoff.empty()) {
+            entry["handoff"] = span.handoff;
+            entry["handoffPosition"] = {span.handoffPosition.x, span.handoffPosition.y, span.handoffPosition.z};
+        }
+        spans.push_back(std::move(entry));
+    }
+    return spans;
+}
+
 nlohmann::json Engine::projectDocument(const std::filesystem::path& path) { return projectDocumentImpl(path, false); }
 
 nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bool forCopy) {
@@ -776,24 +963,7 @@ nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bo
     // *project document*, so anything the director left only in memory is a cut the render does not
     // have. Without this the beam and the pulse were correct in the window and absent from every
     // frame anybody exported.
-    if (!shotSpans_.empty()) {
-        nlohmann::json spans = nlohmann::json::array();
-        for (const world::ShotSpan& span : shotSpans_) {
-            nlohmann::json entry{{"start", span.start},
-                                 {"end", span.end},
-                                 {"travel", span.travel},
-                                 {"spotlight", span.spotlight},
-                                 {"subject", span.subject},
-                                 {"subjectPosition",
-                                  {span.subjectPosition.x, span.subjectPosition.y, span.subjectPosition.z}},
-                                 {"subjectRadius", span.subjectRadius}};
-            if (!span.handoff.empty()) {
-                entry["handoff"] = span.handoff;
-                entry["handoffPosition"] = {span.handoffPosition.x, span.handoffPosition.y,
-                                            span.handoffPosition.z};
-            }
-            spans.push_back(std::move(entry));
-        }
+    if (nlohmann::json spans = shotSpansJson(); !spans.is_null()) {
         doc["cameraShotSpans"] = std::move(spans);
     }
     // ADR-582: a cut whose owner took the camera back is parked, not gone. The spans above are
@@ -1150,28 +1320,10 @@ nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bo
     // that is only emitted when it differs from the default is a writer gated on its own
     // subject, which is the half of ADR-350's defect that survived the first fix of it.
     doc["pathtrace"] = pathTrace_.toJson();
-    // The transport's persistent half (ADR-102). Additively, and only when there is something to
-    // say: a project that never set a loop gains no key, so files written before this round-trip
-    // unchanged. The playing state, the position and the playback rate are deliberately *not* here
-    // -- they are how you are working, not what the piece is.
-    if (const TransportLoop& loop = transport_.loop();
-        loop.enabled || loop.endSeconds > loop.startSeconds) {
-        doc["transport"] = {{"loop",
-                             {{"enabled", loop.enabled},
-                              {"start", loop.startSeconds},
-                              {"end", loop.endSeconds}}}};
-    }
-    // The artist's tempo, and only the artist's (ADR-394). A detected tempo is not written --
-    // re-analysing produces it again, and persisting it would make a measurement look like a
-    // decision. An embedded tempo is not written either: it lives in the audio file, and writing a
-    // stale copy here would outlive the file being replaced. What must survive a save is the one
-    // thing nothing can recompute: that a person chose this number.
-    if (tempoOverride_.available) {
-        doc["transport"]["tempo"] = {{"bpm", tempoOverride_.bpm},
-                                     {"source", audio::tempoProvenanceToken(tempoOverride_.source)}};
-        if (beatAnchor_) {
-            doc["transport"]["tempo"]["anchor"] = *beatAnchor_; // ADR-1783: the marked beat
-        }
+    // The transport's persistent half (ADR-102) and the artist's tempo (ADR-394, ADR-1783), only when there is
+    // something to say (`transportBlockJson`).
+    if (nlohmann::json transport = transportBlockJson(); !transport.is_null()) {
+        doc["transport"] = std::move(transport);
     }
     // ADR-1580/1581: the feeds, only when one is set.
     if (nlohmann::json feeds = feeds_.toJson(); !feeds.empty()) {
@@ -1190,23 +1342,9 @@ nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bo
         }
         doc["sonic"] = std::move(block);
     }
-    // ADR-1084: the live quality hint, when the project stated one (an unstated hint stays unstated,
-    // so the default can move without rewriting every project that never chose).
-    if (liveQualityStrategy_) {
-        doc["live"]["qualityStrategy"] = std::string(liveQualityStrategyToken(*liveQualityStrategy_));
-    }
-    // ADR-1100: the rest of the live block, each field only when stated.
-    if (liveSettings_.profile) {
-        doc["live"]["profile"] = std::string(qualityProfileToken(*liveSettings_.profile));
-    }
-    if (liveSettings_.minimumLevel) {
-        doc["live"]["minimumLevel"] = std::string(liveQualityLevelToken(*liveSettings_.minimumLevel));
-    }
-    if (!liveSettings_.priority.empty()) {
-        doc["live"]["priority"] = liveSettings_.priority;
-    }
-    if (liveSettings_.overrides) {
-        doc["live"]["overrides"] = nlohmann::json::parse(ceilingJsonText(*liveSettings_.overrides));
+    // ADR-1084, ADR-1100: the live block, each field only when stated (`liveBlockJson`).
+    if (nlohmann::json live = liveBlockJson(); !live.is_null()) {
+        doc["live"] = std::move(live);
     }
     // ADR-2133: only what differs from the defaults, so a project that never touched live control carries no listener
     // settings at all -- and never the interface OSC listens on, which is this machine's choice, not the file's.
@@ -1230,43 +1368,11 @@ nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bo
     // project made before arrangements existed round-trips byte for byte. Anything richer is a clip
     // list instead, and the two are never both present: two places naming the audio is two places to
     // disagree about it.
-    const bool plainSingle =
-        audioClips_.size() == 1 && audioClips_.front() == audio::AudioClip{audioClips_.front().file};
-    if (plainSingle && !audioPath_.empty()) {
-        assets["audio"] = assetRefJson(audioPath_, dir);
-    } else if (!audioClips_.empty()) {
-        nlohmann::json list = nlohmann::json::array();
-        for (const audio::AudioClip& clip : audioClips_) {
-            nlohmann::json item = nlohmann::json::object();
-            item["file"] = keptFileRef(clip.file, dir); // ADR-2164: a missing clip as it was written
-            // Only what differs from the default, so a clip that was merely dropped on the timeline
-            // reads as one line rather than as eight fields of zero.
-            if (clip.startSeconds != 0.0) item["start"] = clip.startSeconds;
-            if (clip.inSeconds != 0.0) item["in"] = clip.inSeconds;
-            if (clip.durationSeconds != 0.0) item["duration"] = clip.durationSeconds;
-            if (clip.gain != 1.0f) item["gain"] = clip.gain;
-            if (clip.fadeInSeconds != 0.0) item["fadeIn"] = clip.fadeInSeconds;
-            if (clip.fadeOutSeconds != 0.0) item["fadeOut"] = clip.fadeOutSeconds;
-            if (!clip.enabled) item["enabled"] = false;
-            if (!clip.name.empty()) item["name"] = clip.name;
-            list.push_back(std::move(item));
-        }
-        assets["audioClips"] = std::move(list);
+    for (auto& [key, value] : audioAssetsJson(dir).items()) {
+        assets[key] = std::move(value);
     }
-    if (!stems_.empty()) {
-        // ADR-1520: analysis-only files, never part of the arrangement above.
-        nlohmann::json list = nlohmann::json::array();
-        for (const StemState& stem : stems_) {
-            nlohmann::json item = nlohmann::json::object();
-            item["key"] = stem.source.key;
-            item["label"] = stem.source.label;
-            item["file"] = keptFileRef(stem.source.file, dir); // ADR-2164
-            if (stem.source.offsetSeconds != 0.0) item["offset"] = stem.source.offsetSeconds;
-            if (stem.source.role != audio::SourceRole::Other) item["role"] = audio::sourceRoleName(stem.source.role); // ADR-1630
-            if (stem.source.gainDb != 0.0f) item["gainDb"] = stem.source.gainDb; // ADR-1582
-            list.push_back(std::move(item));
-        }
-        assets["stems"] = std::move(list);
+    if (nlohmann::json stems = stemsJson(dir); !stems.is_null()) {
+        assets["stems"] = std::move(stems);
     }
     if (keptEnvironmentInForce()) {
         assets["environment"] = rebaseRef(*kept_.environment, kept_.dir, dir); // ADR-2164: as written
@@ -1826,6 +1932,47 @@ std::vector<Engine::UnresolvedReference> Engine::unresolvedReferences() const {
     return out;
 }
 
+// The transport's persistent half. A project with no "transport" block clears the loop rather than inheriting the one
+// from whatever was open before: loading a project must not leave a range from another piece quietly governing this
+// one. The same rule gives a project no tempo block no tempo override. Shared by the load and by
+// `document.patch {project}` (ADR-2397).
+void Engine::applyTransportBlock(const nlohmann::json* blockJson) {
+    const nlohmann::json holder = blockJson != nullptr ? *blockJson : nlohmann::json();
+    transport_.clearLoop();
+    tempoOverride_ = {};
+    beatAnchor_.reset();
+    if (holder.is_object()) {
+        const TransportBlock block = readTransport(holder);
+        if (block.loop) {
+            transport_.setLoop(*block.loop);
+        }
+        if (block.hasTempo) {
+            const double bpm = block.bpm;
+            // Provenance round-trips with the value. A file that somehow records a non-user
+            // provenance here is not honoured: only a decision is persisted, so anything else
+            // would be a measurement masquerading as one.
+            const auto source = audio::tempoProvenanceFromToken(block.source);
+            if (source == audio::TempoProvenance::UserOverride && bpm >= audio::kMinPlausibleBpm &&
+                bpm <= audio::kMaxPlausibleBpm) {
+                tempoOverride_ = audio::AudioTempo{.available = true,
+                                                   .bpm = bpm,
+                                                   .source = audio::TempoProvenance::UserOverride,
+                                                   .confidence = 1.0};
+                // ADR-1783: the marked beat, which makes the override the file's beat clock.
+                if (block.anchor) {
+                    if (const double anchor = *block.anchor; std::isfinite(anchor) && anchor >= 0.0) {
+                        beatAnchor_ = anchor;
+                    } else {
+                        log::warn("project beat anchor {:g} ignored: not a time in the project", anchor);
+                    }
+                }
+            } else if (bpm != 0.0) {
+                log::warn("project tempo {:g} ({}) ignored", bpm, block.source);
+            }
+        }
+    }
+}
+
 Result<void> Engine::loadProject(const std::filesystem::path& path) try {
     // ---- the stages, and what they cost -----------------------------------------------------
     //
@@ -2017,72 +2164,13 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
         return p.empty() || !std::filesystem::exists(p, ec);
     };
 
-    // ADR-1084: the live quality hint. Absent means the default (balanced), not the last project's.
-    liveQualityStrategy_.reset();
+    // ADR-1084, ADR-1100: the live block. Absent means the defaults (balanced, every field unset), not the last
+    // project's. The reader is `readLiveBlock`, the one `document.patch {project}` checks with (ADR-2397).
     {
-        // ADR-1100: absent fields are unset, never the last project's.
-        LiveProjectSettings ls;
-        if (const auto live = doc.find("live"); live != doc.end() && live->is_object()) {
-            if (live->contains("targetFps")) {
-                // ADR-1360: named rather than silently ignored, so a project written before it says why its number
-                // no longer applies.
-                warn("live.targetFps is no longer read: the Live panel's Target is the one live frame-rate target "
-                     "for every scene (ADR-1360)");
-            }
-            if (const auto v = live->find("profile"); v != live->end()) {
-                const auto p = v->is_string() ? qualityProfileFromToken(v->get<std::string>()) : std::nullopt;
-                if (p) {
-                    ls.profile = *p;
-                } else {
-                    warn("live.profile must be quality, balanced or performance");
-                }
-            }
-            if (const auto v = live->find("minimumLevel"); v != live->end()) {
-                const auto l = v->is_string() ? liveQualityLevelFromToken(v->get<std::string>()) : std::nullopt;
-                if (l) {
-                    ls.minimumLevel = *l;
-                } else {
-                    warn("live.minimumLevel must be ultra, high, medium, low or emergency");
-                }
-            }
-            if (const auto v = live->find("priority"); v != live->end()) {
-                std::vector<std::string> groups;
-                if (v->is_array()) {
-                    for (const auto& g : *v) {
-                        groups.push_back(g.is_string() ? g.get<std::string>() : std::string("?"));
-                    }
-                }
-                std::string error;
-                if (v->is_array() && ladderFromPriority(groups, error)) {
-                    ls.priority = std::move(groups);
-                } else {
-                    warn("live.priority: " + (error.empty() ? std::string("must be an array of group names") : error));
-                }
-            }
-            if (const auto v = live->find("overrides"); v != live->end()) {
-                std::string error;
-                if (auto c = ceilingFromJsonText(v->dump(), error)) {
-                    ls.overrides = *c;
-                } else {
-                    warn("live.overrides: " + error);
-                }
-            }
-        }
-        setLiveSettings(std::move(ls));
-    }
-    if (const auto live = doc.find("live"); live != doc.end()) {
-        if (!live->is_object()) {
-            warn("live: must be an object");
-        } else if (const auto hint = live->find("qualityStrategy"); hint != live->end()) {
-            const std::string token = hint->is_string() ? hint->get<std::string>() : std::string{};
-            if (const auto strategy = liveQualityStrategyFromToken(token)) {
-                liveQualityStrategy_ = *strategy;
-            } else {
-                warn(fmt::format("live.qualityStrategy '{}' is not one of resolution_first, balanced, effects_first; "
-                                 "using balanced",
-                                 token));
-            }
-        }
+        const auto live = doc.find("live");
+        LiveBlock block = readLiveBlock(live != doc.end() ? &*live : nullptr, warn);
+        liveQualityStrategy_ = block.strategy;
+        setLiveSettings(std::move(block.settings));
     }
     // ADR-1580/1581: the feeds, read before the sonic block, the audio and the stems so that each builds what they
     // need once. Absent means the mix feeds everything, not the last project's feeds.
@@ -2789,45 +2877,8 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
     } else {
         pathTrace_ = PathTraceSettings{};
     }
-    // The transport's persistent half. A project with no "transport" block clears the loop rather
-    // than inheriting the one from whatever was open before: loading a project must not leave a
-    // range from another piece quietly governing this one.
-    transport_.clearLoop();
-    // Same rule as the loop: a project with no tempo block gets none, rather than inheriting the
-    // override from whatever was open before. A tempo from another piece quietly governing this
-    // one is exactly the defect the reset exists to prevent.
-    tempoOverride_ = {};
-    beatAnchor_.reset();
-    if (doc.contains("transport") && doc["transport"].is_object()) {
-        const TransportBlock block = readTransport(doc["transport"]);
-        if (block.loop) {
-            transport_.setLoop(*block.loop);
-        }
-        if (block.hasTempo) {
-            const double bpm = block.bpm;
-            // Provenance round-trips with the value. A file that somehow records a non-user
-            // provenance here is not honoured: only a decision is persisted, so anything else
-            // would be a measurement masquerading as one.
-            const auto source = audio::tempoProvenanceFromToken(block.source);
-            if (source == audio::TempoProvenance::UserOverride && bpm >= audio::kMinPlausibleBpm &&
-                bpm <= audio::kMaxPlausibleBpm) {
-                tempoOverride_ = audio::AudioTempo{.available = true,
-                                                   .bpm = bpm,
-                                                   .source = audio::TempoProvenance::UserOverride,
-                                                   .confidence = 1.0};
-                // ADR-1783: the marked beat, which makes the override the file's beat clock.
-                if (block.anchor) {
-                    if (const double anchor = *block.anchor; std::isfinite(anchor) && anchor >= 0.0) {
-                        beatAnchor_ = anchor;
-                    } else {
-                        log::warn("project beat anchor {:g} ignored: not a time in the project", anchor);
-                    }
-                }
-            } else if (bpm != 0.0) {
-                log::warn("project tempo {:g} ({}) ignored", bpm, block.source);
-            }
-        }
-    }
+    // The transport's persistent half (ADR-102, ADR-394, ADR-1783); `applyTransportBlock` has the rules.
+    applyTransportBlock(doc.contains("transport") ? &doc["transport"] : nullptr);
     // Parameter values for sources and shader inputs arrive in the same document; apply them
     // again now that those parameters exist (unknown-at-first-pass paths were skipped).
     if (auto r = params::loadProject(doc, params_, modulator_, nullptr, nullptr); !r) {
@@ -3323,6 +3374,401 @@ Result<void> Engine::saveProjectAsCopy(const std::filesystem::path& path) {
     // it was opened with, and the next scene save would land on the original -- the copy would be a
     // snapshot rather than a move, and the reported defect would survive its own fix.
     return loadProject(file);
+}
+
+// ---- ADR-2397: the project document, block by block -------------------------------------------------------------
+//
+// One table. Each key is read by the reader `loadProject` runs for it and written by the writer `projectDocument` runs for
+// it; `document.patch {document: "project"}`, a transaction's rollback and the editor's undo all go through here, so
+// there is no second definition of what a block is.
+
+namespace {
+
+constexpr std::string_view kPatchableBlocks[] = {"live",      "feeds",   "assets.stems", "assets.audio", "transport",
+                                                 "render",    "pathtrace", "cameraShotSpans", "effects", "sources",
+                                                 "sequence"};
+
+// The file an `assets.*` entry names, resolved against the project's folder. Empty when it names none.
+std::filesystem::path blockFile(const nlohmann::json& item, const std::filesystem::path& dir) {
+    if (!item.is_object() || !item.contains("file")) {
+        return {};
+    }
+    const auto ref = readAssetRef(item["file"]);
+    return ref ? resolveFrom(ref->path, dir) : std::filesystem::path{};
+}
+
+bool fileExists(const std::filesystem::path& p) {
+    std::error_code ec;
+    return !p.empty() && std::filesystem::exists(p, ec);
+}
+
+// The arrangement an `assets.audio` block names, or why it cannot be read. `dir` resolves the files.
+Result<std::vector<audio::AudioClip>> readAudioBlock(const nlohmann::json& value, const std::filesystem::path& dir,
+                                                     bool requireFiles) {
+    std::vector<audio::AudioClip> clips;
+    if (value.is_null()) {
+        return clips;
+    }
+    if (!value.is_object()) {
+        return fail("'assets.audio' must be an object holding `audio` or `audioClips`");
+    }
+    const bool hasSingle = value.contains("audio");
+    const bool hasList = value.contains("audioClips");
+    if (hasSingle && hasList) {
+        return fail("assets.audio and assets.audioClips are never both present: two places naming the audio disagree");
+    }
+    if (hasSingle) {
+        const auto ref = readAssetRef(value["audio"]);
+        if (!ref) {
+            return fail("assets.audio: not a file reference");
+        }
+        const auto file = resolveFrom(ref->path, dir);
+        if (requireFiles && !fileExists(file)) {
+            return fail("assets.audio: '{}' does not exist", file.string());
+        }
+        clips.push_back(audio::AudioClip{.file = file});
+    } else if (hasList) {
+        if (!value["audioClips"].is_array()) {
+            return fail("assets.audioClips must be an array");
+        }
+        std::size_t i = 0;
+        for (const auto& item : value["audioClips"]) {
+            if (!item.is_object() || !item.contains("file") || !readAssetRef(item["file"])) {
+                return fail("assets.audioClips[{}] needs a `file` reference", i);
+            }
+            audio::AudioClip clip = clipFromJson(item);
+            clip.file = blockFile(item, dir);
+            if (requireFiles && !fileExists(clip.file)) {
+                return fail("assets.audioClips[{}]: '{}' does not exist", i, clip.file.string());
+            }
+            clips.push_back(std::move(clip));
+            ++i;
+        }
+    }
+    return clips;
+}
+
+Result<std::vector<audio::StemSource>> readStemsBlock(const nlohmann::json& value, const std::filesystem::path& dir,
+                                                      bool requireFiles) {
+    std::vector<audio::StemSource> stems;
+    if (value.is_null()) {
+        return stems;
+    }
+    if (!value.is_array()) {
+        return fail("'assets.stems' must be an array");
+    }
+    std::vector<std::string> problems;
+    const std::function<void(std::string)> collect = [&](std::string m) { problems.push_back(std::move(m)); };
+    for (std::size_t i = 0; i < value.size(); ++i) {
+        const auto& item = value[i];
+        if (!item.is_object() || !item.contains("file") || !readAssetRef(item["file"])) {
+            return fail("assets.stems[{}] needs a `file` reference", i);
+        }
+        audio::StemSource stem = stemFromJson(item, collect);
+        if (!problems.empty()) {
+            return fail("assets.stems[{}]: {}", i, problems.front());
+        }
+        stem.file = blockFile(item, dir);
+        if (requireFiles && !fileExists(stem.file)) {
+            return fail("assets.stems[{}]: '{}' does not exist", i, stem.file.string());
+        }
+        stems.push_back(std::move(stem));
+    }
+    return stems;
+}
+
+} // namespace
+
+std::span<const std::string_view> Engine::patchableProjectBlocks() { return kPatchableBlocks; }
+
+std::filesystem::path Engine::projectBlockDir() const {
+    // An unsaved project has no folder: references are written, and read, against the process's.
+    return projectPath_.empty() ? std::filesystem::current_path() : std::filesystem::absolute(projectPath_).parent_path();
+}
+
+nlohmann::json Engine::projectBlock(std::string_view key) const {
+    const auto dir = projectBlockDir();
+    if (key == "live") {
+        return liveBlockJson();
+    }
+    if (key == "feeds") {
+        nlohmann::json feeds = feeds_.toJson();
+        return feeds.empty() ? nlohmann::json() : feeds;
+    }
+    if (key == "assets.stems") {
+        return stemsJson(dir);
+    }
+    if (key == "assets.audio") {
+        nlohmann::json audio = audioAssetsJson(dir);
+        return audio.empty() ? nlohmann::json() : audio;
+    }
+    if (key == "transport") {
+        return transportBlockJson();
+    }
+    if (key == "render") {
+        return render_.toJson();
+    }
+    if (key == "pathtrace") {
+        return pathTrace_.toJson();
+    }
+    if (key == "cameraShotSpans") {
+        return shotSpansJson();
+    }
+    if (key == "effects") {
+        nlohmann::json out = nlohmann::json::array();
+        for (const world::EffectInstance& e : effects()) {
+            out.push_back(e.toJson());
+        }
+        return out;
+    }
+    if (key == "sources") {
+        return sources_.toJson();
+    }
+    if (key == "sequence") {
+        return hasSequence() ? sequence_.toJson() : nlohmann::json();
+    }
+    return nlohmann::json();
+}
+
+Result<void> Engine::checkProjectBlock(std::string_view key, const nlohmann::json& value) const try {
+    const auto dir = projectBlockDir();
+    std::vector<std::string> problems;
+    const std::function<void(std::string)> collect = [&](std::string m) { problems.push_back(std::move(m)); };
+    if (key == "live") {
+        const LiveBlock block = readLiveBlock(value.is_null() ? nullptr : &value, collect);
+        if (!problems.empty()) {
+            return fail("{}", problems.front());
+        }
+        return {};
+    }
+    if (key == "feeds") {
+        if (value.is_null()) {
+            return {};
+        }
+        if (auto r = audio::Feeds::fromJson(value); !r) {
+            return std::unexpected(r.error());
+        }
+        return {};
+    }
+    if (key == "assets.stems") {
+        auto r = readStemsBlock(value, dir, true);
+        return r ? Result<void>{} : std::unexpected(r.error());
+    }
+    if (key == "assets.audio") {
+        auto r = readAudioBlock(value, dir, true);
+        return r ? Result<void>{} : std::unexpected(r.error());
+    }
+    if (key == "transport") {
+        if (value.is_null()) {
+            return {};
+        }
+        if (!value.is_object()) {
+            return fail("'transport' must be an object");
+        }
+        const TransportBlock block = readTransport(value);
+        if (block.hasTempo) {
+            const auto source = audio::tempoProvenanceFromToken(block.source);
+            if (source != audio::TempoProvenance::UserOverride) {
+                return fail("transport.tempo.source must be \"user\": only a decision is persisted, never a measurement");
+            }
+            if (!(block.bpm >= audio::kMinPlausibleBpm && block.bpm <= audio::kMaxPlausibleBpm)) {
+                return fail("transport.tempo.bpm {:g} is outside {:g}..{:g}", block.bpm, audio::kMinPlausibleBpm,
+                            audio::kMaxPlausibleBpm);
+            }
+            if (block.anchor && !(std::isfinite(*block.anchor) && *block.anchor >= 0.0)) {
+                return fail("transport.tempo.anchor must be a time in the project (0 or more)");
+            }
+        }
+        if (block.loop && block.loop->enabled && !(block.loop->endSeconds > block.loop->startSeconds)) {
+            return fail("transport.loop is enabled but its end is not after its start");
+        }
+        return {};
+    }
+    if (key == "render") {
+        auto r = RenderSettings::fromJson(value.is_null() ? nlohmann::json::object() : value);
+        return r ? Result<void>{} : std::unexpected(r.error());
+    }
+    if (key == "pathtrace") {
+        auto r = PathTraceSettings::fromJson(value.is_null() ? nlohmann::json::object() : value);
+        return r ? Result<void>{} : std::unexpected(r.error());
+    }
+    if (key == "cameraShotSpans") {
+        if (value.is_null()) {
+            return {};
+        }
+        // The load skips what it cannot read; a patch says so.
+        if (!value.is_array() || !std::all_of(value.begin(), value.end(), [](const auto& e) { return e.is_object(); })) {
+            return fail("'cameraShotSpans' must be an array of span objects");
+        }
+        static_cast<void>(shotSpansFromJson(value, collect));
+        if (!problems.empty()) {
+            return fail("{}", problems.front());
+        }
+        return {};
+    }
+    if (key == "effects") {
+        if (!value.is_array()) {
+            return fail("'effects' must be an array");
+        }
+        for (std::size_t i = 0; i < value.size(); ++i) {
+            if (auto one = world::EffectInstance::fromJson(value[i]); !one) {
+                return fail("effects[{}]: {}", i, one.error().message);
+            }
+        }
+        return {};
+    }
+    if (key == "sources") {
+        signals::SourceRack scratch;
+        return scratch.fromJson(value.is_null() ? nlohmann::json::array() : value);
+    }
+    if (key == "sequence") {
+        if (value.is_null()) {
+            return {};
+        }
+        if (auto parsed = seq::Sequence::fromJson(value); !parsed) {
+            return fail("project sequence: {}", parsed.error().message);
+        }
+        return {};
+    }
+    return fail("'{}' is not a block of the project document that can be written here", key);
+} catch (const nlohmann::json::exception& e) {
+    return fail("{}: {}", key, e.what());
+}
+
+Result<void> Engine::applyProjectBlock(std::string_view key, const nlohmann::json& value) {
+    const auto dir = projectBlockDir();
+    const std::function<void(std::string)> quiet = [](std::string) {};
+    if (key == "live") {
+        LiveBlock block = readLiveBlock(value.is_null() ? nullptr : &value, quiet);
+        liveQualityStrategy_ = block.strategy;
+        setLiveSettings(std::move(block.settings));
+        return {};
+    }
+    if (key == "feeds") {
+        audio::Feeds feeds;
+        if (!value.is_null()) {
+            auto parsed = audio::Feeds::fromJson(value);
+            if (!parsed) {
+                return std::unexpected(parsed.error());
+            }
+            feeds = std::move(*parsed);
+        }
+        setFeeds(std::move(feeds));
+        return {};
+    }
+    if (key == "assets.stems") {
+        auto stems = readStemsBlock(value, dir, false);
+        if (!stems) {
+            return std::unexpected(stems.error());
+        }
+        setStems(std::move(*stems));
+        return {};
+    }
+    if (key == "assets.audio") {
+        auto clips = readAudioBlock(value, dir, false);
+        if (!clips) {
+            return std::unexpected(clips.error());
+        }
+        if (*clips == audioClips_) {
+            return {};
+        }
+        return setAudioClips(std::move(*clips));
+    }
+    if (key == "transport") {
+        applyTransportBlock(value.is_null() ? nullptr : &value);
+        return {};
+    }
+    if (key == "render") {
+        auto r = RenderSettings::fromJson(value.is_null() ? nlohmann::json::object() : value);
+        if (!r) {
+            return std::unexpected(r.error());
+        }
+        render_ = *r;
+        return {};
+    }
+    if (key == "pathtrace") {
+        auto r = PathTraceSettings::fromJson(value.is_null() ? nlohmann::json::object() : value);
+        if (!r) {
+            return std::unexpected(r.error());
+        }
+        pathTrace_ = *r;
+        return {};
+    }
+    if (key == "cameraShotSpans") {
+        setShotSpans(value.is_null() ? std::vector<world::ShotSpan>{} : shotSpansFromJson(value, quiet));
+        return {};
+    }
+    if (key == "effects") {
+        std::vector<world::EffectInstance> list;
+        for (const auto& item : value) {
+            auto one = world::EffectInstance::fromJson(item);
+            if (!one) {
+                return std::unexpected(one.error());
+            }
+            list.push_back(std::move(*one));
+        }
+        return setEffects(std::move(list));
+    }
+    if (key == "sources") {
+        auto changed = setSourcesDocument(*this, value.is_null() ? nlohmann::json::array() : value);
+        if (!changed) {
+            return std::unexpected(changed.error());
+        }
+        if (*changed) {
+            rebind();
+            modulator_.resetState();
+        }
+        return {};
+    }
+    if (key == "sequence") {
+        if (value.is_null()) {
+            if (hasSequence()) {
+                clearSequence();
+            }
+            return {};
+        }
+        auto parsed = seq::Sequence::fromJson(value);
+        if (!parsed) {
+            return fail("project sequence: {}", parsed.error().message);
+        }
+        auto installed = setSequence(std::move(*parsed));
+        return installed ? Result<void>{} : std::unexpected(installed.error());
+    }
+    return fail("'{}' is not a block of the project document that can be written here", key);
+}
+
+Result<void> Engine::applyProjectBlocks(const std::map<std::string, nlohmann::json>& blocks) {
+    for (const auto& [key, value] : blocks) {
+        if (auto r = checkProjectBlock(key, value); !r) {
+            return fail("{}: {}", key, r.error().message);
+        }
+    }
+    // Installed in the order the load installs them: the sequence last, after every parameter a bake can name.
+    std::vector<std::string> order;
+    for (const std::string_view key : kPatchableBlocks) {
+        if (blocks.contains(std::string(key))) {
+            order.emplace_back(key);
+        }
+    }
+    std::map<std::string, nlohmann::json> before;
+    for (const std::string& key : order) {
+        before[key] = projectBlock(key);
+    }
+    std::vector<std::string> done;
+    for (const std::string& key : order) {
+        done.push_back(key);
+        if (auto r = applyProjectBlock(key, blocks.at(key)); !r) {
+            // Put every block this call touched back, the failing one included, in reverse.
+            std::string undone;
+            for (auto it = done.rbegin(); it != done.rend(); ++it) {
+                if (auto back = applyProjectBlock(*it, before.at(*it)); !back) {
+                    undone += fmt::format(" ({} did not restore: {})", *it, back.error().message);
+                }
+            }
+            return fail("{}: {}{}", key, r.error().message, undone);
+        }
+    }
+    return {};
 }
 
 } // namespace avgen::app

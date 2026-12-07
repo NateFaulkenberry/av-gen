@@ -30,7 +30,7 @@ std::size_t EditCommand::touched() const {
     return params.size() + parents.size() + heroes.size() + added.size() + removed.size() +
            (timeline != nullptr ? 1 : 0) + lightsTouched + (effects != nullptr ? 1 : 0) +
            (automation != nullptr ? 1 : 0) + (cameras != nullptr ? 1 : 0) + (plans != nullptr ? 1 : 0) +
-           (staging != nullptr ? 1 : 0);
+           (staging != nullptr ? 1 : 0) + (blocks != nullptr ? blocks->after.size() : 0);
 }
 
 std::vector<float> baseComponents(app::Engine& engine, const std::string& path) {
@@ -307,13 +307,23 @@ EditApply applyEdit(app::Engine& engine, EditCommand& command, bool forward) {
         }
     }
 
+    // The project blocks (ADR-2397, U-14): the live block, the feeds, the stems, the audio, the tempo, the render
+    // settings. They need no composition.
+    if (command.blocks != nullptr) {
+        if (auto r = engine.applyProjectBlocks(forward ? command.blocks->after : command.blocks->before); !r) {
+            out.problems.push_back(r.error().message);
+        } else {
+            out.projectBlocksInstalled = 1;
+        }
+    }
+
     scene::Composition* composition = engine.composition();
     if (composition == nullptr) {
         // Not a failure when the command was the sequencer's: there was nothing here for a
         // composition to do.
         if ((command.timeline == nullptr && command.lights == nullptr && command.effects == nullptr &&
              command.automation == nullptr && command.cameras == nullptr && command.plans == nullptr &&
-             command.staging == nullptr) ||
+             command.staging == nullptr && command.blocks == nullptr) ||
             !command.params.empty() ||
             !command.added.empty() || !command.removed.empty() || !command.parents.empty() ||
             !command.heroes.empty()) {

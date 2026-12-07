@@ -18,6 +18,10 @@
 //   plans            the project's Director Plans (ADR-755), so provenance and content undo together
 //   effects          the effect list (ADR-702), every owner's, with the sliders' bases captured
 //   staging          the staging description (ADR-929): the scenarios set pieces compile into
+//   blocks           ADR-2397 (U-14): the project blocks no record above holds -- live, feeds, stems, audio, transport,
+//                    render, pathtrace, cameraShotSpans. `capturedProjectBlocks()` lists them; a test sweeps the engine's
+//                    whole block table against it, so a block added to `document.patch {project}` without a record
+//                    here fails the build's tests instead of silently not being undoable
 //
 // Routes live in exactly ONE record: `AutomationChange` (the whole route list, when it moved). The
 // effect record this builds never sets `EffectChange::routesTouched` -- that flag belongs to the
@@ -46,6 +50,8 @@
 #include <nlohmann/json.hpp>
 
 #include <map>
+#include <span>
+#include <string_view>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -53,6 +59,13 @@
 namespace avgen::app {
 
 class Engine;
+
+// The project blocks this capture measures itself, by `Engine::projectBlock`'s keys. The other three of the engine's
+// table are measured by the records they have always had: the sequence (`timeline`), the effect list (`effects`) and the
+// source rack (`automation`, with the sources it carries).
+[[nodiscard]] std::span<const std::string_view> capturedProjectBlocks();
+// Which record measures a block of `Engine::patchableProjectBlocks()`: "blocks" for the ones this capture reads itself.
+[[nodiscard]] std::string_view recordMeasuring(std::string_view block);
 
 class EditCapture {
 public:
@@ -87,6 +100,7 @@ private:
     std::vector<directing::Plan> plans_;
     nlohmann::json effectsAuthored_;                 // decides whether the list changed
     std::vector<world::EffectInstance> effects_;     // what undo installs: bases captured
+    std::map<std::string, nlohmann::json> blocks_; // ADR-2397: the captured project blocks as `begin` saw them
     std::vector<std::string> unrecoverable_;
 };
 

@@ -44,9 +44,7 @@ nlohmann::json ProjectSnapshot::describe() const {
 // ---- capture / apply --------------------------------------------------------------------------
 
 nlohmann::json SnapshotStore::captureDocument(const app::Engine& engine) {
-    // Sources are deliberately omitted: nothing in this pass's tool surface creates or removes one,
-    // and restoring the rack would mean re-attaching it to the bus, which is the engine's own
-    // private sequencing. See the header for why the domain is exactly this.
+    // The source rack is in the snapshot since ADR-2397 (`projectBlocks.sources`, restored by `setSourcesDocument`).
     auto& mutableEngine = const_cast<app::Engine&>(engine); // NOLINT: the accessors below are non-const
     nlohmann::json doc = params::saveProject(mutableEngine.params(), mutableEngine.modulator(),
                                              nullptr, &mutableEngine.presets());
@@ -63,6 +61,17 @@ nlohmann::json SnapshotStore::captureDocument(const app::Engine& engine) {
     if (mutableEngine.hasSequence()) {
         doc["sequence"] = mutableEngine.sequence().toJson();
     }
+    // ADR-2397: the project blocks `document.patch {project}` writes that the documents above do not carry -- the live
+    // block, the feeds, the stems, the audio arrangement, the transport's tempo, the render and path-trace settings, the
+    // director's shot spans and the source rack. Each by the writer the save uses. (The effects ride with the
+    // composition and the sequence with its own key.) A null is a block the project does not have.
+    nlohmann::json blocks = nlohmann::json::object();
+    for (const std::string_view key : app::Engine::patchableProjectBlocks()) {
+        if (key != "effects" && key != "sequence") {
+            blocks[std::string(key)] = mutableEngine.projectBlock(key);
+        }
+    }
+    doc["projectBlocks"] = std::move(blocks);
     return doc;
 }
 
@@ -94,6 +103,25 @@ Result<void> SnapshotStore::applyDocument(app::Engine& engine, const nlohmann::j
                                          &engine.presets());
             !r) {
             return r;
+        }
+    }
+    // ADR-2397: the blocks that differ, through the one table (all or nothing), before the sequence installs: a bake
+    // can name what a block registers.
+    if (const auto blocks = doc.find("projectBlocks"); blocks != doc.end() && blocks->is_object()) {
+        std::map<std::string, nlohmann::json> differing;
+        for (const auto& [key, value] : blocks->items()) {
+            if (engine.projectBlock(key) != value) {
+                differing.emplace(key, value);
+            }
+        }
+        if (!differing.empty()) {
+            if (auto r = engine.applyProjectBlocks(differing); !r) {
+                return r;
+            }
+            // A source the rack gained back registers its parameters at their defaults: the snapshot's values, again.
+            if (auto r = params::loadProject(doc, engine.params(), engine.modulator(), nullptr, &engine.presets()); !r) {
+                return r;
+            }
         }
     }
     if (const auto sequence = doc.find("sequence"); sequence != doc.end()) {
