@@ -47,13 +47,8 @@ app::RevisionScope revisionScope(const ai::Tool& tool) {
                : app::RevisionScope::Project;
 }
 
-// A Live host refuses these by name while a show runs, beside the structural, job and project classes: a
-// seek moves the show's own clock, and replacing the track swaps what the audience is hearing.
 // ADR-2155: what a GPU tool answers on a host that cannot render, when asked and when called.
 constexpr std::string_view kNoGpuHost = "this host cannot render (no GPU half, or no device could be created)";
-
-constexpr std::array<std::string_view, 4> kLiveRefusedByName = {"sequencer.set_playhead", "asset.import_audio",
-                                                                "sequencer.move_key", "sequencer.delete_key"};
 
 void collectStrings(const json& j, std::vector<std::string>& out) {
     if (j.is_string()) {
@@ -527,36 +522,26 @@ std::optional<ai::ToolError> Session::livePolicyRefusal(const ai::Tool& tool, co
     if (policy_ != HostPolicy::Live || isStudioClient(client_.kind)) {
         return std::nullopt;
     }
+    // ADR-2411 (E6): the tier is the tool's own, published in the catalogue. A tool nobody classified is held back as
+    // `Never` (the sweep test keeps that from shipping).
     const ai::ToolAnnotations& a = tool.definition.annotations;
-    if (a.readOnly && a.effectiveExecutionClass() == ai::ExecutionClass::Read) {
-        return std::nullopt; // reads stay available
+    const ai::LiveShow tier = a.liveShow.value_or(ai::LiveShow::Never);
+    if (tier == ai::LiveShow::Safe || !host_->showRunning()) {
+        return std::nullopt;
     }
-    const ai::ExecutionClass cls = a.effectiveExecutionClass();
     const std::string& name = tool.definition.name;
-    const bool byName = std::find(kLiveRefusedByName.begin(), kLiveRefusedByName.end(), name) != kLiveRefusedByName.end();
-    const bool refusedClass = cls == ai::ExecutionClass::Structural || cls == ai::ExecutionClass::Job;
-    const bool projectCall = tool.definition.domain() == "project" && !a.readOnly;
-    if (!refusedClass && !projectCall && !byName) {
-        return std::nullopt;
-    }
-    if (!host_->showRunning()) {
-        return std::nullopt;
-    }
-    json details{{"field", "policy"}};
+    json details{{"field", "policy"}, {"liveShow", ai::liveShowName(tier)}};
     if (const auto remaining = host_->showRemainingSeconds(); remaining && *remaining > 0.0) {
         details["retryAfterMs"] = static_cast<std::int64_t>(std::ceil(*remaining * 1000.0));
     }
-    const char* why = byName ? (name == "sequencer.set_playhead" ? "a seek moves the show's own clock"
-                                : name == "sequencer.move_key" || name == "sequencer.delete_key"
-                                    ? "a key edit rewrites the timeline the show is playing"
-                                    : "it replaces what the audience is hearing")
-                      : projectCall ? "a project call replaces or rewrites the show's project"
-                      : cls == ai::ExecutionClass::Job
-                          ? "a job competes with the live frame for the GPU and the machine"
-                          : "a structural edit rebuilds the composition, which stalls the live frame";
+    const std::string why = a.liveShowWhy.empty() ? "it is not safe while the show runs" : a.liveShowWhy;
     return err(ai::ToolErrorCode::Busy,
                fmt::format("'{}' is refused while the host is running a live show: {}", name, why),
-               "read-only calls stay available; retry when the show stops", std::move(details));
+               tier == ai::LiveShow::Paused
+                   ? "waits for the show to stop (it will be allowed during a show once values-only gestures land); "
+                     "read-only calls stay available; the call is not queued"
+                   : "waits for the show to stop; read-only calls stay available; the call is not queued",
+               std::move(details));
 }
 
 std::string Session::unavailability(const ai::Tool& tool, ai::ToolContext& ctx) {

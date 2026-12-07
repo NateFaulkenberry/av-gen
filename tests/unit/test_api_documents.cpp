@@ -379,8 +379,9 @@ TEST_CASE("A live host refuses document.patch during a show, dry run or not", "[
     rig.host.setShowPredicate([&] { return show; });
     const auto r = rig.patch(json::array({{{"op", "add"}, {"path", "/lights"}, {"value", json::array({kRim})}}}));
     CHECK(code(r) == "BUSY");
-    CHECK(code(rig.call("document.get", json{{"document", "scene"}})) == "none");
+    CHECK(code(rig.call("document.get", json{{"document", "scene"}})) == "BUSY"); // ADR-2411: it serialises the whole document
     show = false;
+    CHECK(code(rig.call("document.get", json{{"document", "scene"}})) == "none");
     CHECK(rig.patch(json::array({{{"op", "add"}, {"path", "/lights"}, {"value", json::array({kRim})}}})).success);
 }
 

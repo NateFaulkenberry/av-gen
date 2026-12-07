@@ -126,6 +126,15 @@ const char* executionClassName(ExecutionClass c) {
     return "read";
 }
 
+const char* liveShowName(LiveShow t) {
+    switch (t) {
+    case LiveShow::Safe: return "safe";
+    case LiveShow::Paused: return "paused";
+    case LiveShow::Never: return "never";
+    }
+    return "safe";
+}
+
 ExecutionClass ToolAnnotations::effectiveExecutionClass() const {
     if (executionClass) {
         return *executionClass;
@@ -197,6 +206,10 @@ nlohmann::json ToolAnnotations::toJson() const {
     j["requiresApproval"] = requiresApproval;
     j["deterministic"] = deterministic;
     j["executionClass"] = executionClassName(effectiveExecutionClass());
+    j["liveShow"] = liveShow ? nlohmann::json(liveShowName(*liveShow)) : nlohmann::json(nullptr);
+    if (!liveShowWhy.empty()) {
+        j["liveShowWhy"] = liveShowWhy;
+    }
     j["permissions"] = permissions;
     j["requirements"] = requirements;
     return j;

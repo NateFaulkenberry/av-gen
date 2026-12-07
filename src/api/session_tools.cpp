@@ -38,7 +38,7 @@ ai::ToolAnnotations sessionAnnotations(bool readOnly) {
     a.idempotent = readOnly;
     a.undoable = false;
     a.requiresMainThread = true;
-    return a;
+    return ai::withLive(a, ai::LiveShow::Safe); // ADR-2411: the ones that are not say so where they are registered
 }
 
 json anything(std::string description) { return json{{"description", std::move(description)}}; }
@@ -194,7 +194,9 @@ void registerSessionTools(ai::ToolRegistry& registry) {
                                                  {"document", "values"})},
                         {"parameters", schema::array(schema::string("Canonical parameter path"),
                                                      "scope values: the parameters it holds (required there)")}}),
-        sessionAnnotations(false), transactionOutput(),
+        ai::withLive(sessionAnnotations(false), ai::LiveShow::Paused,
+                     "opening a gesture snapshots the whole document"),
+        transactionOutput(),
         [](const json& args, ai::ToolContext& ctx) -> ai::ToolResult {
             Session* session = ctx.session();
             if (session == nullptr) {
@@ -252,6 +254,7 @@ void registerSessionTools(ai::ToolRegistry& registry) {
     ai::ToolAnnotations diff = sessionAnnotations(true);
     diff.expensive = true;
     diff.idempotent = false; // it may clear a false "dirty"
+    diff = ai::withLive(diff, ai::LiveShow::Never, ai::kLiveWhyWholeDocument);
     add(registry, "project.diff_saved", "Compare with the saved project",
         "Serialise the project and compare it with what was last saved or opened: the exact answer to \"would a "
         "save write anything different?\". Expensive (a full serialisation: up to hundreds of milliseconds on a "
@@ -324,7 +327,8 @@ void registerSessionTools(ai::ToolRegistry& registry) {
         schema::object({{"frames", schema::integer("Frames to advance", 1, 100000)},
                         {"seconds", schema::number("Or seconds to advance, rounded to whole frames", 0.0)},
                         {"fps", schema::number("Frames per second; default the project's render rate", 1.0, 1000.0)}}),
-        sessionAnnotations(false), timePolicyOutput(),
+        ai::withLive(sessionAnnotations(false), ai::LiveShow::Never, "a step moves the show's own clock"),
+        timePolicyOutput(),
         [](const json& args, ai::ToolContext& ctx) -> ai::ToolResult {
             Session* session = ctx.session();
             if (session == nullptr) {

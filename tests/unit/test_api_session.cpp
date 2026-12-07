@@ -636,10 +636,15 @@ TEST_CASE("A live host refuses structural, job, project and seek calls while a s
         CHECK(r.error->message.find("live show") != std::string::npos);
     }
     CHECK(engine.composition()->findNode("g") == nullptr);
-    // Reads, and instant edits, stay available.
+    // Reads stay available; an instant edit is Paused (ADR-2411) and is held, with the show's end as the retry time.
     CHECK(code(s->call("parameter.get", json{{"paths", {"scene/volumeDensity"}}})) == "none");
     CHECK(code(s->call("scene.get_summary", json::object())) == "none");
-    CHECK(s->call("parameter.set", json{{"path", "scene/volumeDensity"}, {"value", 0.2}}).success);
+    {
+        const auto paused = s->call("parameter.set", json{{"path", "scene/volumeDensity"}, {"value", 0.2}});
+        CHECK(code(paused) == "BUSY");
+        REQUIRE(paused.error);
+        CHECK(paused.error->details.value("liveShow", "") == "paused");
+    }
     const auto info = s->call("session.info", json{{"tools", {"scene.create_node"}}});
     REQUIRE(info.success);
     CHECK(info.result.at("showRunning") == true);
@@ -647,6 +652,7 @@ TEST_CASE("A live host refuses structural, job, project and seek calls while a s
 
     // The show ends: the same call goes through.
     host.show = false;
+    CHECK(s->call("parameter.set", json{{"path", "scene/volumeDensity"}, {"value", 0.2}}).success);
     CHECK(s->call("scene.create_node", json{{"name", "g"}, {"kind", "group"}}).success);
 }
 

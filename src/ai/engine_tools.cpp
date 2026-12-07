@@ -350,7 +350,7 @@ ToolAnnotations readOnly() {
     a.readOnly = true;
     a.idempotent = true;
     a.requiresMainThread = true; // engine state is read by the frame loop; a read still needs the queue
-    return a;
+    return withLive(a, LiveShow::Safe); // ADR-2411: a cheap read; the whole-document reads say Never where they are registered
 }
 
 ToolAnnotations mutating() {
@@ -359,7 +359,7 @@ ToolAnnotations mutating() {
     a.idempotent = true;
     a.undoable = true; // the parameter domain is exactly what a snapshot covers (transaction.hpp)
     a.requiresMainThread = true;
-    return a;
+    return withLive(a, LiveShow::Paused, kLiveWhySnapshot); // ADR-2411: until E40 a gesture snapshots the document
 }
 
 
@@ -374,7 +374,8 @@ ToolAnnotations sessionWrite(bool destructive = false) {
     a.idempotent = !destructive;
     a.undoable = false;
     a.requiresMainThread = true;
-    return a;
+    // ADR-2411: a session write is a project call, an import or a seek until it says otherwise; the Safe ones state it.
+    return withLive(a, LiveShow::Never, kLiveWhyProject);
 }
 
 // Replaces a large part of the project in one go -- an ecology, a scene -- but is still inside the
@@ -385,13 +386,20 @@ ToolAnnotations mutatingDestructive() {
     a.destructive = true;
     a.idempotent = false;
     a.executionClass = ExecutionClass::Structural;
-    return a;
+    return withLive(a, LiveShow::Never, kLiveWhyStructural);
 }
 
 // ADR-2150: the stated exceptions to the derived execution class, and the session permissions a
 // tool needs. Written where the tool is registered, so the catalogue says what the code does.
 ToolAnnotations as(ToolAnnotations a, ExecutionClass c) {
     a.executionClass = c;
+    // ADR-2411: a structural edit or a job is never run during a show; a rebind or an instant edit keeps its tier.
+    if (c == ExecutionClass::Structural) {
+        return withLive(std::move(a), LiveShow::Never, kLiveWhyStructural);
+    }
+    if (c == ExecutionClass::Job) {
+        return withLive(std::move(a), LiveShow::Never, kLiveWhyJob);
+    }
     return a;
 }
 
@@ -1354,7 +1362,7 @@ void registerProjectTools(ToolRegistry& registry) {
             ToolAnnotations a = mutating();
             a.mutatesProject = false; // it records state, it does not change it
             a.readOnly = true;
-            return a;
+            return withLive(a, LiveShow::Never, kLiveWhyWholeDocument);
         }(),
         [](const json& args, ToolContext& ctx) -> ToolResult {
             if (ctx.snapshots() == nullptr) {
@@ -1388,7 +1396,7 @@ void registerProjectTools(ToolRegistry& registry) {
             a.destructive = true;
             a.idempotent = false;
             a.executionClass = ExecutionClass::Structural; // the whole composition is reinstalled
-            return a;
+            return withLive(a, LiveShow::Never, kLiveWhyStructural);
         }(),
         [](const json& args, ToolContext& ctx) -> ToolResult {
             if (ctx.snapshots() == nullptr) {
@@ -2093,7 +2101,7 @@ void registerParameterTools(ToolRegistry& registry) {
                                                     "version imports it as <stem>-<n><ext>, a new asset with its own id",
                                                     {"refuse", "version"})}},
                        {"file"}),
-        needs(sessionWrite(), {"read", "write"}),
+        withLive(needs(sessionWrite(), {"read", "write"}), LiveShow::Never, "an import changes the show's project"),
         schema::object({{"id", schema::string("asset://project/<type>/<file>.<ext>")},
                         {"source", schema::string("Always project", {"project"})},
                         {"type", schema::string("models, environments or textures")},
@@ -2444,7 +2452,7 @@ void registerParameterTools(ToolRegistry& registry) {
         "failure worth catching.",
         schema::object({{"file", schema::string("Path to the audio file, as reported by "
                                                 "asset.list_importable")}}),
-        needs(sessionWrite(), {"read", "write"}),
+        withLive(needs(sessionWrite(), {"read", "write"}), LiveShow::Never, "it replaces what the audience is hearing"),
         [](const json& args, ToolContext& ctx) -> ToolResult {
             const std::string given = args.value("file", std::string{});
             if (given.empty()) {
@@ -4456,7 +4464,7 @@ void registerSequencerTools(ToolRegistry& registry) {
             // Session state, not project state: seeking changes what you are looking at, not what
             // would be saved, so it is outside the transaction and says so.
             a.mutatesSession = true;
-            return a;
+            return withLive(a, LiveShow::Never, "a seek moves the show's own clock");
         }(),
         [](const json& args, ToolContext& ctx) -> ToolResult {
             const double seconds = args.at("seconds").get<double>();
@@ -4781,7 +4789,7 @@ void registerAudioTools(ToolRegistry& registry) {
                                                    {"tool", schema::string("The exporting tool")},
                                                    {"toolVersion", schema::string("Its version")}})}},
                        {"file", "key"}),
-        needs(sessionWrite(), {"read", "write"}),
+        withLive(needs(sessionWrite(), {"read", "write"}), LiveShow::Never, "it changes what the audience is hearing"),
         schema::object(importStemOutput,
                        {"key", "label", "role", "offsetSeconds", "gainDb", "id", "path", "sha256", "size", "duplicate",
                         "analysis", "signals", "roleSignals", "analysisMs"},
@@ -5015,7 +5023,7 @@ void registerAudioTools(ToolRegistry& registry) {
         "0 (inactive) from now on: a route on one does nothing, and `routes` counts them. Session state, like the "
         "import: project.save writes the list without it.",
         schema::object({{"key", schema::string("The stem's key, from audio.list_stems")}}, {"key"}),
-        sessionWrite(true),
+        withLive(sessionWrite(true), LiveShow::Never, "it changes what the audience is hearing"),
         schema::object({{"key", schema::string("The stem removed")},
                         {"remaining", schema::integer("Stems left in the project")},
                         {"routes", schema::integer("Modulation routes whose source is one of its stem.<key>.* "
@@ -5370,6 +5378,7 @@ void registerPerformanceTools(ToolRegistry& registry) {
     profiles.executionClass = ExecutionClass::Job;
     profiles.permissions = {"subprocess"};
     profiles.requirements = {"profile"};
+    profiles = withLive(profiles, LiveShow::Never, kLiveWhyJob);
     add(registry, "performance.profile_scene", "Profile the scene for live performance",
         "Run the live scene profiler (avgen --live-profile) on a scratch copy of the project, in a child process, and "
         "return its record (schema avgen.liveprofile/1): frame statistics against the target's budget, the critical path "
@@ -5461,7 +5470,7 @@ void registerPerformanceTools(ToolRegistry& registry) {
         }
         return schema::object(fields);
     };
-    ToolAnnotations optimizes = sessionWrite();
+    ToolAnnotations optimizes = withLive(sessionWrite(), LiveShow::Never, kLiveWhyJob);
     optimizes.executionClass = ExecutionClass::Job; // a child process (avgen --live-profile)
     optimizes.permissions = {"subprocess"};
     optimizes.requirements = {"profile"};
@@ -5525,7 +5534,7 @@ void registerPerformanceTools(ToolRegistry& registry) {
             j["overrides"] = s.overrides ? json::parse(app::ceilingJsonText(*s.overrides)) : json(nullptr);
             return ToolResult::ok(std::move(j), "live quality settings");
         });
-    ToolAnnotations liveWrite = sessionWrite();
+    ToolAnnotations liveWrite = withLive(sessionWrite(), LiveShow::Never, "it changes the show's quality ladder");
     add(registry, "performance.set_live_quality", "Change the live quality settings",
         "Change the project's live block. Only the fields given change; null clears one. \"applyLevers\" adds A/B "
         "levers (the candidates' \"lever\" names: volumequarter, posttaps, castercull, lodbias2, ...) to the project's "

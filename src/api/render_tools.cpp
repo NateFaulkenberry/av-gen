@@ -95,7 +95,7 @@ ai::ToolAnnotations renderAnnotations() {
     a.executionClass = ai::ExecutionClass::Job;
     a.permissions = {"gpu", "write"};
     a.requirements = {"composition"};
-    return a;
+    return ai::withLive(a, ai::LiveShow::Never, ai::kLiveWhyJob); // ADR-2411
 }
 
 ai::ToolAnnotations jobAnnotations(bool readOnly) {
@@ -104,7 +104,7 @@ ai::ToolAnnotations jobAnnotations(bool readOnly) {
     a.mutatesSession = !readOnly;
     a.idempotent = true;
     a.undoable = false;
-    return a;
+    return ai::withLive(a, ai::LiveShow::Safe); // ADR-2411: reading or cancelling a job never stalls a frame
 }
 
 json provenanceSchema();
@@ -1155,6 +1155,7 @@ void registerRenderTools(ai::ToolRegistry& registry) {
     // A job-class read, as document.validate: the live policy refuses it during a show (and its handler refuses it for
     // Studio's own sessions too).
     coverageRead.executionClass = ai::ExecutionClass::Job;
+    coverageRead = ai::withLive(coverageRead, ai::LiveShow::Never, ai::kLiveWhyJob);
     add(registry, "render.coverage", "What a trace would drop",
         "Before a hybrid (or path-traced) render: what the path tracer does with each feature of THIS project's frame "
         "at `time` (or `frame` at `fps`). Each row is a feature the frame contains, with its support -- full (traced as "

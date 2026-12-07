@@ -1105,7 +1105,7 @@ ai::ToolAnnotations readAnnotations(std::vector<std::string> permissions = {}) {
     a.idempotent = true;
     a.requiresMainThread = true;
     a.permissions = std::move(permissions);
-    return a;
+    return ai::withLive(a, ai::LiveShow::Safe); // ADR-2411
 }
 
 // A validator builds a whole private engine (a composition, a project load with its audio analysis): seconds on
@@ -1115,7 +1115,7 @@ ai::ToolAnnotations validatorAnnotations(std::vector<std::string> permissions = 
     ai::ToolAnnotations a = readAnnotations(std::move(permissions));
     a.expensive = true;
     a.executionClass = ai::ExecutionClass::Job;
-    return a;
+    return ai::withLive(a, ai::LiveShow::Never, ai::kLiveWhyJob);
 }
 
 void add(ai::ToolRegistry& r, std::string name, std::string title, std::string description, json input,
@@ -1142,7 +1142,7 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
         "what document.patch paths point into. `project` is the document a project save would write, built "
         "without writing anything. Read it before patching.",
         schema::object({{"document", schema::string("Which document", {"scene", "project"})}}, {"document"}),
-        readAnnotations(),
+        ai::withLive(readAnnotations(), ai::LiveShow::Never, ai::kLiveWhyWholeDocument),
         schema::object({{"document", schema::string("scene or project")},
                         {"content", anything("The document")},
                         {"hash", schema::string("sha256:<hex> of the document's canonical JSON text")}},
@@ -1256,6 +1256,7 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
     patchAnnotations.undoable = true; // the transaction's snapshot covers the composition (captureDocument)
     patchAnnotations.requiresMainThread = true;
     patchAnnotations.executionClass = ai::ExecutionClass::Structural;
+    patchAnnotations = ai::withLive(patchAnnotations, ai::LiveShow::Never, ai::kLiveWhyStructural);
     add(registry, "document.patch", "Patch the scene or project document",
         "Edit the scene by applying an RFC 6902 JSON Patch to its document (document.get {document: scene}), then "
         "rebuilding the composition from the result. One contract for every structural edit: add a light "
