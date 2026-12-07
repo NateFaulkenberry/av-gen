@@ -22,15 +22,16 @@ dispatches inside a pass are ordered and later ones see earlier writes.
 
 | # | Entry point | What it decides |
 |---|---|---|
-| 1 | `cs_emit` | which slots this frame's spawns take, and what they are |
+| 1 | `cs_emit` | what this frame's spawns are; their slots are the ring's (ADR-2393: slot `(S + k) mod capacity`) |
 | 2 | `cs_simulate` | age, kill, integrate; writes an alive flag per slot |
 | 3 | `cs_scan_reduce` | the alive count of each block of 1024 slots |
 | 4 | `cs_scan_top` | the exclusive scan of the block sums, the counters, and the indirect draw args |
 | 5 | `cs_scan_scatter` | every alive slot's rank, and therefore the alive and dead lists |
 
 There are **no atomics anywhere** (ADR-015 revision 2). Which slot a spawn takes, its seeds and the
-draw order are all pure functions of (slot, frame, parameters), which is what makes any of this
-measurable at all: two runs of the same frame sequence produce bit-identical buffers.
+draw order are all pure functions of the spawn's place on the timeline (ADR-2393), which is what makes
+any of this measurable at all: two runs of the same frame sequence produce bit-identical buffers, and a
+render that starts mid-film produces the same particles as a render from 0.
 
 Both compaction outputs come out of one scan, so `deadList` and `aliveList` are both in slot order
 and `alive + dead == capacity` is a property of the pass rather than of the scene. Case 3 is that
@@ -47,24 +48,33 @@ them:
   a carry cannot express, a frame at t > 0 with no history to inherit.
 - The **burst**: `sys.burst`, added whole, every frame.
 
-Then `cs_emit` clamps the total to the free slots the previous frame's compaction left. That clamp
-is what `saturated` in the fixture exists to make visible: same emitter as `metered`, capacity 256
-instead of 8192, and it must settle at 256 rather than at 1500.
+Then the total is clamped to the pool's capacity, and `cs_emit` writes spawn `k` into slot
+`(S + k) mod capacity`, where `S` is the system's cumulative spawn count since the song began (ADR-2393).
+The pool is a **ring in birth order**, and a spawn never overwrites a slot whose occupant could still be alive: a
+frame emits `min(owed, capacity - the spawns born within the last lifetimeMax)` and the rest are *withheld*, so a pool
+that cannot hold a lifetime's worth sits full of its oldest particles and the newest are not born -- exactly what the
+dead-list clamp did, now a function of the timeline (`saturated` in the fixture exists to make this visible: same
+emitter as `metered`, capacity 256 instead of 8192, and it must settle at 256 rather than at 1500). A fill-once pool
+(a standing `burst` equal to its capacity, a lifetime longer than the film) fills on frame 0 and is never reborn. The
+engine warns when a system's standing spawns per lifetime exceed its capacity (`scene::particleRingBudgetWarning`, at
+load and in the render's warnings; `saturated` warns by name on purpose), and reports the spawns withheld
+(`ParticleRenderer::spawnsWithheld`, `RenderProgress::particleSpawnsWithheld`).
+
+The single spelling of the rate arithmetic is `scene::particleEmitCount`; the GPU emit path and the render
+job's CPU pass over the frames before a range both call it.
 
 ## 3. The randomness
 
-`pcg3d(slot, nonce + seed * 7919, salt)`, where `nonce` is `FrameTime::frameNonce()` — the position
-on the **timeline**, quantised to 1/240 s. It used to be the frame index, and ADR-395 has the
-measurement: two fresh renderers handed the same `renderTime` and frame indices 0 and 97 differed
-over 7656 of 147456 bytes. The frame index counts from wherever the render started, and in the live
-application it counts from when the window opened, so an offline render never agreed with the frame
-the owner was looking at when they pressed render.
-
-The **slot** is still in the hash, and that is the remaining gap ADR-395 names: slot assignment
-comes from the compaction's dead list, which is a function of pool history rather than of time. Two
-renders of the same range agree; a spliced render is statistically the same field and not the same
-pixels. Case 6 is where to read that, and it says to compare the pool occupancy rather than the
-frame, because the occupancy is the part that is exact.
+`pcg3d(i, nonce + seed * 7919, salt)`, where `nonce` is `FrameTime::frameNonce()` — the position
+on the **timeline**, quantised to 1/240 s — and `i` is the spawn's index among that frame's spawns
+(ADR-2393). The nonce used to be the frame index (ADR-395 has the measurement: two fresh renderers handed
+the same `renderTime` and frame indices 0 and 97 differed over 7656 of 147456 bytes), and `i` used to be
+the pool **slot**, which came from the compaction's dead list and so from the pool's whole history. That
+was the remaining gap ADR-395 named: a spliced render was statistically the same field and not the same
+pixels. Slot and seed are now both functions of the timeline, so a range render's particles are a render
+from 0's, bit for bit, for every system whose spawn counts the CPU can reproduce (all but scatter-anchored
+swarms and systems driven by a route the seek's replay cannot rebuild, which keep the seam warning).
+Case 6 is where to read this.
 
 ## 4. The instruments
 

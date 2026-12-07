@@ -1190,6 +1190,10 @@ public:
     // checkpoints (they were taken on the other grid).
     void setSeekFrameRate(double fps);
     [[nodiscard]] double seekStepSeconds() const { return seekStep_; }
+    // ADR-2393 (on ADR-2239): whether a seek's replay rebuilds route `r`'s chain (its source is a pure function of the
+    // instant), so the route's value in the frames after a seek is the one a render from 0 has. A route this says no
+    // to (a control, an entity, an envelope or a random source) is reset by the seek and keeps the statistical tier.
+    [[nodiscard]] bool routeReplaysOnSeek(const params::ModRoute& r);
     // ADR-1168: replay the sources, the scene states and the routes from zero to `target` (seekSeconds calls it).
     void replayControl(double target);
 

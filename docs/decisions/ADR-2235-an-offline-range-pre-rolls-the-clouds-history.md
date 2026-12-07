@@ -6,6 +6,8 @@
   - The coordinator approved A and E. They are one decision, in one function, under this number. B and D are not
     pursued. F (the constant residual) goes to Agent 4.
 - **Amends:** ADR-1932 (the render job's temporal pre-roll), which covered only the scene's feedback ring.
+- **Amended by:** ADR-2393 (R5), which makes the continuous emitters of part 2 exact. The "documented gap" and the seam
+  warning below describe the state before it; what remains of them is in ADR-2393's Consequences.
 - **Code:**
   - `scene::Clouds::historyPreRollFrames()` (`src/scene/clouds.{hpp,cpp}`).
   - `app::RenderJob::temporalPreRoll()` and `app::particlePreRollFrames()` (`src/app/render_job.{hpp,cpp}`).
@@ -104,7 +106,8 @@ it gets therefore depends on the pool's whole history.
     "fix" it.
   - The reveal at 58.9667 s pre-rolls `fw10_rocket` back to one frame before 57.92 s, its run's start (settleStart): 33 frames,
     against 21 for one lifetime.
-- **What cannot be proven stays statistical,** plays one lifetime, and is named in the seam warning:
+- **What cannot be proven stays statistical,** plays one lifetime, and is named in the seam warning (*before ADR-2393;
+  since it, only a scatter-anchored swarm and a system on a route the seek's replay cannot rebuild stay here*):
   - a standing rate or burst that no track drives;
   - a route on either;
   - a track that is beat-timed, looped, or not Replace;
@@ -116,7 +119,7 @@ it gets therefore depends on the pool's whole history.
   `continuous particle systems are not seam-exact: <names>`. The warning is in the log, in the job result's
   `warnings`, and in `RenderProgress::seamWarning`. At the seam between two chunks, those particles jump.
 - **The real fix** is to seed a particle from its spawn rather than its slot (option b). That is its own engine item:
-  every particle render's output changes, and the owner checks the look.
+  every particle render's output changes, and the owner checks the look. *Done in ADR-2393.*
 
 **The opt-out.**
 - Ways to request it: `RenderSettings::preRoll` false, CLI `--no-pre-roll`, or `preRoll: false` on `render.start`

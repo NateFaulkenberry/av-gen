@@ -212,3 +212,87 @@ TEST_CASE("an emitter far from the origin keeps its place through its parameters
     CHECK(live.attractorPosition.x == Catch::Approx(-2500.0f));
     CHECK(live.attractorPosition.z == Catch::Approx(4000.0f));
 }
+
+// ---- ADR-2393: the one emitCount path, the ring's ledger, the budget warning -------------------------------------
+
+TEST_CASE("particleEmitCount is a function of the timeline: floor(rate t) - floor(rate (t - dt)), plus the burst",
+          "[scene][particles][adr2393]") {
+    scene::ParticleSystem s;
+    s.name = "rain";
+    s.capacity = 4096;
+    s.spawnRate = 100.0f;
+    // the running total at t is floor(rate t), however the frames are cut (32 fps: every instant is exact in binary, so
+    // t - dt is the previous frame's instant and the floors telescope)
+    std::uint64_t total = 0;
+    for (int k = 0; k <= 96; ++k) {
+        total += scene::particleEmitCount(s, k / 32.0, k == 0 ? 0.0 : 1.0 / 32.0, 1.0);
+    }
+    CHECK(total == 300); // 3 s at 100 a second
+    // a first tick owes no rate, and a burst is added whole whatever the step
+    CHECK(scene::particleEmitCount(s, 2.0, 0.0, 1.0) == 0);
+    s.burst = 7.0f;
+    CHECK(scene::particleEmitCount(s, 2.0, 0.0, 1.0) == 7);
+    // the quality tier's scale multiplies the rate, never the burst; the pool bounds the frame
+    s.burst = 0.0f;
+    CHECK(scene::particleEmitCount(s, 1.0, 0.1, 0.5) == 5);
+    s.capacity = 64;
+    CHECK(scene::particleEmitCount(s, 1.0, 0.1, 100.0) == 64);
+    s.enabled = false;
+    CHECK(scene::particleEmitCount(s, 1.0, 0.1, 1.0) == 0);
+}
+
+TEST_CASE("the spawn ledger's headroom is the slots not provably live; the rest are withheld",
+          "[scene][particles][adr2393]") {
+    scene::SpawnLedger ledger;
+    constexpr std::uint32_t capacity = 100;
+    constexpr double life = 1.0;
+    CHECK(ledger.headroom(0.0, capacity, life) == 100);
+    ledger.add(0.0, 60, life);
+    CHECK(ledger.headroom(0.5, capacity, life) == 40);
+    ledger.add(0.5, 30, life);
+    CHECK(ledger.total() == 90);
+    CHECK(ledger.firstSlot(capacity) == 90);
+    // at 0.9 s the 60 born at 0.0 s are 0.9 s old: they may be alive, so 10 slots are free and 20 of 30 are withheld
+    CHECK(ledger.headroom(0.9, capacity, life) == 10);
+    ledger.withhold(0.9, 20);
+    ledger.add(0.9, 10, life);
+    CHECK(ledger.total() == 100);
+    CHECK(ledger.withheld() == 20);
+    CHECK(ledger.firstWithheldTime() == 0.9);
+    // at 1.2 s the first 60 are dead by age: 60 slots free again; the ring head is slot 0
+    CHECK(ledger.headroom(1.2, capacity, life) == 60);
+    CHECK(ledger.firstSlot(capacity) == 0);
+    // a disabled system's pool is emptied: S carries on, the whole pool is free
+    ledger.forgetWindow();
+    CHECK(ledger.headroom(1.3, capacity, life) == 100);
+    CHECK(ledger.total() == 100);
+    // fill-once: a pool filled in one frame with a lifetime longer than the film never has a free slot again
+    scene::SpawnLedger once;
+    once.add(0.0, 100, 1000.0);
+    CHECK(once.headroom(500.0, capacity, 1000.0) == 0);
+    CHECK(once.headroom(1001.0, capacity, 1000.0) == 100);
+}
+
+TEST_CASE("the ring budget warns for a system whose spawns per lifetime exceed its pool, and only then",
+          "[scene][particles][adr2393]") {
+    scene::ParticleSystem fits;
+    fits.name = "metered";
+    fits.capacity = 8192;
+    fits.spawnRate = 3000.0f;
+    fits.lifetimeMax = 0.5f;
+    CHECK(scene::particleRingBudgetWarning(fits).empty());
+    scene::ParticleSystem over = fits;
+    over.name = "saturated";
+    over.capacity = 256;
+    const std::string warning = scene::particleRingBudgetWarning(over);
+    CHECK_FALSE(warning.empty());
+    CHECK(warning.find("'saturated'") != std::string::npos);
+    CHECK(warning.find("256") != std::string::npos);
+    // a standing burst counts: 600 a frame into 512 slots
+    scene::ParticleSystem burst;
+    burst.name = "flash";
+    burst.capacity = 512;
+    burst.spawnRate = 0.0f;
+    burst.burst = 600.0f;
+    CHECK_FALSE(scene::particleRingBudgetWarning(burst).empty());
+}

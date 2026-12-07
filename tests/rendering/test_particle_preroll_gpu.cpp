@@ -5,9 +5,11 @@
 // 240` left the reveal's frame byte-identical (R4 VERDICT). The render job's seek pre-roll now renders the real frames
 // over the longest lifetime among systems that can have live particles at the start -- computed per scene, 0 when none
 // can. A BURST system whose pool is empty at the pre-roll's start gets exactly the full render's particles (the
-// coordinator's offline rule, no tolerance). A CONTINUOUS emitter cannot: a spawn's pool slot, which its seed hashes,
-// depends on the pool's whole history (ADR-015), so it is checked statistically and the job warns that it is not
-// seam-exact. The opt-out (`RenderSettings::preRoll` false) is recorded, never silent.
+// coordinator's offline rule, no tolerance). ADR-2393 made a CONTINUOUS emitter exact too: a spawn's slot and seed come
+// from its identity on the timeline (the ring's S plus its index in the frame), not from the pool's history, and the
+// job's CPU pass computes S at the pre-roll's start. What stays statistical is a swarm anchored to the scatter and a
+// route the seek's replay cannot rebuild, and the job warns that those are not seam-exact. The opt-out
+// (`RenderSettings::preRoll` false) is recorded, never silent.
 
 #include "app/engine.hpp"
 #include "app/render_job.hpp"
@@ -21,12 +23,15 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
+#include <spdlog/sinks/ostream_sink.h>
 
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -293,8 +298,8 @@ TEST_CASE("the particle pre-roll is the longest lifetime among systems that can 
     {
         auto e = loadAt("both.json", 5.0);
         const app::ParticlePreRoll roll = app::particlePreRoll(*e, 5.0, 30.0);
-        CHECK(roll.frames == 60); // the continuous emitter: its 2.0 s lifetime
-        CHECK(roll.continuous == std::vector<std::string>{"drizzle"});
+        CHECK(roll.frames == 61); // the continuous emitter: its 2.0 s lifetime and the frame before it (ADR-2393)
+        CHECK(roll.continuous.empty()); // exact: the ring's S comes from the CPU pass, not from the pool
     }
 }
 
@@ -357,33 +362,30 @@ TEST_CASE("a range render starting inside a burst's life has the full render's p
     CHECK((frame(f.dir / "skipped", 0) != full));
 }
 
-TEST_CASE("a continuous emitter's range render matches the full render statistically, and says it is not seam-exact",
-          "[gpu][render][particles][r4][adr2235]") {
-    // A continuous emitter's particles take pool slots by the pool's history, so a range cannot have the full render's
-    // particles bit for bit (ADR-2235's documented gap). What it must have: the same particles in number, and a frame
-    // that differs only in which seeds landed where -- the same coverage and the same brightness, within the bounds
-    // below -- and the job must name the system in its seam warning.
+TEST_CASE("a standing-rate emitter's range render is the full render, byte for byte",
+          "[gpu][render][particles][r5][adr2393]") {
+    // ADR-2393 (R5). A standing emitter's particles used to take pool slots by the pool's history, so a range could only
+    // match statistically (mean luminance within 1.5%, lit pixels within 6%) and its particles jumped at a chunk seam. A
+    // spawn's slot and seed now come from its identity on the timeline: the ring's S (the job's CPU pass over the frames
+    // before the range) and the spawn's index in its frame. The range's frames are the full render's, exactly -- and
+    // the job has nothing to warn about.
     auto ctx = makeContext();
     gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
     Fixture f("particle_preroll_continuous");
     writeProject("full.json", "both.scene.json", 2.0, 0.0, 5.1, "full");    // 5.0 s: frame 150; the shell long dead
     writeProject("range.json", "both.scene.json", 2.0, 5.0, 5.1, "range");
-    runJob(*ctx, shaders, "full.json", true);
+    const app::RenderProgress full = runJob(*ctx, shaders, "full.json", true);
     const app::RenderProgress rolled = runJob(*ctx, shaders, "range.json", true);
     REQUIRE(ctx->errorCount() == 0);
-    CHECK(rolled.preRollFrames == 60);
-    CHECK(rolled.seamWarning == "continuous particle systems are not seam-exact: drizzle");
-
-    // Tolerances (stated, with their reasons): the drizzle emits 400 particles a second for 2 s, so ~800 are alive in
-    // both renders; the scatter of a different seed set moves the frame's mean luminance by well under 1% and the lit
-    // pixel count by a few percent. Bounds: mean luminance within 1.5% relative, lit pixels within 6% relative.
+    CHECK(rolled.preRollFrames == 61);
+    CHECK(rolled.seamWarning.empty());
+    CHECK(full.particleSpawnsWithheld == 0);
+    CHECK(rolled.particleSpawnsWithheld == 0);
     for (int k = 0; k < 3; ++k) {
-        const Stats a = stats(frame(f.dir / "full", 150 + k));
-        const Stats b = stats(frame(f.dir / "range", k));
-        INFO("frame " << k << ": mean luma " << a.meanLuma << " vs " << b.meanLuma << ", lit " << a.lit << " vs " << b.lit);
-        REQUIRE(a.lit > 0);
-        CHECK(std::abs(a.meanLuma - b.meanLuma) <= 0.015 * a.meanLuma);
-        CHECK(std::abs(static_cast<double>(a.lit) - static_cast<double>(b.lit)) <= 0.06 * static_cast<double>(a.lit));
+        INFO("frame " << k);
+        const auto a = frame(f.dir / "full", 150 + k);
+        REQUIRE(stats(a).lit > 0); // the control: there is something to compare
+        CHECK((a == frame(f.dir / "range", k)));
     }
 }
 
@@ -425,15 +427,16 @@ TEST_CASE("an intermittent emitter whose pool the timeline proves empty is pre-r
     CHECK((frame(f.dir / "range", 2) == frame(f.dir / "full", 86)));
 }
 
-TEST_CASE("an emitter the timeline cannot prove empty stays statistical and is named in the seam warning",
-          "[render][particles][r4][adr2235]") {
-    // The rate is on from 0 s: the walk back reaches the song's start, so there is no empty pool to begin from.
+TEST_CASE("an emitter the timeline cannot prove empty is pre-rolled one lifetime and is exact all the same",
+          "[render][particles][r4][adr2235][adr2393]") {
+    // The rate is on from 0 s: the walk back reaches the song's start, so there is no empty pool to begin from. With the
+    // ring seeded from the spawn that no longer matters: one lifetime and the frame before it, and no seam warning.
     Fixture f("particle_preroll_unprovable");
     writeRocketProject("since0.json", 0.0, 2.5, 0.0, 0.1, "x");
     auto e = loadAt("since0.json", 2.2);
     const app::ParticlePreRoll roll = app::particlePreRoll(*e, 2.2, 30.0);
-    CHECK(roll.frames == 21); // one lifetime, statistically
-    CHECK(roll.continuous == std::vector<std::string>{"rocket"});
+    CHECK(roll.frames == 22);
+    CHECK(roll.continuous.empty());
 }
 
 TEST_CASE("a pre-roll never starts on a frame an exact system emits on: a burst exactly one lifetime back is exact",
@@ -511,4 +514,274 @@ TEST_CASE("a scene whose skipped passes keep state the particle frames cannot st
     CHECK(manual.simOnlyFrames > 0);      // the control: the same scene with manual exposure does run sim-only
     CHECK(automatic.simOnlyFrames == 0);  // automatic exposure: every frame drawn
     CHECK(automatic.preRollFrames == manual.preRollFrames);
+}
+
+// ---- ADR-2393 (R5): spawn-id seeding and the ring -----------------------------------------------------------------
+
+namespace {
+
+// A route-driven rate: lfo.wob (a pure function of time, so the seek's replay rebuilds it) added to the drizzle's rate,
+// which then varies between 100 and 700 a second. Both scenes carry the drizzle; the shell never bursts here.
+void writeRouteProject(const fs::path& file, double start, double end, const std::string& out) {
+    const nlohmann::json j = {
+        {"format", "avgen-project"},
+        {"version", 4},
+        {"assets", {{"scene", {{"kind", "composition"}, {"path", "both.scene.json"}}}}},
+        {"parameters", {{"sources/wob/rate", 0.37}, {"particles/drizzle/spawnRate", 100.0}}},
+        {"sources", {{{"kind", "lfo"}, {"name", "wob"}, {"settings", {{"shape", "sine"}}}}}},
+        {"routes",
+         {{{"source", "lfo.wob"}, {"target", "particles/drizzle/spawnRate"}, {"amount", 600.0}, {"op", "add"},
+           {"polarity", "unipolar"}, {"chain", nlohmann::json::object()}}}},
+        {"render",
+         {{"width", 128}, {"height", 72}, {"fps", 30}, {"start", start}, {"end", end}, {"output", "png"}, {"path", out}}}};
+    std::ofstream(file) << j.dump(1);
+}
+
+// What a job's frame hook sees of one system's spawn ring before each frame it is asked to draw: the cumulative spawn
+// count S (the ledger's total) and the frame's instant.
+struct RingTrace {
+    std::vector<std::uint64_t> total;
+    std::vector<double> time;
+};
+RingTrace traceRing(gpu::Context& ctx, gpu::ShaderLibrary& shaders, const char* project, const std::string& system) {
+    auto engine = std::make_unique<app::Engine>(app::EngineMode::Offline);
+    REQUIRE(engine->loadProject(project).has_value());
+    app::RenderSettings settings = engine->renderSettings();
+    app::RenderJob job(ctx, shaders, std::move(engine), settings, fs::path("."));
+    RingTrace out;
+    job.setFrameHook([&](app::Engine& e, const FrameTime& t, rendering::SceneRenderer& renderer) -> Result<app::FrameHookStatus> {
+        for (const auto& w : renderer.particles().spawnsWithheld(e.scene())) {
+            if (w.system == system) {
+                out.total.push_back(w.spawns);
+                out.time.push_back(t.renderTime);
+            }
+        }
+        return app::FrameHookStatus::Ready;
+    });
+    REQUIRE(job.start().has_value());
+    REQUIRE(job.run().has_value());
+    REQUIRE(ctx.errorCount() == 0);
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("a route-driven emitter's range render is the full render, byte for byte",
+          "[gpu][render][particles][r5][adr2393]") {
+    // The route's source is a pure function of the instant, so the seek's replay rebuilds it (ADR-2239) and the job's
+    // CPU pass over the frames before the range counts the spawns a render from 0 had emitted. A varying rate, so that
+    // S is not a multiple of anything.
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    Fixture f("particle_preroll_route");
+    writeRouteProject("full.json", 0.0, 5.1, "full");
+    writeRouteProject("range.json", 5.0, 5.1, "range");
+    runJob(*ctx, shaders, "full.json", true);
+    const app::RenderProgress rolled = runJob(*ctx, shaders, "range.json", true);
+    REQUIRE(ctx->errorCount() == 0);
+    CHECK(rolled.seamWarning.empty());
+    CHECK(rolled.preRollFrames > 0);
+    for (int k = 0; k < 3; ++k) {
+        INFO("frame " << k);
+        const auto a = frame(f.dir / "full", 150 + k);
+        REQUIRE(stats(a).lit > 0);
+        CHECK((a == frame(f.dir / "range", k)));
+    }
+}
+
+TEST_CASE("S at a range start equals the full render's cumulative spawn count at that frame",
+          "[gpu][render][particles][r5][adr2393]") {
+    // S is the ring's cumulative spawn count before a frame. A range computes it on the CPU (the first-tick rule:
+    // frame 0 at dt = 0, and the pre-roll's own first tick, which owes no rate, carries the difference), so the count the
+    // renderer holds at the range's first frame is the one a render from 0 holds there. Three starts: a varying
+    // routed rate; a standing rate; and the rocket's run, whose pre-roll start `settleStart` moved off the one-lifetime
+    // start (25 frames, where one lifetime is 21).
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    Fixture f("particle_preroll_s");
+    struct Arm {
+        const char* name;
+        const char* system;
+        double start;
+        std::function<void(const char*, double, double)> write; // (file, start, end)
+    };
+    const std::vector<Arm> arms{
+        {"route", "drizzle", 5.0, [](const char* file, double s, double e) { writeRouteProject(file, s, e, "x"); }},
+        {"standing", "drizzle", 5.0,
+         [](const char* file, double s, double e) { writeProject(file, "both.scene.json", 2.0, s, e, "x"); }},
+        {"rocket", "rocket", 2.8,
+         [](const char* file, double s, double e) { writeRocketProject(file, 2.0, 2.5, s, e, "x"); }},
+    };
+    for (const Arm& arm : arms) {
+        INFO(arm.name);
+        arm.write("full.json", 0.0, arm.start + 0.2); // a little past the range: the last range frame is in it
+        arm.write("range.json", arm.start, arm.start + 0.1);
+        const RingTrace full = traceRing(*ctx, shaders, "full.json", arm.system);
+        const RingTrace range = traceRing(*ctx, shaders, "range.json", arm.system);
+        REQUIRE_FALSE(range.total.empty());
+        // the range's first frame, found by its instant in the full render's trace (the film's first frame, at 0, is not
+        // one the hook sees, so an index by frame number is one off)
+        std::size_t first = 0;
+        while (first < full.time.size() && std::abs(full.time[first] - range.time[0]) > 1.0e-6) {
+            ++first;
+        }
+        REQUIRE(first < full.time.size());
+        REQUIRE(full.total.size() >= first + range.total.size());
+        for (std::size_t k = 0; k < range.total.size(); ++k) {
+            INFO("range frame " << k << " at " << range.time[k] << " s");
+            CHECK(range.total[k] == full.total[first + k]);
+        }
+        CHECK(full.total[first] > 0);
+        if (std::string(arm.name) == "rocket") {
+            // the control for "settleStart moved it": the pre-roll is 25 frames, not the lifetime's 21
+            auto e = loadAt("range.json", arm.start);
+            CHECK(app::particlePreRoll(*e, arm.start, 30.0).frames == 25);
+        }
+    }
+}
+
+namespace {
+// A scene with the drizzle's pool cut to `capacity` slots (the smallest is 64), its rate and lifetime as given, and
+// optionally a fill-once system: a standing burst equal to its capacity with a lifetime longer than the film.
+nlohmann::json overflowScene(std::uint32_t capacity, double rate, double life, bool fillOnce) {
+    auto scene = particleScene(true);
+    auto& drizzle = scene["nodes"][1]["particles"];
+    drizzle["capacity"] = capacity;
+    drizzle["spawnRate"] = rate;
+    drizzle["lifetimeMin"] = life;
+    drizzle["lifetimeMax"] = life;
+    if (fillOnce) {
+        auto& shell = scene["nodes"][0]["particles"];
+        shell["capacity"] = 200;
+        shell["burst"] = 200.0;
+        shell["lifetimeMin"] = 1000.0;
+        shell["lifetimeMax"] = 1000.0;
+        shell["speedMin"] = 0.2;
+        shell["speedMax"] = 0.4;
+        shell["gravity"] = {0.0, 0.0, 0.0};
+    }
+    return scene;
+}
+void writeSceneProject(const char* project, const char* sceneFile, double start, double end, const char* out) {
+    const nlohmann::json p = {
+        {"format", "avgen-project"},
+        {"version", 4},
+        {"assets", {{"scene", {{"kind", "composition"}, {"path", sceneFile}}}}},
+        {"render", {{"width", 128}, {"height", 72}, {"fps", 30}, {"start", start}, {"end", end}, {"output", "png"},
+                    {"path", out}}}};
+    std::ofstream(project) << p.dump(1);
+}
+} // namespace
+
+TEST_CASE("an overflowing pool withholds the newest spawns, says so, and a fill-once pool never refills",
+          "[gpu][render][particles][r5][adr2393]") {
+    // ADR-2393 (coordinator ruling 2026-12-07). A 64-slot pool fed 400 spawns a second for particles that live 2 s cannot
+    // hold them: it fills, and the NEWEST spawns are withheld (as when the pool was full before the ring) -- nothing
+    // alive is overwritten. The withheld count is every spawn the owed arithmetic asked for beyond the 64 slots, logged
+    // once by name and reported in the job's progress. A fill-once system (a standing burst equal to its capacity, a
+    // lifetime longer than the film -- the Astral Forge faces, the fish schools) fills on its first frame and is never
+    // reborn: the same particles, at the same ages, on every later frame.
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    Fixture f("particle_withheld");
+    std::ofstream("wrap.scene.json") << overflowScene(64, 400.0, 2.0, true).dump(1);
+    writeSceneProject("wrap.json", "wrap.scene.json", 0.0, 1.0, "wrap");
+
+    std::ostringstream captured;
+    auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(captured);
+    sink->set_level(spdlog::level::warn);
+    spdlog::default_logger()->sinks().push_back(sink);
+
+    auto engine = std::make_unique<app::Engine>(app::EngineMode::Offline);
+    REQUIRE(engine->loadProject("wrap.json").has_value());
+    app::RenderSettings settings = engine->renderSettings();
+    app::RenderJob job(*ctx, shaders, std::move(engine), settings, fs::path("."));
+    std::vector<rendering::ParticleSnapshot> drizzle, shellA, shellB;
+    std::uint64_t spawns = 0, withheld = 0, shellSpawns = 0;
+    std::size_t calls = 0;
+    job.setFrameHook([&](app::Engine& e, const FrameTime&, rendering::SceneRenderer& renderer) -> Result<app::FrameHookStatus> {
+        ++calls;
+        if (calls == 10 || calls == 30) {
+            for (const auto& w : renderer.particles().spawnsWithheld(e.scene())) {
+                if (w.system == "drizzle" && calls == 30) {
+                    spawns = w.spawns;
+                    withheld = w.count;
+                }
+                if (w.system == "shell" && calls == 30) {
+                    shellSpawns = w.spawns;
+                }
+            }
+            for (std::size_t i = 0; i < renderer.particles().systems(); ++i) {
+                auto snap = renderer.particles().readParticles(i);
+                if (!snap) {
+                    return std::unexpected(snap.error());
+                }
+                const std::string& name = e.scene().particles[i].name;
+                if (name == "drizzle" && calls == 30) {
+                    drizzle = std::move(*snap);
+                } else if (name == "shell") {
+                    (calls == 10 ? shellA : shellB) = std::move(*snap);
+                }
+            }
+        }
+        return app::FrameHookStatus::Ready;
+    });
+    REQUIRE(job.start().has_value());
+    REQUIRE(job.run().has_value());
+    REQUIRE(ctx->errorCount() == 0);
+    spdlog::default_logger()->sinks().pop_back();
+
+    REQUIRE(calls >= 30);
+    // the pool holds exactly 64 particles, the FIRST 64 spawns (the newest were withheld), none overwritten
+    CHECK(spawns == 64);
+    REQUIRE(drizzle.size() == 64);
+    float oldest = 0.0f;
+    for (const auto& p : drizzle) {
+        CHECK(p.life > 0.0f);
+        oldest = std::max(oldest, p.age);
+    }
+    CHECK(oldest > 0.5f); // nothing was reborn: the first spawns are still the pool's occupants, and old
+    CHECK(withheld > 0);
+    // 400 a second for the 29 frames that have run since the first is about 373 owed; 64 were born, the rest withheld
+    CHECK(withheld + spawns >= 360);
+    CHECK(withheld + spawns <= 400);
+    // fill-once: full on the first frame, and the later frame holds the same particles, only older
+    CHECK(shellSpawns == 200);
+    REQUIRE(shellA.size() == 200);
+    REQUIRE(shellB.size() == 200);
+    for (std::size_t i = 0; i < 200; ++i) {
+        REQUIRE(shellA[i].life == shellB[i].life);   // no rebirth: the same lives (a rebirth rerolls them)
+        REQUIRE(shellA[i].seed == shellB[i].seed);
+        REQUIRE(shellB[i].age > shellA[i].age);
+    }
+    CHECK(job.progress().particleSpawnsWithheld >= withheld);
+    const std::string log = captured.str();
+    CHECK(log.find("withheld") != std::string::npos);
+    CHECK(log.find("'drizzle'") != std::string::npos);
+    CHECK(log.find("particle system 'drizzle'") != std::string::npos); // the budget warning, by name, at the start
+}
+
+TEST_CASE("a range render across an overflowing window is the full render, byte for byte",
+          "[gpu][render][particles][r5][adr2393]") {
+    // The headroom is a function of the ledger, and the ledger a range starts with is the one the CPU pass built from the
+    // same arithmetic, so the spawns a range withholds are the ones a render from 0 withheld. A 64-slot pool, 300
+    // spawns a second, a 1.5 s lifetime: overflowing from the first second on, and at the range's start (5.0 s) the pool
+    // is a rolling mixture of ages.
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    Fixture f("particle_withheld_range");
+    std::ofstream("over.scene.json") << overflowScene(64, 300.0, 1.5, false).dump(1);
+    writeSceneProject("full.json", "over.scene.json", 0.0, 5.1, "full");
+    writeSceneProject("range.json", "over.scene.json", 5.0, 5.1, "range");
+    const app::RenderProgress full = runJob(*ctx, shaders, "full.json", true);
+    const app::RenderProgress rolled = runJob(*ctx, shaders, "range.json", true);
+    REQUIRE(ctx->errorCount() == 0);
+    CHECK(full.particleSpawnsWithheld > 0);
+    CHECK(rolled.particleSpawnsWithheld > 0); // the range's count includes the frames its CPU pass walked
+    for (int k = 0; k < 3; ++k) {
+        INFO("frame " << k);
+        const auto a = frame(f.dir / "full", 150 + k);
+        REQUIRE(stats(a).lit > 0);
+        CHECK((a == frame(f.dir / "range", k)));
+    }
 }

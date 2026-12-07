@@ -205,6 +205,7 @@ struct ParticleStats {
     std::uint32_t anchors = 0;          // scatter anchors in use this frame, over every anchored system
     std::uint32_t simulationSteps = 0;  // ADR-1091: simulation steps run this frame, over every system
     std::uint32_t culledByDistance = 0; // ADR-1098: systems beyond QualitySettings::particleCullDistance
+    std::uint32_t spawnsWithheld = 0;   // ADR-2393: spawns this frame the pool had no free slot for
     double simulateMs = -1.0;           // GPU time of the compute passes (emit..compaction) of the last measured frame; -1 = none / unavailable
     std::uint32_t latentSystems = 0;    // ADR-1140: systems whose latent SDF force ran this frame
     std::uint32_t densityVolumes = 0;   // ADR-1141: density volumes resolved this frame
@@ -279,6 +280,19 @@ public:
     // Resets all pools (kills every particle); used on seek/offline restarts. The next update()
     // then runs the warm-up, if ParticleFrameContext::warmUpFrames asked for one.
     void resetAll();
+    // ADR-2393: where each system's spawn ring stands at the next update(): the spawns before it (S), as a render job's
+    // CPU pass over the frames before a range computes them, keyed by the system's name. Applied to a system's pool the
+    // first time that system is stepped, then forgotten; a system with no entry starts at 0 (a render from 0, a seek, live).
+    void setSpawnBase(std::map<std::string, scene::SpawnLedger> base) { pendingBase_ = std::move(base); }
+    // ADR-2393: every spawn the pool had no free slot for since the pools were last reset, by system name (the count, the
+    // time of the first, and S).
+    struct Withheld {
+        std::string system;
+        std::uint64_t count = 0;
+        double firstTime = -1.0;
+        std::uint64_t spawns = 0;
+    };
+    [[nodiscard]] std::vector<Withheld> spawnsWithheld(const scene::Scene& scene) const;
     // ADR-360: the ceiling on the warm-up. Four seconds at 60 fps, which is longer than any
     // particle lifetime this engine's authoring range allows, so asking for more cannot buy
     // anything and can only stall a seek.
@@ -358,6 +372,8 @@ private:
         // previous frame's state so the transition into disabled can empty the pool once.
         bool wasEnabled = false;
         bool trailWarned = false; // the memory budget refusal is logged once per pool
+        scene::SpawnLedger ledger; // ADR-2393: S, and the ring's wraps
+        bool wrapWarned = false;
         // Scatter anchors: every gated instance of the named layers, rebuilt when the objects'
         // structure moves (`anchorVersion`), and the camera's selection from it each frame.
         std::vector<scene::ScatterAnchorPoint> anchorPoints;
@@ -420,6 +436,7 @@ private:
     bool passThisFrame_ = false;
     bool initialised_ = false;
     bool warmUpPending_ = false; // ADR-360: a reset happened; the next update() warms if asked
+    std::map<std::string, scene::SpawnLedger> pendingBase_; // ADR-2393: setSpawnBase, until each system is stepped
     bool warming_ = false; // inside runWarmUp: no stats, no timeline marks, no recursion
     ParticleFrameContext frame_;
     wgpu::Texture depthPlaceholder_;

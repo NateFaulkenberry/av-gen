@@ -23,12 +23,14 @@
 #include "scene/scene.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <spdlog/sinks/ostream_sink.h>
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <sstream>
 #include <string>
 
 namespace fs = std::filesystem;
@@ -163,8 +165,9 @@ TEST_CASE("a pool settles where spawnRate times lifetime says, unless capacity s
     CHECK(metered.alive >= kMeteredSteady - 60);
     CHECK(metered.alive <= kMeteredSteady + 60);
 
-    // The control, in the same frame: the same emitter, bound by its capacity instead. `cs_emit`
-    // takes `min(emitCount, deadCount)`, so a pool that cannot hold a lifetime's worth sits full.
+    // The control, in the same frame: the same emitter, bound by its capacity instead. ADR-2393: the pool is a ring, so
+    // spawn n takes slot n mod capacity and the spawns the pool has no free slot for are withheld (the newest are not
+    // born, as before the ring); a pool that cannot hold a lifetime's worth sits full.
     CHECK(saturated.alive == kSaturatedCapacity);
 
     // ...and the two must not be the same number, or the count is reporting something that is not
@@ -255,5 +258,38 @@ TEST_CASE("an authored burst emits what the file says", "[particle][lab][gpu]") 
     // way, through a parameter that WAS seeded from the scene. If both were empty the fixture would
     // be wrong rather than the engine, and only one of them ever was.
     CHECK(bench.counts(kMetered).alive > 0);
+    CHECK(bench.ctx->errorCount() == 0);
+}
+
+TEST_CASE("the lab's saturated system loads, renders, and warns by name that its pool overflows",
+          "[particle][lab][gpu][adr2393]") {
+    // ADR-2393. `saturated` is capacity 256 at 3000 spawns a second for 0.5 s: 1500 spawns per lifetime, six times its
+    // pool, on purpose. The ring's budget check warns (never refuses): the system still loads and renders, with the
+    // warning in the log and in the render's warnings, naming it. `metered`, the same emitter into 8192 slots, fits.
+    std::ostringstream captured;
+    auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(captured);
+    sink->set_level(spdlog::level::warn);
+    spdlog::default_logger()->sinks().push_back(sink);
+    ParticleBench bench = ParticleBench::make();
+    bench.steps(60);
+    spdlog::default_logger()->sinks().pop_back();
+
+    const std::string log = captured.str();
+    INFO(log);
+    CHECK(log.find("particle system 'saturated'") != std::string::npos);
+    CHECK(log.find("particle system 'metered'") == std::string::npos);
+    CHECK(log.find("particle system 'burst'") == std::string::npos);
+    CHECK(bench.counts(kSaturated).alive == kSaturatedCapacity); // it rendered: the pool is full
+    // the spawns the 256 slots had no room for were withheld; `metered` withholds none
+    std::uint64_t withheld = 0;
+    for (const auto& w : bench.renderer->particles().spawnsWithheld(bench.scene())) {
+        if (w.system == "saturated") {
+            withheld = w.count;
+        }
+        if (w.system == "metered") {
+            CHECK(w.count == 0);
+        }
+    }
+    CHECK(withheld > 0);
     CHECK(bench.ctx->errorCount() == 0);
 }

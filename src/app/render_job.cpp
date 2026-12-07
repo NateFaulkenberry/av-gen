@@ -13,6 +13,8 @@
 #include "params/modulation.hpp"
 #include "params/timeline.hpp"
 #include "scene/composition.hpp"
+#include "scene/importance.hpp"
+#include "scene/particles.hpp"
 #include "scene/post_settings.hpp"
 #include "shaders/shader_layers.hpp"
 
@@ -495,6 +497,16 @@ Result<void> RenderJob::start() {
         video_ = std::move(*writer);
     }
 
+    // ADR-2393: a system whose standing spawns per lifetime exceed its pool overwrites its oldest live particles. It
+    // renders (the Particle VFX Lab's `saturated` does this on purpose); the render says so, by name.
+    for (const scene::ParticleSystem& s : engine_->scene().particles) {
+        if (s.enabled) {
+            if (const std::string warning = scene::particleRingBudgetWarning(s); !warning.empty()) {
+                log::warn("render: {}", warning);
+            }
+        }
+    }
+
     // Position the offline engine at the start of the range -- or, with a temporal history to fill, that many frames
     // before it (ADR-1932): the pre-roll leaves the clock and the engine exactly where a plain start would, one frame
     // short of the range, with the ring full.
@@ -907,20 +919,22 @@ ParticlePreRoll particlePreRoll(Engine& engine, double start, double fps) {
     //
     // A system can have live particles at `start` only if it emitted within one lifetime before it. The pre-roll
     // renders the real frames, so timeline bursts and rates are emitted as in a render from 0 (the ADR-360 pool warm-up
-    // cannot: it re-runs the simulation against the arriving frame's scene). But a particle's seed hashes its pool
-    // slot, and a spawn's slot depends on what the pool already holds (ADR-015) -- so the pre-roll must start where the
-    // pool was EMPTY in a render from 0 too. The timeline keys prove that: walk back from `start - lifetime`; while some
-    // emission falls in the lifetime before the candidate start, move the candidate to the earliest such emission. When
-    // the lifetime before it is clear, the pool was empty there and everything from it on is exact (an intermittent
-    // emitter, Neon Dreams' rockets: back to the start of the run).
+    // cannot: it re-runs the simulation against the arriving frame's scene).
     //
-    // What cannot be proven stays statistical, plays one lifetime, and is named in `continuous` (the seam warning): a
-    // standing rate or burst not driven by a track, a route on either, a beat-timed, looped or non-replacing track, and
-    // a walk that reaches 0 (a system emitting since the song began).
+    // ADR-2393: a spawn's slot and its seed come from its identity on the timeline (S, the cumulative spawn count the
+    // job's CPU pass computes, and its index in the frame), not from the pool's history, so the pre-roll no longer has
+    // to start where the pool was empty: every system whose spawn counts the CPU can reproduce is exact from one
+    // lifetime back (the walk below, which starts a track-driven system's pre-roll at its run's start, is kept: it is
+    // the shortest start from which no exact system emits on the pre-roll's own first tick).
+    //
+    // What stays statistical, plays one lifetime, and is named in `continuous` (the seam warning): a scatter-anchored
+    // swarm (its spawn count depends on the camera) and a system driven by a route the seek's replay cannot rebuild
+    // (a control, entity, envelope or random source).
     const scene::Scene& scene = engine.scene();
     ParticlePreRoll out;
     out.index = std::make_shared<EmissionIndex>();
-    out.index->step = 1.0 / fps;
+    const double step = 1.0 / fps;
+    out.index->step = step;
     for (const scene::ParticleSystem& s : scene.particles) {
         const double life = std::max(0.0f, s.lifetimeMax);
         if (!(life > 0.0)) {
@@ -939,15 +953,22 @@ ParticlePreRoll particlePreRoll(Engine& engine, double start, double fps) {
             (track.target == rateTarget ? rateTracked : burstTracked) = true;
             if (track.timeBase != params::TimeBase::Seconds || track.loopLength > 0.0 ||
                 track.mode != params::TrackMode::Replace) {
-                provable = false; // not a plain function of the second: counted, never guessed
+                provable = false; // not a plain function of the second: pre-rolled one lifetime, never walked back
             }
             tracks.push_back(&track);
         }
+        // ADR-2393: a route on the rate or the burst is exact when the seek's replay rebuilds it (a pure-in-time source,
+        // ADR-2239); one it cannot rebuild keeps the statistical tier, as does a swarm anchored to the scatter (its spawn
+        // count depends on where the camera is, which the CPU pass over the earlier frames cannot know).
+        bool routed = false;
+        bool routesReplay = true;
         for (const params::ModRoute& r : engine.modulator().routes()) {
             if (r.enabled && (r.target == rateTarget || r.target == burstTarget)) {
-                provable = false;
+                routed = true;
+                routesReplay = routesReplay && engine.routeReplaysOnSeek(r);
             }
         }
+        const bool statistical = s.scatterAnchor.active() || !routesReplay;
         // A value no track drives is standing: it emits on every frame, since the song began.
         const bool standing = s.enabled && ((!rateTracked && s.spawnRate > 0.0f) || (!burstTracked && s.burst > 0.0f));
         // The earliest emission in [a, b): a key with a value above 0 (a one-frame pulse between two samples is still a
@@ -962,13 +983,19 @@ ParticlePreRoll particlePreRoll(Engine& engine, double start, double fps) {
             }
             return best;
         };
-        const bool unprovable = standing || !provable;
-        const bool live = unprovable || earliestEmission(start - life, start) >= 0.0;
+        // ADR-2393: with the ring seeded from the spawn, no pool history has to be reproduced -- the slots come from S --
+        // so a system the walk below cannot prove empty (standing, routed, a track that is not a plain function of the
+        // second, or emitting since the song began) is exact too, from one lifetime (and one frame, so that a particle born
+        // on the pre-roll's own first tick, which owes no rate, is long dead at the start). `walkable` is the tier whose
+        // pre-roll starts where the timeline proves the pool empty, which spares the CPU pass nothing but is kept: it is
+        // the shortest start from which every exact system also has the full render's first-tick motion.
+        const bool walkable = provable && !standing && !routed && !statistical;
+        const bool live = statistical || standing || routed || !provable || earliestEmission(start - life, start) >= 0.0;
         if (!live) {
             continue;
         }
         double from = start - life; // where the pre-roll must begin for this system
-        bool exact = !unprovable;
+        bool exact = walkable;
         while (exact) {
             const double e = earliestEmission(from - life, from);
             if (e < 0.0) {
@@ -982,10 +1009,11 @@ ParticlePreRoll particlePreRoll(Engine& engine, double start, double fps) {
         }
         if (exact) {
             out.exact.push_back({life, tracks});
-        }
-        if (!exact) {
-            from = start - life;
-            out.continuous.push_back(s.name);
+        } else {
+            from = start - life - (statistical ? 0.0 : step);
+            if (statistical) {
+                out.continuous.push_back(s.name);
+            }
         }
         out.frames = std::max(out.frames, static_cast<std::uint64_t>(std::ceil((start - from) * fps - 1.0e-6)));
     }
@@ -1025,9 +1053,9 @@ Result<std::uint32_t> RenderJob::temporalPreRoll() {
     // ADR-2235 part 2 (R4 E): and the particles alive at the start (particlePreRoll above).
     const ParticlePreRoll live = particlePreRoll(*engine_, settings_.startSeconds, settings_.fps);
     const std::uint64_t particles = live.frames;
-    // ADR-2235: a continuous emitter's particles take pool slots by the pool's whole history, and their seeds hash the
-    // slot, so no finite pre-roll gives them a render from 0's particles: at the seam between two chunks they jump.
-    // Said in the job's result (the job warning sink collects warnings), with the systems named.
+    // ADR-2235 / ADR-2393: a system the render cannot reproduce on the CPU (a scatter-anchored swarm, a route the seek's
+    // replay cannot rebuild) still takes its slots by the pool's history, so at the seam between two chunks its particles
+    // jump. Said in the job's result (the job warning sink collects warnings), with the systems named.
     if (!live.continuous.empty()) {
         std::string names;
         for (const std::string& n : live.continuous) {
@@ -1035,7 +1063,7 @@ Result<std::uint32_t> RenderJob::temporalPreRoll() {
         }
         seamWarning_ = "continuous particle systems are not seam-exact: " + names;
         log::warn("render: {} (a range starting at {:.3f}s; their particles match a render from 0 statistically, not "
-                  "bit for bit -- ADR-2235)",
+                  "bit for bit -- ADR-2235, ADR-2393)",
                   seamWarning_, settings_.startSeconds);
     }
     if (!settings_.preRoll) {
@@ -1058,9 +1086,16 @@ Result<std::uint32_t> RenderJob::temporalPreRoll() {
     }
     const auto frames = static_cast<std::uint32_t>(std::min(wanted, before));
     if (frames == 0) {
+        // No history to play, but the spawn ring still has to stand where a render from 0 has it at the first frame.
+        if (auto r = applySpawnBase(settings_.startSeconds); !r) {
+            return std::unexpected(r.error());
+        }
         return 0u;
     }
     const double preStart = settings_.startSeconds - static_cast<double>(frames) / settings_.fps;
+    if (auto r = applySpawnBase(preStart); !r) {
+        return std::unexpected(r.error());
+    }
     // ADR-2235 (sim-only pre-roll): only the last max(ring, clouds, 1) frames need the whole renderer -- the ring and the
     // clouds' resolve are renderer history, and the last frame gives motion blur its previous camera. The frames before
     // them are there for the particles alone, and the particle compute reads nothing the frame draws (no depth, no
@@ -1115,6 +1150,76 @@ Result<std::uint32_t> RenderJob::temporalPreRoll() {
               "play-through's (ring {}, clouds {}, particles {}; {} simulate-only)",
               frames, preStart, preRollSeconds_, settings_.startSeconds, ring, clouds, particles, simFrames);
     return frames;
+}
+
+// ADR-2393. The spawn ring's S for every particle system at the instant `atSeconds`, where the next tick is a clock's
+// first (dt = 0): the sum of `scene::particleEmitCount` over every earlier frame of a render from 0, found by playing
+// the engine from 0 -- the tracks, the routes, the beats, everything `Engine::update` applies to a system's rate and
+// burst -- with no rendering at all. Frame k of the film is at frameInstant(0, fps, k); a clock restarted at `atSeconds`
+// ticks its first frame with dt = 0, where the film's frame there has its real step, so the base also carries the
+// difference (a rate owes nothing on a first tick), and the spawns after it take the slots a render from 0 gives them.
+Result<void> RenderJob::applySpawnBase(double atSeconds) {
+    const scene::Scene& scene = engine_->scene();
+    if (scene.particles.empty() || atSeconds <= 0.0) {
+        return {};
+    }
+    const rendering::QualitySettings& quality = renderer_->effectiveQualitySettings();
+    const double spawnScale = std::max(quality.particleSpawnScale, 0.0f);
+    const auto last = static_cast<std::uint64_t>(std::llround(atSeconds * settings_.fps));
+    std::map<std::string, scene::SpawnLedger> base;
+    // A system the CPU cannot count (a scatter-anchored swarm: its rate scales with the anchors in reach of the camera;
+    // the live distance cull, which offline lifts) starts at 0 and keeps the statistical tier.
+    const auto counted = [&](const scene::ParticleSystem& s) {
+        return !s.scatterAnchor.active() && !(quality.particleCullDistance > 0.0f);
+    };
+    const auto began = std::chrono::steady_clock::now();
+    // The engine is positioned as the caller's next step requires afterwards (the pre-roll seeks to its start again).
+    FixedStepClock clock(settings_.fps);
+    clock.restartAt(frameInstant(0.0, settings_.fps, 0));
+    engine_->seekSeconds(0.0);
+    for (std::uint64_t k = 0; k <= last; ++k) {
+        const FrameTime time = engine_->tick(clock);
+        engine_->setViewport(settings_.width, settings_.height);
+        engine_->update(time);
+        for (const scene::ParticleSystem& s : engine_->scene().particles) {
+            if (!s.enabled || !counted(s)) {
+                if (!s.enabled) {
+                    if (auto it = base.find(s.name); it != base.end()) {
+                        it->second.forgetWindow(); // a disabled system's pool is emptied (the renderer does the same)
+                    }
+                }
+                continue;
+            }
+            const double scale =
+                scene::importanceLeverWeight(s.importance) <= 0.0f ? 1.0 : spawnScale; // ADR-1109, as the renderer
+            const std::uint32_t capacity = scene::particlePoolCapacity(s);
+            const double life = static_cast<double>(s.lifetimeMax);
+            scene::SpawnLedger& ledger = base[s.name];
+            // The renderer's own arithmetic: the owed count, clamped to the slots not provably live (ADR-2393).
+            const auto fit = [&](std::uint32_t owed) { return std::min(owed, ledger.headroom(time.renderTime, capacity, life)); };
+            const std::uint32_t owed = std::min(scene::particleEmitCount(s, time.renderTime, time.deltaTime, scale), capacity);
+            std::uint32_t count = fit(owed);
+            ledger.withhold(time.renderTime, owed - count);
+            if (k == last) {
+                // The first tick of the pre-roll that follows has dt = 0: the film's frame owes `count` here, that tick
+                // owes `first`, and the base carries the difference so the ledger stands at `count` after it.
+                const std::uint32_t first =
+                    fit(std::min(scene::particleEmitCount(s, time.renderTime, 0.0, scale), capacity));
+                count -= std::min(count, first);
+            }
+            ledger.add(time.renderTime, count, life);
+        }
+    }
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    std::uint64_t spawns = 0;
+    for (const auto& [name, ledger] : base) {
+        spawns += ledger.total();
+    }
+    log::info("render: spawn ring -- {} frame(s) of {} system(s) counted on the CPU in {:.2f}s ({} spawns before {:.3f}s)",
+              last + 1, base.size(), seconds, spawns, atSeconds);
+    spawnBaseSeconds_ = seconds;
+    renderer_->particles().setSpawnBase(std::move(base));
+    return {};
 }
 
 double RenderJob::playStartSeconds() const {
@@ -1485,6 +1590,21 @@ Result<void> RenderJob::finish() {
         }
     }
     encoders_.clear();
+    // ADR-2393: the spawn ring's wraps, over the whole timeline up to the last frame (the CPU pass's frames before a
+    // range, then the frames drawn). Said for every scene with particles, 0 included.
+    if (renderer_ && !engine_->scene().particles.empty()) {
+        std::uint64_t total = 0;
+        for (const auto& w : renderer_->particles().spawnsWithheld(engine_->scene())) {
+            total += w.count;
+            if (w.count > 0) {
+                log::warn("render: particle system '{}': {} spawn(s) withheld, first at {:.3f}s -- more spawns than its "
+                          "capacity within one lifetime, so the newest were not born (ADR-2393)",
+                          w.system, w.count, w.firstTime);
+            }
+        }
+        ringWraps_ = total;
+        log::info("render: particle spawns withheld: {}", total);
+    }
     // ADR-256, the check that makes the manifest worth trusting: re-derive it now and compare. A
     // scene whose object set moved during the render -- ADR-091 live-tier population, a rebuild on
     // seek -- would leave a mapping that is well-formed, plausible, and about a different set of
@@ -1661,6 +1781,7 @@ RenderProgress RenderJob::progress() const {
     p.preRollSeconds = preRollSeconds_;
     p.preRollSkipped = preRollSkipped_;
     p.seamWarning = seamWarning_;
+    p.particleSpawnsWithheld = ringWraps_;
     p.historyFrames = historyTotal_;
     p.historyFramesRendered = historyRendered_;
     if (started_) {

@@ -15610,6 +15610,12 @@ Result<std::unique_ptr<Composition>> Composition::fromJsonImpl(const nlohmann::j
                     return fail("node '{}': {}", node.name, particles.error().message);
                 }
                 node.particles = std::move(*particles);
+                // ADR-2393: a system whose standing spawns per lifetime exceed its pool warns (by name) and still loads.
+                ParticleSystem named = node.particles;
+                named.name = node.name;
+                if (const std::string warning = particleRingBudgetWarning(named); !warning.empty()) {
+                    log::warn("scene file '{}': {}", scenePath.string(), warning);
+                }
             }
             if (item.contains("field")) {
                 auto field = spatial::FieldSpec::fromJson(item.at("field"));
