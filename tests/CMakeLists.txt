@@ -48,7 +48,6 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/app/live_profile_hook.cpp"
     # ADR-1108..1113: the Phase 5 optimizer's logic (contribution, heroes, A/B reading, search). No device.
     "${CMAKE_SOURCE_DIR}/src/app/live_optimize.cpp"
-    "${CMAKE_SOURCE_DIR}/src/app/asset_browser.cpp"
     # The example index is JSON and paths. It is here so the menu the application builds is the one
     # the test reads: checking the raw JSON instead passed on an index the application then refused.
     "${CMAKE_SOURCE_DIR}/src/app/examples.cpp"
@@ -185,6 +184,8 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/review_set_logic.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/notes_model.cpp" # C1: notes
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/notes_viewer_logic.cpp" # C1: the notes in the result viewer
+    # ADR-2398 (E-11): the Render workspace's form, queue, job rows and output rows.
+    "${CMAKE_SOURCE_DIR}/src/ui/workspace/render_logic.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/kit/image_cache.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/shell/usage_meter_logic.cpp"
     # ADR-2364..2369 (D1): Inspect's ImGui-free halves (the one selection's readers, the inspection model).
@@ -324,7 +325,6 @@ if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
         "${CMAKE_SOURCE_DIR}/src/app/control_hub.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/scene_states.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/profile_capture.cpp"
-        "${CMAKE_SOURCE_DIR}/src/app/asset_browser.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/world_director.cpp"
         # The job system is threads and state; no device needed (ADR-064).
         "${CMAKE_SOURCE_DIR}/src/app/job_system.cpp"

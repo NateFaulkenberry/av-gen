@@ -270,3 +270,35 @@ TEST_CASE("a click is measured from the canvas, not from the window", "[ui][layo
     REQUIRE_FALSE(canvas.contains(canvas.x - 1.0f, canvas.y + 1.0f));
     REQUIRE_FALSE(canvas.contains(canvas.x + canvas.width, canvas.y));
 }
+
+// ADR-2398 (G-2): an Advanced panel is there because it still does a job nothing else in Studio does. The registry says
+// which job, in a sentence, and the View menu's tooltip and the palette show it.
+TEST_CASE("every surviving Advanced panel says why it stays", "[ui][layout][advanced]") {
+    std::set<std::string_view> reasons;
+    for (const EditorPanel& panel : editorPanels()) {
+        INFO("panel " << panel.id);
+        REQUIRE_FALSE(panel.whyItStays.empty());
+        // A sentence, not a label: long enough to say something, ending where a sentence ends.
+        CHECK(panel.whyItStays.size() >= 30);
+        CHECK(panel.whyItStays.back() == '.');
+        reasons.insert(panel.whyItStays);
+    }
+    // Twenty panels, twenty reasons: a copied sentence is not a reason.
+    CHECK(reasons.size() == editorPanels().size());
+}
+
+TEST_CASE("the panels the new workspaces made redundant are gone from the registry", "[ui][layout][advanced]") {
+    // G-1: AI Assistant (Create), Assets (Inspect > Assets) and the docked Settings (the shell's Settings window).
+    for (const char* retired : {"AI", "Assets", "Settings"}) {
+        INFO(retired);
+        CHECK(findEditorPanel(retired) == nullptr);
+    }
+    // And nothing else went: the owner's rule is that only the panels the overhaul made redundant are retired.
+    for (const char* kept : {"World Builder", "Edit", "World", "Parameters", "Composition", "Sequence", "Render",
+                             "Auto-director", "Cameras", "Environment", "Lights", "Control", "Performance", "Analysis",
+                             "Live", "MIDI", "Modulation", "Graph", "Help", "Director"}) {
+        INFO(kept);
+        CHECK(findEditorPanel(kept) != nullptr);
+    }
+    CHECK(editorPanels().size() == 20);
+}

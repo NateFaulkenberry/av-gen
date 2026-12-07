@@ -1,0 +1,126 @@
+#pragma once
+
+// The Render workspace (ADR-2398; plan E-11, E.3): drawn into the shell's `ws/render` dock tree.
+//
+//   ┌ Settings ───────────────────────┐┌ Jobs (one list) ────────────────────┐┌ Outputs (output.list) ───────────────┐
+//   │ Range  [Song|Custom]            ││ ● You: render            34%   [Cancel]││ ▣ it3-chorus.png   current   [Reveal] │
+//   │ Size   fps                      ││ ◌ queued (waits for previous)  [Remove]││ ▣ final-0-4        older version      │
+//   │ Output [PNG|EXR|Video]  path    ││ ⏸ Assistant: held: show active         ││   [Review in Create]                  │
+//   │ Renderer [Raster|Hybrid]        ││ ✓ You: capture  done                   ││                                       │
+//   │ Camera · tier · pre-roll        ││ ✗ You: render failed: <message>        ││                                       │
+//   │ Codec etc: read-only            │└──────────────────────────────────────┘└───────────────────────────────────────┘
+//   │ Path trace: Advanced > Render   │
+//   │ [Render] [Add to queue] [Run]   │
+//   └─────────────────────────────────┘
+//
+// It starts renders only through the operator session's `render.start` (Raster and Hybrid; a pure path trace is not a
+// job, so it stays in Advanced > Render, Q2), lists the one jobs list from the store, cancels the operator session's
+// own jobs with `job.cancel`, and lists the project's outputs from `output.list`. The queue is the UI's until U-15:
+// an entry is submitted when nothing this session rendered is unfinished. Codec, quality, supersample and AOVs are the
+// project's, shown read-only until E1 can write them; "Edit in Advanced" opens the panel that can.
+//
+// `update` runs every frame, whichever workspace shows (the queue must go on while the person is elsewhere).
+
+#include "ui/session/session_client.hpp"
+#include "ui/studio/store.hpp"
+#include "ui/workspace/render_logic.hpp"
+
+#include <imgui.h>
+
+#include <chrono>
+#include <filesystem>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace avgen::ui::workspace {
+
+// What the project says about its own rendering, read by the host from the engine (Studio has no session read for it).
+struct ProjectRenderFacts {
+    int width = 0;
+    int height = 0;
+    double fps = 0.0;
+    double songSeconds = 0.0; // 0: the project has no audio
+    std::string tier;
+    std::string codec;
+    int quality = 0;
+    double supersample = 1.0;
+    std::string aovs; // comma list, empty: none
+};
+
+struct RenderHost {
+    std::function<ProjectRenderFacts()> facts;
+    std::function<std::vector<std::string>()> cameraNames; // the authored cameras
+    std::function<void(const std::filesystem::path& file)> reveal;
+    std::function<void()> openAdvancedRender; // Advanced > Render: the path trace, and the settings E1 will move
+    // Review: opens Create's compare viewer on the pair.
+    std::function<void(const ReviewPair& pair)> review;
+    std::function<void(const std::string& text)> copy;
+};
+
+class RenderWorkspace {
+public:
+    RenderWorkspace(session::SessionClient& client, studio::StudioStore& store) : client_(&client), store_(&store) {}
+    RenderHost host;
+
+    // Every frame, whichever workspace shows.
+    void update(studio::Clock::time_point now);
+    // The workspace body.
+    void draw(ImGuiID dockspace, bool rebuildLayout);
+
+    // Actions (the buttons run these).
+    void renderNow();
+    void addToQueue();
+    void runQueue();
+    void cancel(const std::string& job);
+
+    [[nodiscard]] RenderForm& form() { return form_; }
+    [[nodiscard]] const RenderQueue& queue() const { return queue_; }
+    [[nodiscard]] const std::string& problem() const { return problem_; }
+    [[nodiscard]] const std::vector<ResultCard>& outputs() const { return cards_; }
+    // Submits `form` as the person would; returns the problem, or empty when the call was made.
+    std::string submit(const RenderForm& form, const std::string& label);
+
+private:
+    void buildLayout(ImGuiID dockspace);
+    void drawSettings();
+    void drawJobs();
+    void drawOutputs();
+    void drawCard(const ResultCard& card);
+    void refreshOutputs(studio::Clock::time_point now);
+    void refreshRenderers();
+    [[nodiscard]] ProjectRenderFacts facts() const { return host.facts ? host.facts() : ProjectRenderFacts{}; }
+    [[nodiscard]] std::string stamp();
+
+    session::SessionClient* client_;
+    studio::StudioStore* store_;
+    RenderForm form_;
+    RenderQueue queue_;
+    HybridInfo hybrid_;
+    bool hybridAsked_ = false;
+    std::string problem_;       // the form's own: what to change
+    std::string callError_;     // the engine's answer to the last submit
+    std::string callRecovery_;
+    std::string callCode_;
+    bool callInFlight_ = false;
+    // The job a submit returned, until the jobs list shows it (the feed re-lists a table 4 times a second): the queue
+    // must not submit again in that gap.
+    std::string pendingJob_;
+    studio::Clock::time_point pendingSince_{};
+    std::uint64_t generation_ = 0;
+    std::uint64_t stampSerial_ = 0;
+    std::string lastStamp_;
+    char pathBuffer_[256] = {};
+
+    // output.list
+    nlohmann::json outputsJson_;
+    std::vector<ResultCard> cards_;
+    std::string outputsError_;
+    bool outputsPending_ = false;
+    bool outputsKnown_ = false;
+    bool outputsDirty_ = false;
+    std::size_t outputsUnfinished_ = 0;
+    studio::Clock::time_point outputsAt_{};
+};
+
+} // namespace avgen::ui::workspace

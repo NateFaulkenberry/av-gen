@@ -35,8 +35,7 @@ namespace avgen::ui::shell {
 [[nodiscard]] std::string jobsTip(const studio::JobsSlice& jobs, std::size_t maxLines = 5);
 
 // Where a click on a status item goes. The agent item opens Create; a job opens where its output is: the assistant's
-// jobs in Create (its results come from `output.list`), the others in Advanced's Render panel until the Render
-// workspace exists. `panel` is empty when the workspace is the whole answer.
+// jobs in Create (its results come from `output.list`), the others in the Render workspace (ADR-2398). `panel` is empty when the workspace is the whole answer.
 struct StatusTarget {
     WorkspaceId workspace = WorkspaceId::Create;
     std::string panel;

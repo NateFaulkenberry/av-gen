@@ -1,0 +1,162 @@
+#pragma once
+
+// The Render workspace's decisions, without a window (ADR-2398; plan E-11, E.3).
+//
+//   - THE FORM. A `RenderForm` is what the person has set; `buildStartRequest` turns it into `render.start`'s arguments
+//     or says in a sentence what is wrong. Raster and Hybrid only: a pure path trace is not a job (Q2), so it stays in
+//     Advanced > Render and the form never produces one. Nothing the form leaves unset is sent: the width, height, fps
+//     and tier a person did not change are the project's.
+//   - THE QUEUE. The engine has no held submit (U-15), so the UI sequences it: an entry is submitted when nothing this
+//     session rendered is still unfinished, in the order added. `queueDue` is that decision.
+//   - THE JOB ROWS. One line per job from the one jobs list, with the words a state takes, whether Cancel is offered
+//     (only the operator session's own jobs: `job.cancel` is that session's), and held or waiting shown as a state.
+//   - THE OUTPUT ROWS and the Review pair: which result opens in Create's compare viewer, and against which.
+//
+// ImGui-free: tests/unit/test_render_logic.cpp.
+
+#include "ui/session/job_feed.hpp"
+#include "ui/workspace/create_results_logic.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <cstdint>
+#include <deque>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace avgen::ui::workspace {
+
+enum class RenderOutputKind : std::uint8_t { Png, Exr, Video };
+enum class RendererChoice : std::uint8_t { Raster, Hybrid };
+enum class RenderCameraChoice : std::uint8_t { Shot, Viewport, Named };
+enum class RenderTierChoice : std::uint8_t { Project, Preview, Realtime, High, Offline };
+
+[[nodiscard]] const char* outputKindName(RenderOutputKind k);   // "png", "exr", "video"
+[[nodiscard]] const char* tierChoiceName(RenderTierChoice t);   // "" for Project (the project's own)
+
+struct RenderForm {
+    // The range. The whole song is [0, duration); a custom range is seconds, end exclusive.
+    bool wholeSong = true;
+    double start = 0.0;
+    double end = 4.0;
+    // 0 means "the project's": not sent.
+    int width = 0;
+    int height = 0;
+    double fps = 0.0;
+    RenderOutputKind output = RenderOutputKind::Png;
+    std::string path; // relative to the project folder; empty: a name made from the time
+    RendererChoice renderer = RendererChoice::Raster;
+    // Hybrid's trace settings; 0 means "the project's" (render.renderers' defaults), not sent.
+    int samples = 0;
+    int bounces = 0;
+    bool denoiseOverride = false; // false: the project's
+    bool denoise = true;
+    RenderCameraChoice camera = RenderCameraChoice::Shot;
+    std::string cameraName;
+    RenderTierChoice tier = RenderTierChoice::Project;
+    bool preRoll = true;
+};
+
+struct BuiltRequest {
+    std::optional<nlohmann::json> args; // render.start's arguments
+    std::string problem;                // when `args` is empty: what to change, in a sentence
+    std::string label;                  // "0:00-0:04 PNG, Hybrid": the queue's and the jobs' words
+};
+
+// `songSeconds` is the project's audio length (0: unknown). `stamp` names an unnamed output ("20261207-101530").
+[[nodiscard]] BuiltRequest buildStartRequest(const RenderForm& form, double songSeconds, const std::string& stamp);
+
+// "m:ss" for a time in seconds.
+[[nodiscard]] std::string clockLabel(double seconds);
+
+// ---- the queue ----
+
+struct QueuedRender {
+    std::uint64_t id = 0;
+    RenderForm form;
+    std::string label;
+};
+
+class RenderQueue {
+public:
+    std::uint64_t add(const RenderForm& form, std::string label);
+    void remove(std::uint64_t id);
+    void clear();
+    [[nodiscard]] const std::deque<QueuedRender>& entries() const { return entries_; }
+    [[nodiscard]] bool empty() const { return entries_.empty(); }
+    // "Run": from now, entries are submitted one at a time. Stops by itself when the queue is empty.
+    void run() { running_ = !entries_.empty(); }
+    void pause() { running_ = false; }
+    [[nodiscard]] bool running() const { return running_; }
+    // The next entry, removed. Stops running when it was the last.
+    std::optional<QueuedRender> take();
+
+private:
+    std::deque<QueuedRender> entries_;
+    std::uint64_t nextId_ = 1;
+    bool running_ = false;
+};
+
+struct QueueFacts {
+    bool submitEnabled = true;     // render.start's gate
+    std::size_t ownUnfinished = 0; // renders the operator session started that have not ended
+    bool callInFlight = false;     // a submit is on its way
+};
+// True when the next queued entry should be submitted now.
+[[nodiscard]] bool queueDue(const RenderQueue& queue, const QueueFacts& facts);
+// How many of this session's jobs are renders that have not ended.
+[[nodiscard]] std::size_t ownUnfinishedRenders(const std::vector<session::JobEntry>& jobs);
+
+// ---- jobs ----
+
+enum class JobTone : std::uint8_t { Running, Waiting, Held, Done, Failed, Cancelled };
+
+struct JobRow {
+    std::string id;
+    std::string title;  // "You: render", "Assistant: capture"
+    std::string status; // "running 34%", "queued", "held: show active", "done", "failed: ...", "cancelled"
+    std::string detail; // "31 / 120 frames"
+    JobTone tone = JobTone::Waiting;
+    double progress = 0.0;
+    bool showProgress = false;
+    bool canCancel = false;
+    std::string cancelHint; // when it cannot be cancelled here: where it can
+};
+[[nodiscard]] JobRow describeJob(const session::JobEntry& entry);
+// Newest first, at most `limit`.
+[[nodiscard]] std::vector<JobRow> jobRows(const std::vector<session::JobEntry>& jobs, std::size_t limit = 40);
+
+// ---- outputs ----
+
+enum class OutputStanding : std::uint8_t { Current, Older, Unknown };
+[[nodiscard]] OutputStanding standingOf(const ResultCard& card);
+// "current", "older version", "" -- and "file missing" first when the files are gone.
+[[nodiscard]] std::string standingLabel(const ResultCard& card);
+// The file to reveal (the video, else the first frame), or empty.
+[[nodiscard]] std::string revealFile(const ResultCard& card);
+[[nodiscard]] bool canReview(const ResultCard& card);
+
+struct ReviewPair {
+    std::string a;
+    std::string b; // empty: nothing to compare against
+};
+// Opens `card` as A in Create's compare viewer, against the nearest other still: for an older one the newest current
+// one, for a current one the newest older one. `cards` is output.list's order, newest first.
+[[nodiscard]] ReviewPair reviewPairFor(const std::vector<ResultCard>& cards, const ResultCard& card);
+
+// ---- the renderers ----
+
+// What `render.renderers` says about the hybrid renderer: the project's trace defaults and the ranges.
+struct HybridInfo {
+    bool known = false;
+    int samples = 64;
+    int bounces = 4;
+    bool denoise = true;
+    bool denoiseAvailable = true;
+    int samplesMin = 1, samplesMax = 65536;
+    int bouncesMin = 0, bouncesMax = 64;
+};
+[[nodiscard]] HybridInfo parseHybridInfo(const nlohmann::json& renderersResult);
+
+} // namespace avgen::ui::workspace

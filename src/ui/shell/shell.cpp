@@ -212,7 +212,9 @@ void StudioShell::drawMenuBar(ShellHost& host) {
                 c->run();
             }
             if (gate.enabled() && !c->help.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
-                ImGui::SetTooltip("%s", c->help.c_str());
+                // G-2: an Advanced panel says why it is still one.
+                ImGui::SetTooltip("%s%s%s", c->help.c_str(), c->whyItStays.empty() ? "" : "\nStays in Advanced: ",
+                                  c->whyItStays.c_str());
             }
             ImGui::PopID();
         }
@@ -963,6 +965,9 @@ void StudioShell::drawPalette(ShellHost& host) {
         }
         ImGui::EndDisabled();
         kit::gateTooltip(item.gate);
+        if (!item.whyItStays.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+            ImGui::SetTooltip("Stays in Advanced: %s", item.whyItStays.c_str()); // G-2
+        }
         const std::string right = !item.keys.empty() ? item.keys : item.detail;
         if (!right.empty()) {
             const float w = ImGui::CalcTextSize(right.c_str()).x;

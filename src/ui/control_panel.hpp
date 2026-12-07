@@ -14,8 +14,6 @@
 #include "app/engine.hpp"
 #include "audio/audio_input.hpp"
 #include "control/midi.hpp"
-#include "assets/asset_catalog.hpp"
-#include "app/asset_browser.hpp"
 #include "app/examples.hpp"
 #include "labs/lab.hpp"
 #include "app/render_job.hpp"
@@ -28,7 +26,6 @@
 #include "rendering/sdf_renderer.hpp"
 #include "ui/load_indicator.hpp"
 #include "ui/composition_panel.hpp"
-#include "ui/ai_panel.hpp"
 #include "ui/director_panel.hpp"
 #include "ui/sequence_panel.hpp"
 #include "ui/midi_panel.hpp"
@@ -167,11 +164,6 @@ public:
     // File > Engineering Labs (ADR-261). The host opens the lab's fixture and applies its overlay
     // profile; the menu itself holds no lab knowledge beyond the registry it prints.
     std::function<void(const labs::LabDescriptor&)> onOpenLab;
-    // Asset browser (ADR-031): the host scans directories and opens what the user picks.
-    std::vector<app::AssetEntry> assets;
-    std::vector<assets::AssetRecord> catalogAssets;
-    std::function<void()> onRescanAssets;
-    std::function<void(const app::AssetEntry&)> onOpenAsset;
     // Offline rendering (1.0): the host owns the settings, the job and the queue.
     app::RenderSettings* renderSettings = nullptr;
     // ADR-186 lifts the distance limits for a render and not for the viewport, which leaves the
@@ -481,11 +473,10 @@ public:
     // The documentation (help-system spec). Owns its own content database and loads it lazily on
     // the first frame it is drawn, so a session that never opens Help pays nothing for it.
     HelpPanel help;
-    // The AI control plane's two panels (ADR-094). Both are inert until the host installs a
-    // control plane, which is what makes AI optional rather than load-bearing.
-    AiPanel ai;
+    // The AI control plane's Director panel (ADR-094). Inert until the host installs a control plane, which is what
+    // makes AI optional rather than load-bearing. (ADR-2398 retired the AI Assistant panel: Create is the assistant.)
     DirectorPanel director; // spec §35: the AI's proposal as a plan (ADR-762)
-    SettingsPanel settings;
+    SettingsPanel settings; // drawn by the shell's Settings window (ADR-2398 retired the docked copy)
     MidiPanel midi; // ADR-1704
 
     // How much of the canvas's pixel count the world is actually rendered at, before being shown
@@ -616,7 +607,6 @@ private:
     void drawControlTab(app::Engine& engine);
     void drawOutputsTab(app::Engine& engine);
     void drawWorldWindow(app::Engine& engine);
-    void drawAssetsWindow();
     void drawWorldBuilderWindow(app::Engine& engine);
     void drawEditWindow(app::Engine& engine);
     // Runs the world editor and draws it over the world, inside the canvas window.
@@ -686,10 +676,6 @@ private:
     double lastLayoutSave_ = 0.0;
     bool rebuildLayout_ = false;
     bool firstFrame_ = true;
-    int assetKind_ = 0;
-    int catalogSource_ = 0;
-    int catalogType_ = 0;
-    char assetSearch_[96] = "";
     int newRouteSource_ = 0;
     int newRouteTarget_ = 0;
     // ADR-902: each route row's liveness badge, re-checked when that route changed and about once a second

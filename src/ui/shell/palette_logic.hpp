@@ -33,6 +33,7 @@ struct PaletteItem {
     std::string label;  // what the row says
     std::string detail; // the category, the folder, or the topic's summary
     std::string keys;   // the shortcut, for a command
+    std::string whyItStays; // G-2: for an Advanced panel, why it is still one (the row's tooltip)
     session::Gate gate; // Enabled unless a command is gated now
     int score = 0;
 };

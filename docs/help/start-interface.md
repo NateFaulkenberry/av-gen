@@ -59,7 +59,6 @@ by default on the right and bottom; the rest you open when you need them.
 | Panel | Region | What it holds |
 |---|---|---|
 | World Builder | left | recipe, Generate World, asset placement and the job monitor |
-| Assets | left | everything the asset scan found, by kind |
 | World | right | layers, inspector, scene states, direction, macros and debug draw |
 | Parameters | right | every exposed parameter, by group |
 | Composition | right | the 2D layers over the frame: text, shapes, timing and keys |

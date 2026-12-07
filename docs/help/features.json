@@ -20,12 +20,6 @@
    "document": "reference/panels"
   },
   {
-   "id": "panel.assets",
-   "kind": "panel",
-   "category": "Reference",
-   "document": "reference/panels"
-  },
-  {
    "id": "panel.world",
    "kind": "panel",
    "category": "Reference",

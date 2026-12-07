@@ -25,7 +25,6 @@
 #include "labs/overlays.hpp"
 
 
-#include "app/asset_browser.hpp"
 #include "app/camera_director.hpp"
 #include "app/world_director.hpp"
 #include "app/examples.hpp"
@@ -1457,6 +1456,7 @@ Application::~Application() {
     saveMidiRig(true); // ADR-1705: an edit made in the last second
     // ADR-2268: the operator's client first (its runner thread is joined; a call still queued is withdrawn), then its
     // session (an open gesture is rolled back while the host queue still runs), all before the control plane.
+    render_.reset();  // ADR-2398: likewise
     inspect_.reset(); // ADR-2365: it calls through the operator's client
     create_.reset();
     imageCache_.reset(); // ADR-2360: its texture before the device; its decode thread joined
@@ -1717,12 +1717,8 @@ void Application::initStudioShell() {
     create_->commands = &commands_;
     create_->gates = [this] { return shellHost().gates; };
     create_->openSettings = [this] {
-        if (panel_->ai.onOpenSettings) {
-            panel_->ai.onOpenSettings(); // Settings lives in Advanced until the shell has its own
-        }
-        if (panel_->onRevealAdvanced) {
-            panel_->onRevealAdvanced();
-        }
+        panel_->settings.show(ui::SettingsPanel::Section::Claude); // the sign-in section, in the shell's Settings
+        shell_.openSettings();
     };
     create_->client = operatorClient_.get(); // C0.3: `output.list` for the Results
     create_->nodeExists = [this](const std::string& node) {
@@ -1778,6 +1774,7 @@ void Application::initStudioShell() {
     };
     create_->registerCommands();
     initInspectWorkspace();
+    initRenderWorkspace();
     commands_.rebind(ui::shell::cmd::kGoTo, [this] { shell_.openPalette(); });
     commands_.rebind(ui::shell::cmd::kNotifications, [this] { shell_.toggleNotifications(); });
     commands_.rebind(ui::shell::cmd::kResetWorkspace, [this] { shell_.resetWorkspace(); });
@@ -1845,7 +1842,7 @@ void Application::initInspectWorkspace() {
         };
     }
     h.reveal = [this](const std::filesystem::path& file) {
-        // The parent folder, as the Assets panel's Show in Finder does. A capture or a script only logs it: a gate must
+        // The parent folder, as Show in Finder does. A capture or a script only logs it: a gate must
         // not open Finder windows on the owner's desktop.
         log::info("inspect: reveal {}", file.string());
         if (!options_.captureUi && options_.uiScript.empty()) {
@@ -1857,6 +1854,85 @@ void Application::initInspectWorkspace() {
     h.notesToolbar = [this] { create_->notes().drawToolbar(); };
     h.notesOverlay = [this](const ui::CanvasRect& image) { return create_->notes().drawViewport(image); };
     h.canvasPixels = [this] { return std::pair<int, int>{static_cast<int>(renderWidth_), static_cast<int>(renderHeight_)}; };
+}
+
+// ---- the Render workspace (ADR-2398; plan E-11) ----------------------------------------------------------------------
+
+void Application::initRenderWorkspace() {
+    if (operatorClient_ == nullptr || store_ == nullptr || panel_ == nullptr) {
+        return;
+    }
+    render_ = std::make_unique<ui::workspace::RenderWorkspace>(*operatorClient_, *store_);
+    ui::workspace::RenderHost& h = render_->host;
+    h.facts = [this] {
+        ui::workspace::ProjectRenderFacts f;
+        const app::RenderSettings& s = engine_->renderSettings();
+        f.width = static_cast<int>(s.width);
+        f.height = static_cast<int>(s.height);
+        f.fps = s.fps;
+        f.songSeconds = engine_->hasAudio() ? engine_->durationSeconds() : 0.0;
+        f.tier = s.tier;
+        f.codec = s.codec;
+        f.quality = s.quality;
+        f.supersample = s.supersample;
+        f.aovs = s.aovs;
+        return f;
+    };
+    h.cameraNames = [this] {
+        std::vector<std::string> names;
+        if (const scene::Composition* comp = engine_->composition()) {
+            for (const scene::CameraRig& rig : comp->cameraDirection().cameras) {
+                names.push_back(rig.name);
+            }
+        }
+        return names;
+    };
+    h.reveal = [this](const std::filesystem::path& file) {
+        log::info("render: reveal {}", file.string());
+        if (!options_.captureUi && options_.uiScript.empty()) {
+            (void)SDL_OpenURL(("file://" + file.parent_path().string()).c_str());
+        }
+    };
+    h.openAdvancedRender = [this] { panel_->revealPanel("Render"); };
+    h.copy = [](const std::string& text) { ImGui::SetClipboardText(text.c_str()); };
+    // Review: Create's compare viewer, with the output as A and the nearest other still as B.
+    h.review = [this](const ui::workspace::ReviewPair& pair) {
+        if (create_ == nullptr) {
+            return;
+        }
+        ui::workspace::ViewerState& state = create_->viewer().state();
+        ui::workspace::pickA(state, pair.a);
+        ui::workspace::pickB(state, pair.b);
+        (void)store_->setWorkspace(ui::shell::WorkspaceId::Create);
+    };
+}
+
+// `--capture-ui-open render-start:<start>:<end>` starts that range as the person would, once the project is open, so a
+// capture photographs a job and its outputs.
+void Application::serviceRenderCapture() {
+    if (!options_.captureUi || render_ == nullptr || !store_->session.projectOpen() || shellFrames_ != 40) {
+        return;
+    }
+    for (const std::string& what : options_.captureUiOpen) {
+        if (!what.starts_with("render-start:")) {
+            continue;
+        }
+        double start = 0.0;
+        double end = 4.0;
+        if (std::sscanf(what.c_str(), "render-start:%lf:%lf", &start, &end) != 2) {
+            log::warn("--capture-ui-open: '{}' is not render-start:<start>:<end>", what);
+            continue;
+        }
+        ui::workspace::RenderForm& form = render_->form();
+        form.wholeSong = false;
+        form.start = start;
+        form.end = end;
+        form.width = 480; // a capture's render is small: it proves the path, not the picture
+        form.height = 270;
+        form.fps = 24.0;
+        render_->renderNow();
+        log::info("render: capture started {}-{} s ({})", start, end, render_->problem());
+    }
 }
 
 // --capture-ui-open for Inspect (ADR-2368): `inspect-demo:<stage>` runs the D1 acceptance demo up to <stage> (outline,
@@ -2108,6 +2184,10 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     if (inspect_ != nullptr) {
         inspect_->update(std::chrono::steady_clock::now());
         serviceInspectCapture();
+        if (render_ != nullptr) { // ADR-2398: every frame, so a queue goes on while the person is elsewhere
+            render_->update(std::chrono::steady_clock::now());
+            serviceRenderCapture();
+        }
         host.find = [this](char prefix, const std::string& text) {
             inspect_->find(prefix, text, std::chrono::steady_clock::now());
         };
@@ -2185,6 +2265,10 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
             }
             if (id == ui::shell::WorkspaceId::Inspect && inspect_ != nullptr) { // ADR-2365 (A3)
                 inspect_->draw(dockspace, rebuild);
+                return true;
+            }
+            if (id == ui::shell::WorkspaceId::Render && render_ != nullptr) { // ADR-2398 (E-11)
+                render_->draw(dockspace, rebuild);
                 return true;
             }
             // ADR-2275 (A1): Overview.
@@ -2417,12 +2501,7 @@ ui::studio::SurfaceHost Application::projectSurfaceHost() {
     host.copyText = [](const std::string& text) { ImGui::SetClipboardText(text.c_str()); };
     host.openSettings = [this] {
         panel_->settings.show(ui::SettingsPanel::Section::General);
-        if (bool* slot = panel_->layout().slot("Settings"); slot != nullptr) {
-            *slot = true;
-        }
-        if (panel_->onRevealAdvanced) {
-            panel_->onRevealAdvanced(); // Settings lives in Advanced until the shell has its own
-        }
+        shell_.openSettings();
     };
     host.openHelp = [this] { panel_->openHelpTopic("start/welcome"); };
     host.continueWithoutProject = [this] {
@@ -3151,8 +3230,6 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         panel_->preview.fullscreen = false;
         panel_->preview.panX = 0.0f;
         panel_->preview.panY = 0.0f;
-        panel_->ai.plane = ai_.get();
-        panel_->ai.edits = &edits_;
         panel_->director.plane = ai_.get();
         ai_->setRecordingHook(makeRecordingHook()); // ADR-765: the assistant may ask; the person approves
         ai_->setWatchHook(makeWatchHook());         // ADR-767: what the film does on its own
@@ -3190,14 +3267,6 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         panel_->settings.canvasRenderScale = &panel_->canvasRenderScale;
         panel_->settings.settingsFile = settingsPath_.generic_string();
         panel_->settings.onChanged = [this] { saveSettings(); };
-        panel_->ai.onOpenSettings = [this] {
-            // Open the Settings panel on the Claude section, which is the navigation section 46 asks for when
-            // nothing is configured.
-            panel_->settings.show(ui::SettingsPanel::Section::Claude);
-            if (bool* slot = panel_->layout().slot("Settings"); slot != nullptr) {
-                *slot = true;
-            }
-        };
         panel_->setLayoutStore(prefs.empty() ? std::filesystem::path{} : prefs / "editor-layout.json",
                                imgui_->hadSavedLayout());
         panel_->jobs = jobs_.get();
@@ -3415,25 +3484,6 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             // Every project load, whoever started it; cleared at the top of the next frame (ADR-2297).
             panel_->loading.reported(at.name, at.index, at.count);
         });
-        // ---- asset browser (ADR-031): the example directories plus the current project's folder
-        const auto assetDirs = [executablePath]() { return exampleSearchDirs(executablePath); };
-        panel_->onRescanAssets = [this, assetDirs] {
-            panel_->assets = scanAssets(assetDirs());
-            std::vector<std::filesystem::path> roots = assetDirs();
-            if (!engine_->projectPath().empty()) roots.push_back(engine_->projectPath().parent_path());
-            if (auto catalog = assets::catalogAssets(roots, engine_->projectPath().parent_path())) {
-                panel_->catalogAssets = std::move(*catalog);
-            }
-        };
-        panel_->assets = scanAssets(assetDirs());
-        {
-            std::vector<std::filesystem::path> roots = assetDirs();
-            if (!engine_->projectPath().empty()) roots.push_back(engine_->projectPath().parent_path());
-            if (auto catalog = assets::catalogAssets(roots, engine_->projectPath().parent_path())) {
-                panel_->catalogAssets = std::move(*catalog);
-            }
-        }
-        panel_->onOpenAsset = [this](const AssetEntry& asset) { loadAny(asset.path); };
         // Art direction (ADR-041): the shipped looks live beside the examples.
         {
             std::vector<std::filesystem::path> lookDirs;

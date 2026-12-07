@@ -160,7 +160,7 @@ StatusTarget jobTarget(const session::JobEntry& job) {
     if (job.origin == session::JobOrigin::Assistant) {
         return {WorkspaceId::Create, {}};
     }
-    return {WorkspaceId::Advanced, "Render"};
+    return {WorkspaceId::Render, {}}; // ADR-2398: the Render workspace lists every job and where its output landed
 }
 
 std::string assetChipText(const AssetRootFacts& f) {

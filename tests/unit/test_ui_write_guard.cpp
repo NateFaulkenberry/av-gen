@@ -242,8 +242,8 @@ TEST_CASE("A click opens the agent in Create and a job where its output lands", 
     CHECK(assistant.workspace == sh::WorkspaceId::Create);
     for (const us::JobOrigin origin : {us::JobOrigin::Operator, us::JobOrigin::Legacy}) {
         const sh::StatusTarget t = sh::jobTarget(job(origin, "You", "render.start", api::JobState::Running, "", 0.1));
-        CHECK(t.workspace == sh::WorkspaceId::Advanced);
-        CHECK(t.panel == "Render");
+        CHECK(t.workspace == sh::WorkspaceId::Render);
+        CHECK(t.panel.empty());
     }
 }
 

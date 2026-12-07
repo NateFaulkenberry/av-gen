@@ -58,7 +58,6 @@ set(AVGEN_TOOL_ENGINE_APP_SOURCES
     "${CMAKE_SOURCE_DIR}/src/app/placement.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/edit_system.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/camera_director.cpp"
-    "${CMAKE_SOURCE_DIR}/src/app/asset_browser.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/profile_capture.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/job_system.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/world_builder.cpp"
