@@ -415,6 +415,11 @@ json ToolRunner::invoke(const api::AttachCall& call, AgentTask& task, bool& succ
         options.transaction = transaction;
     }
     options.irreversible = api::Irreversible::Accept;
+    // ADR-2405: the role comes from the connection's ticket (never from anything the model wrote); the session honours it
+    // because this is its StudioAgent client. The delegation instance is filled in by the runner's stream join (Piece 2).
+    if (!call.role.empty()) {
+        options.actor = api::Actor{call.role, {}};
+    }
     options.onProgress = [&task, &call](float fraction, const std::string& note) {
         Activity a;
         a.kind = ActivityKind::ToolProgress;

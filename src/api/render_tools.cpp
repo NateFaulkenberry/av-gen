@@ -159,6 +159,8 @@ json provenanceSchema() {
         {{"engine", anything("api::version(): {engine, revision, branch, buildType, dirty, api, projectFormat, "
                              "sceneFormat}")},
          {"session", anything("{uid, client {kind, name, version}}")},
+         {"actor", anything("ADR-2405: {role, delegation?}: who submitted the job (\"person\", \"assistant\", an attached "
+                            "role, or \"<client kind>:<client name>\"); null in a context no session made")},
          {"project", anything("{file (null when never saved), revision, sceneRevision, dirty} at submit")},
          {"transaction", anything("{id, label, state: open | committed | rolled-back} when submitted inside an "
                                   "explicit transaction, else null")},
@@ -512,6 +514,7 @@ ToolResult submit(const json& args, ai::ToolContext& ctx, const std::string& too
     json provenance{
         {"engine", version().toJson()},
         {"session", json{{"uid", session->uid()}, {"client", client.toJson()}}},
+        {"actor", ctx.actor()}, // ADR-2405: who submitted it, fixed here like the transaction
         {"project",
          json{{"file", projectFile.empty() ? json(nullptr) : json(projectFile.string())},
               {"revision", revisions.project},

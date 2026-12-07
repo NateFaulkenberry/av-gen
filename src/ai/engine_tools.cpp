@@ -1931,6 +1931,8 @@ void registerParameterTools(ToolRegistry& registry) {
                                       {"maxSlope", layer.maxSlope}});
             }
             out["layerDetail"] = std::move(layers);
+            // ADR-2405: it replaces the ecology wholesale, so it names the whole scene ("*" attributes every target).
+            ctx.changes().note("*", fmt::format("world generated from recipe '{}'", name));
             if (world->composed.layers.empty()) {
                 out["warning"] =
                     "the recipe composed but produced no layers: the library has nothing in the "
@@ -2235,6 +2237,11 @@ void registerParameterTools(ToolRegistry& registry) {
                     e.sha256 = *hash;
                     e.source = known != nullptr && !known->source.is_null() ? known->source : clientSource;
                     e.import = summary;
+                    if (known != nullptr && known->extra.is_object() && known->extra.contains("importedBy")) {
+                        e.extra["importedBy"] = known->extra.at("importedBy"); // the first import's actor stands
+                    } else if (!ctx.actor().is_null()) {
+                        e.extra["importedBy"] = ctx.actor();
+                    }
                     manifest->upsert(std::move(e));
                     if (auto failed = writeManifest(*manifest)) return std::move(*failed);
                 }
@@ -2340,6 +2347,10 @@ void registerParameterTools(ToolRegistry& registry) {
             e.sha256 = *hash;
             e.source = clientSource;
             e.import = summary;
+            // ADR-2405: who imported this version. The manifest keeps keys it does not read, so it survives a re-save.
+            if (!ctx.actor().is_null()) {
+                e.extra["importedBy"] = ctx.actor();
+            }
             manifest->upsert(std::move(e));
             if (auto failed = writeManifest(*manifest)) return std::move(*failed);
             return ToolResult::ok(json{{"id", id}, {"source", "project"}, {"type", type},
@@ -2535,6 +2546,7 @@ void registerParameterTools(ToolRegistry& registry) {
             if (!report) {
                 return ToolResult::failure(ToolErrorCode::Unavailable, report.error().message);
             }
+            ctx.changes().note("sequence/markers/" + marker.name, fmt::format("at {:.2f}s", marker.timeSeconds)); // ADR-2405
             return ToolResult::ok(json{{"name", marker.name},
                                        {"timeSeconds", marker.timeSeconds},
                                        {"kind", seq::markerKindName(marker.kind)},
@@ -2585,6 +2597,7 @@ void registerParameterTools(ToolRegistry& registry) {
             if (!report) {
                 return ToolResult::failure(ToolErrorCode::Unavailable, report.error().message);
             }
+            ctx.changes().note("sequence/shots/" + shot.name, fmt::format("at {:.2f}s", shot.startSeconds)); // ADR-2405
             json out{{"name", shot.name},
                      {"startSeconds", shot.startSeconds},
                      {"endSeconds", shot.endSeconds()},
@@ -2647,6 +2660,7 @@ void registerParameterTools(ToolRegistry& registry) {
             if (!report) {
                 return ToolResult::failure(ToolErrorCode::Unavailable, report.error().message);
             }
+            ctx.changes().note("sequence/overlays/" + cue.id, fmt::format("{:.2f}-{:.2f}s", start, end)); // ADR-2405
             json out{{"id", cue.id},
                      {"text", cue.content},
                      {"startSeconds", cue.startSeconds},
@@ -2795,6 +2809,7 @@ void registerParameterTools(ToolRegistry& registry) {
             if (auto r = comp->setFields(std::move(fields)); !r) {
                 return ToolResult::failure(ToolErrorCode::InvalidArguments, r.error().message);
             }
+            ctx.changes().note("fields/" + desc.name, "created"); // ADR-2405
             json out{{"name", desc.name},
                      {"reach", desc.volume.reach()},
                      {"source", desc.source},
@@ -3172,6 +3187,8 @@ void registerParameterTools(ToolRegistry& registry) {
             if (*kind == scene::NodeKind::Gltf && !bounds.valid) {
                 out["warning"] = "the node was created but has no geometry: the asset loaded nothing";
             }
+            // ADR-2405: the call names what it made, so the transaction can attribute the node and its parameters.
+            ctx.changes().note("nodes/" + name, fmt::format("created {} node", scene::nodeKindName(*kind)));
             return ToolResult::ok(std::move(out), fmt::format("created '{}'", name));
         });
 
@@ -3209,6 +3226,7 @@ void registerParameterTools(ToolRegistry& registry) {
             }
             for (auto it = doomed.rbegin(); it != doomed.rend(); ++it) {
                 comp->removeNode(*it);
+                ctx.changes().note("nodes/" + *it, *it == name ? "deleted" : "deleted with " + name); // ADR-2405
             }
             // The removed nodes' parameters are gone, and the modulator's routes and the timeline's
             // tracks hold raw pointers to them until they are re-resolved. `Engine::removeNode` and
@@ -3283,6 +3301,7 @@ void registerParameterTools(ToolRegistry& registry) {
             if (!added) {
                 return ToolResult::failure(ToolErrorCode::Unavailable, added.error().message);
             }
+            ctx.changes().note("nodes/" + name, fmt::format("parent '{}' -> '{}'", was, parent)); // ADR-2405
             return ToolResult::ok(json{{"name", name},
                                        {"parent", parent},
                                        {"previousParent", was}},

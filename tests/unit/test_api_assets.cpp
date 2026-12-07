@@ -173,6 +173,7 @@ TEST_CASE("PoC steps 1-3: create a project, import a model, make a node from its
     CHECK(entry.at("size") == fs::file_size(rig.read / "column.glb"));
     CHECK(entry.at("source") == source);
     CHECK(entry.at("import") == summary);
+    CHECK(entry.at("importedBy") == json{{"role", "test:test"}}); // ADR-2405: the manifest names who imported it
 
     // 3. A node from the id. It is the project's file, not the working directory's decoy, and the node keeps
     //    the id because the scene's registry reads it back as the same file.

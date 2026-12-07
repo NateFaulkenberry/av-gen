@@ -115,7 +115,21 @@ enum class HostPolicy : std::uint8_t {
 
 enum class Irreversible : std::uint8_t { Refuse, Accept };
 
+// ADR-2405: who made a call. `role` is "person", "assistant", an attached role ("art", "engine") or, for a client from
+// outside the process, "<client kind>:<client name>". `delegation` names the Claude Code Agent call a role's work runs
+// under (empty when unknown).
+struct Actor {
+    std::string role;
+    std::string delegation;
+    [[nodiscard]] nlohmann::json toJson() const;
+    [[nodiscard]] bool operator==(const Actor&) const = default;
+};
+
 struct CallOptions {
+    // ADR-2405: set by an in-process caller only (Studio's runner). It is honoured when the session's own client kind is
+    // Studio or StudioAgent, a kind the transport fixes and `initialize` cannot change; every other session ignores it
+    // and names the actor from its client info. No wire argument ever reaches this field.
+    std::optional<Actor> actor;
     std::optional<std::string> transaction; // join this explicit transaction
     Irreversible irreversible = Irreversible::Refuse;
     ai::CancelToken cancel;
@@ -366,6 +380,8 @@ public:
     [[nodiscard]] ToolAvailability availability(std::string_view tool);
     // "s3/txn-2": a transaction's process-wide name, which the file claims are recorded under.
     [[nodiscard]] std::string transactionKey(const std::string& id) const;
+    // ADR-2405: the actor a call by this session runs as (see CallOptions::actor).
+    [[nodiscard]] Actor effectiveActor(const CallOptions& options) const;
 
 private:
     Session(SessionOptions options, Host& host);
@@ -381,6 +397,8 @@ private:
         std::string rollbackPoint;
         bool partial = false;
         int calls = 0;
+        // ADR-2405: one entry per mutating call that joined it: {seq, tool, actor, ok, changes[{target, detail}], job?}.
+        nlohmann::json callLog = nlohmann::json::array();
         std::vector<std::string> irreversible; // tools accepted that a rollback cannot reach
         CompensationLog files;
         // ADR-2154: the counters at begin (a rollback restores them), and whether a call inside made an
@@ -401,6 +419,8 @@ private:
     [[nodiscard]] CallResult runOnHost(const ai::Tool& tool, const nlohmann::json& args, const CallOptions& options,
                                        CallArtifacts* artifacts);
     [[nodiscard]] nlohmann::json transactionJson(const OpenTransaction& t) const;
+    // ADR-2405: affected.attribution -- who named each target in `affected` (a join on the call log).
+    [[nodiscard]] static nlohmann::json attribution(const nlohmann::json& affected, const nlohmann::json& callLog);
     void markTransactionJobs(const std::vector<std::string>& jobs, const char* state);
     [[nodiscard]] bool referencedOutside(const std::filesystem::path& file);
     [[nodiscard]] PathPolicy pathsNow() const;
