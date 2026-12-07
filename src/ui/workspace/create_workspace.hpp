@@ -117,6 +117,11 @@ public:
     void requestRevision();
     void switchAndResume(const std::string& accountId);
     void resumePaused();
+    // U-4 (ADR-2391): a Held task's card. `answerDecision` is the engine's, with the option's id; `resumeHeld` after a
+    // show ends; `stopHeld` keeps what the iteration did or undoes it.
+    void answerDecision(const std::string& decisionId, const std::string& option);
+    void resumeHeld();
+    void stopHeld(bool keepChanges);
     void stopPaused(bool keepChanges);
 
     // `--capture-ui-open` (a capture photographs these): "create-details", "create-filter:<everything|stills|clips|
@@ -143,6 +148,7 @@ private:
     void drawThreadRegion();
     void drawThread(float height);
     void drawRow(const ThreadRow& row, float width);
+    void drawHeldCard(const ThreadRow& row, float width);
     void nameIterationEdits();
     void drawComposer();
     void drawResults();

@@ -40,7 +40,10 @@ constexpr float kAvatar = 22.0f;
 const char* glyphFor(IterationStatus s) {
     switch (s) {
     case IterationStatus::Working: return kit::icon::kBusy;
-    case IterationStatus::NeedsDecision: return kit::icon::kHeld;
+    case IterationStatus::NeedsDecision:
+    case IterationStatus::HeldDecision:
+    case IterationStatus::HeldShow:
+    case IterationStatus::ShowEnded: return kit::icon::kHeld;
     case IterationStatus::Done: return kit::icon::kSuccess;
     case IterationStatus::Failed: return kit::icon::kFailed;
     case IterationStatus::Stopped:
@@ -55,7 +58,10 @@ ImU32 colourFor(IterationStatus s) {
     const Palette& p = palette();
     switch (s) {
     case IterationStatus::Working: return p.agent;
-    case IterationStatus::NeedsDecision: return p.waiting;
+    case IterationStatus::NeedsDecision:
+    case IterationStatus::HeldDecision:
+    case IterationStatus::ShowEnded: return p.waiting;
+    case IterationStatus::HeldShow: return p.held;
     case IterationStatus::Done: return p.success;
     case IterationStatus::Failed: return p.error;
     case IterationStatus::Stopped:
@@ -490,6 +496,13 @@ void CreateWorkspace::stop() {
         stopPaused(false);
         return;
     }
+    if (const std::shared_ptr<ai::AgentTask> task = plane->currentTask();
+        task != nullptr && task->state() == ai::TaskState::Held) {
+        // Held: the card has the choice. This button never undoes under a running show.
+        const auto card = heldCardFor(*task);
+        stopHeld(card && card->showRunning);
+        return;
+    }
     // Reaches the running tool call and Claude Code's turn; what the task changed is rolled back together.
     plane->cancelCurrentTask();
     status_ = "Stopping; what it changed so far is rolled back";
@@ -526,6 +539,37 @@ void CreateWorkspace::switchAndResume(const std::string& accountId) {
         status_.clear();
     } else {
         status_ = "Switched to " + label + ", but the iteration could not resume";
+    }
+}
+
+void CreateWorkspace::answerDecision(const std::string& decisionId, const std::string& option) {
+    if (plane == nullptr) {
+        return;
+    }
+    std::string why;
+    if (plane->answerDecision(decisionId, option, &why)) {
+        status_.clear();
+    } else {
+        status_ = "Could not answer: " + (why.empty() ? std::string("the question is no longer open") : why);
+    }
+}
+
+void CreateWorkspace::resumeHeld() {
+    if (plane != nullptr && !plane->resumeCurrentTask()) {
+        status_ = "Could not resume: a show is still running, or nothing is held";
+    } else {
+        status_.clear();
+    }
+}
+
+void CreateWorkspace::stopHeld(bool keepChanges) {
+    if (plane == nullptr) {
+        return;
+    }
+    if (plane->stopCurrentTask(keepChanges)) {
+        status_ = keepChanges ? "Stopped; what it changed is kept" : "Stopped; what it changed was undone";
+    } else {
+        status_ = "Could not stop: nothing is held";
     }
 }
 
@@ -1049,6 +1093,8 @@ void CreateWorkspace::drawThread(float height) {
             case ThreadRowKind::Activity:
             case ThreadRowKind::Working: est = line; break;
             case ThreadRowKind::Error: est = text + line * 2.0f + 12.0f; break;
+            case ThreadRowKind::Decision: est = text; break;
+            case ThreadRowKind::Held: est = text + line * 4.0f + 40.0f; break;
             default: est = text + line + 16.0f; break;
             }
             e = Height{width, est, false};
@@ -1206,6 +1252,20 @@ void CreateWorkspace::drawRow(const ThreadRow& row, float width) {
         ImGui::Dummy(ImVec2(width, 0.0f));
         break;
     }
+    case ThreadRowKind::Decision: {
+        // A closed decision: one muted line with a glyph, in the reading column.
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + kAvatar + 10.0f);
+        ImGui::PushStyleColor(ImGuiCol_Text, p.waiting);
+        ImGui::TextUnformatted(kit::icon::kCheck);
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        selectableText(row.key, row.text, std::max(60.0f, width - kAvatar - 40.0f), p.textMuted);
+        break;
+    }
+    case ThreadRowKind::Held: {
+        drawHeldCard(row, width);
+        break;
+    }
     case ThreadRowKind::Activity: {
         // One tool call: a status glyph, what it did, what it touched. Compact, indented under the orchestrator.
         const ImU32 colour = row.failed ? p.error : row.running ? p.agent : row.undone ? p.textMuted : p.success;
@@ -1250,6 +1310,100 @@ void CreateWorkspace::drawRow(const ThreadRow& row, float width) {
         break;
     }
     }
+}
+
+// U-4 (ADR-2391): the card of a Held task, in the thread. The words and options are the engine's (create_decision_logic);
+// the buttons are the control plane's: answerDecision, resumeCurrentTask, stopCurrentTask. A decision has no timeout, so
+// the card shows none; the default (cancel or no) is the first button, and a destructive option is drawn as such.
+void CreateWorkspace::drawHeldCard(const ThreadRow& row, float width) {
+    const Palette& p = palette();
+    const HeldCard& c = row.card;
+    const ImU32 accent = c.kind == HeldKind::Show ? p.held : p.waiting;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    ImDrawListSplitter split;
+    split.Split(dl, 2);
+    split.SetCurrentChannel(dl, 1);
+    ImGui::SetCursorScreenPos(ImVec2(at.x + 10.0f, at.y + 8.0f));
+    ImGui::BeginGroup();
+    const float full = std::max(60.0f, width - 20.0f);
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, accent);
+        ImGui::TextUnformatted(kit::icon::kHeld);
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        heading(c.title);
+    }
+    selectableText(row.key + "/p", c.prompt, full, p.text);
+    if (!c.detail.empty()) {
+        selectableText(row.key + "/d", c.detail, full, p.textMuted);
+    }
+    if (!c.note.empty()) {
+        selectableText(row.key + "/n", c.note, full, p.warning);
+    }
+    ImGui::Spacing();
+    // A button in the card's colours: destructive reads as destructive; the default is outlined as the safe choice.
+    const auto button = [&](const std::string& label, bool destructive, bool safe) {
+        if (destructive) {
+            ImGui::PushStyleColor(ImGuiCol_Button, withAlpha(p.error, 0.35f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, withAlpha(p.error, 0.55f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, withAlpha(p.error, 0.75f));
+        } else if (safe) {
+            ImGui::PushStyleColor(ImGuiCol_Button, p.accentMuted);
+        }
+        const bool pressed = ImGui::Button(label.c_str());
+        if (destructive) {
+            ImGui::PopStyleColor(3);
+        } else if (safe) {
+            ImGui::PopStyleColor();
+        }
+        ImGui::SameLine();
+        return pressed;
+    };
+    const std::string decisionId = c.decisionId;
+    if (c.hasDecision()) {
+        // The engine's order, with the default first so it is the one a quick Enter lands on.
+        std::vector<const HeldOption*> order;
+        for (const HeldOption& o : c.options) {
+            if (o.isDefault) {
+                order.push_back(&o);
+            }
+        }
+        for (const HeldOption& o : c.options) {
+            if (!o.isDefault) {
+                order.push_back(&o);
+            }
+        }
+        for (const HeldOption* o : order) {
+            ImGui::PushID(o->id.c_str());
+            if (button(o->label, o->destructive, o->isDefault)) {
+                answerDecision(decisionId, o->id);
+            }
+            ImGui::PopID();
+        }
+    } else if (c.canResume) {
+        if (button(c.resumeLabel, false, true)) {
+            resumeHeld();
+        }
+    }
+    // Stop is always there: keep what it did, or undo it.
+    ImGui::PushID("stop");
+    if (button(c.stopKeepLabel, false, false)) {
+        stopHeld(true);
+    }
+    if (button(c.stopUndoLabel, true, false)) {
+        stopHeld(false);
+    }
+    ImGui::PopID();
+    ImGui::NewLine();
+    ImGui::EndGroup();
+    const float bottomY = ImGui::GetItemRectMax().y + 6.0f;
+    split.SetCurrentChannel(dl, 0);
+    dl->AddRectFilled(at, ImVec2(at.x + width, bottomY), withAlpha(accent, 0.12f), 4.0f);
+    dl->AddRect(at, ImVec2(at.x + width, bottomY), withAlpha(accent, 0.6f), 4.0f);
+    split.Merge(dl);
+    ImGui::SetCursorScreenPos(ImVec2(at.x, bottomY));
+    ImGui::Dummy(ImVec2(width, 0.0f));
 }
 
 // ---- the composer ------------------------------------------------------------------------------------------------

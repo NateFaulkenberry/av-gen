@@ -305,6 +305,59 @@ std::optional<JournalNote> parseNote(const nlohmann::json& j) {
     return n;
 }
 
+nlohmann::json decisionRecord(const JournalDecision& d) {
+    nlohmann::json j = d.raw.is_object() ? d.raw : nlohmann::json::object();
+    j["v"] = kJournalVersion;
+    j["type"] = "decision";
+    j["id"] = d.id;
+    j["iteration"] = d.iteration;
+    j["kind"] = d.kind;
+    j["prompt"] = d.prompt;
+    j["tool"] = d.tool;
+    nlohmann::json options = nlohmann::json::array();
+    for (const JournalDecisionOption& o : d.options) {
+        options.push_back({{"id", o.id}, {"label", o.label}, {"destructive", o.destructive}});
+    }
+    j["options"] = std::move(options);
+    j["default"] = d.defaultOption;
+    j["answer"] = d.answer;
+    j["answeredBy"] = d.answeredBy;
+    j["applied"] = d.applied;
+    j["note"] = d.note;
+    j["at"] = d.at;
+    return j;
+}
+
+std::optional<JournalDecision> parseDecision(const nlohmann::json& j) {
+    if (!j.is_object() || stringOr(j, "type") != "decision") {
+        return std::nullopt;
+    }
+    JournalDecision d;
+    d.id = stringOr(j, "id");
+    d.answer = stringOr(j, "answer");
+    if (d.id.empty() || d.answer.empty()) {
+        return std::nullopt;
+    }
+    d.iteration = stringOr(j, "iteration");
+    d.kind = stringOr(j, "kind");
+    d.prompt = stringOr(j, "prompt");
+    d.tool = stringOr(j, "tool");
+    if (const auto o = j.find("options"); o != j.end() && o->is_array()) {
+        for (const nlohmann::json& e : *o) {
+            if (e.is_object()) {
+                d.options.push_back({stringOr(e, "id"), stringOr(e, "label"), e.value("destructive", false)});
+            }
+        }
+    }
+    d.defaultOption = stringOr(j, "default");
+    d.answeredBy = stringOr(j, "answeredBy");
+    d.applied = j.value("applied", false);
+    d.note = stringOr(j, "note");
+    d.at = stringOr(j, "at");
+    d.raw = j;
+    return d;
+}
+
 std::optional<JournalOutcome> parseOutcome(const nlohmann::json& j) {
     if (!j.is_object() || stringOr(j, "type") != "outcome") {
         return std::nullopt;
@@ -494,6 +547,20 @@ JournalState foldJournal(std::string_view text) {
                 *existing = std::move(*n);
             } else {
                 state.notes.push_back(std::move(*n));
+            }
+            ++r.records;
+        } else if (type == "decision") {
+            auto d = parseDecision(j);
+            if (!d) {
+                ++r.invalid;
+                continue;
+            }
+            auto existing = std::find_if(state.decisions.begin(), state.decisions.end(),
+                                         [&](const JournalDecision& e) { return e.id == d->id; });
+            if (existing != state.decisions.end()) {
+                *existing = std::move(*d);
+            } else {
+                state.decisions.push_back(std::move(*d));
             }
             ++r.records;
         } else {

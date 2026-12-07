@@ -194,6 +194,11 @@ std::vector<ThreadRow> systemCards(const Iteration& it, const std::function<std:
     };
     const IterationStatus s = statusOf(it);
 
+    // U-4: the decisions this iteration closed, each a compact row (a live iteration's and a reopened project's alike).
+    for (const app::JournalDecision& d : it.decisions) {
+        row(ThreadRowKind::Decision, "decision/" + d.id, closedDecisionText(d), "Decision");
+    }
+
     if (it.task) {
         // The live task's own record: a step that failed is a card; a later success says it recovered.
         const std::vector<ai::Activity> steps = it.task->activities();
@@ -234,6 +239,16 @@ std::vector<ThreadRow> systemCards(const Iteration& it, const std::function<std:
     switch (s) {
     case IterationStatus::NeedsDecision:
         row(ThreadRowKind::Status, "decision", "Waiting for your decision: Approve or Reject, above.");
+        break;
+    case IterationStatus::HeldDecision:
+    case IterationStatus::HeldShow:
+    case IterationStatus::ShowEnded:
+        if (it.task) {
+            if (const auto card = heldCardFor(*it.task)) {
+                row(ThreadRowKind::Held, "held", card->prompt, card->title);
+                out.back().card = *card;
+            }
+        }
         break;
     case IterationStatus::Failed: {
         std::string error = it.outcome ? it.outcome->error : std::string{};
@@ -664,6 +679,16 @@ HeaderState headerFor(const HeaderFacts& f) {
         h.decision = true;
         h.activity = "The orchestrator proposes a plan. Nothing changes until you approve it.";
         break;
+    case IterationStatus::HeldDecision:
+    case IterationStatus::HeldShow:
+    case IterationStatus::ShowEnded: {
+        const std::optional<HeldCard> card = it.task ? heldCardFor(*it.task) : std::nullopt;
+        h.chip = std::string(statusLabel(s, false));
+        h.role = s == IterationStatus::HeldShow ? ChipRole::Held : ChipRole::Waiting;
+        h.agents = "Orchestrator held";
+        h.activity = card ? firstLine(card->prompt) : std::string("The orchestrator is held.");
+        break;
+    }
     case IterationStatus::Paused: {
         const bool signIn = f.pause && f.pause->reason == claude::Pause::Reason::SignIn;
         h.chip = signIn ? "Sign-in needed" : "Paused: usage limit";
@@ -835,6 +860,8 @@ std::string conversationText(const std::vector<ThreadRow>& rows) {
                    (row.failed ? " (failed)" : row.undone ? " (rolled back)" : "");
             break;
         case ThreadRowKind::Working: out += "[" + row.text + "]"; break;
+        case ThreadRowKind::Decision: out += "[" + row.text + "]"; break;
+        case ThreadRowKind::Held: out += "[" + row.title + ": " + row.text + "]"; break;
         }
     }
     return out;

@@ -35,6 +35,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
@@ -71,6 +72,10 @@ enum class IterationStatus : std::uint8_t {
     Declined,         // the person rejected the proposal; nothing changed
     NoOutcome,        // the journal started it but holds no outcome: the run that made it ended first
     Paused,           // Claude Code stopped at a usage limit or a needed sign-in; its transaction is still open
+    // U-4 (ADR-2391): the task is Held, which is the project's, not the account's. Nothing writes; its transaction is open.
+    HeldDecision,     // the engine asks the person a question ("Waiting for you")
+    HeldShow,         // a show is running ("Held while the show runs")
+    ShowEnded,        // the show ended and the task waits to be resumed ("Show ended: Resume?")
 };
 
 [[nodiscard]] IterationStatus statusOf(ai::TaskState state, const ai::TaskOutcome& outcome);
@@ -84,6 +89,8 @@ enum class IterationStatus : std::uint8_t {
 // finished).
 [[nodiscard]] std::string_view agentStateName(IterationStatus status, bool rolledBack);
 [[nodiscard]] bool isTerminal(IterationStatus status);
+// True for the three Held statuses.
+[[nodiscard]] bool isHeld(IterationStatus status);
 
 // ---- the journal's outcome, copied from the control plane ---------------------------------------------------------
 
@@ -99,6 +106,7 @@ struct Iteration {
     std::string at;
     std::shared_ptr<ai::AgentTask> task; // this run's task; null for an iteration read from the journal
     std::optional<app::JournalOutcome> outcome; // read from the journal, or written by this run
+    std::vector<app::JournalDecision> decisions; // closed decisions read from the journal (an iteration of an earlier run)
     std::string account; // the Claude account it started on (this run only; "" when unknown)
     [[nodiscard]] bool live() const { return task != nullptr; }
 };
@@ -128,6 +136,9 @@ public:
     // The Claude account `sync` stamps on the iterations it adopts from now on.
     void setAccount(std::string account) { account_ = std::move(account); }
     [[nodiscard]] const std::vector<app::JournalMessage>& messages() const { return messages_; }
+    // U-4: a decision the control plane closed, as the journal's record. Kept on its iteration (a live one reads its
+    // task's own list; this is what the reopened project's thread shows, and what a closed decision is). Not found: false.
+    bool addDecision(const app::JournalDecision& decision);
 
     [[nodiscard]] const std::vector<Iteration>& iterations() const { return iterations_; }
     [[nodiscard]] const Iteration* find(std::string_view id) const;
@@ -295,6 +306,15 @@ private:
     bool journalWritable_ = false;
     std::string journalError_;
     // Iterations of a project no longer open, still running: their outcome goes to their own journal.
+    // U-4: the plane's decision sink runs on any thread; it queues here and `update` writes the journal on the main one.
+    struct DecisionQueue {
+        std::mutex mutex;
+        std::vector<ai::DecisionRecord> closed;
+    };
+    void installDecisionSink();
+    void drainDecisions(std::string_view at);
+    std::shared_ptr<DecisionQueue> decisions_ = std::make_shared<DecisionQueue>();
+    const ai::ControlPlane* sinkPlane_ = nullptr;
     struct Pending {
         std::shared_ptr<ai::AgentTask> task;
         std::string iterationId;

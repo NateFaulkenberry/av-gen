@@ -91,6 +91,8 @@ const char* kindName(ThreadRowKind k) {
     case ThreadRowKind::Waiting: return "waiting";
     case ThreadRowKind::Activity: return "step";
     case ThreadRowKind::Working: return "working";
+    case ThreadRowKind::Decision: return "decision";
+    case ThreadRowKind::Held: return "held";
     }
     return "?";
 }
