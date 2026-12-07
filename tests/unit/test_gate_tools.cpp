@@ -19,3 +19,13 @@ TEST_CASE("gate tools: the reference record's keys, comparisons and invalidation
     REQUIRE(WIFEXITED(status));
     CHECK(WEXITSTATUS(status) == 0);
 }
+
+TEST_CASE("gate tools: the unlocked CPU suite waits for one of two slots and for the load to fall",
+          "[gate][cputhrottle][adr2390]") {
+    const fs::path test = fs::path(AVGEN_SOURCE_DIR) / "tests" / "tools" / "test_cpu_throttle.sh";
+    REQUIRE(fs::exists(test));
+    const std::string line = "bash '" + test.string() + "' >/dev/null 2>&1";
+    const int status = std::system(line.c_str());
+    REQUIRE(WIFEXITED(status));
+    CHECK(WEXITSTATUS(status) == 0);
+}

@@ -3,6 +3,8 @@
 #
 #   tools/gate/cpu-suite.sh plan     BINARY               count check only: ~[needs-lock] + [needs-lock]~[.] == the default set
 #   tools/gate/cpu-suite.sh unlocked BINARY OUTDIR [N]    the untagged cases in N (default 4) niced shards; takes no lock
+#                                                         (waits first for one of 2 machine-wide slots and a load under
+#                                                         the core count: tools/gate/cpu-throttle.sh)
 #   tools/gate/cpu-suite.sh locked   BINARY OUTDIR        the [needs-lock] cases, one process; run INSIDE a lock hold
 #
 # A gate is then:
@@ -32,10 +34,14 @@ OUT="${3:?OUTDIR required}"; mkdir -p "$OUT"
 case "$MODE" in
     unlocked)
         N="${4:-4}"
+        # At most 2 unlocked suites machine-wide, and only while the load is under the core count (cpu-throttle.sh).
+        source "$ROOT/tools/gate/cpu-throttle.sh"
+        trap 'cpu_throttle_release' EXIT
+        cpu_throttle_acquire
         # Each shard's TMPDIR must be SHORT: the control-plane cases bind a unix socket under it and sun_path is 104
         # bytes. A shard under a long output path failed 35 cases and segfaulted (ADR-2390, diagnosed 2026-12-06).
         SHORT="$(mktemp -d /tmp/avts.XXXXXX)"
-        trap 'rm -rf "$SHORT"' EXIT
+        trap 'rm -rf "$SHORT"; cpu_throttle_release' EXIT
         # No lock by design. The seed is fixed per call so the shards are one partition of one order.
         nice -n 10 python3 "$ROOT/tools/ci/catch2_run.py" run --binary "$BIN" --name cpu-unlocked \
             --label "CPU suite, untagged, no lock" --out "$OUT" --shards "$N" --tmp-base "$SHORT" --filter '~[needs-lock]' \
