@@ -177,6 +177,8 @@ TEST_CASE("A decision card is the engine's: its prompt, its labels, the destruct
     CHECK(card->options[0].label == "Save, then continue");
     CHECK(card->options[1].id == "discard");
     CHECK(card->options[1].destructive);
+    CHECK(card->options[1].dataLoss); // Discard throws the person's own work away: drawn red
+    CHECK_FALSE(card->options[0].dataLoss);
     for (const HeldOption& o : card->options) {
         CHECK_FALSE((o.isDefault && o.destructive)); // the default is never a destructive option
         CHECK((o.isDefault == (o.id == "cancel")));
@@ -309,6 +311,7 @@ TEST_CASE("Create end to end: a decision is raised, the card is in the thread, t
     const Iteration& it = *r.model.log().newest();
     CHECK(statusOf(it) == IterationStatus::HeldDecision);
     CHECK(r.model.composerFacts(true).taskRunning);
+    CHECK(stopGate(r.model.composerFacts(false)).enabled()); // Stop stays available while Held
     REQUIRE(r.store.agents.active() != nullptr);
     CHECK(r.store.agents.active()->phase == ui::studio::AgentTask::Phase::Held);
     HeaderFacts hf;

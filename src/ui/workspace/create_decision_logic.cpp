@@ -55,7 +55,8 @@ std::optional<HeldCard> heldCardFor(const std::optional<ai::TaskHold>& hold) {
         c.detail = d.tool.empty() ? std::string{} : fmt::format("Asked by {}", d.tool);
         c.decisionId = d.id;
         for (const ai::DecisionOption& o : d.options) {
-            c.options.push_back({o.id, o.label, o.destructive, o.id == d.defaultOption && !o.destructive});
+            c.options.push_back({o.id, o.label, o.destructive, o.destructive && d.kind == ai::DecisionKind::SaveDiscardCancel,
+                             o.id == d.defaultOption && !o.destructive});
         }
         if (c.showRunning) {
             c.note = "A show is running: an answer is recorded but not applied until the show ends.";

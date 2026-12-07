@@ -686,7 +686,10 @@ HeaderState headerFor(const HeaderFacts& f) {
         h.chip = std::string(statusLabel(s, false));
         h.role = s == IterationStatus::HeldShow ? ChipRole::Held : ChipRole::Waiting;
         h.agents = "Orchestrator held";
-        h.activity = card ? firstLine(card->prompt) : std::string("The orchestrator is held.");
+        h.activity = !card                              ? std::string("The orchestrator is held.")
+                     : card->kind == HeldKind::Decision ? std::string("Answer in the thread to go on.")
+                     : card->kind == HeldKind::Show     ? std::string("Changes wait until the show ends.")
+                                                        : std::string("Resume in the thread, or stop.");
         break;
     }
     case IterationStatus::Paused: {
