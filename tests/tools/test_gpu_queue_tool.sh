@@ -143,6 +143,33 @@ for c in ["./build/release/tests/avgen_tests", "./build/release/tests/avgen_rend
 EOF
 est=$(python3 -I "$T/est.py" | tr '\n' ' ')
 [ "$est" = "47 65 3 3 None " ] || fail "estimates were '$est', expected '47 65 3 3 None'"
+# a hold script that also renders, profiles or loops is "unknown", never just the sum of its test runs (an R5 gate of
+# renders read "~12 min" and held the GPU for nearly two hours); the priced part is kept as a floor
+cat > "$T/hold-renders.sh" <<'EOS'
+#!/bin/bash
+runhead(){ ( cd /x && ./build/release/src/avgen "$@" ); }
+tools/gate/run-binary.sh l.log build/release/tests/avgen_render_tests "[adr2393]~[.]"
+runhead --headless --project p.json --render out --range 1:2
+EOS
+cat > "$T/hold-loop.sh" <<'EOS'
+#!/bin/bash
+for tag in a b c; do
+  build/release/tests/avgen_tests "[$tag]"
+done
+EOS
+cat > "$T/hold-gate.sh" <<'EOS'
+#!/bin/bash
+tools/gate/cpu-suite.sh locked build/release/tests/avgen_tests out/cpu
+tools/gate/gpu-suite.sh build/release/tests/avgen_render_tests out/gpu
+EOS
+cat > "$T/est2.py" <<EOS
+import importlib.machinery, importlib.util, sys
+l = importlib.machinery.SourceFileLoader("q", "$TOOL"); s = importlib.util.spec_from_loader("q", l); m = importlib.util.module_from_spec(s); l.exec_module(m)
+for p in ["$T/hold-renders.sh", "$T/hold-loop.sh", "$T/hold-gate.sh", "$T/hold-sums.sh"]:
+    print(m.estimate_script(p), m.estimate_floor([p]))
+EOS
+est=$(python3 -I "$T/est2.py" | tr '\n' ' ')
+[ "$est" = "None 3 None 3 68 68 115 115 " ] || fail "script estimates were '$est', expected 'None 3 None 3 68 68 115 115'"
 
 # 2. pause waits for the holder, then holds; queued waiters do not run while paused; resume continues the queue in order.
 settle 2

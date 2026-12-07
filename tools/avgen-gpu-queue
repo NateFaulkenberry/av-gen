@@ -317,27 +317,72 @@ def estimate_tokens(tokens, depth=0):
     return None
 
 
-def estimate_script(path):
-    """Sum the avgen_tests / avgen_render_tests runs a hold script's own lines make; None if it runs neither."""
-    total, found = 0, False
+# Work a hold script does that the tool cannot price: the app itself (a render, a live profile, a UI capture) and
+# Blender. A script that runs any of it reads "unknown", never the sum of the test runs it also makes: an R5 gate of
+# stills, md5 renders and live profiles read "~12 min" and held the GPU for nearly two hours (2026-12-07).
+UNPRICED = re.compile(r"(/src/avgen\b(?!_)|\bavgen\s+--|--render\b|--live-profile\b|--capture-ui\b|\bblender\b)")
+GATE_CPU = re.compile(r"\btools/gate/cpu-suite\.sh\b(.*)$")
+GATE_GPU = re.compile(r"\btools/gate/gpu-suite\.sh\b")
+LOOP_OPEN = re.compile(r"^(for|while|until)\b")
+LOOP_CLOSE = re.compile(r"(^|[;\s])done\b")
+
+
+def script_cost(path):
+    """(minutes of priced work, whether anything unpriced runs) for a hold script; None if it cannot be read."""
     try:
         with open(path, errors="replace") as f:
             lines = f.read().splitlines()
     except OSError:
         return None
+    total, found, unpriced, depth = 0, False, False, 0
     for line in lines:
         s = line.strip()
         if not s or s.startswith("#"):
             continue
+        opens = 1 if LOOP_OPEN.match(s) else 0
+        closes = len(LOOP_CLOSE.findall(s))
+        inside = depth + opens > 0
+        cost = None
+        if UNPRICED.search(s):
+            unpriced = True
         m = SCRIPT_BIN.search(s)
-        if not m:
-            continue
-        found = True
-        rest = s[m.end():]
-        has_filter = re.search(r"\[[^\]]+\]", rest) or re.search(r"""\s["'][A-Za-z]""", rest)
-        full = EST_FULL_RENDER if m.group(1) else EST_FULL_CPU
-        total += EST_FILTERED if has_filter else full
-    return total if found else None
+        g = GATE_CPU.search(s)
+        if GATE_GPU.search(s):  # the gate tools name the binary too: price the tool, not the bare binary
+            cost = EST_FULL_RENDER
+        elif g:
+            cost = EST_FILTERED if re.search(r"\blocked\b", g.group(1)) else EST_FULL_CPU
+        elif m:
+            rest = s[m.end():]
+            has_filter = re.search(r"\[[^\]]+\]", rest) or re.search(r"""\s["'][A-Za-z]""", rest)
+            cost = EST_FILTERED if has_filter else (EST_FULL_RENDER if m.group(1) else EST_FULL_CPU)
+        if cost is not None:
+            found = True
+            if inside:
+                unpriced = True  # a run inside a loop runs an unknown number of times: counted once, as a floor
+            total += cost
+        depth = max(depth + opens - closes, 0)
+    if not found and not unpriced:
+        return (0, None)
+    return (total, unpriced)
+
+
+def estimate_script(path):
+    """Sum the test runs a hold script's own lines make; None ('unknown') if it runs nothing the tool can price, or
+    also runs something it cannot (see UNPRICED). `estimate_floor` gives the priced part of an unknown."""
+    c = script_cost(path)
+    if c is None or c[1] is None or c[1]:
+        return None
+    return c[0]
+
+
+def estimate_floor(tokens):
+    """For a command whose estimate is unknown: minutes of the test runs it makes that ARE priced (0 if none)."""
+    tokens = [w for t in tokens for w in t.split()]
+    for t in tokens:
+        if t.endswith(".sh") and os.path.isfile(t) and os.path.basename(t) != "gpu-lock.sh":
+            c = script_cost(t)
+            return c[0] if c else 0
+    return 0
 
 
 def wrapper_args(cmd):
@@ -511,7 +556,10 @@ def render(snap):
                 fmt_min(h["est"]), paint("%s left" % fmt_dur(left), "green", "bold") if left > 0
                 else paint("past its estimate", "yellow")))
         else:
-            lines.append("           estimate %s" % paint("unknown", "grey"))
+            floor = estimate_floor(split_cmd(h["command"]))
+            lines.append("           estimate %s" % paint(
+                "unknown: it also runs renders, live profiles or loops the tool cannot price%s" % (
+                    " (its test runs alone ~%s)" % fmt_min(floor) if floor else ""), "grey"))
     elif not snap["queue"]:
         lines.append("  nobody holds it and nobody is queued")
     # ETA clock, minutes from now until each job FINISHES. Blocked by an owner pause: after "resume", unknown.
@@ -538,7 +586,11 @@ def render(snap):
                 blocked = True
                 eta = None
             else:
-                est_s = fmt_min(e["est"]) if e["est"] is not None else "unknown"
+                if e["est"] is not None:
+                    est_s = fmt_min(e["est"])
+                else:
+                    floor = estimate_floor(split_cmd(e["command"]))
+                    est_s = (">" + fmt_min(floor).lstrip("~")) if floor else "unknown"
                 if e["est"] is not None:
                     est_notes = True
                 if blocked:
