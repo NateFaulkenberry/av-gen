@@ -13,6 +13,7 @@
 #include "sonic/notes.hpp"
 #include "ui/feeds_row.hpp"
 #include "ui/style.hpp"
+#include "ui/studio/perform_monitor.hpp"
 #include "ui/theme.hpp"
 
 #include <imgui.h>
@@ -431,16 +432,15 @@ void ControlPanel::drawLive(app::Engine& engine) {
         const auto& q = liveQuality;
         ImGui::TextDisabled("LIVE QUALITY");
         if (machine != nullptr) {
-            static const char* levels[] = {"Auto", "Ultra", "High", "Medium", "Low", "Emergency"};
-            int current = machine->liveQualityPinned ? 1 + static_cast<int>(*machine->liveQualityPinned) : 0;
+            // The choice and its order are Perform's monitor's too (ui/studio/perform_monitor.hpp).
+            static const char* levels[studio::kRungChoices] = {studio::rungChoiceLabel(0), studio::rungChoiceLabel(1),
+                                                               studio::rungChoiceLabel(2), studio::rungChoiceLabel(3),
+                                                               studio::rungChoiceLabel(4), studio::rungChoiceLabel(5)};
+            int current = static_cast<int>(studio::rungChoiceIndex(machine->liveQualityPinned));
             ImGui::BeginDisabled(q.qualityFromCommandLine);
             ImGui::SetNextItemWidth(120);
             if (ImGui::Combo("Quality", &current, levels, 6)) {
-                if (current == 0) {
-                    machine->liveQualityPinned.reset();
-                } else {
-                    machine->liveQualityPinned = static_cast<app::LiveQualityLevel>(current - 1);
-                }
+                machine->liveQualityPinned = studio::rungFromChoice(static_cast<std::size_t>(current));
                 if (onLiveQualityChanged) {
                     onLiveQualityChanged();
                 }

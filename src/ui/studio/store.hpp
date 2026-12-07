@@ -217,7 +217,13 @@ public:
     bool noteEngineGeneration(std::uint64_t engineGeneration);
     void applyJobs(const session::JobFeed& feed);
     void setAgentTasks(std::vector<AgentTask> tasks) { agents.tasks = std::move(tasks); }
-    void setPerformanceMode(bool on) { show.performanceMode = on; }
+    // Mirrors the host's performance mode (the Perform controller, app/live_mode.hpp, is the only caller). Never infers it.
+    void setPerformanceMode(bool on) {
+        if (show.performanceMode != on) {
+            show.performanceMode = on;
+            bump();
+        }
+    }
 
     // Notifications. `notify` returns the id; a toast shows for kToastFor from `now`.
     std::uint64_t notify(Notification n, Clock::time_point now);

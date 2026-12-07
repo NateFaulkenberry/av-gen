@@ -1,0 +1,163 @@
+#include "ui/studio/performer_controls.hpp"
+
+#include "app/engine.hpp"
+#include "params/parameter.hpp"
+
+#include <fmt/format.h>
+
+#include <algorithm>
+#include <cmath>
+
+namespace avgen::ui::studio {
+
+namespace {
+// The ranges and wording are the legacy Live panel's (live_panel.cpp): gain -24..+18 dB, sensitivity 0..1, attack,
+// release and smoothing 0.25..4x on a log slider.
+constexpr PerformerSpec kSpecs[kPerformerControls] = {
+    {PerformerControl::Gain, "Gain", "audio/inputGain", "dB", -24.0, 18.0, 0.0, PerformerScale::Linear,
+     "The input gain before analysis. Aim for the meter to peak around -12 dBFS when you play hard."},
+    {PerformerControl::Sensitivity, "Sensitivity", "sonic/response/sensitivity", "", 0.0, 1.0, 0.5,
+     PerformerScale::Linear, "How readily the world answers: lowers the floor quiet sounds must clear."},
+    {PerformerControl::Attack, "Attack", "sonic/response/attack", "x", 0.25, 4.0, 1.0, PerformerScale::Log,
+     "How quickly a response appears (a multiplier on every attack time)."},
+    {PerformerControl::Release, "Release", "sonic/response/release", "x", 0.25, 4.0, 1.0, PerformerScale::Log,
+     "How long a response lingers: the feel. A multiplier on every release and decay time."},
+    {PerformerControl::Smoothing, "Smoothing", "", "x", 0.25, 4.0, 1.0, PerformerScale::Log,
+     "How fast the Sonic Character follows the sound: below 1 snappier, above 1 calmer."},
+};
+} // namespace
+
+const PerformerSpec& performerSpec(PerformerControl id) { return kSpecs[static_cast<std::size_t>(id)]; }
+
+PerformerControl performerControlAt(std::size_t index) {
+    return kSpecs[std::min(index, kPerformerControls - 1)].id;
+}
+
+double performerClamp(const PerformerSpec& spec, double value) {
+    if (std::isnan(value)) {
+        return spec.def;
+    }
+    return std::clamp(value, spec.lo, spec.hi);
+}
+
+double performerNormalized(const PerformerSpec& spec, double value) {
+    const double v = performerClamp(spec, value);
+    if (spec.scale == PerformerScale::Log) {
+        return std::log(v / spec.lo) / std::log(spec.hi / spec.lo);
+    }
+    return (v - spec.lo) / (spec.hi - spec.lo);
+}
+
+double performerFromNormalized(const PerformerSpec& spec, double normalized) {
+    const double t = std::clamp(std::isnan(normalized) ? 0.0 : normalized, 0.0, 1.0);
+    if (spec.scale == PerformerScale::Log) {
+        return spec.lo * std::pow(spec.hi / spec.lo, t);
+    }
+    return spec.lo + t * (spec.hi - spec.lo);
+}
+
+std::string performerText(const PerformerSpec& spec, double value) {
+    const double v = performerClamp(spec, value);
+    const std::string unit = spec.unit;
+    if (unit == "dB") {
+        return fmt::format("{:+.1f} dB", v);
+    }
+    if (unit == "x") {
+        return fmt::format("{:.2f}x", v);
+    }
+    return fmt::format("{:.2f}", v);
+}
+
+double gainDbToLinear(double db) { return std::clamp(std::pow(10.0, db / 20.0), 0.0, 8.0); }
+double gainLinearToDb(double linear) { return 20.0 * std::log10(std::max(linear, 1e-4)); }
+
+// ---- the controls ---------------------------------------------------------------------------------------------------
+
+std::vector<PerformerState> PerformerControls::read() const {
+    std::vector<PerformerState> out;
+    out.reserve(kPerformerControls);
+    for (const PerformerSpec& spec : kSpecs) {
+        PerformerState s;
+        s.id = spec.id;
+        if (const auto v = port_->read(spec.id)) {
+            s.available = true;
+            s.value = performerClamp(spec, *v);
+            s.normalized = performerNormalized(spec, s.value);
+            s.text = performerText(spec, s.value);
+        }
+        out.push_back(std::move(s));
+    }
+    return out;
+}
+
+bool PerformerControls::set(PerformerControl id, double value) {
+    const PerformerSpec& spec = performerSpec(id);
+    if (!port_->read(id)) { // not in this project: nothing to write
+        return false;
+    }
+    const bool changed = port_->write(id, performerClamp(spec, value));
+    if (changed) {
+        ++writes_;
+    }
+    return changed;
+}
+
+bool PerformerControls::setNormalized(PerformerControl id, double normalized) {
+    return set(id, performerFromNormalized(performerSpec(id), normalized));
+}
+
+void PerformerControls::resetAll() {
+    for (const PerformerSpec& spec : kSpecs) {
+        if (port_->read(spec.id)) {
+            port_->reset(spec.id);
+        }
+    }
+}
+
+// ---- the engine's port ----------------------------------------------------------------------------------------------
+
+std::optional<double> EnginePerformerPort::read(PerformerControl id) const {
+    if (id == PerformerControl::Smoothing) {
+        return static_cast<double>(engine_->liveSonicSmoothing());
+    }
+    const params::IParameter* p = engine_->params().find(performerSpec(id).path);
+    if (p == nullptr) {
+        return std::nullopt;
+    }
+    const double v = static_cast<double>(p->baseComponent(0));
+    return id == PerformerControl::Gain ? gainLinearToDb(v) : v;
+}
+
+bool EnginePerformerPort::write(PerformerControl id, double value) {
+    if (id == PerformerControl::Smoothing) {
+        const float v = static_cast<float>(value);
+        const bool changed = std::abs(engine_->liveSonicSmoothing() - v) > 1e-6f;
+        engine_->setLiveSonicSmoothing(v);
+        if (onSmoothing_) {
+            onSmoothing_(v);
+        }
+        return changed;
+    }
+    params::IParameter* p = engine_->params().find(performerSpec(id).path);
+    if (p == nullptr) {
+        return false;
+    }
+    const double linear = id == PerformerControl::Gain ? gainDbToLinear(value) : value;
+    return engine_->setAuthoredBaseWithoutUndo(*p, 0, static_cast<float>(linear));
+}
+
+void EnginePerformerPort::reset(PerformerControl id) {
+    if (id == PerformerControl::Smoothing) {
+        write(id, performerSpec(id).def);
+        return;
+    }
+    if (id == PerformerControl::Gain) {
+        write(id, performerSpec(id).def); // 0 dB: the parameter's own default is 1.0
+        return;
+    }
+    if (params::IParameter* p = engine_->params().find(performerSpec(id).path)) {
+        engine_->resetAuthoredToDefaultWithoutUndo(*p);
+    }
+}
+
+} // namespace avgen::ui::studio

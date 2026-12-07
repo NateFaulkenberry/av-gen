@@ -19,24 +19,13 @@
 namespace avgen::ui {
 
 namespace {
-constexpr std::size_t kPerfTimelineCapacity = 8192; // 30 s at well over 240 fps
 const ImVec4 kWarn{1.0f, 0.6f, 0.3f, 1.0f};
 const ImVec4 kGood{0.45f, 0.85f, 0.5f, 1.0f};
 } // namespace
 
 void ControlPanel::drawLivePerformance(const FrameStats& stats) {
-    // ---- the history, by time ----
-    if (perfTimeline_.size() < kPerfTimelineCapacity) {
-        perfTimeline_.reserve(kPerfTimelineCapacity);
-    }
-    perfClock_ += std::max(stats.frameIntervalMs, 0.0) / 1000.0;
-    const PerfSample sample{perfClock_, stats.frameIntervalMs, stats.gpuFrameMs, stats.cpuFrameMs};
-    if (perfTimeline_.size() < kPerfTimelineCapacity) {
-        perfTimeline_.push_back(sample);
-    } else {
-        perfTimeline_[perfTimelineHead_] = sample;
-        perfTimelineHead_ = (perfTimelineHead_ + 1) % kPerfTimelineCapacity;
-    }
+    // ---- the history, by time (ui/frame_graph.hpp: one classification for this panel and Perform's monitor) ----
+    perfRing_.push(stats.frameIntervalMs, stats.gpuFrameMs, stats.cpuFrameMs);
 
     ImGui::SeparatorText("Live performance");
     const PerformanceInsight& in = perfInsight;
@@ -77,38 +66,13 @@ void ControlPanel::drawLivePerformance(const FrameStats& stats) {
     ImGui::SetNextItemWidth(120);
     ImGui::SliderFloat("History (s)", &perfGraphSeconds_, 5.0f, 30.0f, "%.0f s");
     {
-        // Oldest first.
-        const std::size_t n = perfTimeline_.size();
-        std::vector<double> xs, ys, spikeX, spikeY, missX, missY;
-        xs.reserve(n);
-        ys.reserve(n);
-        double peak = budget;
-        std::vector<double> sortedY;
-        for (std::size_t k = 0; k < n; ++k) {
-            const PerfSample& s = perfTimeline_[(perfTimelineHead_ + k) % n];
-            if (s.t < perfClock_ - perfGraphSeconds_) {
-                continue;
-            }
-            const double y = perfGraphSeries_ == 0 ? s.frameMs : perfGraphSeries_ == 1 ? s.gpuMs : s.cpuMs;
-            if (y < 0.0) {
-                continue;
-            }
-            xs.push_back(s.t - perfClock_);
-            ys.push_back(y);
-            sortedY.push_back(y);
-            peak = std::max(peak, y);
-        }
-        std::sort(sortedY.begin(), sortedY.end());
-        const double median = sortedY.empty() ? 0.0 : sortedY[sortedY.size() / 2];
-        for (std::size_t k = 0; k < ys.size(); ++k) {
-            if (ys[k] > budget) {
-                missX.push_back(xs[k]);
-                missY.push_back(ys[k]);
-            } else if (median > 0.0 && ys[k] > 1.5 * median) {
-                spikeX.push_back(xs[k]);
-                spikeY.push_back(ys[k]);
-            }
-        }
+        const FrameSeries series = perfGraphSeries_ == 0   ? FrameSeries::Frame
+                                   : perfGraphSeries_ == 1 ? FrameSeries::Gpu
+                                                           : FrameSeries::Cpu;
+        const FrameGraph g = perfRing_.graph(series, perfGraphSeconds_, budget);
+        const std::vector<double>&xs = g.xs, &ys = g.ys, &spikeX = g.spikeX, &spikeY = g.spikeY, &missX = g.missX,
+                                 &missY = g.missY;
+        const double peak = g.peak;
         if (ImPlot::BeginPlot("##liveperf", ImVec2(-1, 150), ImPlotFlags_NoMenus | ImPlotFlags_NoBoxSelect)) {
             ImPlot::SetupAxes("seconds ago", "ms", ImPlotAxisFlags_None, ImPlotAxisFlags_None);
             ImPlot::SetupAxesLimits(-static_cast<double>(perfGraphSeconds_), 0.0, 0.0, peak * 1.15, ImPlotCond_Always);
