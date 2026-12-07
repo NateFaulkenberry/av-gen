@@ -831,6 +831,255 @@ ToolResult patchScene(const json& args, ai::ToolContext& ctx) {
                                                       patch.size(), changedCount));
 }
 
+// ---- document.patch {document: "project"} (ADR-2397, E1) ---------------------------------------------------------
+//
+// The patch applies to the project document with every patchable block written by `Engine::projectBlock` (one
+// function per block, shared with the save), and an absent block present empty, so `/feeds/beat` can be added to a
+// project that has no feeds. The blocks the patch changed are checked by the readers `loadProject` uses
+// (`Engine::checkProjectBlock`), refused as a whole when any fails, and installed together
+// (`Engine::applyProjectBlocks`: all or nothing). Everything outside the table is refused, with the tool that owns it.
+
+// What a patch against `document.get {project}` may touch, as the document's keys.
+const char* const kBlockKeys[] = {"live", "feeds", "assets.stems", "assets.audio", "transport", "render", "pathtrace",
+                                  "cameraShotSpans", "effects", "sources", "sequence"};
+
+// Where a block lives in the document. `assets.audio` is two keys, `audio` and `audioClips`, never both.
+json& blockSlot(json& doc, const std::string& key) {
+    if (key.starts_with("assets.")) {
+        return doc["assets"][key.substr(7)];
+    }
+    return doc[key];
+}
+
+json readBlock(const json& doc, const std::string& key) {
+    if (key == "assets.audio") {
+        json out = json::object();
+        if (const auto assets = doc.find("assets"); assets != doc.end() && assets->is_object()) {
+            for (const char* k : {"audio", "audioClips"}) {
+                if (const auto it = assets->find(k); it != assets->end()) {
+                    if (it->is_array() && it->empty()) {
+                        continue;
+                    }
+                    out[k] = *it;
+                }
+            }
+        }
+        return out.empty() ? json() : out;
+    }
+    json out;
+    if (key.starts_with("assets.")) {
+        const auto assets = doc.find("assets");
+        if (assets == doc.end() || !assets->is_object()) {
+            return json();
+        }
+        const auto it = assets->find(key.substr(7));
+        out = it == assets->end() ? json() : *it;
+    } else {
+        const auto it = doc.find(key);
+        out = it == doc.end() ? json() : *it;
+    }
+    if ((out.is_object() || out.is_array()) && out.empty() && key != "effects" && key != "sources") {
+        return json(); // an empty block is an absent one
+    }
+    return out;
+}
+
+void writeBlock(json& doc, const std::string& key, const json& value) {
+    if (key == "assets.audio") {
+        json& assets = doc["assets"];
+        assets.erase("audio");
+        assets.erase("audioClips");
+        if (value.is_object()) {
+            for (const auto& [k, v] : value.items()) {
+                assets[k] = v;
+            }
+        }
+        return;
+    }
+    if (value.is_null()) {
+        if (key.starts_with("assets.")) {
+            doc["assets"].erase(key.substr(7));
+        } else {
+            doc.erase(key);
+        }
+        return;
+    }
+    blockSlot(doc, key) = value;
+}
+
+// The document a project patch applies to: the save's document, the blocks as the engine writes them, empty ones present.
+json projectPatchBase(app::Engine& engine) {
+    const ScratchDir scratch;
+    const fs::path at = engine.projectPath().empty() ? scratch.path / "project.json" : engine.projectPath();
+    json doc = engine.projectDocument(at);
+    for (const char* k : kBlockKeys) {
+        const std::string key = k;
+        json value = engine.projectBlock(key);
+        if (value.is_null()) {
+            // Present and empty, so a patch can add into it; `readBlock` reads an empty block as absent again.
+            if (key == "live" || key == "feeds" || key == "transport") {
+                value = json::object();
+            } else if (key == "assets.stems" || key == "cameraShotSpans") {
+                value = json::array();
+            } else if (key == "assets.audio") {
+                value = json::object({{"audioClips", json::array()}});
+            } else {
+                writeBlock(doc, key, json());
+                continue;
+            }
+        }
+        writeBlock(doc, key, value);
+    }
+    return doc;
+}
+
+const char* ownerOf(const std::string& key) {
+    static const std::map<std::string, const char*> owners = {
+        {"parameters", "parameter.set (and its siblings): parameter values have their own tools"},
+        {"routes", "modulation.create, modulation.set_depth and modulation.remove"},
+        {"timeline", "sequencer.add_keyframe and sequencer.remove_track"},
+        {"assets", "asset.import, asset.import_audio and project.open: the scene and the environment are not edited "
+                   "here, only assets.stems and assets.audio/audioClips"},
+        {"format", "nothing: the document's identity is not patchable"},
+        {"version", "nothing: the document's identity is not patchable"},
+        {"app", "nothing: the document's identity is not patchable"},
+        {"heroes", "document.patch {document: scene}"},
+        {"lights", "document.patch {document: scene}"},
+        {"sceneNodes", "document.patch {document: scene}"},
+        {"cameraDirection", "document.patch {document: scene}"},
+    };
+    const auto it = owners.find(key);
+    return it == owners.end() ? "no tool: this block is not writable through the API yet" : it->second;
+}
+
+ToolResult patchProject(const json& args, ai::ToolContext& ctx) {
+    app::Engine& engine = ctx.engine();
+    const json& patch = args.at("patch");
+    const bool dryRun = args.value("dryRun", false);
+
+    const json before = projectPatchBase(engine);
+    const std::string hashBefore = contentHash(before);
+    json patched = before;
+    for (std::size_t i = 0; i < patch.size(); ++i) {
+        const json& op = patch[i];
+        const std::string where = op.is_object() ? op.value("path", std::string{}) : std::string{};
+        try {
+            patched = patched.patch(json::array({op}));
+        } catch (const json::exception& e) {
+            return invalidPatch(fmt::format("patch operation {} ({} {}) does not apply: {}", i,
+                                            op.is_object() ? op.value("op", std::string("?")) : std::string("?"), where,
+                                            e.what()),
+                                where, nullptr,
+                                "read the document with document.get {document: project} and patch against it; nothing "
+                                "was changed");
+        }
+    }
+    if (!patched.is_object()) {
+        return invalidPatch("the patch left something other than an object", "");
+    }
+
+    // 1. Nothing outside the table moved.
+    json beforeRest = before;
+    json patchedRest = patched;
+    for (const char* k : kBlockKeys) {
+        const std::string key = k;
+        if (key.starts_with("assets.")) {
+            continue;
+        }
+        beforeRest.erase(key);
+        patchedRest.erase(key);
+    }
+    for (json* d : {&beforeRest, &patchedRest}) {
+        if (d->contains("assets") && (*d)["assets"].is_object()) {
+            for (const char* k : {"stems", "audio", "audioClips"}) {
+                (*d)["assets"].erase(k);
+            }
+        }
+    }
+    if (beforeRest != patchedRest) {
+        for (const json& op : json::diff(beforeRest, patchedRest)) {
+            const std::string pointer = op.at("path").get<std::string>();
+            const std::string top = pointer.size() > 1 ? pointer.substr(1, pointer.find('/', 1) - 1) : std::string{};
+            return invalidPatch(fmt::format("'{}' cannot be patched here: use {}", pointer, ownerOf(top)), pointer,
+                                nullptr, "patch only the blocks this tool lists; nothing was changed");
+        }
+    }
+
+    // 2. What the API path refuses: a new schema error.
+    std::vector<Finding> wasFindings;
+    std::vector<Finding> nowFindings;
+    schemaFindings(cachedProjectSchema(), before, "project", wasFindings);
+    schemaFindings(cachedProjectSchema(), patched, "project", nowFindings);
+    for (const Finding& f : nowFindings) {
+        const bool old = std::any_of(wasFindings.begin(), wasFindings.end(), [&](const Finding& w) { return w.sameAs(f); });
+        if (f.isError() && !old) {
+            return invalidPatch(fmt::format("the patched project is refused at '{}': {}", f.pointer, f.message), f.pointer,
+                                findingsJson({f}), "fix the patch; nothing was changed");
+        }
+    }
+
+    // 3. The blocks that changed, checked by the load's readers.
+    std::map<std::string, json> changedBlocks;
+    json blocks = json::array();
+    for (const char* k : kBlockKeys) {
+        const std::string key = k;
+        const json was = readBlock(before, key);
+        const json now = readBlock(patched, key);
+        if (was == now) {
+            continue;
+        }
+        if (auto r = engine.checkProjectBlock(key, now); !r) {
+            return invalidPatch(fmt::format("the patched '{}' is refused: {}", key, r.error().message),
+                                key.starts_with("assets.") ? "/assets/" + key.substr(7) : "/" + key, nullptr,
+                                "fix the patch; nothing was changed");
+        }
+        json paths = json::array();
+        json a = json::object({{"b", was}});
+        json b = json::object({{"b", now}});
+        for (const json& op : json::diff(a, b)) {
+            paths.push_back(json{{"op", op.at("op")}, {"path", op.at("path").get<std::string>().substr(2)}});
+        }
+        blocks.push_back(json{{"key", key}, {"changed", std::move(paths)}});
+        changedBlocks.emplace(key, now);
+    }
+
+    if (dryRun || changedBlocks.empty()) {
+        json out{{"dryRun", dryRun},
+                 {"applied", false},
+                 {"hashBefore", hashBefore},
+                 {"hashAfter", hashBefore},
+                 {"predictedHash", contentHash(patched)},
+                 {"blocks", std::move(blocks)},
+                 {"changed", json::array()},
+                 {"parametersAdded", json::array()},
+                 {"parametersRemoved", json::array()},
+                 {"findings", json::array()}};
+        return ToolResult::ok(std::move(out), dryRun ? fmt::format("dry run: {} block(s) would change", changedBlocks.size())
+                                                     : std::string("the patch changes no block"));
+    }
+
+    // 4. Installed together.
+    if (auto r = engine.applyProjectBlocks(changedBlocks); !r) {
+        return invalidPatch(fmt::format("the engine refuses the patched project: {}", r.error().message), "", nullptr,
+                            "the blocks this call touched were put back; nothing was changed");
+    }
+    engine.bumpProjectRevision();
+    for (const json& b : blocks) {
+        ctx.changes().note("project/" + b.at("key").get<std::string>(), "replace");
+    }
+    const json after = projectPatchBase(engine);
+    json out{{"dryRun", false},
+             {"applied", true},
+             {"hashBefore", hashBefore},
+             {"hashAfter", contentHash(after)},
+             {"blocks", blocks},
+             {"changed", json::array()},
+             {"parametersAdded", json::array()},
+             {"parametersRemoved", json::array()},
+             {"findings", json::array()}};
+    return ToolResult::ok(std::move(out), fmt::format("patched the project: {} block(s) changed", blocks.size()));
+}
+
 // ---- registration -------------------------------------------------------------------------------------
 
 json anything(std::string description) { return json{{"description", std::move(description)}}; }
@@ -1007,8 +1256,7 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
     patchAnnotations.undoable = true; // the transaction's snapshot covers the composition (captureDocument)
     patchAnnotations.requiresMainThread = true;
     patchAnnotations.executionClass = ai::ExecutionClass::Structural;
-    patchAnnotations.requirements = {"composition"};
-    add(registry, "document.patch", "Patch the scene document",
+    add(registry, "document.patch", "Patch the scene or project document",
         "Edit the scene by applying an RFC 6902 JSON Patch to its document (document.get {document: scene}), then "
         "rebuilding the composition from the result. One contract for every structural edit: add a light "
         "(`{op: add, path: /lights/-, value: {...}}`), a node (`/nodes/-`), change a node's tint "
@@ -1021,8 +1269,20 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
         "in the call's transaction, so transaction.rollback restores the pre-patch document. A rebuild restarts "
         "entity simulations; a live host refuses it while a show runs. A patched scene is unsaved work: renders "
         "read it as patched, and the next project.save writes the scene document beside the project "
-        "(<project name>.scene.json) so the edit persists.",
-        schema::object({{"document", schema::string("Only the scene can be patched", {"scene"})},
+        "(<project name>.scene.json) so the edit persists. "
+        "`document: project` patches the project document the same way, block by block (ADR-2397): `live`, `feeds`, "
+        "`assets.stems`, `assets.audioClips` / `assets.audio`, `transport` (loop, tempo override, beat anchor), "
+        "`render`, `pathtrace`, `cameraShotSpans`, `effects`, `sources` (the source rack) and `sequence`. Pointers are "
+        "those of document.get {document: project}, where a block the project does not have yet is present and empty "
+        "(add into it). Each changed block is read by the reader the project load uses, and a value the load would "
+        "merely warn about is refused here; a patch that touches any other key (`parameters`, `routes`, `timeline`, "
+        "the scene, the environment) is refused with the tool that owns it. All or nothing: the blocks installed "
+        "before a failing one are put back. A transaction's rollback restores every block, the source rack "
+        "included (files stay where they are). The result's `blocks` lists what changed. A project patch is refused "
+        "while a show runs, for every client, a dry run included.",
+        schema::object({{"document", schema::string("scene (RFC 6902 against its document) or project (against the project "
+                                                    "document, patchable blocks only)",
+                                                    {"scene", "project"})},
                         {"patch", schema::array(schema::object({{"op", schema::string("RFC 6902 operation",
                                                                                       {"add", "remove", "replace", "move",
                                                                                        "copy", "test"})},
@@ -1040,7 +1300,9 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
                         {"hashAfter", schema::string("Its hash after (equal to hashBefore on a dry run)")},
                         {"predictedHash", schema::string("dryRun: the hash of the patched document as sent")},
                         {"changed", schema::array(anything("{op, path}: a JSON pointer that changed"),
-                                                  "What changed in the scene document")},
+                                                  "What changed in the scene document (scene patches)")},
+                        {"blocks", schema::array(anything("{key, changed: [{op, path}]}: a project block this patch changed"),
+                                                 "The project blocks changed (project patches)")},
                         {"parametersAdded", schema::array(schema::string("parameter path"),
                                                           "Parameters the rebuild registered that did not exist")},
                         {"parametersRemoved", schema::array(schema::string("parameter path"),
@@ -1050,7 +1312,9 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
                        {"dryRun", "applied", "hashBefore", "hashAfter", "changed", "parametersAdded",
                         "parametersRemoved", "findings"},
                        true),
-        [](const json& args, ai::ToolContext& ctx) -> ToolResult { return patchScene(args, ctx); });
+        [](const json& args, ai::ToolContext& ctx) -> ToolResult {
+            return args.at("document").get<std::string>() == "project" ? patchProject(args, ctx) : patchScene(args, ctx);
+        });
 
     add(registry, "project.validate", "Validate a project",
         "Check a project without opening it in this session: it is loaded on a private offline engine with its "

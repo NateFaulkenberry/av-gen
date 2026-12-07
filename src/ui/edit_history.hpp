@@ -235,6 +235,17 @@ struct StagingChange {
     stage::StagingDesc after;
 };
 
+// The project blocks the edit capture measures that no record above already holds (ADR-2397, U-14): the live block,
+// the feeds, the stems, the audio arrangement, the transport's tempo and loop, the render and path-trace settings, and
+// the director's shot spans. A map from the block's key (`Engine::projectBlock`) to its value before and after; a
+// null is the block absent. Only the blocks that moved are in it. Applied through `Engine::applyProjectBlocks`, the one
+// installer a load, a patch and a rollback use. The sequence, the effects and the source rack are the records above
+// (`TimelineChange`, `EffectChange`, `AutomationChange`).
+struct ProjectBlocksChange {
+    std::map<std::string, nlohmann::json> before;
+    std::map<std::string, nlohmann::json> after;
+};
+
 // One reversible change. Move-only, because it owns nodes.
 struct EditCommand {
     // What the user did, in their words, for the status bar and the history list: "Place 12 x fern",
@@ -270,6 +281,8 @@ struct EditCommand {
     std::unique_ptr<EffectChange> effects;
     // The staging description either side (ADR-929), or null.
     std::unique_ptr<StagingChange> staging;
+    // The project blocks either side (ADR-2397, U-14), or null.
+    std::unique_ptr<ProjectBlocksChange> blocks;
     // The selection either side, so undoing a delete gives you back what you had selected rather
     // than leaving you staring at a scene with nothing chosen and no idea what came back.
     std::vector<std::string> selectionBefore;
@@ -285,7 +298,7 @@ struct EditCommand {
     [[nodiscard]] bool empty() const {
         return params.empty() && parents.empty() && heroes.empty() && added.empty() &&
                removed.empty() && timeline == nullptr && lights == nullptr && effects == nullptr &&
-               automation == nullptr && cameras == nullptr && plans == nullptr && staging == nullptr;
+               automation == nullptr && cameras == nullptr && plans == nullptr && staging == nullptr && blocks == nullptr;
     }
     // How many things the user would say this touched, for the label and for tests.
     [[nodiscard]] std::size_t touched() const;
@@ -321,6 +334,8 @@ struct EditApply {
     std::size_t cameraDirectionsInstalled = 0;
     // 1 when this command installed a staging description, 0 otherwise (ADR-929).
     std::size_t stagingsInstalled = 0;
+    // 1 when this command installed project blocks, 0 otherwise (ADR-2397).
+    std::size_t projectBlocksInstalled = 0;
     std::vector<std::string> problems;
     [[nodiscard]] bool ok() const { return problems.empty(); }
 };

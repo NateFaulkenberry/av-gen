@@ -434,7 +434,22 @@ std::optional<ai::ToolError> Session::permissionDenial(const ai::Tool& tool) con
     return std::nullopt;
 }
 
-std::optional<ai::ToolError> Session::livePolicyRefusal(const ai::Tool& tool) {
+std::optional<ai::ToolError> Session::livePolicyRefusal(const ai::Tool& tool, const json* args) {
+    // ADR-2397: a patch of the project document rewrites the audio, the source rack or the sequence, none of which a
+    // show can take mid-frame. Refused for every client, Studio's own sessions included: they are exempt from the
+    // class rule below only until E5 puts them under the policy, and this one has no exemption to lose. A dry run
+    // builds a patched document (tens of milliseconds on a large project), so it is refused too.
+    if (args != nullptr && tool.definition.name == "document.patch" && args->is_object() &&
+        args->value("document", std::string{}) == "project" && host_->showRunning()) {
+        json details{{"field", "policy"}};
+        if (const auto remaining = host_->showRemainingSeconds(); remaining && *remaining > 0.0) {
+            details["retryAfterMs"] = static_cast<std::int64_t>(std::ceil(*remaining * 1000.0));
+        }
+        return err(ai::ToolErrorCode::Busy,
+                   "'document.patch' on the project is refused while the host is running a show: it rewrites what the "
+                   "audience is hearing and watching",
+                   "reads stay available; retry when the show stops", std::move(details));
+    }
     // The kind never changes. ADR-2320: the assistant (`StudioAgent`) keeps the exemption it had as `Studio` until E5
     // moves its show hold out of the control plane; that is a recorded decision, not an oversight.
     if (policy_ != HostPolicy::Live || isStudioClient(client_.kind)) {
@@ -553,7 +568,7 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
         return CallResult::refused(err(ai::ToolErrorCode::FailedPrecondition, "the session is closed",
                                        "start a new session"));
     }
-    if (auto e = livePolicyRefusal(tool)) {
+    if (auto e = livePolicyRefusal(tool, &args)) {
         return CallResult::refused(std::move(*e));
     }
     const ai::ToolAnnotations& a = tool.definition.annotations;

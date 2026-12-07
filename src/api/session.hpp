@@ -395,7 +395,7 @@ private:
     // Each runs on the caller's thread and refuses before the queue is involved.
     [[nodiscard]] std::optional<ai::ToolError> permissionDenial(const ai::Tool& tool) const;
     // Host thread.
-    [[nodiscard]] std::optional<ai::ToolError> livePolicyRefusal(const ai::Tool& tool);
+    [[nodiscard]] std::optional<ai::ToolError> livePolicyRefusal(const ai::Tool& tool, const nlohmann::json* args = nullptr);
     [[nodiscard]] std::string unavailability(const ai::Tool& tool, ai::ToolContext& ctx);
     void prepareContext(ai::ToolContext& ctx, const PathPolicy& paths);
     [[nodiscard]] CallResult runOnHost(const ai::Tool& tool, const nlohmann::json& args, const CallOptions& options,
