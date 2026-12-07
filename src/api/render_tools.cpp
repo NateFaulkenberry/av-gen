@@ -868,7 +868,7 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                         {"camera", cameraInputSchema()},
                         {"view", viewInputSchema()},
                         {"renderer", rendererArgSchema()},
-                        {"pathtrace", pathtraceArgSchema()}},
+                        {"pathtrace", pathtraceArgSchema()},
                         {"preRoll", schema::boolean("history: seek -- play the frames before it that its clouds and "
                                                     "particles need (default true); false is a quick preview, "
                                                     "recorded in the result as preRoll skipped")}},
@@ -933,7 +933,7 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                         {"camera", cameraInputSchema()},
                         {"view", viewInputSchema()},
                         {"renderer", rendererArgSchema()},
-                        {"pathtrace", pathtraceArgSchema()}},
+                        {"pathtrace", pathtraceArgSchema()},
                         {"preRoll", schema::boolean("history: seek -- play the frames before the range that its "
                                                     "clouds and particles need (default true); false is a quick "
                                                     "preview, recorded in the result as preRoll skipped")}},
