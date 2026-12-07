@@ -1418,7 +1418,7 @@ private:
     // the live ground. Called before every frame's entity step and before a seek's replay.
     void refreshTileMotion();
     void refreshCrowdMotion();
-    struct TileRouteRecord {
+    struct RouteRecord {
         std::uint64_t key = 0;
         double rate = 60.0;
         std::size_t samples = 0;
@@ -1431,7 +1431,12 @@ private:
         std::vector<Lane> lanes;
         std::vector<const params::IParameter*> recorded; // the parameters every route of which is recorded
     };
-    TileRouteRecord tileRouteRecord_;
+    RouteRecord routeRecord_;
+    [[nodiscard]] const RouteRecord* ensureRouteRecord(const std::vector<params::IParameter*>& inputs, double duration);
+    [[nodiscard]] std::vector<params::IParameter*> routeRecordTargets();
+    [[nodiscard]] std::uint64_t recordedInputsKey(const RouteRecord& rec, const std::vector<params::IParameter*>& inputs) const;
+    void composeRecordedSeries(const RouteRecord& rec, const std::vector<params::IParameter*>& inputs, std::uint64_t key,
+                               scene::ParamSeries& series) const;
     std::uint64_t tileMotionComposedKey_ = 0;
     std::uint64_t crowdSeriesKey_ = 0;                    // ADR-2225: refreshCrowdMotion's last result
     const scene::Composition* crowdSeriesComp_ = nullptr;
