@@ -10,7 +10,8 @@
 #     tools/gate/cpu-suite.sh unlocked "$B" "$R/cpu" 4                 # no ticket: runs while others hold the GPU
 #     tools/gpu-lock.sh "$SCRIPT_FOR_THE_HOLD"                         # inside it: cpu-suite.sh locked, then the GPU suite
 #
-# `unlocked` runs at nice 10 so it yields to whoever holds the GPU, and with no more than 4 processes. The exit code is
+# `unlocked` runs at nice 10 so it yields to whoever holds the GPU, and with no more than 4 processes, each with a short
+# TMPDIR under /tmp (the socket-path limit above). The framework probe is NOT part of it: it is an audit tool. The exit code is
 # 0 only when both counts add up AND every shard's own exit code and XML agree (tools/ci/catch2_run.py). Never run
 # `[needs-lock]` outside the lock: those cases open CoreVideo, CoreAudio and CoreMIDI, or assert wall-clock budgets.
 set -uo pipefail
@@ -31,9 +32,13 @@ OUT="${3:?OUTDIR required}"; mkdir -p "$OUT"
 case "$MODE" in
     unlocked)
         N="${4:-4}"
+        # Each shard's TMPDIR must be SHORT: the control-plane cases bind a unix socket under it and sun_path is 104
+        # bytes. A shard under a long output path failed 35 cases and segfaulted (ADR-2390, diagnosed 2026-12-06).
+        SHORT="$(mktemp -d /tmp/avts.XXXXXX)"
+        trap 'rm -rf "$SHORT"' EXIT
         # No lock by design. The seed is fixed per call so the shards are one partition of one order.
         nice -n 10 python3 "$ROOT/tools/ci/catch2_run.py" run --binary "$BIN" --name cpu-unlocked \
-            --label "CPU suite, untagged, no lock" --out "$OUT" --shards "$N" --filter '~[needs-lock]' \
+            --label "CPU suite, untagged, no lock" --out "$OUT" --shards "$N" --tmp-base "$SHORT" --filter '~[needs-lock]' \
             --seed "${AVGEN_SEED:-$(( $(date +%s) % 2147483647 ))}" --timeout-min 180
         rc=$?
         echo "cpu-suite: unlocked exit $rc"

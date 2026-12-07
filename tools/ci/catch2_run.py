@@ -49,6 +49,7 @@ SAN_PATTERNS = [
     ("UndefinedBehaviorSanitizer", re.compile(r"(?:^|\s)(\S+:\d+:\d+): runtime error: (.*)$")),
 ]
 MAX_FAILURE_DETAILS = 25
+MAX_SHARD_TMP = 48           # a shard's TMPDIR, so the attach socket under it fits sockaddr_un.sun_path (104)
 ALL_SKIPPED_EXIT_CODE = 4   # Catch2 v3.3+: every case that ran was skipped
 
 
@@ -205,8 +206,13 @@ def run_shards(args, processes: list[dict]) -> list[dict]:
     out.mkdir(parents=True, exist_ok=True)
     procs = []
     for i, spec in enumerate(processes):
-        tmp = out / f"tmp-{i}"
-        tmp.mkdir(exist_ok=True)
+        tmp = (Path(args.tmp_base) / str(i)) if args.tmp_base else out / f"tmp-{i}"
+        if len(str(tmp)) > MAX_SHARD_TMP:
+            # The attach socket lives under TMPDIR and sockaddr_un.sun_path holds 104 bytes: a shard TMPDIR of a long
+            # path made 35 control-plane cases fail and one segfault (ADR-2390, measured 2026-12-06, V2 of the diagnosis).
+            print(f"::warning title=Long shard TMPDIR::{tmp} is {len(str(tmp))} characters; keep it under "
+                  f"{MAX_SHARD_TMP} (sun_path is 104 bytes). Use --tmp-base /tmp/...", flush=True)
+        tmp.mkdir(parents=True, exist_ok=True)
         cmd = [args.binary, *spec["args"],
                "--rng-seed", str(args.seed),
                "--reporter", f"console::out={out}/shard-{i}.console.txt::colour-mode=none",
@@ -960,6 +966,7 @@ def main() -> int:
                         "(of --shard-total, from --shard-first) over the plan's rest filter minus every case it names")
     r.add_argument("--part", default="", help="the plan part whose named processes this job runs (may be empty)")
     r.add_argument("--cwd", default="")
+    r.add_argument("--tmp-base", default="", help="parent of the shards' TMPDIRs (short, e.g. /tmp/avts.X); default <out>/tmp-N")
     rp = sub.add_parser("report")
     rp.add_argument("--results-dir", required=True)
     rp.add_argument("--job-results", default="")

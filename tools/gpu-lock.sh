@@ -9,7 +9,7 @@
 #   tools/gpu-lock.sh ./build/release/tests/avgen_render_tests "[water]"
 #   tools/gpu-lock.sh ./build/release/src/avgen --headless --frames 120 ...
 #
-# BEFORE YOU READ THE RESULT: docs/testing.md, "Forty-two ways a green suite has lied".
+# BEFORE YOU READ THE RESULT: docs/testing.md, "Forty-five ways a green suite has lied".
 #
 # It is here because it is not findable from anywhere else. Two agents in one night each
 # walked into a hazard that section already described accurately -- one of them by name,
@@ -27,12 +27,19 @@
 # summary: an exit code with no summary is a crash, a summary that disagrees with the exit
 # code is a tooling fault, and neither is a pass.
 #
-# AND THE CPU SUITE COUNTS AS GPU WORK. `avgen_tests` encodes video through the same system
-# frameworks this suite renders with. Run concurrently on 2026-09-21 the CPU suite died with
-# SIGTRAP inside CVPixelBufferPoolCreatePixelBuffer and the render suite reported a DETERMINISM
-# failure -- one project, two fresh engines, two different sequence hashes. Run one after the
-# other, both are clean. Serialise them; a run taken while the other suite is up is not evidence,
-# whichever way it came out. docs/testing.md 29.
+# WHAT STILL NEEDS THIS LOCK, AND WHAT NO LONGER DOES (ADR-2390, 2026-12-07). Under it: the GPU suite
+# (`avgen_render_tests`), anything that renders, and the CPU cases tagged `[needs-lock]` -- 74 of 5,335: the video writer
+# (CoreVideo/AVFoundation), the `[device]` cases (CoreAudio, CoreMIDI), and the `[performance]`/`[perf]` cases and four
+# others that assert a wall-clock budget. Outside it: the other 5,261 cases (`tools/gate/cpu-suite.sh unlocked`, niced,
+# in 4 shards, each shard with a SHORT TMPDIR under /tmp -- the control-plane cases bind a unix socket under it and
+# sun_path is 104 bytes). Why the whole CPU suite was once in the lock: on 2026-09-21, run concurrently, `avgen_tests`
+# died with SIGTRAP inside CVPixelBufferPoolCreatePixelBuffer (the video-writer case) and the render suite reported a
+# DETERMINISM failure -- one trial each way, mechanism never established. The 2026-12-06 control trial (docs/testing.md
+# 29, ADR-2390) ran the 101 GPU determinism cases and the Liminal/Cel/ARL md5s alone and again beside the untagged CPU
+# suite: identical assertions, results and hashes. `avgen_tests` links no Metal, Dawn or wgpu symbol at all. If a GPU
+# result is ever different beside an unlocked CPU run, put the CPU suite back in the lock and say so in entry 29.
+# The queue and the lock directory are unchanged: the unlocked lane never takes a ticket, so every copy of this script
+# queues against every other exactly as before (tests/tools/test_gpu_lock_interop.sh).
 #
 # AND THE INPUTS ARE LIVE. `ShaderLibrary` loads `.wgsl` from the SOURCE TREE when a case asks
 # for a module, so editing a shader while a suite is running mixes two versions into one run --
