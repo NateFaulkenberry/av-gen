@@ -2,7 +2,7 @@
 
 // The one-writer guard, Studio's side (Phase C1; plan section 5.2 rule W1, orchestrator decision O2).
 //
-// While an agent task can change the project, the person's own edits are refused: "Claude is working. Stop to edit."
+// While an agent task can change the project, the person's own edits are refused: "Claude is working. Press Stop in Create to edit."
 // A lock is the only choice that cannot lose work silently (the plan's reason). It stands in for the engine's write
 // lease (U-1), which Phase F enforces for every session; until then Studio enforces it for the one session it owns.
 //
@@ -48,7 +48,7 @@ enum class EditSource : std::uint8_t {
 
 struct GuardDecision {
     bool allowed = true;
-    std::string reason; // why not ("Claude is working. Stop to edit."); empty when allowed
+    std::string reason; // why not ("Claude is working. Press Stop in Create to edit."); empty when allowed
     [[nodiscard]] explicit operator bool() const { return allowed; }
 };
 

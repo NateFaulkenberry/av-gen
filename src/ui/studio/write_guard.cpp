@@ -30,12 +30,12 @@ std::string writerRefusal(const AgentsSlice& agents) {
         return {};
     }
     switch (t->phase) {
-    case AgentTask::Phase::Paused: return "Claude is paused with changes open. Stop to edit.";
-    case AgentTask::Phase::Held: return "Claude is holding for your decision. Stop to edit.";
+    case AgentTask::Phase::Paused: return "Claude is paused with changes open. Press Stop in Create to edit.";
+    case AgentTask::Phase::Held: return "Claude is waiting for you. Press Stop in Create to edit.";
     case AgentTask::Phase::Working:
     case AgentTask::Phase::Deciding: break;
     }
-    return "Claude is working. Stop to edit.";
+    return "Claude is working. Press Stop in Create to edit.";
 }
 
 GuardDecision decide(EditSource source, const AgentsSlice& agents) {
