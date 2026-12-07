@@ -501,7 +501,8 @@ TEST_CASE("Stop while a decision is open is recorded as stopped, and the thread 
     REQUIRE(r.plane.stopCurrentTask(true));
     REQUIRE(r.waitFor([&] { return task->finished(); }));
     REQUIRE(r.waitFor([&] { return !r.model.log().newest()->decisions.empty(); }));
-    const ThreadRow* closed = r.find(r.thread(), ThreadRowKind::Decision);
+    const std::vector<ThreadRow> rows = r.thread(); // kept: `find` returns a pointer into it
+    const ThreadRow* closed = r.find(rows, ThreadRowKind::Decision);
     REQUIRE(closed != nullptr);
     CHECK(closed->text.ends_with("Stopped before you answered."));
 }
