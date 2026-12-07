@@ -3110,35 +3110,14 @@ bool Engine::controlReplayNeeded() const {
 // replay), so the routes are run once over the song on a fixed grid and every surface reads that record at the instant
 // it asks about: the drawn ground, the stance, the plan, the throw. Live there is no seek and the composition reads
 // the live ground.
-void Engine::refreshTileMotion() {
+// ADR-1998, generalised for ADR-2225's crowd: the routes onto `inputs` run once over the song on a 60 Hz grid. One record
+// for every surface that reads routes as a function of song time (the moving ground, the navigated crowd): its key is the
+// song's signals plus every route onto the union of their parameters, so a second surface asking for the same set finds it
+// cached. Null when nothing moves them (no route and no track).
+const Engine::RouteRecord* Engine::ensureRouteRecord(const std::vector<params::IParameter*>& inputs, double duration) {
     scene::Composition* comp = composition();
-    if (comp == nullptr) {
-        return;
-    }
-    const auto clear = [&] {
-        if (tileMotionComposedKey_ != 0 || comp->tileMotion() != nullptr) {
-            comp->setTileMotionSeries(nullptr);
-        }
-        tileMotionComposedKey_ = 0;
-    };
-    // A/B arm (bench and canaries): the ground as ADR-1964 left it, the bodies on the parameters' bases
-    static const bool off = std::getenv("AVGEN_NO_TILE_MOTION") != nullptr;
-    if (off) {
-        comp->setTileMotionLive(false);
-        clear();
-        return;
-    }
-    if (mode_ != EngineMode::Offline) {
-        comp->setTileMotionLive(true);
-        clear();
-        return;
-    }
-    comp->setTileMotionLive(false);
-    const std::vector<params::IParameter*> inputs = comp->tileMotionParameters();
-    const double duration = durationSeconds();
-    if (inputs.empty() || !(duration > 0.0)) {
-        clear();
-        return;
+    if (comp == nullptr || inputs.empty() || !(duration > 0.0)) {
+        return nullptr;
     }
     const auto isInput = [&inputs](const params::IParameter* q) {
         return q != nullptr && std::find(inputs.begin(), inputs.end(), q) != inputs.end();
@@ -3183,8 +3162,7 @@ void Engine::refreshTileMotion() {
         anyTrack = anyTrack || (timeline_.enabled && tr.enabled && isInput(tr.param));
     }
     if (!anyRoute && !anyTrack) {
-        clear();
-        return;
+        return nullptr;
     }
     if (anyRoute) {
         for (const auto& source : sources_.sources()) {
@@ -3200,9 +3178,9 @@ void Engine::refreshTileMotion() {
         }
     }
     const std::uint64_t recordKey = h;
-    if (recordKey != tileRouteRecord_.key) {
+    if (recordKey != routeRecord_.key) {
         const auto began = std::chrono::steady_clock::now();
-        TileRouteRecord rec;
+        RouteRecord rec;
         rec.key = recordKey;
         rec.rate = 60.0;
         rec.samples = static_cast<std::size_t>(std::floor(duration * rec.rate)) + 2;
@@ -3246,7 +3224,7 @@ void Engine::refreshTileMotion() {
             if (!ok) continue;
             rec.recorded.push_back(q);
             for (const std::size_t i : mine) {
-                TileRouteRecord::Lane lane;
+                RouteRecord::Lane lane;
                 lane.route = i;
                 lane.output.resize(rec.samples);
                 if (!routes[i].depthSource.empty()) lane.depth.resize(rec.samples);
@@ -3259,7 +3237,7 @@ void Engine::refreshTileMotion() {
             const double t = static_cast<double>(k) / rec.rate;
             replay.build(t, k == 0 ? 0.0 : 1.0 / rec.rate);
             rec.beats[k] = replay.musicalBeats();
-            for (TileRouteRecord::Lane& lane : rec.lanes) {
+            for (RouteRecord::Lane& lane : rec.lanes) {
                 const params::ModRoute& r = routes[lane.route];
                 lane.output[k] = r.lastOutput;
                 if (!lane.depth.empty()) {
@@ -3275,15 +3253,81 @@ void Engine::refreshTileMotion() {
         for (auto& [q, v] : sourceFinals) {
             for (std::size_t c = 0; c < v.size(); ++c) q->setFinalComponent(c, v[c]);
         }
-        log::info("tile motion: {} route(s) onto {} ground parameter(s) recorded over {:.1f} s in {:.0f} ms (ADR-1998)",
+        log::info("route record: {} route(s) onto {} parameter(s) (ground and crowd) recorded over {:.1f} s in {:.0f} ms (ADR-1998, ADR-2225)",
                   rec.lanes.size(), rec.recorded.size(), duration,
                   std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
-        tileRouteRecord_ = std::move(rec);
+        routeRecord_ = std::move(rec);
+    }
+    return &routeRecord_;
+}
+
+void Engine::refreshTileMotion() {
+    scene::Composition* comp = composition();
+    if (comp == nullptr) {
+        return;
+    }
+    const auto clear = [&] {
+        if (tileMotionComposedKey_ != 0 || comp->tileMotion() != nullptr) {
+            comp->setTileMotionSeries(nullptr);
+        }
+        tileMotionComposedKey_ = 0;
+    };
+    // A/B arm (bench and canaries): the ground as ADR-1964 left it, the bodies on the parameters' bases
+    static const bool off = std::getenv("AVGEN_NO_TILE_MOTION") != nullptr;
+    if (off) {
+        comp->setTileMotionLive(false);
+        clear();
+        return;
+    }
+    if (mode_ != EngineMode::Offline) {
+        comp->setTileMotionLive(true);
+        clear();
+        return;
+    }
+    comp->setTileMotionLive(false);
+    const std::vector<params::IParameter*> inputs = comp->tileMotionParameters();
+    const double duration = durationSeconds();
+    if (inputs.empty() || !(duration > 0.0)) {
+        clear();
+        return;
+    }
+    const RouteRecord* const recp = ensureRouteRecord(routeRecordTargets(), duration);
+    if (recp == nullptr) {
+        clear();
+        return;
     }
     // ---- composed onto the bases and the keys: cheap, redone when a base or a key moves
-    const TileRouteRecord& rec = tileRouteRecord_;
-    std::uint64_t ck = recordKey;
+    const RouteRecord& rec = *recp;
+    const std::uint64_t ck = recordedInputsKey(rec, inputs);
+    if (ck == tileMotionComposedKey_ && comp->tileMotion() != nullptr) {
+        return;
+    }
+    auto series = std::make_shared<scene::Composition::TileMotionSeries>();
+    composeRecordedSeries(rec, inputs, ck, *series);
+    tileMotionComposedKey_ = ck;
+    comp->setTileMotionSeries(series->values.empty() ? nullptr : std::move(series));
+}
+
+// The parameters the one route record covers: the moving ground's and the navigated crowd's.
+std::vector<params::IParameter*> Engine::routeRecordTargets() {
+    std::vector<params::IParameter*> out;
+    if (scene::Composition* comp = composition(); comp != nullptr) {
+        out = comp->tileMotionParameters();
+        for (params::IParameter* q : comp->crowdSimulationParameters()) {
+            out.push_back(q);
+        }
+    }
+    return out;
+}
+
+// What a composed series over `inputs` is a function of: the record, the bases, and the timeline's tracks on them.
+std::uint64_t Engine::recordedInputsKey(const RouteRecord& rec, const std::vector<params::IParameter*>& inputs) const {
+    const auto bits = [](float f) { return static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(f)); };
+    std::uint64_t ck = rec.key;
     const auto cmix = [&ck](std::uint64_t v) { ck ^= v + 0x9e3779b97f4a7c15ull + (ck << 6) + (ck >> 2); };
+    const auto isInput = [&inputs](const params::IParameter* q) {
+        return q != nullptr && std::find(inputs.begin(), inputs.end(), q) != inputs.end();
+    };
     for (const params::IParameter* q : inputs) {
         cmix(bits(q->baseComponent(0)));
     }
@@ -3302,13 +3346,16 @@ void Engine::refreshTileMotion() {
             cmix(bits(key.tangentOut[0]));
         }
     }
-    ck = ck == 0 ? 1 : ck;
-    if (ck == tileMotionComposedKey_ && comp->tileMotion() != nullptr) {
-        return;
-    }
-    auto series = std::make_shared<scene::Composition::TileMotionSeries>();
-    series->rate = rec.rate;
-    series->key = ck;
+    return ck == 0 ? 1 : ck;
+}
+
+// Each of `inputs` the record or the timeline moves, as a play builds its final at every grid instant: the base, the
+// timeline (ADR-018), then the routes in op order (ADR-900's depth). The others are left to their bases.
+void Engine::composeRecordedSeries(const RouteRecord& rec, const std::vector<params::IParameter*>& inputs, std::uint64_t key,
+                                   scene::ParamSeries& series) const {
+    const std::vector<params::ModRoute>& routes = modulator_.routes();
+    series.rate = rec.rate;
+    series.key = key;
     for (const params::IParameter* q : inputs) {
         std::vector<const params::Track*> tracks;
         if (timeline_.enabled) {
@@ -3316,9 +3363,9 @@ void Engine::refreshTileMotion() {
                 if (tr.enabled && tr.param == q && tr.component <= 0) tracks.push_back(&tr);
             }
         }
-        std::vector<const TileRouteRecord::Lane*> lanes;
+        std::vector<const RouteRecord::Lane*> lanes;
         for (const params::ModOp op : params::kModOpPriority) {
-            for (const TileRouteRecord::Lane& lane : rec.lanes) {
+            for (const RouteRecord::Lane& lane : rec.lanes) {
                 if (routes[lane.route].targetParam == q && routes[lane.route].op == op) lanes.push_back(&lane);
             }
         }
@@ -3331,32 +3378,29 @@ void Engine::refreshTileMotion() {
         const auto clamp = [lo, hi](float v) { return v < lo ? lo : (v > hi ? hi : v); };
         std::vector<float> values(rec.samples);
         for (std::size_t k = 0; k < rec.samples; ++k) {
-            // as a play builds a final: the base, the timeline (ADR-018), then the routes in op order (ADR-900's depth)
             float v = q->baseComponent(0);
             for (const params::Track* tr : tracks) {
                 const double at = tr->timeBase == params::TimeBase::Beats ? rec.beats[k]
                                                                           : static_cast<double>(k) / rec.rate;
                 v = clamp(params::applyTrackMode(tr->mode, v, tr->evaluate(at)[0]));
             }
-            for (const TileRouteRecord::Lane* lane : lanes) {
+            for (const RouteRecord::Lane* lane : lanes) {
                 const float full = params::applyModOp(routes[lane->route].op, v, lane->output[k]);
                 v = clamp(lane->depth.empty() ? full : v + (full - v) * lane->depth[k]);
             }
             values[k] = v;
         }
-        series->values.emplace_back(q, std::move(values));
+        series.values.emplace_back(q, std::move(values));
     }
-    tileMotionComposedKey_ = ck;
-    comp->setTileMotionSeries(series->values.empty() ? nullptr : std::move(series));
 }
 
 // ---- ADR-2225 amendment: the navigated crowd's parameters over the song -------------------------------------------------
 //
-// The crowd is the state after floor(t * 60) fixed steps, so what steers it (`crowds/<group>/speedScale`) has to be a
-// function of the step, not of the frame being drawn. Offline the timeline's tracks are evaluated on that grid here, as
-// a play builds a final (the base, then each track in order, ADR-018). Live there is no seek and the crowd reads the
-// live final. A track on a beat clock needs the song's beats and a route needs the recorder; until the recorder
-// carries them (below) the parameter stays on its base for either, and says so.
+// The crowd is the state after floor(t * 60) fixed steps, so what steers it (`crowds/<group>/speedScale`, `gather`,
+// `density`) has to be a function of the step, not of the frame being drawn. Offline it is what a play would build at
+// every instant of the 1/60 grid -- the base, the timeline's tracks (a beat-timed one on the song's beats), then the
+// routes -- from the one route record (ADR-1998's, generalised); integrated routes were refused at bind. Live there is
+// no seek and the crowd reads the live final.
 void Engine::refreshCrowdMotion() {
     scene::Composition* comp = composition();
     if (comp == nullptr) {
@@ -3373,74 +3417,33 @@ void Engine::refreshCrowdMotion() {
     }
     comp->setCrowdLive(false);
     const std::vector<params::IParameter*> inputs = comp->crowdSimulationParameters();
-    const double duration = durationSeconds();
-    std::uint64_t h = 0xc20bd5eed2225ull;
-    const auto mix = [&h](std::uint64_t v) { h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2); };
-    const auto bits = [](float f) { return static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(f)); };
-    mix(std::bit_cast<std::uint64_t>(duration));
-    std::vector<std::pair<params::IParameter*, std::vector<const params::Track*>>> moved;
-    for (params::IParameter* q : inputs) {
-        std::vector<const params::Track*> tracks;
-        if (timeline_.enabled) {
-            for (const params::Track& tr : timeline_.tracks()) {
-                if (tr.enabled && tr.param == q && tr.component <= 0) {
-                    if (tr.timeBase == params::TimeBase::Beats) {
-                        if (modulator_.firstReport("crowd-beat-track|" + tr.target)) {
-                            log::warn("crowd: the beat-timed track on '{}' is not read by the crowd yet (its recorder arrives "
-                                      "with the route record); the parameter stays on its base for it", tr.target);
-                        }
-                        continue;
-                    }
-                    tracks.push_back(&tr);
-                }
-            }
-        }
-        if (tracks.empty()) {
-            continue;
-        }
-        mix(std::hash<std::string>{}(q->path()));
-        mix(bits(q->baseComponent(0)));
-        for (const params::Track* tr : tracks) {
-            mix(static_cast<std::uint64_t>(tr->mode));
-            mix(std::bit_cast<std::uint64_t>(tr->loopLength));
-            for (const params::Key& key : tr->keys) {
-                mix(std::bit_cast<std::uint64_t>(key.time));
-                mix(bits(key.value[0]));
-                mix(static_cast<std::uint64_t>(key.interp));
-                mix(bits(key.tangentIn[0]));
-                mix(bits(key.tangentOut[0]));
-            }
-        }
-        moved.emplace_back(q, std::move(tracks));
+    const RouteRecord* const rec = inputs.empty() ? nullptr : ensureRouteRecord(routeRecordTargets(), durationSeconds());
+    std::uint64_t key = 0;
+    if (rec != nullptr) {
+        key = recordedInputsKey(*rec, inputs);
     }
-    const std::uint64_t key = moved.empty() ? 0 : (h == 0 ? 1 : h);
     if (key == crowdSeriesKey_ && comp == crowdSeriesComp_) {
         return;
     }
     crowdSeriesKey_ = key;
     crowdSeriesComp_ = comp;
-    if (moved.empty()) {
+    if (rec == nullptr) {
         comp->setCrowdSeries(nullptr);
         return;
     }
-    auto series = std::make_shared<scene::ParamSeries>();
-    series->rate = 60.0;
-    series->key = key;
-    const std::size_t samples = static_cast<std::size_t>(std::floor(std::max(duration, 0.0) * series->rate)) + 2;
-    for (auto& [q, tracks] : moved) {
-        const float lo = q->hardMin(0);
-        const float hi = q->hardMax(0);
-        std::vector<float> values(samples);
-        for (std::size_t k = 0; k < samples; ++k) {
-            float v = q->baseComponent(0);
-            for (const params::Track* tr : tracks) {
-                v = std::clamp(params::applyTrackMode(tr->mode, v, tr->evaluate(static_cast<double>(k) / series->rate)[0]), lo, hi);
-            }
-            values[k] = v;
+    // A route the record cannot rebuild (a control, a state or an entity as its source) cannot steer a crowd that is
+    // replayed: say so once, and the parameter stays on its base.
+    for (const params::ModRoute& r : modulator_.routes()) {
+        if (r.enabled && r.targetParam != nullptr && std::find(inputs.begin(), inputs.end(), r.targetParam) != inputs.end() &&
+            std::find(rec->recorded.begin(), rec->recorded.end(), r.targetParam) == rec->recorded.end() &&
+            modulator_.firstReport("crowd-unrecorded|" + r.source + "|" + r.target)) {
+            log::warn("crowd: the route {} -> {} cannot be replayed over the song (its source is not a pure function of "
+                      "time), so '{}' stays on its base offline", r.source, r.target, r.target);
         }
-        series->values.emplace_back(q, std::move(values));
     }
-    comp->setCrowdSeries(std::move(series));
+    auto series = std::make_shared<scene::ParamSeries>();
+    composeRecordedSeries(*rec, inputs, key, *series);
+    comp->setCrowdSeries(series->values.empty() ? nullptr : std::move(series));
 }
 
 void Engine::replayControl(double target) {
