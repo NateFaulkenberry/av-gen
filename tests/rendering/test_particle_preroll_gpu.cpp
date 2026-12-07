@@ -216,9 +216,10 @@ PoolsAtStart poolsAtStart(gpu::Context& ctx, gpu::ShaderLibrary& shaders, const 
     job.setSimOnlyPreRollForTest(simOnly);
     PoolsAtStart out;
     bool read = false;
-    job.setFrameHook([&](app::Engine&, const FrameTime&, rendering::SceneRenderer& renderer) -> Result<void> {
+    job.setFrameHook([&](app::Engine&, const FrameTime&,
+                         rendering::SceneRenderer& renderer) -> Result<app::FrameHookStatus> {
         if (read) {
-            return {};
+            return app::FrameHookStatus::Ready;
         }
         read = true;
         rendering::ParticleRenderer& particles = renderer.particles();
@@ -229,7 +230,7 @@ PoolsAtStart poolsAtStart(gpu::Context& ctx, gpu::ShaderLibrary& shaders, const 
             }
             out.pools.push_back(std::move(*bytes));
         }
-        return {};
+        return app::FrameHookStatus::Ready;
     });
     REQUIRE(job.start().has_value());
     REQUIRE(job.run().has_value());
