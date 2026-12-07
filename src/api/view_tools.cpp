@@ -135,7 +135,7 @@ ai::ToolAnnotations viewAnnotations(bool readOnly) {
     a.undoable = false;
     a.requiresMainThread = true;
     a.requirements = {"viewport"};
-    return a;
+    return ai::withLive(a, ai::LiveShow::Safe); // ADR-2411: the editor's view mode is not the show's picture
 }
 
 json stateSchema() {

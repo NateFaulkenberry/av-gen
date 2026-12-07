@@ -23,7 +23,7 @@ ToolAnnotations inspect() {
     ToolAnnotations a;
     a.readOnly = true;
     a.idempotent = true;
-    return a;
+    return withLive(a, LiveShow::Safe); // ADR-2411
 }
 
 void add(ToolRegistry& r, std::string name, std::string title, std::string description, json inputSchema,
@@ -331,6 +331,7 @@ void registerDirectorTools(ToolRegistry& registry) {
     records.deterministic = false; // what the characters do while recorded is theirs
     records.executionClass = ExecutionClass::Job; // plays the project from zero on a scratch copy
     records.requirements = {"recording"};         // ADR-2153: the host's recorder
+    records = withLive(records, LiveShow::Never, kLiveWhyJob);
     add(registry, "director.record_plan", "Record a plan's live performances",
         "Bake a plan whose performances are live (mode goal): play the project from zero on a scratch "
         "copy, keep what each character actually did and when its events happened, check the recording "
@@ -409,6 +410,7 @@ void registerDirectorTools(ToolRegistry& registry) {
     evaluates.executionClass = ExecutionClass::Job;
     evaluates.permissions = {"subprocess"}; // the render and the Critic run as child processes (ADR-931)
     evaluates.requirements = {"evaluation"}; // ADR-2153: the host's evaluator
+    evaluates = withLive(evaluates, LiveShow::Never, kLiveWhyJob);
     add(registry, "director.evaluate", "Evaluate a plan with the quality evaluator",
         "Render a span of the film with a plan in it -- a candidate you have not proposed (\"plan\"), or a "
         "revision the project already holds (\"planId\") -- on a scratch copy, and ask the Creative Critic "

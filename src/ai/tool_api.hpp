@@ -107,6 +107,14 @@ struct ToolResult {
 enum class ExecutionClass : std::uint8_t { Read, Instant, Rebind, Structural, Session, Job };
 [[nodiscard]] const char* executionClassName(ExecutionClass c);
 
+// ADR-2411 (E6): what a tool does to a running show, decided per tool and published in the catalogue. `Safe` never
+// stalls a frame (reads, play and pause, closing a gesture, cancelling a job). `Paused` changes the picture and costs a
+// whole-document snapshot at the start of a gesture until E40 lands, so a live host refuses it while a show runs.
+// `Never` is structural, job, project-lifecycle, seek, import, or serialises the whole document. A refused call is
+// never queued. Every tool states one; there is no derived default (tests/unit/test_api_live_policy.cpp sweeps them).
+enum class LiveShow : std::uint8_t { Safe, Paused, Never };
+[[nodiscard]] const char* liveShowName(LiveShow t);
+
 // What a session must allow before a tool may run (ADR-2150). A closed vocabulary, checked at
 // registration: "read" (reads a file or folder the caller names, or lists a content root),
 // "write" (writes files), "subprocess" (starts a child process), "gpu" (starts GPU work).
@@ -148,12 +156,31 @@ struct ToolAnnotations {
     bool deterministic = false;
     // Unset means derived; see ExecutionClass. Set only for the stated exceptions.
     std::optional<ExecutionClass> executionClass;
+    // ADR-2411: unset only in a tool nobody classified, which the sweep test fails. `liveShowWhy` says why a tool that
+    // is not Safe is held back, in the words a person reads in the refusal.
+    std::optional<LiveShow> liveShow;
+    std::string liveShowWhy;
     std::vector<std::string> permissions; // from kToolPermissions; empty: none beyond calling
     std::vector<std::string> requirements; // from kToolRequirements; empty: works in any host (ADR-2153)
 
     [[nodiscard]] ExecutionClass effectiveExecutionClass() const;
     [[nodiscard]] nlohmann::json toJson() const;
 };
+
+// ADR-2411: the reasons a tool is held back during a show, in the words a person reads in the refusal. The by-name
+// reasons live where the tool is registered.
+inline constexpr std::string_view kLiveWhySnapshot = "each edit costs a whole-document snapshot, which stalls the live frame";
+inline constexpr std::string_view kLiveWhyStructural = "a structural edit rebuilds the scene, which stalls the live frame";
+inline constexpr std::string_view kLiveWhyJob = "a job competes with the live frame for the GPU and the machine";
+inline constexpr std::string_view kLiveWhyProject = "a project call replaces or rewrites the show's project";
+inline constexpr std::string_view kLiveWhyWholeDocument = "it serialises the whole document";
+
+// A copy of `a` with its show tier stated. `why` is required for Paused and Never, and empty for Safe.
+[[nodiscard]] inline ToolAnnotations withLive(ToolAnnotations a, LiveShow tier, std::string_view why = {}) {
+    a.liveShow = tier;
+    a.liveShowWhy = std::string(why);
+    return a;
+}
 
 struct ToolDefinition {
     std::string name;        // "parameter.set" -- the namespace vocabulary of §40
