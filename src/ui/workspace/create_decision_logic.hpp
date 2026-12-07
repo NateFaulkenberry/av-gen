@@ -37,6 +37,7 @@ struct HeldOption {
     std::string id;
     std::string label;
     bool destructive = false; // drawn as destructive; never the default
+    bool dataLoss = false;    // destructive in a save/discard question: the person's own unsaved work goes (drawn red)
     bool isDefault = false;   // the engine's default (cancel / no): drawn first-focus, never destructive
 };
 

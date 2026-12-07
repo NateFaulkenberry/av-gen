@@ -198,13 +198,13 @@ frame draws what the person needs to settle it, in the thread, and the engine's 
   the section marker and the status bar's agent item use them, and the writer guard still counts a Held task as holding the
   writer. Approve and Reject stay for a Director plan only.
 - **The card.** One inline thread row (kind Held), built by `create_decision_logic` from `hold()` and the open decision: the
-  engine's prompt and option labels, verbatim; a destructive option drawn as destructive; the default (cancel or no) is the
+  engine's prompt and option labels, verbatim; an option that throws the person's own unsaved work away (Discard) drawn red, and every other answer in the primary colour; the default (cancel or no) is the
   first button and never a destructive one; no countdown, because there is no timeout. A decision's card wins when a show
   also holds, with the line that an answer given during a show is recorded but not applied. The buttons are the plane's:
   `answerDecision(id, option)`; `resumeCurrentTask()` on the show card once the show has ended (it is refused while the show
-  runs, and there is no override); and Stop as **Keep what it did** or **Undo now**, which during a show reads **Undo now
-  (the audience may see a stall)**. The header's Stop button on a Held task keeps under a running show and undoes
-  otherwise; the legacy AI panel draws no card, and its Cancel already stops a Held task.
+  runs, and there is no override); and Stop as **Keep what it did** or **Undo now** on a quieter second line ("Or stop:", small buttons), which during a show reads **Undo now
+  (the audience may see a stall)**. The composer's Stop (which replaced the header's) on a Held task keeps under a running
+  show and undoes otherwise; the legacy AI panel draws no card, and its Cancel already stops a Held task.
 - **The journal.** The engine does not write it. `CreateModel` installs `ControlPlane::setDecisionSink`, queues each closed
   `DecisionRecord` (the sink runs on any thread) and appends `{"v":1,"type":"decision","id","iteration","kind","prompt",
   "tool","options","default","answer","answeredBy","applied","note","at"}` on the next frame; an older reader skips it as an

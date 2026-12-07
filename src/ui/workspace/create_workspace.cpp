@@ -1094,7 +1094,7 @@ void CreateWorkspace::drawThread(float height) {
             case ThreadRowKind::Working: est = line; break;
             case ThreadRowKind::Error: est = text + line * 2.0f + 12.0f; break;
             case ThreadRowKind::Decision: est = text; break;
-            case ThreadRowKind::Held: est = text + line * 4.0f + 40.0f; break;
+            case ThreadRowKind::Held: est = text + line * 5.0f + 40.0f; break;
             default: est = text + line + 16.0f; break;
             }
             e = Height{width, est, false};
@@ -1376,7 +1376,8 @@ void CreateWorkspace::drawHeldCard(const ThreadRow& row, float width) {
         }
         for (const HeldOption* o : order) {
             ImGui::PushID(o->id.c_str());
-            if (button(o->label, o->destructive, o->isDefault)) {
+            // Red only where the answer throws the person's own work away (Discard); the action they asked for is primary.
+            if (button(o->label, o->dataLoss, !o->dataLoss)) {
                 answerDecision(decisionId, o->id);
             }
             ImGui::PopID();
@@ -1386,16 +1387,20 @@ void CreateWorkspace::drawHeldCard(const ThreadRow& row, float width) {
             resumeHeld();
         }
     }
-    // Stop is always there: keep what it did, or undo it.
+    ImGui::NewLine();
+    // Stop is always there, on a quieter line of its own: keep what it did, or undo it.
     ImGui::PushID("stop");
-    if (button(c.stopKeepLabel, false, false)) {
+    ImGui::AlignTextToFramePadding();
+    muted("Or stop:");
+    ImGui::SameLine();
+    if (ImGui::SmallButton(c.stopKeepLabel.c_str())) {
         stopHeld(true);
     }
-    if (button(c.stopUndoLabel, true, false)) {
+    ImGui::SameLine();
+    if (ImGui::SmallButton(c.stopUndoLabel.c_str())) {
         stopHeld(false);
     }
     ImGui::PopID();
-    ImGui::NewLine();
     ImGui::EndGroup();
     const float bottomY = ImGui::GetItemRectMax().y + 6.0f;
     split.SetCurrentChannel(dl, 0);
