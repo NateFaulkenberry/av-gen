@@ -72,7 +72,6 @@ TEST_CASE("Idle: no source is refused", "[ui][writer]") {
         CHECK(st::decide(s, none).allowed);
     }
     CHECK(st::writerRefusal(none).empty());
-    CHECK(st::writerBannerText(none).empty());
 }
 
 TEST_CASE("Working: every writing source is refused with the reason; reading, selecting and scrubbing are not",
@@ -91,7 +90,6 @@ TEST_CASE("Working: every writing source is refused with the reason; reading, se
         CHECK(d.allowed);
         CHECK(d.reason.empty());
     }
-    CHECK(st::writerBannerText(working) == "Claude is working. Stop to edit.");
 }
 
 TEST_CASE("Paused and held keep the writer (their transaction is open); a plan waiting for a decision does not",

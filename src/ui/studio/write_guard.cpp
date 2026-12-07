@@ -49,6 +49,4 @@ GuardDecision decide(EditSource source, const AgentsSlice& agents) {
     return {false, std::move(why)};
 }
 
-std::string writerBannerText(const AgentsSlice& agents) { return writerRefusal(agents); }
-
 } // namespace avgen::ui::studio

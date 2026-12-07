@@ -2098,22 +2098,13 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     if (projectUi_ != nullptr) {
         host.banners = ui::studio::projectBanners(*projectUi_, *store_, projectSurfaces_); // the shell's strip
     }
-    // C1, the one-writer guard: while an agent task holds the writer the legacy panels draw disabled, the viewport
-    // editor is read-only, and a banner on every workspace says why and offers Stop (which rolls the task back).
+    // C1, the one-writer guard: while an agent task holds the writer the legacy panels draw disabled and the viewport
+    // editor is read-only. No banner: one that came and went with every task moved the whole window (owner,
+    // 2026-12-07). The status bar's agent item says Claude is working and opens Create, whose Send button is Stop while it runs, and a
+    // refused edit raises the notice below.
     const bool writerHeld = store_->agents.writer() != nullptr;
     panel_->writeLocked = writerHeld;
     panel_->editor.readOnly = panel_->editor.readOnly || writerHeld;
-    if (writerHeld) {
-        ui::shell::ShellBanner row;
-        row.tone = ui::shell::ShellBanner::Tone::Warning;
-        row.text = ui::studio::writerBannerText(store_->agents);
-        row.actions.push_back({"Stop", [this] {
-                                   if (create_ != nullptr) {
-                                       create_->stop();
-                                   }
-                               }});
-        host.banners.push_back(std::move(row));
-    }
     // Every refused edit raises one notice (the keyboard and the menus reach the edit system, which counts them).
     if (const std::uint64_t refused = edits_.refusedWrites() + operatorClient_->refusedWrites();
         refused != seenRefusedWrites_) {

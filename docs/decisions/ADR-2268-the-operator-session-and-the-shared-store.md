@@ -46,7 +46,7 @@ While an agent task can change the project, the person's own edits are refused. 
   at once as `BUSY {field: "writer"}` and never reaches the engine); the legacy panels (`ControlPanel::writeLocked`
   draws the editing panels disabled; the transport, Performance, Analysis, Live, MIDI, Help, Settings, AI and Director
   stay live); the viewport editor (`editor.readOnly`: no gizmo, placement, brush or tool keys, picking stays).
-  Application raises one warning notice per refused attempt and shows a banner with Stop on every workspace.
+  Application raises one warning notice per refused attempt. (A banner with Stop on every workspace was tried and removed on 2026-12-07: it appeared and vanished with each task and moved the whole window. The status bar's agent item and Create's Stop (the composer's Send button while an iteration runs) cover it.)
 
 Not covered, listed in the C1 report: the Director panel's own Apply, the Live and MIDI performer controls (not project
 edits), writes that bypass the edit system and the Session client (a legacy panel's direct engine call is covered only
