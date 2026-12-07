@@ -62,6 +62,8 @@ inline constexpr ToolId material_list{.name = "material.list", .domain = "materi
 inline constexpr ToolId sequencer_get_state{.name = "sequencer.get_state", .domain = "sequencer", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 1};
 inline constexpr ToolId sequencer_add_keyframe{.name = "sequencer.add_keyframe", .domain = "sequencer", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .since = 1};
 inline constexpr ToolId sequencer_remove_track{.name = "sequencer.remove_track", .domain = "sequencer", .execClass = ExecClass::Rebind, .mutatesProject = true, .destructive = true, .undoable = true, .since = 1};
+inline constexpr ToolId sequencer_move_key{.name = "sequencer.move_key", .domain = "sequencer", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 1};
+inline constexpr ToolId sequencer_delete_key{.name = "sequencer.delete_key", .domain = "sequencer", .execClass = ExecClass::Rebind, .mutatesProject = true, .destructive = true, .undoable = true, .hasOutputSchema = true, .since = 1};
 inline constexpr ToolId sequencer_set_playhead{.name = "sequencer.set_playhead", .domain = "sequencer", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 1};
 inline constexpr ToolId sequence_get_state{.name = "sequence.get_state", .domain = "sequence", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 3};
 inline constexpr ToolId audio_get_analysis{.name = "audio.get_analysis", .domain = "audio", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 3};
@@ -119,7 +121,7 @@ inline constexpr ToolId document_patch{.name = "document.patch", .domain = "docu
 inline constexpr ToolId project_validate{.name = "project.validate", .domain = "project", .execClass = ExecClass::Job, .readOnly = true, .expensive = true, .hasOutputSchema = true, .since = 2};
 
 // Every tool, in catalogue order.
-inline constexpr std::array<ToolId, 105> kAll{
+inline constexpr std::array<ToolId, 107> kAll{
     capability_list,
     capability_list_tools,
     project_get_state,
@@ -170,6 +172,8 @@ inline constexpr std::array<ToolId, 105> kAll{
     sequencer_get_state,
     sequencer_add_keyframe,
     sequencer_remove_track,
+    sequencer_move_key,
+    sequencer_delete_key,
     sequencer_set_playhead,
     sequence_get_state,
     audio_get_analysis,

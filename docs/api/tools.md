@@ -30,7 +30,7 @@ Every call through a session returns the same envelope: `{success, result, summa
 - [render](#render) (5)
 - [scene](#scene) (8)
 - [sequence](#sequence) (4)
-- [sequencer](#sequencer) (4)
+- [sequencer](#sequencer) (6)
 - [session](#session) (1)
 - [signal](#signal) (1)
 - [transaction](#transaction) (4)
@@ -1285,6 +1285,35 @@ Delete a timeline track and every key on it.
 | `target` | string | yes |  | Parameter path the track drives |
 
 Output: not yet described (listed in `schemas/tools-without-output-schema.json`).
+
+### `sequencer.move_key`: Move a keyframe
+
+MCP name `sequencer_move_key`. Class `rebind`. Permissions: none. Requires: nothing. Since API 1. Flags: mutatesProject, idempotent, undoable.
+
+Move one key of a track to a new time, keeping its value, interpolation and tangents. The key is named by its track (target and component) and its current time, in the track's own time base. Refused, with nothing changed, if there is no such track or key, or if another key is already at the new time (this never replaces a key). Keys stay sorted. Not allowed while a live show runs.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `component` | integer |  | >= -1.0, <= 3.0 | Which component's track (-1 or omitted: all) |
+| `newTime` | number | yes | >= 0.0 | Where the key moves to, in the track's time base |
+| `target` | string | yes |  | Parameter path the track drives |
+| `time` | number | yes |  | The key's current time, in the track's time base |
+
+Output schema: `{"additionalProperties":true,"properties":{"component":{"description":"The track's component (-1: all)","type":"integer"},"from":{"description":"The key's time before","type":"number"},"keys":{"description":"Keys on the track","type":"integer"},"target":{"description":"The track's parameter path","type":"string"},"timeBase":{"description":"The track's time base: seconds or beats","type":"string"},"to":{"description":"The key's time now","type":"number"}},"required":["target","from","to","keys"],"type":"object"}`
+
+### `sequencer.delete_key`: Delete a keyframe
+
+MCP name `sequencer_delete_key`. Class `rebind`. Permissions: none. Requires: nothing. Since API 1. Flags: mutatesProject, destructive, idempotent, undoable.
+
+Delete one key of a track. The key is named by its track (target and component) and its time, in the track's own time base. Refused, with nothing changed, if there is no such track or key, or if it is the track's only key (a track with no keys animates nothing: use sequencer.remove_track). Not allowed while a live show runs.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `component` | integer |  | >= -1.0, <= 3.0 | Which component's track (-1 or omitted: all) |
+| `target` | string | yes |  | Parameter path the track drives |
+| `time` | number | yes |  | The key's time, in the track's time base |
+
+Output schema: `{"additionalProperties":true,"properties":{"component":{"description":"The track's component (-1: all)","type":"integer"},"keysRemaining":{"description":"Keys left on the track","type":"integer"},"target":{"description":"The track's parameter path","type":"string"},"time":{"description":"The deleted key's time","type":"number"}},"required":["target","time","keysRemaining"],"type":"object"}`
 
 ### `sequencer.set_playhead`: Move the playhead
 
