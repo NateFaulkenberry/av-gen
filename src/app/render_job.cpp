@@ -23,6 +23,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <map>
 
 namespace avgen::app {
 
@@ -737,44 +738,151 @@ Result<void> RenderJob::writePostStages() {
 // 60 s where a full render had seconds of history. The bound is the ring the settings at the range's start ask for
 // (layers x stride), clamped to the frames that exist before the start. The frames are rendered on the real renderer
 // -- history is what is being filled -- and nothing is read back or written.
-namespace {
-// Whether a track emits on the frame at `t` (a key within half a frame of it, or a value above 0 there), or anywhere
-// in [a, b).
-bool emitsOnFrame(const params::Track& t, double at, double step) {
-    for (const params::Key& k : t.keys) {
-        if (k.value[0] > 0.0f && k.time >= at - 0.5 * step && k.time < at + 0.5 * step) {
+// The planner's answers about when a track emits, from a table instead of a scan. The walk-back asks, for every frame
+// it steps over and every exact system, whether a track emits anywhere in the lifetime before it: scanning that
+// window with Track::evaluate made the plan cost (frames walked x lifetime frames x systems), billions of evaluates
+// on Neon Dreams mid-song (a range at 45.8 s never finished). The table answers each window from a prefix sum: one
+// evaluate per frame instant per track, made once. The answers are the scans', with the scan's instants (a window's
+// first sample is its start, and the next ones a frame apart): a table is a lattice of instants `phase + j * step`, one
+// per distinct phase a window can start on, so a window is a range of one lattice and its samples are the scan's.
+struct EmissionIndex {
+    struct Lattice {
+        double phase = 0.0; // seconds, in [0, step)
+        std::int64_t lo = 0;
+        std::int64_t hi = 0;
+        std::vector<std::uint32_t> prefix; // prefix[i] = the positive samples among j in [lo, lo + i)
+    };
+    struct PerTrack {
+        std::vector<double> positiveKeys; // sorted: a key above 0 is an emission even between two samples
+        std::map<long long, Lattice> lattices;
+    };
+    double step = 1.0 / 30.0;
+    std::map<const params::Track*, PerTrack> tracks;
+
+    PerTrack& of(const params::Track& t) {
+        auto it = tracks.find(&t);
+        if (it != tracks.end()) {
+            return it->second;
+        }
+        PerTrack& pt = tracks[&t];
+        for (const params::Key& k : t.keys) {
+            if (k.value[0] > 0.0f) {
+                pt.positiveKeys.push_back(k.time);
+            }
+        }
+        std::sort(pt.positiveKeys.begin(), pt.positiveKeys.end());
+        return pt;
+    }
+    // The first positive key in [a, b), or a negative number.
+    static double firstKey(const PerTrack& pt, double a, double b) {
+        const auto it = std::lower_bound(pt.positiveKeys.begin(), pt.positiveKeys.end(), a);
+        return it != pt.positiveKeys.end() && *it < b ? *it : -1.0;
+    }
+    // The lattice a window starting at `a` (>= 0) samples, and the index of its first sample.
+    Lattice& latticeFor(PerTrack& pt, double a, std::int64_t& first) {
+        const double q = a / step;
+        first = static_cast<std::int64_t>(std::floor(q + 1.0e-6));
+        double frac = q - static_cast<double>(first);
+        if (frac < 0.0) {
+            frac = 0.0;
+        }
+        const long long key = std::llround(frac * 1.0e9);
+        auto it = pt.lattices.find(key);
+        if (it == pt.lattices.end()) {
+            it = pt.lattices.emplace(key, Lattice{}).first;
+            it->second.phase = frac * step;
+        }
+        return it->second;
+    }
+    // Makes the lattice cover [j0, j1), padding by half again so a walk that steps one frame at a time does not
+    // rebuild the table at every step.
+    static void cover(Lattice& lat, const params::Track& t, double step, std::int64_t j0, std::int64_t j1) {
+        const auto bit = [&](std::int64_t j) {
+            return t.evaluate(lat.phase + static_cast<double>(j) * step)[0] > 0.0f ? 1u : 0u;
+        };
+        if (lat.prefix.empty()) {
+            lat.lo = j0;
+            lat.hi = j0;
+            lat.prefix.assign(1, 0u);
+        }
+        if (j0 >= lat.lo && j1 <= lat.hi) {
+            return;
+        }
+        const std::int64_t size = std::max<std::int64_t>(lat.hi - lat.lo, 256);
+        const std::int64_t lo = j0 < lat.lo ? std::max<std::int64_t>(0, std::min(j0, lat.lo - size / 2)) : lat.lo;
+        const std::int64_t hi = j1 > lat.hi ? std::max(j1, lat.hi + size / 2) : lat.hi;
+        std::vector<std::uint32_t> next(static_cast<std::size_t>(hi - lo) + 1, 0u);
+        std::int64_t at = lo;
+        for (; at < lat.lo; ++at) {
+            next[static_cast<std::size_t>(at - lo) + 1] = next[static_cast<std::size_t>(at - lo)] + bit(at);
+        }
+        for (; at < lat.hi; ++at) {
+            const auto i = static_cast<std::size_t>(at - lat.lo);
+            next[static_cast<std::size_t>(at - lo) + 1] =
+                next[static_cast<std::size_t>(at - lo)] + (lat.prefix[i + 1] - lat.prefix[i]);
+        }
+        for (; at < hi; ++at) {
+            next[static_cast<std::size_t>(at - lo) + 1] = next[static_cast<std::size_t>(at - lo)] + bit(at);
+        }
+        lat.prefix = std::move(next);
+        lat.lo = lo;
+        lat.hi = hi;
+    }
+    // The samples of the scan `for (x = a; x < b; x += step)`: how many there are.
+    [[nodiscard]] std::int64_t samples(double a, double b) const {
+        return b > a ? static_cast<std::int64_t>(std::ceil((b - a) / step - 1.0e-9)) : 0;
+    }
+    // Whether the track emits on the frame at `at`: a key within half a frame of it, or a value above 0 there.
+    bool onFrame(const params::Track& t, double at) {
+        PerTrack& pt = of(t);
+        if (firstKey(pt, at - 0.5 * step, at + 0.5 * step) >= 0.0) {
             return true;
         }
+        return t.evaluate(at)[0] > 0.0f;
     }
-    return t.evaluate(at)[0] > 0.0f;
-}
-bool emitsWithin(const params::Track& t, double a, double b, double step) {
-    a = std::max(0.0, a);
-    for (const params::Key& k : t.keys) {
-        if (k.value[0] > 0.0f && k.time >= a && k.time < b) {
-            return true;
+    // The earliest emission in [a, b): a positive key or a positive sample; negative when there is none.
+    double earliest(const params::Track& t, double a, double b) {
+        a = std::max(0.0, a);
+        PerTrack& pt = of(t);
+        double best = firstKey(pt, a, b);
+        const std::int64_t n = samples(a, b);
+        if (n > 0) {
+            std::int64_t first = 0;
+            Lattice& lat = latticeFor(pt, a, first);
+            cover(lat, t, step, first, first + n);
+            const auto i0 = static_cast<std::size_t>(first - lat.lo);
+            const auto i1 = static_cast<std::size_t>(first + n - lat.lo);
+            if (lat.prefix[i1] > lat.prefix[i0]) {
+                // the first sample whose prefix passes prefix[i0]
+                const auto it = std::upper_bound(lat.prefix.begin() + static_cast<std::ptrdiff_t>(i0),
+                                                 lat.prefix.begin() + static_cast<std::ptrdiff_t>(i1) + 1, lat.prefix[i0]);
+                const auto j = lat.lo + static_cast<std::int64_t>(it - lat.prefix.begin()) - 1;
+                const double x = lat.phase + static_cast<double>(j) * step;
+                if (best < 0.0 || x < best) {
+                    best = x;
+                }
+            }
         }
+        return best;
     }
-    for (double x = a; x < b; x += step) {
-        if (t.evaluate(x)[0] > 0.0f) {
-            return true;
-        }
-    }
-    return false;
-}
-} // namespace
+    bool within(const params::Track& t, double a, double b) { return earliest(t, a, b) >= 0.0; }
+};
 
 double ParticlePreRoll::settleStart(double candidate, double fps) const {
     const double step = 1.0 / fps;
+    if (!index) {
+        index = std::make_shared<EmissionIndex>();
+    }
+    index->step = step;
     double s = candidate;
     for (int guard = 0; guard < 100000 && s > 0.0; ++guard) {
         bool moved = false;
         for (const Exact& e : exact) {
             for (const params::Track* t : e.tracks) {
-                if (emitsOnFrame(*t, s, step)) {
+                if (index->onFrame(*t, s)) {
                     s -= step; // never start on an emitting frame
                     moved = true;
-                } else if (emitsWithin(*t, s - e.life, s, step)) {
+                } else if (index->within(*t, s - e.life, s)) {
                     s -= step; // the pool is not provably empty here yet: keep walking back
                     moved = true;
                 }
@@ -811,7 +919,8 @@ ParticlePreRoll particlePreRoll(Engine& engine, double start, double fps) {
     // a walk that reaches 0 (a system emitting since the song began).
     const scene::Scene& scene = engine.scene();
     ParticlePreRoll out;
-    const double step = 1.0 / fps;
+    out.index = std::make_shared<EmissionIndex>();
+    out.index->step = 1.0 / fps;
     for (const scene::ParticleSystem& s : scene.particles) {
         const double life = std::max(0.0f, s.lifetimeMax);
         if (!(life > 0.0)) {
@@ -845,18 +954,10 @@ ParticlePreRoll particlePreRoll(Engine& engine, double start, double fps) {
         // key), or a frame whose value is above 0. Negative when there is none.
         const auto earliestEmission = [&](double a, double b) {
             double best = -1.0;
-            a = std::max(0.0, a);
             for (const params::Track* t : tracks) {
-                for (const params::Key& k : t->keys) {
-                    if (k.time >= a && k.time < b && k.value[0] > 0.0f && (best < 0.0 || k.time < best)) {
-                        best = k.time;
-                    }
-                }
-                for (double x = a; x < b && (best < 0.0 || x < best); x += step) {
-                    if (t->evaluate(x)[0] > 0.0f) {
-                        best = x;
-                        break;
-                    }
+                const double e = out.index->earliest(*t, a, b);
+                if (e >= 0.0 && (best < 0.0 || e < best)) {
+                    best = e;
                 }
             }
             return best;
