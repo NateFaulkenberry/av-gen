@@ -136,6 +136,7 @@ TEST_CASE("Execution classes and permissions say what each tool does", "[api][ca
         CHECK(cls(t) == "structural");
     }
     for (const char* t : {"modulation.create", "modulation.remove", "sequencer.add_keyframe", "sequencer.remove_track",
+                          "sequencer.move_key", "sequencer.delete_key",
                           "sequence.add_marker", "sequence.add_shot", "sequence.add_overlay"}) {
         CHECK(cls(t) == "rebind");
     }

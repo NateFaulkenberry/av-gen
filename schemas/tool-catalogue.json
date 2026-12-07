@@ -3911,6 +3911,177 @@
       "annotations": {
         "destructive": false,
         "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": true,
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Move one key of a track to a new time, keeping its value, interpolation and tangents. The key is named by its track (target and component) and its current time, in the track's own time base. Refused, with nothing changed, if there is no such track or key, or if another key is already at the new time (this never replaces a key). Keys stay sorted. Not allowed while a live show runs.",
+      "domain": "sequencer",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "component": {
+            "description": "Which component's track (-1 or omitted: all)",
+            "maximum": 3.0,
+            "minimum": -1.0,
+            "type": "integer"
+          },
+          "newTime": {
+            "description": "Where the key moves to, in the track's time base",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "target": {
+            "description": "Parameter path the track drives",
+            "type": "string"
+          },
+          "time": {
+            "description": "The key's current time, in the track's time base",
+            "type": "number"
+          }
+        },
+        "required": [
+          "target",
+          "time",
+          "newTime"
+        ],
+        "type": "object"
+      },
+      "mcpName": "sequencer_move_key",
+      "name": "sequencer.move_key",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "component": {
+            "description": "The track's component (-1: all)",
+            "type": "integer"
+          },
+          "from": {
+            "description": "The key's time before",
+            "type": "number"
+          },
+          "keys": {
+            "description": "Keys on the track",
+            "type": "integer"
+          },
+          "target": {
+            "description": "The track's parameter path",
+            "type": "string"
+          },
+          "timeBase": {
+            "description": "The track's time base: seconds or beats",
+            "type": "string"
+          },
+          "to": {
+            "description": "The key's time now",
+            "type": "number"
+          }
+        },
+        "required": [
+          "target",
+          "from",
+          "to",
+          "keys"
+        ],
+        "type": "object"
+      },
+      "since": 1,
+      "title": "Move a keyframe"
+    },
+    {
+      "annotations": {
+        "destructive": true,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": true,
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Delete one key of a track. The key is named by its track (target and component) and its time, in the track's own time base. Refused, with nothing changed, if there is no such track or key, or if it is the track's only key (a track with no keys animates nothing: use sequencer.remove_track). Not allowed while a live show runs.",
+      "domain": "sequencer",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "component": {
+            "description": "Which component's track (-1 or omitted: all)",
+            "maximum": 3.0,
+            "minimum": -1.0,
+            "type": "integer"
+          },
+          "target": {
+            "description": "Parameter path the track drives",
+            "type": "string"
+          },
+          "time": {
+            "description": "The key's time, in the track's time base",
+            "type": "number"
+          }
+        },
+        "required": [
+          "target",
+          "time"
+        ],
+        "type": "object"
+      },
+      "mcpName": "sequencer_delete_key",
+      "name": "sequencer.delete_key",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "component": {
+            "description": "The track's component (-1: all)",
+            "type": "integer"
+          },
+          "keysRemaining": {
+            "description": "Keys left on the track",
+            "type": "integer"
+          },
+          "target": {
+            "description": "The track's parameter path",
+            "type": "string"
+          },
+          "time": {
+            "description": "The deleted key's time",
+            "type": "number"
+          }
+        },
+        "required": [
+          "target",
+          "time",
+          "keysRemaining"
+        ],
+        "type": "object"
+      },
+      "since": 1,
+      "title": "Delete a keyframe"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
         "executionClass": "session",
         "expensive": false,
         "idempotent": true,

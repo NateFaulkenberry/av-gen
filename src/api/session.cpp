@@ -52,7 +52,8 @@ app::RevisionScope revisionScope(const ai::Tool& tool) {
 // ADR-2155: what a GPU tool answers on a host that cannot render, when asked and when called.
 constexpr std::string_view kNoGpuHost = "this host cannot render (no GPU half, or no device could be created)";
 
-constexpr std::array<std::string_view, 2> kLiveRefusedByName = {"sequencer.set_playhead", "asset.import_audio"};
+constexpr std::array<std::string_view, 4> kLiveRefusedByName = {"sequencer.set_playhead", "asset.import_audio",
+                                                                "sequencer.move_key", "sequencer.delete_key"};
 
 void collectStrings(const json& j, std::vector<std::string>& out) {
     if (j.is_string()) {
@@ -496,7 +497,9 @@ std::optional<ai::ToolError> Session::livePolicyRefusal(const ai::Tool& tool, co
         details["retryAfterMs"] = static_cast<std::int64_t>(std::ceil(*remaining * 1000.0));
     }
     const char* why = byName ? (name == "sequencer.set_playhead" ? "a seek moves the show's own clock"
-                                                                 : "it replaces what the audience is hearing")
+                                : name == "sequencer.move_key" || name == "sequencer.delete_key"
+                                    ? "a key edit rewrites the timeline the show is playing"
+                                    : "it replaces what the audience is hearing")
                       : projectCall ? "a project call replaces or rewrites the show's project"
                       : cls == ai::ExecutionClass::Job
                           ? "a job competes with the live frame for the GPU and the machine"

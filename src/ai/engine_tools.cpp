@@ -612,6 +612,22 @@ json outputSchemaFor(std::string_view name) {
                                              "Its tracks")}},
                    {"enabled", "tracks"});
     }
+    if (name == "sequencer.move_key") {
+        return obj({{"target", schema::string("The track's parameter path")},
+                    {"component", schema::integer("The track's component (-1: all)")},
+                    {"from", schema::number("The key's time before")},
+                    {"to", schema::number("The key's time now")},
+                    {"timeBase", schema::string("The track's time base: seconds or beats")},
+                    {"keys", schema::integer("Keys on the track")}},
+                   {"target", "from", "to", "keys"});
+    }
+    if (name == "sequencer.delete_key") {
+        return obj({{"target", schema::string("The track's parameter path")},
+                    {"component", schema::integer("The track's component (-1: all)")},
+                    {"time", schema::number("The deleted key's time")},
+                    {"keysRemaining", schema::integer("Keys left on the track")}},
+                   {"target", "time", "keysRemaining"});
+    }
     if (name == "sequencer.set_playhead") {
         return obj({{"seconds", schema::number("Where the playhead is")}, {"beats", schema::number("In beats")}},
                    {"seconds"});
@@ -4292,6 +4308,142 @@ void registerSequencerTools(ToolRegistry& registry) {
             out["tracksRemaining"] = tracks.size();
             return ToolResult::ok(std::move(out), "removed track on " + target);
         });
+
+    // ADR-2408: the two edits a timeline needs on ONE key. A key has no id of its own; its identity
+    // is its track (target + component) and its time, which is unique within a track (addKey merges
+    // keys within 1e-6 of each other), so the tools name a key by that time, in the track's own
+    // time base.
+    {
+        // Finds the track and the key; on a bad id, fills `failure` and touches nothing.
+        struct Found {
+            params::Track* track = nullptr;
+            std::size_t index = 0;
+            std::optional<ToolResult> failure;
+        };
+        static const auto findKey = [](app::Engine& engine, const json& args) -> Found {
+            constexpr double tolerance = 1e-6;
+            Found f;
+            const std::string target = args.at("target").get<std::string>();
+            const int component = args.contains("component")
+                                      ? static_cast<int>(args.at("component").get<double>())
+                                      : -1;
+            const double time = args.at("time").get<double>();
+            f.track = engine.timeline().findTrack(target, component);
+            if (f.track == nullptr) {
+                f.failure = ToolResult::failure(
+                    ToolErrorCode::NotFound,
+                    fmt::format("no track on '{}' (component {})", target, component),
+                    "call sequencer.get_state to list the tracks");
+                return f;
+            }
+            for (std::size_t i = 0; i < f.track->keys.size(); ++i) {
+                if (std::abs(f.track->keys[i].time - time) <= tolerance) {
+                    f.index = i;
+                    return f;
+                }
+            }
+            f.failure = ToolResult::failure(
+                ToolErrorCode::NotFound,
+                fmt::format("no key at {} on '{}' (component {}); the track has {} key(s)", time, target,
+                            component, f.track->keys.size()),
+                "name the key by its exact time in the track's own time base");
+            return f;
+        };
+
+        add(registry, "sequencer.move_key", "Move a keyframe",
+            "Move one key of a track to a new time, keeping its value, interpolation and tangents. The "
+            "key is named by its track (target and component) and its current time, in the track's "
+            "own time base. Refused, with nothing changed, if there is no such track or key, or if "
+            "another key is already at the new time (this never replaces a key). Keys stay sorted. "
+            "Not allowed while a live show runs.",
+            schema::object(
+                {{"target", schema::string("Parameter path the track drives")},
+                 {"component", schema::integer("Which component's track (-1 or omitted: all)", -1, 3)},
+                 {"time", schema::number("The key's current time, in the track's time base")},
+                 {"newTime", schema::number("Where the key moves to, in the track's time base", 0.0)}},
+                {"target", "time", "newTime"}),
+            as(mutating(), ExecutionClass::Rebind),
+            [](const json& args, ToolContext& ctx) -> ToolResult {
+                app::Engine& engine = ctx.engine();
+                const double newTime = args.at("newTime").get<double>();
+                Found f = findKey(engine, args);
+                if (f.failure) {
+                    return std::move(*f.failure);
+                }
+                if (!std::isfinite(newTime) || newTime < 0.0) {
+                    return ToolResult::failure(ToolErrorCode::OutOfRange,
+                                               "'newTime' must be a finite time of 0 or more");
+                }
+                params::Track& track = *f.track;
+                const double oldTime = track.keys[f.index].time;
+                for (std::size_t i = 0; i < track.keys.size(); ++i) {
+                    if (i != f.index && std::abs(track.keys[i].time - newTime) <= 1e-6) {
+                        return ToolResult::failure(
+                            ToolErrorCode::Conflict,
+                            fmt::format("another key is already at {} on '{}'", newTime, track.target),
+                            "move it to a free time, or delete the other key first");
+                    }
+                }
+                track.keys[f.index].time = newTime;
+                track.sortKeys();
+                if (auto r = engine.timeline().bind(engine.params()); !r) {
+                    log::warn("ai: timeline bind after move_key: {}", r.error().message);
+                }
+                ctx.changes().note(track.target, fmt::format("key moved {} -> {}", oldTime, newTime));
+                json out;
+                out["target"] = track.target;
+                out["component"] = track.component;
+                out["from"] = oldTime;
+                out["to"] = newTime;
+                out["timeBase"] = params::timeBaseName(track.timeBase);
+                out["keys"] = track.keys.size();
+                return ToolResult::ok(std::move(out), fmt::format("moved key {} -> {}", oldTime, newTime));
+            });
+
+        add(registry, "sequencer.delete_key", "Delete a keyframe",
+            "Delete one key of a track. The key is named by its track (target and component) and its "
+            "time, in the track's own time base. Refused, with nothing changed, if there is no such "
+            "track or key, or if it is the track's only key (a track with no keys animates nothing: "
+            "use sequencer.remove_track). Not allowed while a live show runs.",
+            schema::object(
+                {{"target", schema::string("Parameter path the track drives")},
+                 {"component", schema::integer("Which component's track (-1 or omitted: all)", -1, 3)},
+                 {"time", schema::number("The key's time, in the track's time base")}},
+                {"target", "time"}),
+            [] {
+                ToolAnnotations a = mutating();
+                a.destructive = true;
+                a.executionClass = ExecutionClass::Rebind;
+                return a;
+            }(),
+            [](const json& args, ToolContext& ctx) -> ToolResult {
+                app::Engine& engine = ctx.engine();
+                Found f = findKey(engine, args);
+                if (f.failure) {
+                    return std::move(*f.failure);
+                }
+                params::Track& track = *f.track;
+                if (track.keys.size() <= 1) {
+                    return ToolResult::failure(
+                        ToolErrorCode::Conflict,
+                        fmt::format("the key at {} is the only key on '{}'", track.keys[f.index].time,
+                                    track.target),
+                        "call sequencer.remove_track to delete the whole track");
+                }
+                const double time = track.keys[f.index].time;
+                track.keys.erase(track.keys.begin() + static_cast<std::ptrdiff_t>(f.index));
+                if (auto r = engine.timeline().bind(engine.params()); !r) {
+                    log::warn("ai: timeline bind after delete_key: {}", r.error().message);
+                }
+                ctx.changes().note(track.target, fmt::format("key at {} deleted", time));
+                json out;
+                out["target"] = track.target;
+                out["component"] = track.component;
+                out["time"] = time;
+                out["keysRemaining"] = track.keys.size();
+                return ToolResult::ok(std::move(out), fmt::format("deleted key at {}", time));
+            });
+    }
 
     add(registry, "sequencer.set_playhead", "Move the playhead",
         "Seek the transport to a time in seconds. Use this to look at a moment in the piece before "

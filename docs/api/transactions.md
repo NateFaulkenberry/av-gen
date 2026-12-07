@@ -127,7 +127,7 @@ Read-only tools (execution class `read`) change nothing and have nothing to roll
 | `environment.set` | instant | yes | the atmosphere parameters | — |
 | `modulation.set_depth` | instant | yes | the route's amount | — |
 | `modulation.create`, `modulation.remove` | rebind | yes | the route list, re-bound | — |
-| `sequencer.add_keyframe`, `sequencer.remove_track` | rebind | yes | the timeline | — |
+| `sequencer.add_keyframe`, `sequencer.remove_track`, `sequencer.move_key`, `sequencer.delete_key` | rebind | yes | the timeline | — |
 | `sequence.add_marker`, `sequence.add_shot`, `sequence.add_overlay` | rebind | yes | the sequence, re-installed | — |
 | `scene.create_node`, `scene.delete_node`, `scene.set_parent` | structural | yes | the composition and its parameters | the model file a created node uses (it is the import's, not the node's; the node's use of it keeps it through another transaction's rollback, and a project saved naming it by id or path keeps it through this one's) |
 | `field.create` | structural | yes | the composition | — |
