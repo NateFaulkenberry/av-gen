@@ -285,7 +285,7 @@ TEST_CASE("audio.import_stem refuses a duplicate key, a bad key or role, and a p
     }
 }
 
-TEST_CASE("audio.import_stem in a rolled-back transaction: the stem stays, so its file stays", "[api][stems][compensation]") {
+TEST_CASE("audio.import_stem in a rolled-back transaction: the snapshot restores the stem list, so the file goes", "[api][stems][compensation]") {
     Rig rig("rollback");
     const fs::path project = rig.create("rb");
     writeTwoToneStem(rig.read / "drums.wav", 1.0);
@@ -305,16 +305,18 @@ TEST_CASE("audio.import_stem in a rolled-back transaction: the stem stays, so it
     INFO(back.result.dump(2));
     REQUIRE(back.success);
     CHECK(back.result.at("notRestored").at("tools") == json{"audio.import_stem"});
-    // S1's rule 2: the engine still names the file (no snapshot reaches the stem list), so it is kept, and said.
-    CHECK(rig.engine.stems().size() == 1);
-    CHECK(fs::exists(copy));
-    bool reported = false;
-    for (const json& k : back.result.at("files").at("kept")) {
-        reported = reported || k.get<std::string>().find("drums.wav") != std::string::npos;
+    // ADR-2397: the snapshot holds the stem list and the rollback restores it before the files, so rule 2 finds nothing
+    // naming the copy and deletes it.
+    CHECK(rig.engine.stems().empty());
+    CHECK_FALSE(fs::exists(copy));
+    bool deleted = false;
+    for (const json& d : back.result.at("files").at("deleted")) {
+        deleted = deleted || d.get<std::string>().find("drums.wav") != std::string::npos;
     }
-    CHECK(reported);
+    CHECK(deleted);
 
     SECTION("once the stem is removed, nothing names the file") {
+        REQUIRE(rig.s->call("audio.import_stem", json{{"file", file}, {"key", "drums"}}).success);
         const auto removed = rig.s->call("audio.remove_stem", json{{"key", "drums"}});
         REQUIRE(removed.success);
         checkOutput(*rig.s, "audio.remove_stem", removed);
