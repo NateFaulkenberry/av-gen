@@ -53,8 +53,8 @@ tools/ci/run-suite.sh cpu --filter '[ai]'      # any suite, one tag (labelled FI
 Results land in `ci-results/<suite>/` (gitignored): `summary.md`, `result.json`, shard logs and
 XML, exactly what the CI artifacts hold. For the CPU suites it first generates the repository's nine
 scores (`tools/ci/generate-audio.sh`) where they are missing; see [Generated inputs](#generated-inputs)
-for what else those suites generate and need (numpy, `avgen_world_preview`). Locally the full CPU suite counts as GPU work
-(`tools/gpu-lock.sh` says why): run it when nothing else is using the GPU.
+for what else those suites generate and need (numpy, `avgen_world_preview`). Locally only the `[needs-lock]` CPU cases (74) and the GPU suite
+need `tools/gpu-lock.sh`; the other cases run unlocked in niced shards with `tools/gate/cpu-suite.sh` (ADR-2390, `docs/testing.md` entry 29).
 
 ## Commands
 

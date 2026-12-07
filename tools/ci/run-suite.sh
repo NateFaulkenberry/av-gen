@@ -26,7 +26,7 @@
 #   tools/ci/run-suite.sh ubsan --build --filter '[ai]'
 #   tools/ci/run-suite.sh asan:rest-a              # one nightly ASan job, from build/asan
 #
-# Locally the CPU suite counts as GPU work (tools/gpu-lock.sh explains why): run the full cpu suite
+# Locally only the [needs-lock] CPU cases and the GPU suite need tools/gpu-lock.sh (ADR-2390; its header explains why): run the full cpu suite
 # when nothing else is using the GPU, or under the lock.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
