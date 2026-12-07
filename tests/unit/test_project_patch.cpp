@@ -361,8 +361,11 @@ TEST_CASE("E1: a project patch is refused for every client while a show runs", "
                 CHECK(r.error->details.value("field", "") == "policy");
             }
             CHECK(rig.blocks() == before);
-            CHECK(code(rig.call("document.get", json{{"document", "project"}})) == "none");
+            // A read of the whole document is Never during a show (ADR-2411), except for the person's own session.
+            CHECK(code(rig.call("document.get", json{{"document", "project"}})) ==
+                  (api::exemptFromLivePolicy(kind) ? "none" : "BUSY"));
             show = false;
+            CHECK(code(rig.call("document.get", json{{"document", "project"}})) == "none");
             CHECK(rig.patch(json::array({op("add", "/live/profile", "quality")})).success);
             CHECK(rig.engine.liveSettings().profile.has_value());
         }
