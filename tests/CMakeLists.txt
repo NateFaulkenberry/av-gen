@@ -165,6 +165,13 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/ui/kit/kit_logic.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/studio/store.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/studio/write_guard.cpp" # C1: the one-writer guard
+    # ADR-2407 (Phase F): the Perform controller, the Go-live gate, the monitor (with the frame graph it shares with the
+    # legacy Performance panel) and the performer controls.
+    "${CMAKE_SOURCE_DIR}/src/app/live_mode.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/frame_graph.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/studio/go_live_gate.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/studio/perform_monitor.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/studio/performer_controls.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/shell/workspaces.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/shell/commands.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/shell/command_table.cpp"

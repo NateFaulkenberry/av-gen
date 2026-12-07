@@ -1,0 +1,192 @@
+#include "ui/studio/perform_monitor.hpp"
+
+#include <fmt/format.h>
+
+#include <algorithm>
+#include <cmath>
+
+namespace avgen::ui::studio {
+
+const char* rungChoiceLabel(std::size_t index) {
+    static constexpr const char* kLabels[kRungChoices] = {"Auto", "Ultra", "High", "Medium", "Low", "Emergency"};
+    return index < kRungChoices ? kLabels[index] : "Auto";
+}
+
+std::size_t rungChoiceIndex(const std::optional<app::LiveQualityLevel>& pinned) {
+    return pinned ? 1 + static_cast<std::size_t>(*pinned) : 0;
+}
+
+std::optional<app::LiveQualityLevel> rungFromChoice(std::size_t index) {
+    if (index == 0 || index >= kRungChoices) {
+        return std::nullopt;
+    }
+    return static_cast<app::LiveQualityLevel>(index - 1);
+}
+
+void PerformMonitor::Activity::observe(std::uint64_t count, double now) {
+    if (last && count != *last) {
+        changedAt = now;
+    }
+    last = count;
+}
+
+std::optional<double> PerformMonitor::Activity::age(double now) const {
+    if (changedAt < 0.0) {
+        return std::nullopt;
+    }
+    return std::max(0.0, now - changedAt);
+}
+
+void PerformMonitor::beginShow(std::uint64_t controllerMissedDeadlines, double nowSeconds) {
+    ring_.clear();
+    missBaseline_ = controllerMissedDeadlines;
+    overBudget_ = 0;
+    midi_ = {};
+    osc_ = {};
+    now_ = nowSeconds;
+    seeded_ = true;
+}
+
+void PerformMonitor::update(const MonitorInputs& in, double nowSeconds) {
+    in_ = in;
+    now_ = nowSeconds;
+    if (!seeded_) {
+        beginShow(in.controllerMissedDeadlines, nowSeconds);
+        in_ = in;
+    }
+    // A counter that went backwards (the controller was reset by a new scene) restarts the baseline, never underflows.
+    if (in.controllerMissedDeadlines < missBaseline_) {
+        missBaseline_ = in.controllerMissedDeadlines;
+    }
+    ring_.push(in.frameIntervalMs, in.gpuFrameMs, in.cpuFrameMs);
+    if (in.frameIntervalMs > in.frameBudgetMs && in.frameBudgetMs > 0.0) {
+        ++overBudget_;
+    }
+    midi_.observe(in.live.midiMessages, nowSeconds);
+    osc_.observe(in.live.oscMessages, nowSeconds);
+}
+
+std::uint64_t PerformMonitor::dropped() const {
+    return in_.rung.paced ? in_.controllerMissedDeadlines - missBaseline_ : overBudget_;
+}
+
+namespace {
+std::string lastText(const std::optional<double>& age) {
+    return age ? fmt::format(", last {:.1f} s", *age) : std::string(", nothing yet");
+}
+} // namespace
+
+MonitorView PerformMonitor::view(FrameSeries series, double graphSeconds) const {
+    MonitorView v;
+    const MonitorInputs& in = in_;
+    v.series = series;
+    v.graphSeconds = graphSeconds;
+    v.frameBudgetMs = in.frameBudgetMs;
+    v.graph = ring_.graph(series, graphSeconds, in.frameBudgetMs);
+
+    // frame
+    const double interval = in.frameIntervalMs;
+    v.frame = interval > 0.0 ? fmt::format("{:.1f} ms, {:.0f} fps", interval, 1000.0 / interval) : std::string("-- ms");
+
+    // GPU against its budget (the legacy rule: paced, the clock-scaled span is shown but never flagged)
+    const double gpuBudget = in.rung.available && in.rung.budgetMs > 0.0 ? in.rung.budgetMs : in.frameBudgetMs;
+    const double gpu = in.rung.available && in.rung.gpuMs >= 0.0 ? in.rung.gpuMs : in.gpuFrameMs;
+    if (gpu >= 0.0) {
+        v.gpu = fmt::format("GPU {:.1f} of {:.1f} ms", gpu, gpuBudget);
+        v.gpuTone = !in.rung.paced && gpu > gpuBudget ? Tone::Warn : Tone::Normal;
+    } else {
+        v.gpu = fmt::format("GPU -- of {:.1f} ms", gpuBudget);
+        v.gpuTone = Tone::Off;
+    }
+
+    // headroom
+    if (in.medianFrameMs >= 0.0) {
+        const double h = in.frameBudgetMs - in.medianFrameMs;
+        v.headroomMs = h;
+        v.headroom = fmt::format("headroom {:+.1f} ms", h);
+        v.headroomTone = h >= 0.0 ? Tone::Good : Tone::Warn;
+    } else {
+        v.headroom = "headroom --";
+    }
+
+    // rung
+    if (in.rung.available) {
+        v.rung = fmt::format("{} ({})", in.rung.level, in.rung.automatic ? "auto" : "pinned");
+        v.rungChoice = in.rung.automatic ? 0 : 1; // refined below from the level name
+        if (!in.rung.automatic) {
+            for (std::size_t i = 1; i < kRungChoices; ++i) {
+                if (in.rung.level == rungChoiceLabel(i)) {
+                    v.rungChoice = i;
+                }
+            }
+        }
+        v.rungReadOnly = in.rung.fromCommandLine;
+        const bool over = in.rung.paced ? in.rung.recentMisses > 0 : gpu > gpuBudget;
+        if (in.rung.automatic && in.rung.atBottom && over) {
+            v.rungNote = "at the lowest level and still over the budget";
+            v.rungTone = Tone::Warn;
+        } else if (in.rung.unsustainable) {
+            v.rungNote = "the lowest allowed level cannot hold the target";
+            v.rungTone = Tone::Warn;
+        } else if (!in.rung.lastDrop.empty()) {
+            v.rungNote = "last drop: " + in.rung.lastDrop;
+        }
+    } else {
+        v.rung = "no rung yet";
+        v.rungTone = Tone::Off;
+    }
+
+    // dropped frames
+    v.dropped = dropped();
+    v.droppedText = fmt::format("dropped this show: {}", v.dropped);
+    v.droppedTone = v.dropped == 0 ? Tone::Good : Tone::Warn;
+
+    // MIDI
+    const MonitorLive& L = in.live;
+    if (!L.midiOpen) {
+        v.midi = {Tone::Off, "MIDI closed"};
+    } else {
+        std::string name = L.midiSource.empty() || L.midiSource == "*" ? "all inputs" : L.midiSource;
+        if (L.midiSources == 0) {
+            v.midi = {Tone::Warn, "MIDI: no device"};
+        } else {
+            v.midi = {L.midiReceiving ? Tone::Good : Tone::Normal, fmt::format("MIDI {}{}", name, lastText(midi_.age(now_)))};
+        }
+    }
+    // OSC
+    if (!L.oscOpen) {
+        v.osc = {Tone::Off, "OSC closed"};
+    } else {
+        const auto age = osc_.age(now_);
+        v.osc = {age && *age <= kActiveSeconds ? Tone::Good : Tone::Normal,
+                 fmt::format("OSC :{}{}", L.oscPort, lastText(age))};
+    }
+    // Audio in
+    if (!L.audioOpen) {
+        v.audio = {Tone::Off, "audio in closed"};
+    } else {
+        std::string text = fmt::format("audio in {}", L.audioDevice.empty() ? std::string("(device)") : L.audioDevice);
+        if (L.audioReceiving) {
+            text += fmt::format(", {:.0f} dBFS", static_cast<double>(std::max(L.audioLevelDb, -120.0f)));
+        } else {
+            text += ", no signal";
+        }
+        if (L.audioDropped > 0) {
+            text += fmt::format(", {} dropped", L.audioDropped);
+        }
+        v.audio = {L.audioReceiving ? (L.audioDropped > 0 ? Tone::Warn : Tone::Good) : Tone::Warn, std::move(text)};
+    }
+    // Latency
+    const double lat = L.audioOpen && L.snapshotToFrameMs > 0.0 ? L.snapshotToFrameMs : L.midiToFrameMs;
+    if (lat > 0.0) {
+        v.latency = fmt::format("latency {:.0f} ms", lat);
+        if (L.audioOpen && L.snapshotToFrameMs > 0.0 && L.midiToFrameMs > 0.0) {
+            v.latency += fmt::format(" audio, {:.0f} ms MIDI", L.midiToFrameMs);
+        }
+    } else {
+        v.latency = "latency --";
+    }
+    return v;
+}
+
+} // namespace avgen::ui::studio

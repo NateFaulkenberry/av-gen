@@ -24,6 +24,7 @@
 #include "pathtrace/trace_job.hpp"
 #include "rendering/scene_renderer.hpp"
 #include "rendering/sdf_renderer.hpp"
+#include "ui/frame_graph.hpp"
 #include "ui/load_indicator.hpp"
 #include "ui/composition_panel.hpp"
 #include "ui/director_panel.hpp"
@@ -354,12 +355,7 @@ public:
     // machine -- the same scene reads 10.9 ms and 13.7 ms in consecutive runs.
     static constexpr std::size_t kPerfHistory = 180;
     // ADR-1100: the Live Performance graph's own history, by time (up to 30 s at any frame rate).
-    struct PerfSample {
-        double t = 0.0, frameMs = 0.0, gpuMs = -1.0, cpuMs = 0.0;
-    };
-    std::vector<PerfSample> perfTimeline_;
-    std::size_t perfTimelineHead_ = 0;
-    double perfClock_ = 0.0;
+    FrameRing perfRing_; // ui/frame_graph.hpp: the history and its classification, shared with Perform's monitor
     int perfGraphSeries_ = 0; // 0 frame, 1 gpu, 2 cpu
     float perfGraphSeconds_ = 10.0f;
     bool optimizeOpen_ = false;
