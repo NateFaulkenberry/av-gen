@@ -81,13 +81,13 @@ Synthetic signals live in `tests/support/synth.hpp` (sine, silence, seeded noise
 click track). Test WAV fixtures are generated at test time into the temp directory; no real
 recordings are needed.
 
-## Forty-four ways a green suite has lied
+## Forty-five ways a green suite has lied
 
 Every one of these has happened on this project, most of them on 2026-09-19/20 when several agents
 were building concurrently. They divide into **three** families, and the third is the one to read if
 you are short of time, because it is the only one the exit code cannot save you from.
 
-- **Family A — the run did not happen as you think** (entries 1-3, 12, 18, 31, 32, 34, 44).
+- **Family A — the run did not happen as you think** (entries 1-3, 12, 18, 31, 32, 34, 44, 45).
 - **Family B — the run happened and you read it wrong** (entries 4-8, 11).
 - **Family C — the scan, the filter or the control was looking where the effect could not reach**
   (entries 13-17, 19, 33, 36, 37, 41, 42, 43; 9 and 10 are its older members, from before it had a name).
@@ -905,6 +905,18 @@ night from two agents who never spoke to each other.
      (N assertions in M test cases)` instead, so a guard that greps only for `^test cases:` reads
      0 verdict lines on a perfect run. Grep for both.
 
+   **Amended 2026-12-07 (ADR-2390): the whole CPU suite no longer needs the lock; 74 cases and the GPU suite do.** The
+   control trial ran the 101 GPU determinism cases (every case whose subject is reproducibility, selected by name and by
+   `[determinism]`) and the Liminal, Cel and ARL 10:12 renders (60 frames, 960x540) alone, twice, and again twice while
+   the untagged CPU suite looped in 4 niced shards: the same 51,216 assertions, 0 failures, 0 skips and identical frame
+   md5s every time (and again beside the `[video]` cases, which did not reproduce the 09-21 crash either, so the original
+   mechanism is still not established). `avgen_tests` links no Metal, Dawn or wgpu symbol (`nm -u`), and a source grep
+   finds no device creation. The cases that DO touch CoreVideo, CoreAudio, CoreMIDI or assert a wall-clock budget carry
+   `[needs-lock]` (video writer, `[device]`, `[performance]`, `[perf]` and four more): run `tools/gate/cpu-suite.sh
+   unlocked` freely, and `locked` plus the GPU suite inside a hold. `tools/gate/cpu-suite.sh plan` proves the split adds
+   up (it refuses otherwise). If a GPU result ever differs beside an unlocked CPU run, put the suite back in the lock.
+   A wall-clock failure in an unlocked run is re-run alone inside a hold before it counts.
+
 30. **A tolerance is a proxy for a property. When a feature lands that the proxy forbids, the
    feature working looks exactly like the defect.**
 
@@ -1270,6 +1282,38 @@ a wound.
    - The preflight cannot predict the skip count from `--list-tests`: a skip is a runtime decision. It checks the
      inputs the skips come from instead. After the suite, the skip count is still the check (29, plus the one
      expected failure at `test_character_lab_slopes.cpp:187`).
+45. **Four shards under a long output path failed 35 cases and segfaulted one, and the cause was the path.**
+   2026-12-06: the unlocked CPU suite, sharded with each shard's TMPDIR under a deep review folder, failed every case that
+   spawns a fake `claude` and crashed once; the same cases passed alone, with the probe preloaded under a short TMPDIR,
+   and in 4 shards under `/tmp/avts.X/N/`. The control-plane attach socket lives under TMPDIR and `sun_path` is 104
+   bytes. `tools/gate/cpu-suite.sh unlocked` makes the shard directories itself, short, and `catch2_run.py` warns above
+   48 characters (`--tmp-base`). A gate that points shards at a long path gets a wall of unrelated-looking failures.
+
+## Running a gate (ADR-2390)
+
+```sh
+tools/gate/preflight.sh --tree "$H" --expect-head "$SHA" || exit 3     # before any ticket: ~15-45 s, no GPU
+tools/gate/cpu-suite.sh unlocked "$H/build/release/tests/avgen_tests" "$R/cpu" 4   # no ticket: 4 niced shards
+tools/gpu-lock.sh bash hold.sh   # inside: cpu-suite.sh locked ...; tools/gate/gpu-suite.sh ...; mainref.py compare ...
+```
+
+- Every suite goes through `tools/gate/run-binary.sh` (or `catch2_run.py`), so the log has `-d yes` durations; list the
+  slowest with `tools/gate/slowest.py LOG -n 20`.
+- The expected CPU verdict: 5,261 untagged + 74 `[needs-lock]` = the whole default set; skips across both parts add up to
+  the single-process count (29 on a machine with the assets) and one expected failure.
+- **The main reference record** (`tools/gate/mainref.py`) replaces re-testing main. One record per (full main commit,
+  build config) lives in `~/Library/Caches/avgen-ref/<commit>/<config>/record.json` (`AVGEN_REF_CACHE` overrides; it is
+  refused inside any git checkout). It holds main's known failing case names and, per standard render
+  (`tools/gate/ref-renders.json`: liminal, cel, arl 10:12, nd-08, nd-25, nd-45 at 960x540, 30 fps, PNG), the md5 of every
+  frame; frames and assets are never stored. `mainref.py ensure --tree MAIN --parts 'renders;gpu;cpu'` takes what is
+  missing, inside a hold, the first time a gate needs it (a render is taken twice and recorded only if byte-stable);
+  `compare --tree MAIN --head HEAD --renders liminal,cel,arl` renders only the head and prints IDENTICAL/DIFFERENT;
+  `failures --suite gpu --result OUT/result.json` lists new failures against the record.
+- **To invalidate it:** `mainref.py invalidate --commit SHA` (or `--tree MAIN`, `--older-than DAYS`, `--all`), or
+  `rm -rf ~/Library/Caches/avgen-ref`; `ensure --refresh` retakes a part. The key already changes with the commit, the
+  build type, the compiler, every `AVGEN_*` cache switch, the macOS release, the CPU/GPU model and the render definitions.
+  Invalidate by hand after a driver or OS update inside one macOS release, or when a standard render's project file
+  changes on main without changing the definition.
 
 ## End to end (`tools/ci/e2e.py`)
 

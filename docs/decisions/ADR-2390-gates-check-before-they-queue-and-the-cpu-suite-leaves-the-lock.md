@@ -2,10 +2,11 @@
 
 - Status: Accepted (2026-12-06), eng/test-speed. Owner-approved from `117-test-speed/SUGGESTIONS.md` (queue waits had a
   median of 4.3 h; the CPU suite was 47 minutes of every hold; engine gates spent 60 to 110 minutes re-testing main).
-- Code: `tools/gate/preflight.sh`, `tools/gate/run-binary.sh`, `tools/gate/slowest.py` (step 1)
+- Code: `tools/gate/preflight.sh`, `run-binary.sh`, `slowest.py` (step 1); `cpu-suite.sh`, `framework_probe.c`, `probe-report.py`, the `[needs-lock]` tags, `catch2_run.py --tmp-base` (step 2); `mainref.py`, `ref-renders.json`, `gpu-suite.sh` (step 3)
+- Tests: `tests/tools/test_gpu_lock_interop.sh` (`[gpulock][adr2390]`), `tests/tools/test_gate_tools.py` (`[gate][adr2390]`)
 - Docs: `docs/testing.md`, "Forty-four ways", entry 44
 
-This ADR grows one section per step. Step 1 is below; steps 2 and 3 add their own sections in their own commits.
+One ADR, three steps.
 
 ## Step 1: a pre-flight before the ticket, and durations in every gate log
 
@@ -35,3 +36,54 @@ could say which cases make a hold long.
 - A gate whose tree is wrong dies in 15 to 45 seconds instead of after a queue wait and a suite.
 - The first full gate logs with durations answer which cases make the CPU and GPU suites long.
 - Nothing about `tools/gpu-lock.sh` or its on-disk protocol changes in this step.
+
+## Step 2: the untagged CPU suite leaves the lock
+
+### Context
+
+The rule rested on one trial each way on 2026-09-21 (a SIGTRAP in the video writer; a determinism hash that differed)
+with the mechanism "not established". The CPU suite was 47 minutes of every hold.
+
+### Decision
+
+- 74 of 5,335 CPU cases carry `[needs-lock]`: the video writer (15), `[device]` (14), CoreAudio capture (3),
+  `[performance]` (33), `[perf]` (4) and four more with wall-clock ceilings (motion database scale and IO, two API job
+  cases). Not tagged: `[timing]` (effect-timing semantics, no wall clock) and benchmark-only cases (none read a clock).
+- `avgen_tests` links no GPU library: `otool -L` shows no Metal, `nm -u` no wgpu/MTL/Dawn symbol, and no source creates a
+  device. A DYLD probe (`framework_probe.c`) logs the watched framework calls for a runtime check.
+- Control trial, one hold, 2026-12-06: the 101 GPU determinism cases (51,216 assertions) and the Liminal/Cel/ARL md5s were
+  identical alone twice and beside the 4-shard CPU suite twice. The unlocked shards first failed 35 control-plane cases
+  and segfaulted once: the cause was a shard TMPDIR over the 104-byte `sun_path` limit (diagnosed in a second hold:
+  plain exit 0; long TMPDIR 35/35 failed; short TMPDIR with the probe exit 0; 4 shards, short path, no probe: 5,261 ran, 0
+  failed, 0 crashes). Shards now take a short TMPDIR (`cpu-suite.sh` makes `/tmp/avts.X/N/`; `catch2_run.py --tmp-base`,
+  warning above 48 characters).
+- `tools/gate/cpu-suite.sh unlocked` (no ticket, nice 10, 4 shards) and `locked` (refuses outside gpu-lock) replace the
+  47-minute single process in a gate; `plan` refuses unless unlocked + `[needs-lock]` = the default set.
+- `tools/gpu-lock.sh`: only its header comment changed (installed by rename). The ticket format and lock path are
+  untouched and the unlocked lane takes no ticket, so old and new copies queue fairly: a frozen copy of the previous
+  script alternates with the current one in `tests/tools/test_gpu_lock_interop.sh`.
+
+### Consequences
+
+- A UI gate's hold falls from about 55 minutes to the `[needs-lock]` cases plus the targeted GPU cases (measured in the
+  branch gate); an engine gate loses 47 minutes.
+- The unlocked shards load the machine for others (niced; 4 processes). A wall-clock failure in an unlocked run is re-run
+  alone in a hold. The 2026-09-21 mechanism is still unexplained; the trial shows it is not triggered by this pairing.
+
+## Step 3: a main reference record
+
+### Decision
+
+- `tools/gate/mainref.py` keeps one record per (full main commit, build config) in `~/Library/Caches/avgen-ref/`
+  (`AVGEN_REF_CACHE`; refused inside any checkout): main's known failing case names for the GPU and CPU suites (a
+  filtered GPU record answers only its own filter) and the md5 of every frame of each standard render
+  (`ref-renders.json`). Frames and assets are never stored; the cache is local.
+- Created lazily by the first gate that needs a part, inside its hold (`ensure`/`compare` refuse outside gpu-lock), from
+  a tree that passes the pre-flight; a render is taken twice and recorded only if byte-stable. A gate then renders only
+  its head and compares (`compare`, `failures`). Invalidation: `invalidate`, `ensure --refresh`, or delete the directory.
+
+### Consequences
+
+- An engine gate stops re-running main's GPU suite (about 63 minutes) and main's render arms.
+- A record is a claim about one binary on one Mac; the key includes the commit, build type, compiler, `AVGEN_*` switches,
+  macOS, CPU and GPU model.

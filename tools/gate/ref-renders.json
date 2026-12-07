@@ -1,0 +1,9 @@
+{
+  "_comment": "The standard comparison renders the 114/115 gates take on main and on the head (ADR-2390). Each is `avgen --headless --project P --render OUT --format png --range R --size S --fps F`, run from the tree. The md5 of every frame is the record; the frames are never kept. Changing any field of an entry makes its recorded md5s stale (the entry is stored with its definition).",
+  "liminal": { "project": "examples/liminal/liminal.json", "range": "10:12", "size": "960x540", "fps": 30 },
+  "cel": { "project": "examples/sonic-abstract/cel-dream.json", "range": "10:12", "size": "960x540", "fps": 30 },
+  "arl": { "project": "examples/audio-response-lab/audio-response-lab.json", "range": "10:12", "size": "960x540", "fps": 30 },
+  "nd-08": { "project": "examples/neon-dreams/scene/neon-dreams.json", "range": "8:9", "size": "960x540", "fps": 30 },
+  "nd-25": { "project": "examples/neon-dreams/scene/neon-dreams.json", "range": "25:26.5", "size": "960x540", "fps": 30 },
+  "nd-45": { "project": "examples/neon-dreams/scene/neon-dreams.json", "range": "45:46.5", "size": "960x540", "fps": 30 }
+}
