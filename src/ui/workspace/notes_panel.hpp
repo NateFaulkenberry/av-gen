@@ -17,6 +17,7 @@
 #include "ui/workspace/create_logic.hpp"
 #include "ui/workspace/create_results_logic.hpp"
 #include "ui/workspace/notes_overlay.hpp"
+#include "ui/workspace/result_viewer.hpp"
 
 #include <imgui.h>
 
@@ -77,6 +78,17 @@ public:
     // The result window: open it for `card`, draw it every frame.
     void openResult(const ResultCard& card);
     void drawResultWindow();
+    // ---- the result viewer (ADR-2360 amendment: notes in the viewer) -------------------------------------------------------
+    // Wire `viewer.overlay`, `viewer.claimsInput` and `viewer.toolbarExtra` to these. The notes pinned to a pane's result
+    // are drawn in image coordinates over it, so they follow zoom, pan, wipe and side by side; the Note tool pins and
+    // boxes on the pane under the pointer, snapped through `render.probe` at that result's own moment.
+    void drawViewerPane(ImDrawList& list, const ViewerPane& pane);
+    [[nodiscard]] bool viewerClaimsInput() const { return paneTool_.active; }
+    void drawViewerToolbar();
+    void setViewerToolActive(bool on) { paneTool_.active = on; }
+    [[nodiscard]] bool viewerToolActive() const { return paneTool_.active; }
+    // The compose window of a note started in the viewer; call each frame after the viewer is drawn.
+    void drawViewerCompose();
     [[nodiscard]] bool resultOpen() const { return result_.open; }
     [[nodiscard]] bool composing() const { return compose_.has_value(); }
 
@@ -87,11 +99,21 @@ public:
     // words already typed. The note is added once its node is known, so the real pick runs. `onResult`: on the open result
     // window's picture rather than the viewport's. Logs what it did.
     void scriptGesture(double x0, double y0, double x1, double y1, const std::string& text, bool onResult);
+    // The same, on `card`'s picture as the viewer shows it (a capture): normalised image coordinates.
+    void scriptPaneGesture(const ResultCard& card, double x0, double y0, double x1, double y1, const std::string& text);
     // A time note at `seconds` (or at the playhead when negative), added at once.
     std::string scriptTimeNote(double seconds, const std::string& text);
 
 private:
-    enum class Surface : std::uint8_t { Viewport, Result, List };
+    struct ResultView {
+        bool open = false;
+        std::string job, file, sha, title;
+        bool current = false;
+        std::optional<double> time;
+        bool timeKnown = false;
+        double aspect = 0.0; // the picture's width over height when known (a viewer pane knows it); 0: look it up
+    };
+    enum class Surface : std::uint8_t { Viewport, Result, Pane, List };
     struct Compose {
         NoteDraft draft;
         std::array<char, 1024> text{};
@@ -104,16 +126,11 @@ private:
         bool script = false;    // a scripted gesture: added when the pick answers, never shown
         std::string scriptText;
         session::CallHandle probe;
-    };
-    struct ResultView {
-        bool open = false;
-        std::string job, file, sha, title;
-        bool current = false;
-        std::optional<double> time;
-        bool timeKnown = false;
+        ResultView target; // the result a result-surface note is on (the window's, or the viewer pane's)
     };
 
-    void beginCompose(NoteDraft draft, Surface surface, ImVec2 at);
+    void beginCompose(NoteDraft draft, Surface surface, ImVec2 at, const ResultView* target = nullptr);
+    [[nodiscard]] static ResultView viewFor(const ResultCard& card);
     // The compose window, when the note being composed belongs to `surface`; true while the pointer is on it.
     bool drawCompose(Surface surface);
     void startResultPick();
@@ -125,6 +142,8 @@ private:
 
     NoteTool viewportTool_;
     NoteTool resultTool_;
+    NoteTool paneTool_;     // the Note tool in the result viewer
+    char paneOwner_ = 0;    // the viewer pane ('A' or 'B') a gesture started on; 0: none
     std::optional<Compose> compose_;
     ResultView result_;
     std::string selected_;

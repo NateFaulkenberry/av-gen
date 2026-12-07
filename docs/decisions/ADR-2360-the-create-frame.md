@@ -161,3 +161,29 @@ The owner, after the live demo, made two changes:
   reads **Stop** and runs the same command (`create.stop`), as a chat app's send button does. Typing turns it back
   into Send, which queues the message for the next turn as before; Enter always sends. The header no longer has its
   own Stop, so nothing in the header changes width while a task runs.
+
+## Amendment (2026-12-07, later): notes in the result viewer
+
+The notes (ADR-2277 amendment) use the viewer's hook, so a note pinned on a result's picture shows in the viewer's panes,
+and the Note tool works there.
+
+- **Image coordinates throughout.** A note stays normalised to its picture (0..1). Each pane draws it through
+  `fromImagePoint` against the whole image's rectangle and clips to the pane, so a note tracks zoom, pan, wipe (each side
+  draws its own result's notes) and side by side (both panes, one transform). A gesture is stored through `toImagePoint`
+  and clamped to the picture, so a drag released off the picture still makes a box.
+- **Wiring.** `ResultViewer::overlay` draws the notes of the pane's result (`NotesController::drawViewerPane`);
+  `claimsInput` is true while the Note tool is on (the viewer then does not pan or move the divider; the wheel and Space
+  still work); a new `toolbarExtra` hook puts the **Note** button on the viewer's toolbar line.
+- **Pointer rules.** The pointer is "on the picture" only inside both the pane's visible rectangle and the image
+  (`pointerOnPicture`), so a zoomed image's off-pane part, the letterbox bars, and the other result's side of a wipe take no
+  click. A gesture belongs to the pane it started on; the other pane's overlay call leaves it alone. Hit tests for pins and
+  boxes are the same functions that place the marks (`notes_viewer_logic`).
+- **Snap.** A note made in the viewer snaps through `render.probe` at that result's own moment, with the aspect of the
+  picture the pane shows. Its compose window is drawn after the viewer (`drawViewerCompose`).
+- **Capture:** `--capture-ui-open create-note-viewer` pins scripted notes on A (and B).
+- **Snap radius, decided.** The viewport pick reads the one pixel under the point, as a click does, so a pin between two
+  objects finds none and says so ("Nothing is under that point"); the note is kept unsnapped and can be snapped to the
+  selected node from the list. A search radius was considered and left out: it would attach a note to a neighbouring node
+  without the person asking, which is worse than none.
+- Tests: `tests/unit/test_notes_viewer_logic.cpp` (the mapping through zoom/pan/wipe/side by side, the gesture, the pointer
+  rules, the hit tests).

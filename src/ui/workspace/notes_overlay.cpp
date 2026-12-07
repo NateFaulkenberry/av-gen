@@ -1,6 +1,7 @@
 #include "ui/workspace/notes_overlay.hpp"
 
 #include "ui/theme.hpp"
+#include "ui/workspace/notes_viewer_logic.hpp"
 
 #include <fmt/format.h>
 
@@ -49,8 +50,13 @@ NotesOverlayResult drawNotesOverlay(ImDrawList* list, const CanvasRect& image, c
     }
     const Palette& p = palette();
     const ImVec2 mouse = ImGui::GetIO().MousePos;
-    const bool pointerIn = o.interactive && image.contains(mouse.x, mouse.y);
+    const ViewRect whole{image.x, image.y, image.width, image.height};
+    const ViewRect shows = o.visibleW > 0.0f ? ViewRect{o.visibleX, o.visibleY, o.visibleW, o.visibleH} : whole;
+    const bool pointerIn = o.interactive && pointerOnPicture(shows, whole, mouse.x, mouse.y);
     list->PushClipRect(ImVec2(image.x, image.y), ImVec2(image.x + image.width, image.y + image.height), true);
+    if (o.visibleW > 0.0f) {
+        list->PushClipRect(ImVec2(shows.x, shows.y), ImVec2(shows.x + shows.w, shows.y + shows.h), true);
+    }
     float chipX = image.x + 8.0f;
     // Hit-testing wants the topmost (last drawn) note: remember the last one the pointer is on.
     for (const Note* n : notes) {
@@ -73,8 +79,7 @@ NotesOverlayResult drawNotesOverlay(ImDrawList* list, const CanvasRect& image, c
             list->AddRect(a0, b0, fill, 0.0f, 0, selected ? 3.0f : 2.0f);
             numberDisc(list, ImVec2(a0.x + o.pinRadius * 0.5f, a0.y - o.pinRadius * 0.2f), o.pinRadius * 0.85f, number, fill,
                        ring, textColour, link == NodeLink::Removed);
-            hit = pointerIn && mouse.x >= a0.x - o.pinRadius && mouse.x <= b0.x && mouse.y >= a0.y - o.pinRadius &&
-                  mouse.y <= b0.y;
+            hit = pointerIn && regionHit(whole, *n, o.pinRadius, mouse.x, mouse.y);
             if (selected && link == NodeLink::Snapped) {
                 tag(list, ImVec2(a0.x + 4.0f, b0.y + 4.0f), n->node, p.text, withAlpha(p.ground, 0.85f));
             }
@@ -85,7 +90,7 @@ NotesOverlayResult drawNotesOverlay(ImDrawList* list, const CanvasRect& image, c
             list->AddCircleFilled(c, 2.5f, fill);
             numberDisc(list, ImVec2(c.x, c.y - o.pinRadius * 1.6f), o.pinRadius, number, fill, ring, textColour,
                        link == NodeLink::Removed);
-            hit = pointerIn && std::hypot(mouse.x - c.x, mouse.y - (c.y - o.pinRadius * 1.6f)) <= o.pinRadius + 2.0f;
+            hit = pointerIn && pinHit(whole, *n, o.pinRadius, mouse.x, mouse.y);
             if (selected && link != NodeLink::None) {
                 tag(list, ImVec2(c.x + o.pinRadius + 4.0f, c.y - o.pinRadius * 2.4f),
                     link == NodeLink::Snapped ? n->node : std::string("node removed"),
@@ -107,6 +112,9 @@ NotesOverlayResult drawNotesOverlay(ImDrawList* list, const CanvasRect& image, c
         if (hit) {
             out.hovered = n->id;
         }
+    }
+    if (o.visibleW > 0.0f) {
+        list->PopClipRect();
     }
     list->PopClipRect();
     if (!out.hovered.empty() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {

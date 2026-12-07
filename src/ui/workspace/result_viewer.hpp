@@ -46,6 +46,8 @@ public:
     // The notes' hook (see the top of this file).
     std::function<void(ImDrawList&, const ViewerPane&)> overlay;
     std::function<bool()> claimsInput;
+    // Drawn at the end of the toolbar's last line: the notes' Note button (ADR-2360 amendment).
+    std::function<void()> toolbarExtra;
 
     [[nodiscard]] ViewerState& state() { return state_; }
     [[nodiscard]] const ViewerState& state() const { return state_; }

@@ -116,6 +116,10 @@ void ResultViewer::drawToolbar(const std::vector<ResultGroup>& groups, float wid
     }
     ImGui::SameLine();
     picker("##b", "B", groups, state_.b, false);
+    if (toolbarExtra) {
+        ImGui::SameLine();
+        toolbarExtra();
+    }
 }
 
 void ResultViewer::drawPane(ImDrawList& dl, const ViewRect& pane, const ViewRect& visible, const ResultCard* card,

@@ -170,6 +170,7 @@ private:
     ResultViewer viewer_;
     ReviewDriver reviewDriver_;
     std::optional<ViewMode> captureMode_; // `--capture-ui-open create-viewer:<mode>`, applied once the pair is chosen
+    bool scriptNoteViewer_ = false; // a capture: pin notes on the pictures the viewer shows
     bool scriptNoteResult_ = false; // a capture: open the newest result and pin on it
 
     // The thread's row heights, by row key, at the width they were measured (or estimated) at.

@@ -6,6 +6,7 @@
 #include "ui/kit/widgets.hpp"
 #include "ui/session/tool_ids.gen.hpp"
 #include "ui/theme.hpp"
+#include "ui/workspace/notes_viewer_logic.hpp"
 
 #include <fmt/format.h>
 
@@ -59,6 +60,8 @@ void NotesController::reset() {
     editing_.clear();
     pickAsked_ = false;
     viewportTool_.active = false;
+    paneTool_.active = false;
+    paneOwner_ = 0;
 }
 
 void NotesController::update() {
@@ -85,11 +88,12 @@ void NotesController::update() {
 
 // ---- composing ---------------------------------------------------------------------------------------------------------
 
-void NotesController::beginCompose(NoteDraft draft, Surface surface, ImVec2 at) {
+void NotesController::beginCompose(NoteDraft draft, Surface surface, ImVec2 at, const ResultView* target) {
     Compose c;
     c.draft = std::move(draft);
     c.surface = surface;
     c.at = at;
+    c.target = target != nullptr ? *target : result_;
     compose_ = std::move(c);
     if (compose_->draft.kind == "time") {
         return;
@@ -112,20 +116,23 @@ void NotesController::startResultPick() {
     if (!compose_ || client == nullptr) {
         return;
     }
-    if (!result_.time) {
+    const ResultView& target = compose_->target;
+    if (!target.time) {
         compose_->pickWhy = "This result does not say which moment it shows, so the note is not snapped.";
         return;
     }
     float aspect = 16.0f / 9.0f;
-    if (images != nullptr && !result_.file.empty()) {
-        const kit::ImageCache::Image img = images->get(result_.file, result_.sha);
+    if (target.aspect > 0.0) {
+        aspect = static_cast<float>(target.aspect);
+    } else if (images != nullptr && !target.file.empty()) {
+        const kit::ImageCache::Image img = images->get(target.file, target.sha);
         if (img.sourceWidth > 0 && img.sourceHeight > 0) {
             aspect = static_cast<float>(img.sourceWidth) / static_cast<float>(img.sourceHeight);
         }
     }
     compose_->pickPending = true;
     compose_->probe = client->call(session::tool::render_probe,
-                                   nlohmann::json{{"time", *result_.time}, {"aspect", aspect}, {"limit", 200}});
+                                   nlohmann::json{{"time", *target.time}, {"aspect", aspect}, {"limit", 200}});
 }
 
 void NotesController::viewportPicked(const std::string& node, bool hit) {
@@ -565,7 +572,7 @@ void NotesController::drawMarks(ImDrawList* list, const CanvasRect& picture, con
     (void)drawNotesOverlay(list, picture, mine, model->notes(), o);
 }
 
-void NotesController::openResult(const ResultCard& card) {
+NotesController::ResultView NotesController::viewFor(const ResultCard& card) {
     ResultView v;
     v.open = true;
     v.job = card.job;
@@ -579,9 +586,83 @@ void NotesController::openResult(const ResultCard& card) {
         const nlohmann::json doc = nlohmann::json::parse(in, nullptr, false);
         v.time = momentFromManifest(doc, std::nullopt);
     }
-    result_ = std::move(v);
+    return v;
+}
+
+void NotesController::openResult(const ResultCard& card) {
+    result_ = viewFor(card);
     resultTool_.active = true;
     compose_.reset();
+}
+
+// ---- the result viewer ------------------------------------------------------------------------------------------------
+
+void NotesController::drawViewerToolbar() {
+    const bool on = paneTool_.active;
+    if (on) {
+        ImGui::PushStyleColor(ImGuiCol_Button, palette().accent);
+        ImGui::PushStyleColor(ImGuiCol_Text, palette().ground);
+    }
+    if (ImGui::Button("Note")) {
+        paneTool_.active = !on;
+        paneOwner_ = 0;
+    }
+    if (on) {
+        ImGui::PopStyleColor(2);
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Click a picture to pin a note, drag to box one. Notes stay on the picture's own detail through "
+                          "zoom, pan, wipe and side by side.");
+    }
+}
+
+void NotesController::drawViewerPane(ImDrawList& dl, const ViewerPane& pane) {
+    if (model == nullptr || pane.card == nullptr || !pane.ready) {
+        return;
+    }
+    const ResultCard& card = *pane.card;
+    const CanvasRect rect{pane.image.x, pane.image.y, pane.image.w, pane.image.h, false};
+    const ImVec2 m = ImGui::GetIO().MousePos;
+    // The tool: a gesture belongs to the pane it started on, so the other pane's call leaves it alone.
+    if (paneTool_.active && (paneOwner_ == 0 || paneOwner_ == pane.role)) {
+        const bool over = !compose_ && ImGui::IsWindowHovered() && pointerOnPicture(pane.pane, pane.image, m.x, m.y);
+        ResultView target = viewFor(card);
+        if (pane.sourceWidth > 0 && pane.sourceHeight > 0) {
+            target.aspect = static_cast<double>(pane.sourceWidth) / static_cast<double>(pane.sourceHeight);
+        }
+        if (auto draft = paneTool_.update(rect, over, "result", target.time)) {
+            // The release may be off the picture's visible part; the draft is clamped to the picture.
+            draft->outputJob = target.job;
+            draft->outputFile = target.file;
+            draft->outputSha = target.sha;
+            draft->outputCurrent = target.current;
+            beginCompose(std::move(*draft), Surface::Pane, ImVec2(m.x + 12.0f, m.y + 12.0f), &target);
+        }
+        paneOwner_ = paneTool_.dragging() ? pane.role : char(0);
+    }
+    std::vector<const Note*> mine;
+    for (const Note* n : shown()) {
+        if (onResult(*n, card.job)) {
+            mine.push_back(n);
+        }
+    }
+    NotesOverlayOptions o;
+    o.window = 1e12;
+    o.selectedId = selected_;
+    o.nodeExists = host.nodeExists;
+    o.interactive = !paneTool_.dragging() && !compose_ && ImGui::IsWindowHovered();
+    o.visibleX = pane.pane.x;
+    o.visibleY = pane.pane.y;
+    o.visibleW = pane.pane.w;
+    o.visibleH = pane.pane.h;
+    const NotesOverlayResult r = drawNotesOverlay(&dl, rect, mine, model->notes(), o);
+    if (!r.clicked.empty() && !paneTool_.dragging()) {
+        selected_ = r.clicked;
+    }
+}
+
+void NotesController::drawViewerCompose() {
+    (void)drawCompose(Surface::Pane);
 }
 
 void NotesController::drawResultWindow() {
@@ -690,6 +771,25 @@ void NotesController::scriptGesture(double x0, double y0, double x1, double y1, 
         compose_->script = true;
         compose_->scriptText = text;
         finishScript(); // nothing to wait for when the pick could not start
+    }
+}
+
+void NotesController::scriptPaneGesture(const ResultCard& card, double x0, double y0, double x1, double y1,
+                                        const std::string& text) {
+    if (model == nullptr) {
+        return;
+    }
+    const ResultView target = viewFor(card);
+    NoteDraft d = draftFromGesture(x0, y0, x1, y1, 0.01, "result", target.time);
+    d.outputJob = target.job;
+    d.outputFile = target.file;
+    d.outputSha = target.sha;
+    d.outputCurrent = target.current;
+    beginCompose(std::move(d), Surface::Pane, ImVec2(0, 0), &target);
+    if (compose_) {
+        compose_->script = true;
+        compose_->scriptText = text;
+        finishScript();
     }
 }
 
