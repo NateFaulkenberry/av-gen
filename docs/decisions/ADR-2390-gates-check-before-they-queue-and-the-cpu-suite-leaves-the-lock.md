@@ -87,3 +87,20 @@ with the mechanism "not established". The CPU suite was 47 minutes of every hold
 - An engine gate stops re-running main's GPU suite (about 63 minutes) and main's render arms.
 - A record is a claim about one binary on one Mac; the key includes the commit, build type, compiler, `AVGEN_*` switches,
   macOS, CPU and GPU model.
+
+## Amendment (2026-12-07): the unlocked suite waits for a slot and for the load
+
+On 2026-12-07 about a dozen agents ran unlocked sharded suites and builds at once: the load average reached 76 to 135 on
+12 cores. Wall-clock cases failed that passed alone 3 out of 3, every run took about twice as long, and each false
+failure cost a re-run. An overloaded machine does not finish more work; it finishes the same work later and less reliably.
+
+- `cpu-suite.sh unlocked` now sources `tools/gate/cpu-throttle.sh` first. At most 2 unlocked suites run machine-wide
+  (`AVGEN_CPU_SUITE_SLOTS`); a slot is a directory under `/tmp/avgen-cpu-slots` made with `mkdir` and holding its owner's
+  pid, and a dead owner's slot is reclaimed. With its slot, a run waits while the 1-minute load average is above the core
+  count (`AVGEN_CPU_LOAD_MAX`).
+- A run that has waited 60 minutes for the load (`AVGEN_CPU_WAIT_MAX_MIN`) goes ahead and prints a warning: a busy machine
+  delays a gate but never starves it, and a wall-clock failure in such a run is re-run alone before it is believed.
+- `AVGEN_CPU_THROTTLE=0` turns both rules off. The `locked` mode is unchanged: the GPU lock already serialises it.
+- A gate's wait shows in its log as `cpu-throttle:` lines. The rule reaches a branch when it is rebased onto this commit;
+  older worktrees run their own copy of the script.
+- Checked by `tests/tools/test_cpu_throttle.sh` ("[gate][cputhrottle]").
