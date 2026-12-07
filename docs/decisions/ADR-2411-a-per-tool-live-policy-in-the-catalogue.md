@@ -44,11 +44,9 @@ controls). E5 (ADR-2412) puts the assistant under the policy.
 
 ## Merge notes
 
-Two branches that were not on main when this landed touch the same code:
-
-- `eng/e1-project-patch` (ADR-2397) changes the signature to `livePolicyRefusal(tool, const json* args)` and adds a
-  `document.patch {document: project}` refusal that applies to Studio's own sessions too. Keep its argument-dependent rule
-  ahead of the tier check.
+- ADR-2397 (E1) landed first. Its `document.patch {document: project}` refusal depends on the arguments, so it stays
+  ahead of the tier check in `Session::livePolicyRefusal(tool, args, showApproved)` and has no exemption (Studio's own
+  sessions and an approval included).
 - `eng/single-key-e40` (ADR-2409) adds `sequencer.move_key` and `sequencer.delete_key` to the deleted
   `kLiveRefusedByName`. Give both `LiveShow::Never` (with a `liveShowWhy`) where they are registered, and add them to
   `kHeldDuringShow` in `tests/unit/test_api_live_policy.cpp`.
