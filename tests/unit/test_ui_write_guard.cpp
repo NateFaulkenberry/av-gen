@@ -103,7 +103,7 @@ TEST_CASE("Paused and held keep the writer (their transaction is open); a plan w
         CHECK(st::decide(s, deciding).allowed); // nothing has changed yet
     }
     CHECK(st::writerRefusal(paused).find("paused") != std::string::npos);
-    CHECK(st::writerRefusal(held).find("holding") != std::string::npos);
+    CHECK(st::writerRefusal(held).find("waiting for you") != std::string::npos);
     CHECK(st::writerRefusal(deciding).empty());
 }
 
