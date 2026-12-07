@@ -30,6 +30,9 @@ struct NotesOverlayOptions {
     std::function<bool(const std::string&)> nodeExists; // null: every node exists
     bool interactive = true; // hit-test the pointer and report the hovered note
     float pinRadius = 11.0f;
+    // The part of the picture that is showing (the result viewer, zoomed: the pane), screen points; w == 0: all of it.
+    // Drawing is clipped to it and only the pointer inside it can hit a note.
+    float visibleX = 0.0f, visibleY = 0.0f, visibleW = 0.0f, visibleH = 0.0f;
 };
 
 struct NotesOverlayResult {

@@ -325,6 +325,10 @@ constexpr std::string_view kExamples[] = {
 CreateWorkspace::CreateWorkspace(std::string runToken) : model_(std::move(runToken)) {
     // The notes read Studio through this workspace's own hooks, at the time they are used (the host sets them later).
     notes_.model = &model_;
+    // The result viewer draws the notes over its panes (ADR-2360 amendment).
+    viewer_.overlay = [this](ImDrawList& dl, const ViewerPane& pane) { notes_.drawViewerPane(dl, pane); };
+    viewer_.claimsInput = [this] { return notes_.viewerClaimsInput(); };
+    viewer_.toolbarExtra = [this] { notes_.drawViewerToolbar(); };
     NotesHost& h = notes_.host;
     h.nodeExists = [this](const std::string& node) { return !nodeExists || nodeExists(node); };
     h.openInInspect = [this](const std::string& node) {
@@ -561,6 +565,10 @@ bool CreateWorkspace::captureOpen(const std::string& what) {
         }
         return false;
     }
+    if (what == "create-note-viewer") { // C1: pin notes on the pictures the viewer shows (A, and B when there is one)
+        scriptNoteViewer_ = true;
+        return true;
+    }
     if (what == "create-note-result") { // C1: open the newest result's picture and pin a note on it
         scriptNoteResult_ = true;
         return true;
@@ -632,6 +640,25 @@ void CreateWorkspace::update() {
     refreshResults(std::chrono::steady_clock::now());
     if (client != nullptr && store != nullptr) {
         reviewDriver_.tick(model_, *client, *store, now); // C1: the review set's renders, for a finished iteration
+    }
+    if (scriptNoteViewer_ && outputsKnown_ && !notes_.composing() && !viewer_.state().a.empty()) {
+        const std::vector<ResultCard> cards = parseOutputs(outputs_);
+        const auto find = [&](const std::string& job) -> const ResultCard* {
+            for (const ResultCard& c : cards) {
+                if (c.job == job) {
+                    return &c;
+                }
+            }
+            return nullptr;
+        };
+        if (const ResultCard* a = find(viewer_.state().a)) {
+            notes_.scriptPaneGesture(*a, 0.62, 0.45, 0.62, 0.45, "the sky is too white here");
+            notes_.scriptPaneGesture(*a, 0.15, 0.55, 0.40, 0.85, "this shape should flare on the kick");
+        }
+        if (const ResultCard* b = find(viewer_.state().b)) {
+            notes_.scriptPaneGesture(*b, 0.70, 0.30, 0.70, 0.30, "warmer than the last pass");
+        }
+        scriptNoteViewer_ = false;
     }
     if (scriptNoteResult_ && outputsKnown_ && !notes_.composing()) {
         if (const std::vector<ResultCard> cards = parseOutputs(outputs_); !cards.empty()) {
@@ -1435,6 +1462,7 @@ void CreateWorkspace::drawResults() {
             note = model_.review().whyNoReview(newest->id, ReviewDriver::factsOf(*store), model_.log());
         }
         viewer_.draw(everything, ImVec2(0.0f, viewerH), note);
+        notes_.drawViewerCompose();
         if (captureMode_ && viewer_.state().mode != *captureMode_ && !viewer_.state().b.empty()) {
             setMode(viewer_.state(), *captureMode_);
             captureMode_.reset();
