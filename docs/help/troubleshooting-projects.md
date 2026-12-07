@@ -54,16 +54,11 @@ arrangement"*. **View ▸ Restore Default Layout** does the same thing immediate
 Reported as a warning; the editor starts anyway, arranged the way it ships. Refusing to start over
 a preferences file would be a worse answer.
 
-## An asset is not in the Assets panel
+## An asset is not listed in Inspect
 
-The scan recognises files by extension, and by the `format` field for JSON: `.gltf`/`.glb` as
-models, `.hdr`/`.exr` as environments, `.wgsl`/`.fs`/`.frag` as shaders,
-`.wav`/`.mp3`/`.flac`/`.aiff`/`.m4a` as audio, and `avgen-project`, `avgen-scene`, `avgen-graph`,
-`avgen-preset` JSON documents as themselves. Anything else is skipped rather than listed.
-
-It scans recursively to four levels, skipping anything beginning with a dot and anything named
-`build`. **It scans the examples directories**, which is also what `AVGEN_EXAMPLES_DIR` points at —
-so that variable controls the asset browser too. Press **Rescan** after adding files.
+**Inspect > Assets** lists the assets the open project's asset roots resolve. If one is missing, check that its
+file is under a root the project names, then press **Rescan** (it re-reads the roots). A file the project has never
+referenced and that is outside every root is not listed.
 
 ## Text layers do not draw
 

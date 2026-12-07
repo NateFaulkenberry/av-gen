@@ -69,7 +69,7 @@ TEST_CASE("No new literal colour bypasses the theme: the allowlist only shrinks"
     // goes DOWN, lower it here; it may never go up. Phase G takes every row to zero. theme.cpp and theme.hpp are where
     // colours become ImGui values, and kit/tokens.cpp is where they are defined.
     const std::map<std::string, int> allowed = {
-        {"ai_panel.cpp", 14},       {"control_panel.cpp", 52}, {"graph_editor.cpp", 30},
+        {"control_panel.cpp", 52}, {"graph_editor.cpp", 30},
         {"help_panel.cpp", 1},      {"lights_panel.cpp", 1},   {"live_panel.cpp", 13},
         {"sequence_panel.cpp", 18}, {"settings_panel.cpp", 4}, {"transport_bar.cpp", 2},
         {"viewport_overlay.cpp", 41}, {"world_builder_panel.cpp", 4}, {"world_edit_panel.cpp", 28},

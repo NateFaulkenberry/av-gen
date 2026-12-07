@@ -107,6 +107,7 @@ std::vector<Command> studioCommands() {
         c.category = "Advanced panel";
         c.section = 3;
         c.help = std::string(p.hint);
+        c.whyItStays = std::string(p.whyItStays); // G-2: the reason it is still an Advanced panel
         out.push_back(std::move(c));
     }
     add({"view.restore_layout", "Restore Default Layout", "View", 4, {}, false,

@@ -612,7 +612,6 @@ void ControlPanel::drawPanels(app::Engine& engine, const FrameStats& stats) {
 
     panel("World Builder", ImVec2(400, 620), [&] { drawWorldBuilderWindow(engine); });
     panel("Edit", ImVec2(400, 640), [&] { drawEditWindow(engine); });
-    panel("Assets", ImVec2(520, 420), [&] { drawAssetsWindow(); });
     panel("World", ImVec2(460, 520), [&] { drawWorldWindow(engine); });
     panel("Parameters", ImVec2(420, 360), [&] { drawParameters(engine); });
     panel("Composition", ImVec2(460, 640), [&] { composition.draw(engine); });
@@ -661,9 +660,7 @@ void ControlPanel::drawPanels(app::Engine& engine, const FrameStats& stats) {
         }
         ImGui::End();
     }
-    panel("AI", ImVec2(460, 620), [&] { ai.draw(engine); }, false); // Stop lives here
     panel("Director", ImVec2(520, 640), [&] { director.draw(engine); }, false);
-    panel("Settings", ImVec2(560, 520), [&] { settings.draw(engine); }, false);
 }
 
 void ControlPanel::drawGraphWindow(app::Engine& engine) {
@@ -1343,116 +1340,6 @@ void ControlPanel::drawCanvasActivity(app::Engine& engine, const CanvasRect& rec
 
 void ControlPanel::drawEditWindow(app::Engine& engine) {
     editPanel.draw(engine, editor, worldBuilder.library());
-}
-
-void ControlPanel::drawAssetsWindow() {
-    if (ImGui::Button("Rescan") && onRescanAssets) {
-        onRescanAssets();
-    }
-    ImGui::SameLine();
-    ImGui::TextDisabled("%zu catalog asset(s)", catalogAssets.size());
-    ImGui::SameLine();
-    const char* kinds[] = {"all", "project", "scene", "graph", "preset", "model", "environment", "shader", "audio"};
-    ImGui::SetNextItemWidth(140.0f);
-    ImGui::Combo("kind", &assetKind_, kinds, IM_ARRAYSIZE(kinds));
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(200.0f);
-    ImGui::InputText("search", assetSearch_, sizeof(assetSearch_));
-    const app::AssetKind kind = assetKind_ == 0 ? app::AssetKind::Unknown : static_cast<app::AssetKind>(assetKind_ - 1);
-    const auto shown = app::filterAssets(assets, kind, assetSearch_);
-    ImGui::TextDisabled("%zu of %zu", shown.size(), assets.size());
-    ImGui::Separator();
-    if (ImGui::BeginTable("assets", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable)) {
-        // All three text columns stretch, and the name stretches hardest. With "kind" and
-        // "category" fixed at 90 and 120 the two of them plus the thumbnail claimed 260 points, and
-        // the name -- the only column that identifies the row -- got whatever was left. Docked in
-        // the left column at 1440x900 that was about two characters: the list read "el / be / be /
-        // Ca", and its header was an ellipsis. Proportional, the name keeps the largest share at
-        // every width, and the columns stay draggable for anyone who wants a different split.
-        ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch, 3.0f);
-        ImGui::TableSetupColumn("kind", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-        ImGui::TableSetupColumn("category", ImGuiTableColumnFlags_WidthStretch, 1.4f);
-        ImGui::TableSetupColumn("thumb", ImGuiTableColumnFlags_WidthFixed, 50.0f);
-        ImGui::TableHeadersRow();
-        for (const app::AssetEntry* a : shown) {
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            ImGui::PushID(a->path.string().c_str());
-            if (ImGui::Selectable(a->name.c_str(), false, ImGuiSelectableFlags_SpanAllColumns) && onOpenAsset) {
-                onOpenAsset(*a);
-            }
-            if (ImGui::IsItemHovered()) {
-                // The row is a thing you click to open, so it says so with the pointer as well as
-                // with a tooltip.
-                setHoverCursor(ImGuiMouseCursor_Hand);
-                if (!a->description.empty()) {
-                    tooltip("%s\n%s", a->description.c_str(), a->path.string().c_str());
-                }
-            }
-            // ---- the asset row's menu (the addendum's section 5) ---------------------------
-            //
-            // Short, because this browser is short: `scanAssets`/`filterAssets` and the host's
-            // `onOpenAsset`/`onRescanAssets` are the entire asset API. There is no rename, no
-            // duplicate, no import and no remove anywhere in `src/` -- the browser reads a
-            // directory and opens what is in it -- so none of those are offered. A menu of six
-            // greyed-out rows would communicate less than a menu of three live ones.
-            if (ContextMenu menu("##assetmenu"); menu) {
-                menuSubject(a->name);
-                if (menuAction("Open", nullptr, onOpenAsset != nullptr) && onOpenAsset) {
-                    onOpenAsset(*a);
-                }
-                if (menuAction("Show in Finder")) {
-                    // The containing folder, not the file: opening the file itself would hand it
-                    // to whatever application claims the extension, which for a `.json` is a text
-                    // editor and is not what "reveal" means.
-                    const std::string url = "file://" + a->path.parent_path().string();
-                    static_cast<void>(SDL_OpenURL(url.c_str()));
-                }
-                if (menuAction("Copy path")) {
-                    ImGui::SetClipboardText(a->path.string().c_str());
-                }
-                ImGui::Separator();
-                if (menuAction("Rescan assets", nullptr, onRescanAssets != nullptr) && onRescanAssets) {
-                    onRescanAssets();
-                }
-            }
-            ImGui::PopID();
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(app::assetKindName(a->kind));
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(a->category.c_str());
-            ImGui::TableNextColumn();
-            ImGui::TextDisabled("%s", a->thumbnail.empty() ? "-" : "png");
-        }
-        ImGui::EndTable();
-    }
-    if (!catalogAssets.empty() && ImGui::TreeNodeEx("Ownership catalog", ImGuiTreeNodeFlags_DefaultOpen)) {
-        const char* sources[] = {"all sources", "project", "built-in"};
-        const char* types[] = {"all types", "model", "environment", "texture", "audio", "scene"};
-        ImGui::SetNextItemWidth(130.0f);
-        ImGui::Combo("##catalog-source", &catalogSource_, sources, IM_ARRAYSIZE(sources));
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(130.0f);
-        ImGui::Combo("##catalog-type", &catalogType_, types, IM_ARRAYSIZE(types));
-        ImGui::SameLine();
-        ImGui::TextDisabled("stable IDs");
-        for (const auto& asset : catalogAssets) {
-            const bool project = asset.source == assets::AssetSource::Project;
-            const char* sourceName = assets::assetSourceName(asset.source);
-            if (catalogSource_ == 1 && !project) continue;
-            if (catalogSource_ == 2 && project) continue;
-            if (catalogType_ > 0 && asset.type != types[catalogType_]) continue;
-            if (assetSearch_[0] != '\0') {
-                const std::string haystack = asset.name + " " + asset.id + " " + asset.type;
-                if (haystack.find(assetSearch_) == std::string::npos) continue;
-            }
-            bulletWrapped("[%s] %s  %s", sourceName, asset.name.c_str(), asset.type.c_str());
-            if (ImGui::IsItemHovered()) {
-                tooltip("%s\n%s", asset.id.c_str(), asset.path.string().c_str());
-            }
-        }
-        ImGui::TreePop();
-    }
 }
 
 void ControlPanel::drawWorldWindow(app::Engine& engine) {

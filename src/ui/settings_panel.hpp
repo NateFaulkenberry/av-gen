@@ -63,7 +63,7 @@ public:
     std::string defaultProjectsFolder; // shown when the setting is empty
 
     void draw(app::Engine& engine);
-    // Opens the panel on a section. The AI panel's "Open Settings" button calls this.
+    // Opens the panel on a section. Create's "Open Settings" button and the account menu call this.
     void show(Section section) { section_ = section; }
 
 private:

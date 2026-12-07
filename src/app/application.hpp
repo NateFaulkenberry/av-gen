@@ -59,6 +59,7 @@
 #include "ui/shell/shell.hpp"
 #include "ui/shell/usage_meter_logic.hpp"
 #include "ui/workspace/create_workspace.hpp"
+#include "ui/workspace/render_workspace.hpp"
 #include "ui/inspect/inspect_workspace.hpp"
 #include "share/texture_share.hpp"
 
@@ -793,6 +794,10 @@ private:
     // ADR-2365..2368 (A3, D1): the Inspect workspace, on the operator's client. Reset before the client it calls through.
     std::unique_ptr<ui::inspect::InspectWorkspace> inspect_;
     void initInspectWorkspace();
+    // ADR-2398 (E-11): the Render workspace, on the operator's client. Reset before the client it calls through.
+    std::unique_ptr<ui::workspace::RenderWorkspace> render_;
+    void initRenderWorkspace();
+    void serviceRenderCapture(); // --capture-ui-open render-start:<start>:<end>
     // ADR-2365: Inspect never writes to the project; while it is the current workspace the world editor is read-only
     // and the viewport's navigation never reaches the film's camera.
     [[nodiscard]] bool inspectReadOnly() const;

@@ -8,7 +8,7 @@ audience: expert
 tags: panels, reference, interface
 keywords: what does this panel do; panel list; where is the parameter panel; world builder; graph editor; where are the effects; add effect; world effects
 related: start/interface, modulation/parameters, sequencer/overview, rendering/offline-render
-features: panel.world-builder, panel.assets, panel.world, panel.parameters, panel.composition, panel.sequence, panel.render, panel.control, panel.analysis, panel.modulation, panel.graph
+features: panel.world-builder, panel.world, panel.parameters, panel.composition, panel.sequence, panel.render, panel.control, panel.analysis, panel.modulation, panel.graph
 ---
 
 # Panel Reference
@@ -19,12 +19,6 @@ Every panel is toggled from the **View** menu. The region is where the default l
 
 The recipe, **Generate World**, asset placement and the job monitor. Composing a world happens on a
 worker thread and is installed on the main thread when it finishes.
-
-## Assets — left
-
-Everything the asset scan found, by kind, with a kind filter and a search box. It scans the
-examples directories recursively to four levels. **Rescan** re-runs it. See
-[Projects and assets](help://troubleshooting/projects-and-assets).
 
 ## World — right
 

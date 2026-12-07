@@ -78,6 +78,9 @@ struct EditorPanel {
     DockRegion region = DockRegion::Floating;
     bool openByDefault = false;
     std::string_view hint; // one line of tooltip in the View menu; may be empty
+    // G-2 (ADR-2398): why the panel is still an Advanced panel, in one sentence a person can read: what it does that
+    // nothing else in Studio does yet. Shown in the View menu's tooltip and the palette. Every panel has one (a test).
+    std::string_view whyItStays;
 };
 
 // Every panel the shell knows about, in menu order.

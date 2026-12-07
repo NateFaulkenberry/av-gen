@@ -183,7 +183,7 @@ not be created.
 | `AVGEN_PREFS_DIR` | Studio's preferences folder instead of the per-user one (made if missing): the Recent list, the layout, the window's dock tree, the settings, the MIDI rig and the assistant's `projects/` folder. Every scripted, captured or test run of the app sets it, so it never changes your own. A folder that cannot be made means no preferences at all, never your own |
 | `AVGEN_AGENT` | `serve`, `call`, `--render`, `--queue` and Studio's Render panel: the name a render job writes into the machine GPU lock's `holder` file (else `avgen-<pid>`), as `tools/gpu-lock.sh` does |
 | `AVGEN_GPU_LOCK_TIMEOUT` | `serve`, `call`, `--render`, `--queue` and Studio's Render panel: seconds a render job waits for the machine GPU lock before it fails `BUSY` (default 3600, as `tools/gpu-lock.sh`) |
-| `AVGEN_EXAMPLES_DIR` | prepended to the examples search path — **and to the asset browser's scan roots** |
+| `AVGEN_EXAMPLES_DIR` | prepended to the examples search path |
 | `AVGEN_NAV_CACHE` | where built navigation meshes are cached, keyed by a hash of the geometry and the settings (ADR-2221; default `~/Library/Caches/avgen/navmesh`). Deleting the directory only costs the next build |
 | `AVGEN_FAKE_CLAUDE` | `--ai-script` only: the test build's stand-in for Claude Code that plays the script (default: `tests/avgen_fake_claude` in the build folder). It needs no account and sends nothing anywhere |
 | `AVGEN_HELP_DIR` | where this Help system looks for its content first |

@@ -77,6 +77,8 @@ struct Command {
     bool liveSafe = false;
     std::function<void()> run; // empty: declared but not bound yet (its gate is Disabled "not available")
     std::string help; // one line for the palette
+    // G-2 (ADR-2398): for an Advanced panel, why it is still one. The View menu's tooltip and the palette show it.
+    std::string whyItStays;
     // ADR-2294: where the menu bar shows it. `menu` is the top-level menu ("File"), empty for a palette-only command;
     // a change of `section` within a menu draws a separator.
     std::string menu;

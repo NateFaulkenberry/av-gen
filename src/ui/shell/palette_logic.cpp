@@ -123,6 +123,7 @@ std::vector<PaletteItem> paletteItems(std::string_view raw, const PaletteSources
             item.id = c->id;
             item.label = title;
             item.detail = c->category;
+            item.whyItStays = c->whyItStays;
             item.keys = c->keysLabel();
             item.gate = src.commands->gateOf(*c, src.gates);
             if (!item.gate.visible()) {
