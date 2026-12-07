@@ -327,7 +327,27 @@ void SnapshotTransactionSink::begin(const std::string& label) {
     log::info("ai: transaction '{}' opened ({})", label, openId_);
 }
 
+void SnapshotTransactionSink::beginValues(const std::string& label, const std::vector<std::string>& paths) {
+    if (engine_ == nullptr) {
+        return;
+    }
+    // ADR-2409: no document capture, no snapshot id: a few hundred bytes for the named parameters.
+    openId_.clear();
+    valuesBefore_.clear();
+    for (const std::string& path : paths) {
+        if (const params::IParameter* p = engine_->params().find(path); p != nullptr) {
+            std::vector<float> components(p->componentCount());
+            for (std::size_t i = 0; i < components.size(); ++i) {
+                components[i] = p->baseComponent(i);
+            }
+            valuesBefore_[path] = std::move(components);
+        }
+    }
+    log::info("ai: values transaction '{}' opened ({} parameter(s))", label, valuesBefore_.size());
+}
+
 void SnapshotTransactionSink::commit(const std::string& label) {
+    valuesBefore_.clear();
     // Nothing to do but let go of the rollback point: the changes are already in the engine, and
     // the snapshot stays in the store so `project.restore_snapshot` can still reach it.
     log::info("ai: transaction '{}' committed (rollback point {})", label,
@@ -336,6 +356,18 @@ void SnapshotTransactionSink::commit(const std::string& label) {
 }
 
 void SnapshotTransactionSink::abort() {
+    if (engine_ != nullptr && !valuesBefore_.empty()) {
+        for (const auto& [path, components] : valuesBefore_) {
+            if (params::IParameter* p = engine_->params().find(path); p != nullptr) {
+                for (std::size_t i = 0; i < components.size() && i < p->componentCount(); ++i) {
+                    p->setBaseComponent(i, components[i]);
+                }
+            }
+        }
+        log::info("ai: rolled back {} value(s)", valuesBefore_.size());
+        valuesBefore_.clear();
+        return;
+    }
     if (engine_ == nullptr || store_ == nullptr || openId_.empty()) {
         return;
     }
@@ -354,6 +386,11 @@ void SnapshotTransactionSink::abort() {
 Transaction::Transaction(TransactionSink& sink, std::string label)
     : sink_(&sink), label_(std::move(label)) {
     sink_->begin(label_);
+}
+
+Transaction::Transaction(TransactionSink& sink, std::string label, const std::vector<std::string>& valuePaths)
+    : sink_(&sink), label_(std::move(label)) {
+    sink_->beginValues(label_, valuePaths);
 }
 
 Transaction::~Transaction() {

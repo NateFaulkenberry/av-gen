@@ -65,6 +65,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -369,7 +370,10 @@ public:
     void close();
 
     // ---- what the session tools call (host thread, inside a call) ----
-    [[nodiscard]] ai::ToolResult beginTransaction(const std::string& label);
+    // `scope` "document" (the default) holds the whole document; "values" (ADR-2409, E40) holds only the base values of
+    // `valuePaths`, and refuses any call that writes anything else.
+    [[nodiscard]] ai::ToolResult beginTransaction(const std::string& label, const std::string& scope = "document",
+                                                  const std::vector<std::string>& valuePaths = {});
     [[nodiscard]] ai::ToolResult commitTransaction(const std::string& id);
     [[nodiscard]] ai::ToolResult rollbackTransaction(const std::string& id);
     [[nodiscard]] ai::ToolResult transactionStatus(const std::string& id) const;
@@ -391,6 +395,10 @@ private:
         std::string label;
         std::unique_ptr<ai::Transaction> txn;
         nlohmann::json before; // the captured document at begin, for `affected` (ADR-2174)
+        // ADR-2409: a values transaction holds these instead of `before`: the named parameters' bases at begin.
+        bool valuesScope = false;
+        std::vector<std::string> valuePaths;
+        std::map<std::string, std::vector<float>> valuesBefore;
         // ADR-2174: the jobs started inside it -- the outputs a rollback leaves showing a state that no longer exists.
         // Filled when jobs carry session-unique ids (API level 3, phase B); empty until then.
         std::vector<std::string> jobs;

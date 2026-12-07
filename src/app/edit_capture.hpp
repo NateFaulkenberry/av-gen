@@ -71,6 +71,9 @@ class EditCapture {
 public:
     // Snapshots every domain. Calling it again restarts the capture.
     void begin(Engine& engine);
+    // ADR-2409 (E40): measures only the parameter bases of `paths`, so a slider gesture's begin and commit cost
+    // O(paths), not O(document). `finish` then returns a command holding only those parameters' changes.
+    void beginValues(Engine& engine, const std::vector<std::string>& paths);
     // The command that takes the engine from the `begin` state to now, already applied (push it;
     // do not replay it). Empty when nothing changed. Closes the capture.
     [[nodiscard]] ui::EditCommand finish(Engine& engine, std::string label);
@@ -83,6 +86,7 @@ public:
 
 private:
     bool open_ = false;
+    bool valuesOnly_ = false; // ADR-2409: `bases_` holds only the named paths and nothing else was captured
     std::unordered_map<std::string, std::vector<float>> bases_;
     seq::Sequence sequence_;
     nlohmann::json sequenceJson_;

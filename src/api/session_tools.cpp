@@ -74,6 +74,7 @@ json transactionOutput() {
                            {"createdFiles", schema::array(schema::string("path"), "Files its calls created")},
                            {"rollbackPoint", anything("The snapshot id it restores on rollback, or null")},
                            {"backedBy", schema::string("What backs it: project snapshot, or undo history")},
+                           {"scope", schema::string("document, or values (ADR-2409)", {"document", "values"})},
                            {"affected", anything("commit and rollback: what changed, per resource -- "
                                                  "{domains, parameters {changed, added, removed}, routes {added, "
                                                  "removed, changed} [{source, target, component}], nodes {added, "
@@ -184,12 +185,31 @@ void registerSessionTools(ai::ToolRegistry& registry) {
         "refused. While it is open, a mutating call that does not name it is refused. A call that cannot be undone "
         "(project saves, imports) is refused inside it unless the call passes irreversible: accept, which makes the "
         "transaction partial.",
-        schema::object({{"label", schema::string("What the transaction is for; an undo menu shows it")}}),
+        schema::object({{"label", schema::string("What the transaction is for; an undo menu shows it")},
+                        {"scope", schema::string("document (default): a rollback restores the whole document, which "
+                                                 "costs tens of milliseconds on a large project. values: it holds "
+                                                 "only the base values of `parameters`, costs microseconds, and "
+                                                 "refuses any call but parameter.set and parameter.reset on those "
+                                                 "paths",
+                                                 {"document", "values"})},
+                        {"parameters", schema::array(schema::string("Canonical parameter path"),
+                                                     "scope values: the parameters it holds (required there)")}}),
         sessionAnnotations(false), transactionOutput(),
         [](const json& args, ai::ToolContext& ctx) -> ai::ToolResult {
             Session* session = ctx.session();
-            return session == nullptr ? noSession("transaction.begin")
-                                      : session->beginTransaction(args.value("label", std::string{}));
+            if (session == nullptr) {
+                return noSession("transaction.begin");
+            }
+            std::vector<std::string> paths;
+            if (args.contains("parameters") && args.at("parameters").is_array()) {
+                for (const json& p : args.at("parameters")) {
+                    if (p.is_string()) {
+                        paths.push_back(p.get<std::string>());
+                    }
+                }
+            }
+            return session->beginTransaction(args.value("label", std::string{}), args.value("scope", std::string("document")),
+                                             paths);
         });
 
     add(registry, "transaction.commit", "Commit a transaction",
