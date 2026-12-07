@@ -84,6 +84,7 @@ enum class RenderHistory : std::uint8_t { Seek, Play };
 // burst within its lifetime before it; a route on the burst or the rate counts). 0 for a scene with none.
 // `continuous` names the live systems that emit continuously (a rate, a standing burst, a route): their particles are
 // not seam-exact, because a spawn's pool slot -- which its seed hashes -- depends on the pool's whole history.
+struct EmissionIndex;
 struct ParticlePreRoll {
     std::uint64_t frames = 0;
     std::vector<std::string> continuous;
@@ -94,6 +95,8 @@ struct ParticlePreRoll {
         std::vector<const params::Track*> tracks;
     };
     std::vector<Exact> exact;
+    // The emission table the plan reads (built on first use; the walk-back asks it, it does not scan the tracks).
+    mutable std::shared_ptr<EmissionIndex> index;
     // The latest pre-roll start at or before `candidate` (seconds) from which every exact-tier system is exact: one on
     // which no exact system emits (a clock's first tick has dt = 0, so a rate owes nothing on it and a burst is born
     // without its first step of motion -- a render from 0 has neither problem on that frame, so the pre-roll must not

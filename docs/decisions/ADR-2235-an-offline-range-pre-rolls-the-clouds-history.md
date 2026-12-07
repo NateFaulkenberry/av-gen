@@ -188,3 +188,15 @@ The first frames now carry the history a render from 0 had.
 
 **Not covered here.**
 - The constant ~0.9% residual from the engine's seek≠play family. That is F, with Agent 4.
+
+**Amendment (settle fix, 2026-12-07): the planner reads a table, not the tracks.**
+- `ParticlePreRoll::settleStart` walks the start back one frame at a time. At each step it asked every exact system whether a track emits anywhere in the lifetime before it, by evaluating the track at every frame of that window. The cost was frames walked x lifetime frames x systems x tracks.
+- On Neon Dreams mid-song this did not finish: a `--range 45.8:45.8` sat for over an hour in `Track::evaluate`.
+- The planner now keeps one emission table per track (`EmissionIndex` in `render_job.cpp`):
+  - positive keys are sorted, so a pulse between two samples is still found;
+  - frame samples are a lattice of instants (`phase + j * step`), one per phase a window can start on, with a prefix sum of the positive samples;
+  - `onFrame`, `within` and `earliest` answer from them, and `particlePreRoll`'s own `earliestEmission` reads the same table.
+- The table is built lazily and grown in padded blocks, so a walk of N frames costs O(N x tracks) evaluates, plus O(log keys) per question.
+- The answers are the scan's, which `tests/rendering/test_particle_preroll_plan_gpu.cpp` checks against the scan kept as a reference (pulses between samples, on samples, stepped and linear tracks, random tracks, 24/30/60 fps).
+- It also checks that a Neon-Dreams-sized plan (88 systems, 3 minutes) settles in under a second.
+- One float detail: a window's samples are `phase + j * step`, not the scan's accumulated `x += step`, so the two can differ in the last bit of an instant (about 1e-13 s). That matters only for a key within that distance of a sample, where neither answer is more right.
