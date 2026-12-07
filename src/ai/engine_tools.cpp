@@ -4,6 +4,7 @@
 #include "api/open_for_write.hpp"
 #include "assets/asset_catalog.hpp"
 #include "assets/asset_registry.hpp"
+#include "assets/image.hpp"
 
 #include "ai/capabilities.hpp"
 #include "ai/tool_context.hpp"
@@ -84,7 +85,7 @@ std::string importTypeFor(const std::filesystem::path& path) {
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     if (ext == ".glb" || ext == ".gltf") return "models";
     if (ext == ".hdr" || ext == ".exr") return "environments";
-    if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".webp") return "textures";
+    if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga") return "textures";
     return {};
 }
 
@@ -877,7 +878,7 @@ json importSummarySchema() {
     return json{{"description",
                  "The engine's load of the file: {meshes, entities, materials, textures, lights, cameras, rigs, joints, "
                  "clips, triangles, bounds {min, max}, warnings, entityNames, materialNames, rigDetail [{name, joints}], "
-                 "clipDetail [{name, seconds, rig}]}; null for a texture or environment"}};
+                 "clipDetail [{name, seconds, rig}]}; for a texture or environment, what the decoder read: {width, height, channels, bitDepth, hdr, container}"}};
 }
 
 // ---- project files (ADR-2156, shared by asset.import and audio.import_stem, ADR-2158) --------------------------
@@ -904,6 +905,21 @@ std::optional<ToolResult> writeProjectManifest(ToolContext& ctx, const std::file
         ctx.noteCreatedFile(manifestFile, ToolContext::FileRole::ProjectDocument);
     }
     return std::nullopt;
+}
+
+// A glTF URI is percent-encoded ("my%20tex.png" names "my tex.png"); the loader decodes it, and so must the copy.
+std::string percentDecode(const std::string& in) {
+    std::string out;
+    for (std::size_t i = 0; i < in.size(); ++i) {
+        if (in[i] == '%' && i + 2 < in.size() + 0 && std::isxdigit(static_cast<unsigned char>(in[i + 1])) &&
+            std::isxdigit(static_cast<unsigned char>(in[i + 2]))) {
+            out += static_cast<char>(std::stoi(in.substr(i + 1, 2), nullptr, 16));
+            i += 2;
+        } else {
+            out += in[i];
+        }
+    }
+    return out;
 }
 
 // Every file written is reported to the session's compensation log, which deletes or restores it when the call
@@ -1054,8 +1070,9 @@ std::vector<std::pair<std::filesystem::path, std::filesystem::path>> folderCopie
 // `ext` with its dot, any case: what asset.list_importable calls audio and audio.import_stem takes.
 bool isAudioExtension(std::string ext) {
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return ext == ".wav" || ext == ".mp3" || ext == ".flac" || ext == ".aiff" || ext == ".aif" || ext == ".ogg" ||
-           ext == ".m4a";
+    // ADR-2396: only what the engine decodes (WAV, FLAC, MP3, AIFF -- a generated AIFF loads in this build). Ogg and
+    // M4A were listed and never decoded; they are not offered, with no stand-in decoder.
+    return ext == ".wav" || ext == ".mp3" || ext == ".flac" || ext == ".aiff" || ext == ".aif";
 }
 
 // ---- signals (signal.list, and the stems' read-back) ----------------------------------------------------------
@@ -2035,7 +2052,10 @@ void registerParameterTools(ToolRegistry& registry) {
     addContract(registry, "asset.import", "Import an asset into the project",
         "Copy a supported model, environment or texture into the open project's assets/<type>/ folder and "
         "record it in assets/manifest.json. `file` is any path this session may read (a relative path resolves "
-        "against the open project's folder). The original is never modified. Returns the asset's id, "
+        "against the open project's folder). The original is never modified. A .gltf goes into its own folder, "
+        "assets/models/<stem>/, with its buffers and images at the relative paths its URIs name (a URI that leaves the "
+        "glTF's folder is refused). A texture or environment is decoded first and refused if it does not decode; "
+        "`import` then reports {width, height, channels, bitDepth, hdr, container}. Returns the asset's id, "
         "asset://project/<type>/<file>.<ext>, which every asset-taking tool accepts; importing the same bytes "
         "again returns the existing file's id. Different bytes under a name the project already has are never "
         "written over it: refused with CONFLICT unless `ifExists: \"version\"`, which imports them beside it as "
@@ -2099,8 +2119,13 @@ void registerParameterTools(ToolRegistry& registry) {
             const bool isModel = type == "models";
             std::filesystem::create_directories(assetRoot, ec);
             if (ec) return ToolResult::failure(ToolErrorCode::Unavailable, "cannot create project asset directory: " + ec.message());
+            // ADR-2396: a .gltf imports into its own folder, models/<stem>/, and each buffer and image keeps the path
+            // its URI names beneath it, so the loader finds them where the file says they are and two glTFs never
+            // share (or overwrite) a sidecar. `dependencies` holds the source file, `dependencyRel` its URI path.
             std::vector<std::filesystem::path> dependencies;
-            if (source->extension() == ".gltf") {
+            std::vector<std::filesystem::path> dependencyRel;
+            const bool isGltf = source->extension() == ".gltf";
+            if (isGltf) {
                 std::ifstream in(*source);
                 json gltf = json::parse(in, nullptr, false);
                 if (gltf.is_discarded()) return ToolResult::failure(ToolErrorCode::Unsupported, "invalid glTF JSON");
@@ -2109,21 +2134,56 @@ void registerParameterTools(ToolRegistry& registry) {
                     for (const auto& item : gltf.at(key)) {
                         if (!item.is_object() || !item.contains("uri") || !item.at("uri").is_string()) continue;
                         const std::string uri = item.at("uri").get<std::string>();
-                        if (uri.rfind("data:", 0) == 0 || uri.find("#") != std::string::npos) continue;
+                        if (uri.rfind("data:", 0) == 0) continue;
+                        const std::string decoded = percentDecode(uri.substr(0, uri.find_first_of("#?")));
+                        const std::filesystem::path rel = std::filesystem::path(decoded).lexically_normal();
+                        if (decoded.empty() || rel.is_absolute() || decoded.find(':') != std::string::npos ||
+                            decoded.find('\\') != std::string::npos || rel.empty() || *rel.begin() == "..") {
+                            return ToolResult::failure(
+                                ToolErrorCode::Unsupported,
+                                fmt::format("the glTF names a resource outside its own folder: {}", uri),
+                                "export with embedded or adjacent resources, or as GLB", json{{"uri", uri}});
+                        }
                         // A dependency is a path the glTF names; it is read under the same rules as the file.
-                        const auto dependency = ctx.paths().forRead((source->parent_path() / uri).string());
+                        const auto dependency = ctx.paths().forRead((source->parent_path() / rel).string());
                         if (!dependency) {
                             if (dependency.error().code == ToolErrorCode::NotFound) {
-                                return ToolResult::failure(ToolErrorCode::NotFound, "missing glTF dependency: " + uri);
+                                return ToolResult::failure(ToolErrorCode::NotFound, "missing glTF dependency: " + uri,
+                                                           "", json{{"uri", uri}});
                             }
                             return ToolResult::failure(dependency.error());
                         }
                         if (!std::filesystem::is_regular_file(*dependency, ec)) {
-                            return ToolResult::failure(ToolErrorCode::NotFound, "missing glTF dependency: " + uri);
+                            return ToolResult::failure(ToolErrorCode::NotFound, "missing glTF dependency: " + uri, "",
+                                                       json{{"uri", uri}});
                         }
-                        dependencies.push_back(*dependency);
+                        if (std::find(dependencyRel.begin(), dependencyRel.end(), rel) == dependencyRel.end()) {
+                            dependencies.push_back(*dependency);
+                            dependencyRel.push_back(rel);
+                        }
                     }
                 }
+            }
+            // A texture or environment is decoded by the engine's own decoder before anything is written: a file
+            // that does not decode is refused, never given an id.
+            json mediaFacts = nullptr;
+            if (type == "textures" || type == "environments") {
+                const auto facts = assets::probeImage(*source);
+                if (!facts) {
+                    return ToolResult::failure(ToolErrorCode::Unsupported,
+                                               fmt::format("'{}' does not decode: {}", source->filename().string(),
+                                                           facts.error().message),
+                                               "nothing was imported; export it as PNG, JPEG or TGA (textures), or "
+                                               "HDR or EXR (environments)");
+                }
+                if (type == "environments" && !facts->hdr) {
+                    return ToolResult::failure(ToolErrorCode::Unsupported,
+                                               fmt::format("'{}' is not a float environment", source->filename().string()),
+                                               "an environment is a Radiance HDR or an EXR");
+                }
+                mediaFacts = json{{"width", facts->width},   {"height", facts->height},
+                                  {"channels", facts->channels}, {"bitDepth", facts->bitDepth},
+                                  {"hdr", facts->hdr},       {"container", facts->container}};
             }
             // The manifest is rewritten whole (always version 2, a v1 file's ids corrected); its previous bytes
             // go to the compensation log so a rollback puts them back.
@@ -2143,6 +2203,15 @@ void registerParameterTools(ToolRegistry& registry) {
                 if (filename == "manifest.json" || filename.starts_with(".")) continue;
                 auto existing = sha256File(entry.path());
                 if (!existing || *existing != *hash) continue;
+                // The same .gltf over different sidecars is a different asset.
+                bool sidecarsMatch = true;
+                for (std::size_t i = 0; isGltf && i < dependencies.size(); ++i) {
+                    const std::filesystem::path beside = entry.path().parent_path() / dependencyRel[i];
+                    if (!std::filesystem::is_regular_file(beside, ec) || !sameBytes(dependencies[i], beside)) {
+                        sidecarsMatch = false;
+                    }
+                }
+                if (!sidecarsMatch) continue;
                 const std::string id = ctx.paths().assetIdFor(entry.path());
                 if (id.empty()) continue;
                 // The project now depends on a file another import made: a rollback of that import must
@@ -2151,6 +2220,7 @@ void registerParameterTools(ToolRegistry& registry) {
                 const std::string rel = relativeToProject(entry.path());
                 const assets::ManifestEntry* known = manifest->findByPath(rel);
                 json summary = known != nullptr ? known->import : json(nullptr);
+                if (!isModel && summary.is_null()) summary = mediaFacts;
                 if (known == nullptr || manifest->corrected || (known->source.is_null() && !clientSource.is_null())) {
                     if (isModel && summary.is_null()) {
                         auto s = summariseModel(entry.path(), projectDir);
@@ -2182,61 +2252,73 @@ void registerParameterTools(ToolRegistry& registry) {
             // were answered above as a duplicate, so a file at `target` now holds other bytes: refused by default, or
             // with `ifExists: "version"` imported beside it as <stem>-<n><ext>, a new asset with its own id. Nodes built
             // from the old id keep the old bytes until they are pointed at the new one.
-            std::filesystem::path target = assetRoot / source->filename();
+            // A .gltf lives in models/<stem>/ (its sidecars beside it at their URI paths); anything else is one file
+            // in its type's folder. A different file already under the name is refused, or with `ifExists:
+            // "version"` imported beside it as <stem>-<n>.
+            const std::filesystem::path stemFolder = isGltf ? assetRoot / source->stem() : assetRoot;
+            std::filesystem::path target = stemFolder / source->filename();
+            std::filesystem::path targetFolder = stemFolder; // the folder the glTF's sidecars hang from
             json versionOf = nullptr;
-            if (std::filesystem::exists(target, ec)) {
+            const std::filesystem::path occupied = isGltf ? stemFolder : target;
+            // A folder a failed import left empty (the log removes files, not folders) is not an earlier import.
+            const auto holdsFiles = [](const std::filesystem::path& dir) {
+                std::error_code e;
+                for (const auto& f : std::filesystem::recursive_directory_iterator(dir, e)) {
+                    if (f.is_regular_file(e)) return true;
+                }
+                return false;
+            };
+            if (isGltf ? holdsFiles(occupied) : std::filesystem::exists(occupied, ec)) {
                 const std::string existingId = ctx.paths().assetIdFor(target);
                 if (args.value("ifExists", std::string("refuse")) != "version") {
-                    auto existingHash = sha256File(target);
+                    auto existingHash = std::filesystem::is_regular_file(target, ec) ? sha256File(target)
+                                                                                      : Result<std::string>(std::string{});
                     return ToolResult::failure(
                         ToolErrorCode::Conflict,
-                        fmt::format("the project already has a different '{}' ({})", source->filename().string(),
-                                    existingId),
+                        fmt::format("the project already has a different '{}' ({})",
+                                    isGltf ? source->stem().string() : source->filename().string(), existingId),
                         "pass ifExists: \"version\" to import it as a new asset beside the old one (its own id; nodes "
                         "keep the old bytes until a patch points them at the new id), or export it under another name",
                         json{{"field", "ifExists"},
                              {"id", existingId},
                              {"path", target.string()},
-                             {"existingSha256", existingHash ? json(*existingHash) : json(nullptr)},
+                             {"existingSha256", existingHash && !existingHash->empty() ? json(*existingHash) : json(nullptr)},
                              {"sha256", *hash}});
                 }
                 const std::string stem = source->stem().string();
                 const std::string ext = source->extension().string();
-                for (int n = 2; std::filesystem::exists(target, ec); ++n) {
-                    target = assetRoot / fmt::format("{}-{}{}", stem, n, ext);
+                if (isGltf) {
+                    std::filesystem::path folder = stemFolder;
+                    for (int n = 2; holdsFiles(folder); ++n) {
+                        folder = assetRoot / fmt::format("{}-{}", stem, n);
+                    }
+                    targetFolder = folder;
+                    target = folder / source->filename();
+                } else {
+                    for (int n = 2; std::filesystem::exists(target, ec); ++n) {
+                        target = assetRoot / fmt::format("{}-{}{}", stem, n, ext);
+                    }
                 }
                 versionOf = existingId;
             }
-            // A glTF's buffers and images keep the names its URIs give them, so one that would replace a different
-            // file another import put there is refused whatever `ifExists` says (03-asset-inspection D3).
-            for (const auto& dependency : dependencies) {
-                const std::filesystem::path dependencyTarget = assetRoot / dependency.filename();
-                if (std::filesystem::exists(dependencyTarget, ec) && !sameBytes(dependency, dependencyTarget)) {
-                    return ToolResult::failure(
-                        ToolErrorCode::Conflict,
-                        fmt::format("the glTF's '{}' would replace a different file another import uses",
-                                    dependency.filename().string()),
-                        "export the model as GLB (one file), or give its buffers and images unique names",
-                        json{{"field", "file"}, {"path", dependencyTarget.string()}});
-                }
+            if (isGltf) {
+                std::filesystem::create_directories(targetFolder, ec);
+                if (ec) return ToolResult::failure(ToolErrorCode::Unavailable, "cannot create " + targetFolder.string() + ": " + ec.message());
             }
             if (!copyInto(*source, target)) return ToolResult::failure(ToolErrorCode::Unavailable, "cannot copy asset: " + ec.message());
             std::vector<std::string> copied;
             copied.push_back(target.string());
-            for (const auto& dependency : dependencies) {
-                const std::filesystem::path dependencyTarget = assetRoot / dependency.filename();
-                if (std::filesystem::exists(dependencyTarget, ec)) {
-                    ctx.noteUsedFile(dependencyTarget); // the same bytes, already there: shared, not copied again
-                    continue;
-                }
-                if (!copyInto(dependency, dependencyTarget)) {
+            for (std::size_t i = 0; i < dependencies.size(); ++i) {
+                const std::filesystem::path dependencyTarget = targetFolder / dependencyRel[i];
+                std::filesystem::create_directories(dependencyTarget.parent_path(), ec);
+                if (!copyInto(dependencies[i], dependencyTarget)) {
                     return ToolResult::failure(ToolErrorCode::Unavailable, "cannot copy glTF dependency: " + ec.message());
                 }
                 copied.push_back(dependencyTarget.string());
             }
             // The copy, loaded by the engine's own loader, is the import's proof: a model that does not load
             // from where the project will load it fails the call, and the log removes the copies.
-            json summary = nullptr;
+            json summary = mediaFacts;
             if (isModel) {
                 auto s = summariseModel(target, projectDir);
                 if (!s) {
@@ -4516,7 +4598,7 @@ void registerAudioTools(ToolRegistry& registry) {
         "inferred; role.<role>.* follows the first stem of each role. Importing the same bytes again reuses the "
         "project's copy. The stem is session state: project.save keeps it (assets.stems), and a rollback does not "
         "remove it.",
-        schema::object({{"file", schema::string("Path to the stem's audio file (wav, aiff, flac, mp3, ogg, m4a)")},
+        schema::object({{"file", schema::string("Path to the stem's audio file (wav, aiff, flac, mp3)")},
                         {"key", schema::string("The signal identity, stem.<key>.*: [a-z0-9_]+, unique, e.g. drums")},
                         {"role", schema::string("What the stem is (default other)", stemRoleNames())},
                         {"label", schema::string("Free text shown to the artist (default: the key)")},
@@ -4597,7 +4679,7 @@ void registerAudioTools(ToolRegistry& registry) {
             if (!isAudioExtension(source->extension().string())) {
                 return ToolResult::failure(ToolErrorCode::Unsupported,
                                            fmt::format("'{}' is not an audio file", source->filename().string()),
-                                           "a stem is a wav, aiff, flac, mp3, ogg or m4a file");
+                                           "a stem is a wav, aiff, flac or mp3 file");
             }
             if (auto refused = ctx.paths().projectWriteRefusal()) return ToolResult::failure(std::move(*refused));
             auto hash = sha256File(*source);

@@ -408,7 +408,7 @@ void Window::openFileDialog(DialogKind kind, std::function<void(std::string)> on
         return;
     }
     pendingDialog_ = std::move(onChosen);
-    static const SDL_DialogFileFilter audioFilters[] = {{"Audio files", "wav;flac;mp3;ogg;aif;aiff"}, {"All files", "*"}};
+    static const SDL_DialogFileFilter audioFilters[] = {{"Audio files", "wav;flac;mp3;aif;aiff"}, {"All files", "*"}};
     static const SDL_DialogFileFilter sceneFilters[] = {{"glTF scenes", "glb;gltf"}, {"All files", "*"}};
     static const SDL_DialogFileFilter envFilters[] = {{"HDR environments", "hdr"}, {"All files", "*"}};
     static const SDL_DialogFileFilter shaderFilters[] = {{"WGSL shaders", "wgsl;isf"}, {"All files", "*"}};
