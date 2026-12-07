@@ -273,7 +273,7 @@ const Command* CommandRegistry::resolve(const KeyChord& chord, const FocusState&
 session::Gate CommandRegistry::gateOf(const Command& command, const GateContext& ctx) const {
     std::vector<session::Gate> gates;
     if (ctx.showActive && !command.liveSafe) {
-        gates.push_back(session::Gate{session::GateState::Busy, "Not during a show", "try again when the show stops"});
+        gates.push_back(session::Gate{session::GateState::Busy, "Not during a show", "Waits for the show to stop"});
     }
     if (ctx.toolGate) {
         for (const session::ToolId& t : command.tools) {

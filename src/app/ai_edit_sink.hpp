@@ -68,6 +68,11 @@ public:
     // The history state the last commit produced, or 0 when it pushed nothing.
     [[nodiscard]] std::uint64_t committedEditState() const override { return committedState_; }
     [[nodiscard]] std::string rollbackPoint() const override { return fallback_->rollbackPoint(); }
+    // ADR-2406: attaches the committed transaction's `affected` block (compacted) to the entry the last commit pushed.
+    void noteAffected(const nlohmann::json& affected) override;
+    // Who the entries this sink pushes are by: empty (the default) is the person; the assistant's sink is named by its
+    // owner, and each task's entry is renamed to its iteration (`EditHistory::setAuthor`) once the Create view knows it.
+    void setAuthor(std::string author) { author_ = std::move(author); }
 
 private:
     Engine* engine_;
@@ -78,6 +83,7 @@ private:
     ai::TransactionSink* fallback_;
     EditCapture capture_;
     std::uint64_t committedState_ = 0;
+    std::string author_;
 };
 
 } // namespace avgen::app

@@ -6,40 +6,52 @@ namespace avgen::ui::session {
 
 namespace {
 
-std::optional<std::string_view> whyGated(const ToolId& tool) {
-    for (const LiveRefusal& r : kLiveRefusedByName) {
+struct Verdict {
+    LiveTier tier = LiveTier::Safe;
+    std::string_view why;
+};
+
+Verdict decide(const ToolId& tool) {
+    for (const LiveTierRow& r : kLiveTierByName) {
         if (r.tool == tool.name) {
-            return r.why;
+            return {r.tier, r.why};
         }
     }
     if (tool.readOnly && tool.execClass == ExecClass::Read) {
-        return std::nullopt; // reads stay available
+        return {}; // reads stay available
     }
     if (tool.execClass == ExecClass::Job) {
-        return "a job competes with the live frame for the GPU";
+        return {LiveTier::Never, "a job competes with the live frame for the GPU"};
     }
     if (tool.execClass == ExecClass::Structural) {
-        return "a structural edit rebuilds the scene, which stalls the live frame";
+        return {LiveTier::Never, "a structural edit rebuilds the scene, which stalls the live frame"};
     }
     if (tool.domain == "project" && !tool.readOnly) {
-        return "a project call replaces or rewrites the show's project";
+        return {LiveTier::Never, "a project call replaces or rewrites the show's project"};
     }
-    return std::nullopt;
+    if (tool.mutatesProject && (tool.execClass == ExecClass::Instant || tool.execClass == ExecClass::Rebind)) {
+        return {LiveTier::Paused, "each edit costs a whole-document snapshot, which stalls the live frame"};
+    }
+    return {};
 }
 
 } // namespace
 
-bool gatedDuringShow(const ToolId& tool) { return whyGated(tool).has_value(); }
+LiveTier liveTier(const ToolId& tool) { return decide(tool).tier; }
+
+std::string_view liveTierWhy(const ToolId& tool) { return decide(tool).why; }
+
+bool gatedDuringShow(const ToolId& tool) { return decide(tool).tier != LiveTier::Safe; }
 
 std::optional<Gate> liveOverlay(const ToolId& tool, bool showActive) {
     if (!showActive) {
         return std::nullopt;
     }
-    const auto why = whyGated(tool);
-    if (!why) {
+    const Verdict v = decide(tool);
+    if (v.tier == LiveTier::Safe) {
         return std::nullopt;
     }
-    return Gate{GateState::Busy, "Not during a show: " + std::string(*why), "try again when the show stops"};
+    return Gate{GateState::Busy, "Not during a show: " + std::string(v.why), "Waits for the show to stop"};
 }
 
 } // namespace avgen::ui::session

@@ -1,0 +1,209 @@
+#include "ui/kit/property_row.hpp"
+
+#include "ui/kit/icons.hpp"
+#include "ui/kit/tokens.hpp"
+#include "ui/kit/widgets.hpp"
+#include "ui/theme.hpp"
+
+#include <imgui_internal.h> // ClearActiveID: Esc ends the drag the widget still holds
+
+#include <algorithm>
+#include <cfloat>
+#include <cmath>
+
+namespace avgen::ui::kit {
+
+namespace {
+
+enum class Widget { Slider, Drag, Colour, Toggle };
+
+Widget widgetFor(const RowFacts& f) {
+    if (f.kind == "bool") {
+        return Widget::Toggle;
+    }
+    if (f.isColour()) {
+        return Widget::Colour;
+    }
+    if (f.components() == 1 && f.softMax > f.softMin && std::isfinite(f.softMin) && std::isfinite(f.softMax) &&
+        f.softMax - f.softMin < 1.0e5f) {
+        return Widget::Slider;
+    }
+    return Widget::Drag;
+}
+
+// Draws the value widget over `values` (the number of components the parameter has). True when the person changed it.
+bool valueWidget(Widget w, const RowFacts& f, std::vector<float>& values, float width) {
+    ImGui::PushItemWidth(width);
+    bool changed = false;
+    const char* fmtStr = f.kind == "int" ? "%.0f" : "%.3g";
+    switch (w) {
+    case Widget::Toggle: {
+        bool on = values[0] > 0.5f;
+        changed = ImGui::Checkbox("##v", &on);
+        values[0] = on ? 1.0f : 0.0f;
+        break;
+    }
+    case Widget::Colour:
+        changed = values.size() == 4 ? ImGui::ColorEdit4("##v", values.data(), ImGuiColorEditFlags_AlphaPreviewHalf)
+                                     : ImGui::ColorEdit3("##v", values.data());
+        break;
+    case Widget::Slider:
+        changed = ImGui::SliderFloat("##v", values.data(), f.softMin, f.softMax, fmtStr);
+        break;
+    case Widget::Drag:
+        changed = ImGui::DragScalarN("##v", ImGuiDataType_Float, values.data(), static_cast<int>(values.size()), 0.01f,
+                                     nullptr, nullptr, fmtStr);
+        break;
+    }
+    ImGui::PopItemWidth();
+    if (changed) {
+        for (float& v : values) { // the engine clamps to the hard range; the row shows the same
+            v = std::clamp(v, std::min(f.hardMin, f.hardMax), std::max(f.hardMin, f.hardMax));
+        }
+    }
+    return changed;
+}
+
+} // namespace
+
+PropertyRowResult propertyRow(const char* id, const RowFacts& facts, PropertyRowEnv& env) {
+    const Palette& pal = palette();
+    PropertyRowResult out;
+    const RowView view = rowView(facts);
+    const bool editable = env.gesture != nullptr && facts.components() > 0;
+    RowGesture* g = env.gesture;
+    const bool mine = g != nullptr && g->path() == facts.path;
+
+    ImGui::PushID(id);
+    const float avail = ImGui::GetContentRegionAvail().x;
+    const float labelW = env.labelWidth > 0.0f ? env.labelWidth : avail * 0.38f;
+
+    // The label is a selectable, so a right-click opens the row menu and a hover names the path.
+    ImGui::AlignTextToFramePadding();
+    ImGui::Selectable(view.label.c_str(), false, ImGuiSelectableFlags_None, ImVec2(labelW - metrics().itemSpacingX, 0.0f));
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", facts.path.c_str());
+    }
+    if (ImGui::BeginPopupContextItem("rowmenu")) {
+        for (const RowMenuEntry& e : rowMenu(facts, env.gates)) {
+            if (gatedMenuItem(rowActionLabel(e.action), nullptr, e.gate)) {
+                out.action = e.action;
+            }
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::SameLine(labelW);
+
+    if (mine) {
+        g->poll(env.now);
+    }
+    // The value: what the person sees is the drag while it runs, the base again after a refusal, else the base.
+    std::vector<float> values = facts.base;
+    if (mine && g->phase() == RowGesture::Phase::Dragging && g->latest().size() == values.size()) {
+        values = g->latest();
+    } else if (mine && g->snapBack() != nullptr && g->snapBack()->size() == values.size()) {
+        values = *g->snapBack();
+    }
+
+    if (editable) {
+        const Widget w = widgetFor(facts);
+        const float trailing = 150.0f; // the modulated value, key dot, route badge and reset
+        ImGui::BeginGroup();
+        const bool changed = valueWidget(w, facts, values, std::max(80.0f, ImGui::GetContentRegionAvail().x - trailing));
+        ImGui::EndGroup();
+        const bool activated = w != Widget::Colour && ImGui::IsItemActivated();
+        const bool deactivated = w != Widget::Colour && ImGui::IsItemDeactivated();
+        if (activated || (changed && !g->active())) {
+            g->press(env.editGate, "Set " + view.label, facts.path, facts.base, env.now);
+        }
+        if (changed && mine) {
+            g->drag(values);
+        }
+        const bool open = mine && g->phase() == RowGesture::Phase::Dragging;
+        if (open && ImGui::IsItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+            g->cancel();
+            ImGui::ClearActiveID();
+            values = facts.base;
+        } else if (open && (deactivated || (w == Widget::Colour && !ImGui::IsAnyItemActive() &&
+                                           !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)))) {
+            const std::vector<float> sent = g->latest();
+            if (g->release(env.now)) {
+                out.committed = true;
+                if (env.reader != nullptr) {
+                    env.reader->noteBase(facts.path, sent);
+                }
+            }
+        } else if (mine && g->phase() == RowGesture::Phase::Refused && (deactivated || !ImGui::IsAnyItemActive())) {
+            g->release(env.now);
+        }
+    } else {
+        monoText(view.base);
+    }
+
+    // The value in effect this frame, when something else is moving it.
+    if (!view.modulated.empty()) {
+        ImGui::SameLine();
+        monoText("~" + view.modulated, pal.textMuted);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("In effect this frame. The slider sets the base value, %s.", view.base.c_str());
+        }
+    }
+    // The key dot: filled when a track drives the value; a click adds a key.
+    ImGui::SameLine();
+    ImGui::PushStyleColor(ImGuiCol_Text, view.keyed ? pal.accent : pal.textDisabled);
+    ImGui::PushStyleColor(ImGuiCol_Button, 0);
+    if (ImGui::SmallButton(icon::kDot)) {
+        out.action = RowAction::AddKey;
+    }
+    ImGui::PopStyleColor(2);
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", view.keyed ? "A track drives this value. Click to add a key here."
+                                           : "Click to add a key here.");
+    }
+    if (!view.routeBadge.empty()) {
+        ImGui::SameLine();
+        if (chip("routes", view.routeBadge, 0, pal.textMuted, view.routeTip.c_str())) {
+            out.action = RowAction::ShowInModulation;
+        }
+    }
+    if (editable && view.canReset) {
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Button, 0);
+        const bool reset = gatedButton(icon::kUndo, env.editGate);
+        ImGui::PopStyleColor();
+        if (reset) {
+            out.action = RowAction::Reset;
+        }
+    }
+
+    if (out.action == RowAction::Reset && editable) {
+        // Reset is one entry of its own, labelled "Reset <label>"; a refusal leaves the notice under the row.
+        if (g->reset(env.editGate, view.label, facts.path, env.now)) {
+            out.committed = true;
+            if (env.reader != nullptr) {
+                env.reader->noteBase(facts.path, facts.defaults);
+            }
+        }
+        out.action.reset();
+    }
+    if (!view.warning.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, pal.warning);
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::Text("%s %s", icon::kWarning, view.warning.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::PopStyleColor();
+    }
+    if (mine) {
+        if (const std::string* note = g->notice(env.now)) {
+            ImGui::PushStyleColor(ImGuiCol_Text, pal.textMuted);
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextUnformatted(note->c_str());
+            ImGui::PopTextWrapPos();
+            ImGui::PopStyleColor();
+        }
+    }
+    ImGui::PopID();
+    return out;
+}
+
+} // namespace avgen::ui::kit

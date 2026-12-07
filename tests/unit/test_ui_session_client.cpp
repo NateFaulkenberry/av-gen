@@ -338,27 +338,74 @@ TEST_CASE("gateFor maps the engine's answers to the five states, worst first", "
     CHECK(us::combine({}).enabled());
 }
 
-TEST_CASE("The live overlay gates structure, jobs, project calls, seeks and imports, and nothing else",
+TEST_CASE("The live overlay's tiers: Paused edits, Never structure and whole-document reads, Safe the rest",
           "[ui][session][live]") {
+    using us::LiveTier;
+    // Tools that change something and stay Safe in a show, each for a reason: they close or move nothing in the picture.
+    const std::vector<std::string_view> safeMutators = {"transaction.commit", "transaction.rollback", "transport.set_policy",
+                                                        "job.cancel", "view.set_mode"};
     for (const us::ToolId& t : tool::kAll) {
         INFO(t.name);
         CHECK_FALSE(us::liveOverlay(t, false).has_value()); // no show: no overlay
-        if (t.readOnly && t.execClass == us::ExecClass::Read) {
-            CHECK_FALSE(us::gatedDuringShow(t)); // reads stay live
+        const LiveTier tier = us::liveTier(t);
+        CHECK((tier == LiveTier::Safe) == us::liveTierWhy(t).empty());
+        CHECK((tier != LiveTier::Safe) == us::gatedDuringShow(t));
+        const auto gate = us::liveOverlay(t, true);
+        CHECK(gate.has_value() == (tier != LiveTier::Safe));
+        if (gate) {
+            CHECK(gate->state == us::GateState::Busy);
+            CHECK(gate->retry == "Waits for the show to stop");
+            CHECK(gate->reason.find(std::string(us::liveTierWhy(t))) != std::string::npos);
+        }
+        if (t.readOnly && t.execClass == us::ExecClass::Read && t.name != "document.get" &&
+            t.name != "project.diff_saved" && t.name != "project.create_snapshot") {
+            CHECK(tier == LiveTier::Safe); // reads stay live, but the whole-document ones
         }
         if (t.execClass == us::ExecClass::Structural || t.execClass == us::ExecClass::Job) {
-            CHECK(us::gatedDuringShow(t));
+            CHECK(tier == LiveTier::Never);
+        }
+        // The sweep: a tool that changes the project or the session is never Safe by accident. A new tool that lands
+        // Safe here must be named in `safeMutators`, which is a decision someone made.
+        const bool changes = t.mutatesProject || t.mutatesSession || !t.readOnly;
+        if (changes && tier == LiveTier::Safe) {
+            CHECK(std::find(safeMutators.begin(), safeMutators.end(), t.name) != safeMutators.end());
         }
     }
-    CHECK(us::gatedDuringShow(tool::project_open));
-    CHECK(us::gatedDuringShow(tool::project_save));
-    CHECK(us::gatedDuringShow(tool::sequencer_set_playhead));
-    CHECK(us::gatedDuringShow(tool::asset_import_audio));
-    CHECK_FALSE(us::gatedDuringShow(tool::parameter_set)); // a performer's tweak is not a structural edit
-    CHECK_FALSE(us::gatedDuringShow(tool::session_info));
-    const auto g = us::liveOverlay(tool::render_start, true);
+    for (const std::string_view name : {"parameter.set", "parameter.reset", "environment.set", "camera.set", "modulation.set_depth",
+                                        "scene.set_node_transform", "scene.set_node_visible", "transaction.begin"}) {
+        INFO(name);
+        const auto it = std::find_if(tool::kAll.begin(), tool::kAll.end(), [&](const us::ToolId& t) { return t.name == name; });
+        REQUIRE(it != tool::kAll.end());
+        CHECK(us::liveTier(*it) == LiveTier::Paused);
+    }
+    for (const std::string_view name : {"document.patch", "scene.create_node", "scene.delete_node", "render.start", "render.capture",
+                                        "project.validate", "document.get", "project.diff_saved", "asset.import", "audio.import_stem",
+                                        "audio.remove_stem", "sequencer.set_playhead", "transport.step",
+                                        "performance.set_live_quality", "project.open", "project.save"}) {
+        INFO(name);
+        const auto it = std::find_if(tool::kAll.begin(), tool::kAll.end(), [&](const us::ToolId& t) { return t.name == name; });
+        REQUIRE(it != tool::kAll.end());
+        CHECK(us::liveTier(*it) == LiveTier::Never);
+    }
+    for (const std::string_view name : {"session.info", "parameter.get", "parameter.search", "job.cancel", "job.list", "modulation.list",
+                                        "transaction.commit", "transaction.rollback", "view.set_mode", "scene.get_node"}) {
+        INFO(name);
+        const auto it = std::find_if(tool::kAll.begin(), tool::kAll.end(), [&](const us::ToolId& t) { return t.name == name; });
+        REQUIRE(it != tool::kAll.end());
+        CHECK(us::liveTier(*it) == LiveTier::Safe);
+    }
+    const auto g = us::liveOverlay(tool::parameter_set, true);
     REQUIRE(g.has_value());
-    CHECK(g->state == us::GateState::Busy);
+    CHECK(g->state == us::GateState::Busy); // an Edit gesture is refused during any show until E40
+    // The names in the table are real tools, once each.
+    for (const us::LiveTierRow& r : us::kLiveTierByName) {
+        INFO(r.tool);
+        CHECK(std::count_if(tool::kAll.begin(), tool::kAll.end(), [&](const us::ToolId& t) { return t.name == r.tool; }) == 1);
+        CHECK(std::count_if(us::kLiveTierByName.begin(), us::kLiveTierByName.end(),
+                            [&](const us::LiveTierRow& o) { return o.tool == r.tool; }) == 1);
+        CHECK(r.tier != LiveTier::Safe);
+        CHECK_FALSE(r.why.empty());
+    }
 }
 
 TEST_CASE("The availability cache rebuilds on what can change its answers, never per poll", "[ui][session][gates]") {
@@ -393,6 +440,10 @@ TEST_CASE("The availability cache rebuilds on what can change its answers, never
     show = true;
     CHECK(cache.refresh(info(), 1));
     CHECK(cache.gate(tool::render_start).state != us::GateState::Enabled);
+    CHECK(cache.gate(tool::parameter_set).state == us::GateState::Busy); // an Edit gesture waits for the show to stop
+    CHECK(cache.gate(tool::parameter_get).enabled());
+    show = false;
+    CHECK(cache.refresh(info(), 1));
     CHECK(cache.gate(tool::parameter_set).enabled());
 
     // A BUSY that came back after the gate said Enabled: Busy until the next tick, never re-queued.
@@ -440,13 +491,6 @@ TEST_CASE("The job feed merges the three tables and re-lists only the one that c
     CHECK(feed.refresh());
     CHECK(feed.jobs()[0].job.heldOrWaiting());
     CHECK_FALSE(feed.jobs()[0].job.finished());
-}
-
-TEST_CASE("The live overlay's by-name rows name real tools", "[ui][session][live]") {
-    for (const us::LiveRefusal& r : us::kLiveRefusedByName) {
-        INFO(r.tool);
-        CHECK(std::any_of(tool::kAll.begin(), tool::kAll.end(), [&](const us::ToolId& t) { return t.name == r.tool; }));
-    }
 }
 
 TEST_CASE("A tool this build does not have reads as Hidden, not in this build", "[ui][session][gates]") {

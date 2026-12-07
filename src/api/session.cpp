@@ -886,6 +886,7 @@ ai::ToolResult Session::commitTransaction(const std::string& id) {
     out["affected"] = std::move(affected);
     markTransactionJobs(t.jobs, "committed");
     out["editState"] = sink_->committedEditState();
+    sink_->noteAffected(out["affected"]); // ADR-2406: the history entry this made shows it on hover
     // What a later undo of this transaction will not reach: the calls it accepted as irreversible, and any
     // file it overwrote without keeping a copy.
     out["notRestorable"] = json{{"tools", t.irreversible}, {"files", t.files.unrestorable()}};

@@ -240,6 +240,14 @@ struct EditCommand {
     // What the user did, in their words, for the status bar and the history list: "Place 12 x fern",
     // "Move 3 objects", "Group 5 objects". Shown after "Undo", so it reads as a sentence.
     std::string label;
+    // Who made the edit (ADR-2406): empty for the person at the keyboard, else the name of the task that did, as the
+    // history list shows it ("Iteration 3"). Set when the command is recorded, or later by `EditHistory::setAuthor`
+    // once the Create view knows the iteration's number. Never part of what the command does.
+    std::string author;
+    // What the transaction that made this command changed, per resource (the `affected` block of the Session's
+    // `transaction.commit`), trimmed by `compactAffected`; null for an edit that did not come through the Session.
+    // The history list shows it on hover.
+    nlohmann::json affected;
     std::vector<ParamChange> params;
     std::vector<ParentChange> parents;
     std::vector<HeroChange> heroes;
@@ -282,6 +290,13 @@ struct EditCommand {
     // How many things the user would say this touched, for the label and for tests.
     [[nodiscard]] std::size_t touched() const;
 };
+
+// The author the history list shows for a command: "You" when `author` is empty.
+[[nodiscard]] std::string authorLabel(const EditCommand& command);
+
+// `affected` as a history entry keeps it: every list of names cut to `cap` entries with the count that was cut
+// (`"more": n`), so a task that touched thousands of parameters costs a few kilobytes in a bounded history.
+[[nodiscard]] nlohmann::json compactAffected(const nlohmann::json& affected, std::size_t cap = 50);
 
 // What applying a command actually managed to do. Problems are reported rather than thrown: an undo
 // that could only restore four of five nodes must say so, because the alternative is an editor that
@@ -376,6 +391,25 @@ public:
     // Renames the command that made `state`, on either stack. False when it is no longer there. The label is shown
     // after "Undo"/"Redo"; the assistant's iteration is named once the Create view knows its number.
     bool relabel(std::uint64_t state, std::string label);
+    // Names who made the command that made `state` (ADR-2406): empty is the person, else a task's label such as
+    // "Iteration 3". On either stack; false when it is no longer there. The label is the entry's own words and is not
+    // touched, so `relabel` and this are independent.
+    bool setAuthor(std::uint64_t state, std::string author);
+    // Attaches the `affected` block of the transaction that made `state` (compacted by the caller or here).
+    bool setAffected(std::uint64_t state, nlohmann::json affected);
+
+    // One entry of either stack, for the history list. `command` is valid until the history next changes.
+    struct Entry {
+        std::uint64_t state = 0; // the document state this command made
+        const EditCommand* command = nullptr;
+        bool undone = false; // on the redo stack
+    };
+    // The undo stack, oldest first.
+    [[nodiscard]] std::vector<Entry> undoEntries() const;
+    // The redo stack, next-to-be-redone first.
+    [[nodiscard]] std::vector<Entry> redoEntries() const;
+    // The state with an empty undo stack (what "before everything the history still holds" is).
+    [[nodiscard]] std::uint64_t baseState() const { return baseId_; }
     // Bumps on every change -- push, undo, redo, clear. A panel can compare it against what it drew
     // last rather than re-reading the whole stack every frame.
     [[nodiscard]] std::uint64_t revision() const { return revision_; }
