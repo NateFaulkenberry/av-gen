@@ -201,6 +201,110 @@ std::optional<JournalMessage> parseMessage(const nlohmann::json& j) {
     return m;
 }
 
+bool knownNoteKind(std::string_view kind) { return kind == "pin" || kind == "region" || kind == "time"; }
+bool knownNoteStatus(std::string_view s) { return s == "open" || s == "sent" || s == "resolved" || s == "deleted"; }
+
+namespace {
+std::optional<double> numberOpt(const nlohmann::json& j, const char* key) {
+    const auto it = j.find(key);
+    if (it == j.end() || !it->is_number()) {
+        return std::nullopt;
+    }
+    return it->get<double>();
+}
+double numberOr(const nlohmann::json& j, const char* key) { return numberOpt(j, key).value_or(0.0); }
+} // namespace
+
+nlohmann::json noteRecord(const JournalNote& n) {
+    nlohmann::json j = n.raw.is_object() ? n.raw : nlohmann::json::object();
+    j["v"] = kJournalVersion;
+    j["type"] = "note";
+    j["id"] = n.id;
+    j["author"] = n.author;
+    j["kind"] = n.kind;
+    j["text"] = n.text;
+    nlohmann::json a = nlohmann::json::object();
+    a["source"] = n.source;
+    if (n.kind != "time") {
+        a["x"] = n.x;
+        a["y"] = n.y;
+        if (n.kind == "region") {
+            a["x2"] = n.x2;
+            a["y2"] = n.y2;
+        }
+    }
+    if (n.time) {
+        a["time"] = *n.time;
+    }
+    if (n.timeEnd) {
+        a["timeEnd"] = *n.timeEnd;
+    }
+    if (!n.outputJob.empty() || !n.outputFile.empty()) {
+        nlohmann::json o{{"job", n.outputJob}, {"file", n.outputFile}, {"sha256", n.outputSha}};
+        if (n.outputCurrent) {
+            o["current"] = *n.outputCurrent;
+        }
+        a["output"] = std::move(o);
+    }
+    j["anchor"] = std::move(a);
+    j["node"] = n.node;
+    if (!n.iteration.empty()) {
+        j["iteration"] = n.iteration;
+    }
+    j["status"] = n.status;
+    if (!n.sentIn.empty()) {
+        j["sentIn"] = n.sentIn;
+    } else {
+        j.erase("sentIn");
+    }
+    j["at"] = n.at;
+    return j;
+}
+
+std::optional<JournalNote> parseNote(const nlohmann::json& j) {
+    if (!j.is_object() || stringOr(j, "type") != "note") {
+        return std::nullopt;
+    }
+    JournalNote n;
+    n.id = stringOr(j, "id");
+    n.kind = stringOr(j, "kind");
+    if (n.id.empty() || !knownNoteKind(n.kind)) {
+        return std::nullopt;
+    }
+    n.author = stringOr(j, "author");
+    if (n.author.empty()) {
+        n.author = "person";
+    }
+    n.text = stringOr(j, "text");
+    if (const auto a = j.find("anchor"); a != j.end() && a->is_object()) {
+        n.source = stringOr(*a, "source");
+        n.x = numberOr(*a, "x");
+        n.y = numberOr(*a, "y");
+        n.x2 = numberOr(*a, "x2");
+        n.y2 = numberOr(*a, "y2");
+        n.time = numberOpt(*a, "time");
+        n.timeEnd = numberOpt(*a, "timeEnd");
+        if (const auto o = a->find("output"); o != a->end() && o->is_object()) {
+            n.outputJob = stringOr(*o, "job");
+            n.outputFile = stringOr(*o, "file");
+            n.outputSha = stringOr(*o, "sha256");
+            if (const auto c = o->find("current"); c != o->end() && c->is_boolean()) {
+                n.outputCurrent = c->get<bool>();
+            }
+        }
+    }
+    n.node = stringOr(j, "node");
+    n.iteration = stringOr(j, "iteration");
+    n.status = stringOr(j, "status");
+    if (!knownNoteStatus(n.status)) {
+        n.status = "open";
+    }
+    n.sentIn = stringOr(j, "sentIn");
+    n.at = stringOr(j, "at");
+    n.raw = j;
+    return n;
+}
+
 std::optional<JournalOutcome> parseOutcome(const nlohmann::json& j) {
     if (!j.is_object() || stringOr(j, "type") != "outcome") {
         return std::nullopt;
@@ -376,6 +480,20 @@ JournalState foldJournal(std::string_view text) {
                 *existing = std::move(review);
             } else {
                 state.reviews.push_back(std::move(review));
+            }
+            ++r.records;
+        } else if (type == "note") {
+            auto n = parseNote(j);
+            if (!n) {
+                ++r.invalid;
+                continue;
+            }
+            auto existing = std::find_if(state.notes.begin(), state.notes.end(),
+                                         [&](const JournalNote& e) { return e.id == n->id; });
+            if (existing != state.notes.end()) {
+                *existing = std::move(*n);
+            } else {
+                state.notes.push_back(std::move(*n));
             }
             ++r.records;
         } else {

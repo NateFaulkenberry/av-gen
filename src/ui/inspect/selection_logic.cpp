@@ -97,4 +97,12 @@ void selectFromOutline(studio::StudioStore& store, const SelectionRef& ref, Pick
     }
 }
 
+bool openNodeInInspect(studio::StudioStore& store, const std::string& node) {
+    if (node.empty() || !store.session.projectOpen()) {
+        return false;
+    }
+    store.select({SelectionRef{SelectionRef::Kind::Node, node}});
+    return store.setWorkspace(shell::WorkspaceId::Inspect);
+}
+
 } // namespace avgen::ui

@@ -1734,6 +1734,30 @@ void Application::initStudioShell() {
             inspect_->revealNode(node); // selects through the store, then switches to Inspect
         }
     };
+    // C1 notes (ADR-2277 amendment): a note's node opens in Inspect through D1's `openNote` (ADR-2368); a note's moment moves
+    // the transport; the viewport pick answers which node a pin is on without touching the selection.
+    create_->openNote = [this](const std::string& node) {
+        if (inspect_ != nullptr) {
+            inspect_->openNote({node});
+        }
+    };
+    create_->seekTo = [this](double seconds) {
+        if (engine_ != nullptr) {
+            engine_->seekSeconds(seconds);
+        }
+    };
+    create_->playhead = [this] { return engine_ != nullptr ? engine_->positionSeconds() : 0.0; };
+    create_->selectedNode = [this] {
+        const ui::SelectionRef& ref = store_->workspace.project.selection.primaryRef();
+        return ref.kind == ui::SelectionRef::Kind::Node ? ref.name : std::string{};
+    };
+    create_->pickViewport = [this](double u, double v) {
+        viewportPickPixel_ = glm::uvec2(static_cast<std::uint32_t>(std::clamp(u, 0.0, 1.0) * std::max(renderWidth_, 1u)),
+                                        static_cast<std::uint32_t>(std::clamp(v, 0.0, 1.0) * std::max(renderHeight_, 1u)));
+        viewportPickPixel_ = glm::min(viewportPickPixel_, glm::uvec2(std::max(renderWidth_, 1u) - 1, std::max(renderHeight_, 1u) - 1));
+        viewportPickForNote_ = true;
+        viewportPickPending_ = true;
+    };
     // C0.3: the Claude accounts (C0.1) for the limit banner, and choosing one there as the account menu does.
     create_->accounts = [this] {
         std::vector<ui::workspace::AccountChoice> out;
@@ -1829,6 +1853,9 @@ void Application::initInspectWorkspace() {
         }
     };
     h.copy = [](const std::string& text) { ImGui::SetClipboardText(text.c_str()); };
+    // C1: the Note tool's button and the pins over the viewport (the notes are Create's; the picture is Inspect's).
+    h.notesToolbar = [this] { create_->notes().drawToolbar(); };
+    h.notesOverlay = [this](const ui::CanvasRect& image) { return create_->notes().drawViewport(image); };
     h.canvasPixels = [this] { return std::pair<int, int>{static_cast<int>(renderWidth_), static_cast<int>(renderHeight_)}; };
 }
 
@@ -1847,6 +1874,8 @@ void Application::serviceInspectCapture() {
             log::info("inspect-demo: Go to Anything opened with '{}'", what.substr(8));
         } else if (what == "inspect-bottom:stems" && store_->session.projectOpen() && shellFrames_ % 30 == 0) {
             inspect_->showBottom(ui::inspect::InspectWorkspace::Bottom::Stems);
+        } else if (what.starts_with("notes-demo:")) {
+            runNotesDemo(what.substr(11));
         } else if (what.starts_with("inspect-demo:")) {
             const std::string_view until = std::string_view(what).substr(13);
             const auto last = std::find(kStages.begin(), kStages.end(), until);
@@ -1856,6 +1885,59 @@ void Application::serviceInspectCapture() {
             const int lastStage = static_cast<int>(last - kStages.begin());
             runInspectDemo(lastStage);
         }
+    }
+}
+
+// C1: the notes' demo, scripted for the capture. `viewport` (Inspect): a pin snapped through the real pick, a box, a time
+// note, then the Note tool on; `list` (Create): what the journal holds after a reopen, the first note selected. Each step
+// logs what it did. Needs the Inspect (or Create) workspace to be the start workspace.
+void Application::runNotesDemo(const std::string& which) {
+    if (!store_->session.projectOpen() || create_ == nullptr || shellFrames_ < 100) {
+        return;
+    }
+    ui::workspace::NotesController& n = create_->notes();
+    const ui::workspace::NotesModel& notes = create_->model().notes();
+    if (which == "list") {
+        if (notesDemoStage_ == 0 && store_->workspace.current == ui::shell::WorkspaceId::Create) {
+            log::info("notes-demo: after a reopen the journal holds {} notes ({} open)", notes.live().size(), notes.openCount());
+            for (const ui::workspace::Note* note : notes.live()) {
+                log::info("notes-demo:   #{} {} \"{}\" node '{}' at {} on {}", notes.numberOf(note->id), note->kind, note->text,
+                          note->node, ui::workspace::momentLabel(*note), ui::workspace::whereLabel(*note));
+            }
+            if (!notes.live().empty()) {
+                n.select(notes.live().front()->id);
+            }
+            notesDemoStage_ = 1;
+        }
+        return;
+    }
+    if (which != "viewport" || store_->workspace.current != ui::shell::WorkspaceId::Inspect || n.composing() ||
+        shellFrames_ < notesDemoAt_ + 12) {
+        return;
+    }
+    notesDemoAt_ = shellFrames_;
+    switch (notesDemoStage_++) {
+    case 0:
+        log::info("notes-demo: a pin on a meter bar");
+        n.scriptGesture(0.145, 0.25, 0.145, 0.25, "too white on the kick", false);
+        break;
+    case 1:
+        log::info("notes-demo: a box in the upper left");
+        n.scriptGesture(0.03, 0.08, 0.31, 0.46, "this area should stay darker", false);
+        break;
+    case 2:
+        log::info("notes-demo: a time note at the playhead");
+        (void)n.scriptTimeNote(-1.0, "the build-up starts too early");
+        break;
+    case 3:
+        n.setToolActive(true);
+        if (!notes.live().empty()) {
+            n.select(notes.live().front()->id);
+        }
+        log::info("notes-demo: {} notes, {} open; the Note tool is on", notes.live().size(), notes.openCount());
+        break;
+    default:
+        break;
     }
 }
 
@@ -5240,6 +5322,14 @@ void Application::handleViewportEvent(const SDL_Event& event) {
     // somebody asks this question in this order. The other buttons are always the camera's, so
     // looking around never stops being possible whatever mode the editor is in.
     const bool editorOwnsLeft = panel_ != nullptr && panel_->editor.wantsMouse();
+    // C1: while the Note tool is on in Inspect it owns the left button (a click pins, a drag boxes): neither the camera
+    // nor the pick sees it. The other buttons stay the camera's.
+    if (create_ != nullptr && create_->notes().toolActive() && store_ != nullptr &&
+        store_->workspace.current == ui::shell::WorkspaceId::Inspect &&
+        (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP) &&
+        event.button.button == SDL_BUTTON_LEFT) {
+        return;
+    }
 
     switch (event.type) {
     case SDL_EVENT_MOUSE_BUTTON_DOWN: {
@@ -5942,7 +6032,15 @@ std::size_t Application::placeAt(glm::vec3 position, glm::vec3 normal) {
 }
 
 void Application::serviceViewportPick() {
-    if (!viewportPickPending_ || renderer_ == nullptr || engine_ == nullptr) {
+    if (!viewportPickPending_) {
+        return;
+    }
+    if (renderer_ == nullptr || engine_ == nullptr) {
+        if (viewportPickForNote_) {
+            viewportPickPending_ = false;
+            viewportPickForNote_ = false;
+            create_->notes().viewportPicked({}, false);
+        }
         return;
     }
     viewportPickPending_ = false;
@@ -5961,6 +6059,32 @@ void Application::serviceViewportPick() {
     view.invViewProj = glm::inverse(camera.projection(aspect) * camera.view());
     view.cameraPosition = camera.position;
     view.cameraForward = glm::normalize(camera.target - camera.position);
+
+    // C1: a note's snap. The same id target and the same resolvers as a click, but the answer is a node name for the
+    // note: no helper (light, camera) picks, no selection, no generator element.
+    if (viewportPickForNote_) {
+        viewportPickForNote_ = false;
+        std::string node;
+        if (auto result = pickAt(*context_, renderer_->identifierTexture(), renderer_->linearDepthTexture(), view,
+                                 viewportPickPixel_);
+            result && result->hit && engine_->composition() != nullptr) {
+            const scene::Composition& comp = *engine_->composition();
+            const std::uint32_t index = scene::pickIndexOf(result->objectId);
+            const scene::CompositionNode* hitNode = nullptr;
+            switch (scene::pickSpaceOf(result->objectId)) {
+            case scene::PickSpace::Entity: hitNode = comp.nodeForEntity(index); break;
+            case scene::PickSpace::Procedural: hitNode = comp.nodeForProcedural(index); break;
+            case scene::PickSpace::Sdf: break;
+            }
+            if (hitNode != nullptr) {
+                node = hitNode->name;
+            }
+        }
+        log::info("notes: the pick at ({}, {}) found {}", viewportPickPixel_.x, viewportPickPixel_.y,
+                  node.empty() ? std::string("no node") : "'" + node + "'");
+        create_->notes().viewportPicked(node, !node.empty());
+        return;
+    }
 
     // Editor helpers first, on the CPU, in screen space -- before the GPU readback and regardless of
     // what geometry is behind them.

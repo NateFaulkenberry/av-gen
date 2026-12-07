@@ -330,6 +330,25 @@ Gate sendGate(const ComposerFacts& f) {
     return Gate::ok();
 }
 
+Gate revisionGate(const ComposerFacts& f, std::size_t openNotes) {
+    if (!f.hasPlane) {
+        return {GateState::Hidden, "This build has no assistant", {}};
+    }
+    if (!f.configured) {
+        return {GateState::Disabled, "Sign in to a Claude account first", "Settings > Claude"};
+    }
+    if (!f.projectOpen) {
+        return {GateState::Disabled, "Open a project first", {}};
+    }
+    if (openNotes == 0) {
+        return {GateState::Disabled, "Add a note first", {}};
+    }
+    if (f.taskRunning) {
+        return {GateState::Disabled, "An iteration is running: request the revision when it ends", {}};
+    }
+    return Gate::ok();
+}
+
 SendAction sendAction(const ComposerFacts& f) { return f.taskRunning ? SendAction::Queue : SendAction::Start; }
 
 bool flushWaiting(const ComposerFacts& f, std::optional<IterationStatus> last) {
@@ -463,6 +482,7 @@ void CreateModel::adoptProject(std::set<std::string> foreign) {
         });
     }
     review_.load(journal.reviewSet, journal.reviews);
+    notes_.reset(std::move(journal.notes));
     log_.reset(std::move(journal), runToken_, std::move(foreign));
     waiting_.clear();
 }
@@ -478,6 +498,104 @@ void CreateModel::write(const std::vector<nlohmann::json>& records, const std::f
             journalError_ = w.error().message;
             log::warn("create: {}", journalError_);
             return;
+        }
+    }
+}
+
+void CreateModel::record(const std::optional<nlohmann::json>& r) {
+    if (r) {
+        write({*r}, journalFile_, journalWritable_);
+    }
+}
+
+void CreateModel::record(const std::vector<nlohmann::json>& rs) { write(rs, journalFile_, journalWritable_); }
+
+std::string CreateModel::addNote(const NoteDraft& draft, std::chrono::system_clock::time_point now) {
+    const Iteration* newest = log_.newest();
+    auto r = notes_.add(draft, runToken_, newest != nullptr ? newest->id : std::string{}, app::journalTime(now));
+    if (!r) {
+        return {};
+    }
+    record(r);
+    return (*r)["id"].get<std::string>();
+}
+
+BriefingFacts CreateModel::briefingFacts(const std::function<bool(const std::string&)>& nodeExists) const {
+    BriefingFacts f;
+    f.nodeExists = nodeExists;
+    for (const Iteration& it : log_.iterations()) {
+        f.iterationNumbers[it.id] = it.n;
+    }
+    if (const Iteration* newest = log_.newest()) {
+        f.parentNumber = newest->n;
+        if (newest->outcome) {
+            f.parentSummary = newest->outcome->summary;
+            if (f.parentSummary.empty()) {
+                f.parentSummary = newest->outcome->error;
+            }
+        }
+    }
+    return f;
+}
+
+bool CreateModel::requestRevision(std::string words, const BriefingFacts& hostFacts,
+                                  std::chrono::system_clock::time_point now) {
+    if (plane == nullptr || !revisionGate(composerFacts(true), notes_.openCount()).enabled()) {
+        return false;
+    }
+    std::vector<std::string> ids;
+    const std::vector<const Note*> open = notes_.open();
+    for (const Note* n : open) {
+        ids.push_back(n->id);
+    }
+    BriefingFacts facts = briefingFacts(hostFacts.nodeExists);
+    const std::string briefing = revisionBriefing(open, facts);
+    if (words.empty()) {
+        words = kRevisionDefaultRequest;
+    }
+    if (!submitWith({std::move(words)}, briefing, now)) {
+        return false;
+    }
+    // The new iteration is the newest now (submit adopted it); the notes go with it.
+    if (const Iteration* it = log_.newest()) {
+        record(notes_.markSent(ids, it->id));
+    }
+    return true;
+}
+
+std::vector<CreateModel::Addressed> CreateModel::addressed() const {
+    std::vector<Addressed> out;
+    for (const Note& n : notes_.all()) {
+        if (n.status != "sent") {
+            continue;
+        }
+        const Iteration* it = log_.find(n.sentIn);
+        if (it == nullptr || statusOf(*it) != IterationStatus::Done) {
+            continue;
+        }
+        auto a = std::find_if(out.begin(), out.end(), [&](const Addressed& e) { return e.iteration == n.sentIn; });
+        if (a == out.end()) {
+            out.push_back({n.sentIn, it->n, {}});
+            a = out.end() - 1;
+        }
+        a->notes.push_back(n.id);
+    }
+    return out;
+}
+
+void CreateModel::settleNotes() {
+    std::set<std::string> sent;
+    for (const Note& n : notes_.all()) {
+        if (n.status == "sent") {
+            sent.insert(n.sentIn);
+        }
+    }
+    for (const std::string& id : sent) {
+        const Iteration* it = log_.find(id);
+        // Not in this project's log, or ended without finishing (stopped, failed, declined, cut off by a restart): the
+        // notes are the person's again.
+        if (it == nullptr || (isTerminal(statusOf(*it)) && statusOf(*it) != IterationStatus::Done)) {
+            record(notes_.reopenSentWith(id));
         }
     }
 }
@@ -547,10 +665,16 @@ void CreateModel::update(std::chrono::system_clock::time_point now) {
             ++p;
         }
     }
+    settleNotes();
     store->setAgentTasks(agentsProjection(log_));
 }
 
 bool CreateModel::submit(std::vector<std::string> messages, std::chrono::system_clock::time_point now) {
+    return submitWith(std::move(messages), {}, now);
+}
+
+bool CreateModel::submitWith(std::vector<std::string> messages, std::string briefing,
+                             std::chrono::system_clock::time_point now) {
     if (plane == nullptr) {
         return false;
     }
@@ -559,7 +683,7 @@ bool CreateModel::submit(std::vector<std::string> messages, std::chrono::system_
     if (prompt.empty()) {
         return false;
     }
-    const std::shared_ptr<ai::AgentTask> task = plane->submit(prompt);
+    const std::shared_ptr<ai::AgentTask> task = plane->submit(prompt, std::move(briefing));
     if (task == nullptr) {
         return false;
     }

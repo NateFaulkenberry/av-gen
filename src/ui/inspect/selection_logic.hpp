@@ -49,4 +49,8 @@ void selectWorld(studio::StudioStore& store, const WorldSelection& choice);
 enum class PickModifier : std::uint8_t { Replace, Add, Toggle };
 void selectFromOutline(studio::StudioStore& store, const SelectionRef& ref, PickModifier modifier);
 
+// A note's (or a Go to row's) node opened in Inspect (ADR-2368, C1): the node becomes THE selection and Inspect shows.
+// False when Inspect cannot be shown (no project is open) or the node is unnamed; the selection is then left alone.
+bool openNodeInInspect(studio::StudioStore& store, const std::string& node);
+
 } // namespace avgen::ui

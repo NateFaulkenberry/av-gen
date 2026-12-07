@@ -46,6 +46,10 @@ struct InspectHost {
     std::function<void(const std::string& reference)> askArtAgent;
     std::function<void(const std::filesystem::path& file)> reveal;
     std::function<void(const std::string& text)> copy;
+    // C1 notes: the Note tool's button on the toolbar's line, and the pins, the tool and the compose window over the
+    // picture (true while the pointer is on one of them, so the scene does not take the click). Create owns the notes.
+    std::function<void()> notesToolbar;
+    std::function<bool(const CanvasRect&)> notesOverlay;
     // The canvas's size in pixels (for render.probe's pixel rectangle).
     std::function<std::pair<int, int>()> canvasPixels;
 };
@@ -71,7 +75,8 @@ public:
     void revealNode(const std::string& node);
     // Opens an asset's detail in Inspect (never loads it).
     void openAsset(const std::string& id);
-    // A note's target (C1's notes are not in this build: the hook is the stub they will call).
+    // A note's target (C1, ADR-2368): the note's node, opened in Inspect (selected, revealed, Inspect shown). A note with
+    // no node (unsnapped or removed) has nothing to open: Create does not offer it.
     struct NoteTarget {
         std::string node;
     };

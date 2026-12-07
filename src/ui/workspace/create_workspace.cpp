@@ -322,6 +322,32 @@ constexpr std::string_view kExamples[] = {
 
 // ---- commands ----------------------------------------------------------------------------------------------------
 
+CreateWorkspace::CreateWorkspace(std::string runToken) : model_(std::move(runToken)) {
+    // The notes read Studio through this workspace's own hooks, at the time they are used (the host sets them later).
+    notes_.model = &model_;
+    NotesHost& h = notes_.host;
+    h.nodeExists = [this](const std::string& node) { return !nodeExists || nodeExists(node); };
+    h.openInInspect = [this](const std::string& node) {
+        if (openNote) {
+            openNote(node);
+        }
+    };
+    h.seekTo = [this](double t) {
+        if (seekTo) {
+            seekTo(t);
+        }
+    };
+    h.playhead = [this] { return playhead ? playhead() : 0.0; };
+    h.selectedNode = [this] { return selectedNode ? selectedNode() : std::string{}; };
+    h.pickViewport = [this](double u, double v) {
+        if (pickViewport) {
+            pickViewport(u, v);
+        }
+    };
+    h.requestRevision = [this] { requestRevision(); };
+    h.revisionGate = [this] { return revisionGate(composerFacts(), model_.notes().openCount()); };
+}
+
 void CreateWorkspace::registerCommands() {
     if (commands == nullptr) {
         return;
@@ -344,6 +370,16 @@ void CreateWorkspace::registerCommands() {
                  "waits for the next turn";
         c.gate = [this] { return sendGate(composerFacts()); };
         c.run = [this] { send(); };
+        add(std::move(c));
+    }
+    {
+        shell::Command c;
+        c.id = cmd::kRequestRevision;
+        c.label = "Request Revision";
+        c.category = "Create";
+        c.help = "start the next iteration with the open notes in its briefing";
+        c.gate = [this] { return revisionGate(composerFacts(), model_.notes().openCount()); };
+        c.run = [this] { requestRevision(); };
         add(std::move(c));
     }
     {
@@ -420,6 +456,25 @@ void CreateWorkspace::send() {
         status_.clear();
     } else {
         status_ = "The orchestrator could not start: an iteration is already running";
+    }
+}
+
+void CreateWorkspace::requestRevision() {
+    if (!revisionGate(composerFacts(), model_.notes().openCount()).enabled()) {
+        return;
+    }
+    std::string text(draft_.c_str());
+    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back())) != 0) {
+        text.pop_back();
+    }
+    BriefingFacts facts;
+    facts.nodeExists = [this](const std::string& node) { return !nodeExists || nodeExists(node); };
+    if (model_.requestRevision(std::move(text), facts, std::chrono::system_clock::now())) {
+        std::fill(draft_.begin(), draft_.end(), '\0');
+        selectedId_.clear();
+        status_.clear();
+    } else {
+        status_ = "The revision could not start: an iteration is already running";
     }
 }
 
@@ -506,6 +561,10 @@ bool CreateWorkspace::captureOpen(const std::string& what) {
         }
         return false;
     }
+    if (what == "create-note-result") { // C1: open the newest result's picture and pin a note on it
+        scriptNoteResult_ = true;
+        return true;
+    }
     if (what.starts_with("create-send:")) {
         scriptedSends_.push_back(what.substr(12));
         return true;
@@ -540,10 +599,14 @@ std::optional<claude::Pause> CreateWorkspace::currentPause() const {
 void CreateWorkspace::update() {
     model_.plane = plane;
     model_.store = store;
+    notes_.client = client;
+    notes_.images = images;
     const auto now = std::chrono::system_clock::now();
     model_.update(now);
+    notes_.update();
     if (model_.resets() != seenResets_) {
         seenResets_ = model_.resets();
+        notes_.reset();
         selectedId_.clear();
         std::fill(draft_.begin(), draft_.end(), '\0');
         status_.clear();
@@ -569,6 +632,17 @@ void CreateWorkspace::update() {
     refreshResults(std::chrono::steady_clock::now());
     if (client != nullptr && store != nullptr) {
         reviewDriver_.tick(model_, *client, *store, now); // C1: the review set's renders, for a finished iteration
+    }
+    if (scriptNoteResult_ && outputsKnown_ && !notes_.composing()) {
+        if (const std::vector<ResultCard> cards = parseOutputs(outputs_); !cards.empty()) {
+            if (!notes_.resultOpen()) {
+                notes_.openResult(cards.front());
+                notes_.scriptGesture(0.62, 0.45, 0.62, 0.45, "the sky is too white here", true);
+            } else {
+                notes_.scriptGesture(0.15, 0.55, 0.40, 0.85, "this shape should flare on the kick", true);
+                scriptNoteResult_ = false;
+            }
+        }
     }
 }
 
@@ -682,6 +756,7 @@ void CreateWorkspace::draw(ImGuiID dockspace, bool rebuildLayout) {
     drawHeader(banner);
     drawThreadRegion();
     drawResults();
+    notes_.drawResultWindow();
     if (detailsOpen_) {
         drawDetails(dockspace);
     }
@@ -1320,6 +1395,7 @@ void CreateWorkspace::drawResults() {
         }
     }
     ImGui::Separator();
+    notes_.drawSection(std::max(140.0f, ImGui::GetContentRegionAvail().y * 0.45f));
     if (store == nullptr || !store->session.projectOpen()) {
         kit::emptyState(kit::icon::kRender, "No project", "Open a project to see its results.");
         ImGui::End();
@@ -1454,6 +1530,7 @@ void CreateWorkspace::drawCard(const ResultCard& card, float width) {
             const ImVec2 i0(t0.x + (boxW - w) * 0.5f, t0.y + (boxH - h) * 0.5f);
             dl->AddImage(static_cast<ImTextureID>(img.texture), i0, ImVec2(i0.x + w, i0.y + h), ImVec2(img.u0, img.v0),
                          ImVec2(img.u1, img.v1));
+            notes_.drawMarks(dl, CanvasRect{i0.x, i0.y, w, h, false}, card.job);
             drawn = true;
         } else {
             why = img.error;
@@ -1495,6 +1572,17 @@ void CreateWorkspace::drawCard(const ResultCard& card, float width) {
     const std::string by = fmt::format("{} \xc2\xb7 {}", card.author.empty() ? std::string("Earlier") : card.author,
                                        relativeTime(card.at, std::chrono::system_clock::now()));
     dl->AddText(ImVec2(at.x + 8.0f, at.y + thumbH + 6.0f + lineH), p.textMuted, fitLine(by, width - 16.0f).c_str());
+    if (hovered && !card.image.empty() && card.present) {
+        // C1: "Note" on a result's thumbnail opens its picture for pins and boxes (the viewer will draw the same notes).
+        const ImVec2 n0(t1.x - 52.0f, t0.y + 6.0f);
+        const ImVec2 n1(t1.x - 6.0f, t0.y + 8.0f + ImGui::GetTextLineHeight());
+        const bool overNote = ImGui::IsMouseHoveringRect(n0, n1);
+        dl->AddRectFilled(n0, n1, overNote ? p.accent : withAlpha(p.ground, 0.85f), 3.0f);
+        dl->AddText(ImVec2(n0.x + 8.0f, n0.y + 1.0f), overNote ? p.ground : p.text, "Note");
+        if (overNote && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            notes_.openResult(card);
+        }
+    }
     if (hovered) {
         std::string tip = card.image.empty() ? card.video : card.image;
         if (!card.present) {

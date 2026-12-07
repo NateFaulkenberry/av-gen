@@ -147,6 +147,8 @@ public:
     // Submits to the job system and returns immediately. Null when a task is already running (or paused) or there
     // is no job system.
     [[nodiscard]] std::shared_ptr<AgentTask> submit(std::string prompt);
+    // C1: with a briefing (the review notes of a revision), set before the task starts so the first turn carries it.
+    [[nodiscard]] std::shared_ptr<AgentTask> submit(std::string prompt, std::string briefing);
     // Runs on the calling thread to completion, AwaitingApproval or Paused. **Never from the main thread of a live
     // session**: it waits on the main-thread queue, which the main thread is what services.
     void runTaskBlocking(AgentTask& task);

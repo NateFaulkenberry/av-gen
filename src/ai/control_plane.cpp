@@ -322,6 +322,14 @@ std::shared_ptr<AgentTask> ControlPlane::submit(std::string prompt) {
     return start(std::make_shared<AgentTask>(std::move(prompt)), false);
 }
 
+std::shared_ptr<AgentTask> ControlPlane::submit(std::string prompt, std::string briefing) {
+    auto task = std::make_shared<AgentTask>(std::move(prompt));
+    if (!briefing.empty()) {
+        task->setBriefing(std::move(briefing));
+    }
+    return start(std::move(task), false);
+}
+
 std::shared_ptr<AgentTask> ControlPlane::start(std::shared_ptr<AgentTask> task, bool resume) {
     if (jobs_ == nullptr) {
         log::warn("ai: no job system, so a task cannot be submitted from here");

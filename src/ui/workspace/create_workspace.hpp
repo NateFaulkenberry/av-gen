@@ -33,6 +33,7 @@
 #include "ui/workspace/create_thread_logic.hpp"
 #include "ui/workspace/result_viewer.hpp"
 #include "ui/workspace/review_driver.hpp"
+#include "ui/workspace/notes_panel.hpp"
 
 #include <imgui.h>
 
@@ -84,7 +85,16 @@ public:
     std::function<std::vector<AccountChoice>()> accounts;
     std::function<bool(const std::string& id)> chooseAccount; // makes it the active account; true when it is now
 
-    explicit CreateWorkspace(std::string runToken) : model_(std::move(runToken)) {}
+    // C1 notes (ADR-2277 amendment): what the notes need from Studio. `openNote` is D1's hook (ADR-2368): the note's node,
+    // opened in Inspect. `pickViewport` asks the viewport's id target for the node under (u, v) of the picture; Studio
+    // answers through `notes().viewportPicked`.
+    std::function<void(const std::string& node)> openNote;
+    std::function<void(double seconds)> seekTo;
+    std::function<double()> playhead;
+    std::function<std::string()> selectedNode;
+    std::function<void(double u, double v)> pickViewport;
+
+    explicit CreateWorkspace(std::string runToken);
 
     // Adds the `create.*` commands. Call once, after the shell's own table.
     void registerCommands();
@@ -103,6 +113,8 @@ public:
     void stop();
     void undoIteration();
     void toggleDetails() { detailsOpen_ = !detailsOpen_; }
+    // C1: the next iteration, carrying the open notes (and the words in the message box, if any) in its briefing.
+    void requestRevision();
     void switchAndResume(const std::string& accountId);
     void resumePaused();
     void stopPaused(bool keepChanges);
@@ -115,6 +127,8 @@ public:
     [[nodiscard]] const CreateModel& model() const { return model_; }
     // C1: the result viewer. The notes draw over its images through `viewer().overlay` (result_viewer.hpp).
     [[nodiscard]] ResultViewer& viewer() { return viewer_; }
+    [[nodiscard]] CreateModel& model() { return model_; }
+    [[nodiscard]] NotesController& notes() { return notes_; }
 
 private:
     [[nodiscard]] ComposerFacts composerFacts() const { return model_.composerFacts(draft_[0] != '\0'); }
@@ -140,6 +154,7 @@ private:
     void drawChanges(const Iteration& it);
 
     CreateModel model_;
+    NotesController notes_;
     std::uint64_t seenResets_ = 0;
     // Panel-local state, cleared on a project reset.
     std::string selectedId_; // the iteration Details shows; empty: the newest
@@ -155,6 +170,7 @@ private:
     ResultViewer viewer_;
     ReviewDriver reviewDriver_;
     std::optional<ViewMode> captureMode_; // `--capture-ui-open create-viewer:<mode>`, applied once the pair is chosen
+    bool scriptNoteResult_ = false; // a capture: open the newest result and pin on it
 
     // The thread's row heights, by row key, at the width they were measured (or estimated) at.
     struct Height {
