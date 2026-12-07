@@ -19,6 +19,9 @@
 //   {"v":1,"type":"outcome","iteration":"s-.../task-3","state":"completed","summary":"...","error":"",
 //    "toolCalls":4,"modelTurns":2,"rolledBack":false,"transaction":{"changedTargets":["scene/volumeDensity"]},
 //    "usage":{"in":1200,"out":310},"at":"..."}
+//   {"v":1,"type":"reviewset","enabled":true,"moments":[{"name":"chorus","time":62.5}],"at":"..."}
+//   {"v":1,"type":"review","iteration":"s-.../task-3","jobs":[{"moment":"chorus","time":62.5,"job":"s-.../job-4",
+//    "path":"renders/review/it3-chorus.png"}],"at":"..."}
 //   {"v":1,"type":"message","id":"s-.../task-3/p1","iteration":"s-.../task-3","role":"person","text":"...","at":"..."}
 //
 // A `message` (ADR-2360, C0.3) is one row of the Create thread: what the person typed, or what the session returned
@@ -99,6 +102,32 @@ struct JournalMessage {
 };
 [[nodiscard]] bool knownMessageRole(std::string_view role);
 
+// C1 (ADR-2360, the result viewer): the review set. `reviewset` is the project's list of named moments every iteration
+// renders (and the switch that turns the auto-render off); the last record wins. `review` is one iteration's renders
+// of it: one entry per moment with the render job's id, so the results stay attached to the iteration after a restart.
+// A later `review` record for the same iteration supersedes the earlier one.
+struct JournalMoment {
+    std::string name;
+    double time = 0.0; // seconds
+};
+struct JournalReviewSet {
+    bool enabled = true;
+    std::vector<JournalMoment> moments;
+    std::string at;
+};
+struct JournalReviewJob {
+    std::string moment;
+    double time = 0.0;
+    std::string job;    // the engine's job id ("" when the render was refused)
+    std::string path;   // the image the render writes
+    std::string error;  // why it was not rendered ("" when it was)
+};
+struct JournalReview {
+    std::string iteration;
+    std::vector<JournalReviewJob> jobs;
+    std::string at;
+};
+
 struct JournalReadReport {
     std::size_t lines = 0;          // non-empty lines seen
     std::size_t records = 0;        // records folded in
@@ -115,6 +144,8 @@ struct JournalState {
     std::optional<JournalSession> session;    // the last `session` record
     JournalReadReport report;
     std::vector<JournalMessage> messages;     // C0.3: the thread's messages, in the order each id first appeared
+    std::optional<JournalReviewSet> reviewSet; // C1: the last `reviewset` record
+    std::vector<JournalReview> reviews;        // C1: one per iteration, in the order each first appeared
     [[nodiscard]] int lastNumber() const;     // the highest `n`, 0 when none
     [[nodiscard]] const JournalIteration* find(std::string_view id) const;
 };
@@ -141,6 +172,9 @@ struct JournalState {
 
 [[nodiscard]] nlohmann::json messageRecord(const JournalMessage& message);
 [[nodiscard]] std::optional<JournalMessage> parseMessage(const nlohmann::json& record);
+
+[[nodiscard]] nlohmann::json reviewSetRecord(const JournalReviewSet& set);
+[[nodiscard]] nlohmann::json reviewRecord(const JournalReview& review);
 
 [[nodiscard]] std::string journalTime(std::chrono::system_clock::time_point t);
 // The run token ids are prefixed with: `s-<UTC yyyymmddThhmmssZ>-<pid>`.

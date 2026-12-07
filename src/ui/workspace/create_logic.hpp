@@ -23,6 +23,7 @@
 #include "ai/agent_task.hpp"
 #include "app/workspace_journal.hpp"
 #include "ui/ai_panel_logic.hpp"
+#include "ui/workspace/review_set_logic.hpp"
 #include "ui/session/gates.hpp"
 #include "ui/studio/store.hpp"
 
@@ -240,6 +241,11 @@ public:
     [[nodiscard]] ComposerFacts composerFacts(bool hasText) const;
     // Bumps on every project reset.
     [[nodiscard]] std::uint64_t resets() const { return resets_; }
+    // C1: the project's review set and what it has rendered (read from the journal when the project is adopted).
+    [[nodiscard]] ReviewPlanner& review() { return review_; }
+    [[nodiscard]] const ReviewPlanner& review() const { return review_; }
+    // Appends a record to this project's journal (the review set's); a project with no folder keeps nothing.
+    void append(const nlohmann::json& record);
 
 private:
     void adoptProject(std::set<std::string> foreign);
@@ -247,6 +253,7 @@ private:
 
     std::string runToken_;
     IterationLog log_;
+    ReviewPlanner review_;
     std::vector<std::string> waiting_;
     std::uint64_t generation_ = 0;
     bool sawProject_ = false;

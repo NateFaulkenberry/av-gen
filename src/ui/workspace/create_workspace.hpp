@@ -31,6 +31,8 @@
 #include "ui/workspace/create_logic.hpp"
 #include "ui/workspace/create_results_logic.hpp"
 #include "ui/workspace/create_thread_logic.hpp"
+#include "ui/workspace/result_viewer.hpp"
+#include "ui/workspace/review_driver.hpp"
 
 #include <imgui.h>
 
@@ -71,6 +73,7 @@ public:
     shell::CommandRegistry* commands = nullptr;
     session::SessionClient* client = nullptr; // the operator session: `output.list` for the Results
     kit::ImageCache* images = nullptr;        // the kit's one image cache: the result thumbnails
+    kit::ImageCache* viewerImages = nullptr;  // C1: a cache with large slots for the result viewer's pictures
     std::function<shell::GateContext()> gates; // the shell's gate context, now
     std::function<void()> openSettings;        // Settings, on the assistant's section
     // C1 (ADR-2281): the change-set card's node rows. `nodeExists` asks the live scene (rows for a node that is gone read
@@ -110,6 +113,8 @@ public:
     bool captureOpen(const std::string& what);
 
     [[nodiscard]] const CreateModel& model() const { return model_; }
+    // C1: the result viewer. The notes draw over its images through `viewer().overlay` (result_viewer.hpp).
+    [[nodiscard]] ResultViewer& viewer() { return viewer_; }
 
 private:
     [[nodiscard]] ComposerFacts composerFacts() const { return model_.composerFacts(draft_[0] != '\0'); }
@@ -128,6 +133,7 @@ private:
     void drawComposer();
     void drawResults();
     void drawCard(const ResultCard& card, float width);
+    [[nodiscard]] std::vector<ResultGroup> resultGroups(ResultFilter filter) const;
     void drawDetails(ImGuiID dockspace);
     void drawNotConfigured(bool compact);
     void drawSteps(const Iteration& it);
@@ -146,6 +152,9 @@ private:
     ThreadNotices notices_;
     std::deque<std::string> scriptedSends_;
     ResultFilter filter_ = ResultFilter::Everything;
+    ResultViewer viewer_;
+    ReviewDriver reviewDriver_;
+    std::optional<ViewMode> captureMode_; // `--capture-ui-open create-viewer:<mode>`, applied once the pair is chosen
 
     // The thread's row heights, by row key, at the width they were measured (or estimated) at.
     struct Height {

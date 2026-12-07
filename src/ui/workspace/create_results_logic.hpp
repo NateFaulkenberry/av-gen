@@ -41,6 +41,21 @@ struct ResultCard {
     std::size_t frames = 0;
     std::string iteration; // the iteration it belongs to ("" for Other results)
     int n = 0;
+    // C1 (the result viewer): a review-set render says which moment it shows (its title is then the moment's name), and
+    // `older` marks a result made from an earlier state of the scene than the one open now ("older version").
+    std::string moment;
+    double momentTime = 0.0;
+    std::string tier;    // the tier it was rendered at (`provenance.render.tier`); "" when not recorded
+    std::string history; // "play" or "seek" (`provenance.render.history`)
+    bool older = false;
+    [[nodiscard]] bool review() const { return !moment.empty(); }
+};
+
+// A result the review set attached to an iteration (a `review` journal record): the job's iteration and moment.
+struct ResultAttachment {
+    std::string iteration;
+    std::string moment;
+    double time = 0.0;
 };
 
 // The cards in an `output.list` result (`{"outputs": [...]}`), in its order (newest first). Tolerant: an entry with
@@ -70,9 +85,11 @@ struct ResultGroup {
 
 // `sources` maps a job id to who started it ("Assistant", "You", "Render panel"), from the job feed; an iteration's
 // cards say "Orchestrator". Groups with no cards after the filter are left out. ThisIteration keeps only the newest
-// iteration's group.
+// iteration's group. `attached` (job id to attachment) puts a review render in the iteration that asked for it, whenever
+// it finished, and orders those by their moment's time after the iteration's other results.
 [[nodiscard]] std::vector<ResultGroup> groupResults(std::vector<ResultCard> cards,
                                                     const std::vector<IterationWindow>& windows, ResultFilter filter,
-                                                    const std::map<std::string, std::string>& sources = {});
+                                                    const std::map<std::string, std::string>& sources = {},
+                                                    const std::map<std::string, ResultAttachment>& attached = {});
 
 } // namespace avgen::ui::workspace

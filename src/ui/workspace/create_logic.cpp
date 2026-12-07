@@ -462,9 +462,12 @@ void CreateModel::adoptProject(std::set<std::string> foreign) {
             return read ? app::journalPrimer(*read) : std::string{};
         });
     }
+    review_.load(journal.reviewSet, journal.reviews);
     log_.reset(std::move(journal), runToken_, std::move(foreign));
     waiting_.clear();
 }
+
+void CreateModel::append(const nlohmann::json& record) { write({record}, journalFile_, journalWritable_); }
 
 void CreateModel::write(const std::vector<nlohmann::json>& records, const std::filesystem::path& file, bool writable) {
     if (records.empty() || file.empty() || !writable) {

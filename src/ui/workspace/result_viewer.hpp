@@ -1,0 +1,72 @@
+#pragma once
+
+// The result viewer's window half (C1; ADR-2360): draws `ResultViewer`'s state (result_viewer_logic.hpp) into the
+// current ImGui window. Single, A|B wipe (a draggable divider), side by side and flip (Space), with one zoom and pan
+// shared by A and B (wheel zooms at the cursor, drag pans, double-click fits). Stills only; a clip shows in the rail.
+//
+// THE NOTES' HOOK. Notes are pinned to what the viewer shows, drawn over each image it shows:
+//   - `overlay` is called once per pane, after the image and before the viewer's own captions, with a `ViewerPane`:
+//     the card (its job id, path, moment and manifest facts), the pane's screen rectangle (the clip) and the screen
+//     rectangle of the WHOLE image, which may extend past the pane when zoomed. `toImagePoint` / `fromImagePoint`
+//     (result_viewer_logic.hpp) turn a screen point into the image's 0..1 coordinates and back, so a note stored in
+//     image coordinates stays on its detail through every mode, zoom and pan.
+//   - `claimsInput` is asked each frame; while it answers true a note tool owns the pointer: the viewer does not pan,
+//     zoom by drag or move the divider (the wheel and Space still work).
+//   - `panes()` is what the last `draw` showed, for hit tests in the notes' own input handling (the pane under the
+//     pointer, and whether that image is A or B).
+//   - `state().a` / `.b` name the shown results; `showMoment` (logic) opens the newest iteration against the previous
+//     at a named moment: the revision flow's entry.
+//
+// Image textures come from a kit ImageCache sized for the viewer (large slots), never one texture per image.
+
+#include "ui/kit/image_cache.hpp"
+#include "ui/workspace/result_viewer_logic.hpp"
+
+#include <imgui.h>
+
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace avgen::ui::workspace {
+
+struct ViewerPane {
+    char role = 'A';              // 'A' or 'B'
+    const ResultCard* card = nullptr;
+    ViewRect pane;                // the pane's screen rectangle (what the image is clipped to)
+    ViewRect image;               // the whole image's screen rectangle (may extend past `pane`)
+    std::uint32_t sourceWidth = 0;  // the file's own pixel size (0 until its image is ready)
+    std::uint32_t sourceHeight = 0;
+    bool ready = false;           // the image is drawn (false: loading, or it failed)
+};
+
+class ResultViewer {
+public:
+    kit::ImageCache* images = nullptr; // the viewer's cache; null: the pictures stay placeholders
+    // The notes' hook (see the top of this file).
+    std::function<void(ImDrawList&, const ViewerPane&)> overlay;
+    std::function<bool()> claimsInput;
+
+    [[nodiscard]] ViewerState& state() { return state_; }
+    [[nodiscard]] const ViewerState& state() const { return state_; }
+    [[nodiscard]] const std::vector<ViewerPane>& panes() const { return panes_; }
+    // A project switch: forget the pair and the view.
+    void reset() { state_ = {}; panes_.clear(); }
+
+    // Draws into the current window at the cursor, `size` big. `groups` are the rail's groups as drawn now; `note` is an
+    // optional line under the toolbar (why there are no review frames).
+    void draw(const std::vector<ResultGroup>& groups, ImVec2 size, const std::string& note = {});
+
+private:
+    void drawToolbar(const std::vector<ResultGroup>& groups, float width);
+    void drawPane(ImDrawList& dl, const ViewRect& pane, const ViewRect& visible, const ResultCard* card, char role,
+                  bool rightAlign);
+    void picker(const char* id, const char* label, const std::vector<ResultGroup>& groups, const std::string& current,
+                bool isA);
+
+    ViewerState state_;
+    std::vector<ViewerPane> panes_;
+    enum class Drag : std::uint8_t { None, Pan, Divider } drag_ = Drag::None;
+};
+
+} // namespace avgen::ui::workspace

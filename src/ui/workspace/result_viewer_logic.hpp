@@ -1,0 +1,107 @@
+#pragma once
+
+// The result viewer's decisions, without a window (C1; ADR-2360; plan section 5.2, A2 report section 4.4).
+//
+// The viewer compares two stills, A and B: single (A alone), A|B wipe (a draggable divider: A left of it, B right),
+// side by side, and flip (A and B in place; Space toggles). One zoom and pan is shared by both images, so a detail
+// stays under the same pixel in A and in B. Every fact about a result comes from its card (`output.list`); nothing
+// here reads a file or draws.
+//
+//   - DEFAULT PAIR: the newest iteration's first result against the previous iteration's result of the same moment, so
+//     "what did this iteration change here" opens ready. A card the person picked is never replaced by a default; a
+//     new iteration clears the picks.
+//   - TRANSFORM: zoom 1 fits the pane; the centre is the point of the image (0..1) shown at the pane's centre. Wheel
+//     zoom keeps the point under the cursor still; a drag pans; the image is never lost off the pane.
+//
+// ImGui-free: tests/unit/test_result_viewer_logic.cpp.
+
+#include "ui/workspace/create_results_logic.hpp"
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace avgen::ui::workspace {
+
+enum class ViewMode : std::uint8_t { Single, Wipe, SideBySide, Flip };
+[[nodiscard]] const char* modeLabel(ViewMode mode);
+// "single", "wipe", "side", "flip" (the capture flag's names).
+[[nodiscard]] std::optional<ViewMode> modeFromName(std::string_view name);
+
+struct ViewRect {
+    float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
+    [[nodiscard]] bool contains(float px, float py) const { return px >= x && px < x + w && py >= y && py < y + h; }
+};
+
+struct ViewTransform {
+    float zoom = 1.0f; // 1: the image fits the pane
+    float cx = 0.5f;   // the image point (0..1) at the pane's centre
+    float cy = 0.5f;
+    friend bool operator==(const ViewTransform&, const ViewTransform&) = default;
+};
+inline constexpr float kMaxZoom = 32.0f;
+
+// Where the whole image lies in `pane` under `t`: fitted (letterboxed), scaled by the zoom about the centre point.
+[[nodiscard]] ViewRect imageRect(const ViewRect& pane, float imageW, float imageH, const ViewTransform& t);
+// The fitted size alone (zoom 1).
+[[nodiscard]] ViewRect fitRect(const ViewRect& pane, float imageW, float imageH);
+// `t` zoomed by `factor` with the image point under (px, py) kept under it.
+[[nodiscard]] ViewTransform zoomAt(const ViewTransform& t, const ViewRect& pane, float imageW, float imageH, float px,
+                                   float py, float factor);
+// `t` panned by a drag of (dx, dy) screen pixels.
+[[nodiscard]] ViewTransform panBy(const ViewTransform& t, const ViewRect& pane, float imageW, float imageH, float dx,
+                                  float dy);
+// The zoom at which one source pixel is one screen pixel (`sourceW` the file's own width), centred.
+[[nodiscard]] ViewTransform oneToOne(const ViewRect& pane, float imageW, float imageH, float sourceW);
+// An image point (0..1) for a screen point, and back: the notes' coordinates. Points off the image clamp to its edge.
+[[nodiscard]] std::pair<float, float> toImagePoint(const ViewRect& image, float px, float py);
+[[nodiscard]] std::pair<float, float> fromImagePoint(const ViewRect& image, float u, float v);
+
+struct ViewerState {
+    ViewMode mode = ViewMode::Single;
+    std::string a; // job ids of the two results; "" for none
+    std::string b;
+    ViewTransform view;
+    float wipe = 0.5f;  // the divider, as a fraction of the pane's width
+    bool flipB = false; // flip mode shows B
+    bool picked = false; // the person chose A or B since the last default
+    std::string defaultFor; // the newest iteration the default was made for
+};
+
+// The results the viewer can show: present stills with an image, in the groups' order (newest iteration first).
+[[nodiscard]] std::vector<const ResultCard*> pickable(const std::vector<ResultGroup>& groups);
+[[nodiscard]] const ResultCard* findCard(const std::vector<ResultGroup>& groups, std::string_view job);
+
+struct PairChoice {
+    std::string a;
+    std::string b;
+    std::string iteration; // the newest iteration the pair was made for ("" when from Other results)
+};
+// The newest iteration's result (the first review moment, or its newest still) against the previous iteration's result
+// of the same moment (or its first of the same kind). `moment` asks for that moment instead. B is empty with one
+// iteration only. With no iteration at all: the newest two in Other results.
+[[nodiscard]] PairChoice defaultPair(const std::vector<ResultGroup>& groups, std::string_view moment = {});
+
+// Every frame, with the groups as they are now: applies the default when there is no pair yet, when another iteration
+// became the newest, or when a chosen result is gone. Never replaces a pick otherwise. The mode becomes Wipe when a
+// default finds a B and Single when it does not; later it is the person's.
+void reconcile(ViewerState& state, const std::vector<ResultGroup>& groups);
+void pickA(ViewerState& state, std::string job);
+void pickB(ViewerState& state, std::string job);
+// Swaps A and B.
+void swapAB(ViewerState& state);
+void setMode(ViewerState& state, ViewMode mode);
+void toggleFlip(ViewerState& state);
+// Opens the newest iteration against the previous at `moment` (the revision flow's entry point, and the notes').
+void showMoment(ViewerState& state, const std::vector<ResultGroup>& groups, std::string_view moment);
+// The mode the viewer draws: the comparing modes need a B; without one it is Single.
+[[nodiscard]] ViewMode effectiveMode(const ViewerState& state);
+// A card's one-line label for the A/B pickers: "#2 chorus", "#1 frame_000", "Other: name".
+[[nodiscard]] std::string cardLabel(const ResultCard& card);
+
+// What to say about a result besides its picture: "older version", "file missing", "" for none.
+[[nodiscard]] std::string cardNote(const ResultCard& card);
+
+} // namespace avgen::ui::workspace

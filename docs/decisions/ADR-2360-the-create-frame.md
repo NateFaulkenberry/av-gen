@@ -127,6 +127,30 @@ within one field; ImGui cannot select across several. **Copy chat** remains for 
   (thread rows, steps, Stop, end, Undo, the parameters read back). `nameIterationEdits` and `composerSendText` moved from the
   view into `create_logic` so the harness and the view run the same code.
 
+## Amendment (2026-12-06): C1, the result viewer and the review set
+
+- **The viewer** (`result_viewer.*`, decisions in `result_viewer_logic.*`) sits over the results rail. Modes: single,
+  A|B wipe (a draggable divider), side by side, and flip (Space, or the Flip button again, toggles A and B in place).
+  One zoom and pan is shared by both images (wheel zooms at the cursor, drag pans, double-click or Fit resets, 1:1 shows
+  source pixels up to the 1920 x 1080 the viewer's cache keeps). A and B are picked from the two combos, by clicking a
+  card (A) or Shift-clicking it (B), or from the card's menu. Default: the newest iteration's first review moment
+  against the previous iteration's same moment; a person's picks stay until another iteration arrives. Stills only: a
+  clip stays a card and opens in the system player. Not built: the pixel readout and the difference heat map.
+- **Older version.** A result whose manifest says `current: false` reads "older version" on its card and in the viewer
+  (it was made from an earlier state of the scene). The rail is still built from `output.list`; a result belongs to the
+  iteration that asked for it (the `review` record) or else to the run that made it.
+- **The review set** (`review_set_logic.*`, `review_driver.*`). When an iteration of this run finishes Done and changed
+  something, the driver renders four moments through `render.capture` (`history: seek`, the project's tier) to
+  `renders/review/it<N>-<moment>.png`. The moments come from `sequence.get_state` (cues and sections, spread across
+  them, topped up with fractions of the duration; fixed seconds when there is nothing) and are kept in the journal, so
+  every iteration renders the same ones. Journal records: `reviewset` (`enabled`, `moments`; last wins) and `review`
+  (per iteration: moment, time, job id, path, error; a later record supersedes). The switch is the Results header's
+  "Review frames" checkbox (per project); a show skips the auto-render and "Render now" does it on request.
+- **The notes' hook** is `ResultViewer::overlay` (called once per pane with the card, the pane's visible rectangle and
+  the whole image's rectangle), `claimsInput`, `panes()` and the `toImagePoint`/`fromImagePoint` mapping; see the head
+  of `result_viewer.hpp`.
+- **Capture:** `--capture-ui-open create-viewer:<single|wipe|side|flip>`.
+
 ## Amendment (2026-12-07): Stop is the composer's button; no writer banner
 
 The owner, after the live demo, made two changes:
