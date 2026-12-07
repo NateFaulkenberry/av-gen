@@ -484,11 +484,25 @@ TEST_CASE("P1: the same calls give the same envelopes through Session::call, JSO
     const fs::path root = freshDir("p1");
     const fs::path glb = testsupport::writeTriangleGlb("mcp_p1_column.glb");
     resetRoot(root, glb);
-    const std::vector<json> direct = runDirect(root);
+    // ADR-2405: the actor is the client's own identity ("<kind>:<name>"), so it differs on purpose between the three
+    // paths: the call log and `affected.attribution` are compared in their own test (test_api_actor.cpp).
+    const auto withoutActors = [](std::vector<json> envelopes) {
+        for (json& e : envelopes) {
+            if (!e.is_object() || !e.contains("result") || !e["result"].is_object()) {
+                continue;
+            }
+            e["result"].erase("callLog");
+            if (e["result"].contains("affected") && e["result"]["affected"].is_object()) {
+                e["result"]["affected"].erase("attribution");
+            }
+        }
+        return envelopes;
+    };
+    const std::vector<json> direct = withoutActors(runDirect(root));
     resetRoot(root, glb);
-    const std::vector<json> rpc = runJsonRpc(root);
+    const std::vector<json> rpc = withoutActors(runJsonRpc(root));
     resetRoot(root, glb);
-    const std::vector<json> mcp = runMcp(root);
+    const std::vector<json> mcp = withoutActors(runMcp(root));
 
     const std::vector<Step> steps = script(root);
     REQUIRE(direct.size() == steps.size());
