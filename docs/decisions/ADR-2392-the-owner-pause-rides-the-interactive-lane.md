@@ -33,3 +33,15 @@ An old copy of `gpu-lock.sh` ignores `.i` tickets (its filter is `^[0-9]{10}$`),
 instant the holder releases, ahead of the owner pause; once the pause holds the lock it cannot. A running tool process
 can be killed with -9, leaving a held lock that the stale-lock reclaim frees (its pid is dead). An owner pause waits
 behind any `.i` ticket numbered before it.
+
+## Amendment (2026-12-07): a hold script that renders reads "unknown"
+
+`status` priced a hold script by summing only the test-binary runs its lines name. An R5 gate whose real work was app
+renders, md5 renders and live profiles read "~12 min" and held the GPU for 1 h 50 m. Now:
+- A script that also runs the app (`src/avgen`, `--render`, `--live-profile`, `--capture-ui`) or Blender reads
+  **unknown**. The holder line says why and gives the priced test runs as a floor ("its test runs alone ~12 min"); the
+  queue's est. column shows the floor as `>12 min`.
+- A test run inside a `for`/`while`/`until` loop runs an unknown number of times: unknown, with that run counted once
+  in the floor.
+- The gate tools are priced as themselves: `tools/gate/cpu-suite.sh locked` as a filtered run (the `[needs-lock]`
+  cases), the unlocked suite as a full CPU run, `tools/gate/gpu-suite.sh` as a full render run.
