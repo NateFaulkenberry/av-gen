@@ -31,7 +31,7 @@
 //   - Files a call writes go into a compensation log (api/compensation.hpp).
 //
 // Live policy (owner decision 3): a `HostPolicy::Live` session whose host reports a show running refuses
-// a client other than Studio's own (`isStudioClient`: the person's and, until E5, the assistant's) with `Busy` for
+// a client other than the person's operator session (`exemptFromLivePolicy`; the assistant is under the policy, E5) with `Busy` for
 // every tool whose catalogue `liveShow` tier (ADR-2411) is not `safe`: `paused` (an edit that snapshots the document
 // until E40) and `never` (structural, job, project, seek, import, whole-document reads). Reads stay available.
 //
@@ -85,14 +85,15 @@ namespace avgen::api {
 // ADR-2320: `Studio` is the person's operator session; `StudioAgent` is the assistant Studio runs (the in-process
 // control plane today, Claude Code through the attach endpoint later). They differ where the person and the agent
 // must be told apart: only `Studio` may receive a grant or set performance mode, and `StudioAgent` never holds
-// `liveControl`. Until E5 lands both keep the live-policy exemption the assistant has always had.
+// `liveControl`. ADR-2412 (E5): only `Studio` is exempt from the live policy; the assistant runs under it.
 enum class ClientKind : std::uint8_t { Studio, StudioAgent, Cli, JsonRpc, Mcp, Test };
 [[nodiscard]] const char* clientKindName(ClientKind kind);
-// ADR-2320: Studio's own sessions (the person's and the assistant's), which the live policy exempts until E5 moves
-// the assistant's show hold into the engine.
-[[nodiscard]] constexpr bool isStudioClient(ClientKind kind) {
-    return kind == ClientKind::Studio || kind == ClientKind::StudioAgent;
-}
+// ADR-2412 (E5): the live policy exempts the person's operator session only, because Studio gates its own controls
+// during a show (the interim rules F-12 removes). The assistant (`StudioAgent`) and every external client are under it.
+[[nodiscard]] constexpr bool exemptFromLivePolicy(ClientKind kind) { return kind == ClientKind::Studio; }
+// ADR-2412: whether a call's `showApproved` is honoured: the person's operator session only. The assistant cannot
+// approve its own call, and an external client's flag is ignored (it is not even a wire field).
+[[nodiscard]] constexpr bool maySetShowApproved(ClientKind kind) { return kind == ClientKind::Studio; }
 // ADR-2320: whether a session of this kind may be given an operator grant (U-2: a folder the person picked in a
 // dialog). Only the person's session; the grant code refuses every other kind, the assistant's included.
 [[nodiscard]] constexpr bool mayReceiveGrants(ClientKind kind) { return kind == ClientKind::Studio; }
@@ -136,6 +137,9 @@ struct CallOptions {
     Irreversible irreversible = Irreversible::Refuse;
     ai::CancelToken cancel;
     std::chrono::milliseconds timeout{30'000}; // how long to wait for the host to service the call
+    // ADR-2412 (E5): the operator has approved this call during a show. Honoured only for `ClientKind::Studio`
+    // (`maySetShowApproved`); the assistant's and every external session ignore it.
+    bool showApproved = false;
     std::function<void(float, const std::string&)> onProgress;
 };
 
@@ -422,7 +426,8 @@ private:
     // Each runs on the caller's thread and refuses before the queue is involved.
     [[nodiscard]] std::optional<ai::ToolError> permissionDenial(const ai::Tool& tool) const;
     // Host thread.
-    [[nodiscard]] std::optional<ai::ToolError> livePolicyRefusal(const ai::Tool& tool, const nlohmann::json* args = nullptr);
+    [[nodiscard]] std::optional<ai::ToolError> livePolicyRefusal(const ai::Tool& tool, const nlohmann::json* args = nullptr,
+                                                                 bool showApproved = false);
     [[nodiscard]] std::string unavailability(const ai::Tool& tool, ai::ToolContext& ctx);
     void prepareContext(ai::ToolContext& ctx, const PathPolicy& paths);
     [[nodiscard]] CallResult runOnHost(const ai::Tool& tool, const nlohmann::json& args, const CallOptions& options,

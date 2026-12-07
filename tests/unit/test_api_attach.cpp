@@ -938,7 +938,8 @@ TEST_CASE("Only the person's session may set performance mode", "[api][session][
     }
 }
 
-TEST_CASE("Until E5 the StudioAgent keeps the assistant's live-policy exemption", "[api][session][live][adr2320]") {
+TEST_CASE("E5: the assistant is under the live policy, and only the person's session is exempt or may approve",
+          "[api][session][live][adr2412]") {
     app::Engine engine(app::EngineMode::Offline);
     REQUIRE(engine.loadFile(helixScene()).has_value());
     api::LocalHost host(engine);
@@ -954,15 +955,29 @@ TEST_CASE("Until E5 the StudioAgent keeps the assistant's live-policy exemption"
         return std::move(*s);
     };
     auto agent = session(api::ClientKind::StudioAgent);
-    CHECK(agent->call("scene.create_node", json{{"name", "a"}, {"kind", "group"}}).success);
+    const api::CallResult held = agent->call("scene.create_node", json{{"name", "a"}, {"kind", "group"}});
+    REQUIRE_FALSE(held.success);
+    CHECK(held.error->code == ai::ToolErrorCode::Busy);
+    // The assistant cannot approve its own call, and an external client's flag is ignored.
+    api::CallOptions approved;
+    approved.showApproved = true;
+    CHECK_FALSE(agent->call("scene.create_node", json{{"name", "a"}, {"kind", "group"}}, approved).success);
+    CHECK_FALSE(session(api::ClientKind::JsonRpc)
+                    ->call("scene.create_node", json{{"name", "j"}, {"kind", "group"}}, approved)
+                    .success);
+    CHECK(agent->call("scene.get_summary", json::object()).success); // reads stay available
     auto person = session(api::ClientKind::Studio);
     CHECK(person->call("scene.create_node", json{{"name", "p"}, {"kind", "group"}}).success);
     auto external = session(api::ClientKind::Mcp);
     const api::CallResult refused = external->call("scene.create_node", json{{"name", "e"}, {"kind", "group"}});
     REQUIRE_FALSE(refused.success);
     CHECK(refused.error->code == ai::ToolErrorCode::Busy);
-    CHECK(api::isStudioClient(api::ClientKind::StudioAgent));
-    CHECK_FALSE(api::isStudioClient(api::ClientKind::Mcp));
+    CHECK(api::exemptFromLivePolicy(api::ClientKind::Studio));
+    CHECK_FALSE(api::exemptFromLivePolicy(api::ClientKind::StudioAgent));
+    CHECK_FALSE(api::exemptFromLivePolicy(api::ClientKind::Mcp));
+    CHECK(api::maySetShowApproved(api::ClientKind::Studio));
+    CHECK_FALSE(api::maySetShowApproved(api::ClientKind::StudioAgent));
+    CHECK_FALSE(api::maySetShowApproved(api::ClientKind::Mcp));
 }
 
 // ---- ADR-2413: the tool_use id, and what no client can set ---------------------------------------------------------------

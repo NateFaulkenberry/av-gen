@@ -130,5 +130,5 @@ makes the refusal a question the person can answer.
 
 ## Revisit triggers
 
-E5 (the engine's live policy covers the assistant) removes the control-plane show check; U-1 (the write lease) overlaps the
+E5 (ADR-2412: the engine's live policy now covers the assistant) lets F-12 remove the control-plane show check; U-1 (the write lease) overlaps the
 "one writer" rule; a Claude Code release that changes these two settings; the UI deciding it wants the model to ask.

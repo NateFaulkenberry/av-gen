@@ -501,11 +501,11 @@ std::optional<std::string> pathOutsideScope(const std::string& tool, const json&
 
 } // namespace
 
-std::optional<ai::ToolError> Session::livePolicyRefusal(const ai::Tool& tool, const json* args) {
+std::optional<ai::ToolError> Session::livePolicyRefusal(const ai::Tool& tool, const json* args, bool showApproved) {
     // ADR-2397: a patch of the project document rewrites the audio, the source rack or the sequence, none of which a
-    // show can take mid-frame. Refused for every client, Studio's own sessions included: they are exempt from the
-    // class rule below only until E5 puts them under the policy, and this one has no exemption to lose. A dry run
-    // builds a patched document (tens of milliseconds on a large project), so it is refused too.
+    // show can take mid-frame. Refused for every client, Studio's own sessions and an approval included: this rule has
+    // no exemption. A dry run builds a patched document (tens of milliseconds on a large project), so it is refused too.
+    // It depends on the arguments, so it is not a tier; the tier rule below covers the rest of `document.patch`.
     if (args != nullptr && tool.definition.name == "document.patch" && args->is_object() &&
         args->value("document", std::string{}) == "project" && host_->showRunning()) {
         json details{{"field", "policy"}};
@@ -517,9 +517,10 @@ std::optional<ai::ToolError> Session::livePolicyRefusal(const ai::Tool& tool, co
                    "audience is hearing and watching",
                    "reads stay available; retry when the show stops", std::move(details));
     }
-    // The kind never changes. ADR-2320: the assistant (`StudioAgent`) keeps the exemption it had as `Studio` until E5
-    // moves its show hold out of the control plane; that is a recorded decision, not an oversight.
-    if (policy_ != HostPolicy::Live || isStudioClient(client_.kind)) {
+    // The kind never changes. ADR-2412 (E5): the assistant (`StudioAgent`) is under the policy like an external client;
+    // only the person's operator session is exempt, and only it may approve a call (`showApproved`).
+    if (policy_ != HostPolicy::Live || exemptFromLivePolicy(client_.kind) ||
+        (showApproved && maySetShowApproved(client_.kind))) {
         return std::nullopt;
     }
     // ADR-2411 (E6): the tier is the tool's own, published in the catalogue. A tool nobody classified is held back as
@@ -627,7 +628,7 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
         return CallResult::refused(err(ai::ToolErrorCode::FailedPrecondition, "the session is closed",
                                        "start a new session"));
     }
-    if (auto e = livePolicyRefusal(tool, &args)) {
+    if (auto e = livePolicyRefusal(tool, &args, options.showApproved)) {
         return CallResult::refused(std::move(*e));
     }
     const ai::ToolAnnotations& a = tool.definition.annotations;

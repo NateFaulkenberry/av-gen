@@ -656,7 +656,7 @@ TEST_CASE("A live host refuses structural, job, project and seek calls while a s
     CHECK(s->call("scene.create_node", json{{"name", "g"}, {"kind", "group"}}).success);
 }
 
-TEST_CASE("Studio's own assistant is not refused by the live policy", "[api][session][live]") {
+TEST_CASE("The person's operator session is not refused by the live policy", "[api][session][live]") {
     app::Engine engine(app::EngineMode::Offline);
     REQUIRE(engine.loadFile(helixScene()).has_value());
     FakeHost host(engine);
