@@ -17,6 +17,7 @@
 #include "ui/workspace/create_logic.hpp"
 #include "ui/workspace/create_thread_logic.hpp"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
@@ -342,9 +343,9 @@ TEST_CASE("Create thread: a multi-change iteration shows several events over the
     // One iteration, one undo entry, named by its number; one undo restores the value.
     CHECK(b.edits.history().undoSize() == 1);
     CHECK(b.edits.history().undoLabel() == "Iteration 1: make it warmer, one change at a time");
-    CHECK(b.param("scene/volumeDensity") == 0.04);
+    CHECK(b.param("scene/volumeDensity") == Catch::Approx(0.04));
     REQUIRE(b.edits.execute(app::EditAction::Undo, b.engine));
-    CHECK(b.param("scene/volumeDensity") != 0.04);
+    CHECK(b.param("scene/volumeDensity") != Catch::Approx(0.04));
     CHECK(b.edits.lastReplayNote() == "undo: Iteration 1: make it warmer, one change at a time");
 }
 
