@@ -6896,6 +6896,22 @@
           "label": {
             "description": "What the transaction is for; an undo menu shows it",
             "type": "string"
+          },
+          "parameters": {
+            "description": "scope values: the parameters it holds (required there)",
+            "items": {
+              "description": "Canonical parameter path",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "scope": {
+            "description": "document (default): a rollback restores the whole document, which costs tens of milliseconds on a large project. values: it holds only the base values of `parameters`, costs microseconds, and refuses any call but parameter.set and parameter.reset on those paths",
+            "enum": [
+              "document",
+              "values"
+            ],
+            "type": "string"
           }
         },
         "type": "object"
@@ -6987,6 +7003,14 @@
           },
           "rollbackPoint": {
             "description": "The snapshot id it restores on rollback, or null"
+          },
+          "scope": {
+            "description": "document, or values (ADR-2409)",
+            "enum": [
+              "document",
+              "values"
+            ],
+            "type": "string"
           },
           "state": {
             "description": "open, committed, rolled-back, or none (status with nothing open)",
@@ -7127,6 +7151,14 @@
           "rollbackPoint": {
             "description": "The snapshot id it restores on rollback, or null"
           },
+          "scope": {
+            "description": "document, or values (ADR-2409)",
+            "enum": [
+              "document",
+              "values"
+            ],
+            "type": "string"
+          },
           "state": {
             "description": "open, committed, rolled-back, or none (status with nothing open)",
             "enum": [
@@ -7266,6 +7298,14 @@
           "rollbackPoint": {
             "description": "The snapshot id it restores on rollback, or null"
           },
+          "scope": {
+            "description": "document, or values (ADR-2409)",
+            "enum": [
+              "document",
+              "values"
+            ],
+            "type": "string"
+          },
           "state": {
             "description": "open, committed, rolled-back, or none (status with nothing open)",
             "enum": [
@@ -7401,6 +7441,14 @@
           },
           "rollbackPoint": {
             "description": "The snapshot id it restores on rollback, or null"
+          },
+          "scope": {
+            "description": "document, or values (ADR-2409)",
+            "enum": [
+              "document",
+              "values"
+            ],
+            "type": "string"
           },
           "state": {
             "description": "open, committed, rolled-back, or none (status with nothing open)",

@@ -21,6 +21,22 @@ annotations change, update this page in the same commit.
   `rollback` reports them under `notRestored`. Studio's assistant accepts on every call, because an
   assistant task has always been able to mix an edit with a save or an import.
 
+## Values transactions (ADR-2409)
+
+`transaction.begin {scope: "values", parameters: [paths]}` opens a transaction whose rollback point holds only the
+**base values** of the named parameters, not a snapshot of the document. Begin and rollback cost microseconds on any
+project (the whole-document point costs tens of milliseconds on a large one), which is what a slider gesture needs at
+mouse-down.
+
+- A rollback restores exactly those bases (all components) and nothing else; whatever else changed meanwhile stays.
+- Calls that name it are limited to `parameter.set` and `parameter.reset` on the named paths. Anything else, or another
+  path, is refused (`FAILED_PRECONDITION`, `details.field = "scope"`) and changes nothing.
+- Unknown paths, an empty list, `parameters` with `scope: "document"` and an unknown scope are refused at begin, and no
+  transaction opens.
+- `rollbackPoint` is null; `scope` reports `values`. Commit and rollback report `affected.parameters.changed` for the
+  named paths only (routes, nodes and scene are empty / null).
+- With Studio's history sink, a commit is one undo entry holding only those parameters' before and after values.
+
 ## What commit and rollback report (ADR-2174)
 
 `transaction.commit` and `transaction.rollback` return `affected`, what the transaction changed (a rollback's is

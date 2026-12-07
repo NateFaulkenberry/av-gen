@@ -15,6 +15,13 @@ void EditHistoryTransactionSink::begin(const std::string& label) {
     capture_.begin(*engine_);
 }
 
+void EditHistoryTransactionSink::beginValues(const std::string& label, const std::vector<std::string>& paths) {
+    // ADR-2409: both halves hold only the named bases: the fallback's rollback point and the capture's measurement.
+    fallback_->beginValues(label, paths);
+    committedState_ = 0;
+    capture_.beginValues(*engine_, paths);
+}
+
 void EditHistoryTransactionSink::commit(const std::string& label) {
     fallback_->commit(label);
     committedState_ = 0;

@@ -456,6 +456,56 @@ std::optional<ai::ToolError> Session::permissionDenial(const ai::Tool& tool) con
     return std::nullopt;
 }
 
+namespace {
+
+// ADR-2409: the base components of the named parameters now (a missing path is skipped).
+std::map<std::string, std::vector<float>> baseValues(app::Engine& engine, const std::vector<std::string>& paths) {
+    std::map<std::string, std::vector<float>> out;
+    for (const std::string& path : paths) {
+        if (const params::IParameter* p = engine.params().find(path); p != nullptr) {
+            std::vector<float> components(p->componentCount());
+            for (std::size_t i = 0; i < components.size(); ++i) {
+                components[i] = p->baseComponent(i);
+            }
+            out[path] = std::move(components);
+        }
+    }
+    return out;
+}
+
+// `affected` for a values transaction: the parameters whose base differs between two readings.
+json valuesAffected(const std::map<std::string, std::vector<float>>& before,
+                    const std::map<std::string, std::vector<float>>& after) {
+    json changed = json::array();
+    for (const auto& [path, was] : before) {
+        const auto now = after.find(path);
+        if (now != after.end() && now->second != was) {
+            changed.push_back(path);
+        }
+    }
+    json out;
+    out["domains"] = changed.empty() ? json::array() : json::array({"parameters"});
+    out["parameters"] = json{{"changed", changed}, {"added", json::array()}, {"removed", json::array()}};
+    out["routes"] = json{{"added", json::array()}, {"removed", json::array()}, {"changed", json::array()}};
+    out["nodes"] = json{{"added", json::array()}, {"removed", json::array()}, {"changed", json::array()}};
+    out["scene"] = json{{"hashBefore", nullptr}, {"hashAfter", nullptr}};
+    return out;
+}
+
+// ADR-2409: the one thing a values transaction lets a call write: a parameter in its scope.
+std::optional<std::string> pathOutsideScope(const std::string& tool, const json& args,
+                                            const std::vector<std::string>& scope) {
+    if ((tool != "parameter.set" && tool != "parameter.reset") || !args.is_object() || !args.contains("path") ||
+        !args.at("path").is_string()) {
+        return std::string{};
+    }
+    const std::string path = args.at("path").get<std::string>();
+    return std::find(scope.begin(), scope.end(), path) == scope.end() ? std::optional<std::string>(path)
+                                                                      : std::nullopt;
+}
+
+} // namespace
+
 std::optional<ai::ToolError> Session::livePolicyRefusal(const ai::Tool& tool, const json* args) {
     // ADR-2397: a patch of the project document rewrites the audio, the source rack or the sequence, none of which a
     // show can take mid-frame. Refused for every client, Studio's own sessions included: they are exempt from the
@@ -626,6 +676,21 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
             "pass the open transaction's id with the call, or commit or roll it back first: a change made beside it "
             "would be rolled back with it",
             json{{"field", "transaction"}}));
+    }
+    if (joined != nullptr && joined->valuesScope && mutating) {
+        // ADR-2409: a values transaction holds only its parameters' bases, so a rollback could not undo anything else.
+        if (const auto outside = pathOutsideScope(name, args, joined->valuePaths)) {
+            return CallResult::refused(err(
+                ai::ToolErrorCode::FailedPrecondition,
+                outside->empty() ? fmt::format("transaction '{}' has values scope: '{}' writes more than its parameters",
+                                               joined->id, name)
+                                 : fmt::format("transaction '{}' has values scope, and '{}' is not one of its "
+                                               "parameters",
+                                               joined->id, *outside),
+                "a values transaction takes parameter.set and parameter.reset on the paths it named at begin; "
+                "begin a document transaction for anything else",
+                json{{"field", "scope"}}));
+        }
     }
     bool accepted = false;
     if (joined != nullptr && mutating && !a.undoable) {
@@ -885,7 +950,8 @@ json Session::transactionJson(const OpenTransaction& t) const {
                 {"irreversible", t.irreversible},
                 {"createdFiles", t.files.createdFiles()},
                 {"rollbackPoint", t.rollbackPoint.empty() ? json(nullptr) : json(t.rollbackPoint)},
-                {"backedBy", std::string(sink_->kind())}};
+                {"backedBy", std::string(sink_->kind())},
+                {"scope", t.valuesScope ? "values" : "document"}};
 }
 
 // ADR-2405: for each target the transaction's `affected` names, the actors whose calls named it (in `changes`, `files` or
@@ -978,7 +1044,8 @@ json Session::attribution(const json& affected, const json& callLog) {
     return out;
 }
 
-ai::ToolResult Session::beginTransaction(const std::string& label) {
+ai::ToolResult Session::beginTransaction(const std::string& label, const std::string& scope,
+                                         const std::vector<std::string>& valuePaths) {
     if (explicit_) {
         return ai::ToolResult::failure(ai::ToolErrorCode::FailedPrecondition,
                                        fmt::format("transaction '{}' is already open", explicit_->id),
@@ -989,13 +1056,48 @@ ai::ToolResult Session::beginTransaction(const std::string& label) {
         return ai::ToolResult::failure(ai::ToolErrorCode::Unavailable, "this session has no way to roll back",
                                        "the host installed no transaction sink");
     }
+    if (scope != "document" && scope != "values") {
+        return ai::ToolResult::failure(ai::ToolErrorCode::InvalidArguments,
+                                       fmt::format("unknown scope '{}'", scope), "scope is \"document\" or \"values\"",
+                                       json{{"field", "scope"}});
+    }
+    const bool values = scope == "values";
+    if (values) {
+        if (valuePaths.empty()) {
+            return ai::ToolResult::failure(ai::ToolErrorCode::InvalidArguments,
+                                           "a values transaction names the parameters it holds",
+                                           "pass parameters: [the parameter paths]", json{{"field", "parameters"}});
+        }
+        for (const std::string& path : valuePaths) {
+            if (host_->engine().params().find(path) == nullptr) {
+                return ai::ToolResult::failure(ai::ToolErrorCode::NotFound,
+                                               fmt::format("no parameter '{}'", path),
+                                               "call parameter.search to find the canonical path",
+                                               json{{"field", "parameters"}});
+            }
+        }
+    } else if (!valuePaths.empty()) {
+        return ai::ToolResult::failure(ai::ToolErrorCode::InvalidArguments,
+                                       "parameters belong to scope \"values\"", "drop parameters, or set scope",
+                                       json{{"field", "parameters"}});
+    }
     OpenTransaction t;
     t.id = fmt::format("txn-{}", nextTransaction_++);
     t.label = label.empty() ? t.id : label;
-    // Measured before the sink opens, so the change list is taken against the same instant the rollback
-    // point is (the Orchestrator's order since ADR-094).
-    t.before = ai::SnapshotStore::captureDocument(host_->engine());
-    t.txn = std::make_unique<ai::Transaction>(*sink_, t.label);
+    if (values) {
+        // ADR-2409 (E40): no whole-document capture, here or in the sink: O(named parameters).
+        t.valuesScope = true;
+        t.valuePaths = valuePaths;
+        std::sort(t.valuePaths.begin(), t.valuePaths.end());
+        t.valuePaths.erase(std::unique(t.valuePaths.begin(), t.valuePaths.end()), t.valuePaths.end());
+        t.valuesBefore = baseValues(host_->engine(), t.valuePaths);
+        t.txn = std::make_unique<ai::Transaction>(*sink_, t.label, t.valuePaths);
+    } else {
+        // Measured before the sink opens, so the change list is taken against the same instant the rollback
+        // point is (the Orchestrator's order since ADR-094).
+        t.before = ai::SnapshotStore::captureDocument(host_->engine());
+        t.txn = std::make_unique<ai::Transaction>(*sink_, t.label);
+    }
     t.rollbackPoint = sink_->rollbackPoint();
     t.files = CompensationLog(transactionKey(t.id));
     const app::ProjectRevisions& revisions = host_->engine().revisions();
@@ -1013,9 +1115,10 @@ ai::ToolResult Session::commitTransaction(const std::string& id) {
                                        "transaction.status reports the open one", json{{"field", "id"}});
     }
     OpenTransaction& t = *explicit_;
-    const json after = ai::SnapshotStore::captureDocument(host_->engine());
-    // ADR-2174: what the transaction changed, per resource, and the files and jobs it made.
-    json affected = ai::SnapshotStore::affected(t.before, after);
+    // ADR-2174: what the transaction changed, per resource, and the files and jobs it made. ADR-2409: a values
+    // transaction compares only its parameters.
+    json affected = t.valuesScope ? valuesAffected(t.valuesBefore, baseValues(host_->engine(), t.valuePaths))
+                                  : ai::SnapshotStore::affected(t.before, ai::SnapshotStore::captureDocument(host_->engine()));
     affected["files"] = json{{"created", t.files.createdFiles()},
                              {"replaced", t.files.replacedFiles()},
                              {"overwritten", t.files.unrestorable()},
@@ -1064,7 +1167,9 @@ ai::ToolResult Session::rollbackTransaction(const std::string& id) {
     OpenTransaction& t = *explicit_;
     json out = transactionJson(t);
     // ADR-2174: what the rollback changes back -- the state now against the state restored.
-    const json undone = ai::SnapshotStore::captureDocument(host_->engine());
+    const json undone = t.valuesScope ? json() : ai::SnapshotStore::captureDocument(host_->engine());
+    const auto valuesUndone = t.valuesScope ? baseValues(host_->engine(), t.valuePaths)
+                                            : std::map<std::string, std::vector<float>>{};
     // The document first, so the file check reads the project as it is restored.
     t.txn->rollback();
     // ADR-2154: the counters as they were at begin, so the project is exactly as clean or dirty as it was.
@@ -1080,7 +1185,8 @@ ai::ToolResult Session::rollbackTransaction(const std::string& id) {
     FileClaims::instance().rolledBack(transactionKey(t.id));
     out["state"] = "rolled-back";
     out["revisions"] = revisionsJson(engine.revisions());
-    json affected = ai::SnapshotStore::affected(undone, ai::SnapshotStore::captureDocument(engine));
+    json affected = t.valuesScope ? valuesAffected(valuesUndone, baseValues(engine, t.valuePaths))
+                                  : ai::SnapshotStore::affected(undone, ai::SnapshotStore::captureDocument(engine));
     affected["files"] = json{{"created", json::array()},
                              {"replaced", files.restored},
                              {"overwritten", json::array()},

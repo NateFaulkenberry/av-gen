@@ -60,6 +60,7 @@ public:
         : engine_(&engine), edits_(&edits), fallback_(&fallback) {}
 
     void begin(const std::string& label) override;
+    void beginValues(const std::string& label, const std::vector<std::string>& paths) override;
     void commit(const std::string& label) override;
     void abort() override;
     // The fallback is what actually guarantees a rollback, so availability is its answer.

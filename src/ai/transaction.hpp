@@ -55,6 +55,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -135,6 +136,13 @@ public:
     virtual ~TransactionSink() = default;
     // Opens a group. `label` is what a person will see in an undo menu.
     virtual void begin(const std::string& label) = 0;
+    // ADR-2409 (E40): opens a group whose rollback point holds only the BASE values of `paths` (a slider gesture's
+    // targets), not the whole document. Its abort puts back exactly those bases; its commit measures only them.
+    // A sink that cannot do that opens an ordinary group, which is a superset (it restores more, never less).
+    virtual void beginValues(const std::string& label, const std::vector<std::string>& paths) {
+        (void)paths;
+        begin(label);
+    }
     // Closes it as one logical action.
     virtual void commit(const std::string& label) = 0;
     // Discards the group and puts the project back.
@@ -165,6 +173,7 @@ public:
         : engine_(&engine), store_(&store) {}
 
     void begin(const std::string& label) override;
+    void beginValues(const std::string& label, const std::vector<std::string>& paths) override;
     void commit(const std::string& label) override;
     void abort() override;
     [[nodiscard]] bool available() const override { return engine_ != nullptr; }
@@ -178,12 +187,16 @@ private:
     app::Engine* engine_ = nullptr;
     SnapshotStore* store_ = nullptr;
     std::string openId_;
+    // ADR-2409: the bases a values group restores on abort (path -> components); empty outside one.
+    std::map<std::string, std::vector<float>> valuesBefore_;
 };
 
 // RAII over a sink. Rolls back unless committed, including when a tool throws its way out.
 class Transaction {
 public:
     Transaction(TransactionSink& sink, std::string label);
+    // ADR-2409: a values transaction: the rollback point holds only the bases of `valuePaths`.
+    Transaction(TransactionSink& sink, std::string label, const std::vector<std::string>& valuePaths);
     ~Transaction();
     Transaction(const Transaction&) = delete;
     Transaction& operator=(const Transaction&) = delete;

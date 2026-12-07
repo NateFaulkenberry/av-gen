@@ -86,7 +86,23 @@ std::string_view recordMeasuring(std::string_view block) {
     return {};
 }
 
+void EditCapture::beginValues(Engine& engine, const std::vector<std::string>& paths) {
+    cancel();
+    for (const std::string& path : paths) {
+        if (const params::IParameter* parameter = engine.params().find(path); parameter != nullptr) {
+            std::vector<float> components(parameter->componentCount());
+            for (std::size_t i = 0; i < components.size(); ++i) {
+                components[i] = parameter->baseComponent(i);
+            }
+            bases_.emplace(path, std::move(components));
+        }
+    }
+    valuesOnly_ = true;
+    open_ = true;
+}
+
 void EditCapture::begin(Engine& engine) {
+    valuesOnly_ = false;
     blocks_.clear();
     for (const std::string_view key : kCapturedBlocks) {
         blocks_.emplace(std::string(key), engine.projectBlock(key));
@@ -117,6 +133,7 @@ void EditCapture::begin(Engine& engine) {
 
 void EditCapture::cancel() {
     open_ = false;
+    valuesOnly_ = false;
     bases_.clear();
     blocks_.clear();
     unrecoverable_.clear();
@@ -128,6 +145,30 @@ ui::EditCommand EditCapture::finish(Engine& engine, std::string label) {
         return ui::EditCommand{};
     }
     open_ = false;
+
+    // ADR-2409: a values capture measured only the named bases, so only they are compared.
+    if (valuesOnly_) {
+        valuesOnly_ = false;
+        const scene::Composition* stagedComp = engine.composition();
+        for (const auto& [path, was] : bases_) {
+            const params::IParameter* parameter = engine.params().find(path);
+            if (parameter == nullptr || (stagedComp != nullptr && stagedComp->director().wrote(path))) {
+                continue;
+            }
+            std::vector<float> now(parameter->componentCount());
+            for (std::size_t i = 0; i < now.size(); ++i) {
+                now[i] = parameter->baseComponent(i);
+            }
+            if (now.size() != was.size() || now == was) {
+                continue;
+            }
+            command.params.push_back(ui::ParamChange{path, was, std::move(now)});
+        }
+        std::sort(command.params.begin(), command.params.end(),
+                  [](const ui::ParamChange& a, const ui::ParamChange& b) { return a.path < b.path; });
+        bases_.clear();
+        return command;
+    }
 
     // ---- nodes: added ones are live (undo detaches them); destroyed ones are reported ----------
     const std::map<std::string, std::string> parentsNow = captureParents(engine);
