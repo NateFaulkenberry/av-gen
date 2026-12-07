@@ -1,14 +1,18 @@
-// GPU particle system (ADR-015, revision 2026-09-08: deterministic compaction).
+// GPU particle system (ADR-015, revision 2026-09-08: deterministic compaction; ADR-2393: the spawn ring).
 //
-// Fixed pool of `capacity` slots. Every list this shader produces is a pure function of
-// (slot index, frame index, parameters): there are no atomics anywhere, so which slot a spawn
-// takes, its random seeds, and the draw order are bit-identical from run to run.
+// Fixed pool of `capacity` slots, used as a RING in birth order. Every list this shader produces is a pure function of
+// (slot index, frame index, parameters): there are no atomics anywhere, so which slot a spawn takes, its random seeds,
+// and the draw order are bit-identical from run to run -- and, since ADR-2393, identical in a render that starts at 0
+// and in a range that starts mid-film, because they come from the spawn's identity on the timeline and not from what
+// the pool already holds.
 //
 // Pass order per system per frame (one compute pass; dispatches in a pass are ordered and their
 // storage writes are visible to later dispatches):
-//   1. cs_emit          thread i < min(emitCount, counters.deadCount) initialises slot
-//                       deadList[i]. deadList/deadCount are the previous frame's compaction
-//                       output (or the CPU reset: deadList = 0..capacity-1, deadCount = capacity).
+//   1. cs_emit          thread i < emitCount initialises slot (first + i) mod capacity, where first = S mod capacity
+//                       and S is the system's cumulative spawn count since the song began (computed on the CPU,
+//                       params.nonce.y). The CPU never asks for more spawns than there are slots NOT provably live
+//                       (the spawns born within lifetimeMax): what does not fit is withheld, the newest are not born
+//                       (as when the pool was full), so no live particle is overwritten.
 //   2. cs_simulate      every slot: age, kill, integrate. Writes scratch[slot] = 1 if alive else 0.
 //   3. cs_scan_reduce   one workgroup per block of kScanBlock slots: block sum b = alive count.
 //   4. cs_scan_top      one workgroup: exclusive scan of the block sums in place (looping over chunks
@@ -16,10 +20,13 @@
 //                       = capacity - aliveCount, and the indirect draw args.
 //   5. cs_scan_scatter  one workgroup per block: local exclusive scan + block sum b gives every
 //                       alive slot its rank r; aliveList[r] = slot, and every dead slot its rank
-//                       slot - r; deadList[slot - r] = slot. Both lists are therefore in slot order.
-//   Render: vs_particle reads aliveList[instance_index], so instances are drawn in slot order.
-// Randomness is a hash of (slot, frameNonce, seed, salt): keyed to the timeline second (ADR-360),
-// not to the frame index, so the same second seeds the same spawns wherever the render began.
+//                       slot - r; deadList[slot - r] = slot. Both lists are therefore in slot order. (Emission no
+//                       longer reads the dead list; it stays as the pool's account of its free slots.)
+//   Render: vs_particle reads aliveList[instance_index], so instances are drawn in slot order -- birth order, rotated
+//   at the ring's head. No particle system sorts back to front; if one ever does, ties break on the spawn id.
+// Randomness is a hash of (spawn index i, frameNonce, seed, salt): keyed to the timeline second (ADR-360) and to the
+// spawn's index among that frame's spawns (ADR-2393), not to the slot nor the frame index, so the same spawn at the
+// same second rolls the same numbers wherever the render began.
 //
 // Field forces (ADR-025): params.fieldForces holds up to 4 (mode, slot, strength, mix) + (axis, 0)
 // pairs sampled from the FieldBlock (binding 8, fields.wgsl) at the particle position after the
@@ -314,18 +321,24 @@ fn sphereDir(r: vec2<f32>) -> vec3<f32> {
 @compute @workgroup_size(64)
 fn cs_emit(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = gid.x;
-    // Spawn i takes the i-th free slot (lowest slot first). Clamped to last frame's dead count.
-    if (i >= params.counts.x || i >= counters.deadCount) { return; }
-    let slot = deadList[i];
+    // ADR-2393: spawn i of this frame takes slot (first + i) mod capacity, where `first` = S mod capacity and S is the
+    // system's cumulative spawn count since the song began (a function of the timeline, computed on the CPU). The pool
+    // is a ring in birth order: a slot is reused by the spawn `capacity` spawns later, so the slot, the
+    // draw order and (below) the seeds depend on the spawn's identity on the timeline, never on what the pool holds.
+    // emitCount <= the free headroom <= capacity, so one frame's spawns take distinct, dead slots.
+    if (i >= params.counts.x) { return; }
+    let slot = (params.nonce.y + i) % params.counts.y;
     // ADR-360. This used to be `u32(params.sim.z)` -- the frame index -- so the same second of the
     // same scene seeded different spawns in a full render, in a re-render of a section, and in the
     // live application, whose RealtimeClock never resets the counter at all. Measured before this
     // changed: two fresh renderers handed the same renderTime and frame indices 0 and 97 differed
     // over 7656 of 147456 bytes, max delta 235.
+    // ADR-2393: the seed hashes the spawn's identity -- (system seed, the frame's timeline nonce, i, the spawn's index among
+    // the frame's spawns) -- not its slot, so the same spawn rolls the same numbers in a render from 0 and in a range.
     let frame = params.nonce.x;
-    let r1 = rand3(slot, frame, 1u);
-    let r2 = rand3(slot, frame, 2u);
-    let r3 = rand3(slot, frame, 3u);
+    let r1 = rand3(i, frame, 1u);
+    let r2 = rand3(i, frame, 2u);
+    let r3 = rand3(i, frame, 3u);
 
     var p: Particle;
     let shape = params.emitterPos.w;
@@ -335,7 +348,7 @@ fn cs_emit(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (shape > 3.5) {
         // spline: S(u * length) + a sphere jitter of extent.x; direction in the spline frame
         let splineSlot = i32(params.fieldInfo.y) - 1;
-        let u = rand3(slot, frame, 4u).x;
+        let u = rand3(i, frame, 4u).x;
         let s = splineSample(splineSlot, u * splineLength(splineSlot));
         offset = s.position - params.emitterPos.xyz + sphereDir(r1.xy) * pow(r1.z, 1.0 / 3.0) * params.extent.x;
         let dir = params.direction.xyz;
@@ -376,7 +389,7 @@ fn cs_emit(@builtin(global_invocation_id) gid: vec3<u32>) {
         // same place at every time the shot can be scrubbed to. The CPU emits nothing when the
         // table is empty, so `n` is never zero here; the max() only keeps the modulo defined.
         let n = max(u32(params.anchorInfo.x), 1u);
-        let pick = min(u32(rand3(slot, frame, 5u).x * f32(n)), n - 1u);
+        let pick = min(u32(rand3(i, frame, 5u).x * f32(n)), n - 1u);
         let a = params.anchors[pick].xyz;
         let jitter = sphereDir(r1.xy) * pow(r1.z, 1.0 / 3.0) * params.cluster.y;
         offset = a + jitter - centre;
@@ -418,7 +431,7 @@ fn cs_emit(@builtin(global_invocation_id) gid: vec3<u32>) {
     // compaction, so the pool is not held hostage by a mask that is currently zero everywhere.
     let maskSlot = i32(params.fieldInfo.z) - 1;
     if (maskSlot >= 0) {
-        if (rand3(slot, frame, 9u).x >= clamp(fieldScalar(maskSlot, p.position), 0.0, 1.0)) {
+        if (rand3(i, frame, 9u).x >= clamp(fieldScalar(maskSlot, p.position), 0.0, 1.0)) {
             p.life = 0.0;
         }
     }

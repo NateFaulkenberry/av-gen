@@ -857,9 +857,20 @@ void ParticleRenderer::resetPool(Pool& pool) {
     pool.needsReset = false;
 }
 
+std::vector<ParticleRenderer::Withheld> ParticleRenderer::spawnsWithheld(const scene::Scene& scene) const {
+    std::vector<Withheld> out;
+    for (std::size_t i = 0; i < scene.particles.size() && i < pools_.size(); ++i) {
+        const Pool& pool = pools_[i];
+        out.push_back({scene.particles[i].name, pool.ledger.withheld(), pool.ledger.firstWithheldTime(), pool.ledger.total()});
+    }
+    return out;
+}
+
 void ParticleRenderer::resetAll() {
     for (auto& pool : pools_) {
         pool.needsReset = true;
+        pool.ledger = scene::SpawnLedger{}; // ADR-2393: a reset ring starts at S = 0 (a job sets the base after it)
+        pool.wrapWarned = false;
     }
     // ADR-360. A reset is the one moment the pools do not hold what a render that had played up to
     // here would hold, which is the whole of the "partial renders bloom in from nothing" half of
@@ -949,6 +960,13 @@ void ParticleRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scene&
         }
         ensurePool(i, sys.capacity, historyPoints);
         Pool& pool = pools_[i];
+        if (!pendingBase_.empty()) {
+            if (auto base = pendingBase_.find(sys.name); base != pendingBase_.end()) {
+                pool.ledger = base->second; // ADR-2393: this system's ring as the timeline leaves it at this frame
+                pool.wrapWarned = false;
+                pendingBase_.erase(base);
+            }
+        }
         if (trailRefusal && !pool.trailWarned) {
             log::warn("particles: {}", *trailRefusal);
             pool.trailWarned = true;
@@ -980,6 +998,7 @@ void ParticleRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scene&
                 // is not drawn either -- but a claim the code does not keep is the kind that gets
                 // relied on later, and the GPU test asserts the frame this says it does.
                 resetPool(pool);
+                pool.ledger.forgetWindow(); // ADR-2393: nothing born before is alive; S carries on
                 pool.wasEnabled = false;
             }
             // ADR-1141: a system that is off has no matter, so a consumer of its volume must see none
@@ -1038,20 +1057,38 @@ void ParticleRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scene&
         // ADR-1109: a hero's emitter keeps its authored rate under every live spawn scale (the brief's 5.3:
         // "particles: preserve"); only the levers' weight-0 rule, the same as the distance cull above.
         const float spawnScale = scene::importanceLeverWeight(sys.importance) <= 0.0f ? 1.0f : frame_.spawnScale;
-        double rate = static_cast<double>(sys.spawnRate) * static_cast<double>(spawnScale);
+        // ADR-2393: the one emitCount path (scene::particleEmitCount), which a render job's CPU pass over the frames
+        // before a range calls too.
+        double rateScale = static_cast<double>(spawnScale);
         if (anchored) {
             // `spawnRate` is the rate with the table full, so a tree's swarm is as dense when three
             // trees are in reach as when sixty are.
-            rate *= static_cast<double>(anchorTable.size()) / static_cast<double>(std::max(anchorSlots, 1u));
+            rateScale *= static_cast<double>(anchorTable.size()) / static_cast<double>(std::max(anchorSlots, 1u));
         }
-        const double owed = std::floor(rate * time.renderTime) - std::floor(rate * (time.renderTime - dt));
-        std::uint32_t emitCount =
-            owed > 0.0 ? static_cast<std::uint32_t>(std::min(owed, static_cast<double>(pool.capacity))) : 0u;
-        emitCount += static_cast<std::uint32_t>(std::max(0.0f, sys.burst));
+        std::uint32_t emitCount = scene::particleEmitCount(sys, time.renderTime, time.deltaTime, rateScale);
         emitCount = std::min(emitCount, pool.capacity);
         if (anchored && anchorTable.empty()) {
             emitCount = 0; // nowhere to be born
         }
+        // The ring (ADR-2393): spawn k of this frame takes slot (S + k) mod capacity. A spawn never overwrites a slot whose
+        // occupant could still be alive (born within lifetimeMax): the headroom is a function of the ledger, hence of the
+        // timeline, and what does not fit is withheld -- the newest are not born, as when the pool was full.
+        const double lifeMax = static_cast<double>(sys.lifetimeMax);
+        const std::uint32_t room = pool.ledger.headroom(time.renderTime, pool.capacity, lifeMax);
+        if (emitCount > room) {
+            const std::uint32_t withheld = emitCount - room;
+            pool.ledger.withhold(time.renderTime, withheld);
+            stats_.spawnsWithheld += withheld;
+            if (!pool.wrapWarned && !warming_) {
+                pool.wrapWarned = true;
+                log::warn("particles '{}': at {:.3f} s more than {} spawns fall within one lifetime ({:.2f} s): the pool is "
+                          "full, so the newest spawns are withheld (ADR-2393)",
+                          sys.name, time.renderTime, pool.capacity, lifeMax);
+            }
+            emitCount = room;
+        }
+        const std::uint32_t firstSlot = pool.ledger.firstSlot(pool.capacity);
+        pool.ledger.add(time.renderTime, emitCount, lifeMax);
 
         // Spline emitters (ADR-026) need an uploaded spline; otherwise the shape falls back to Point.
         int splineSlot = -1;
@@ -1110,7 +1147,8 @@ void ParticleRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scene&
                           static_cast<float>(time.frameIndex), static_cast<float>(sys.seed));
         // ADR-360: the spawn key. `sim.z` stays the frame index because the trail stride counts
         // frames; nothing in particles.wgsl seeds randomness from it any more.
-        u.nonce = glm::uvec4(time.frameNonce(), 0u, 0u, 0u);
+        // ADR-2393: y = the slot the frame's first spawn takes, (S mod capacity); spawn k takes (y + k) mod capacity.
+        u.nonce = glm::uvec4(time.frameNonce(), firstSlot, 0u, 0u);
         u.stretch = glm::vec4(std::max(0.0f, sys.velocityStretch), std::max(0.0f, sys.stretchMax),
                               std::max(0.0f, sys.stretchMin), 0.0f);
         u.trail = glm::vec4(static_cast<float>(pool.historyPoints),

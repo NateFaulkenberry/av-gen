@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <array>
+#include <deque>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -458,6 +459,80 @@ struct ParticleSystem {
 [[nodiscard]] std::uint32_t trailHistoryPoints(const ParticleSystem& s);
 // Bytes the history ring costs for this system (0 when trails are off).
 [[nodiscard]] std::uint64_t trailMemoryBytes(const ParticleSystem& s);
+
+// ADR-2393: the spawn ring. A spawn's slot and its draw order are functions of the TIMELINE, not of the pool's history.
+//
+// A system's pool is a ring in birth order: spawn n since the song began (n = S + k, S the cumulative spawn count before
+// the frame, k the spawn's index in the frame) takes slot n mod capacity, and its randomness hashes (seed, the frame's
+// timeline nonce, k). S is the sum of `particleEmitCount` over every earlier frame, and `particleEmitCount` is a function
+// of the timeline (ADR-360), so a render that starts mid-film computes S on the CPU and has the same slots, seeds and draw
+// order as a render from 0.
+
+// The pool the renderer allocates for `s` (ADR-015): its capacity clamped to 64 .. 4 Mi slots.
+[[nodiscard]] std::uint32_t particlePoolCapacity(const ParticleSystem& s);
+
+// How many spawns the frame at `renderTime` (whose step is `deltaTime`) owes system `s` -- the ONE spelling of this
+// arithmetic: the GPU emit path (ParticleRenderer::update) and the CPU prefix sum both call it. A rate owes
+// floor(rate * t) - floor(rate * (t - dt)) (ADR-360), `rate` being spawnRate times `rateScale` (the quality tier's spawn
+// scale, times a scatter-anchored system's table fill); the standing `burst` is added whole; the total is clamped to the
+// pool's capacity. A first tick (dt = 0) owes no rate. Zero for a system that is not enabled.
+[[nodiscard]] std::uint32_t particleEmitCount(const ParticleSystem& s, double renderTime, double deltaTime,
+                                              double rateScale);
+
+// The spawns of one system, frame by frame: the running total S, and the spawns the pool had no free slot for. Both the
+// renderer (per pool) and a render job's CPU pass over the frames before a range use it, so a range's count is the
+// count a render from 0 has.
+//
+// Coordinator ruling 2026-12-07 (supersedes the plan's "oldest die early"): a spawn never overwrites a slot whose
+// occupant could still be alive. A particle lives at most `lifetimeMax`, so the slots NOT provably free at `time` are
+// the spawns born within the last `lifetimeMax`; a frame emits `min(owed, capacity - those)` and the rest are WITHHELD
+// (the newest are not born, as when the pool was full before the ring). That count is a function of the ledger alone,
+// so it is a pure function of the timeline: a range that is handed the ledger agrees with a render from 0.
+class SpawnLedger {
+public:
+    // Spawns that would overwrite a slot whose previous occupant could still be alive at `time`: the free headroom.
+    [[nodiscard]] std::uint32_t headroom(double time, std::uint32_t capacity, double lifetimeMax) const;
+    // Records `count` spawns at `time` (already clamped to the headroom). `lifetimeMax` prunes the window.
+    void add(double time, std::uint32_t count, double lifetimeMax);
+    // Records `n` spawns the pool had no free slot for.
+    void withhold(double time, std::uint32_t n) {
+        if (n > 0) {
+            withheld_ += n;
+            if (firstWithheld_ < 0.0) {
+                firstWithheld_ = time;
+            }
+        }
+    }
+    // S: the spawns recorded so far.
+    [[nodiscard]] std::uint64_t total() const { return total_; }
+    // The slot the next spawn takes.
+    [[nodiscard]] std::uint32_t firstSlot(std::uint32_t capacity) const {
+        return capacity == 0 ? 0u : static_cast<std::uint32_t>(total_ % capacity);
+    }
+    [[nodiscard]] std::uint64_t withheld() const { return withheld_; }
+    [[nodiscard]] double firstWithheldTime() const { return firstWithheld_; } // negative when none
+    // The system was emptied (disabled, culled): nothing born before is alive; S carries on.
+    void forgetWindow() {
+        recent_.clear();
+        emptiedAt_ = total_;
+    }
+
+private:
+    std::uint64_t total_ = 0;
+    std::uint64_t emptiedAt_ = 0; // spawns before this index are dead (the pool was emptied)
+    std::uint64_t withheld_ = 0;
+    double firstWithheld_ = -1.0;
+    // (time, cumulative spawns after that frame), oldest first, pruned to the window one lifetime wide.
+    std::deque<std::pair<double, std::uint64_t>> recent_;
+};
+
+// ADR-2393: the pool's overflow rule, checked on the standing values. More than `capacity` spawns, bursts included, within
+// one `lifetimeMax` window cannot all be born: the newest are withheld (ADR-2393, coordinator ruling 2026-12-07). This
+// checks rate * lifetimeMax plus one frame's standing burst against the capacity -- stricter than ADR-040's
+// rate x lifetime < capacity. Returns the warning text, empty when the system fits. It warns and never refuses: an
+// over-budget system still loads and renders (the Particle VFX Lab's `saturated` overflows on purpose). The real count over
+// the timeline is the SpawnLedger's.
+[[nodiscard]] std::string particleRingBudgetWarning(const ParticleSystem& s);
 
 // Rejects systems the renderer cannot honour: an out-of-range trail length or stride, a curve
 // with too many or unsorted keys, and above all a trail buffer over kMaxTrailBytes.

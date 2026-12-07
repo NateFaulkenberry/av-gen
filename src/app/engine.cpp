@@ -2848,6 +2848,12 @@ void Engine::setSeekFrameRate(double fps) {
     seekStep_ = 1.0 / fps;
 }
 
+bool Engine::routeReplaysOnSeek(const params::ModRoute& r) {
+    ReplaySignals probe(*this);
+    probe.begin(isPlaying(), durationSeconds());
+    return probe.replays(r);
+}
+
 void Engine::seekSeconds(double seconds) {
     // ADR-182's control, and it is here rather than in the instrument on purpose: this is inside the
     // work a seek performs, so a calibration run slows the *pipeline* by a known amount and the

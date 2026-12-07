@@ -64,6 +64,9 @@ struct RenderProgress {
     // ADR-2235: "continuous particle systems are not seam-exact: <names>" when a range starting after 0 has continuous
     // emitters live at its start (also logged as a warning, which the job result's `warnings` carries); else empty.
     std::string seamWarning;
+    // ADR-2393: spawns, over the whole timeline up to the last frame, that the pool had no free slot for (withheld: the
+    // newest are not born); 0 for every scene whose systems fit their pools. Set when the job finishes.
+    std::uint64_t particleSpawnsWithheld = 0;
     bool finished = false;
     bool cancelled = false;
     std::string error;                 // first error, empty when none
@@ -83,7 +86,9 @@ enum class RenderHistory : std::uint8_t { Seek, Play };
 // there -- the longest lifetime among systems that can have live particles at `start` (a continuous emitter, or a
 // burst within its lifetime before it; a route on the burst or the rate counts). 0 for a scene with none.
 // `continuous` names the live systems that emit continuously (a rate, a standing burst, a route): their particles are
-// not seam-exact, because a spawn's pool slot -- which its seed hashes -- depends on the pool's whole history.
+// not seam-exact. Since ADR-2393 (spawn-id seeding and ring slots) that is only a system the render cannot reproduce on
+// the CPU: a scatter-anchored swarm (its spawn count depends on the camera), or one driven by a route the seek's replay
+// cannot rebuild (a control, an entity, an envelope or a random source).
 struct EmissionIndex;
 struct ParticlePreRoll {
     std::uint64_t frames = 0;
@@ -269,6 +274,10 @@ private:
     // ADR-1932: the temporal history's pre-roll -- the frames before the range that the ring reads, rendered on the
     // real renderer and discarded, so a render of a range draws its first frame with the history a play-through had.
     [[nodiscard]] Result<std::uint32_t> temporalPreRoll();
+    // ADR-2393: the spawn ring's S for every particle system at `atSeconds`, computed on the CPU by playing the engine
+    // from 0 (no rendering) and handed to the particle renderer, so a range's slots, seeds and draw order are a render
+    // from 0's.
+    [[nodiscard]] Result<void> applySpawnBase(double atSeconds);
     [[nodiscard]] Result<void> renderDiscarded(bool simulateOnly = false);
     // ADR-2235: a discarded frame has no readback to throttle it, so nothing held the CPU back -- a 43-frame pre-roll
     // queued every frame on the GPU at once and the range's first readback waited behind all of them, past the
@@ -308,6 +317,8 @@ private:
     double preRollSeconds_ = 0.0;
     bool preRollSkipped_ = false;
     std::string seamWarning_;
+    std::uint64_t ringWraps_ = 0;     // ADR-2393: spawns withheld
+    double spawnBaseSeconds_ = 0.0;   // ADR-2393: the CPU pass's wall time
     std::uint64_t historyTotal_ = 0;    // ADR-2159: frames to discard before the range (Play)
     std::uint64_t historyRendered_ = 0;
     // The 2D composition (ADR-083), installed as the renderer's overlay exactly as the live path

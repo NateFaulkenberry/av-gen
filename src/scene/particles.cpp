@@ -1,6 +1,7 @@
 #include "scene/particles.hpp"
 
 #include <algorithm>
+#include <fmt/format.h>
 #include <cmath>
 #include <string>
 
@@ -218,6 +219,68 @@ Result<void> validateLatentAndDensity(const ParticleSystem& s) {
         }
     }
     return Result<void>{};
+}
+
+std::uint32_t particlePoolCapacity(const ParticleSystem& s) {
+    return std::clamp<std::uint32_t>(s.capacity, 64, 4u << 20);
+}
+
+std::uint32_t particleEmitCount(const ParticleSystem& s, double renderTime, double deltaTime, double rateScale) {
+    if (!s.enabled) {
+        return 0;
+    }
+    const std::uint32_t capacity = particlePoolCapacity(s);
+    const double dt = std::clamp(deltaTime, 0.0, 0.1);
+    // ADR-360. How many spawns this frame owes, as a function of WHERE ON THE TIMELINE it is rather than of a carry
+    // accumulated since the render started. The total emitted by time t is floor(rate * t), so a frame owes the
+    // difference across its own interval. At a constant rate from t = 0 this is arithmetically identical to the carry
+    // it replaced; it is also partition independent, so a stalled frame and two short ones emit the same total.
+    const double rate = static_cast<double>(s.spawnRate) * rateScale;
+    const double owed = std::floor(rate * renderTime) - std::floor(rate * (renderTime - dt));
+    std::uint32_t count = owed > 0.0 ? static_cast<std::uint32_t>(std::min(owed, static_cast<double>(capacity))) : 0u;
+    count += static_cast<std::uint32_t>(std::max(0.0f, s.burst));
+    return std::min(count, capacity);
+}
+
+std::uint32_t SpawnLedger::headroom(double time, std::uint32_t capacity, double lifetimeMax) const {
+    // Spawns born at or before time - lifetimeMax are dead by age (a particle lives at most lifetimeMax), as is anything
+    // born before the pool was last emptied; every other spawn may still hold its slot.
+    std::uint64_t dead = emptiedAt_;
+    const double cutoff = time - std::max(lifetimeMax, 0.0);
+    for (const auto& [t, cumulative] : recent_) {
+        if (t <= cutoff) {
+            dead = std::max(dead, cumulative);
+        } else {
+            break;
+        }
+    }
+    const std::uint64_t live = total_ > dead ? total_ - dead : 0;
+    return live >= capacity ? 0u : static_cast<std::uint32_t>(capacity - live);
+}
+
+void SpawnLedger::add(double time, std::uint32_t count, double lifetimeMax) {
+    total_ += count;
+    if (count > 0) {
+        recent_.emplace_back(time, total_);
+    }
+    // Keep the newest entry at or before the window's start (it is what `headroom` reads) and everything after it.
+    const double keepFrom = time - std::max(lifetimeMax, 0.0);
+    while (recent_.size() > 1 && recent_[1].first <= keepFrom) {
+        recent_.pop_front();
+    }
+}
+
+std::string particleRingBudgetWarning(const ParticleSystem& s) {
+    const double life = std::max(0.0f, s.lifetimeMax);
+    const double standing = static_cast<double>(std::max(0.0f, s.spawnRate)) * life + std::max(0.0f, s.burst);
+    const std::uint32_t capacity = particlePoolCapacity(s);
+    if (!(standing > static_cast<double>(capacity))) {
+        return {};
+    }
+    return fmt::format("particle system '{}': {:.0f} spawns per lifetime (spawnRate {:g} x lifetimeMax {:g} s, burst {:g}) "
+                       "exceed its capacity {}: the pool cannot hold them, so the newest spawns are withheld (not born) until "
+                       "a slot is free (ADR-2393)",
+                       s.name, std::ceil(standing), s.spawnRate, life, s.burst, capacity);
 }
 
 Result<void> validateParticleSystem(const ParticleSystem& s) {
