@@ -1229,7 +1229,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "Copy a supported model, environment or texture into the open project's assets/<type>/ folder and record it in assets/manifest.json. `file` is any path this session may read (a relative path resolves against the open project's folder). The original is never modified. Returns the asset's id, asset://project/<type>/<file>.<ext>, which every asset-taking tool accepts; importing the same bytes again returns the existing file's id. Different bytes under a name the project already has are never written over it: refused with CONFLICT unless `ifExists: \"version\"`, which imports them beside it as <stem>-<n><ext> and reports `versionOf`. A model is loaded by the engine before the call succeeds, and `import` reports what it found (meshes, rigs, joints, clips, materials, triangles, bounds, warnings): a file that does not load is refused and nothing is left behind. `source` records where the file came from in the manifest.",
+      "description": "Copy a supported model, environment or texture into the open project's assets/<type>/ folder and record it in assets/manifest.json. `file` is any path this session may read (a relative path resolves against the open project's folder). The original is never modified. A .gltf goes into its own folder, assets/models/<stem>/, with its buffers and images at the relative paths its URIs name (a URI that leaves the glTF's folder is refused). A texture or environment is decoded first and refused if it does not decode; `import` then reports {width, height, channels, bitDepth, hdr, container}. Returns the asset's id, asset://project/<type>/<file>.<ext>, which every asset-taking tool accepts; importing the same bytes again returns the existing file's id. Different bytes under a name the project already has are never written over it: refused with CONFLICT unless `ifExists: \"version\"`, which imports them beside it as <stem>-<n><ext> and reports `versionOf`. A model is loaded by the engine before the call succeeds, and `import` reports what it found (meshes, rigs, joints, clips, materials, triangles, bounds, warnings): a file that does not load is refused and nothing is left behind. `source` records where the file came from in the manifest.",
       "domain": "asset",
       "inputSchema": {
         "additionalProperties": false,
@@ -1300,7 +1300,7 @@
             "type": "string"
           },
           "import": {
-            "description": "The engine's load of the file: {meshes, entities, materials, textures, lights, cameras, rigs, joints, clips, triangles, bounds {min, max}, warnings, entityNames, materialNames, rigDetail [{name, joints}], clipDetail [{name, seconds, rig}]}; null for a texture or environment"
+            "description": "The engine's load of the file: {meshes, entities, materials, textures, lights, cameras, rigs, joints, clips, triangles, bounds {min, max}, warnings, entityNames, materialNames, rigDetail [{name, joints}], clipDetail [{name, seconds, rig}]}; for a texture or environment, what the decoder read: {width, height, channels, bitDepth, hdr, container}"
           },
           "path": {
             "description": "The copy in the project, absolute",
@@ -4231,7 +4231,7 @@
         "additionalProperties": false,
         "properties": {
           "file": {
-            "description": "Path to the stem's audio file (wav, aiff, flac, mp3, ogg, m4a)",
+            "description": "Path to the stem's audio file (wav, aiff, flac, mp3)",
             "type": "string"
           },
           "gainDb": {

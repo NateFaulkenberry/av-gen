@@ -18,6 +18,19 @@ namespace avgen::assets {
 Result<scene::TextureData> loadImage(const std::filesystem::path& path, bool srgb);
 Result<scene::TextureData> loadImageFromMemory(std::span<const std::uint8_t> bytes, bool srgb, std::string name);
 
+// ADR-2396: what the engine's own decoder finds in an image file, read by decoding it (so a file the engine cannot
+// load is an error, never a fact). `channels` is the source file's, `bitDepth` 8 for an LDR file and 32 for a float
+// one, `hdr` true for Radiance and EXR.
+struct ImageFacts {
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    int channels = 0;
+    int bitDepth = 8;
+    bool hdr = false;
+    std::string container; // png, jpeg, tga, hdr, exr
+};
+Result<ImageFacts> probeImage(const std::filesystem::path& path);
+
 // PNG, 8-bit RGBA. `rgba` must hold width * height * 4 bytes.
 Result<void> writePng(const std::filesystem::path& path, std::uint32_t width, std::uint32_t height,
                       std::span<const std::uint8_t> rgba);

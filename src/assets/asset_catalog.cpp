@@ -22,8 +22,8 @@ std::string lower(std::string value) {
 std::string typeFor(const std::string& ext) {
     if (ext == ".glb" || ext == ".gltf") return "model";
     if (ext == ".hdr" || ext == ".exr") return "environment";
-    if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".webp") return "texture";
-    if (ext == ".wav" || ext == ".mp3" || ext == ".flac" || ext == ".aiff" || ext == ".aif" || ext == ".ogg" || ext == ".m4a") return "audio";
+    if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga") return "texture";
+    if (ext == ".wav" || ext == ".mp3" || ext == ".flac" || ext == ".aiff" || ext == ".aif") return "audio";
     if (ext == ".json") return "scene";
     return {};
 }

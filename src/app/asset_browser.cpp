@@ -69,7 +69,7 @@ AssetKind assetKindForFile(const std::filesystem::path& path) {
     if (ext == ".wgsl" || ext == ".fs" || ext == ".frag") {
         return AssetKind::Shader;
     }
-    if (ext == ".wav" || ext == ".mp3" || ext == ".flac" || ext == ".aiff" || ext == ".m4a") {
+    if (ext == ".wav" || ext == ".mp3" || ext == ".flac" || ext == ".aiff" || ext == ".aif") {
         return AssetKind::Audio;
     }
     if (ext != ".json") {

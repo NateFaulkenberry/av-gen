@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <fstream>
 #include <limits>
 #include <memory>
 #include <string>
@@ -155,6 +156,43 @@ Result<scene::TextureData> loadImage(const std::filesystem::path& path, bool srg
         return decodeHdrFile(path, std::move(name));
     }
     return decodeLdrFile(path, srgb, std::move(name));
+}
+
+Result<ImageFacts> probeImage(const std::filesystem::path& path) {
+    auto decoded = loadImage(path, true);
+    if (!decoded) {
+        return std::unexpected(decoded.error());
+    }
+    ImageFacts facts;
+    facts.width = decoded->width;
+    facts.height = decoded->height;
+    facts.hdr = decoded->format == scene::TextureFormat::Rgba32Float;
+    facts.bitDepth = facts.hdr ? 32 : 8;
+    facts.channels = 4;
+    if (!isExrPath(path)) {
+        int w = 0;
+        int h = 0;
+        int n = 0;
+        if (stbi_info(path.string().c_str(), &w, &h, &n) != 0) {
+            facts.channels = n;
+        }
+    }
+    // The container is read from the bytes, not trusted from the name.
+    std::ifstream in(path, std::ios::binary);
+    unsigned char magic[8] = {};
+    in.read(reinterpret_cast<char*>(magic), sizeof magic);
+    if (isExrPath(path)) {
+        facts.container = "exr";
+    } else if (magic[0] == 0x89 && magic[1] == 'P') {
+        facts.container = "png";
+    } else if (magic[0] == 0xFF && magic[1] == 0xD8) {
+        facts.container = "jpeg";
+    } else if (magic[0] == '#' && magic[1] == '?') {
+        facts.container = "hdr";
+    } else {
+        facts.container = facts.hdr ? "hdr" : "tga";
+    }
+    return facts;
 }
 
 Result<scene::TextureData> loadImageFromMemory(std::span<const std::uint8_t> bytes, bool srgb,
