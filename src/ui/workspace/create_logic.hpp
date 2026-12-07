@@ -26,6 +26,7 @@
 #include "ui/workspace/review_set_logic.hpp"
 #include "ui/session/gates.hpp"
 #include "ui/studio/store.hpp"
+#include "ui/workspace/notes_model.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -56,6 +57,7 @@ inline constexpr const char* kSend = "create.send";
 inline constexpr const char* kStop = "create.stop";
 inline constexpr const char* kUndoIteration = "create.undo_iteration";
 inline constexpr const char* kToggleDetails = "create.toggle_details";
+inline constexpr const char* kRequestRevision = "create.request_revision"; // C1: send the open notes as the next iteration
 } // namespace cmd
 
 // ---- an iteration's status ---------------------------------------------------------------------------------------
@@ -170,6 +172,9 @@ struct ComposerFacts {
 // the waiting messages and the draft. (During a show the registry holds Send: it is not live-safe.)
 [[nodiscard]] session::Gate sendGate(const ComposerFacts& f);
 [[nodiscard]] session::Gate stopGate(const ComposerFacts& f);
+// C1: Request revision starts the next iteration with the open notes in its briefing. Like Send, but it needs notes, and
+// it never queues: it waits for the running iteration to end.
+[[nodiscard]] session::Gate revisionGate(const ComposerFacts& f, std::size_t openNotes);
 // What Send does now.
 enum class SendAction : std::uint8_t { Start, Queue };
 [[nodiscard]] SendAction sendAction(const ComposerFacts& f);
@@ -235,6 +240,28 @@ public:
     // Starts the next iteration with the waiting messages, then `draft` when it is not empty. False when refused.
     bool sendWithWaiting(std::string draft, std::chrono::system_clock::time_point now);
 
+    // C1: the notes. The commands change the model and return the journal record; `record` appends it (to memory only
+    // when the project has no writable folder, as `journalNote` says).
+    [[nodiscard]] NotesModel& notes() { return notes_; }
+    [[nodiscard]] const NotesModel& notes() const { return notes_; }
+    void record(const std::optional<nlohmann::json>& noteRecord);
+    void record(const std::vector<nlohmann::json>& noteRecords);
+    // A new note from a gesture, on the newest iteration (empty when none yet). Returns its id ("" when refused).
+    std::string addNote(const NoteDraft& draft, std::chrono::system_clock::time_point now);
+    // The next iteration, carrying the open notes in its briefing (`revisionBriefing`): the prompt is `words`, or
+    // `kRevisionDefaultRequest` when the person typed none. The notes are marked sent with the new iteration. False when
+    // refused (no notes, a task running, no plane).
+    bool requestRevision(std::string words, const BriefingFacts& hostFacts, std::chrono::system_clock::time_point now);
+    // What `requestRevision` would send, for the card ("2 notes attached") and the gate.
+    [[nodiscard]] BriefingFacts briefingFacts(const std::function<bool(const std::string&)>& nodeExists) const;
+    // Iterations whose notes the iteration addressed and the person has not settled: (iteration id, its number, notes).
+    struct Addressed {
+        std::string iteration;
+        int n = 0;
+        std::vector<std::string> notes;
+    };
+    [[nodiscard]] std::vector<Addressed> addressed() const;
+
     [[nodiscard]] const IterationLog& log() const { return log_; }
     [[nodiscard]] const std::filesystem::path& journalFile() const { return journalFile_; }
     [[nodiscard]] JournalFacts journalFacts() const;
@@ -249,12 +276,18 @@ public:
 
 private:
     void adoptProject(std::set<std::string> foreign);
+    // C1: notes sent with an iteration that did not finish are open again; ones whose iteration is Done wait for the
+    // person (`addressed`).
+    void settleNotes();
+    bool submitWith(std::vector<std::string> messages, std::string briefing,
+                    std::chrono::system_clock::time_point now);
     void write(const std::vector<nlohmann::json>& records, const std::filesystem::path& file, bool writable);
 
     std::string runToken_;
     IterationLog log_;
     ReviewPlanner review_;
     std::vector<std::string> waiting_;
+    NotesModel notes_;
     std::uint64_t generation_ = 0;
     bool sawProject_ = false;
     std::uint64_t resets_ = 0;

@@ -137,9 +137,9 @@ void InspectWorkspace::update(Clock::time_point now) {
 }
 
 void InspectWorkspace::revealNode(const std::string& node) {
-    store_->select({SelectionRef{SelectionRef::Kind::Node, node}});
-    (void)store_->setWorkspace(shell::WorkspaceId::Inspect);
-    scrollTo_ = node;
+    if (openNodeInInspect(*store_, node)) {
+        scrollTo_ = node;
+    }
 }
 
 void InspectWorkspace::openAsset(const std::string& id) {
@@ -292,8 +292,14 @@ bool InspectWorkspace::drawViewportOverlay(const CanvasRect& image) {
     if (ImGui::SmallButton("Frame all  Shift+F") && host.frame) {
         host.frame(true);
     }
+    if (host.notesToolbar) {
+        host.notesToolbar();
+    }
     ImGui::PopStyleColor();
-    return ImGui::IsAnyItemHovered() || ImGui::IsPopupOpen("inspect-viewpoint");
+    const bool onToolbar = ImGui::IsAnyItemHovered() || ImGui::IsPopupOpen("inspect-viewpoint");
+    // C1: the notes over the picture (after the toolbar, so its hover is known).
+    const bool onNote = host.notesOverlay && host.notesOverlay(image);
+    return onToolbar || onNote;
 }
 
 // ---- the outline ---------------------------------------------------------------------------------------------------

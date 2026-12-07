@@ -183,6 +183,7 @@ target_sources(avgen_tests PRIVATE
     # C1: the result viewer's decisions and the review set's planner.
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/result_viewer_logic.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/review_set_logic.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/workspace/notes_model.cpp" # C1: notes
     "${CMAKE_SOURCE_DIR}/src/ui/kit/image_cache.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/shell/usage_meter_logic.cpp"
     # ADR-2364..2369 (D1): Inspect's ImGui-free halves (the one selection's readers, the inspection model).

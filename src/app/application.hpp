@@ -801,6 +801,9 @@ private:
     // ADR-2368: what a capture asks Inspect to show (--capture-ui-open inspect:..., palette:...).
     void serviceInspectCapture();
     void runInspectDemo(int lastStage);
+    void runNotesDemo(const std::string& which); // --capture-ui-open notes-demo:<viewport|list|result>
+    int notesDemoStage_ = 0;
+    std::uint64_t notesDemoAt_ = 0;
     int inspectDemoStage_ = 0;    // the next stage of the D1 demo
     bool inspectDemoWaiting_ = false;
     std::string inspectDemoAsset_;
@@ -906,6 +909,8 @@ private:
     // when the button went up. Shift adds to the selection; alt reaches inside a group.
     bool viewportPickAdditive_ = false;
     bool viewportPickInsideGroup_ = false;
+    // C1: this pick is a note asking which node is there. It never changes the selection; the answer goes to the notes.
+    bool viewportPickForNote_ = false;
     glm::vec3 viewportPickPosition_{0.0f};
     bool viewportFreeModeAnnounced_ = false;
 

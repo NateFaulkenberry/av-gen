@@ -140,7 +140,7 @@ TEST_CASE("The reader is tolerant: what it cannot read is counted, and the rest 
     text += line(iterationRecord(iteration("s-1/task-1", 1, "one")));
     text += "{this is not json\n";                                                   // broken mid-file
     text += line(json{{"v", 99}, {"type", "iteration"}, {"id", "s-9/task-1"}, {"n", 9}}); // newer version
-    text += line(json{{"v", 1}, {"type", "note"}, {"id", "note-1"}});                 // a Phase C record
+    text += line(json{{"v", 1}, {"type", "delegation"}, {"id", "d-1"}});               // a Phase C2 record
     text += line(json{{"v", 1}, {"type", "iteration"}});                              // no id
     text += line(json{{"type", "iteration"}, {"id", "x"}});                           // no version
     text += line(outcomeRecord(outcome("s-0/task-7", "completed")));                  // orphan

@@ -29,6 +29,16 @@
 // the message went with (a person's) or came from (the orchestrator's). Ids are `<iteration id>/p<k>` and
 // `<iteration id>/o`, so a message is written once per iteration and a restated one supersedes.
 //
+// A `note` (C1, ADR-2277 amendment) is a person's mark on the picture: a pin, a region or a moment, with its words, the
+// node it snapped to and the iteration it was made on. A later `note` record with the same id restates it (its text,
+// its node, its status), so the fold keeps the last; "deleted" is a status, never a rewrite:
+//
+//   {"v":1,"type":"note","id":"s-.../n3","author":"person","kind":"pin|region|time","text":"too white",
+//    "anchor":{"source":"viewport|result","x":0.42,"y":0.31,"x2":0.6,"y2":0.5,"time":12.0,"timeEnd":14.0,
+//              "output":{"job":"job-5","file":"renders/it3/onKick.png","sha256":"...","current":false}},
+//    "node":"Snare_Glow","iteration":"s-.../task-3","status":"open|sent|resolved|deleted","sentIn":"s-.../task-4",
+//    "at":"..."}
+//
 // Ids are per Studio run for now: a run token (`s-<UTC start>-<pid>`) and the control plane's task id. Unique job ids,
 // provenance and the transaction's whole `affected` block arrive with API level 3 and the control-plane change U-8;
 // the fold keeps any field it does not know (`raw`), so a newer writer's record still reads here.
@@ -127,6 +137,31 @@ struct JournalReview {
     std::vector<JournalReviewJob> jobs;
     std::string at;
 };
+// A note's mark on the picture. Coordinates are normalised to the image rectangle (0..1 from the top-left): a pin is
+// (x, y), a region the box (x, y)-(x2, y2). `time` is the moment the picture shows (the viewport's playhead when the
+// note was made, or the result's own time); a "time" note has no point and may carry a range (`timeEnd`).
+struct JournalNote {
+    std::string id;
+    std::string author = "person"; // "person" or an agent role
+    std::string kind;              // "pin", "region" or "time"
+    std::string text;
+    std::string source;            // "viewport" or "result"
+    std::string outputJob;         // result notes: the output's job id
+    std::string outputFile;
+    std::string outputSha;
+    std::optional<bool> outputCurrent; // whether the result showed the scene as it was
+    double x = 0.0, y = 0.0, x2 = 0.0, y2 = 0.0;
+    std::optional<double> time;
+    std::optional<double> timeEnd;
+    std::string node;      // the node it snapped to; empty: none (unsnapped, or nothing was under it)
+    std::string iteration; // the iteration it was made on; empty: none yet
+    std::string status = "open"; // open, sent, resolved, deleted
+    std::string sentIn;    // the iteration it was sent with, once sent
+    std::string at;
+    nlohmann::json raw;
+};
+[[nodiscard]] bool knownNoteKind(std::string_view kind);
+[[nodiscard]] bool knownNoteStatus(std::string_view status);
 
 struct JournalReadReport {
     std::size_t lines = 0;          // non-empty lines seen
@@ -134,7 +169,7 @@ struct JournalReadReport {
     std::size_t torn = 0;           // an unparseable LAST line with no newline: a write cut short
     std::size_t invalid = 0;        // an unparseable line elsewhere, or a known type missing its key fields
     std::size_t newerVersion = 0;   // "v" above kJournalVersion
-    std::size_t unknownType = 0;    // a type this build does not read (notes, delegations, the review set: Phase C)
+    std::size_t unknownType = 0;    // a type this build does not read (delegations, the review set: Phase C)
     std::size_t orphanOutcomes = 0; // an outcome for an iteration the journal never started
     [[nodiscard]] std::size_t skipped() const { return torn + invalid + newerVersion + unknownType + orphanOutcomes; }
 };
@@ -143,6 +178,7 @@ struct JournalState {
     std::vector<JournalIteration> iterations; // in the order each id first appeared (oldest first)
     std::optional<JournalSession> session;    // the last `session` record
     JournalReadReport report;
+    std::vector<JournalNote> notes;           // C1: the notes, in the order each id first appeared (deleted ones too)
     std::vector<JournalMessage> messages;     // C0.3: the thread's messages, in the order each id first appeared
     std::optional<JournalReviewSet> reviewSet; // C1: the last `reviewset` record
     std::vector<JournalReview> reviews;        // C1: one per iteration, in the order each first appeared
@@ -175,6 +211,8 @@ struct JournalState {
 
 [[nodiscard]] nlohmann::json reviewSetRecord(const JournalReviewSet& set);
 [[nodiscard]] nlohmann::json reviewRecord(const JournalReview& review);
+[[nodiscard]] nlohmann::json noteRecord(const JournalNote& note);
+[[nodiscard]] std::optional<JournalNote> parseNote(const nlohmann::json& record);
 
 [[nodiscard]] std::string journalTime(std::chrono::system_clock::time_point t);
 // The run token ids are prefixed with: `s-<UTC yyyymmddThhmmssZ>-<pid>`.

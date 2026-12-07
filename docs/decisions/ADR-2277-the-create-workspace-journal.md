@@ -21,7 +21,7 @@ the project document (Q7), and travelling with the project folder (Q-N10).
 - **Copied, never computed.** Every outcome value is copied from `ai::TaskOutcome`, whose change list and counts come
   from `transaction.commit`. Absent values are omitted, never written as zero. The journal adds only its own
   bookkeeping: type, id, iteration number and the time it wrote the record.
-- **A tolerant reader.** A torn last line, a broken line, a newer version, an unknown type (notes, delegations and the
+- **A tolerant reader.** A torn last line, a broken line, a newer version, an unknown type (delegations and the
   review set are Phase C) and an outcome for an unknown iteration are skipped and counted; the rail's foot says how
   many lines were not read. Unknown fields are kept and written back. An append after a torn line ends that line
   first.
@@ -40,4 +40,31 @@ the project document (Q7), and travelling with the project folder (Q-N10).
 
 - ~~API level 3 and the control-plane change U-8~~ (done, 2026-12-06, ADR-2281 amendment): the outcome copies the
   transaction's whole `affected` block, job ids included, and the outcome record writes it as `transaction.affected`.
-- Phase C1: `note`, `noteStatus`, `reviewSet` and result records.
+- ~~Phase C1: `note`~~ (done, see the amendment below). `reviewSet` and result records remain.
+
+## Amendment (Phase C1, 2026-12-06): notes
+
+A **note** is a person's mark on the picture, kept in this journal (never in the scene file) so it survives a reopen:
+
+```
+{"v":1,"type":"note","id":"s-.../n3","author":"person","kind":"pin|region|time","text":"too white",
+ "anchor":{"source":"viewport|result","x":0.42,"y":0.31,"x2":0.6,"y2":0.5,"time":12.0,"timeEnd":14.0,
+           "output":{"job":"job-5","file":"renders/it3/onKick.png","sha256":"...","current":false}},
+ "node":"Snare_Glow","iteration":"s-.../task-3","status":"open|sent|resolved|deleted","sentIn":"s-.../task-4","at":"..."}
+```
+
+- **One record type, restated.** Every change (text, snap, unsnap, status) appends a full `note` record with the same id;
+  the fold keeps the last, as for messages. A delete is `status: "deleted"`, never a rewrite. The plan's `noteStatus`
+  record is not used: one record per change is simpler to fold and to test.
+- **Coordinates** are normalised to the picture's rectangle, 0..1 from the top-left; a pin is (x, y), a region the box
+  (x, y)-(x2, y2), a time note has no point. `time` is the moment the picture shows: the playhead for the viewport, the
+  manifest's `request.start` for a result.
+- **The node is snapped, not tracked.** `node` is the name the pick found. If the scene later loses it, the note reads
+  "node removed" and keeps its words and its place; it is never re-pointed. Unsnap clears it; "Snap to selected" sets it.
+- **Revision.** "Request revision" starts the next iteration with the open notes in the task's briefing (the same channel
+  Modify uses) and marks them `sent` with that iteration. A `sent` note whose iteration is Done is offered to resolve;
+  one whose iteration did not finish (stopped, failed, declined, cut off) is open again.
+- Code: `src/app/workspace_journal.*` (record, fold), `src/ui/workspace/notes_model.*` (the model, the briefing, the
+  pick on a result), `notes_overlay.*` (pins and boxes over any picture, the Note tool), `notes_panel.*` (the list, the
+  compose window, the result window), `CreateModel` (writes the records, `requestRevision`, `settleNotes`).
+- Tests: `[ui][notes]` (test_notes_model.cpp) and the journal's own (test_workspace_journal.cpp).
