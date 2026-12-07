@@ -642,6 +642,7 @@ void CreateWorkspace::update() {
         reviewDriver_.tick(model_, *client, *store, now); // C1: the review set's renders, for a finished iteration
     }
     if (scriptNoteViewer_ && outputsKnown_ && !notes_.composing() && !viewer_.state().a.empty()) {
+        // One scripted note per step: a note is added once its snap answers, and a new gesture would replace it.
         const std::vector<ResultCard> cards = parseOutputs(outputs_);
         const auto find = [&](const std::string& job) -> const ResultCard* {
             for (const ResultCard& c : cards) {
@@ -651,14 +652,26 @@ void CreateWorkspace::update() {
             }
             return nullptr;
         };
-        if (const ResultCard* a = find(viewer_.state().a)) {
-            notes_.scriptPaneGesture(*a, 0.62, 0.45, 0.62, 0.45, "the sky is too white here");
-            notes_.scriptPaneGesture(*a, 0.15, 0.55, 0.40, 0.85, "this shape should flare on the kick");
+        const ResultCard* a = find(viewer_.state().a);
+        const ResultCard* bCard = find(viewer_.state().b);
+        switch (scriptNoteViewerStep_++) {
+        case 0:
+            if (a != nullptr) {
+                notes_.scriptPaneGesture(*a, 0.62, 0.45, 0.62, 0.45, "the sky is too white here");
+            }
+            break;
+        case 1:
+            if (a != nullptr) {
+                notes_.scriptPaneGesture(*a, 0.15, 0.55, 0.40, 0.85, "this shape should flare on the kick");
+            }
+            break;
+        default:
+            if (bCard != nullptr) {
+                notes_.scriptPaneGesture(*bCard, 0.70, 0.30, 0.70, 0.30, "warmer than the last pass");
+            }
+            scriptNoteViewer_ = false;
+            break;
         }
-        if (const ResultCard* b = find(viewer_.state().b)) {
-            notes_.scriptPaneGesture(*b, 0.70, 0.30, 0.70, 0.30, "warmer than the last pass");
-        }
-        scriptNoteViewer_ = false;
     }
     if (scriptNoteResult_ && outputsKnown_ && !notes_.composing()) {
         if (const std::vector<ResultCard> cards = parseOutputs(outputs_); !cards.empty()) {
