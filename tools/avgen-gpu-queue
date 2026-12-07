@@ -559,7 +559,7 @@ def render(snap):
             floor = estimate_floor(split_cmd(h["command"]))
             lines.append("           estimate %s" % paint(
                 "unknown: it also runs renders, live profiles or loops the tool cannot price%s" % (
-                    " (its test runs alone ~%s)" % fmt_min(floor) if floor else ""), "grey"))
+                    " (its test runs alone %s)" % fmt_min(floor) if floor else ""), "grey"))
     elif not snap["queue"]:
         lines.append("  nobody holds it and nobody is queued")
     # ETA clock, minutes from now until each job FINISHES. Blocked by an owner pause: after "resume", unknown.
@@ -612,7 +612,7 @@ def render(snap):
     if est_notes:
         lines.append("")
         lines.append(paint("  Times are ESTIMATES (full avgen_tests ~%d min, full avgen_render_tests ~%d min, a filtered run"
-                     " ~%d min; a hold script is summed from the runs it names). ETA = from now until that job ends."
+                     " ~%d min; a hold script is summed from the runs it names, and is unknown if it also renders). ETA = from now until that job ends."
                      % (EST_FULL_CPU, EST_FULL_RENDER, EST_FILTERED), "grey"))
     return "\n".join(lines)
 
