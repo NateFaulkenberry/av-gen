@@ -239,6 +239,7 @@ a run that had any.
 | `AVGEN_THROW_ADR1998` | a crest throw at the swing's fastest rise, with no crouch (ADR-1998's timing, before ADR-2000) |
 | `AVGEN_THROW_LANDSCAPE` | a crest throw read on the landscape alone, not the drawn tile (ADR-2001, before ADR-2002) |
 | `AVGEN_PREROLL_ALL_FULL` | an offline range's pre-roll draws every frame in full (set to any value), not only the last frames, with the earlier ones simulate-only for the particles (ADR-2235). A measurement arm: it costs more and is for comparing the two |
+| `AVGEN_SPAWN_BASE_FULL` | an offline range counts the spawns before its start with the whole `Engine::update` per frame (set to any value), not the drivers-only pass (ADR-2393). A measurement arm: the counts are the same, the pass is ~20x slower |
 
 ## Exit codes
 
