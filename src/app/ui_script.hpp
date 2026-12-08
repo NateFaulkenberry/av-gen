@@ -244,6 +244,12 @@ private:
     std::vector<params::IParameter*> sliderTargets_; // the filtered drag set, resolved once
     bool sliderTargetsResolved_ = false;
     std::size_t gizmoDrags_ = 0;   // completed gizmo drags, for the report
+    // ADR-2423: what each drag is checked against. The gizmo writes through the Session, so a drag is one history entry,
+    // the transform moves, and an undo puts it back exactly.
+    std::size_t gizmoUndoBefore_ = 0;
+    glm::vec3 gizmoStartPosition_{0.0f};
+    std::string gizmoSubject_;
+    std::size_t gizmoChecked_ = 0; // drags whose entry, transform and undo were all checked
     std::size_t boxDrags_ = 0;     // completed box drags
     // Sampled mid-drag, because that is the only moment either is true: `hovered` is None while a
     // handle is being dragged, and a selection box exists only between the press and the release.

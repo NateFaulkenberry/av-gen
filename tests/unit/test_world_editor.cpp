@@ -8,6 +8,7 @@
 // editor nobody checked.
 
 #include <set>
+#include "api/session.hpp"
 #include "app/engine.hpp"
 #include "entity/nav_grid.hpp"
 #include "entity/navigation.hpp"
@@ -16,7 +17,10 @@
 #include "ui/brush.hpp"
 #include "app/edit_system.hpp"
 #include "ui/edit_history.hpp"
+#include "ui/edit/gizmo_session.hpp"
 #include "ui/gizmo.hpp"
+#include "ui/session/operator_session.hpp"
+#include "ui/session/tool_ids.gen.hpp"
 #include "ui/world_edit.hpp"
 #include "ui/world_editor.hpp"
 #include "ui/world_probe.hpp"
@@ -75,6 +79,33 @@ struct Fixture {
         const auto* p = const_cast<app::Engine&>(engine).params().find("nodes/" + name + "/position");
         REQUIRE(p != nullptr);
         return glm::vec3(p->baseComponent(0), p->baseComponent(1), p->baseComponent(2));
+    }
+};
+
+// ADR-2423: a gizmo drag writes through the Session, so the editor under test gets the person's own: an operator session
+// on a LocalHost (this thread is the host thread, as Studio's UI thread is), its client, the availability cache the
+// press is gated by, and the one GizmoSession. `frame()` is the client's beginFrame, which sends the drag's values.
+struct GizmoRig {
+    api::LocalHost host;
+    std::unique_ptr<ui::session::OperatorSession> op;
+    std::unique_ptr<ui::session::SessionClient> client;
+    ui::session::AvailabilityCache availability;
+    std::unique_ptr<ui::edit::GizmoSession> gizmo;
+
+    GizmoRig(Fixture& f, app::EditSystem& edits, ui::WorldEditor& editor) : host(f.engine) {
+        edits.attach(&f.engine);
+        auto made = ui::session::OperatorSession::create(host, f.engine, edits, ui::session::operatorSessionOptions({}));
+        REQUIRE(made.has_value());
+        op = std::move(*made);
+        op->session().pump();
+        client = std::make_unique<ui::session::SessionClient>(op->session());
+        availability = ui::session::AvailabilityCache(op->session());
+        gizmo = std::make_unique<ui::edit::GizmoSession>(*client, availability);
+        editor.attachGizmoSession(*gizmo);
+    }
+    void frame() {
+        op->session().pump();
+        client->beginFrame();
     }
 };
 
@@ -1024,6 +1055,7 @@ TEST_CASE("rotating an object inside a turned group turns it about the world axi
     ui::Selection selection; // ADR-2364: the editor edits a selection it does not own
     ui::WorldEditor editor{selection};
     editor.attachEdits(edits);
+    GizmoRig rig(f, edits, editor);
     editor.gizmoMode = ui::GizmoMode::Rotate;
     editor.localSpace = false; // the world's Y, which is the axis the handle stands for
     editor.selection.set(a);
@@ -1057,6 +1089,7 @@ TEST_CASE("rotating an object inside a turned group turns it about the world axi
     input.leftPressed = false;
     input.ndc = ui::projectPoint(camera, aspect, ring[12]).ndc; // a further eighth: 45 degrees on
     editor.update(f.engine, nullptr, camera, aspect, input);
+    rig.frame(); // the drag's value is sent at the client's next frame
 
     const glm::quat worldAfter = composition->nodeWorldTransform(*composition->findNode(a)).rotation;
     // The world-space change is a rotation about the world's Y and nothing else.
@@ -1072,6 +1105,202 @@ TEST_CASE("rotating an object inside a turned group turns it about the world axi
     input.leftReleased = true;
     editor.update(f.engine, nullptr, camera, aspect, input);
     CHECK(editor.history().undoSize() == 1); // and the whole drag is one thing to undo
+}
+
+// ---- ADR-2423: the gizmo writes through the Session ----------------------------------------------------------------
+
+namespace {
+// Presses on the X arm of a Move gizmo and drags `steps` frames along it, one client frame each. Returns the input, left
+// held down, so the caller decides how it ends.
+struct XDrag {
+    scene::Camera camera = lookingDown();
+    float aspect = 16.0f / 9.0f;
+    ui::EditorInput input;
+    ui::GizmoFrame frame;
+    float grab = 0.5f; // where along the arm the press lands: a point the editor's own hit test calls the X arm
+    glm::vec2 at(ui::WorldEditor& editor, float t) {
+        const auto [from, to] = ui::axisSegment(editor.visuals().gizmo, ui::GizmoHandle::AxisX);
+        return ui::projectPoint(camera, aspect, from + (to - from) * t).ndc;
+    }
+    // The plane handles crowd the inner arm and the head narrows the outer one: ask the picker rather than guess.
+    void aim(ui::WorldEditor& editor) {
+        for (int step = 0; step <= 14; ++step) {
+            const float t = 0.30f + 0.04f * static_cast<float>(step);
+            if (ui::pickHandle(camera, aspect, editor.visuals().gizmo, ui::GizmoMode::Move, at(editor, t),
+                               ui::kHandlePickRadius) == ui::GizmoHandle::AxisX) {
+                grab = t;
+                return;
+            }
+        }
+        FAIL("no point of the X arm picks as the X arm");
+    }
+};
+} // namespace
+
+TEST_CASE("A gizmo drag is one Session transaction: one history entry by You, undoable", "[ui][editor][gizmo][session]") {
+    Fixture f;
+    const std::string a = f.add("a", glm::vec3(0.0f, 0.0f, 0.0f));
+    app::EditSystem edits;
+    ui::Selection selection;
+    ui::WorldEditor editor{selection};
+    editor.attachEdits(edits);
+    GizmoRig rig(f, edits, editor);
+    editor.gizmoMode = ui::GizmoMode::Move;
+    editor.selection.set(a);
+    const glm::vec3 before = f.positionOf(a);
+
+    XDrag d;
+    d.input.overCanvas = true;
+    editor.update(f.engine, nullptr, d.camera, d.aspect, d.input);
+    REQUIRE(editor.visuals().showGizmo);
+    d.aim(editor);
+    d.input.ndc = d.at(editor, d.grab);
+    d.input.leftPressed = true;
+    d.input.leftDown = true;
+    editor.update(f.engine, nullptr, d.camera, d.aspect, d.input);
+    REQUIRE(rig.gizmo->dragging()); // the press opened the transaction
+    d.input.leftPressed = false;
+    for (int i = 1; i <= 8; ++i) {
+        d.input.ndc = d.at(editor, d.grab + 0.04f * static_cast<float>(i));
+        editor.update(f.engine, nullptr, d.camera, d.aspect, d.input);
+        rig.frame();
+    }
+    CHECK(f.positionOf(a).x > before.x + 0.1f);
+    CHECK(edits.history().undoSize() == 0); // nothing is an entry until the release
+
+    d.input.leftDown = false;
+    d.input.leftReleased = true;
+    editor.update(f.engine, nullptr, d.camera, d.aspect, d.input);
+    rig.frame();
+    REQUIRE(edits.history().undoSize() == 1);
+    CHECK(edits.history().undoLabel() == "Move " + a);
+    CHECK(ui::authorLabel(*edits.history().undoEntries()[0].command) == "You");
+    const glm::vec3 after = f.positionOf(a);
+    CHECK(after.x > before.x + 0.1f);
+
+    REQUIRE(edits.execute(app::EditAction::Undo, f.engine));
+    CHECK(f.positionOf(a) == before);
+    REQUIRE(edits.execute(app::EditAction::Redo, f.engine));
+    CHECK(f.positionOf(a) == after);
+}
+
+TEST_CASE("Esc during a gizmo drag restores the node and records nothing", "[ui][editor][gizmo][session]") {
+    Fixture f;
+    const std::string a = f.add("a", glm::vec3(1.0f, 0.0f, 0.0f));
+    app::EditSystem edits;
+    ui::Selection selection;
+    ui::WorldEditor editor{selection};
+    editor.attachEdits(edits);
+    GizmoRig rig(f, edits, editor);
+    editor.gizmoMode = ui::GizmoMode::Move;
+    editor.selection.set(a);
+    const glm::vec3 before = f.positionOf(a);
+
+    XDrag d;
+    d.input.overCanvas = true;
+    editor.update(f.engine, nullptr, d.camera, d.aspect, d.input);
+    d.aim(editor);
+    d.input.ndc = d.at(editor, d.grab);
+    d.input.leftPressed = true;
+    d.input.leftDown = true;
+    editor.update(f.engine, nullptr, d.camera, d.aspect, d.input);
+    d.input.leftPressed = false;
+    for (int i = 1; i <= 5; ++i) {
+        d.input.ndc = d.at(editor, d.grab + 0.04f * static_cast<float>(i));
+        editor.update(f.engine, nullptr, d.camera, d.aspect, d.input);
+        rig.frame();
+    }
+    REQUIRE(f.positionOf(a).x > before.x + 0.1f);
+
+    d.input.escape = true;
+    editor.update(f.engine, nullptr, d.camera, d.aspect, d.input);
+    CHECK(f.positionOf(a) == before);
+    CHECK(edits.history().undoSize() == 0);
+    CHECK_FALSE(rig.gizmo->dragging());
+    // Still held, and the pointer keeps moving: the cancelled drag does not come back to life.
+    d.input.escape = false;
+    d.input.ndc = d.at(editor, d.grab + 0.3f);
+    editor.update(f.engine, nullptr, d.camera, d.aspect, d.input);
+    rig.frame();
+    CHECK(f.positionOf(a) == before);
+}
+
+TEST_CASE("A gizmo press the Session refuses starts no drag, and says why", "[ui][editor][gizmo][session]") {
+    Fixture f;
+    const std::string a = f.add("a", glm::vec3(0.0f, 0.0f, 0.0f));
+    app::EditSystem edits;
+    ui::Selection selection;
+    ui::WorldEditor editor{selection};
+    editor.attachEdits(edits);
+    GizmoRig rig(f, edits, editor);
+    editor.gizmoMode = ui::GizmoMode::Move;
+    editor.selection.set(a);
+    const glm::vec3 before = f.positionOf(a);
+
+    // The engine answered BUSY to the gesture's first call: the gate shows it Busy until the next info tick.
+    rig.availability.noteBusy(ui::session::tool::transaction_begin,
+                              ai::ToolError{ai::ToolErrorCode::Busy, "Not during a show", "Waits for the show to stop", nullptr});
+
+    XDrag d;
+    d.input.overCanvas = true;
+    editor.update(f.engine, nullptr, d.camera, d.aspect, d.input);
+    d.aim(editor);
+    d.input.ndc = d.at(editor, d.grab);
+    d.input.leftPressed = true;
+    d.input.leftDown = true;
+    editor.update(f.engine, nullptr, d.camera, d.aspect, d.input);
+    CHECK(editor.visuals().dragging == ui::GizmoHandle::None);
+    CHECK_FALSE(editor.visuals().notice.empty());
+    d.input.leftPressed = false;
+    for (int i = 1; i <= 4; ++i) {
+        d.input.ndc = d.at(editor, d.grab + 0.04f * static_cast<float>(i));
+        editor.update(f.engine, nullptr, d.camera, d.aspect, d.input);
+        rig.frame();
+    }
+    CHECK(f.positionOf(a) == before); // it never moved, so it cannot snap back
+    CHECK(edits.history().undoSize() == 0);
+}
+
+TEST_CASE("A scale drag writes scale and position in the one entry", "[ui][editor][gizmo][session]") {
+    Fixture f;
+    const std::string a = f.add("a", glm::vec3(0.0f, 0.0f, 0.0f));
+    app::EditSystem edits;
+    ui::Selection selection;
+    ui::WorldEditor editor{selection};
+    editor.attachEdits(edits);
+    GizmoRig rig(f, edits, editor);
+    editor.gizmoMode = ui::GizmoMode::Scale;
+    editor.selection.set(a);
+    const glm::vec3 scaleBefore = [&] {
+        const auto* p = f.engine.params().find("nodes/" + a + "/scale");
+        return glm::vec3(p->baseComponent(0), p->baseComponent(1), p->baseComponent(2));
+    }();
+
+    XDrag d;
+    d.input.overCanvas = true;
+    editor.update(f.engine, nullptr, d.camera, d.aspect, d.input);
+    REQUIRE(editor.visuals().showGizmo);
+    const auto [from, to] = ui::axisSegment(editor.visuals().gizmo, ui::GizmoHandle::AxisX);
+    d.input.ndc = ui::projectPoint(d.camera, d.aspect, from + (to - from) * 0.5f).ndc;
+    d.input.leftPressed = true;
+    d.input.leftDown = true;
+    editor.update(f.engine, nullptr, d.camera, d.aspect, d.input);
+    d.input.leftPressed = false;
+    for (int i = 1; i <= 6; ++i) {
+        d.input.ndc = ui::projectPoint(d.camera, d.aspect, from + (to - from) * (0.5f + 0.07f * static_cast<float>(i))).ndc;
+        editor.update(f.engine, nullptr, d.camera, d.aspect, d.input);
+        rig.frame();
+    }
+    d.input.leftDown = false;
+    d.input.leftReleased = true;
+    editor.update(f.engine, nullptr, d.camera, d.aspect, d.input);
+    rig.frame();
+    REQUIRE(edits.history().undoSize() == 1);
+    CHECK(edits.history().undoLabel() == "Scale " + a);
+    const auto* p = f.engine.params().find("nodes/" + a + "/scale");
+    CHECK(p->baseComponent(0) != scaleBefore.x);
+    REQUIRE(edits.execute(app::EditAction::Undo, f.engine));
+    CHECK(p->baseComponent(0) == scaleBefore.x);
 }
 
 TEST_CASE("A drag that began on a panel does not open a selection box", "[ui][editor][box]") {

@@ -1024,6 +1024,41 @@ void UiScript::stepGizmo(Engine& engine, ui::ControlPanel& panel, platform::Wind
         editor.selection.set({best});
         return;
     }
+    // ADR-2423: the drag's checks, off the pointer's own cycle. The release is frame 50; the Session's client sends the
+    // last value and commits at that frame, so by 53 the drag is one history entry, authored by the person and holding
+    // the moved transform; frame 55 undoes it, and by 57 the transform is exactly where the press found it.
+    if (inCycle == 53 || inCycle == 55 || inCycle == 57) {
+        const auto fail = [&](const std::string& what) {
+            editLog_.push_back("gizmo: FAIL " + what);
+            ++failedChecks_;
+        };
+        const scene::CompositionNode* node = composition->findNode(gizmoSubject_);
+        if (panel.edits == nullptr || gizmoSubject_.empty() || node == nullptr || node->positionParam == nullptr) {
+            return; // nothing was selected this cycle: the "nothing in frame" line above says so
+        }
+        const glm::vec3 position = node->positionParam->base();
+        auto& history = panel.edits->history();
+        if (inCycle == 53) {
+            if (history.undoSize() != gizmoUndoBefore_ + 1) {
+                fail(fmt::format("the drag left {} history entries, not 1", history.undoSize() - std::min(history.undoSize(), gizmoUndoBefore_)));
+            } else if (!history.undoLabel().starts_with("Move ")) {
+                fail("the entry is '" + history.undoLabel() + "', not 'Move <name>'");
+            } else if (position == gizmoStartPosition_) {
+                fail("the entry holds no move: the transform is where the press found it");
+            }
+        } else if (inCycle == 55) {
+            (void)panel.edits->execute(app::EditAction::Undo, engine);
+        } else {
+            if (position != gizmoStartPosition_ || history.undoSize() != gizmoUndoBefore_) {
+                fail("undo did not put the transform and the history back exactly");
+            } else {
+                if (++gizmoChecked_ == 1) {
+                    editLog_.push_back(fmt::format("gizmo: PASS '{}': one entry per drag, the move landed, undo restored it", gizmoSubject_));
+                }
+            }
+        }
+        return;
+    }
     if (editor.selection.empty()) {
         return;
     }
@@ -1066,18 +1101,25 @@ void UiScript::stepGizmo(Engine& engine, ui::ControlPanel& panel, platform::Wind
     } else if (inCycle == 4) {
         warpAndMove(window, gx, gy);
         pushButton(window, gx, gy, true);
+        // ADR-2423: what the drag is checked against (the release, three frames on, is where it is read).
+        gizmoSubject_ = editor.selection.primary();
+        gizmoUndoBefore_ = panel.edits != nullptr ? panel.edits->history().undoSize() : 0;
+        if (const scene::CompositionNode* node = composition->findNode(gizmoSubject_);
+            node != nullptr && node->positionParam != nullptr) {
+            gizmoStartPosition_ = node->positionParam->base();
+        }
     } else if (inCycle > 4 && inCycle < 50) {
-        // A there-and-back sweep along the screen, so the object ends the cycle near where it
-        // started and a hundred cycles do not walk it out of the world.
+        // One way along the screen, ending away from the start: a drag that ends where it began is not an edit, so the
+        // check below would have nothing to count. The cycle undoes it (frame 55), so a hundred cycles do not walk the
+        // object out of the world.
         const float t = static_cast<float>(inCycle - 4) / 45.0f;
-        const float travel = canvas.width * 0.12f * std::sin(t * 6.2831853f);
-        warpAndMove(window, gx + travel, gy);
+        warpAndMove(window, gx + canvas.width * 0.12f * t, gy);
         if (visuals.dragging != ui::GizmoHandle::None) {
             gizmoDragged_ = visuals.dragging; // sampled mid-drag: `hovered` is None while dragging
         }
     } else if (inCycle == 50) {
-        warpAndMove(window, gx, gy);
-        pushButton(window, gx, gy, false);
+        warpAndMove(window, gx + canvas.width * 0.12f, gy);
+        pushButton(window, gx + canvas.width * 0.12f, gy, false);
         ++gizmoDrags_;
         // An arm that cannot fail is worse than no arm (ADR-182). A press two points off a handle
         // measures an empty canvas and reports a lovely frame time, so the arm says once what it

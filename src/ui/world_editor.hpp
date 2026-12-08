@@ -21,6 +21,7 @@
 #include "assets/asset_library.hpp"
 #include "scene/camera.hpp"
 #include "ui/brush.hpp"
+#include "ui/edit/gizmo_session.hpp"
 #include "ui/edit_history.hpp"
 #include "ui/gizmo.hpp"
 #include "ui/world_edit.hpp"
@@ -30,7 +31,11 @@
 
 #include <glm/glm.hpp>
 
+#include <chrono>
 #include <cstdint>
+#include <initializer_list>
+#include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <vector>
@@ -74,6 +79,8 @@ struct EditorVisuals {
     GizmoHandle hovered = GizmoHandle::None;
     GizmoHandle dragging = GizmoHandle::None;
     std::string dragReadout;
+    // Why a gizmo press or drag was refused (a show, the writer): drawn over the canvas while it lives.
+    std::string notice;
     // What an Eraser or Replace stroke would take away, outlined so that nothing is ever removed
     // that the artist had not seen it about to remove.
     std::vector<scene::WorldBounds> erasingBoxes;
@@ -274,6 +281,9 @@ public:
     }
     [[nodiscard]] bool hasEdits() const { return edits_ != nullptr; }
     [[nodiscard]] app::EditSystem* edits() const { return edits_; }
+    // ADR-2423: the gizmo's one write path. A drag is one Session transaction (`scene.set_node_transform` for a node,
+    // `parameter.set` for a light or a camera rig); an editor with no session offers no gizmo.
+    void attachGizmoSession(edit::GizmoSession& session) { gizmoSession_ = &session; }
     [[nodiscard]] EditHistory& history() { return edits_->history(); }
     [[nodiscard]] const EditHistory& history() const { return edits_->history(); }
 
@@ -387,6 +397,8 @@ private:
     // The gizmo drag. `startTransforms_` are the transforms the selection had at the press, so each
     // frame re-applies the whole delta from them rather than accumulating frame by frame.
     GizmoDrag drag_;
+    edit::GizmoSession* gizmoSession_ = nullptr;
+    std::set<std::string> written_; // the paths this drag has written, so the press value is read once
     struct StartTransform {
         std::string node;
         glm::vec3 position{0.0f};
@@ -416,6 +428,11 @@ private:
         glm::vec3 target{0.0f};
     };
     std::vector<StartCamera> startCameras_;
+    void writeParam(app::Engine& engine, const std::string& path, std::initializer_list<float> values);
+    void writeNode(const StartTransform& start, std::optional<glm::vec3> position, std::optional<glm::vec3> rotation,
+                   std::optional<glm::vec3> scale);
+    void endDrag(std::chrono::steady_clock::time_point now);
+    void cancelDrag();
     void collectSelectedCameras(app::Engine& engine, std::vector<StartCamera>& out) const;
     // The selected lights' positions and ids, rebuilt each frame for the gizmo and the drag.
     void collectSelectedLights(app::Engine& engine, std::vector<StartLight>& out) const;

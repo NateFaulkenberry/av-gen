@@ -1470,6 +1470,7 @@ Application::~Application() {
     imageCache_.reset(); // ADR-2360: its texture before the device; its decode thread joined
     viewerImageCache_.reset();
     projectUi_.reset(); // ADR-2272: it calls through the operator's client
+    gizmoSession_.reset(); // ADR-2423: an open drag is rolled back through the client, before the client goes
     operatorPoller_.reset();
     operatorClient_.reset();
     jobFeed_ = ui::session::JobFeed{};
@@ -3488,6 +3489,10 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         // The world editor records into the application's history rather than one of its own, and
         // registers as the context that answers Copy, Delete and the rest for world objects.
         panel_->editor.attachEdits(edits_);
+        if (operatorClient_ != nullptr) { // ADR-2423: the gizmo writes through the person's Session; a headless run has none
+            gizmoSession_ = std::make_unique<ui::edit::GizmoSession>(*operatorClient_, store_->availability);
+            panel_->editor.attachGizmoSession(*gizmoSession_);
+        }
         panel_->edits = &edits_;
         edits_.addContext(panel_->editor);
         panel_->pinnedCanvas = options_.canvasSize; // ADR-2363

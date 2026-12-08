@@ -5,11 +5,16 @@
 #include "core/log.hpp"
 #include "entity/entity.hpp"
 #include "entity/nav_grid.hpp"
+#include "ui/session/tool_ids.gen.hpp"
 
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <chrono>
 #include <functional>
+#include <initializer_list>
+#include <optional>
+#include <set>
 
 namespace avgen::ui {
 namespace {
@@ -61,11 +66,7 @@ void WorldEditor::update(app::Engine& engine, const assets::AssetLibrary* librar
     // interrupted by a camera move must not resume against a different view when the modifier is
     // released, because the handle it was following is no longer under the pointer.
     if (input.cameraDrag) {
-        if (drag_.active) {
-            history().cancelDrag(engine);
-            drag_ = GizmoDrag{};
-            startTransforms_.clear();
-        }
+        cancelDrag();
         boxing_ = false;
         status_ = "moving the view";
         preview_ = BrushPreview{};
@@ -73,11 +74,7 @@ void WorldEditor::update(app::Engine& engine, const assets::AssetLibrary* librar
     }
 
     if (input.escape) {
-        if (drag_.active) {
-            history().cancelDrag(engine);
-            drag_ = GizmoDrag{};
-            startTransforms_.clear();
-        }
+        cancelDrag();
         if (stroking_) {
             commitStroke(engine);
         }
@@ -90,11 +87,7 @@ void WorldEditor::update(app::Engine& engine, const assets::AssetLibrary* librar
         preview_ = BrushPreview{};
         if (readOnly) {
             // ADR-2365: a drag left open when the workspace changed is dropped, never committed from here.
-            if (drag_.active) {
-                history().cancelDrag(engine);
-                drag_ = GizmoDrag{};
-                startTransforms_.clear();
-            }
+            cancelDrag();
             if (stroking_) {
                 commitStroke(engine); // a stroke painted before the switch is the person's, and already made
             }
@@ -767,19 +760,31 @@ bool WorldEditor::buildGizmoFrame(app::Engine& engine, const scene::Camera& came
 void WorldEditor::updateGizmo(app::Engine& engine, const scene::Camera& camera, float aspect,
                               const EditorInput& input) {
     scene::Composition* composition = engine.composition();
+    if (gizmoSession_ == nullptr) {
+        return; // a drag writes through the Session; an editor with none offers no gizmo
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (const std::string* notice = gizmoSession_->notice(now)) {
+        visuals_.notice = *notice;
+    }
     if (!buildGizmoFrame(engine, camera)) {
         if (drag_.active) {
-            history().commitDrag(engine);
-            drag_ = GizmoDrag{};
-            startTransforms_.clear();
-            startLights_.clear();
-            startCameras_.clear();
+            endDrag(now);
         }
         return;
     }
     visuals_.showGizmo = true;
 
     if (drag_.active) {
+        // A value of the drag was refused (a show started, an agent took the writer): say so and stop here, rather
+        // than carry on dragging a gizmo that writes nothing.
+        if (gizmoSession_->poll(now)) {
+            if (const std::string* notice = gizmoSession_->notice(now)) {
+                visuals_.notice = *notice;
+            }
+            cancelDrag();
+            return;
+        }
         wantsMouse_ = true;
         visuals_.dragging = drag_.handle;
         // §22 / ADR-182. `Interaction::GizmoDrag` has been declared and named since the latency log
@@ -819,9 +824,7 @@ void WorldEditor::updateGizmo(app::Engine& engine, const scene::Camera& camera, 
                     // space unless it names a node, and in that case the composition re-places it
                     // every frame from the node's transform, so writing world here would fight it.
                     const glm::vec3 moved = start.position + delta.translation;
-                    if (auto* p = engine.params().findAs<glm::vec3>(base + "position")) {
-                        p->setBase(moved);
-                    }
+                    writeParam(engine, base + "position", {moved.x, moved.y, moved.z});
                     break;
                 }
                 case GizmoMode::Rotate: {
@@ -831,20 +834,14 @@ void WorldEditor::updateGizmo(app::Engine& engine, const scene::Camera& camera, 
                     // somewhere new, or "rotate the light" only orbits it.
                     const glm::vec3 offset = start.position - pivot;
                     const glm::vec3 moved = pivot + delta.rotation * offset;
-                    if (auto* p = engine.params().findAs<glm::vec3>(base + "position")) {
-                        p->setBase(moved);
-                    }
+                    writeParam(engine, base + "position", {moved.x, moved.y, moved.z});
                     if (start.aimed) {
                         const glm::vec3 turned = glm::normalize(delta.rotation * start.direction);
                         float azimuth = 0.0f;
                         float elevation = 0.0f;
                         scene::Composition::lightAngles(turned, azimuth, elevation);
-                        if (auto* p = engine.params().findAs<float>(base + "azimuth")) {
-                            p->setBase(azimuth);
-                        }
-                        if (auto* p = engine.params().findAs<float>(base + "elevation")) {
-                            p->setBase(elevation);
-                        }
+                        writeParam(engine, base + "azimuth", {azimuth});
+                        writeParam(engine, base + "elevation", {elevation});
                     }
                     break;
                 }
@@ -875,14 +872,10 @@ void WorldEditor::updateGizmo(app::Engine& engine, const scene::Camera& camera, 
                     // Position and target move together, or a dolly becomes a pan: the camera would
                     // slide sideways while still staring at the point it started from.
                     const glm::vec3 moved = start.position + delta.translation;
-                    for (std::size_t c = 0; c < 3; ++c) {
-                        position->setBaseComponent(c, moved[c]);
-                    }
+                    writeParam(engine, start.prefix + "position", {moved.x, moved.y, moved.z});
                     if (target != nullptr) {
                         const glm::vec3 movedTarget = start.target + delta.translation;
-                        for (std::size_t c = 0; c < 3; ++c) {
-                            target->setBaseComponent(c, movedTarget[c]);
-                        }
+                        writeParam(engine, start.prefix + "target", {movedTarget.x, movedTarget.y, movedTarget.z});
                     }
                     break;
                 }
@@ -892,15 +885,11 @@ void WorldEditor::updateGizmo(app::Engine& engine, const scene::Camera& camera, 
                     // to the target -- and the body itself swings about the shared pivot like
                     // everything else in the selection.
                     const glm::vec3 moved = pivot + delta.rotation * (start.position - pivot);
-                    for (std::size_t c = 0; c < 3; ++c) {
-                        position->setBaseComponent(c, moved[c]);
-                    }
+                    writeParam(engine, start.prefix + "position", {moved.x, moved.y, moved.z});
                     if (target != nullptr) {
                         const glm::vec3 look = delta.rotation * (start.target - start.position);
                         const glm::vec3 movedTarget = moved + look;
-                        for (std::size_t c = 0; c < 3; ++c) {
-                            target->setBaseComponent(c, movedTarget[c]);
-                        }
+                        writeParam(engine, start.prefix + "target", {movedTarget.x, movedTarget.y, movedTarget.z});
                     }
                     break;
                 }
@@ -933,7 +922,7 @@ void WorldEditor::updateGizmo(app::Engine& engine, const scene::Camera& camera, 
                         }
                     }
                     const glm::vec4 local = glm::inverse(frame) * glm::vec4(world, 1.0f);
-                    setNodePosition(engine, start.node, glm::vec3(local));
+                    writeNode(start, glm::vec3(local), std::nullopt, std::nullopt);
                     break;
                 }
                 case GizmoMode::Rotate: {
@@ -951,7 +940,7 @@ void WorldEditor::updateGizmo(app::Engine& engine, const scene::Camera& camera, 
                     const glm::quat localDelta =
                         glm::conjugate(parentRotation) * delta.rotation * parentRotation;
                     const glm::quat turned = localDelta * scene::quatFromEulerDegrees(start.rotation);
-                    setNodeRotation(engine, start.node, scene::eulerDegrees(turned));
+                    const glm::vec3 turnedDegrees = scene::eulerDegrees(turned);
                     // Several objects turn about the shared pivot, not each about its own: that is
                     // what makes rotating a group of rocks look like turning an arrangement.
                     const glm::vec3 offset = start.worldPosition - pivot;
@@ -963,11 +952,11 @@ void WorldEditor::updateGizmo(app::Engine& engine, const scene::Camera& camera, 
                         }
                     }
                     const glm::vec4 local = glm::inverse(frame) * glm::vec4(world, 1.0f);
-                    setNodePosition(engine, start.node, glm::vec3(local));
+                    writeNode(start, glm::vec3(local), turnedDegrees, std::nullopt);
                     break;
                 }
                 case GizmoMode::Scale: {
-                    setNodeScale(engine, start.node, start.scale * delta.scale);
+                    const glm::vec3 scaled = start.scale * delta.scale;
                     const glm::vec3 offset = start.worldPosition - pivot;
                     const glm::vec3 world = pivot + drag_.frame.basis *
                                                         (glm::conjugate(drag_.frame.basis) * offset * delta.scale);
@@ -978,18 +967,14 @@ void WorldEditor::updateGizmo(app::Engine& engine, const scene::Camera& camera, 
                         }
                     }
                     const glm::vec4 local = glm::inverse(frame) * glm::vec4(world, 1.0f);
-                    setNodePosition(engine, start.node, glm::vec3(local));
+                    writeNode(start, glm::vec3(local), std::nullopt, scaled);
                     break;
                 }
                 }
             }
         }
         if (input.leftReleased || !input.leftDown) {
-            history().commitDrag(engine);
-            drag_ = GizmoDrag{};
-            startTransforms_.clear();
-            startLights_.clear();
-            startCameras_.clear();
+            endDrag(now);
         }
         return;
     }
@@ -1021,23 +1006,8 @@ void WorldEditor::updateGizmo(app::Engine& engine, const scene::Camera& camera, 
                 start.worldPosition = composition->nodeWorldTransform(*node).position;
                 startTransforms_.push_back(std::move(start));
             }
-            // The lights' state at the press, and their parameter paths in the drag's coalescing
-            // list -- a path the drag does not name is a change the single undo step does not
-            // carry, so the light would move and stay moved through an undo.
             collectSelectedLights(engine, startLights_);
             collectSelectedCameras(engine, startCameras_);
-            std::vector<std::string> dragPaths = transformParamPaths(topmostOf(*composition, selection.nodes()));
-            for (const StartLight& light : startLights_) {
-                dragPaths.push_back("lights/" + light.id + "/position");
-                if (light.aimed && gizmoMode == GizmoMode::Rotate) {
-                    dragPaths.push_back("lights/" + light.id + "/azimuth");
-                    dragPaths.push_back("lights/" + light.id + "/elevation");
-                }
-            }
-            for (const StartCamera& cam : startCameras_) {
-                dragPaths.push_back(cam.prefix + "position");
-                dragPaths.push_back(cam.prefix + "target");
-            }
             const std::string what =
                 selection.size() == 1
                     ? (selection.primaryRef().name.empty() ? std::string("selection")
@@ -1046,9 +1016,85 @@ void WorldEditor::updateGizmo(app::Engine& engine, const scene::Camera& camera, 
             const std::string label = fmt::format(
                 "{} {}", gizmoMode == GizmoMode::Move ? "Move" : gizmoMode == GizmoMode::Rotate ? "Rotate" : "Scale",
                 what);
-            history().beginDrag(engine, label, dragPaths, selection.nodes());
+            // One transaction for the whole drag. A refused press (a show, the writer, the session) starts no drag at
+            // all: nothing moves, so nothing can snap back, and the notice says why.
+            written_.clear();
+            if (!gizmoSession_->press(label, now)) {
+                drag_ = GizmoDrag{};
+                startTransforms_.clear();
+                startLights_.clear();
+                startCameras_.clear();
+                if (const std::string* notice = gizmoSession_->notice(now)) {
+                    visuals_.notice = *notice;
+                }
+            }
         }
     }
+}
+
+// ---- the gizmo's writes: the Session, and nothing else (ADR-2423) --------------------------------------------------
+
+void WorldEditor::writeParam(app::Engine& engine, const std::string& path, std::initializer_list<float> values) {
+    const params::IParameter* param = engine.params().find(path);
+    if (param == nullptr || gizmoSession_ == nullptr) {
+        return;
+    }
+    const auto arg = [](const std::vector<float>& v) { return v.size() == 1 ? nlohmann::json(v[0]) : nlohmann::json(v); };
+    // What puts it back is what it held at the press: read on the first write of the drag, before any value is sent.
+    std::vector<float> before;
+    if (written_.insert(path).second) {
+        for (std::size_t c = 0; c < param->componentCount(); ++c) {
+            before.push_back(param->baseComponent(c));
+        }
+    } else {
+        before.assign(values.size(), 0.0f); // the session keeps the first one it was given
+    }
+    gizmoSession_->write(session::tool::parameter_set, nlohmann::json{{"path", path}, {"value", arg(std::vector<float>(values))}},
+                         nlohmann::json{{"path", path}, {"value", arg(before)}}, path);
+}
+
+void WorldEditor::writeNode(const StartTransform& start, std::optional<glm::vec3> position,
+                            std::optional<glm::vec3> rotation, std::optional<glm::vec3> scale) {
+    if (gizmoSession_ == nullptr) {
+        return;
+    }
+    const auto vec = [](glm::vec3 v) { return nlohmann::json::array({v.x, v.y, v.z}); };
+    nlohmann::json args{{"name", start.node}};
+    if (position) {
+        args["position"] = vec(*position);
+    }
+    if (rotation) {
+        args["rotation"] = vec(*rotation);
+    }
+    if (scale) {
+        args["scale"] = vec(*scale);
+    }
+    // Back to the press: all three fields, as the node held them.
+    const nlohmann::json before{{"name", start.node},
+                                {"position", vec(start.position)},
+                                {"rotation", vec(start.rotation)},
+                                {"scale", vec(start.scale)}};
+    gizmoSession_->write(session::tool::scene_set_node_transform, std::move(args), before, "node:" + start.node);
+}
+
+void WorldEditor::endDrag(std::chrono::steady_clock::time_point now) {
+    if (gizmoSession_ != nullptr) {
+        gizmoSession_->release(now);
+    }
+    drag_ = GizmoDrag{};
+    startTransforms_.clear();
+    startLights_.clear();
+    startCameras_.clear();
+}
+
+void WorldEditor::cancelDrag() {
+    if (gizmoSession_ != nullptr) {
+        gizmoSession_->cancel();
+    }
+    drag_ = GizmoDrag{};
+    startTransforms_.clear();
+    startLights_.clear();
+    startCameras_.clear();
 }
 
 void WorldEditor::updateBox(app::Engine& engine, const scene::Camera& camera, float aspect,
@@ -1513,6 +1559,9 @@ void WorldEditor::reset() {
     // The clipboard is *not* cleared. It holds clones rather than references, so what was copied
     // survives the scene it came from -- and copying out of one scene into another is a thing people
     // do on purpose. It is the application's clipboard, not the scene's.
+    if (gizmoSession_ != nullptr && gizmoSession_->dragging()) {
+        gizmoSession_->abandon(); // another project: the old one's values are not put back into this one
+    }
     drag_ = GizmoDrag{};
     startTransforms_.clear();
     stroking_ = false;

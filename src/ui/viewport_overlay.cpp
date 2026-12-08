@@ -646,6 +646,16 @@ void drawViewportOverlay(const WorldEditor& editor, const scene::Camera& camera,
         }
     }
 
+    // ---- why a gizmo press was refused (ADR-2423): the standard one-line notice, top left of the canvas ----
+    if (!visuals.notice.empty()) {
+        const ImVec2 text = ImGui::CalcTextSize(visuals.notice.c_str());
+        const ImVec2 lo(canvas.x + 12.0f, canvas.y + 12.0f);
+        const ImVec2 hi(lo.x + text.x + 14.0f, lo.y + text.y + 10.0f);
+        painter.list->AddRectFilled(lo, hi, IM_COL32(40, 22, 18, 235), 4.0f);
+        painter.list->AddRect(lo, hi, IM_COL32(230, 150, 90, 255), 4.0f);
+        painter.list->AddText(ImVec2(lo.x + 7.0f, lo.y + 5.0f), IM_COL32(250, 232, 215, 255), visuals.notice.c_str());
+    }
+
     // ---- the drag box ----
     if (visuals.boxing) {
         const ImVec2 a = toScreen(canvas, visuals.boxFrom);
