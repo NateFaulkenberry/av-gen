@@ -352,6 +352,20 @@ void PerformWorkspace::drawControls() {
         ImGui::EndDisabled();
         ImGui::PopID();
     }
+    ImGui::Spacing();
+    // F-10: one line about the assistant. No button: it resumes from Create, after Perform.
+    const std::string line = studio::performAgentLine(store_->agents);
+    if (!line.empty()) {
+        ImGui::Separator();
+        ImGui::PushStyleColor(ImGuiCol_Text, palette().waiting);
+        ImGui::TextUnformatted(kit::icon::kHeld);
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        ImGui::TextUnformatted(line.c_str());
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", studio::kAgentResumeHint);
+        }
+    }
 }
 
 // ---- the sheets ----------------------------------------------------------------------------------------------------------

@@ -4,6 +4,7 @@
 //   F-3  Perform is left only by turning performance mode off, and lands where the person left from; a show's rides do
 //        not mark the project unsaved, and the show's end lists what moved so one question can keep or put it back; the
 //        leave chord must be held, and a tap does nothing
+//   F-10 the assistant's one line, "held during the show", only for a task held because a show runs
 
 #include "app/engine.hpp"
 #include "params/parameter.hpp"
@@ -177,4 +178,30 @@ TEST_CASE("F-3: the leave chord must be held; a tap does nothing", "[ui][perform
     CHECK_FALSE(chord.update(true, 5.0));
     CHECK_FALSE(chord.update(false, 0.1));
     CHECK_FALSE(chord.update(true, 0.1)); // a fresh press starts from zero
+}
+
+TEST_CASE("F-10: Perform says one line when a task is held for the show, and only then", "[ui][perform][f10][adr2417]") {
+    st::AgentsSlice agents;
+    CHECK(st::performAgentLine(agents).empty());
+
+    st::AgentTask working;
+    working.id = "t1";
+    working.label = "#1 add fog";
+    agents.tasks = {working};
+    CHECK(st::performAgentLine(agents).empty());
+
+    st::AgentTask asking = working;
+    asking.phase = st::AgentTask::Phase::Held; // held for a decision, not for a show
+    agents.tasks = {asking};
+    CHECK(st::performAgentLine(agents).empty());
+
+    st::AgentTask held = working;
+    held.phase = st::AgentTask::Phase::Held;
+    held.heldForShow = true;
+    agents.tasks = {held};
+    CHECK(st::performAgentLine(agents) == "#1 add fog: held during the show");
+
+    held.finished = true; // a task that ended is no longer held
+    agents.tasks = {held};
+    CHECK(st::performAgentLine(agents).empty());
 }
