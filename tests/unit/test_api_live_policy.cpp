@@ -45,6 +45,8 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"transaction.begin", LiveShow::Paused},
     // Never: structural, job, project lifecycle, seek, import, and the reads that serialise the whole document.
     {"document.patch", LiveShow::Never},
+    {"sequencer.move_key", LiveShow::Never}, // ADR-2408
+    {"sequencer.delete_key", LiveShow::Never},
     {"document.get", LiveShow::Never},
     {"document.validate", LiveShow::Never},
     {"project.validate", LiveShow::Never},
