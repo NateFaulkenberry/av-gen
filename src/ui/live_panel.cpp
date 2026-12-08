@@ -281,11 +281,8 @@ void ControlPanel::drawLiveInputs(app::Engine& engine) {
     }
 }
 
-void ControlPanel::drawLive(app::Engine& engine) {
-    if (engine.mode() != app::EngineMode::Live) {
-        ImGui::TextDisabled("Live input is for the live editor.");
-        return;
-    }
+// ADR-2426 (F-8): the live devices rescanned every few seconds (audio off the frame, MIDI and displays on it).
+void ControlPanel::refreshLiveDevices() {
     const double now = ImGui::GetTime();
     // ADR-1980: the audio rescan lands when it is ready, never on the frame that asked for it.
     if (liveAudioScan_.valid() && liveAudioScan_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
@@ -299,10 +296,15 @@ void ControlPanel::drawLive(app::Engine& engine) {
         liveDisplays_ = connectedDisplays();
         liveLastScan_ = now;
     }
-    app::AppSettings* machine = settings.settings;
-    const bool on = engine.liveSonic();
-    const auto st = engine.liveSonicStatus();
+}
 
+// ADR-2426 (F-8): the Live panel's sections, one by one, so Show setup hosts them in place. `drawLive` is these in order,
+// with the scenes, the response and the cost lines between them.
+
+void ControlPanel::drawLiveProjection(app::Engine& engine) {
+    [[maybe_unused]] app::AppSettings* machine = settings.settings;
+    [[maybe_unused]] const bool on = engine.liveSonic();
+    [[maybe_unused]] const auto st = engine.liveSonicStatus();
     // ---- projection (ADR-1026): first, because it is the one thing done in front of an audience ----
     {
         const bool active = projection.active;
@@ -425,8 +427,12 @@ void ControlPanel::drawLive(app::Engine& engine) {
             ImGui::TextWrapped("%s", projection.status.c_str());
         }
     }
-    ImGui::Separator();
+}
 
+void ControlPanel::drawLiveQuality(app::Engine& engine) {
+    [[maybe_unused]] app::AppSettings* machine = settings.settings;
+    [[maybe_unused]] const bool on = engine.liveSonic();
+    [[maybe_unused]] const auto st = engine.liveSonicStatus();
     // ---- live quality (ADR-1087): what the frame is doing to hold the target, and the two choices ----
     if (liveQuality.available) {
         const auto& q = liveQuality;
@@ -642,52 +648,12 @@ void ControlPanel::drawLive(app::Engine& engine) {
         tooltip("MIDI notes and the audio input drive the Sonic Character (sonic.*, timbre.*) and the musical "
                 "context (notes.*) in place of the project's MIDI file and audio. Off: nothing live runs.");
     }
-    ImGui::Separator();
+}
 
-    // ---- ADR-1063: the scenes, stepped through while playing ----
-    if (!liveScenes.empty() && onLiveScene) {
-        ImGui::TextUnformatted("Scene");
-        if (ImGui::ArrowButton("##scene-prev", ImGuiDir_Left)) {
-            onLiveScene(liveSceneCurrent < 0 ? static_cast<int>(liveScenes.size()) - 1
-                                             : (liveSceneCurrent + static_cast<int>(liveScenes.size()) - 1) %
-                                                   static_cast<int>(liveScenes.size()));
-        }
-        ImGui::SameLine();
-        std::vector<const char*> names;
-        for (const std::string& n : liveScenes) {
-            names.push_back(n.c_str());
-        }
-        int current = liveSceneCurrent;
-        ImGui::SetNextItemWidth(-ImGui::GetFrameHeight() - ImGui::GetStyle().ItemSpacing.x);
-        const char* preview = current >= 0 ? names[static_cast<std::size_t>(current)] : "(not a live scene)";
-        if (ImGui::BeginCombo("##scene", preview, ImGuiComboFlags_HeightLargest)) {
-            // ADR-1341: every live scene, under its family's heading (Sonic Garden, Astral Forge, Sonic VFX, ...).
-            const std::string* family = nullptr;
-            for (int i = 0; i < static_cast<int>(names.size()); ++i) {
-                const auto at = static_cast<std::size_t>(i);
-                if (at < liveSceneFamilies.size() && (family == nullptr || *family != liveSceneFamilies[at])) {
-                    family = &liveSceneFamilies[at];
-                    ImGui::SeparatorText(family->c_str());
-                }
-                ImGui::PushID(i);
-                if (ImGui::Selectable(names[at], i == current)) {
-                    onLiveScene(i);
-                }
-                if (i == current && ImGui::IsWindowAppearing()) {
-                    ImGui::SetScrollHereY();
-                }
-                ImGui::PopID();
-            }
-            ImGui::EndCombo();
-        }
-        ImGui::SameLine();
-        if (ImGui::ArrowButton("##scene-next", ImGuiDir_Right)) {
-            onLiveScene(liveSceneCurrent < 0 ? 0 : (liveSceneCurrent + 1) % static_cast<int>(liveScenes.size()));
-        }
-        ImGui::TextDisabled("PageUp / PageDown, or a MIDI program change (program n = scene n)");
-        ImGui::Separator();
-    }
-
+void ControlPanel::drawLiveAudio(app::Engine& engine) {
+    [[maybe_unused]] app::AppSettings* machine = settings.settings;
+    [[maybe_unused]] const bool on = engine.liveSonic();
+    [[maybe_unused]] const auto st = engine.liveSonicStatus();
     // ---- audio ----
     {
         std::vector<const char*> names;
@@ -753,6 +719,157 @@ void ControlPanel::drawLive(app::Engine& engine) {
             }
         }
     }
+}
+
+void ControlPanel::drawLiveMidi(app::Engine& engine) {
+    [[maybe_unused]] app::AppSettings* machine = settings.settings;
+    [[maybe_unused]] const bool on = engine.liveSonic();
+    [[maybe_unused]] const auto st = engine.liveSonicStatus();
+    // ---- MIDI ----
+    {
+        auto& hub = engine.control();
+        const std::string filter = hub.map().midiFilter.empty() ? "*" : hub.map().midiFilter;
+        std::vector<const char*> names;
+        names.push_back("All MIDI inputs");
+        int current = 0;
+        for (std::size_t i = 0; i < liveMidiDevices_.size(); ++i) {
+            names.push_back(liveMidiDevices_[i].name.c_str());
+            if (filter != "*" && liveMidiDevices_[i].name == filter) {
+                current = static_cast<int>(i) + 1;
+            }
+        }
+        ImGui::TextUnformatted("MIDI input");
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::Combo("##live-midi", &current, names.data(), static_cast<int>(names.size()))) {
+            const std::string chosen =
+                current == 0 ? std::string("*") : liveMidiDevices_[static_cast<std::size_t>(current - 1)].name;
+            hub.map().midiEnabled = true;
+            hub.map().midiFilter = chosen;
+            hub.applyIo();
+            if (onLiveMidiInput) {
+                onLiveMidiInput(chosen);
+            }
+        }
+        light(st.midiReceiving, st.midiReceiving ? "MIDI receiving" : "MIDI: nothing received");
+        ImGui::SameLine();
+        if (st.lastKey >= 0) {
+            ImGui::TextDisabled("last %s vel %.2f ch %d   held %d   notes %llu",
+                                sonic::pitchName(static_cast<float>(st.lastKey)).c_str(),
+                                static_cast<double>(st.lastVelocity), st.lastChannel + 1, st.held,
+                                static_cast<unsigned long long>(st.notes));
+        } else {
+            ImGui::TextDisabled("no notes yet");
+        }
+        const auto hubStatus = hub.status();
+        if (!hubStatus.midiOpen) {
+            ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "MIDI closed%s%s",
+                               hubStatus.midiError.empty() ? "" : ": ", hubStatus.midiError.c_str());
+        } else if (liveMidiDevices_.empty()) {
+            ImGui::TextDisabled("no MIDI device found: plug the keyboard in (it connects on arrival)");
+        } else {
+            ImGui::TextDisabled("%zu source(s) connected", hubStatus.midiSources.size());
+        }
+    }
+}
+
+void ControlPanel::drawLiveFeel(app::Engine& engine) {
+    [[maybe_unused]] app::AppSettings* machine = settings.settings;
+    [[maybe_unused]] const bool on = engine.liveSonic();
+    [[maybe_unused]] const auto st = engine.liveSonicStatus();
+    // ---- feel and picture ----
+    {
+        float smoothing = engine.liveSonicSmoothing();
+        ImGui::SetNextItemWidth(widthBesideLabel("Smoothing"));
+        if (ImGui::SliderFloat("Smoothing", &smoothing, 0.25f, 4.0f, "%.2fx", ImGuiSliderFlags_Logarithmic) &&
+            onLiveSmoothing) {
+            onLiveSmoothing(smoothing);
+        }
+        if (ImGui::IsItemHovered()) {
+            tooltip("Scales how fast the Sonic Character follows the sound: below 1 snappier, above 1 calmer. "
+                    "1 is the project's own tuning.");
+        }
+        if (machine != nullptr) {
+            const char* modes[] = {"Off", "FXAA"};
+            int mode = machine->liveAntialias ? 1 : 0;
+            ImGui::SetNextItemWidth(widthBesideLabel("Anti-aliasing"));
+            if (ImGui::Combo("Anti-aliasing", &mode, modes, 2)) {
+                machine->liveAntialias = mode == 1;
+                if (settings.onChanged) {
+                    settings.onChanged();
+                }
+            }
+            if (ImGui::IsItemHovered()) {
+                tooltip("The live viewport's edge antialiasing (ADR-1024), the same setting as Settings > "
+                        "Rendering. Settings also has \"Lowest scale\", which keeps thin geometry intact.");
+            }
+        }
+    }
+}
+
+void ControlPanel::drawLive(app::Engine& engine) {
+    if (engine.mode() != app::EngineMode::Live) {
+        ImGui::TextDisabled("Live input is for the live editor.");
+        return;
+    }
+    refreshLiveDevices();
+    [[maybe_unused]] app::AppSettings* machine = settings.settings;
+    const bool on = engine.liveSonic();
+    const auto st = engine.liveSonicStatus();
+
+    // ---- projection (ADR-1026): first, because it is the one thing done in front of an audience ----
+    drawLiveProjection(engine);
+    ImGui::Separator();
+
+    // ---- live quality (ADR-1087): what the frame is doing to hold the target, and the two choices ----
+    drawLiveQuality(engine);
+    ImGui::Separator();
+
+    // ---- ADR-1063: the scenes, stepped through while playing ----
+    if (!liveScenes.empty() && onLiveScene) {
+        ImGui::TextUnformatted("Scene");
+        if (ImGui::ArrowButton("##scene-prev", ImGuiDir_Left)) {
+            onLiveScene(liveSceneCurrent < 0 ? static_cast<int>(liveScenes.size()) - 1
+                                             : (liveSceneCurrent + static_cast<int>(liveScenes.size()) - 1) %
+                                                   static_cast<int>(liveScenes.size()));
+        }
+        ImGui::SameLine();
+        std::vector<const char*> names;
+        for (const std::string& n : liveScenes) {
+            names.push_back(n.c_str());
+        }
+        int current = liveSceneCurrent;
+        ImGui::SetNextItemWidth(-ImGui::GetFrameHeight() - ImGui::GetStyle().ItemSpacing.x);
+        const char* preview = current >= 0 ? names[static_cast<std::size_t>(current)] : "(not a live scene)";
+        if (ImGui::BeginCombo("##scene", preview, ImGuiComboFlags_HeightLargest)) {
+            // ADR-1341: every live scene, under its family's heading (Sonic Garden, Astral Forge, Sonic VFX, ...).
+            const std::string* family = nullptr;
+            for (int i = 0; i < static_cast<int>(names.size()); ++i) {
+                const auto at = static_cast<std::size_t>(i);
+                if (at < liveSceneFamilies.size() && (family == nullptr || *family != liveSceneFamilies[at])) {
+                    family = &liveSceneFamilies[at];
+                    ImGui::SeparatorText(family->c_str());
+                }
+                ImGui::PushID(i);
+                if (ImGui::Selectable(names[at], i == current)) {
+                    onLiveScene(i);
+                }
+                if (i == current && ImGui::IsWindowAppearing()) {
+                    ImGui::SetScrollHereY();
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SameLine();
+        if (ImGui::ArrowButton("##scene-next", ImGuiDir_Right)) {
+            onLiveScene(liveSceneCurrent < 0 ? 0 : (liveSceneCurrent + 1) % static_cast<int>(liveScenes.size()));
+        }
+        ImGui::TextDisabled("PageUp / PageDown, or a MIDI program change (program n = scene n)");
+        ImGui::Separator();
+    }
+
+    // ---- audio ----
+    drawLiveAudio(engine);
     ImGui::Separator();
 
     // ---- ADR-1062: the response (how the world answers), not an audio-engineering panel ----
@@ -800,80 +917,11 @@ void ControlPanel::drawLive(app::Engine& engine) {
     }
 
     // ---- MIDI ----
-    {
-        auto& hub = engine.control();
-        const std::string filter = hub.map().midiFilter.empty() ? "*" : hub.map().midiFilter;
-        std::vector<const char*> names;
-        names.push_back("All MIDI inputs");
-        int current = 0;
-        for (std::size_t i = 0; i < liveMidiDevices_.size(); ++i) {
-            names.push_back(liveMidiDevices_[i].name.c_str());
-            if (filter != "*" && liveMidiDevices_[i].name == filter) {
-                current = static_cast<int>(i) + 1;
-            }
-        }
-        ImGui::TextUnformatted("MIDI input");
-        ImGui::SetNextItemWidth(-1);
-        if (ImGui::Combo("##live-midi", &current, names.data(), static_cast<int>(names.size()))) {
-            const std::string chosen =
-                current == 0 ? std::string("*") : liveMidiDevices_[static_cast<std::size_t>(current - 1)].name;
-            hub.map().midiEnabled = true;
-            hub.map().midiFilter = chosen;
-            hub.applyIo();
-            if (onLiveMidiInput) {
-                onLiveMidiInput(chosen);
-            }
-        }
-        light(st.midiReceiving, st.midiReceiving ? "MIDI receiving" : "MIDI: nothing received");
-        ImGui::SameLine();
-        if (st.lastKey >= 0) {
-            ImGui::TextDisabled("last %s vel %.2f ch %d   held %d   notes %llu",
-                                sonic::pitchName(static_cast<float>(st.lastKey)).c_str(),
-                                static_cast<double>(st.lastVelocity), st.lastChannel + 1, st.held,
-                                static_cast<unsigned long long>(st.notes));
-        } else {
-            ImGui::TextDisabled("no notes yet");
-        }
-        const auto hubStatus = hub.status();
-        if (!hubStatus.midiOpen) {
-            ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "MIDI closed%s%s",
-                               hubStatus.midiError.empty() ? "" : ": ", hubStatus.midiError.c_str());
-        } else if (liveMidiDevices_.empty()) {
-            ImGui::TextDisabled("no MIDI device found: plug the keyboard in (it connects on arrival)");
-        } else {
-            ImGui::TextDisabled("%zu source(s) connected", hubStatus.midiSources.size());
-        }
-    }
+    drawLiveMidi(engine);
     ImGui::Separator();
 
     // ---- feel and picture ----
-    {
-        float smoothing = engine.liveSonicSmoothing();
-        ImGui::SetNextItemWidth(widthBesideLabel("Smoothing"));
-        if (ImGui::SliderFloat("Smoothing", &smoothing, 0.25f, 4.0f, "%.2fx", ImGuiSliderFlags_Logarithmic) &&
-            onLiveSmoothing) {
-            onLiveSmoothing(smoothing);
-        }
-        if (ImGui::IsItemHovered()) {
-            tooltip("Scales how fast the Sonic Character follows the sound: below 1 snappier, above 1 calmer. "
-                    "1 is the project's own tuning.");
-        }
-        if (machine != nullptr) {
-            const char* modes[] = {"Off", "FXAA"};
-            int mode = machine->liveAntialias ? 1 : 0;
-            ImGui::SetNextItemWidth(widthBesideLabel("Anti-aliasing"));
-            if (ImGui::Combo("Anti-aliasing", &mode, modes, 2)) {
-                machine->liveAntialias = mode == 1;
-                if (settings.onChanged) {
-                    settings.onChanged();
-                }
-            }
-            if (ImGui::IsItemHovered()) {
-                tooltip("The live viewport's edge antialiasing (ADR-1024), the same setting as Settings > "
-                        "Rendering. Settings also has \"Lowest scale\", which keeps thin geometry intact.");
-            }
-        }
-    }
+    drawLiveFeel(engine);
     ImGui::Separator();
 
     // ---- what it costs and how late it is ----

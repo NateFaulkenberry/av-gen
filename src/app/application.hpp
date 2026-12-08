@@ -64,6 +64,7 @@
 #include "ui/workspace/create_workspace.hpp"
 #include "app/live_mode.hpp"
 #include "ui/workspace/perform_workspace.hpp"
+#include "ui/workspace/show_setup_workspace.hpp"
 #include "ui/workspace/render_workspace.hpp"
 #include "ui/inspect/inspect_workspace.hpp"
 #include "ui/workspace/edit_workspace.hpp"
@@ -820,6 +821,9 @@ private:
     std::unique_ptr<ui::workspace::PerformWorkspace> perform_;
     double performFrameMs_ = 0.0, performGpuMs_ = -1.0, performCpuMs_ = 0.0;
     void initPerformWorkspace();
+    std::unique_ptr<ui::workspace::ShowSetupWorkspace> setup_; // ADR-2426 (F-8): the page before Perform
+    void initShowSetup();
+    [[nodiscard]] ui::workspace::SetupFacts showSetupFacts() const;
     [[nodiscard]] ui::studio::MonitorInputs performMonitorInputs();
     void serviceRenderCapture(); // --capture-ui-open render-start:<start>:<end>
     // ADR-2410 (Phase E, E-2): the Edit workspace's frame, on the same client. Reset before the client it calls through.

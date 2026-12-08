@@ -305,6 +305,15 @@ public:
     app::OutputManager* outputs = nullptr;
     std::function<void()> onOutputsChanged; // re-open windows after add/remove/edit
     std::string shareStatus;                // describe() + live stats from the host
+    // ADR-2426 (F-8): the Live panel's sections one by one, drawn in place by Show setup. `drawLive` is these in order.
+    void refreshLiveDevices();
+    void drawLiveProjection(app::Engine& engine);
+    void drawLiveQuality(app::Engine& engine);
+    void drawLiveAudio(app::Engine& engine);
+    void drawLiveMidi(app::Engine& engine);
+    void drawLiveFeel(app::Engine& engine);
+    void drawLiveOsc(app::Engine& engine);       // the OSC receiver: on, port, what it is listening on
+    void drawOutputs(app::Engine& engine) { drawOutputsTab(engine); } // output windows and the Syphon / NDI share
     std::function<void(const std::string&, const std::string&)> onShare; // kind ("syphon"/"ndi"/"off"), name
     std::function<app::RenderProgress()> renderProgress; // empty when no job is running
     // ADR-364: the viewport's state during a render, and the evidence that it is real. A

@@ -94,6 +94,7 @@ std::vector<Command> studioCommands() {
         out.push_back(std::move(c));
     }
     add({cmd::kPerform, "Perform", "View", 1, {"Cmd+Shift+L"}, true, "enter performance mode (Phase F)"});
+    add({cmd::kShowSetup, "Show Setup...", "View", 1, {}, false, "devices, outputs, projection, live quality and the set list"});
     add({cmd::kGoTo, "Go to Anything...", "View", 2, {"Cmd+K"}, true,
          "commands, workspaces, recent projects and help"});
     add({cmd::kNotifications, "Notifications", "View", 2, {}, true, "everything Studio has told you"});

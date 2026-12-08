@@ -3802,6 +3802,33 @@ void ControlPanel::drawRender(app::Engine& engine) {
 }
 
 
+// ADR-2426 (F-8): the OSC receiver's own row, for Show setup (the Control tab has the whole map).
+void ControlPanel::drawLiveOsc(app::Engine& engine) {
+    auto& hub = engine.control();
+    auto& map = hub.map();
+    const auto status = hub.status();
+    bool ioChanged = ImGui::Checkbox("OSC", &map.oscEnabled);
+    ImGui::SameLine();
+    int port = map.oscPort;
+    ImGui::SetNextItemWidth(80);
+    if (ImGui::InputInt("port", &port, 0, 0, ImGuiInputTextFlags_EnterReturnsTrue)) {
+        map.oscPort = static_cast<std::uint16_t>(std::clamp(port, 0, 65535));
+        ioChanged = true;
+    }
+    if (status.oscOpen) {
+        ImGui::TextDisabled("listening on %s:%u%s: %llu msgs", status.oscBind.c_str(), status.oscPort,
+                            status.oscExposed ? " (reachable from the network)" : "",
+                            static_cast<unsigned long long>(status.osc.messages));
+    } else {
+        ImGui::TextDisabled("%s", !status.oscError.empty() ? status.oscError.c_str()
+                                  : hub.liveOsc()           ? "closed"
+                                                            : "off for this run (--osc-port / --osc-bind opens it)");
+    }
+    if (ioChanged) {
+        hub.applyIo();
+    }
+}
+
 void ControlPanel::drawControlTab(app::Engine& engine) {
     auto& hub = engine.control();
     auto& map = hub.map();

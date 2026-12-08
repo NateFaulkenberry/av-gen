@@ -41,6 +41,7 @@ WorkspaceContext contextOf(const studio::StudioStore& store) {
     WorkspaceContext ctx;
     ctx.projectOpen = store.session.projectOpen() || store.workspace.scratch;
     ctx.showActive = store.show.active;
+    ctx.performanceMode = store.show.performanceMode;
     ctx.manualOnly = store.prefs.manualOnly;
     return ctx;
 }
@@ -305,7 +306,8 @@ void StudioShell::drawProjectBar(ShellHost& host) {
     const std::string show = showChipText(store.show);
     const std::string perform = std::string(kit::icon::kPerform) + " Perform";
     float right = ImGui::CalcTextSize(goTo.c_str()).x + ImGui::CalcTextSize(perform.c_str()).x + m.framePadX * 4.0f +
-                  m.itemSpacingX * 2.0f;
+                  m.itemSpacingX * 2.0f + ImGui::CalcTextSize(kit::icon::kChevronDown).x + m.framePadX * 2.0f +
+                  m.itemSpacingX;
     if (host.accountMenu.shown) {
         right += ImGui::CalcTextSize(accountButtonText(host.accountMenu).c_str()).x + m.framePadX * 2.0f + m.itemSpacingX;
     }
@@ -346,6 +348,31 @@ void StudioShell::drawProjectBar(ShellHost& host) {
                                                       : session::Gate{session::GateState::Disabled, "Not in this build", {}};
     if (kit::gatedButton(perform.c_str(), performGate)) {
         (void)host.commands->invoke(cmd::kPerform, host.gates);
+    }
+    // ADR-2426 (F-8): the Perform button's menu: Go live, and the Show setup page before it.
+    ImGui::SameLine(0.0f, 2.0f);
+    if (ImGui::Button((std::string(kit::icon::kChevronDown) + "##perform-menu").c_str())) {
+        ImGui::OpenPopup("##perform-menu-popup");
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Perform: go live, or set the show up first");
+    }
+    if (ImGui::BeginPopup("##perform-menu-popup")) {
+        for (const char* id : {cmd::kPerform, cmd::kShowSetup}) {
+            const Command* command = host.commands->find(id);
+            if (command == nullptr) {
+                continue;
+            }
+            const session::Gate gate = host.commands->gateOf(*command, host.gates);
+            const std::string label = std::string(id == cmd::kPerform ? "Go live..." : "Show setup...");
+            if (ImGui::MenuItem(label.c_str(), nullptr, false, gate.enabled())) {
+                (void)host.commands->invoke(id, host.gates);
+            }
+            if (!gate.enabled() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && !gate.reason.empty()) {
+                ImGui::SetTooltip("%s", gate.reason.c_str());
+            }
+        }
+        ImGui::EndPopup();
     }
     ImGui::End();
 }

@@ -1,0 +1,38 @@
+# ADR-2426: The Show setup page: the development side of a show
+
+- Status: Accepted (2026-12-08), ui/114-f6-setlist (Studio UI overhaul plan Phase F, piece F-8).
+- Builds on ADR-2425 (the set list), ADR-2416 (Perform), ADR-2391 (a show holds the assistant's task), ADR-1025/1026/1087
+  (the Live panel's devices, projection and live quality).
+- Code: `ui/workspace/show_setup_logic.*` (the decisions), `ui/workspace/show_setup_workspace.*` (the page),
+  `ui/shell/workspaces.*` (`WorkspaceId::Setup`, `WorkspaceKind::Page`), `ui/shell/shell.cpp` (the Perform button's menu),
+  `ui/live_panel.cpp` and `ui/control_panel.*` (the Live panel's sections, now separate methods), `app/application.cpp`.
+- Tests: `tests/unit/test_show_setup.cpp`, `tests/unit/test_ui_shell.cpp`.
+
+## Decision
+
+1. **A page, not a workspace and not a mode.** `WorkspaceId::Setup` is a `WorkspaceKind::Page`: it has a dock tree like the
+   others, is not a switcher segment and has no Cmd+digit. It is reached from a menu on the Perform button (Go live... and
+   Show setup...) and from the palette (`view.show_setup`, not live-safe, so Perform's palette never lists it).
+2. **Gated like Edit.** It needs a project and is refused inside performance mode ("Leave Perform first"). Leaving Perform
+   lands back on it when that is where the person went from.
+3. **Sections**, top to bottom: Devices (audio input and the inputs table, MIDI, OSC), Outputs and shares, Projection, Live
+   quality (the rung, smoothing, anti-aliasing), Set list (order, remove, add the open project or a file; each entry cold or
+   missing, ADR-2425), and the Go live button. Each of the first five is the Live panel's own code, hosted in place: the
+   panel's `drawLive` was cut into `drawLiveProjection`, `drawLiveQuality`, `drawLiveAudio`, `drawLiveMidi` and
+   `drawLiveFeel` (it calls them in the same order), plus `drawLiveOsc` and `drawOutputs`, so there is one implementation
+   of each control, not a second that could drift.
+4. **Tier X for the setup, with one exception.** Devices, quality and the set list are not editable while a show runs
+   (`session.info.show.active`, read verbatim). Outputs and the projection stay editable, because closing an output, a
+   share or the projection is how a show those started ends; a page that locked them would lock the person in.
+5. **Opening an output starts a show, and the page says so first.** The Outputs section carries one line before any button
+   is pressed ("Opening an output, a share or the projection starts a show: the banner reads SHOW, the assistant's task is
+   held, and renders wait."), and while one is up it names the reasons and says what ends it. The banner itself is the
+   engine's (`session.info.show`), unchanged.
+6. **Go live** is the existing gate (ADR-2407): the button calls `PerformWorkspace::requestGoLive`. The row above it
+   summarises the set list (entries, cold, missing). A cold or missing entry warns; it does not block.
+
+## Consequences
+
+- There is no way into Show setup from inside Perform, on purpose: Perform is left first (Leave Perform), and the page is
+  development-side.
+- The Live panel's Scene dropdown and this page's set list read the same list (ADR-2425).

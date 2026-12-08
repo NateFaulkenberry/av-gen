@@ -33,9 +33,12 @@ Command cmd(std::string id, std::vector<std::string> keys, Scope scope = Scope::
 }
 } // namespace
 
-TEST_CASE("The workspace set: Home, six workspaces in order, Perform; each with its own dock tree", "[ui][shell]") {
+TEST_CASE("The workspace set: Home, six workspaces in order, Show setup, Perform; each with its own dock tree",
+          "[ui][shell]") {
     const auto ws = workspaces();
-    REQUIRE(ws.size() == 8);
+    REQUIRE(ws.size() == 9);
+    CHECK(ws[7].id == WorkspaceId::Setup); // ADR-2426: a page, not in the switcher
+    CHECK(ws[7].kind == WorkspaceKind::Page);
     CHECK(ws.front().id == WorkspaceId::Home);
     CHECK(ws.front().kind == WorkspaceKind::State);
     CHECK(ws.back().id == WorkspaceId::Perform);
