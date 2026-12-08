@@ -61,6 +61,9 @@ and `CallOptions::actor` is ignored for it. No tool argument can set it.
 
 - `transaction.begin`/`status` report `callLog`: one entry per call that changed, wrote or started something:
   `{seq, tool, actor, ok, changes[{target, detail}], files[], job?}`.
+- `actor.delegation` (Studio's assistant, ADR-2413): the id of the Claude Code `Agent` call whose subagent made the call, set
+  only when the stream vouches for it (the call's `claudecode/toolUseId` descends from a delegation of the connection's own
+  role); empty otherwise. No client can send it.
 - `affected.attribution` (commit and rollback): `parameters` {path: actors}, `routes` [{route, actors}], `nodes`
   {name: actors}, `files` {path: actors}, `jobs` {id: actors}. A target no call named is `["unattributed"]`.
   `unnamedCalls` lists the mutating calls that named nothing (a tool without `changes`). A change target `"*"`

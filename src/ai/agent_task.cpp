@@ -58,6 +58,8 @@ const char* activityKindName(ActivityKind kind) {
     case ActivityKind::TaskFinished: return "task-finished";
     case ActivityKind::Hold: return "hold";
     case ActivityKind::Decision: return "decision";
+    case ActivityKind::DelegationStarted: return "delegation-started";
+    case ActivityKind::DelegationFinished: return "delegation-finished";
     }
     return "note";
 }

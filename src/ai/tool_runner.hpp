@@ -28,6 +28,7 @@
 // while the iteration is held (a usage-limit pause), is refused with a structured error the model can read.
 
 #include "ai/agent_task.hpp"
+#include "ai/delegation.hpp"
 #include "ai/transaction.hpp"
 #include "api/attach_call.hpp"
 #include "api/session.hpp"
@@ -62,6 +63,9 @@ public:
     void begin(std::shared_ptr<AgentTask> task, TaskLimits limits);
     // The model's turn, for the activities' `iteration`.
     void setTurn(int turn) { turn_.store(turn, std::memory_order_relaxed); }
+    // ADR-2413: the ledger the stream feeds; the runner joins each call's tool_use id to it and counts calls by role, and
+    // `close` writes `byAgent` and `delegations` into the outcome from it. Null: no delegation (today's behaviour).
+    void setDelegations(std::shared_ptr<DelegationLedger> ledger);
     // A new child is starting: calls wait, queued, until `admit` (the ControlPlane has read its init line and accepted
     // the CLI version), so nothing reaches the engine from a child Studio has not vetted. `close` refuses them.
     void expectInit();
@@ -121,8 +125,8 @@ private:
     };
     void work();
     void runOne(Pending& pending);
-    [[nodiscard]] nlohmann::json invoke(const api::AttachCall& call, AgentTask& task, bool& success,
-                                        std::string& summary);
+    [[nodiscard]] nlohmann::json invoke(const api::AttachCall& call, const std::string& delegation, AgentTask& task,
+                                        bool& success, std::string& summary);
     void openTransaction(AgentTask& task);
     // U-4
     [[nodiscard]] api::CallResult callGated(const api::AttachCall& call, AgentTask& task, api::CallOptions& options,
@@ -154,6 +158,7 @@ private:
     bool admitted_ = true;
     bool closing_ = false;
     std::shared_ptr<AgentTask> task_;
+    std::shared_ptr<DelegationLedger> ledger_;
     TaskLimits limits_;
     std::vector<std::string> cutOff_;
     std::function<void(const std::string&)> budget_;

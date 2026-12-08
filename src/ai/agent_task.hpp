@@ -106,6 +106,8 @@ enum class ActivityKind : std::uint8_t {
     TaskFinished,
     Hold,          // U-4: the task was held, or the hold ended; `data` says why
     Decision,      // U-4: a decision was raised or answered; `data` is the decision's record
+    DelegationStarted,  // ADR-2413: the orchestrator handed work to an agent; `agent` is its role, `delegation` its id
+    DelegationFinished, // ADR-2413: that agent ended (`success` false when it failed or was stopped); `data` is its record
 };
 [[nodiscard]] const char* activityKindName(ActivityKind kind);
 
@@ -122,6 +124,9 @@ struct Activity {
     // U-20: the agent role whose connection made the call ("avgen"; one MCP server entry per role). Empty for the
     // iteration's own steps.
     std::string agent;
+    // ADR-2413: the delegation (the Agent tool_use id) this step belongs to; empty for the orchestrator's own steps and
+    // when the stream could not say which one.
+    std::string delegation;
     // U-4: structured detail for the kinds that have one (Hold, Decision); null otherwise.
     nlohmann::json data;
 
@@ -209,6 +214,12 @@ struct TaskOutcome {
     // U-8 (ADR-2281): the committed transaction's whole `affected` block as the engine reported it -- parameters, nodes,
     // routes, files and `jobs` (the job ids the transaction started). Null when nothing was committed.
     nlohmann::json affected;
+    // ADR-2413: per role ("avgen" = the orchestrator, "engine", "art"): {toolCalls, changedTargets, jobs,
+    // tokens {in, out, cached}, seconds}. Copied from the engine's attribution and the stream; the UI computes nothing.
+    // Null when the iteration ran without delegation support.
+    nlohmann::json byAgent;
+    // The delegations the iteration made, in order: {id, role, description, state, startedAt, endedAt, toolCalls, ...}.
+    nlohmann::json delegations = nlohmann::json::array();
 };
 
 // The shared object the worker writes and the UI reads. Everything mutable is behind the mutex or

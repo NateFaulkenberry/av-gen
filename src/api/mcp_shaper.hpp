@@ -43,6 +43,8 @@ inline constexpr int kMcpInternalError = -32603;
 // The `_meta` keys this server reads on `tools/call` and writes on its results. `avgen/` is this server's prefix.
 inline constexpr const char* kMcpMetaTransaction = "avgen/transaction";   // join the open explicit transaction
 inline constexpr const char* kMcpMetaIrreversible = "avgen/irreversible"; // true, "accept" or "refuse"
+// ADR-2413: the id of the tool_use block Claude Code is running a call for; read only on an attached connection.
+inline constexpr const char* kMcpMetaClaudeToolUseId = "claudecode/toolUseId";
 inline constexpr const char* kMcpMetaDryRun = "avgen/dryRun";             // check, run nothing
 inline constexpr const char* kMcpMetaTool = "avgen/tool";                 // on a listed tool: its canonical name
 inline constexpr const char* kMcpMetaServer = "avgen/server";             // on initialize: serve's own answer

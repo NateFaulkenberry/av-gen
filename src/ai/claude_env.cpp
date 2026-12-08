@@ -74,6 +74,11 @@ Result<std::vector<std::string>> accountEnvironment(const std::filesystem::path&
     // aborts a stdio MCP call that has neither answered nor sent progress for 30 minutes unless this is 0 (docs:
     // code.claude.com/docs/en/mcp); the hard limit, MCP_TOOL_TIMEOUT, defaults to about 28 hours.
     env->push_back("CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=0");
+    if (session.subagents) {
+        env->push_back("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1");
+        env->push_back("CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=" + std::to_string(std::max(1, session.subagents->maxConcurrent)));
+        env->push_back("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1");
+    }
     for (const auto& [name, value] : session.extra) {
         if (name.empty() || name.find('=') != std::string::npos || isScrubbed(name)) {
             continue;

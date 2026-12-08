@@ -276,3 +276,12 @@ do. At run time, `capability.list_tools` and `avgen --describe tools` report the
 | Adding or removing a light | Authored scene lights already register `lights/<id>/*` parameters (`enabled`, `intensity`, `position`, `color`, ...), so editing one is `parameter.set`. Adding or removing one is a scene-document change, which has no tool yet. |
 | Rendering to a file | An external side effect; needs a separately designed capability with explicit consent, not a tool. |
 | Seeing the rendered frame | The agent inspects structured renderer and performance state. Faking visual verification would be worse than not having it. |
+
+## Roles and delegation (ADR-2413)
+
+The assistant's one `claude -p` child can hand work to two Claude Code subagents Studio defines in a generated `--agents`
+file: `engine` (structural work; the same tools as the orchestrator) and `art` (imports and inspects assets; no other engine
+writes). Each agent declares its own MCP server inline (`avgen-engine`, `avgen-art`) with its own attach ticket, so the role of
+a call is the connection's. Every agent writes through the same runner into the iteration's one transaction: one Cmd+Z, one
+Stop. `ControlPlane::setAgents(enabled, maxConcurrent)` turns it on (the default) or off. The outcome carries `byAgent` and
+`delegations`; `session.info.assistant.agents[]` says who is working. Details and the security rules: ADR-2413.

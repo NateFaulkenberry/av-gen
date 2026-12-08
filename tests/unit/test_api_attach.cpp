@@ -501,7 +501,7 @@ TEST_CASE("A registered child whose start time differs (a reused pid) admits no 
 
 // ---- tickets -------------------------------------------------------------------------------------------------------------
 
-TEST_CASE("Attach tickets: a wrong one is refused, one is spent by its handshake, one connection per role",
+TEST_CASE("Attach tickets: a wrong one is refused, a ticket is reusable once its connection closes, one connection per role",
           "[api][attach][adr2321]") {
     Rig rig;
     auto ep = rig.endpoint();
@@ -545,13 +545,47 @@ TEST_CASE("Attach tickets: a wrong one is refused, one is spent by its handshake
     ::close(first.readFd);
     REQUIRE(eventsReach(rig, *ep, ++n)); // detached
     CHECK(ep->attachedRoles().empty());
-    {
-        Stream again = connectRaw(ep->socketPath());
-        again.send(ticket);
-        REQUIRE(eventsReach(rig, *ep, ++n));
-        CHECK(reasons(*ep, api::AttachEvent::Kind::Refused).back() == "ticket-used");
-        ::close(again.readFd);
+    // ADR-2413: a delegated agent's inline server starts a new relay for each delegation, so the same ticket attaches
+    // again once the last connection closed -- from a descendant of the registered child, with the same peer checks.
+    for (int again = 0; again < 2; ++again) {
+        Stream next = connectRaw(ep->socketPath());
+        next.send(ticket);
+        REQUIRE(eventsReach(rig, *ep, ++n)); // attached
+        CHECK(ep->attachedRoles() == std::vector<std::string>{"avgen"});
+        next.send(initializeRequest(1));
+        REQUIRE(rig.answer(next, 1).has_value());
+        ::close(next.readFd);
+        REQUIRE(eventsReach(rig, *ep, ++n)); // detached
     }
+    int attached = 0;
+    for (const api::AttachEvent& e : ep->events()) {
+        attached += e.kind == api::AttachEvent::Kind::Attached ? 1 : 0;
+    }
+    CHECK(attached == 3);
+}
+
+TEST_CASE("A second connection for a role waits for the first to close, then attaches; a reused ticket still needs the peer checks",
+          "[api][attach][adr2413]") {
+    Rig rig;
+    auto ep = rig.endpoint();
+    const std::string ticket = *ep->issueTicket("art");
+    registerSelf(*ep);
+    Stream first = connectRaw(ep->socketPath());
+    first.send(ticket);
+    first.send(initializeRequest(1));
+    REQUIRE(rig.answer(first, 1).has_value());
+    // The next relay connects while the dying one's close has not been seen yet: it waits for the role to free.
+    Stream second = connectRaw(ep->socketPath());
+    second.send(ticket);
+    std::this_thread::sleep_for(100ms);
+    CHECK(ep->attachedRoles() == std::vector<std::string>{"art"}); // still the first
+    ::close(first.readFd);
+    second.send(initializeRequest(1));
+    const auto ok = rig.answer(second, 1);
+    REQUIRE(ok.has_value());
+    CHECK(ok->at("result").at("_meta").at(api::kMcpMetaServer).at("session").at("role") == "art");
+    CHECK(reasons(*ep, api::AttachEvent::Kind::Refused).empty());
+    ::close(second.readFd);
 }
 
 TEST_CASE("An attached connection's role is its ticket's, whatever the client says", "[api][attach][adr2321]") {

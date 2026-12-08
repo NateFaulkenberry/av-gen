@@ -9,6 +9,7 @@
 #include <csignal>
 #include <cstring>
 #include <fstream>
+#include <map>
 #include <random>
 
 #include <fcntl.h>
@@ -145,7 +146,8 @@ std::string newClaudeSessionId() {
 }
 
 std::vector<std::string> claudeArguments(const ClaudeSessionConfig& config, const fs::path& mcpConfig,
-                                         const std::string& sessionId, const std::optional<fs::path>& resume) {
+                                         const std::string& sessionId, const std::optional<fs::path>& resume,
+                                         const std::optional<fs::path>& agentsFile) {
     std::vector<std::string> a{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"};
     if (!config.model.empty()) {
         a.insert(a.end(), {"--model", config.model});
@@ -159,12 +161,19 @@ std::vector<std::string> claudeArguments(const ClaudeSessionConfig& config, cons
     // `ToolSearch`: with as many MCP tools as AV Gen has, Claude Code defers them behind its tool search, and without
     // it they cannot be loaded at all (found by the [.claude-cli] contract test on 2.1.330).
     a.insert(a.end(), {"--tools", "Read,Task,ToolSearch"});
-    a.insert(a.end(), {"--allowedTools", fmt::format("mcp__{}__*,Read({}/**)", kClaudeMcpServer, config.projectDir.string())});
+    std::string allowed = fmt::format("mcp__{}__*,Read({}/**)", kClaudeMcpServer, config.projectDir.string());
+    for (const AgentRole& role : config.agents) {
+        allowed += fmt::format(",mcp__{}__*", role.server()); // the agents' own servers; the main thread cannot see them
+    }
+    a.insert(a.end(), {"--allowedTools", allowed});
     a.insert(a.end(), {"--permission-mode", "dontAsk", "--permission-prompts", "none"});
     a.insert(a.end(), {"--append-system-prompt", config.roleText});
     a.insert(a.end(), {"--add-dir", config.projectDir.string()});
     if (config.maxTurns > 0) {
         a.insert(a.end(), {"--max-turns", std::to_string(config.maxTurns)});
+    }
+    if (agentsFile && !config.agents.empty()) {
+        a.insert(a.end(), {"--agents", agentsFile->string()});
     }
     if (resume) {
         a.insert(a.end(), {"--resume", resume->string()});
@@ -323,6 +332,7 @@ Result<void> ClaudeSession::launch() {
     ao.session = session_;
     ao.hook = hook_;
     ao.offerProjectLifecycle = config_.offerProjectLifecycle;
+    ao.offered = config_.offered;
     auto endpoint = api::AttachEndpoint::start(std::move(ao));
     if (!endpoint) {
         return std::unexpected(endpoint.error());
@@ -338,10 +348,35 @@ Result<void> ClaudeSession::launch() {
         endpoint_.reset();
         return w;
     }
+    // ADR-2413: one ticket per delegated role, in the agents file beside mcp.json (0600, in the 0700 run folder, which
+    // goes with the endpoint). The file stays until then: Claude Code may read an agent's definition when it starts the
+    // agent. A ticket alone opens nothing: the peer must still descend from this child.
+    agentsFile_.clear();
+    if (!config_.agents.empty()) {
+        std::map<std::string, std::string> tickets;
+        for (const AgentRole& role : config_.agents) {
+            auto t = endpoint_->issueTicket(role.name);
+            if (!t) {
+                endpoint_.reset();
+                return std::unexpected(t.error());
+            }
+            tickets[role.name] = std::move(*t);
+        }
+        agentsFile_ = endpoint_->runDir() / "agents.json";
+        if (auto w = writePrivate(agentsFile_, agentsFileText(config_.agents, config_.relayExecutable, config_.relayArguments,
+                                                              endpoint_->socketPath(), tickets));
+            !w) {
+            endpoint_.reset();
+            return w;
+        }
+    }
 
     claude_env::SessionVariables vars;
     vars.projectDirName = config_.projectKey;
     vars.extra = config_.extraEnvironment;
+    if (!config_.agents.empty()) {
+        vars.subagents = claude_env::SubagentVariables{config_.maxConcurrentAgents};
+    }
     auto env = claude_env::accountEnvironment(config_.configDir, claude_env::processEnvironment(), vars);
     if (!env) {
         endpoint_.reset();
@@ -349,7 +384,8 @@ Result<void> ClaudeSession::launch() {
     }
     const std::optional<fs::path> resume = transcriptFor(sessionId_);
     argv_ = {config_.executable.string()};
-    for (std::string& a : claudeArguments(config_, mcpConfig_, sessionId_, resume)) {
+    for (std::string& a : claudeArguments(config_, mcpConfig_, sessionId_, resume,
+                                         config_.agents.empty() ? std::nullopt : std::optional<fs::path>(agentsFile_))) {
         argv_.push_back(std::move(a));
     }
 
@@ -467,6 +503,9 @@ Result<void> ClaudeSession::launch() {
                 if (e.stream.kind == StreamKind::Invalid) {
                     log::debug("claude: not a stream line: {}", line.substr(0, 200));
                     continue;
+                }
+                if (config_.ledger) {
+                    config_.ledger->observe(e.stream); // before the line is queued: a call that follows it can find it
                 }
                 push(std::move(e));
             }
