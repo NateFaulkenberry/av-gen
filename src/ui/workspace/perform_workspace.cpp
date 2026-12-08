@@ -319,7 +319,8 @@ void PerformWorkspace::drawMonitor() {
             // The theme's warning colour, as everywhere else over-budget is drawn (ImPlot's own cycle made it green).
             const ImVec4 warn = ImGui::ColorConvertU32ToFloat4(palette().warning);
             const ImPlotSpec spec(ImPlotProp_Marker, ImPlotMarker_Circle, ImPlotProp_MarkerSize, 4.0f,
-                                  ImPlotProp_MarkerFillColor, warn, ImPlotProp_MarkerLineColor, warn);
+                                  ImPlotProp_MarkerFillColor, warn, ImPlotProp_MarkerLineColor, warn,
+                                  ImPlotProp_FillColor, warn, ImPlotProp_LineColor, warn); // the legend swatch too
             ImPlot::PlotScatter("over budget", v.graph.missX.data(), v.graph.missY.data(),
                                 static_cast<int>(v.graph.missX.size()), spec);
         }

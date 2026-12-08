@@ -48,7 +48,14 @@ void ShowSetupWorkspace::draw(ImGuiID dockspace) {
     cls.DockNodeFlagsOverrideSet = ImGuiDockNodeFlags_NoTabBar | ImGuiDockNodeFlags_NoDockingSplit;
     ImGui::SetNextWindowClass(&cls);
     ImGui::SetNextWindowDockID(dockspace, ImGuiCond_Always);
-    if (ImGui::Begin(kBodyWindow, nullptr, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar)) {
+    if (ImGui::Begin(kBodyWindow, nullptr,
+                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar)) {
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 16.0f);
+        const float width = std::min(kColumnWidth, ImGui::GetContentRegionAvail().x - 32.0f);
+        ImGui::BeginChild("##setup.column", ImVec2(width, 0.0f), ImGuiChildFlags_None);
+        if (host.setCompact) {
+            host.setCompact(true);
+        }
         const SetupFacts facts = host.facts ? host.facts() : SetupFacts{};
         {
             kit::StrongScope strong;
@@ -101,6 +108,10 @@ void ShowSetupWorkspace::draw(ImGuiID dockspace) {
         ImGui::EndDisabled();
         ImGui::Separator();
 
+        if (host.setCompact) {
+            host.setCompact(false);
+        }
+        ImGui::EndChild();
     }
     ImGui::End();
 }

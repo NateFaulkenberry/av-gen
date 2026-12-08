@@ -22,6 +22,10 @@
    panel's `drawLive` was cut into `drawLiveProjection`, `drawLiveQuality`, `drawLiveAudio`, `drawLiveMidi` and
    `drawLiveFeel` (it calls them in the same order), plus `drawLiveOsc` and `drawOutputs`, so there is one implementation
    of each control, not a second that could drift.
+   The page is a left-aligned column at most 900 px wide, scrolling inside itself. The hosted sections run with
+   `ControlPanel::liveCompact` set (Start projection is a normal button, and the repeated "LIVE QUALITY" heading is
+   dropped); Advanced's Live panel never sets it and is unchanged. The over-budget swatch in Perform's monitor legend now
+   uses the warning colour of its markers.
 4. **Tier X for the setup, with one exception.** Devices, quality and the set list are not editable while a show runs
    (`session.info.show.active`, read verbatim). Outputs and the projection stay editable, because closing an output, a
    share or the projection is how a show those started ends; a page that locked them would lock the person in.

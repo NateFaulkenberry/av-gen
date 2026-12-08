@@ -1985,6 +1985,7 @@ void Application::initShowSetup() {
         });
     };
     h.goLive = [this] { perform_->requestGoLive(); };
+    h.setCompact = [this](bool compact) { panel_->liveCompact = compact; };
     commands_.rebind(
         ui::shell::cmd::kShowSetup, [this] { (void)store_->setWorkspace(ui::shell::WorkspaceId::Setup); },
         [this] {
