@@ -88,6 +88,11 @@ namespace avgen::api {
 // `liveControl`. ADR-2412 (E5): only `Studio` is exempt from the live policy; the assistant runs under it.
 enum class ClientKind : std::uint8_t { Studio, StudioAgent, Cli, JsonRpc, Mcp, Test };
 [[nodiscard]] const char* clientKindName(ClientKind kind);
+// ADR-2320: Studio's own sessions (the person's and the assistant's): the only clients that may name an actor on a
+// call (ADR-2405). It says who made the session, not who the live policy exempts (`exemptFromLivePolicy`, below).
+[[nodiscard]] constexpr bool isStudioClient(ClientKind kind) {
+    return kind == ClientKind::Studio || kind == ClientKind::StudioAgent;
+}
 // ADR-2412 (E5): the live policy exempts the person's operator session only, because Studio gates its own controls
 // during a show (the interim rules F-12 removes). The assistant (`StudioAgent`) and every external client are under it.
 [[nodiscard]] constexpr bool exemptFromLivePolicy(ClientKind kind) { return kind == ClientKind::Studio; }
