@@ -79,7 +79,6 @@ set(AVGEN_TOOL_ENGINE_UI_SOURCES
     "${CMAKE_SOURCE_DIR}/src/ui/session/gesture_transaction.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/session/session_client.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/session/tool_ids_gen.cpp"
-    "${CMAKE_SOURCE_DIR}/src/ui/session/live_overlay.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/output_preview.cpp")
 
 # Compiled once for every tool here that links `avgen_core` alone, instead of once per tool.

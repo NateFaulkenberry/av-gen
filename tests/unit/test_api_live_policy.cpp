@@ -1,5 +1,5 @@
 // ADR-2411 (E6): the per-tool live policy. Every tool in the catalogue states a `liveShow` tier (safe, paused, never),
-// the tiers are pinned here tool by tool (the UI's interim table, `kLiveTierByName` on ui/114-e-kit, was their
+// the tiers are pinned here tool by tool (the UI's interim table, deleted by ADR-2418, was their
 // specification), and a live host enforces them on every client but Studio's own.
 
 #include "ai/tool_api.hpp"
@@ -42,7 +42,7 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"sequence.add_overlay", LiveShow::Paused},
     {"sequencer.add_keyframe", LiveShow::Paused},
     {"sequencer.remove_track", LiveShow::Paused},
-    {"transaction.begin", LiveShow::Paused},
+    {"transaction.begin", LiveShow::Paused}, // except scope=values (ADR-2418), pinned below
     // Never: structural, job, project lifecycle, seek, import, and the reads that serialise the whole document.
     {"document.patch", LiveShow::Never},
     {"sequencer.move_key", LiveShow::Never}, // ADR-2408
@@ -171,5 +171,107 @@ TEST_CASE("E6: a live host holds Paused and Never tools for a client other than 
         auto person = session(api::ClientKind::Studio);
         CHECK(person->availability("parameter.set").available);
         CHECK(person->availability("sequencer.set_playhead").available);
+    }
+}
+
+// ---- ADR-2418: a tier chosen by an argument ---------------------------------------------------------------------------
+
+TEST_CASE("ADR-2418: transaction.begin is Safe for scope=values and Paused otherwise, stated in the catalogue",
+          "[api][live][adr2418]") {
+    const ai::ToolRegistry registry = api::makeCatalogueRegistry();
+    const ai::Tool* begin = registry.find("transaction.begin");
+    REQUIRE(begin != nullptr);
+    const ai::ToolAnnotations& a = begin->definition.annotations;
+    REQUIRE(a.liveShowWhen.size() == 1);
+    const json values{{"scope", "values"}};
+    const json document{{"scope", "document"}};
+    CHECK(a.liveShowFor(nullptr).tier == LiveShow::Paused);
+    CHECK(a.liveShowFor(&document).tier == LiveShow::Paused);
+    CHECK(a.liveShowFor(&values).tier == LiveShow::Safe);
+    CHECK(a.liveShowFor(&values).why.empty());
+    CHECK(a.liveShowFor(nullptr).why == "opening a gesture snapshots the whole document");
+    const json published = a.toJson();
+    REQUIRE(published.at("liveShowWhen").size() == 1);
+    CHECK(published.at("liveShowWhen")[0] == json{{"argument", "scope"}, {"equals", "values"}, {"liveShow", "safe"}});
+    // Only transaction.begin has a clause today: the policy reads the catalogue, and names no tool.
+    for (const ai::Tool* tool : registry.all()) {
+        INFO(tool->definition.name);
+        CHECK((tool->definition.name == "transaction.begin") == !tool->definition.annotations.liveShowWhen.empty());
+    }
+}
+
+TEST_CASE("ADR-2418: a values gesture begins, commits and rolls back during a show; a full begin is refused",
+          "[api][session][live][adr2418]") {
+    app::Engine engine(app::EngineMode::Offline);
+    REQUIRE(engine.loadFile(helixScene()).has_value());
+    api::LocalHost host(engine);
+    host.setShowPredicate([] { return true; }, [] { return std::optional<double>(12.5); });
+    const auto session = [&host](api::ClientKind kind) {
+        api::SessionOptions o;
+        o.client = api::ClientInfo{kind, "k", "1"};
+        o.policy = api::HostPolicy::Live;
+        auto s = api::Session::create(std::move(o), host);
+        REQUIRE(s.has_value());
+        (*s)->pump();
+        return std::move(*s);
+    };
+    const char* path = "scene/volumeDensity";
+    const json valuesBegin{{"label", "drag"}, {"scope", "values"}, {"parameters", json::array({path})}};
+    const auto base = [&] { return engine.params().find(path)->baseComponent(0); };
+
+    for (const api::ClientKind kind : {api::ClientKind::Studio, api::ClientKind::StudioAgent}) {
+        const bool isStudio = kind == api::ClientKind::Studio;
+        INFO(std::string(isStudio ? "Studio" : "the assistant"));
+        auto s = session(kind);
+        const float before = base();
+
+        { // a values gesture begins, commits and rolls back
+            for (const char* ending : {"transaction.commit", "transaction.rollback"}) {
+                INFO(ending);
+                const api::CallResult begun = s->call("transaction.begin", valuesBegin);
+                REQUIRE(begun.success);
+                CHECK(begun.result.at("scope") == "values");
+                const api::CallResult closed = s->call(ending, json{{"id", begun.result.at("id")}});
+                REQUIRE(closed.success);
+                CHECK(base() == before);
+            }
+        }
+        { // a full begin: Studio's own session is exempt, the assistant is refused
+            const api::CallResult r = s->call("transaction.begin", json{{"label", "full"}});
+            if (isStudio) {
+                REQUIRE(r.success);
+                REQUIRE(s->call("transaction.rollback", json{{"id", r.result.at("id")}}).success);
+            } else {
+                REQUIRE_FALSE(r.success);
+                CHECK(r.error->code == ai::ToolErrorCode::Busy);
+                CHECK(r.error->details.at("liveShow") == "paused");
+                CHECK(r.error->details.at("retryAfterMs") == 12500);
+                CHECK_FALSE(s->availability("transaction.begin").available);
+            }
+            const api::CallResult explicitDocument =
+                s->call("transaction.begin", json{{"label", "full"}, {"scope", "document"}});
+            CHECK(explicitDocument.success == isStudio);
+            if (explicitDocument.success) {
+                REQUIRE(s->call("transaction.rollback", json{{"id", explicitDocument.result.at("id")}}).success);
+            }
+        }
+        { // the tools a values gesture wraps follow their own tiers
+            const api::CallResult begun = s->call("transaction.begin", valuesBegin);
+            REQUIRE(begun.success);
+            api::CallOptions in;
+            in.transaction = begun.result.at("id").get<std::string>();
+            const api::CallResult set = s->call("parameter.set", json{{"path", path}, {"value", 0.77}}, in);
+            if (isStudio) {
+                REQUIRE(set.success);
+                CHECK(base() == 0.77f);
+            } else {
+                REQUIRE_FALSE(set.success);
+                CHECK(set.error->code == ai::ToolErrorCode::Busy);
+                CHECK(set.error->details.at("liveShow") == "paused");
+                CHECK(base() == before);
+            }
+            REQUIRE(s->call("transaction.rollback", json{{"id", in.transaction}}).success);
+            CHECK(base() == before);
+        }
     }
 }

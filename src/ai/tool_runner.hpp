@@ -19,6 +19,9 @@
 // What changed: the transaction closes when the ControlPlane says the iteration ended (`close`: commit on a success
 // `result`, roll back on Stop or failure), and a lifecycle tool's `ifDirty` is no longer forced to `discard` (Q5).
 //
+// The show check is the engine's (ADR-2412, ADR-2418): the assistant's session is under the live policy, which refuses
+// a Paused or Never tool with BUSY (`details.field == "policy"`) while a show runs. The runner does not ask the host
+// before a write; a policy refusal, or the control plane's per-frame `noteShow`, holds the request.
 // Holds (U-4, ADR-2391): a task is Held while a decision is open or a show runs. A call that writes is refused at once
 // while either lasts (BUSY, `details.field == "hold"`); reads still run. A call whose refusal is the person's to settle
 // (an `ifDirty` or `ifExists` refusal, a destructive tool the transaction cannot undo) is parked on the worker until the

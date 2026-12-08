@@ -135,6 +135,18 @@ const char* liveShowName(LiveShow t) {
     return "safe";
 }
 
+LiveShowVerdict ToolAnnotations::liveShowFor(const nlohmann::json* args) const {
+    if (args != nullptr && args->is_object()) {
+        for (const LiveShowWhen& w : liveShowWhen) {
+            const auto it = args->find(w.argument);
+            if (it != args->end() && *it == w.equals) {
+                return {w.tier, w.why};
+            }
+        }
+    }
+    return {liveShow.value_or(LiveShow::Never), liveShowWhy};
+}
+
 ExecutionClass ToolAnnotations::effectiveExecutionClass() const {
     if (executionClass) {
         return *executionClass;
@@ -209,6 +221,17 @@ nlohmann::json ToolAnnotations::toJson() const {
     j["liveShow"] = liveShow ? nlohmann::json(liveShowName(*liveShow)) : nlohmann::json(nullptr);
     if (!liveShowWhy.empty()) {
         j["liveShowWhy"] = liveShowWhy;
+    }
+    if (!liveShowWhen.empty()) {
+        nlohmann::json when = nlohmann::json::array();
+        for (const LiveShowWhen& w : liveShowWhen) {
+            nlohmann::json c{{"argument", w.argument}, {"equals", w.equals}, {"liveShow", liveShowName(w.tier)}};
+            if (!w.why.empty()) {
+                c["liveShowWhy"] = w.why;
+            }
+            when.push_back(std::move(c));
+        }
+        j["liveShowWhen"] = std::move(when);
     }
     j["permissions"] = permissions;
     j["requirements"] = requirements;

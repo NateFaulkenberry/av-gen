@@ -525,8 +525,9 @@ std::optional<ai::ToolError> Session::livePolicyRefusal(const ai::Tool& tool, co
     }
     // ADR-2411 (E6): the tier is the tool's own, published in the catalogue. A tool nobody classified is held back as
     // `Never` (the sweep test keeps that from shipping).
-    const ai::ToolAnnotations& a = tool.definition.annotations;
-    const ai::LiveShow tier = a.liveShow.value_or(ai::LiveShow::Never);
+    // ADR-2418: a tier may depend on one argument (a values gesture is Safe); the catalogue says which, not this code.
+    const ai::LiveShowVerdict verdict = tool.definition.annotations.liveShowFor(args);
+    const ai::LiveShow tier = verdict.tier;
     if (tier == ai::LiveShow::Safe || !host_->showRunning()) {
         return std::nullopt;
     }
@@ -535,12 +536,12 @@ std::optional<ai::ToolError> Session::livePolicyRefusal(const ai::Tool& tool, co
     if (const auto remaining = host_->showRemainingSeconds(); remaining && *remaining > 0.0) {
         details["retryAfterMs"] = static_cast<std::int64_t>(std::ceil(*remaining * 1000.0));
     }
-    const std::string why = a.liveShowWhy.empty() ? "it is not safe while the show runs" : a.liveShowWhy;
+    const std::string why = verdict.why.empty() ? "it is not safe while the show runs" : verdict.why;
     return err(ai::ToolErrorCode::Busy,
                fmt::format("'{}' is refused while the host is running a live show: {}", name, why),
                tier == ai::LiveShow::Paused
-                   ? "waits for the show to stop (it will be allowed during a show once values-only gestures land); "
-                     "read-only calls stay available; the call is not queued"
+                   ? "waits for the show to stop; read-only calls stay available; a values-only gesture "
+                     "(transaction.begin scope values) is allowed; the call is not queued"
                    : "waits for the show to stop; read-only calls stay available; the call is not queued",
                std::move(details));
 }

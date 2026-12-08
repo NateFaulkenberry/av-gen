@@ -1,7 +1,6 @@
 #include "ui/session/availability.hpp"
 
 #include "api/session.hpp"
-#include "ui/session/live_overlay.hpp"
 #include "ui/session/tool_ids.gen.hpp"
 
 namespace avgen::ui::session {
@@ -56,12 +55,26 @@ ToolFacts AvailabilityCache::facts(const ToolId& tool) const {
     return f;
 }
 
-Gate AvailabilityCache::gate(const ToolId& tool) const {
+namespace {
+
+// ADR-2418 (F-12): while a show runs the UI gates its own controls (Studio's session is exempt from the engine's
+// policy) from the tool's catalogue tier. A refused call is never queued.
+std::optional<Gate> showGate(const ToolId& tool, bool showActive, std::string_view liveArgument) {
+    if (!showActive || tool.tierFor(liveArgument) == LiveTier::Safe) {
+        return std::nullopt;
+    }
+    return Gate{GateState::Busy, "Not during a show: " + std::string(tool.whyFor(liveArgument)),
+                "Waits for the show to stop"};
+}
+
+} // namespace
+
+Gate AvailabilityCache::gate(const ToolId& tool, std::string_view liveArgument) const {
     std::optional<BusyMark> busy;
     if (const auto it = busy_.find(tool.name); it != busy_.end()) {
         busy = it->second;
     }
-    return gateFor(facts(tool), busy, liveOverlay(tool, showActive_));
+    return gateFor(facts(tool), busy, showGate(tool, showActive_, liveArgument));
 }
 
 Gate AvailabilityCache::gate(std::span<const ToolId> tools) const {

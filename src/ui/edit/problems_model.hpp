@@ -12,7 +12,7 @@
 // pointer. Rows are ordered errors first, then warnings, then notes, each in the order the engine reported them. Each row
 // carries the editor its pointer opens (`editorFor`).
 //
-// Validate itself is a Never-tier call (live_overlay.hpp): the tab draws its button from the availability cache's gate for
+// Validate itself is a Never-tier call (the catalogue's `liveShow`): the tab draws its button from the availability cache's gate for
 // `project.validate`, which reads Busy during a show with the reason.
 // The view and the "Go to" hookup come with the Edit workspace (E-2, E-3).
 
