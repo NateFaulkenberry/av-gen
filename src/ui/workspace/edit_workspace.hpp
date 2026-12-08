@@ -24,11 +24,13 @@
 
 #include "app/edit_system.hpp"
 #include "ui/edit/history_model.hpp"
+#include "ui/edit/inspector_sections.hpp"
 #include "ui/edit/param_search.hpp"
 #include "ui/edit/problems_model.hpp"
 #include "ui/edit/transport_logic.hpp"
 #include "ui/editor_layout.hpp"
 #include "ui/inspect/inspect_workspace.hpp"
+#include "ui/kit/property_row.hpp"
 #include "ui/kit/row_session.hpp"
 #include "ui/session/session_client.hpp"
 #include "ui/studio/store.hpp"
@@ -113,8 +115,23 @@ public:
 
 private:
     void buildLayout(ImGuiID dockspace);
+    // The inspector (edit_inspector.cpp; ADR-2422, E-3).
     void drawInspector();
-    void drawValueRows();
+    void drawInspectorHeader(const edit::Owner& subject);
+    void drawSearchBox();
+    void drawGroupBrowser();
+    void drawSearchResults(kit::PropertyRowEnv& env);
+    void drawSection(const edit::InspectorSection& section, kit::PropertyRowEnv& env, bool defaultOpen = true);
+    void drawRowSpec(const edit::RowSpec& spec, kit::PropertyRowEnv& env);
+    void drawNodeSections(const std::string& node, kit::PropertyRowEnv& env);
+    void drawLightSections(const std::string& name, kit::PropertyRowEnv& env);
+    void drawCameraSection(kit::PropertyRowEnv& env);
+    void drawEnvironmentSection(kit::PropertyRowEnv& env);
+    void drawLightActions(const edit::Owner& subject);
+    void serviceLightOp();
+    void startLightOp(int kind, const std::string& name, const std::string& arg);
+    void setOnce(const std::string& path, float value, const std::string& label);
+    [[nodiscard]] edit::Owner inspectedOwner() const;
     void drawTransport();
     void drawBottomTab(EditTab tab);
     void drawHistory();
@@ -127,7 +144,6 @@ private:
     void readOpenedWarnings();
     void refreshHistory();
     void seek(double seconds);
-    void aimSearch();
     [[nodiscard]] edit::PointerContext pointerContext() const;
     [[nodiscard]] edit::CheckedAt checkedAt() const;
 
@@ -137,7 +153,21 @@ private:
 
     kit::RowReader reader_;
     kit::RowGesture gesture_;
-    edit::ParamSearch search_;
+    edit::ParamSearch search_;     // the selection's own parameters (a node's, a light's, the camera's)
+    edit::ParamSearch typed_;      // the inspector's search box
+    char searchBuf_[128] = {};
+    std::string browseGroup_;     // 'Browse by group': the legacy Parameters list, one group at a time
+    std::vector<std::string> extraPolls_; // read but not drawn (the camera's mode)
+    // A light's add, remove, rename or duplicate (document.patch, one undo entry each)
+    struct LightOp {
+        int kind = 0; // 0 none, 1 remove, 2 rename, 3 duplicate
+        std::string name;
+        std::string arg;
+        session::CallHandle get; // document.get {scene}, for the index
+    } lightOp_;
+    std::string lightNote_;
+    char renameBuf_[128] = {};
+    std::string renameFor_;
     edit::ProblemsModel problems_;
     std::vector<std::string> drawnRows_;
     std::string focusPath_;      // a parameter Go to or a search opened: shown first

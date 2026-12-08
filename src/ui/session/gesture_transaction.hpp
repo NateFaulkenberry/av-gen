@@ -16,8 +16,9 @@
 //
 // With Studio's history sink installed on the operator session, the commit is one `EditHistory` entry in the one undo
 // history the person and the agents share. Today the rollback point is the session's whole-document snapshot, which
-// costs about 68 ms at press on a large scene; E40 (`transaction.begin {scope: "values"}`) removes that without any
-// change here.
+// costs about 68 ms at press on a large scene. A gesture that writes named parameters only (a property row) opens a
+// VALUES-scope transaction (ADR-2409, E40; ADR-2422): its rollback point is the bases of those parameters, so the
+// press costs microseconds and the commit is still one undo entry.
 //
 // UI thread only. The calls are inline (`Route::Inline`): a gesture's begin, sets and commit must run in order, now.
 
@@ -26,6 +27,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace avgen::ui::session {
 
@@ -34,6 +36,8 @@ public:
     enum class State : std::uint8_t { Idle, Open, Committed, RolledBack, Refused };
 
     GestureTransaction(SessionClient& client, std::string label);
+    // A values-scope gesture (ADR-2409): it may only `parameter.set` / `parameter.reset` the named `parameters`.
+    GestureTransaction(SessionClient& client, std::string label, std::vector<std::string> parameters);
     ~GestureTransaction();
     GestureTransaction(const GestureTransaction&) = delete;
     GestureTransaction& operator=(const GestureTransaction&) = delete;
@@ -52,6 +56,7 @@ public:
     [[nodiscard]] State state() const { return state_; }
     [[nodiscard]] bool open() const { return state_ == State::Open; }
     [[nodiscard]] const std::string& label() const { return label_; }
+    [[nodiscard]] bool valuesScope() const { return !valuesOf_.empty(); }
     [[nodiscard]] const std::string& transactionId() const { return id_; }
     // The last refusal: begin's, a set's (the gesture stays open; the next value is tried), or commit's.
     [[nodiscard]] const std::optional<ai::ToolError>& error() const { return error_; }
@@ -70,6 +75,7 @@ private:
 
     SessionClient* client_;
     std::string label_;
+    std::vector<std::string> valuesOf_; // non-empty: scope "values" over these parameters
     State state_ = State::Idle;
     std::string id_;
     std::map<std::string, Pending> pending_;

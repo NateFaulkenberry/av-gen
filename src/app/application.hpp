@@ -861,6 +861,7 @@ private:
     std::string editDemoPath_;
     std::vector<float> editDemoBase_;
     int editDemoFrames_ = 0;
+    bool editDemoUndone_ = false;
     // ADR-2365: Inspect never writes to the project; while it is the current workspace the world editor is read-only
     // and the viewport's navigation never reaches the film's camera.
     [[nodiscard]] bool inspectReadOnly() const;

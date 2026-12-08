@@ -26,6 +26,9 @@ CallSpec inlineIn(const std::string& transaction) {
 GestureTransaction::GestureTransaction(SessionClient& client, std::string label)
     : client_(&client), label_(std::move(label)) {}
 
+GestureTransaction::GestureTransaction(SessionClient& client, std::string label, std::vector<std::string> parameters)
+    : client_(&client), label_(std::move(label)), valuesOf_(std::move(parameters)) {}
+
 GestureTransaction::~GestureTransaction() {
     if (open()) {
         (void)cancel();
@@ -44,7 +47,12 @@ bool GestureTransaction::begin() {
     error_.reset();
     pending_.clear();
     sent_ = 0;
-    const CallHandle h = client_->call(tool::transaction_begin, nlohmann::json{{"label", label_}}, inlineIn({}));
+    nlohmann::json args{{"label", label_}};
+    if (!valuesOf_.empty()) {
+        args["scope"] = "values";
+        args["parameters"] = valuesOf_;
+    }
+    const CallHandle h = client_->call(tool::transaction_begin, std::move(args), inlineIn({}));
     const api::CallResult& r = h.result();
     if (!r.success) {
         state_ = State::Refused;

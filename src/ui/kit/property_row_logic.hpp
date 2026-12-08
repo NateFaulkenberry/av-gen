@@ -34,6 +34,7 @@ struct RowFacts {
     float hardMin = 0.0f;
     float hardMax = 1.0f;
     bool modulatable = false;
+    bool exposed = true;    // false: an internal value the legacy Parameters list hid (`parameter.get`'s `exposed`)
     bool automated = false; // a timeline track targets it (parameter.get's `automated`)
     int routes = 0;         // modulation routes aimed at it (the caller: `modulation.list`)
     std::vector<std::string> overridden; // `parameter.get`'s and `parameter.set`'s `overridden` notes

@@ -25,6 +25,7 @@ struct PropertyRowEnv {
     RowGates gates;                // the menu's
     RowGesture::Clock::time_point now{};
     float labelWidth = 0.0f; // 0: 38% of the width
+    bool logarithmic = false; // a slider over a range of magnitudes (a light's intensity, a march distance)
 };
 
 struct PropertyRowResult {

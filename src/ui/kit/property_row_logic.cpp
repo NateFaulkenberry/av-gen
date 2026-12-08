@@ -78,6 +78,7 @@ std::optional<RowFacts> parseRowFacts(const nlohmann::json& p) {
     f.hardMin = numberOr(p, "hardMin", f.softMin);
     f.hardMax = numberOr(p, "hardMax", f.softMax);
     f.modulatable = p.value("modulatable", false);
+    f.exposed = p.value("exposed", true);
     f.automated = p.value("automated", false);
     if (const auto it = p.find("overridden"); it != p.end() && it->is_array()) {
         for (const auto& n : *it) {

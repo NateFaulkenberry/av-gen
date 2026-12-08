@@ -388,7 +388,9 @@ std::string usageText() {
            "                      timeline, modulation, audio, history, problems),\n"
            "                      edit-tab:<tab> (that bottom tab, no drags), edit-view:film (the\n"
            "                      film camera in the viewport),\n"
-           "                      edit-timeline:<list> (shots, markers or keys)\n"
+           "                      edit-timeline:<list> (shots, markers or keys),\n"
+           "                      edit-select:<node|light|environment|camera>[:<name>] (a real\n"
+           "                      selection in Edit's inspector)\n"
            "  --capture-ui-stay   keep running after the capture instead of quitting\n"
            "  --open-sequence <a;b;...>  open these in turn, every --open-every <n> frames (60):\n"
            "                      lab:<key>, example:<menu name> or a path; logs process memory\n"
@@ -2220,6 +2222,18 @@ void Application::serviceRenderCapture() {
 void Application::bindGestureArm() {
     uiScript_.setGestureStep([this] {
         if (editDemoDrag_ >= 3) {
+            // WE1's last step: Cmd+Z puts the last drag back, and it is one entry that goes (ADR-2422).
+            if (!editDemoUndone_ && shellFrames_ >= editDemoAt_ + 10) {
+                editDemoUndone_ = true;
+                const std::size_t entries = edits_.history().undoSize();
+                const bool done = edits_.execute(app::EditAction::Undo, *engine_);
+                const std::size_t after = edits_.history().undoSize();
+                const bool ok = done && entries > 0 && after + 1 == entries;
+                const std::string say = fmt::format("undo of the last drag: {} (history {} -> {})", ok ? "one entry undone" : "FAILED",
+                                                    entries, after);
+                log::info("ui-script gesture: {}", say);
+                uiScript_.report(ok, say);
+            }
             return;
         }
         std::string say;
@@ -2377,6 +2391,41 @@ void Application::serviceEditCapture() {
                 }
                 if (name == want && edit_->tab() != t) {
                     edit_->showTab(t);
+                }
+            }
+            continue;
+        }
+        if (what.starts_with("edit-select:")) {
+            // ADR-2422: put a real selection in the inspector for the look capture. `node[:name]`, `light[:name]`,
+            // `environment`, `camera`. Tried every 30 frames until the project's outline is known.
+            if (!store_->session.projectOpen() || shellFrames_ < 60 || shellFrames_ % 30 != 0) {
+                continue;
+            }
+            const std::string spec = what.substr(12);
+            const std::size_t colon = spec.find(':');
+            const std::string kind = spec.substr(0, colon);
+            const std::string name = colon == std::string::npos ? std::string{} : spec.substr(colon + 1);
+            ui::inspect::InspectModel& model = inspect_->model();
+            if (kind == "environment") {
+                ui::selectWorld(*store_, ui::WorldSelection{ui::WorldSelection::Kind::Environment, ""});
+            } else if (kind == "camera") {
+                ui::selectWorld(*store_, ui::WorldSelection{ui::WorldSelection::Kind::Camera, ""});
+            } else if (kind == "light") {
+                for (const auto& l : model.lights()) {
+                    if (!l.derived && (name.empty() || l.name == name)) {
+                        store_->select({ui::SelectionRef{ui::SelectionRef::Kind::Light, l.name}});
+                        break;
+                    }
+                }
+            } else if (kind == "node" && model.summaryKnown() && model.tree().size() > 0) {
+                std::string pick;
+                for (std::size_t i = 0; i < model.tree().size() && pick.empty(); ++i) {
+                    if (!name.empty() ? model.tree().node(i).name == name : i == 0) {
+                        pick = model.tree().node(i).name;
+                    }
+                }
+                if (!pick.empty()) {
+                    store_->select({ui::SelectionRef{ui::SelectionRef::Kind::Node, pick}});
                 }
             }
             continue;

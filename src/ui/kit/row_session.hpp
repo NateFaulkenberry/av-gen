@@ -23,6 +23,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -44,6 +45,9 @@ public:
     void setRoutes(std::map<std::string, int, std::less<>> routes);
     // The facts last read for `path`, or null before the first answer.
     [[nodiscard]] const RowFacts* facts(const std::string& path) const;
+    // The engine said it has no such parameter (`parameter.get`'s `notFound`): this scene does not register it. A path
+    // not yet answered is neither found nor absent.
+    [[nodiscard]] bool absent(const std::string& path) const { return absent_.contains(path); }
     // `parameter.get` calls made, for the steady-state tests.
     [[nodiscard]] std::uint64_t polls() const { return polls_; }
     // A value the person just committed: shown at once, not after the next poll.
@@ -57,8 +61,13 @@ private:
     session::SessionClient* client_;
     PollGate gate_;
     std::vector<std::string> asked_;
-    std::vector<session::CallHandle> inFlight_;
+    struct Flight {
+        session::CallHandle call;
+        std::vector<std::string> paths;
+    };
+    std::vector<Flight> inFlight_;
     std::map<std::string, RowFacts, std::less<>> facts_;
+    std::set<std::string, std::less<>> absent_;
     std::map<std::string, int, std::less<>> routes_;
     std::uint64_t polls_ = 0;
 };

@@ -18,6 +18,8 @@
 //   plans            the project's Director Plans (ADR-755), so provenance and content undo together
 //   effects          the effect list (ADR-702), every owner's, with the sliders' bases captured
 //   staging          the staging description (ADR-929): the scenarios set pieces compile into
+//   lights           ADR-2422: the authored lights as structure (which exist, of what kind), so a light added, removed,
+//                    renamed or duplicated by `document.patch` is one undo entry (the Lights panel records its own)
 //   blocks           ADR-2397 (U-14): the project blocks no record above holds -- live, feeds, stems, audio, transport,
 //                    render, pathtrace, cameraShotSpans. `capturedProjectBlocks()` lists them; a test sweeps the engine's
 //                    whole block table against it, so a block added to `document.patch {project}` without a record
@@ -104,6 +106,8 @@ private:
     std::vector<directing::Plan> plans_;
     nlohmann::json effectsAuthored_;                 // decides whether the list changed
     std::vector<world::EffectInstance> effects_;     // what undo installs: bases captured
+    std::vector<scene::Composition::AuthoredLight> lights_; // ADR-2422: with bases, what undo installs
+    nlohmann::json lightsRestJson_;                          // as structure: decides whether the set changed
     std::map<std::string, nlohmann::json> blocks_; // ADR-2397: the captured project blocks as `begin` saw them
     std::vector<std::string> unrecoverable_;
 };
