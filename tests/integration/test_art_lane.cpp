@@ -709,6 +709,18 @@ TEST_CASE("End to end: the art agent runs headless Blender on the art lane; the 
     }
     CHECK(listed);
     CHECK(outcome.byAgent.at("art").at("toolCalls") == 2);
+    // The same list on the delegation's finished activity (`data`), which the Create thread rows read (Piece 4).
+    bool onActivity = false;
+    for (const ai::Activity& a : task->activities()) {
+        if (a.kind == ai::ActivityKind::DelegationFinished && a.delegation == "toolu_A") {
+            CHECK(a.agent == "art");
+            REQUIRE(a.data.contains("produced"));
+            REQUIRE(a.data.at("produced").size() == 1);
+            onActivity = a.data.at("produced")[0].at("path") == "art/out/obelisk.glb" &&
+                         a.data.at("produced")[0].at("bytes").get<std::uint64_t>() > 0;
+        }
+    }
+    CHECK(onActivity);
 }
 
 TEST_CASE("A show that starts mid-run cuts the Blender run off: its process group is killed and the call is held",
