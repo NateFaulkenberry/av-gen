@@ -1174,14 +1174,39 @@ Result<void> RenderJob::applySpawnBase(double atSeconds) {
     };
     const auto began = std::chrono::steady_clock::now();
     // The engine is positioned as the caller's next step requires afterwards (the pre-roll seeks to its start again).
+    // What a frame must do to decide the spawn counts: the whole update (~20 ms a frame on Neon Dreams, so 34 s for a
+    // range at 59 s), or only the half of it that writes the parameters a system's rate, burst, lifetime and visibility
+    // read (`Engine::updateDrivers`), when nothing in the skipped half can reach them. The scene says which, and the log
+    // says why when it is the whole update. AVGEN_SPAWN_BASE_FULL=1 forces the whole update (the measurement arm).
+    std::string whyFull;
+    const bool light = engine_->particleDriversAreLight(&whyFull);
     FixedStepClock clock(settings_.fps);
     clock.restartAt(frameInstant(0.0, settings_.fps, 0));
     engine_->seekSeconds(0.0);
+    const scene::Composition* comp = light ? engine_->composition() : nullptr;
+    scene::ParticleSystem driven;
     for (std::uint64_t k = 0; k <= last; ++k) {
         const FrameTime time = engine_->tick(clock);
-        engine_->setViewport(settings_.width, settings_.height);
-        engine_->update(time);
-        for (const scene::ParticleSystem& s : engine_->scene().particles) {
+        if (light) {
+            engine_->updateDrivers(time);
+        } else {
+            engine_->setViewport(settings_.width, settings_.height);
+            engine_->update(time);
+        }
+        const auto& systems = engine_->scene().particles;
+        for (std::size_t index = 0; index < systems.size(); ++index) {
+            const scene::ParticleSystem* sys = &systems[index];
+            if (light) {
+                auto at = comp->particleSystemAtFinals(index);
+                if (!at) {
+                    return avgen::fail("render: spawn pass: no particle node for system " + systems[index].name);
+                }
+                driven = std::move(*at);
+                driven.name = systems[index].name;
+                driven.scatterAnchor = systems[index].scatterAnchor;
+                sys = &driven;
+            }
+            const scene::ParticleSystem& s = *sys;
             if (!s.enabled || !counted(s)) {
                 if (!s.enabled) {
                     if (auto it = base.find(s.name); it != base.end()) {
@@ -1215,8 +1240,11 @@ Result<void> RenderJob::applySpawnBase(double atSeconds) {
     for (const auto& [name, ledger] : base) {
         spawns += ledger.total();
     }
-    log::info("render: spawn ring -- {} frame(s) of {} system(s) counted on the CPU in {:.2f}s ({} spawns before {:.3f}s)",
-              last + 1, base.size(), seconds, spawns, atSeconds);
+    log::info("render: spawn ring -- {} frame(s) of {} system(s) counted on the CPU in {:.2f}s by {} ({} spawns before {:.3f}s)",
+              last + 1, base.size(), seconds, light ? "the drivers-only pass" : "the full update", spawns, atSeconds);
+    if (!light) {
+        log::info("render: spawn ring: the full update, because {}", whyFull.empty() ? "it is not a composition" : whyFull);
+    }
     spawnBaseSeconds_ = seconds;
     renderer_->particles().setSpawnBase(std::move(base));
     return {};

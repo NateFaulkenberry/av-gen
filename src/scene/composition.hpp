@@ -797,6 +797,16 @@ public:
     [[nodiscard]] std::unique_ptr<CompositionNode> detachNode(const std::string& name);
     [[nodiscard]] CompositionNode* findNode(const std::string& name);
     [[nodiscard]] const CompositionNode* findNode(const std::string& name) const;
+    // ADR-2393 (the range-start spawn pass): the particle system at scene index `index` as this frame's parameter finals
+    // leave it -- its rest, the finals `applyParticleParameters` copies, enabled only while its node is visible -- without
+    // the flatten (no transform, no entity, no effect). What `scene::particleEmitCount` and the spawn ledger read, and no more.
+    // Empty when the index is not a top-level particle node's (a nested composition's child, or no flatten yet).
+    [[nodiscard]] std::optional<ParticleSystem> particleSystemAtFinals(std::size_t index) const;
+    // Whether every system in the flattened scene is a top-level particle node's (so `particleSystemAtFinals` answers all of
+    // them), and whether the node visibility could depend on a camera journey (it reads the camera's distance, which
+    // only a full update places).
+    [[nodiscard]] bool everyParticleIsANode() const;
+    [[nodiscard]] bool visibilityReadsTheCamera() const { return journey_ && journey_->size() > 1; }
     // Which node owns scene entity `entityIndex`, or nullptr. This is what a viewport click
     // resolves through: the identifier target records a scene entity index (ADR-035) and a person
     // selects a *node*, so somebody has to hold the mapping. The composition already does -- it

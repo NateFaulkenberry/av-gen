@@ -2848,6 +2848,45 @@ void Engine::setSeekFrameRate(double fps) {
     seekStep_ = 1.0 / fps;
 }
 
+bool Engine::particleDriversAreLight(std::string* why) {
+    const auto no = [&](const char* reason) {
+        if (why != nullptr) {
+            *why = reason;
+        }
+        return false;
+    };
+    if (std::getenv("AVGEN_SPAWN_BASE_FULL") != nullptr) {
+        return no("AVGEN_SPAWN_BASE_FULL=1 (the measurement arm)");
+    }
+    const scene::Composition* comp = composition();
+    if (comp == nullptr) {
+        return no("the scene is not a composition");
+    }
+    if (!comp->everyParticleIsANode()) {
+        return no("a particle system that is not a top-level node's (a nested composition's)");
+    }
+    if (comp->visibilityReadsTheCamera()) {
+        return no("a camera journey (node visibility reads the camera, which only a full update places)");
+    }
+    const bool fields = controller_ != nullptr && !controller_->scene().fields.fields.empty();
+    for (const params::ModRoute& r : modulator_.routes()) {
+        if (!r.enabled) {
+            continue;
+        }
+        const std::string_view target = r.target;
+        if (!(target.starts_with("particles/") || target.ends_with("/visible"))) {
+            continue;
+        }
+        if (!routeReplaysOnSeek(r)) {
+            return no("a route onto a particle system whose source is not a function of time (control, entity, random)");
+        }
+        if (fields) {
+            return no("a route onto a particle system in a scene with spatial fields (a field scales a route's depth)");
+        }
+    }
+    return true;
+}
+
 bool Engine::routeReplaysOnSeek(const params::ModRoute& r) {
     ReplaySignals probe(*this);
     probe.begin(isPlaying(), durationSeconds());
@@ -5596,7 +5635,11 @@ void Engine::applySectionActions() {
     }
 }
 
-void Engine::update(const FrameTime& time) {
+void Engine::update(const FrameTime& time) { updateImpl(time, false); }
+
+void Engine::updateDrivers(const FrameTime& time) { updateImpl(time, true); }
+
+void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
     const auto start = std::chrono::steady_clock::now();
     bool newFrame = false;
     if (liveSonic_.running()) {
@@ -5738,8 +5781,10 @@ void Engine::update(const FrameTime& time) {
         bus_.set(stateProgressSignal_, states_.progress());
         bus_.set(stateIndexSignal_, static_cast<float>(std::max(0, states_.currentIndex())));
     }
-    refreshTileMotion(); // ADR-1998: the ground's music over the song, before anything stands on the ground
-    refreshCrowdMotion(); // ADR-2225: the navigated crowd's parameters over the song, before it walks
+    if (!driversOnly) {
+        refreshTileMotion(); // ADR-1998: the ground's music over the song, before anything stands on the ground
+        refreshCrowdMotion(); // ADR-2225: the navigated crowd's parameters over the song, before it walks
+    }
     params_.resetFinals();
     timeline_.apply(timelineClock_); // automation: the first modulation layer (ADR-018)
     // Spatial reactivity, between automation and the routes (ADR-097). After timeline_.apply so a
@@ -5747,11 +5792,13 @@ void Engine::update(const FrameTime& time) {
     // which is what makes such a field a pure function of time, and so scrub-safe and
     // offline-exact (ADR-091). Before applyRoutes because a field's entire output is a gain on a
     // route's depth: run it after and every reaction in the scene is one frame behind its field.
-    controller_->updateFields(time, bus_, modulator_);
-    // ADR-703 (rendering-architecture §3): the entity-derived signals, from the last completed step,
-    // before the routes that read them -- one step of latency, the same in a play and a scrub.
-    publishEntitySignals();
-    publishStagingSignals(time); // ADR-930: last step's staging beats, as bus events
+    if (!driversOnly) {
+        controller_->updateFields(time, bus_, modulator_);
+        // ADR-703 (rendering-architecture §3): the entity-derived signals, from the last completed step,
+        // before the routes that read them -- one step of latency, the same in a play and a scrub.
+        publishEntitySignals();
+        publishStagingSignals(time); // ADR-930: last step's staging beats, as bus events
+    }
     modulator_.applyRoutes(bus_, params_, time.deltaTime);
     // ADR-1043: the palette, after the timeline and the routes that may move its three parameters, and
     // before anything reads the colours it writes.
@@ -5764,6 +5811,12 @@ void Engine::update(const FrameTime& time) {
             }
             paletteReported_ = palette_.unresolved().size();
         }
+    }
+    if (driversOnly) {
+        // ADR-2393: the parameters a particle system reads stand; the rest of the frame is what this pass exists to skip.
+        // The bus's one-frame events end with the frame, as they do at the end of a full update.
+        bus_.clearEvents();
+        return;
     }
     // Autonomous behaviour, after the routes and before the scene reads the finals (ADR-088): a
     // behaviour's own knobs have been modulated by now, and the offsets it writes land on top of

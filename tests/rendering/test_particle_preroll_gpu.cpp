@@ -589,6 +589,72 @@ TEST_CASE("a route-driven emitter's range render is the full render, byte for by
     }
 }
 
+namespace {
+// The log lines a job writes while it traces a range's spawn ring: the trace, and what was said about the spawn pass.
+struct PassTrace {
+    RingTrace trace;
+    std::string log;
+};
+PassTrace tracePass(gpu::Context& ctx, gpu::ShaderLibrary& shaders, const char* project, const std::string& system,
+                    bool forceFull) {
+    std::ostringstream captured;
+    auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(captured);
+    sink->set_level(spdlog::level::info);
+    auto logger = spdlog::default_logger();
+    const auto level = logger->level();
+    logger->set_level(spdlog::level::info);
+    logger->sinks().push_back(sink);
+    if (forceFull) {
+        setenv("AVGEN_SPAWN_BASE_FULL", "1", 1);
+    }
+    PassTrace out;
+    out.trace = traceRing(ctx, shaders, project, system);
+    unsetenv("AVGEN_SPAWN_BASE_FULL");
+    logger->sinks().pop_back();
+    logger->set_level(level);
+    out.log = captured.str();
+    return out;
+}
+} // namespace
+
+TEST_CASE("the range-start spawn pass evaluates only the drivers, and counts what the full update counts",
+          "[gpu][render][particles][r5][adr2393]") {
+    // ADR-2393 (amendment): the CPU pass over the frames before a range runs `Engine::updateDrivers` -- the audio, the cues,
+    // the sources, the timeline's tracks and the routes -- not the whole update, when nothing the rest of the update does can
+    // reach a particle system's rate, burst, lifetime or visibility. Its count is the full update's: the same ring at the
+    // range's first frame, for a track-driven burst, a standing rate and a route on an LFO.
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    Fixture f("particle_driver_pass");
+    struct Arm {
+        const char* name;
+        const char* system;
+        std::function<void(const char*, double, double)> write;
+    };
+    const std::vector<Arm> arms{
+        {"route", "drizzle", [](const char* file, double s, double e) { writeRouteProject(file, s, e, "x"); }},
+        {"standing", "drizzle",
+         [](const char* file, double s, double e) { writeProject(file, "both.scene.json", 2.0, s, e, "x"); }},
+        {"rocket", "rocket",
+         [](const char* file, double s, double e) { writeRocketProject(file, 2.0, 2.5, s, e, "x"); }},
+    };
+    for (const Arm& arm : arms) {
+        INFO(arm.name);
+        arm.write("range.json", 3.0, 3.1);
+        const PassTrace light = tracePass(*ctx, shaders, "range.json", arm.system, false);
+        const PassTrace full = tracePass(*ctx, shaders, "range.json", arm.system, true);
+        REQUIRE_FALSE(light.trace.total.empty());
+        REQUIRE(light.trace.total.size() == full.trace.total.size());
+        for (std::size_t k = 0; k < light.trace.total.size(); ++k) {
+            CHECK(light.trace.total[k] == full.trace.total[k]);
+        }
+        CHECK(light.trace.total.front() > 0);
+        CHECK(light.log.find("by the drivers-only pass") != std::string::npos);
+        CHECK(full.log.find("by the full update") != std::string::npos);
+        CHECK(full.log.find("AVGEN_SPAWN_BASE_FULL=1") != std::string::npos); // and says why
+    }
+}
+
 TEST_CASE("S at a range start equals the full render's cumulative spawn count at that frame",
           "[gpu][render][particles][r5][adr2393]") {
     // S is the ring's cumulative spawn count before a frame. A range computes it on the CPU (the first-tick rule:

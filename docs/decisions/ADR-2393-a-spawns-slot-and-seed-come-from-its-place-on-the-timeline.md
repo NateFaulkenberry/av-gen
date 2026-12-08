@@ -100,3 +100,37 @@ owner scene has a fill-once pool with a kill field or collision. The over-budget
 - Neon Dreams loads with no particle budget warning and withholds 0 spawns in every range measured.
 - Identity: Liminal and the Audio Response Lab are byte-identical to main; Cel Dream has particles, so it differs from main, and its
   range equals its own full render byte for byte.
+
+## Amendment: the range-start pass evaluates the drivers, not the whole update (2026-12-08)
+
+The first build counted the spawns before a range by playing `Engine::update` from 0 to the start with no rendering. That was exact and
+slow: about 21 ms a frame on Neon Dreams, so 34 to 39 s for a range at 59 s, more than doubling a range render's wall time. The owner
+asked for a cheaper pass that keeps the guarantee (a range equals the render from 0, byte for byte).
+
+- `Engine::updateDrivers` is `update` up to and including the routes and the palette: the audio and stems, the control hub, the time
+  signals, the cues, the sources, the scene states, the timeline's tracks, and `applyRoutes` with its chain states. It then clears the
+  bus's events and stops. It skips the spatial fields, the entity and staging signals, the behaviours, the effects, the flatten, the camera
+  and the shader layers, and the tile and crowd motion. `update` and `updateDrivers` are one function (`updateImpl`) with an early
+  exit, so the two cannot drift.
+- `Composition::particleSystemAtFinals(index)` gives a system as the frame's finals leave it: its rest, `applyParticleParameters`, and
+  enabled only while its node and its ancestors are visible, which is what the flatten does. The pass reads the spawn count's inputs
+  (rate, burst, lifetime, enabled) from that.
+- It is used only where nothing the skipped half writes can reach those parameters (`Engine::particleDriversAreLight`). The pass
+  falls back to the full update, and logs why, when:
+  - a system is not a top-level particle node's (a nested composition's);
+  - the scene has a camera journey of more than one chapter (node visibility reads the camera, which only a full update places);
+  - an enabled route targets a particle system or a node's visibility and its source is not a function of time (a control, an entity, a
+    random source), or the scene has spatial fields (a field scales a route's depth).
+  A route on an LFO, an envelope-free pure source, the audio analysis or a stem stays on the fast path. `AVGEN_SPAWN_BASE_FULL=1` forces the
+  full update (the measurement arm).
+- The fallback is per range render, not per system: if any system needs the full update, the whole pass is the full update.
+
+Measured on Neon Dreams (1920x1080, a one-frame range, the new pass's own time; the full update's in brackets):
+
+| Range at | Drivers-only pass | Full update |
+|---|---|---|
+| 20.0 s | 0.72 s | 18.0 s |
+| 32.5 s | 1.82 s | 51.5 s |
+| 58.97 s | 1.95 s | 38.9 s |
+
+The spawn counts the two passes leave (4,528, 26,850 and 67,017) and the rendered frame's md5 are identical in all three ranges.
