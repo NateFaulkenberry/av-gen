@@ -15,9 +15,10 @@
    Show setup...) and from the palette (`view.show_setup`, not live-safe, so Perform's palette never lists it).
 2. **Gated like Edit.** It needs a project and is refused inside performance mode ("Leave Perform first"). Leaving Perform
    lands back on it when that is where the person went from.
-3. **Sections**, top to bottom: Devices (audio input and the inputs table, MIDI, OSC), Outputs and shares, Projection, Live
-   quality (the rung, smoothing, anti-aliasing), Set list (order, remove, add the open project or a file; each entry cold or
-   missing, ADR-2425), and the Go live button. Each of the first five is the Live panel's own code, hosted in place: the
+3. **Sections**, top to bottom: Go live (with the set list's summary), Set list (order, remove, add the open project or a
+   file; each entry cold or missing, ADR-2425), Devices (audio input and the inputs table, MIDI, OSC), Outputs and shares,
+   Projection, Live quality (the rung, smoothing, anti-aliasing). The set list and Go live lead because they are what the
+   person comes to check; the page scrolls. Each of the five Live sections is the Live panel's own code, hosted in place: the
    panel's `drawLive` was cut into `drawLiveProjection`, `drawLiveQuality`, `drawLiveAudio`, `drawLiveMidi` and
    `drawLiveFeel` (it calls them in the same order), plus `drawLiveOsc` and `drawOutputs`, so there is one implementation
    of each control, not a second that could drift.
