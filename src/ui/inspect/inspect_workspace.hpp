@@ -56,6 +56,9 @@ struct InspectHost {
 
 class InspectWorkspace {
 public:
+    // Which bottom tab is in front.
+    enum class Bottom : std::uint8_t { Assets, Stems };
+
     InspectWorkspace(session::SessionClient& client, studio::StudioStore& store);
 
     InspectHost host;
@@ -82,14 +85,24 @@ public:
     };
     void openNote(const NoteTarget& target) { revealNode(target.node); }
 
+    // ADR-2410: the Edit workspace reuses the outline and the viewport's toolbar, so it reads and draws them through these.
+    // `update` keeps the model's reads current while Edit is the workspace too.
+    void syncOutlineSelection(); // a selection made elsewhere is revealed in the outline
+    void drawOutlinePanel() { drawOutline(); }
+    bool drawViewportOverlay(const CanvasRect& image); // true while the pointer is on the toolbar or a note
+    void noteVisible(const Visible& v) { visible_ = v; }
+    // The bottom tab the outline asked for (its "Audio stems" row), once.
+    [[nodiscard]] std::optional<Bottom> takeBottomWanted() {
+        auto out = bottomWanted_;
+        bottomWanted_.reset();
+        return out;
+    }
     [[nodiscard]] InspectModel& model() { return model_; }
     [[nodiscard]] OutlineView& outlineView() { return view_; }
     // The outline's search, as if typed (the demo and a capture use it).
     void setOutlineSearch(const std::string& text);
     // The asset browser's search, as if typed, in the "All visible" scope, brought to the front.
     void searchAssets(const std::string& text);
-    // Which bottom tab is in front.
-    enum class Bottom : std::uint8_t { Assets, Stems };
     void showBottom(Bottom b) { bottomWanted_ = b; }
     // For the gate log: what the last frame drew.
     [[nodiscard]] std::size_t outlineRowsDrawn() const { return rowsDrawn_; }
@@ -105,9 +118,6 @@ private:
     void drawHandoffs(const std::string& id, const std::string& file, const std::string& reference, bool editable);
     void drawAssets();
     void drawStems();
-    // Returns true while the pointer is on the toolbar (not the picture).
-    bool drawViewportOverlay(const CanvasRect& image);
-
     InspectModel model_;
     studio::StudioStore* store_;
     OutlineView view_;

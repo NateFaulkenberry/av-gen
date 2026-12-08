@@ -126,7 +126,8 @@ void InspectWorkspace::update(Clock::time_point now) {
         scrollTo_.clear();
         status_.clear();
     }
-    const bool current = store_->workspace.current == shell::WorkspaceId::Inspect;
+    const bool current = store_->workspace.current == shell::WorkspaceId::Inspect ||
+                         store_->workspace.current == shell::WorkspaceId::Edit; // ADR-2410: Edit reads the same outline
     // Go to's finder runs from any workspace, for the frames the palette asks.
     const bool finding = frame_ <= findAskedFrame_ + 1;
     if (!current && !finding) {
@@ -181,12 +182,7 @@ void InspectWorkspace::buildLayout(ImGuiID dockspace) {
     ImGui::DockBuilderFinish(dockspace);
 }
 
-void InspectWorkspace::draw(ImGuiID dockspace, bool rebuildLayout) {
-    const ImGuiDockNode* node = ImGui::DockBuilderGetNode(dockspace);
-    if (rebuildLayout || node == nullptr || (node->IsLeafNode() && node->Windows.Size == 0)) {
-        buildLayout(dockspace);
-    }
-    store_->syncSelection();
+void InspectWorkspace::syncOutlineSelection() {
     // A selection made elsewhere (the viewport, Go to, a used-by row) is revealed in the outline.
     if (store_->workspace.project.selectionVersion != seenSelection_) {
         seenSelection_ = store_->workspace.project.selectionVersion;
@@ -195,6 +191,15 @@ void InspectWorkspace::draw(ImGuiID dockspace, bool rebuildLayout) {
             scrollTo_ = primary.name;
         }
     }
+}
+
+void InspectWorkspace::draw(ImGuiID dockspace, bool rebuildLayout) {
+    const ImGuiDockNode* node = ImGui::DockBuilderGetNode(dockspace);
+    if (rebuildLayout || node == nullptr || (node->IsLeafNode() && node->Windows.Size == 0)) {
+        buildLayout(dockspace);
+    }
+    store_->syncSelection();
+    syncOutlineSelection();
     // F and Shift-F are the application's viewport keys (handleEditorShortcut), the same call as the buttons.
     Visible v;
     if (host.drawCanvas) {
@@ -260,7 +265,7 @@ bool InspectWorkspace::drawViewportOverlay(const CanvasRect& image) {
         ImGui::OpenPopup("inspect-viewpoint");
     }
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("What the viewport shows. Looking around Inspect never moves the film's camera: in the "
+        ImGui::SetTooltip("What the viewport shows. Looking around never moves the film's camera: in the "
                           "film's own view, a drag or F switches to the editor viewpoint first.");
     }
     if (ImGui::BeginPopup("inspect-viewpoint")) {

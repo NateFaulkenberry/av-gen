@@ -26,6 +26,7 @@
 #include <glm/glm.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -136,6 +137,11 @@ enum class UiScriptArm : std::uint32_t {
     //   ~460 Monitor; ~560 Devices; ~660 the editor on a note mapping.
     // Not in "all": it opens MIDI devices, which a benchmark must not do.
     Midi = 1u << 22,
+    // ADR-2410 (Phase E, E-1/E-2): property-row drags in the Edit workspace, through its own row gesture (one
+    // `GestureTransaction` each). Three drags on three parameters of the selection; each one must leave exactly one new
+    // history entry, and a drag that leaves none or two fails the run. Needs a project open in the Edit workspace
+    // (`--workspace edit`). Not in "all": it writes the project.
+    Gesture = 1u << 23,
 };
 
 [[nodiscard]] constexpr UiScriptArm operator|(UiScriptArm a, UiScriptArm b) {
@@ -168,6 +174,14 @@ public:
     // Called once per frame, at the top of the loop, before events are polled: the events this
     // pushes are read by the same frame's poll, so an arm's cost lands in the frame it belongs to.
     void step(Engine& engine, ui::ControlPanel* panel, platform::Window& window, std::uint64_t frame);
+
+    // The Gesture arm is the host's: the row gesture lives in the Edit workspace, which the script cannot see. The host
+    // gives the arm its step and reads the checks back through `report`.
+    void setGestureStep(std::function<void()> step) { gestureStep_ = std::move(step); }
+    void report(bool ok, const std::string& what) {
+        editLog_.push_back(std::string("gesture: ") + (ok ? "PASS " : "FAIL ") + what);
+        failedChecks_ += ok ? 0 : 1;
+    }
 
     // What the Edit arm did, in the order it did it, for the host to log on the way out. The whole
     // value of a scripted edit is the sentence it can print afterwards: "painted 23, undid to 0,
@@ -220,6 +234,7 @@ private:
     std::string midiNoteMapping_;
     std::string midiLearnParam_;
 
+    std::function<void()> gestureStep_;
     std::vector<std::string> editLog_;
     std::size_t sliceShotsBefore_ = 0;
     std::size_t editNodesBefore_ = 0;

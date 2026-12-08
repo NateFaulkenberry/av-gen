@@ -42,7 +42,7 @@ struct ArmName {
     std::string_view name;
     UiScriptArm arm;
 };
-constexpr std::array<ArmName, 23> kArms{{
+constexpr std::array<ArmName, 24> kArms{{
     {"hover", UiScriptArm::Hover},
     {"sliders", UiScriptArm::Sliders},
     {"panels", UiScriptArm::Panels},
@@ -66,6 +66,7 @@ constexpr std::array<ArmName, 23> kArms{{
     {"director-cancel", UiScriptArm::DirectorCancel},
     {"director-modify", UiScriptArm::DirectorModify},
     {"midi", UiScriptArm::Midi}, // ADR-1704: a capture arm; not in "all"
+    {"gesture", UiScriptArm::Gesture}, // ADR-2410: Edit's property-row drags; writes the project, not in "all"
 }};
 
 // Pushes a motion event as though the device had produced it. SDL routes it to the window under
@@ -139,7 +140,7 @@ std::optional<UiScriptArm> parseUiScript(std::string_view spec) {
     if (spec == "all") {
         UiScriptArm all = UiScriptArm::None;
         for (const ArmName& a : kArms) {
-            if (a.arm != UiScriptArm::Midi) { // it opens MIDI devices: never part of a benchmark
+            if (a.arm != UiScriptArm::Midi && a.arm != UiScriptArm::Gesture) { // MIDI opens devices and Gesture writes the project: never part of a benchmark
                 all = all | a.arm;
             }
         }
@@ -372,6 +373,10 @@ void UiScript::step(Engine& engine, ui::ControlPanel* panel, platform::Window& w
 
     if (has(arms_, UiScriptArm::Midi)) {
         stepMidi(engine, *panel, frame);
+    }
+
+    if (has(arms_, UiScriptArm::Gesture) && gestureStep_) {
+        gestureStep_();
     }
 
     if (has(arms_, UiScriptArm::Click)) {

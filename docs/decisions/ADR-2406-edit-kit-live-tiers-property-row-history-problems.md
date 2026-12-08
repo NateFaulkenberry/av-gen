@@ -30,5 +30,4 @@
    tokens wins); `ui/edit/problems_model.*` merges Validate, the open warnings and the last patch's findings, de-duplicated
    and ordered by severity, with Validate rows marked stale when the project has moved.
 
-None of it is wired: the views, the Go to hookup and the application hookups wait for the Edit workspace and for the
-Create stack's merge.
+None of it is wired by this ADR: ADR-2410 (the Edit workspace's frame) draws the History and Problems tabs and the rows.

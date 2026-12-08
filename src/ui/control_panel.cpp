@@ -220,7 +220,7 @@ void ControlPanel::drawAdvanced(app::Engine& engine, const FrameStats& stats, Im
 }
 
 void ControlPanel::drawInspectCanvas(app::Engine& engine, ImGuiID node,
-                                     const std::function<bool(const CanvasRect&)>& overlay) {
+                                     const std::function<bool(const CanvasRect&)>& overlay, const char* windowName) {
     const std::uint64_t shownTexture = projection.active ? 0 : canvasTexture;
     bool overChrome = false;
     // ADR-2363: a pinned render target is letterboxed at its own aspect here too, so a pick resolves to its pixel.
@@ -248,7 +248,7 @@ void ControlPanel::drawInspectCanvas(app::Engine& engine, ImGuiID node,
                 overChrome = overlay(image);
             }
         },
-        placement, 0, "Viewport###inspect.canvas");
+        placement, 0, windowName);
     if (overChrome) {
         canvas_.hovered = false;
     }
