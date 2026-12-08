@@ -1,0 +1,37 @@
+{
+  "turns": [
+    {
+      "text": "I'll have the art agent look at the scene's density and the engine agent build the obelisk and route the kick to it.",
+      "delegations": [
+        {
+          "id": "toolu_art_1",
+          "agent": "art",
+          "description": "Carve the obelisk and export parts",
+          "delayMs": 120,
+          "toolCalls": [
+            {"id": "a1", "name": "scene.get_summary", "arguments": {}},
+            {"id": "a2", "name": "parameter.get", "arguments": {"paths": ["scene/volumeDensity"]}}
+          ],
+          "text": "Two parts: body (matte basalt) and seams (emissive cyan). Preview attached."
+        },
+        {
+          "id": "toolu_eng_1",
+          "agent": "engine",
+          "description": "Place the obelisk at the origin and route the kick to its seams",
+          "delayMs": 120,
+          "toolCalls": [
+            {"id": "e1", "name": "scene.create_node", "arguments": {"name": "obelisk_body", "kind": "group"}},
+            {"id": "e2", "name": "scene.create_node", "arguments": {"name": "obelisk_seams", "kind": "group"}},
+            {"id": "e3", "name": "modulation.create",
+             "arguments": {"source": "audio.bass", "target": "scene/volumeDensity", "amount": 0.4}},
+            {"id": "e4", "name": "parameter.set", "arguments": {"path": "scene/volumeDensity", "value": 0.1}}
+          ],
+          "text": "Both nodes are in, and the bass now thickens the fog around them."
+        }
+      ]
+    },
+    {
+      "text": "The obelisk is in. The art agent carved the body and the glowing seams, and the engine agent placed both and routed the bass to the fog, so the room breathes with it."
+    }
+  ]
+}

@@ -34,6 +34,51 @@ bool endsWith(std::string_view s, std::string_view suffix) {
 
 } // namespace
 
+std::string actorAuthor(std::string_view role) {
+    if (role.empty() || role == "person") {
+        return {};
+    }
+    if (isOrchestratorRole(role)) {
+        return "Orchestrator";
+    }
+    if (role.find(':') != std::string_view::npos) {
+        return {}; // an outside client ("mcp:name"): the job feed's source names it
+    }
+    return agentAuthor(role);
+}
+
+std::vector<ResultCard> agentPreviewCards(const IterationLog& log, const std::filesystem::path& projectFolder,
+                                          const std::function<bool(const std::filesystem::path&)>& exists) {
+    std::vector<ResultCard> out;
+    for (const Iteration& it : log.iterations()) {
+        for (const DelegationView& d : delegationViews(it, log.messages())) {
+            for (const app::JournalProduced& p : d.produced) {
+                const std::filesystem::path rel(p.path);
+                if (rel.extension() != ".png" || rel.parent_path().filename() != "preview") {
+                    continue;
+                }
+                ResultCard c;
+                const std::filesystem::path abs = rel.is_absolute() ? rel : projectFolder / rel;
+                c.job = "agent:" + d.id + ":" + p.path;
+                c.title = rel.stem().string();
+                c.author = agentAuthor(d.agent);
+                c.actor = d.agent;
+                c.art = true;
+                c.at = it.at;
+                c.kind = ResultKind::Still;
+                c.image = abs.string();
+                c.imageHash = p.sha256;
+                c.present = exists ? exists(abs) : true;
+                c.current = true;
+                c.iteration = it.id;
+                c.n = it.n;
+                out.push_back(std::move(c));
+            }
+        }
+    }
+    return out;
+}
+
 std::vector<ResultCard> parseOutputs(const nlohmann::json& result) {
     std::vector<ResultCard> out;
     if (!result.is_object()) {
@@ -63,6 +108,11 @@ std::vector<ResultCard> parseOutputs(const nlohmann::json& result) {
             if (const auto r = prov->find("render"); r != prov->end() && r->is_object()) {
                 c.tier = str(*r, "tier");
                 c.history = str(*r, "history");
+            }
+            // ADR-2405/2420: who submitted the job, fixed by the engine when it was submitted.
+            if (const auto a = prov->find("actor"); a != prov->end() && a->is_object()) {
+                c.actor = str(*a, "role");
+                c.author = actorAuthor(c.actor);
             }
         }
         if (const auto cur = o.find("current"); cur != o.end() && cur->is_boolean()) {
@@ -153,7 +203,8 @@ std::optional<ResultFilter> filterFromName(std::string_view name) {
 
 std::vector<ResultGroup> groupResults(std::vector<ResultCard> cards, const std::vector<IterationWindow>& windows,
                                       ResultFilter filter, const std::map<std::string, std::string>& sources,
-                                      const std::map<std::string, ResultAttachment>& attached) {
+                                      const std::map<std::string, ResultAttachment>& attached,
+                                      const std::vector<ResultCard>& agentCards) {
     // Newest iteration first, then Other results.
     std::vector<ResultGroup> groups;
     for (auto w = windows.rbegin(); w != windows.rend(); ++w) {
@@ -187,7 +238,7 @@ std::vector<ResultGroup> groupResults(std::vector<ResultCard> cards, const std::
                 }
             }
         }
-        if (const auto s = sources.find(c.job); s != sources.end()) {
+        if (const auto s = sources.find(c.job); s != sources.end() && c.author.empty()) {
             c.author = s->second == "Assistant" ? std::string("Orchestrator") : s->second;
         }
         if (owner != nullptr) {
@@ -204,6 +255,15 @@ std::vector<ResultGroup> groupResults(std::vector<ResultCard> cards, const std::
             }
         } else {
             other.cards.push_back(std::move(c));
+        }
+    }
+    // ADR-2420: an agent's own previews, in the iteration that asked for them.
+    for (const ResultCard& a : agentCards) {
+        for (ResultGroup& g : groups) {
+            if (g.iteration == a.iteration && filter != ResultFilter::Clips) {
+                g.cards.push_back(a);
+                break;
+            }
         }
     }
     if (filter == ResultFilter::ThisIteration) {

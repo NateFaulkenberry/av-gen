@@ -149,6 +149,7 @@ private:
     void drawThread(float height);
     void drawRow(const ThreadRow& row, float width);
     void drawHeldCard(const ThreadRow& row, float width);
+    void drawDelegationRow(const ThreadRow& row, float width); // ADR-2420
     void nameIterationEdits();
     void drawComposer();
     void drawResults();
@@ -171,6 +172,10 @@ private:
     // Iterations whose edit in the history has been named "Iteration N: ..." (the Undo menu says which).
     std::set<std::string> labelled_;
     ThreadNotices notices_;
+    // ADR-2420: the delegation rows the person opened (by row key), and Details > Steps' agent filter ("" = All).
+    std::set<std::string> expanded_;
+    bool expandAll_ = false; // `--capture-ui-open create-expand`: a capture opens every delegation row
+    std::string stepsFilter_;
     std::deque<std::string> scriptedSends_;
     ResultFilter filter_ = ResultFilter::Everything;
     ResultViewer viewer_;

@@ -23,11 +23,13 @@
 //   {"v":1,"type":"review","iteration":"s-.../task-3","jobs":[{"moment":"chorus","time":62.5,"job":"s-.../job-4",
 //    "path":"renders/review/it3-chorus.png"}],"at":"..."}
 //   {"v":1,"type":"message","id":"s-.../task-3/p1","iteration":"s-.../task-3","role":"person","text":"...","at":"..."}
+//   {"v":1,"type":"delegation", ...}   (ADR-2420; see JournalDelegation)
 //
 // A `message` (ADR-2360, C0.3) is one row of the Create thread: what the person typed, or what the session returned
-// (the orchestrator's closing words), verbatim. `role` is "person" or "orchestrator"; `iteration` names the iteration
+// (the orchestrator's closing words), verbatim. `role` is "person", "orchestrator" or "agent" (an agent's closing words, with
+// `agent` and `delegation`; ADR-2420); `iteration` names the iteration
 // the message went with (a person's) or came from (the orchestrator's). Ids are `<iteration id>/p<k>` and
-// `<iteration id>/o`, so a message is written once per iteration and a restated one supersedes.
+// `<iteration id>/o` (an agent's: `<iteration id>/a/<tool_use id>`), so a message is written once per iteration and a restated one supersedes.
 //
 // A `note` (C1, ADR-2277 amendment) is a person's mark on the picture: a pin, a region or a moment, with its words, the
 // node it snapped to and the iteration it was made on. A later `note` record with the same id restates it (its text,
@@ -79,6 +81,9 @@ struct JournalOutcome {
     nlohmann::json affected;                 // transaction.affected (U-8): the engine's whole block, null when absent
     std::optional<std::uint64_t> tokensIn;
     std::optional<std::uint64_t> tokensOut;
+    // ADR-2420: per agent role ("avgen" = the orchestrator, "engine", "art"): {toolCalls, changedTargets, jobs,
+    // tokens{in,out,cached}, seconds}, copied from `ai::TaskOutcome::byAgent`. Null when the iteration ran without agents.
+    nlohmann::json byAgent;
     std::string at;
     nlohmann::json raw; // the record as written, unknown fields included
 };
@@ -101,12 +106,15 @@ struct JournalSession {
     std::string at;
 };
 
-// One row of the Create thread (C0.3): a person's message or the orchestrator's, verbatim.
+// One row of the Create thread (C0.3): a person's message, the orchestrator's or an agent's, verbatim. An agent's
+// (ADR-2420, `role` "agent") names the agent that said it (`agent`: "engine" or "art") and its delegation.
 struct JournalMessage {
     std::string id;
-    std::string iteration; // the iteration it went with (person) or came from (orchestrator); may be empty
-    std::string role;      // "person" or "orchestrator"
+    std::string iteration; // the iteration it went with (person) or came from (orchestrator, agent); may be empty
+    std::string role;      // "person", "orchestrator" or "agent"
     std::string text;
+    std::string agent;      // role "agent": the agent's role name
+    std::string delegation; // role "agent": the delegation's id (a `delegation` record's id)
     std::string at;
     nlohmann::json raw;
 };
@@ -189,13 +197,44 @@ struct JournalDecision {
     nlohmann::json raw;
 };
 
+// ADR-2420 (C2 Piece 4): a `delegation` record, one piece of work the orchestrator handed to an agent, as the control
+// plane's ledger reported it when the iteration ended (`ai::TaskOutcome::delegations`). Superseded by id like a message.
+//   {"v":1,"type":"delegation","id":"<iteration>/<toolu id>","iteration":"...","agent":"art","description":"...",
+//    "state":"completed","startedAt":2.5,"endedAt":44.1,"toolCalls":3,"tokens":18000,
+//    "produced":[{"path":"art/preview/obelisk.png","bytes":48213,"sha256":"..."}],"at":"..."}
+// `startedAt` and `endedAt` are seconds since the iteration began. `produced` is what the agent's calls wrote under the
+// project's `art/` folder (the art lane, Piece 3), paths relative to the project; it is empty until that lane reports.
+struct JournalProduced {
+    std::string path;
+    std::uint64_t bytes = 0;
+    std::string sha256;
+};
+struct JournalDelegation {
+    std::string id;
+    std::string iteration;
+    std::string agent;       // "engine" or "art" (an unknown role is kept as written)
+    std::string description; // the orchestrator's one-line brief
+    std::string state;       // "running", "completed", "failed", "stopped"
+    double startedAt = 0.0;
+    double endedAt = 0.0;
+    int toolCalls = 0;
+    std::uint64_t tokens = 0;
+    std::vector<JournalProduced> produced;
+    std::string at;
+    nlohmann::json raw;
+};
+// The delegation's own id (the Agent tool_use block's), i.e. `id` after the iteration's prefix.
+[[nodiscard]] std::string delegationToolUseId(const JournalDelegation& d);
+[[nodiscard]] std::string delegationJournalId(std::string_view iteration, std::string_view toolUseId);
+[[nodiscard]] bool knownDelegationState(std::string_view state);
+
 struct JournalReadReport {
     std::size_t lines = 0;          // non-empty lines seen
     std::size_t records = 0;        // records folded in
     std::size_t torn = 0;           // an unparseable LAST line with no newline: a write cut short
     std::size_t invalid = 0;        // an unparseable line elsewhere, or a known type missing its key fields
     std::size_t newerVersion = 0;   // "v" above kJournalVersion
-    std::size_t unknownType = 0;    // a type this build does not read (delegations, the review set: Phase C)
+    std::size_t unknownType = 0;    // a type this build does not read
     std::size_t orphanOutcomes = 0; // an outcome for an iteration the journal never started
     [[nodiscard]] std::size_t skipped() const { return torn + invalid + newerVersion + unknownType + orphanOutcomes; }
 };
@@ -207,6 +246,7 @@ struct JournalState {
     std::vector<JournalNote> notes;           // C1: the notes, in the order each id first appeared (deleted ones too)
     std::vector<JournalDecision> decisions;   // U-4: the closed decisions, in the order each id first appeared
     std::vector<JournalMessage> messages;     // C0.3: the thread's messages, in the order each id first appeared
+    std::vector<JournalDelegation> delegations; // ADR-2420: in the order each id first appeared
     std::optional<JournalReviewSet> reviewSet; // C1: the last `reviewset` record
     std::vector<JournalReview> reviews;        // C1: one per iteration, in the order each first appeared
     [[nodiscard]] int lastNumber() const;     // the highest `n`, 0 when none
@@ -232,6 +272,9 @@ struct JournalState {
 // iteration's request and outcome (state, summary, error, what changed), oldest first, at most `cap` bytes: the oldest
 // are dropped first. Plain text; never a credential (the journal holds none).
 [[nodiscard]] std::string journalPrimer(const JournalState& journal, std::size_t cap = 8000);
+
+[[nodiscard]] nlohmann::json delegationRecord(const JournalDelegation& delegation);
+[[nodiscard]] std::optional<JournalDelegation> parseDelegation(const nlohmann::json& record);
 
 [[nodiscard]] nlohmann::json decisionRecord(const JournalDecision& decision);
 [[nodiscard]] std::optional<JournalDecision> parseDecision(const nlohmann::json& record);

@@ -8,6 +8,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <ctime>
+#include <map>
 #include <set>
 
 namespace avgen::ui::workspace {
@@ -130,6 +131,7 @@ namespace {
 // One thing that happened in a task: the model's text, or a tool call with its started and finished records folded.
 struct LiveEvent {
     bool text = false;
+    bool delegation = false; // ADR-2420: an agent's row begins here (`call.delegation` is its id)
     std::string body; // text
     ai::Activity call;
     bool running = false;
@@ -137,12 +139,46 @@ struct LiveEvent {
     std::size_t index = 0; // the step's position in the task's list: stable, so it keys the row
 };
 
-std::vector<LiveEvent> liveEventsOf(const ai::AgentTask& task) {
+struct LiveEvents {
+    std::vector<LiveEvent> events;                          // the orchestrator's, with a marker where each delegation began
+    std::map<std::string, std::vector<LiveEvent>> delegated; // an agent's calls, by the delegation they belong to
+};
+
+LiveEvents liveEventsOf(const ai::AgentTask& task) {
     const std::vector<ai::Activity> steps = task.activities();
-    std::vector<LiveEvent> events;
+    LiveEvents all;
+    std::vector<LiveEvent>& events = all.events;
     for (std::size_t i = 0; i < steps.size(); ++i) {
         const ai::Activity& a = steps[i];
-        if ((a.kind == ai::ActivityKind::Plan && a.title == "Plan") || a.kind == ai::ActivityKind::ModelText) {
+        if (a.kind == ai::ActivityKind::DelegationStarted) {
+            LiveEvent e;
+            e.delegation = true;
+            e.call = a;
+            e.index = i;
+            events.push_back(std::move(e));
+        } else if (!a.delegation.empty() &&
+                   (a.kind == ai::ActivityKind::ToolStarted || a.kind == ai::ActivityKind::ToolCompleted ||
+                    a.kind == ai::ActivityKind::ToolFailed)) {
+            std::vector<LiveEvent>& mine = all.delegated[a.delegation];
+            if (a.kind == ai::ActivityKind::ToolStarted) {
+                LiveEvent e;
+                e.call = a;
+                e.running = true;
+                e.index = i;
+                mine.push_back(std::move(e));
+            } else {
+                for (LiveEvent& e : mine) {
+                    if (e.running && e.call.title == a.title) {
+                        e.running = false;
+                        e.failed = a.kind == ai::ActivityKind::ToolFailed;
+                        e.call.target = a.target.empty() ? e.call.target : a.target;
+                        e.call.mutates = a.mutates;
+                        e.call.durationMs = a.durationMs;
+                        break;
+                    }
+                }
+            }
+        } else if ((a.kind == ai::ActivityKind::Plan && a.title == "Plan") || a.kind == ai::ActivityKind::ModelText) {
             if (!trimmed(a.detail).empty()) {
                 LiveEvent e;
                 e.text = true;
@@ -158,7 +194,7 @@ std::vector<LiveEvent> liveEventsOf(const ai::AgentTask& task) {
             events.push_back(std::move(e));
         } else if (a.kind == ai::ActivityKind::ToolCompleted || a.kind == ai::ActivityKind::ToolFailed) {
             for (LiveEvent& e : events) {
-                if (!e.text && e.running && e.call.title == a.title) {
+                if (!e.text && !e.delegation && e.running && e.call.title == a.title) {
                     e.running = false;
                     e.failed = a.kind == ai::ActivityKind::ToolFailed;
                     e.call.target = a.target.empty() ? e.call.target : a.target;
@@ -169,7 +205,7 @@ std::vector<LiveEvent> liveEventsOf(const ai::AgentTask& task) {
             }
         }
     }
-    return events;
+    return all;
 }
 
 } // namespace
@@ -264,12 +300,21 @@ std::vector<ThreadRow> systemCards(const Iteration& it, const std::function<std:
         std::vector<std::string> applied;
         std::size_t calls = 0;
         if (it.task) {
-            for (const LiveEvent& e : liveEventsOf(*it.task)) {
-                if (!e.text && !e.running && !e.failed) {
+            const LiveEvents made = liveEventsOf(*it.task);
+            const auto count = [&](const LiveEvent& e) {
+                if (!e.text && !e.delegation && !e.running && !e.failed) {
                     ++calls;
                     if (e.call.mutates) {
                         applied.push_back(stepLine(e.call));
                     }
+                }
+            };
+            for (const LiveEvent& e : made.events) {
+                count(e);
+            }
+            for (const auto& [id, agentCalls] : made.delegated) { // what its agents had applied counts too (ADR-2420)
+                for (const LiveEvent& e : agentCalls) {
+                    count(e);
                 }
             }
         }
@@ -303,6 +348,111 @@ std::vector<ThreadRow> systemCards(const Iteration& it, const std::function<std:
 }
 
 
+std::string durationText(double seconds) {
+    const long total = static_cast<long>(std::max(0.0, seconds) + 0.5);
+    if (total < 60) {
+        return fmt::format("{} s", total);
+    }
+    return fmt::format("{} min {} s", total / 60, total % 60);
+}
+
+std::string tokensText(std::uint64_t tokens) {
+    if (tokens >= 10000) {
+        return fmt::format("{:.0f}k tokens", static_cast<double>(tokens) / 1000.0);
+    }
+    if (tokens >= 1000) {
+        return fmt::format("{:.1f}k tokens", static_cast<double>(tokens) / 1000.0);
+    }
+    return fmt::format("{} tokens", tokens);
+}
+
+namespace {
+
+// The row of one delegation. `calls` are its steps (empty for an iteration read from the journal), `now` the iteration's
+// elapsed seconds (a running delegation counts from its start).
+ThreadRow delegationRow(const Iteration& it, const DelegationView& v, const std::vector<LiveEvent>& calls, double now) {
+    ThreadRow r;
+    r.kind = ThreadRowKind::Delegation;
+    r.key = it.id + "/deleg/" + v.toolUseId;
+    r.iteration = it.id;
+    r.n = it.n;
+    DelegationCard& c = r.delegation;
+    c.agent = v.agent;
+    c.chip = agentChip(v.agent);
+    c.description = v.description.empty() ? "Work for the " + agentLabel(v.agent) + " agent" : v.description;
+    c.running = v.running();
+    const bool back = rolledBack(it);
+    const std::optional<ai::TaskHold> hold = it.task && !it.task->finished() ? it.task->hold() : std::nullopt;
+    const double seconds = v.running() ? now - v.startedAt : v.endedAt - v.startedAt;
+    std::string step;
+    for (auto e = calls.rbegin(); e != calls.rend(); ++e) {
+        if (e->running) {
+            step = e->call.detail.empty() ? e->call.title : e->call.detail;
+            break;
+        }
+    }
+    if (v.running()) {
+        if (hold) {
+            c.state = "held";
+            c.headline = hold->reason == ai::TaskHold::Reason::Decision ? "Held: decision" : "Held: show";
+        } else {
+            c.state = "working";
+            c.headline = "Working";
+            if (!step.empty()) {
+                c.headline += " \xc2\xb7 " + step;
+            }
+            c.headline += " \xc2\xb7 " + durationText(seconds);
+        }
+    } else if (v.state == "failed") {
+        c.state = "failed";
+        c.headline = "Failed \xc2\xb7 " + durationText(seconds);
+    } else if (v.state == "stopped" || back) {
+        c.state = back ? "rolledback" : "stopped";
+        c.headline = std::string(back ? "Rolled back" : "Stopped") + " \xc2\xb7 " + durationText(seconds);
+    } else {
+        c.state = "done";
+        c.headline = "Done \xc2\xb7 " + durationText(seconds);
+    }
+    std::string stats = fmt::format("{} call{}", v.toolCalls, v.toolCalls == 1 ? "" : "s");
+    if (!v.produced.empty()) {
+        stats += fmt::format(" \xc2\xb7 {} file{}{}", v.produced.size(), v.produced.size() == 1 ? "" : "s",
+                             v.running() ? " so far" : "");
+    }
+    if (v.tokens > 0) {
+        stats += " \xc2\xb7 " + tokensText(v.tokens);
+    }
+    c.stats = stats;
+    const std::size_t from = calls.size() > kVisibleSteps ? calls.size() - kVisibleSteps : 0;
+    c.earlier = from;
+    for (std::size_t k = from; k < calls.size(); ++k) {
+        DelegationStep s;
+        s.title = calls[k].call.detail.empty() ? calls[k].call.title : calls[k].call.detail;
+        s.target = calls[k].call.target;
+        s.running = calls[k].running;
+        s.failed = calls[k].failed;
+        s.undone = back && calls[k].call.mutates && !calls[k].failed && !calls[k].running;
+        c.steps.push_back(std::move(s));
+    }
+    for (const app::JournalProduced& p : v.produced) {
+        c.produced.push_back(p.path);
+    }
+    c.closing = v.summary;
+    return r;
+}
+
+} // namespace
+
+std::vector<ThreadRow> delegationRows(const Iteration& it, const std::vector<app::JournalMessage>& messages) {
+    std::vector<ThreadRow> out;
+    if (it.task) {
+        return out;
+    }
+    for (const DelegationView& v : delegationViews(it, messages)) {
+        out.push_back(delegationRow(it, v, {}, 0.0));
+    }
+    return out;
+}
+
 std::vector<ThreadRow> liveRows(const Iteration& it, std::string_view finalText, bool* closingShown) {
     if (closingShown != nullptr) {
         *closingShown = false;
@@ -312,7 +462,10 @@ std::vector<ThreadRow> liveRows(const Iteration& it, std::string_view finalText,
         return out;
     }
     const bool back = rolledBack(it);
-    std::vector<LiveEvent> events = liveEventsOf(*it.task);
+    LiveEvents all = liveEventsOf(*it.task);
+    std::vector<LiveEvent>& events = all.events;
+    const std::vector<DelegationView> views = delegationViews(it);
+    const double elapsed = it.task->elapsedSeconds();
     // The closing message is the journal's: when the last text block IS it, that block stands for it (the thread leaves
     // the journal's copy out), in the place it was said, so the same words are never shown twice.
     const std::string closing = trimmed(finalText);
@@ -327,6 +480,17 @@ std::vector<ThreadRow> liveRows(const Iteration& it, std::string_view finalText,
     // Pass 2: rows. A long run of calls keeps its newest `kVisibleSteps` and says how many it folded.
     std::size_t i = 0;
     while (i < events.size()) {
+        if (events[i].delegation) {
+            // ADR-2420: the agent's row, where the hand-off happened. Its calls are inside it, not in the thread.
+            const std::string& id = events[i].call.delegation;
+            const auto v = std::find_if(views.begin(), views.end(), [&](const DelegationView& d) { return d.toolUseId == id; });
+            if (v != views.end()) {
+                const auto calls = all.delegated.find(id);
+                out.push_back(delegationRow(it, *v, calls != all.delegated.end() ? calls->second : std::vector<LiveEvent>{}, elapsed));
+            }
+            ++i;
+            continue;
+        }
         if (events[i].text) {
             ThreadRow r;
             r.kind = ThreadRowKind::Orchestrator;
@@ -339,7 +503,7 @@ std::vector<ThreadRow> liveRows(const Iteration& it, std::string_view finalText,
             continue;
         }
         std::size_t j = i;
-        while (j < events.size() && !events[j].text) {
+        while (j < events.size() && !events[j].text && !events[j].delegation) {
             ++j;
         }
         const std::size_t run = j - i;
@@ -377,14 +541,37 @@ std::vector<ThreadRow> liveRows(const Iteration& it, std::string_view finalText,
         r.n = it.n;
         std::string now = "Waiting for the model";
         for (std::size_t k = events.size(); k-- > 0;) {
-            if (!events[k].text && events[k].running) {
+            if (!events[k].text && !events[k].delegation && events[k].running) {
                 now = stepLine(events[k].call);
                 break;
             }
         }
+        // ADR-2420: while agents run, the line names them ("Art: blender run \xc2\xb7 Engine: ...") and counts them.
+        std::string who;
+        int agents = 0;
+        for (const DelegationView& v : views) {
+            if (!v.running()) {
+                continue;
+            }
+            ++agents;
+            std::string step;
+            if (const auto calls = all.delegated.find(v.toolUseId); calls != all.delegated.end()) {
+                for (auto e = calls->second.rbegin(); e != calls->second.rend(); ++e) {
+                    if (e->running) {
+                        step = stepLine(e->call);
+                        break;
+                    }
+                }
+            }
+            who += (who.empty() ? "" : " \xc2\xb7 ") + agentLabel(v.agent) + ": " + (step.empty() ? "working" : step);
+        }
+        if (agents > 0) {
+            now = who;
+        }
         const int calls = it.task->toolCallsSoFar();
-        r.text = fmt::format("Working: {} ({} step{}, {:.0f} s)", now, calls, calls == 1 ? "" : "s",
-                             it.task->elapsedSeconds());
+        r.text = agents > 0 ? fmt::format("Working: {} ({} agent{}, {} step{}, {:.0f} s)", now, agents,
+                                          agents == 1 ? "" : "s", calls, calls == 1 ? "" : "s", elapsed)
+                            : fmt::format("Working: {} ({} step{}, {:.0f} s)", now, calls, calls == 1 ? "" : "s", elapsed);
         out.push_back(std::move(r));
     }
     return out;
@@ -464,6 +651,16 @@ std::vector<ThreadRow> buildThread(const ThreadInputs& in) {
             for (ThreadRow& live : liveRows(it, closing, &closingShown)) {
                 rows.push_back(std::move(live));
             }
+            // An iteration read from the journal has no live task: its agents' work is a folded row each.
+            std::vector<app::JournalMessage> agentMessages;
+            for (const app::JournalMessage& m : messages) {
+                if (m.iteration == it.id && m.role == "agent") {
+                    agentMessages.push_back(m);
+                }
+            }
+            for (ThreadRow& d : delegationRows(it, agentMessages)) {
+                rows.push_back(std::move(d));
+            }
         }
         for (ThreadRow& card : systemCards(it, in.accountLabel)) {
             rows.push_back(std::move(card));
@@ -490,9 +687,10 @@ std::vector<ThreadRow> buildThread(const ThreadInputs& in) {
             }
         }
     }
-    // Messages for no iteration this log knows (an iteration record lost to a torn line), by time, at the end.
+    // Messages for no iteration this log knows (an iteration record lost to a torn line), by time, at the end. An agent's
+    // words belong to its delegation's row, never alone.
     for (const app::JournalMessage& m : messages) {
-        if (!placed.contains(m.id)) {
+        if (m.role != "agent" && !placed.contains(m.id)) {
             rows.push_back(messageRow(m, 0));
         }
     }
@@ -656,6 +854,28 @@ HeaderState headerFor(const HeaderFacts& f) {
         h.role = ChipRole::Agent;
         h.agents = "Orchestrator working";
         h.activity = "Starting...";
+        std::string who;
+        if (it.task) {
+            // ADR-2420 (plan 5.2): while agents run, the header names each one and what it is doing.
+            const LiveEvents all = liveEventsOf(*it.task);
+            for (const DelegationView& v : delegationViews(it)) {
+                if (!v.running()) {
+                    continue;
+                }
+                std::string step;
+                if (const auto calls = all.delegated.find(v.toolUseId); calls != all.delegated.end()) {
+                    for (auto e = calls->second.rbegin(); e != calls->second.rend(); ++e) {
+                        if (e->running) {
+                            step = e->call.detail.empty() ? e->call.title : e->call.detail;
+                            break;
+                        }
+                    }
+                }
+                who += (who.empty() ? "" : " \xc2\xb7 ") + agentLabel(v.agent) + ": " +
+                       (step.empty() ? std::string("working") : step) + " " +
+                       durationText(it.task->elapsedSeconds() - v.startedAt);
+            }
+        }
         if (it.task) {
             const std::vector<ai::Activity> steps = visibleSteps(it.task->activities());
             for (auto a = steps.rbegin(); a != steps.rend(); ++a) {
@@ -670,6 +890,10 @@ HeaderState headerFor(const HeaderFacts& f) {
                     break;
                 }
             }
+        }
+        if (!who.empty()) {
+            h.activity = who;
+            h.agents.clear();
         }
         break;
     }
@@ -865,6 +1089,21 @@ std::string conversationText(const std::vector<ThreadRow>& rows) {
         case ThreadRowKind::Working: out += "[" + row.text + "]"; break;
         case ThreadRowKind::Decision: out += "[" + row.text + "]"; break;
         case ThreadRowKind::Held: out += "[" + row.title + ": " + row.text + "]"; break;
+        case ThreadRowKind::Delegation: {
+            const DelegationCard& d = row.delegation;
+            out += agentLabel(d.agent) + " agent: " + d.description + " (" + d.headline + "; " + d.stats + ")";
+            for (const DelegationStep& s : d.steps) {
+                out += "\n  - " + s.title + (s.target.empty() ? "" : ": " + s.target) +
+                       (s.failed ? " (failed)" : s.undone ? " (rolled back)" : "");
+            }
+            for (const std::string& f : d.produced) {
+                out += "\n  + " + f;
+            }
+            if (!d.closing.empty()) {
+                out += "\n  " + agentLabel(d.agent) + " agent: " + d.closing;
+            }
+            break;
+        }
         }
     }
     return out;

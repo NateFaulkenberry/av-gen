@@ -107,6 +107,7 @@ struct Iteration {
     std::shared_ptr<ai::AgentTask> task; // this run's task; null for an iteration read from the journal
     std::optional<app::JournalOutcome> outcome; // read from the journal, or written by this run
     std::vector<app::JournalDecision> decisions; // closed decisions read from the journal (an iteration of an earlier run)
+    std::vector<app::JournalDelegation> delegations; // ADR-2420: the agents' work read from the journal (an earlier run)
     std::string account; // the Claude account it started on (this run only; "" when unknown)
     [[nodiscard]] bool live() const { return task != nullptr; }
 };
@@ -114,8 +115,47 @@ struct Iteration {
 // The journal's message ids: `<iteration>/p<k>` (the person's k-th, from 1) and `<iteration>/o` (the orchestrator's).
 [[nodiscard]] std::string personMessageId(std::string_view iteration, std::size_t k);
 [[nodiscard]] std::string orchestratorMessageId(std::string_view iteration);
+// An agent's closing message: `<iteration>/a/<tool_use id>` (ADR-2420).
+[[nodiscard]] std::string agentMessageId(std::string_view iteration, std::string_view toolUseId);
 // The prompt a turn sends for the person's messages: each verbatim, separated by a blank line.
 [[nodiscard]] std::string joinMessages(const std::vector<std::string>& messages);
+
+// ---- agents (ADR-2420, C2 Piece 4) ----------------------------------------------------------------------------------
+
+// The orchestrator's role name in the stream, the outcome's `byAgent` and an actor ("avgen"); the journal's own word for
+// it is "orchestrator". Neither is a delegation.
+[[nodiscard]] bool isOrchestratorRole(std::string_view role);
+// "Orchestrator", "Engine", "Art"; an unknown role is capitalised as written. "" is the orchestrator.
+[[nodiscard]] std::string agentLabel(std::string_view role);
+// The chip word: "ORCH", "ENGINE", "ART" (a role the build does not know: upper-cased).
+[[nodiscard]] std::string agentChip(std::string_view role);
+// "Orchestrator", "Engine agent", "Art agent": how a result card names who made it.
+[[nodiscard]] std::string agentAuthor(std::string_view role);
+
+// One delegation as the thread shows it, whichever way it was learned: from the live task's activities (running),
+// from the control plane's outcome (finished this run) or from the journal (an earlier run). Every value is copied.
+struct DelegationView {
+    std::string id;        // the journal's id: `<iteration id>/<tool_use id>`
+    std::string toolUseId; // the stream's id, which the task's activities carry
+    std::string agent;     // "engine" or "art"
+    std::string description;
+    std::string state;     // "running", "completed", "failed", "stopped"
+    double startedAt = 0.0; // seconds since the iteration began
+    double endedAt = 0.0;   // 0 while running
+    int toolCalls = 0;
+    std::uint64_t tokens = 0;
+    std::vector<app::JournalProduced> produced;
+    std::string summary;   // the agent's closing words
+    [[nodiscard]] bool running() const { return state == "running"; }
+};
+// The iteration's delegations, in the order they began. `agentMessages` (the journal's `role: "agent"` messages) supply
+// the closing words of an iteration read from the journal.
+[[nodiscard]] std::vector<DelegationView> delegationViews(const Iteration& it,
+                                                          const std::vector<app::JournalMessage>& agentMessages = {});
+// The journal's record of one view, and the agent's closing message, for `IterationLog::sync` and the tests.
+[[nodiscard]] app::JournalDelegation delegationOf(const DelegationView& view, std::string_view iteration, std::string at);
+// What one call's activity says about its agent: the role (empty: the orchestrator).
+[[nodiscard]] std::string activityAgent(const ai::Activity& a);
 
 class IterationLog {
 public:
@@ -209,6 +249,16 @@ void nameIterationEdits(const IterationLog& log, EditHistory& history, std::set<
 
 // The transcript behind Details > Steps: every activity except the bookkeeping (state changes, the start line).
 [[nodiscard]] std::vector<ai::Activity> visibleSteps(const std::vector<ai::Activity>& activities);
+
+// ADR-2420: the Steps filter. A step belongs to the agent whose connection made it (`Activity::agent`); an iteration with
+// no delegation offers no filter. `role` is "" for All, "avgen" for the orchestrator, or a delegated role.
+struct StepFilterChip {
+    std::string role;  // "" = All
+    std::string label; // "All", "Orchestrator", "Art"
+    std::size_t count = 0;
+};
+[[nodiscard]] std::vector<StepFilterChip> stepFilterChips(const std::vector<ai::Activity>& steps);
+[[nodiscard]] std::vector<ai::Activity> filterSteps(const std::vector<ai::Activity>& steps, std::string_view role);
 
 // Where the journal stands, in one line under the thread ("" when it is being written normally).
 struct JournalFacts {
