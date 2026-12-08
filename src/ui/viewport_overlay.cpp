@@ -1,6 +1,7 @@
 #include "ui/viewport_overlay.hpp"
 
 #include "ui/style.hpp"
+#include "ui/theme.hpp"
 #include "ui/ui_logic.hpp"
 
 #include "entity/nav_grid.hpp"
@@ -651,9 +652,9 @@ void drawViewportOverlay(const WorldEditor& editor, const scene::Camera& camera,
         const ImVec2 text = ImGui::CalcTextSize(visuals.notice.c_str());
         const ImVec2 lo(canvas.x + 12.0f, canvas.y + 12.0f);
         const ImVec2 hi(lo.x + text.x + 14.0f, lo.y + text.y + 10.0f);
-        painter.list->AddRectFilled(lo, hi, IM_COL32(40, 22, 18, 235), 4.0f);
-        painter.list->AddRect(lo, hi, IM_COL32(230, 150, 90, 255), 4.0f);
-        painter.list->AddText(ImVec2(lo.x + 7.0f, lo.y + 5.0f), IM_COL32(250, 232, 215, 255), visuals.notice.c_str());
+        painter.list->AddRectFilled(lo, hi, palette().panel, 4.0f);
+        painter.list->AddRect(lo, hi, palette().warning, 4.0f);
+        painter.list->AddText(ImVec2(lo.x + 7.0f, lo.y + 5.0f), palette().text, visuals.notice.c_str());
     }
 
     // ---- the drag box ----
