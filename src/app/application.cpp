@@ -4579,9 +4579,6 @@ void Application::resetProjectViewState(rendering::DebugViewOptions overlays, bo
         perfRecord_ = LiveProfileRecord{};
     }
     edits_.clearHistory();
-    // ADR-1106: an Undo of "apply the optimizer's settings" restores the PREVIOUS project's live block. Applied to
-    // this one it would write another scene's ceilings into it.
-    optimizationUndo_.reset();
     viewportPickPending_ = false;
     viewportGesture_ = ViewportGesture::None;
     // Camera ids are per composition and small integers, so "look through camera 2" would look through a different

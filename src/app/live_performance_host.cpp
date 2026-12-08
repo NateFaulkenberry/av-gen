@@ -10,6 +10,8 @@
 #include "gpu/resource_stats.hpp"
 #include "rendering/scene_renderer.hpp"
 #include "ui/control_panel.hpp"
+#include "ui/session/session_client.hpp"
+#include "ui/session/tool_ids.gen.hpp"
 
 #include <fmt/format.h>
 
@@ -159,30 +161,30 @@ void Application::wireLivePerformancePanel() {
             panel_->optimizationStatus = "Nothing was ticked; nothing changed.";
             return;
         }
-        LiveProjectSettings next = engine_->liveSettings();
-        optimizationUndo_ = next;
-        LiveQualityRung ceiling = next.overrides.value_or(LiveQualityRung{});
-        std::string applied;
-        for (const std::string& lever : levers) {
-            if (applyLeverToCeiling(ceiling, lever)) {
+        // F-9 (ADR-2415): through the operator's Session, so the write is one entry of the one history (Edit > Undo).
+        if (operatorClient_ == nullptr) {
+            panel_->optimizationStatus = "Nothing changed: the project is not open for editing.";
+            return;
+        }
+        ui::session::CallSpec spec;
+        spec.route = ui::session::Route::Inline;
+        spec.onDone = [this, levers](const api::CallResult& r) {
+            if (!r.success) {
+                panel_->optimizationStatus =
+                    "Nothing changed: " + (r.error ? r.error->message : std::string("the change was refused."));
+                return;
+            }
+            std::string applied;
+            for (const std::string& lever : levers) {
                 applied += (applied.empty() ? "" : ", ") + lever;
             }
-        }
-        next.overrides = ceiling;
-        engine_->setLiveSettings(next);
-        panel_->canUndoOptimization = true;
-        panel_->optimizationStatus =
-            "Applied to this project's live limits: " + applied +
-            ". The scene is unchanged; save the project to keep them, or Undo optimization to put them back.";
-        log::info("optimize: applied {} -> live.overrides {}", applied, ceilingJsonText(ceiling));
-    };
-    panel_->onUndoOptimization = [this] {
-        if (optimizationUndo_) {
-            engine_->setLiveSettings(*optimizationUndo_);
-            optimizationUndo_.reset();
-            panel_->canUndoOptimization = false;
-            panel_->optimizationStatus = "The live limits are back as they were.";
-        }
+            panel_->optimizationStatus = "Applied to this project's live limits: " + applied +
+                                         ". The scene is unchanged; save the project to keep them, or choose Undo "
+                                         "in the Edit menu to put them back.";
+            log::info("optimize: applied {}", applied);
+        };
+        (void)operatorClient_->call(ui::session::tool::performance_set_live_quality,
+                                    nlohmann::json{{"applyLevers", levers}}, std::move(spec));
     };
     panel_->onSetLiveProfile = [this](int profile) {
         LiveProjectSettings next = engine_->liveSettings();

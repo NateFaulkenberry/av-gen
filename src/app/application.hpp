@@ -475,7 +475,6 @@ private:
     std::deque<rendering::RenderStats> perfStats_;
     std::uint64_t perfFramesSeen_ = 0;
     LiveProfileRecord perfRecord_;
-    std::optional<LiveProjectSettings> optimizationUndo_;
     // ADR-1090: the profile's output size for the projection window, in points (never written to the settings file).
     std::uint32_t projectionWidthOverride_ = 0, projectionHeightOverride_ = 0;
     void loadAudio(const std::filesystem::path& path);
