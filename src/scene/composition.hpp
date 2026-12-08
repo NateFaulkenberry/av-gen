@@ -2190,6 +2190,8 @@ private:
         params::Parameter<float>* lag = nullptr;
         params::Parameter<glm::vec3>* lookTarget = nullptr;
         params::Parameter<float>* speedScale = nullptr; // ADR-2225 amendment: multiplies the navigated group's cruise speeds
+        params::Parameter<float>* gather = nullptr;     // ...moves its goals toward the command's destination (0..1)
+        params::Parameter<float>* density = nullptr;    // ...scales its slots' spacing (0.5..2)
     };
     std::vector<CrowdParams> crowds_;
     void registerCrowdParameters(params::ParameterSet& params);

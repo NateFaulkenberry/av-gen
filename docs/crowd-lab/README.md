@@ -103,7 +103,7 @@ The crowd block can ask for a navigation mesh instead of the terrain's grid:
 
 ## Crowd parameters (ADR-2225 amendment)
 
-Each crowd name has parameters `crowds/<group>/...`. `look`, `sway`, `lag` and `lookTarget` pose the members (ADR-2117). `speedScale` (0.5 to 1.5, snapped to 0.05) multiplies the group's cruise speeds, and steers the simulation: offline it is the base plus the timeline's tracks sampled on the 1/60 grid, so a seek equals a play. A route whose chain integrates onto one is refused at bind, with a message; a smoothing route is not. `tests/unit/test_crowd_params.cpp`.
+Each crowd name has parameters `crowds/<group>/...`. `look`, `sway`, `lag` and `lookTarget` pose the members (ADR-2117). `speedScale` (0.5 to 1.5, snapped to 0.05) multiplies the group's cruise speeds, and steers the simulation: offline it is the base plus the timeline's tracks sampled on the 1/60 grid, so a seek equals a play. `gather` (0 to 1) draws a goal toward the command's destination and `density` (0.5 to 2) scales the spacing of slots; both are read when a goal is set (a formation's spacing every step). Routes onto them are recorded over the song by the engine's one route record, so they are exact on a seek. A route whose chain integrates onto one is refused at bind, with a message; a smoothing route is not. `tests/unit/test_crowd_params.cpp`.
 
 ## The crowd block
 
