@@ -194,8 +194,10 @@ void registerSessionTools(ai::ToolRegistry& registry) {
                                                  {"document", "values"})},
                         {"parameters", schema::array(schema::string("Canonical parameter path"),
                                                      "scope values: the parameters it holds (required there)")}}),
-        ai::withLive(sessionAnnotations(false), ai::LiveShow::Paused,
-                     "opening a gesture snapshots the whole document"),
+        // ADR-2418: a document gesture snapshots the whole document; a values gesture (ADR-2409) holds a few numbers.
+        ai::withLiveWhen(ai::withLive(sessionAnnotations(false), ai::LiveShow::Paused,
+                                      "opening a gesture snapshots the whole document"),
+                         "scope", "values", ai::LiveShow::Safe),
         transactionOutput(),
         [](const json& args, ai::ToolContext& ctx) -> ai::ToolResult {
             Session* session = ctx.session();

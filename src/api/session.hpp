@@ -33,7 +33,7 @@
 // Live policy (owner decision 3): a `HostPolicy::Live` session whose host reports a show running refuses
 // a client other than the person's operator session (`exemptFromLivePolicy`; the assistant is under the policy, E5) with `Busy` for
 // every tool whose catalogue `liveShow` tier (ADR-2411) is not `safe`: `paused` (an edit that snapshots the document
-// until E40) and `never` (structural, job, project, seek, import, whole-document reads). Reads stay available.
+// until a values-only gesture, ADR-2418) and `never` (structural, job, project, seek, import, whole-document reads). Reads stay available.
 //
 // Jobs (ADR-2159, S6): the session owns the job RECORDS (`jobs()`, a thread-safe table) and a scratch directory for
 // the project snapshots renders load; the host owns the GPU work (`Host::submitJob`). `job.wait` blocks the CALLER

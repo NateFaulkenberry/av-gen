@@ -13,7 +13,7 @@ const char* gateStateName(GateState s) {
     return "enabled";
 }
 
-Gate gateFor(const ToolFacts& facts, const std::optional<BusyMark>& lastBusy, const std::optional<Gate>& overlay) {
+Gate gateFor(const ToolFacts& facts, const std::optional<BusyMark>& lastBusy, const std::optional<Gate>& show) {
     if (!facts.supported) {
         return Gate{GateState::Hidden, "not in this build", {}};
     }
@@ -25,8 +25,8 @@ Gate gateFor(const ToolFacts& facts, const std::optional<BusyMark>& lastBusy, co
         return Gate{GateState::Disabled,
                     facts.unavailableReason.empty() ? "not available right now" : facts.unavailableReason, {}};
     }
-    if (overlay && !overlay->enabled()) {
-        return *overlay;
+    if (show && !show->enabled()) {
+        return *show;
     }
     if (lastBusy) {
         return Gate{GateState::Busy, lastBusy->reason, lastBusy->retry};

@@ -33,6 +33,24 @@ const char* execEnumerator(const std::string& cls) {
     throw std::runtime_error("tool catalogue: unknown execution class '" + cls + "'");
 }
 
+const char* tierEnumerator(const std::string& tier) {
+    if (tier == "safe") return "Safe";
+    if (tier == "paused") return "Paused";
+    if (tier == "never") return "Never";
+    throw std::runtime_error("tool catalogue: unknown liveShow tier '" + tier + "'");
+}
+
+std::string quoted(const std::string& s) {
+    std::string out = "\"";
+    for (const char c : s) {
+        if (c == '"' || c == '\\') {
+            out += '\\';
+        }
+        out += c;
+    }
+    return out + "\"";
+}
+
 bool flag(const json& annotations, const char* key) {
     const auto it = annotations.find(key);
     return it != annotations.end() && it->is_boolean() && it->get<bool>();
@@ -78,7 +96,25 @@ std::string renderToolIdsHeader(const json& catalogue) {
         if (t.contains("outputSchema")) {
             line += ", .hasOutputSchema = true";
         }
-        line += ", .since = " + std::to_string(t.at("since").get<int>()) + "};\n";
+        line += ", .since = " + std::to_string(t.at("since").get<int>());
+        // ADR-2418 (F-12): the show tier, from the catalogue. Safe is the default and is not written.
+        const std::string tier = a.at("liveShow").get<std::string>();
+        if (tier != "safe") {
+            line += std::string(", .liveShow = LiveTier::") + tierEnumerator(tier) + ", .liveShowWhy = " +
+                    quoted(a.value("liveShowWhy", std::string{}));
+        }
+        if (const auto when = a.find("liveShowWhen"); when != a.end()) {
+            if (when->size() != 1 || !when->front().at("equals").is_string()) {
+                throw std::runtime_error("tool catalogue: '" + name +
+                                         "' has a liveShowWhen the UI cannot read (one string clause)");
+            }
+            const json& c = when->front();
+            line += ", .liveWhen = {.argument = " + quoted(c.at("argument").get<std::string>()) + ", .equals = " +
+                    quoted(c.at("equals").get<std::string>()) + ", .tier = LiveTier::" +
+                    tierEnumerator(c.at("liveShow").get<std::string>()) + ", .why = " +
+                    quoted(c.value("liveShowWhy", std::string{})) + "}";
+        }
+        line += "};\n";
         out += line;
         all += (all.empty() ? "    " : ",\n    ") + id;
     }

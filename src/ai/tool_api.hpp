@@ -109,7 +109,8 @@ enum class ExecutionClass : std::uint8_t { Read, Instant, Rebind, Structural, Se
 
 // ADR-2411 (E6): what a tool does to a running show, decided per tool and published in the catalogue. `Safe` never
 // stalls a frame (reads, play and pause, closing a gesture, cancelling a job). `Paused` changes the picture and costs a
-// whole-document snapshot at the start of a gesture until E40 lands, so a live host refuses it while a show runs.
+// whole-document snapshot at the start of a gesture, so a live host refuses it while a show runs. A tool's tier may
+// depend on one argument (`LiveShowWhen`, ADR-2418): a values-only gesture (ADR-2409, E40) is Safe.
 // `Never` is structural, job, project-lifecycle, seek, import, or serialises the whole document. A refused call is
 // never queued. Every tool states one; there is no derived default (tests/unit/test_api_live_policy.cpp sweeps them).
 enum class LiveShow : std::uint8_t { Safe, Paused, Never };
@@ -126,6 +127,20 @@ inline constexpr std::string_view kToolPermissions[] = {"read", "write", "subpro
 // "available" per tool from what is actually installed, rather than inferring it from "supported".
 inline constexpr std::string_view kToolRequirements[] = {"composition", "performance", "recording", "watch",
                                                          "evaluation",  "profile",     "viewport"}; // ADR-2204
+// ADR-2418: one per-argument override of a tool's show tier ("safe when scope is values"). `why` is empty for Safe.
+struct LiveShowWhen {
+    std::string argument;
+    nlohmann::json equals;
+    LiveShow tier = LiveShow::Never;
+    std::string why;
+};
+
+// The tier one call has, and the words that say why it is held back (empty for Safe).
+struct LiveShowVerdict {
+    LiveShow tier = LiveShow::Never;
+    std::string why;
+};
+
 struct ToolAnnotations {
     bool readOnly = false;
     bool mutatesProject = false;
@@ -160,10 +175,16 @@ struct ToolAnnotations {
     // is not Safe is held back, in the words a person reads in the refusal.
     std::optional<LiveShow> liveShow;
     std::string liveShowWhy;
+    // ADR-2418: a tier chosen by an argument. The first clause whose `argument` equals `equals` replaces `liveShow` for
+    // that call (`liveShowFor`). A tool with no clause has one tier for every call.
+    std::vector<LiveShowWhen> liveShowWhen;
     std::vector<std::string> permissions; // from kToolPermissions; empty: none beyond calling
     std::vector<std::string> requirements; // from kToolRequirements; empty: works in any host (ADR-2153)
 
     [[nodiscard]] ExecutionClass effectiveExecutionClass() const;
+    // ADR-2418: the tier of one call. `args` may be null (a tier decided before the arguments are known): then the
+    // tool's own tier. A tool nobody classified is `Never`.
+    [[nodiscard]] LiveShowVerdict liveShowFor(const nlohmann::json* args) const;
     [[nodiscard]] nlohmann::json toJson() const;
 };
 
@@ -180,6 +201,14 @@ inline constexpr std::string_view kLiveWhyWholeDocument = "it serialises the who
 [[nodiscard]] inline ToolAnnotations withLive(ToolAnnotations a, LiveShow tier, std::string_view why = {}) {
     a.liveShow = tier;
     a.liveShowWhy = std::string(why);
+    return a;
+}
+
+// A copy of `a` that is `tier` for a call whose argument `argument` equals `equals` (ADR-2418). `why` is required for
+// Paused and Never, and empty for Safe.
+[[nodiscard]] inline ToolAnnotations withLiveWhen(ToolAnnotations a, std::string argument, nlohmann::json equals,
+                                                  LiveShow tier, std::string_view why = {}) {
+    a.liveShowWhen.push_back(LiveShowWhen{std::move(argument), std::move(equals), tier, std::string(why)});
     return a;
 }
 

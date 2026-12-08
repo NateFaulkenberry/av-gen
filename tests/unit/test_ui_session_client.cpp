@@ -5,12 +5,12 @@
 // that run out of order when the budget runs out, a refused call retried every frame, a cache that re-reads a steady
 // project, and a jobs list that misses one table. The operator session and gestures: test_ui_operator_session.cpp.
 
+#include "api/describe.hpp"
 #include "api/session.hpp"
 #include "app/engine.hpp"
 #include "ui/session/availability.hpp"
 #include "ui/session/info_poller.hpp"
 #include "ui/session/job_feed.hpp"
-#include "ui/session/live_overlay.hpp"
 #include "ui/session/read_cache.hpp"
 #include "ui/session/session_client.hpp"
 #include "ui/session/tool_ids.gen.hpp"
@@ -330,7 +330,7 @@ TEST_CASE("gateFor maps the engine's answers to the five states, worst first", "
     CHECK(us::gateFor({}).state == GateState::Enabled);
     // Not permitted outranks not available, which outranks the show.
     const auto both = us::gateFor({.available = false, .permitted = false}, std::nullopt,
-                                  us::liveOverlay(tool::scene_create_node, true));
+                                  us::Gate{GateState::Busy, "Not during a show: x", "Waits for the show to stop"});
     CHECK(both.state == GateState::Locked);
     const std::vector<us::Gate> gates = {us::Gate::ok(), us::Gate{GateState::Busy, "show", ""},
                                          us::Gate{GateState::Disabled, "no project", ""}};
@@ -338,73 +338,95 @@ TEST_CASE("gateFor maps the engine's answers to the five states, worst first", "
     CHECK(us::combine({}).enabled());
 }
 
-TEST_CASE("The live overlay's tiers: Paused edits, Never structure and whole-document reads, Safe the rest",
+TEST_CASE("The UI's show tiers are the catalogue's: Paused edits, Never structure and whole-document reads, Safe the rest",
           "[ui][session][live]") {
     using us::LiveTier;
-    // Tools that change something and stay Safe in a show, each for a reason: they close or move nothing in the picture.
-    const std::vector<std::string_view> safeMutators = {"transaction.commit", "transaction.rollback", "transport.set_policy",
-                                                        "job.cancel", "view.set_mode"};
+    app::Engine engine(app::EngineMode::Offline);
+    api::LocalHost host(engine);
+    auto s = makeSession(host);
+    us::AvailabilityCache cache(*s);
+    us::SessionInfoView info = us::parseSessionInfo(s->call("session.info").result);
+    info.show.active = true;
+    (void)cache.refresh(info, 1);
+
+    // ADR-2418 (F-12): the table is gone; every ToolId carries the catalogue's own tier, and a show gates exactly the
+    // tools that are not Safe, with the catalogue's words.
+    const nlohmann::json catalogue = api::toolCatalogue(api::makeCatalogueRegistry());
+    for (const nlohmann::json& t : catalogue.at("tools")) {
+        const std::string name = t.at("name").get<std::string>();
+        const nlohmann::json& a = t.at("annotations");
+        INFO(name);
+        const auto it = std::find_if(tool::kAll.begin(), tool::kAll.end(), [&](const us::ToolId& id) { return id.name == name; });
+        REQUIRE(it != tool::kAll.end());
+        const us::ToolId& id = *it;
+        CHECK(std::string(us::liveTierName(id.liveShow)) == a.at("liveShow").get<std::string>());
+        CHECK(std::string(id.liveShowWhy) == a.value("liveShowWhy", std::string{}));
+        CHECK((id.liveShow == LiveTier::Safe) == id.liveShowWhy.empty());
+        const us::Gate gate = cache.gate(id);
+        if (id.liveShow == LiveTier::Safe) {
+            CHECK(gate.state != us::GateState::Busy);
+            continue;
+        }
+        // A tool the engine says is unavailable, or not permitted, outranks the show; the rest is Busy with the reason.
+        if (gate.state == us::GateState::Busy) {
+            CHECK(gate.retry == "Waits for the show to stop");
+            CHECK(gate.reason == "Not during a show: " + std::string(id.liveShowWhy));
+        }
+    }
+    CHECK(cache.gate(tool::parameter_set).state == us::GateState::Busy);
+    CHECK(cache.gate(tool::parameter_set).reason == "Not during a show: " + std::string(tool::parameter_set.liveShowWhy));
+    CHECK(cache.gate(tool::parameter_get).enabled());
+    CHECK(cache.gate(tool::transaction_commit).enabled());
+
+    const auto tierOf = [](std::string_view name) {
+        const auto it = std::find_if(tool::kAll.begin(), tool::kAll.end(), [&](const us::ToolId& t) { return t.name == name; });
+        REQUIRE(it != tool::kAll.end());
+        return it->liveShow;
+    };
+    for (const std::string_view name : {"parameter.set", "parameter.reset", "environment.set", "camera.set",
+                                        "modulation.set_depth", "scene.set_node_transform", "scene.set_node_visible",
+                                        "transaction.begin"}) {
+        INFO(name);
+        CHECK(tierOf(name) == LiveTier::Paused);
+    }
+    for (const std::string_view name : {"document.patch", "scene.create_node", "scene.delete_node", "render.start",
+                                        "render.capture", "project.validate", "document.get", "project.diff_saved",
+                                        "asset.import", "audio.import_stem", "audio.remove_stem", "sequencer.set_playhead",
+                                        "transport.step", "performance.set_live_quality", "project.open", "project.save"}) {
+        INFO(name);
+        CHECK(tierOf(name) == LiveTier::Never);
+    }
+    for (const std::string_view name : {"session.info", "parameter.get", "parameter.search", "job.cancel", "job.list",
+                                        "modulation.list", "transaction.commit", "transaction.rollback", "view.set_mode",
+                                        "scene.get_node"}) {
+        INFO(name);
+        CHECK(tierOf(name) == LiveTier::Safe);
+    }
+}
+
+TEST_CASE("A values gesture is allowed during a show; a document gesture is not (ADR-2418)", "[ui][session][live]") {
+    app::Engine engine(app::EngineMode::Offline);
+    api::LocalHost host(engine);
+    auto s = makeSession(host);
+    us::AvailabilityCache cache(*s);
+    us::SessionInfoView info = us::parseSessionInfo(s->call("session.info").result);
+    info.show.active = true;
+    (void)cache.refresh(info, 1);
+
+    CHECK(tool::transaction_begin.liveWhen.argument == "scope");
+    CHECK(tool::transaction_begin.tierFor() == us::LiveTier::Paused);
+    CHECK(tool::transaction_begin.tierFor("document") == us::LiveTier::Paused);
+    CHECK(tool::transaction_begin.tierFor("values") == us::LiveTier::Safe);
+    CHECK(tool::transaction_begin.whyFor("values").empty());
+    CHECK(cache.gate(tool::transaction_begin).state == us::GateState::Busy);
+    CHECK(cache.gate(tool::transaction_begin, "document").state == us::GateState::Busy);
+    CHECK(cache.gate(tool::transaction_begin, "values").state != us::GateState::Busy);
+    // The tools a values gesture wraps keep their own tiers.
+    CHECK(cache.gate(tool::parameter_set, "values").state == us::GateState::Busy);
+    // No other tool has a clause.
     for (const us::ToolId& t : tool::kAll) {
         INFO(t.name);
-        CHECK_FALSE(us::liveOverlay(t, false).has_value()); // no show: no overlay
-        const LiveTier tier = us::liveTier(t);
-        CHECK((tier == LiveTier::Safe) == us::liveTierWhy(t).empty());
-        CHECK((tier != LiveTier::Safe) == us::gatedDuringShow(t));
-        const auto gate = us::liveOverlay(t, true);
-        CHECK(gate.has_value() == (tier != LiveTier::Safe));
-        if (gate) {
-            CHECK(gate->state == us::GateState::Busy);
-            CHECK(gate->retry == "Waits for the show to stop");
-            CHECK(gate->reason.find(std::string(us::liveTierWhy(t))) != std::string::npos);
-        }
-        if (t.readOnly && t.execClass == us::ExecClass::Read && t.name != "document.get" &&
-            t.name != "project.diff_saved" && t.name != "project.create_snapshot") {
-            CHECK(tier == LiveTier::Safe); // reads stay live, but the whole-document ones
-        }
-        if (t.execClass == us::ExecClass::Structural || t.execClass == us::ExecClass::Job) {
-            CHECK(tier == LiveTier::Never);
-        }
-        // The sweep: a tool that changes the project or the session is never Safe by accident. A new tool that lands
-        // Safe here must be named in `safeMutators`, which is a decision someone made.
-        const bool changes = t.mutatesProject || t.mutatesSession || !t.readOnly;
-        if (changes && tier == LiveTier::Safe) {
-            CHECK(std::find(safeMutators.begin(), safeMutators.end(), t.name) != safeMutators.end());
-        }
-    }
-    for (const std::string_view name : {"parameter.set", "parameter.reset", "environment.set", "camera.set", "modulation.set_depth",
-                                        "scene.set_node_transform", "scene.set_node_visible", "transaction.begin"}) {
-        INFO(name);
-        const auto it = std::find_if(tool::kAll.begin(), tool::kAll.end(), [&](const us::ToolId& t) { return t.name == name; });
-        REQUIRE(it != tool::kAll.end());
-        CHECK(us::liveTier(*it) == LiveTier::Paused);
-    }
-    for (const std::string_view name : {"document.patch", "scene.create_node", "scene.delete_node", "render.start", "render.capture",
-                                        "project.validate", "document.get", "project.diff_saved", "asset.import", "audio.import_stem",
-                                        "audio.remove_stem", "sequencer.set_playhead", "transport.step",
-                                        "performance.set_live_quality", "project.open", "project.save"}) {
-        INFO(name);
-        const auto it = std::find_if(tool::kAll.begin(), tool::kAll.end(), [&](const us::ToolId& t) { return t.name == name; });
-        REQUIRE(it != tool::kAll.end());
-        CHECK(us::liveTier(*it) == LiveTier::Never);
-    }
-    for (const std::string_view name : {"session.info", "parameter.get", "parameter.search", "job.cancel", "job.list", "modulation.list",
-                                        "transaction.commit", "transaction.rollback", "view.set_mode", "scene.get_node"}) {
-        INFO(name);
-        const auto it = std::find_if(tool::kAll.begin(), tool::kAll.end(), [&](const us::ToolId& t) { return t.name == name; });
-        REQUIRE(it != tool::kAll.end());
-        CHECK(us::liveTier(*it) == LiveTier::Safe);
-    }
-    const auto g = us::liveOverlay(tool::parameter_set, true);
-    REQUIRE(g.has_value());
-    CHECK(g->state == us::GateState::Busy); // an Edit gesture is refused during any show until E40
-    // The names in the table are real tools, once each.
-    for (const us::LiveTierRow& r : us::kLiveTierByName) {
-        INFO(r.tool);
-        CHECK(std::count_if(tool::kAll.begin(), tool::kAll.end(), [&](const us::ToolId& t) { return t.name == r.tool; }) == 1);
-        CHECK(std::count_if(us::kLiveTierByName.begin(), us::kLiveTierByName.end(),
-                            [&](const us::LiveTierRow& o) { return o.tool == r.tool; }) == 1);
-        CHECK(r.tier != LiveTier::Safe);
-        CHECK_FALSE(r.why.empty());
+        CHECK((t.name == "transaction.begin") == !t.liveWhen.argument.empty());
     }
 }
 

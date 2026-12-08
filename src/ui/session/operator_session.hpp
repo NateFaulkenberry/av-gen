@@ -17,8 +17,8 @@
 //   - subprocess (the performance tools) and live control as Studio allows them.
 // Writing to a folder the person picked in a dialog needs an engine grant (U-2, programme 113) and is not here.
 //
-// Studio's sessions are exempt from the engine's live policy; the UI's live overlay (live_overlay.hpp) gates the
-// operator's controls during a show instead.
+// The person's session is exempt from the engine's live policy; the UI gates the operator's controls during a show
+// from the catalogue's tiers instead (availability.cpp).
 
 #include "api/session.hpp"
 #include "app/ai_edit_sink.hpp"

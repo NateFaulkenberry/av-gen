@@ -6,7 +6,6 @@
 #include "app/engine.hpp"
 #include "ui/kit/property_row_logic.hpp"
 #include "ui/kit/row_session.hpp"
-#include "ui/session/live_overlay.hpp"
 #include "ui/session/operator_session.hpp"
 #include "ui/session/tool_ids.gen.hpp"
 
@@ -157,7 +156,8 @@ TEST_CASE("A row drag is one history entry; Esc commits nothing", "[ui][kit][row
         CHECK_FALSE(g.active());
     }
     SECTION("a refused press snaps back with a notice and writes nothing") {
-        const auto busy = us::liveOverlay(tool::parameter_set, true);
+        const std::optional<us::Gate> busy =
+            us::Gate{us::GateState::Busy, "Not during a show: x", "Waits for the show to stop"};
         REQUIRE(busy.has_value());
         CHECK_FALSE(g.press(*busy, "Fog density", path, {static_cast<float>(v0)}, now));
         CHECK(g.phase() == kit::RowGesture::Phase::Refused);

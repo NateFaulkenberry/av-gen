@@ -5,8 +5,8 @@
 // `session.info` already reports, for every tool, whether this session may call it now (`tools.unavailable[]`) and
 // whether its permissions allow it (`tools.notPermitted[]`), each with the reason. The cache rebuilds its table from
 // the poller's view only when something that can change those answers moves -- the show, the project state, the
-// revisions or the open project -- never per frame. A control asks `gate(tool)`, which adds the live overlay and
-// any BUSY the tool returned since the last info tick, through the pure `gateFor`.
+// revisions or the open project -- never per frame. A control asks `gate(tool)`, which adds the show tier (the tool's
+// catalogue `liveShow`, ADR-2418) and any BUSY the tool returned since the last info tick, through the pure `gateFor`.
 //
 // "Supported" is this build's registry: a ToolId the generated header names but the session does not register is
 // Hidden (and `unsupportedTools` lists them at start-up, which should always be empty: the header is generated
@@ -45,7 +45,9 @@ public:
     bool refresh(const SessionInfoView& info, std::uint64_t generation);
 
     [[nodiscard]] ToolFacts facts(const ToolId& tool) const;
-    [[nodiscard]] Gate gate(const ToolId& tool) const;
+    // `liveArgument` is the value of the tool's `liveWhen.argument` in the call about to be made (`ToolId::tierFor`):
+    // "values" for `transaction.begin` makes the gate the values gesture's, which a show allows.
+    [[nodiscard]] Gate gate(const ToolId& tool, std::string_view liveArgument = {}) const;
     [[nodiscard]] Gate gate(std::span<const ToolId> tools) const;
     // A tool named by string, for a tool this build may not have (programme 115's asset-root tools, such as
     // `project.localize_assets`): Hidden, "not in this build", until the registry has it. Prefer `gate(ToolId)` for a

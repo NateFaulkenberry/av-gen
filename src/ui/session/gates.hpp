@@ -3,8 +3,8 @@
 // The three refusal kinds, one look everywhere (ADR-2263; plan sections 5.7 and 8 rule 6, A4 section 5.3).
 //
 // `gateFor` is pure. It maps the engine's own three answers for a tool (supported, permitted, available: the
-// `session.info` capability answers), a BUSY the tool returned since the last info tick, and the UI's live overlay
-// (live_overlay.hpp) to one of five states:
+// `session.info` capability answers), a BUSY the tool returned since the last info tick, and the show gate (the
+// tool's catalogue tier, availability.cpp) to one of five states:
 //
 //   Hidden    not supported by this build: the control is not drawn
 //   Locked    not permitted for this session: drawn disabled with a lock and `deniedReason`
@@ -54,7 +54,7 @@ struct BusyMark {
 };
 
 [[nodiscard]] Gate gateFor(const ToolFacts& facts, const std::optional<BusyMark>& lastBusy = std::nullopt,
-                           const std::optional<Gate>& overlay = std::nullopt);
+                           const std::optional<Gate>& show = std::nullopt);
 
 // The worst of several gates (the first of the worst kind keeps its reason). An empty list is Enabled.
 [[nodiscard]] Gate combine(std::span<const Gate> gates);

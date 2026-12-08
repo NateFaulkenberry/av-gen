@@ -7001,6 +7001,13 @@
         "expensive": false,
         "idempotent": false,
         "liveShow": "paused",
+        "liveShowWhen": [
+          {
+            "argument": "scope",
+            "equals": "values",
+            "liveShow": "safe"
+          }
+        ],
         "liveShowWhy": "opening a gesture snapshots the whole document",
         "mutatesProject": false,
         "mutatesSession": true,

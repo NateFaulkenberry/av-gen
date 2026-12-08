@@ -31,6 +31,9 @@ TEST_CASE("The retired panels' files and symbols are gone from the tree", "[ui][
         std::string("asset_") + "browser",    std::string("drawAssets") + "Window", std::string("onRescan") + "Assets",
         std::string("onOpen") + "Asset(",     std::string("scan") + "Assets(",      std::string("filter") + "Assets(",
         std::string("panel_->") + "ai.",      std::string("slot(\"Set") + "tings\")",
+        // ADR-2418 (F-12): the UI's interim show-tier table is gone; the catalogue's `liveShow` is the one source.
+        std::string("live_") + "overlay",     std::string("kLiveTier") + "ByName", std::string("LiveTier") + "Row",
+        std::string("gatedDuring") + "Show",  std::string("liveOverlay") + "(",     std::string("liveTier") + "Why(",
     };
     int files = 0;
     for (const char* dir : {"src", "tests", "tools"}) {

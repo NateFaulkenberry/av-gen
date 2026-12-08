@@ -347,11 +347,11 @@ void ToolRunner::runOne(Pending& pending, bool art) {
         const std::lock_guard lock(mutex_);
         task = task_;
     }
-    // U-4: before a write, ask the host whether a show is running now (not a frame ago). ADR-2419: and before Blender.
+    // ADR-2419: an art tool that launches Blender is checked before the launch; every other write is checked by the engine's
+    // live policy (ADR-2418), whose refusal holds the request in invoke().
     const ArtToolSpec* artSpec = findArtTool(call.tool);
     const bool launchesBlender = artSpec != nullptr && artSpec->launchesBlender;
-    if (const Tool* t = session_->tools().find(call.tool);
-        task != nullptr && t != nullptr && (!t->definition.annotations.readOnly || launchesBlender) && !task->finished()) {
+    if (task != nullptr && launchesBlender && !task->finished()) {
         checkShowNow(*task);
     }
     bool holdRefused = false;
@@ -651,6 +651,17 @@ json ToolRunner::invoke(const api::AttachCall& call, const std::string& delegati
     }
     success = called.success;
     summary = called.success ? called.summary : (called.error ? called.error->message : called.summary);
+    // ADR-2418 (F-12): the engine's live policy (ADR-2412) is the one show check. Its refusal of this call says a show is
+    // running now, so the request is held from here, and the call is listed among the writes the person's card names.
+    if (!called.success && called.error && called.error->code == ToolErrorCode::Busy &&
+        called.error->details.is_object() && called.error->details.value("field", std::string{}) == "policy") {
+        checkShowNow(task);
+        const std::lock_guard lock(mutex_);
+        if (showHeld_) {
+            refused_.push_back(call.tool);
+            refreshHoldLocked();
+        }
+    }
     return called.toWire();
 }
 
