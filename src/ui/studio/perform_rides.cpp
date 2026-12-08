@@ -1,5 +1,7 @@
 #include "ui/studio/perform_rides.hpp"
 
+#include "ui/studio/store.hpp"
+
 #include <fmt/format.h>
 
 #include <algorithm>
@@ -84,5 +86,14 @@ bool HeldChord::update(bool down, double dtSeconds) {
 }
 
 double HeldChord::progress() const { return hold_ > 0.0 ? std::clamp(held_ / hold_, 0.0, 1.0) : 0.0; }
+
+std::string performAgentLine(const AgentsSlice& agents) {
+    for (const AgentTask& t : agents.tasks) {
+        if (!t.finished && t.heldForShow) {
+            return fmt::format("{}: held during the show", t.label);
+        }
+    }
+    return {};
+}
 
 } // namespace avgen::ui::studio

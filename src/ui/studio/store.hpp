@@ -170,6 +170,9 @@ struct AgentTask {
         Deciding, // a plan waits for the person: nothing has changed, nobody holds the writer
     };
     Phase phase = Phase::Working;
+    // F-10 (ADR-2417): the task is Held because a show runs (not because a decision is open). Perform says so in one
+    // line; resuming is Create's, after the person has left.
+    bool heldForShow = false;
     std::string step; // the step it is on ("scene.set_parameter"), empty when the task does not say
     // The task can change the project, so the person's own edits are refused until it ends or is stopped.
     [[nodiscard]] bool holdsWriter() const { return !finished && phase != Phase::Deciding; }

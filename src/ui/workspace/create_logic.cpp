@@ -350,6 +350,7 @@ std::vector<studio::AgentTask> agentsProjection(const IterationLog& log) {
                   : s == IterationStatus::Paused      ? studio::AgentTask::Phase::Paused
                   : isHeld(s)                         ? studio::AgentTask::Phase::Held
                                                       : studio::AgentTask::Phase::Working;
+        t.heldForShow = s == IterationStatus::HeldShow;
         if (!t.finished && i->task != nullptr) {
             t.step = currentStep(*i->task);
         }

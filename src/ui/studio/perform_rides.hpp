@@ -77,3 +77,14 @@ private:
 };
 
 } // namespace avgen::ui::studio
+
+namespace avgen::ui::studio {
+
+struct AgentsSlice;
+
+// F-10 (ADR-2417): Perform's one line about the assistant. Empty unless a task is held because the show runs. There is
+// no button: the task resumes only after the person has left Perform, through Create's own controls.
+[[nodiscard]] std::string performAgentLine(const AgentsSlice& agents);
+inline constexpr const char* kAgentResumeHint = "It resumes from Create after you leave Perform.";
+
+} // namespace avgen::ui::studio
