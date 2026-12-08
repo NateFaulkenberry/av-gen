@@ -291,10 +291,9 @@ public:
         bool applicable = false; // has a form the project can keep (a ceiling); a diagnostic arm does not
     };
     std::function<std::vector<OptimizeCandidateView>()> onOptimizeReview;
-    // Writes the chosen levers into the project's live.overrides (undoable with onUndoOptimization).
+    // Writes the chosen levers into the project's live.overrides through the operator's Session: one entry of the
+    // one history (ADR-2415), undone with Edit > Undo.
     std::function<void(const std::vector<std::string>& levers)> onApplyOptimization;
-    std::function<void()> onUndoOptimization;
-    bool canUndoOptimization = false;
     std::string optimizationStatus;
     // The Live panel's project choices (live.profile, live.minimumLevel) and Save live profile (ADR-1100).
     std::function<void(int profile)> onSetLiveProfile;   // -1 = unset, else QualityProfile

@@ -447,6 +447,27 @@ TEST_CASE("U-14: Optimize's write to the live block is one undo entry", "[app][u
     CHECK(rig.engine.liveQualityStrategyStated());
 }
 
+TEST_CASE("F-9: Optimize's Apply (performance.set_live_quality applyLevers) undoes and redoes through the one history",
+          "[app][undo][adr2415]") {
+    Rig rig("applylevers");
+    REQUIRE_FALSE(rig.engine.liveSettings().overrides.has_value());
+    app::EditCapture capture;
+    capture.begin(rig.engine);
+    rig.ok("performance.set_live_quality", json{{"applyLevers", json::array({"lodbias2", "posttaps"})}});
+    REQUIRE(rig.engine.liveSettings().overrides.has_value());
+    const std::string applied = app::ceilingJsonText(*rig.engine.liveSettings().overrides);
+    ui::EditCommand command = capture.finish(rig.engine, "Optimize");
+    REQUIRE(command.blocks != nullptr);
+    REQUIRE(command.blocks->after.contains("live"));
+    ui::EditHistory history;
+    history.push(std::move(command));
+    REQUIRE(history.undo(rig.engine).ok());
+    CHECK_FALSE(rig.engine.liveSettings().overrides.has_value());
+    REQUIRE(history.redo(rig.engine).ok());
+    REQUIRE(rig.engine.liveSettings().overrides.has_value());
+    CHECK(app::ceilingJsonText(*rig.engine.liveSettings().overrides) == applied);
+}
+
 TEST_CASE("U-14: stems and feeds set through the engine undo as one command", "[app][undo][adr2397]") {
     Rig rig("stemsfeeds");
     app::EditCapture capture;
