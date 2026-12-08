@@ -88,3 +88,15 @@ owner scene has a fill-once pool with a kill field or collision. The over-budget
 - The seam warning now names only scatter-anchored swarms and non-replayable routes, and ADR-2235's statistical tier
   shrinks to them.
 - Cost: one engine pass over the frames before a range (CPU only), once per range start. Per-frame GPU cost is unchanged.
+
+## Measured (gate, 2026-12-07/08)
+
+- Per-frame GPU cost, median of three runs: Neon Dreams at 29 s 136.5 ms before and 138.9 after; at 45 s 244.3 and 244.8; Particle VFX
+  Lab 3.49 and 3.46. Unchanged within the run-to-run spread. Rainbow World live: p50 16.6 ms, no missed deadline, both sides.
+- Range-start CPU cost on Neon Dreams: the CPU pass runs the whole `Engine::update` per frame, about 21 ms a frame on this scene, so it
+  costs 5.5 s for a range at 20 s, 15.5 s at 32.5 s and 34 s at 59 s (frames 0..start). The plan estimated 0.2-1.8 s; that assumed a
+  parameter evaluation, not an engine update. It is paid once per range render and grows with the start time. A cheaper pass (evaluate
+  only the particle systems' rate and burst targets) is possible and is not built here.
+- Neon Dreams loads with no particle budget warning and withholds 0 spawns in every range measured.
+- Identity: Liminal and the Audio Response Lab are byte-identical to main; Cel Dream has particles, so it differs from main, and its
+  range equals its own full render byte for byte.
