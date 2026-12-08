@@ -419,6 +419,11 @@ struct QualitySettings {
     // Set by Draft's clouds Reduced and by the live ladder's Low and Emergency rungs; never by a render's tier, so a
     // Full or offline frame is untouched.
     bool cloudAmortize = false;
+    // ADR-2421: the procedural city in Draft -- the kit's meshes drawn at a simplified level chosen on the CPU from the
+    // distance, and whole objects the camera or a shadow view cannot reach not drawn at all. Set by Draft's city
+    // Reduced and by the live ladder's Low and Emergency rungs; never by a render's tier, so a Full or offline frame is
+    // untouched.
+    bool cityDraft = false;
 
     // The local-light budget of one tier. One place, so the shader's table and the CPU's cannot
     // drift apart.

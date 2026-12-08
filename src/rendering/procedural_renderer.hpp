@@ -29,6 +29,7 @@
 
 #include "core/error.hpp"
 #include "core/time.hpp"
+#include "rendering/draft.hpp"
 #include "rendering/render_stats.hpp"
 // The culling decision -- FrustumPlanes, CullCamera, frustumPlanes, cullProjScale, cullLodLevel,
 // InstanceBounds, instanceBounds, objectFullyCulled -- and the reason codes that name it. Device-
@@ -119,6 +120,11 @@ struct ProceduralStats {
     // limits this frame. Their cull dispatches and every one of their indirect draws, in every
     // pass, are skipped: the GPU would have written zero to each level's instance count.
     std::uint32_t culledObjects = 0;
+    // ADR-2421: the Draft city, decided on the CPU. Objects it applied to this frame, those it proved out of the camera's
+    // view (and so recorded in no pass but the shadows), and how many it drew at each simplified level.
+    std::uint32_t draftCityObjects = 0;
+    std::uint32_t draftCityCulled = 0;
+    std::uint32_t draftCityLevels[3] = {0, 0, 0};
     // Fields (ADR-025)
     std::uint32_t effectorObjects = 0;   // objects that ran the effector pass this frame
     std::uint64_t effectorInstances = 0; // records processed by the effector pass this frame
@@ -477,6 +483,15 @@ public:
     // ADR-1094: the live LOD bias and draw-distance scale (QualitySettings::lodBias / drawDistanceScale), applied to each
     // object's authored LodSettings weighted by its importance (a hero's are left as authored). 1, 1 = as authored.
     void setLiveLevers(float lodBias, float drawDistanceScale);
+    // ADR-2421: the Draft city. Reduced (true): a mesh object with no authored culling or LOD, no deformer, effector or
+    // wind, draws its simplified level chosen from the distance, and not at all where the camera (or, for the shadow
+    // passes, every shadow view) provably cannot reach it. False is the renderer exactly as it was.
+    // Set from `QualitySettings::cityDraft`, which only Draft and the live ladder's lowest rungs raise.
+    static constexpr DraftDeclaration draftDeclaration() {
+        return {"city", "City", DraftTreatment::Reduced, "",
+                static_cast<std::uint8_t>(draftBit(DraftTreatment::Full) | draftBit(DraftTreatment::Reduced))};
+    }
+    void setDraftCity(bool on) { draftCity_ = on; }
     void setTimeline(gpu::FrameTimeline* timeline);
     void collectTimings();
 
@@ -553,6 +568,7 @@ private:
     float liveLodBias_ = 1.0f;
     float liveDrawDistance_ = 1.0f;
     int flatTierFromRung_ = -1; // ADR-155
+    bool draftCity_ = false;    // ADR-2421
 };
 
 } // namespace avgen::rendering

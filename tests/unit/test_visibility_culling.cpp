@@ -476,3 +476,40 @@ TEST_CASE("The object-level verdict uses the same vocabulary as the instance one
                                               true) == rendering::VisibilityReason::ObjectFullyCulled);
     }
 }
+
+// ADR-2421: the Draft city's level is the nearest record's size as a fraction of the viewport height, and it never
+// gets coarser as the camera comes closer or the object gets bigger.
+TEST_CASE("draftCityLevel picks a simplified level from the nearest record's projected size", "[culling][draft][adr2421]") {
+    rendering::CullCamera camera;
+    camera.position = glm::vec3(0.0f);
+    camera.projScale = rendering::cullProjScale(0.87f, 1080);
+    rendering::InstanceBounds one;
+    one.min = one.max = glm::vec3(0.0f, 0.0f, -40.0f);
+    one.maxAbsScale = 1.0f;
+    one.valid = true;
+    const glm::mat4 identity(1.0f);
+    int last = 0;
+    for (float d : {2.0f, 6.0f, 10.0f, 20.0f, 40.0f, 80.0f, 160.0f, 400.0f}) {
+        rendering::InstanceBounds b = one;
+        b.min = b.max = glm::vec3(0.0f, 0.0f, -d);
+        const int level = rendering::draftCityLevel(camera, identity, b, 1.0f, 1080);
+        CHECK(level >= last); // farther is never finer
+        last = level;
+    }
+    CHECK(rendering::draftCityLevel(camera, identity, one, 1.0f, 1080) == 2);
+    rendering::InstanceBounds near = one;
+    near.min = near.max = glm::vec3(0.0f, 0.0f, -2.0f);
+    CHECK(rendering::draftCityLevel(camera, identity, near, 1.0f, 1080) == 0);
+    // the nearest record decides: a spread of records reaching the camera keeps the source
+    rendering::InstanceBounds spread = one;
+    spread.min = glm::vec3(-5.0f, 0.0f, -400.0f);
+    spread.max = glm::vec3(5.0f, 0.0f, -1.5f);
+    CHECK(rendering::draftCityLevel(camera, identity, spread, 1.0f, 1080) == 0);
+    // a bigger source is a nearer one, and the same picture at any canvas height
+    CHECK(rendering::draftCityLevel(camera, identity, one, 20.0f, 1080) == 0);
+    CHECK(rendering::draftCityLevel(camera, identity, one, 1.0f, 1080) ==
+          rendering::draftCityLevel(rendering::CullCamera{glm::vec3(0.0f), rendering::cullProjScale(0.87f, 540)},
+                                    identity, one, 1.0f, 540));
+    // no bounds: the source
+    CHECK(rendering::draftCityLevel(camera, identity, rendering::InstanceBounds{}, 1.0f, 1080) == 0);
+}

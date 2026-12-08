@@ -246,4 +246,8 @@ TEST_CASE("the cloud march is amortised at the Low and Emergency rungs only, nev
     REQUIRE(offline.assertOfflineIsUncompromised());
     offline.settings.cloudAmortize = true;
     CHECK_FALSE(offline.assertOfflineIsUncompromised());
+    offline.settings.cloudAmortize = false;
+    REQUIRE(offline.assertOfflineIsUncompromised());
+    offline.settings.cityDraft = true; // ADR-2421: nor the Draft city
+    CHECK_FALSE(offline.assertOfflineIsUncompromised());
 }

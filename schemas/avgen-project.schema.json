@@ -1003,7 +1003,7 @@
             },
             "features": {
               "additionalProperties": true,
-              "description": "Per heavy feature id (clouds, astral, ecosystem, volume, volumetricLight, shadows, motionBlurDof, crowd), its treatment in the editor's Draft view: full, reduced, standin or hidden. An unknown id or treatment is one load warning and is left out.",
+              "description": "Per heavy feature id (clouds, astral, ecosystem, volume, volumetricLight, shadows, motionBlurDof, crowd, city), its treatment in the editor's Draft view: full, reduced, standin or hidden. An unknown id or treatment is one load warning and is left out.",
               "type": "object",
               "x-avgen-unknownKeys": "drop"
             }

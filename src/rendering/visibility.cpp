@@ -193,6 +193,35 @@ bool objectFullyCulled(const scene::LodSettings& lod, const FrustumPlanes& plane
     return false;
 }
 
+int draftCityLevel(const CullCamera& camera, const glm::mat4& objectToWorld, const InstanceBounds& bounds,
+                   float sourceRadius, std::uint32_t viewportHeight) {
+    if (!bounds.valid || viewportHeight == 0) {
+        return 0;
+    }
+    float objectScale = 0.0f;
+    for (int c = 0; c < 3; ++c) {
+        objectScale = std::max(objectScale, glm::length(glm::vec3(objectToWorld[c])));
+    }
+    // The largest sphere any record can carry, about the nearest point any record centre can be at (see objectFullyCulled).
+    const float radius = sourceRadius * bounds.maxAbsScale * std::max(objectScale, 1e-6f);
+    glm::vec3 lo(std::numeric_limits<float>::max());
+    glm::vec3 hi(std::numeric_limits<float>::lowest());
+    for (int corner = 0; corner < 8; ++corner) {
+        const glm::vec3 p((corner & 1) ? bounds.max.x : bounds.min.x, (corner & 2) ? bounds.max.y : bounds.min.y,
+                          (corner & 4) ? bounds.max.z : bounds.min.z);
+        const glm::vec3 world(objectToWorld * glm::vec4(p, 1.0f));
+        lo = glm::min(lo, world);
+        hi = glm::max(hi, world);
+    }
+    const glm::vec3 nearest = glm::clamp(camera.position, lo, hi);
+    const float distance = std::max(glm::length(nearest - camera.position), 1e-4f);
+    const float fraction = radius / distance * camera.projScale / static_cast<float>(viewportHeight);
+    if (fraction <= kDraftCityLevel2Radius) {
+        return 2;
+    }
+    return fraction <= kDraftCityLevel1Radius ? 1 : 0;
+}
+
 bool objectFullyCulledForShadows(const scene::LodSettings& lod, std::span<const FrustumPlanes> views,
                                  const CullCamera& camera, const glm::mat4& objectToWorld,
                                  const InstanceBounds& bounds, float sourceRadius, bool limitDistance) {

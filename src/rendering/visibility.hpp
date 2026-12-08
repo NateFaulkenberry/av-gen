@@ -112,6 +112,17 @@ struct InstanceBounds {
                                      const InstanceBounds& bounds, float sourceRadius,
                                      bool limitDistance = true);
 
+// ADR-2421: the Draft city. Its simplified level is chosen on the CPU, once an object, from how large the object's
+// NEAREST possible record looks (the world box of the record centres, clamped to the camera), as a fraction of the
+// viewport height so the ladder is the same picture at any canvas size. 0 is the source, 1 and 2 are the simplified
+// levels the source's LOD chain holds. The nearest record decides, so no instance is ever drawn coarser than the
+// ladder would draw it: an object spread across the city takes the finest level any of its records needs.
+inline constexpr float kDraftCityLevel1Radius = 0.22f; // at or below this fraction of the viewport height: level 1
+inline constexpr float kDraftCityLevel2Radius = 0.055f; // at or below this: level 2
+inline constexpr float kDraftCityMinScreenPixels = 0.5f; // an object whose every record is smaller than this is not drawn
+[[nodiscard]] int draftCityLevel(const CullCamera& camera, const glm::mat4& objectToWorld, const InstanceBounds& bounds,
+                                 float sourceRadius, std::uint32_t viewportHeight);
+
 // The same proof for the shadow caster list: true when no record of the object can reach any shadow
 // view. `objectFullyCulled` per view would be the obvious spelling and is what this is -- every
 // view has to reject the whole object, because one that does not is a view something casts into --

@@ -43,6 +43,7 @@ namespace {
 // ADR-2101: 1024 (was 256). A kit-built town is many multi-material assets, and every material part is an object:
 // Neon Dreams' Mooring flattens to about 600. Each slot is one 256-byte dynamic offset, so the buffers grow, not a binding.
 constexpr std::uint32_t kMaxProceduralObjects = 2048; // ADR-2112 (Neon Dreams it9: 952+ parts before the per-formation split)
+constexpr std::uint32_t kDraftCityMinTriangles = 240; // ADR-2421: a mesh smaller than this keeps its level 0 in Draft
 // ADR-287: the shadow caster list's indirect-args and stats slots live in the same two buffers as
 // the camera list's, offset by this. One buffer rather than two, because ADR-051 measured the cost
 // per distinct indirect buffer a pass reads and this frame reads one in five passes; the slot is an
@@ -469,7 +470,8 @@ struct ProceduralRenderer::Impl {
     // ADR-1814: builds, across worker threads, the LOD chains of every mesh-sourced procedural whose level 1 is not
     // cached yet, so the frame's `ensureLodMesh` calls find them in makeLodMesh's memo instead of simplifying one
     // source after another on this thread. Same chains, same bytes; only where they are computed changes.
-    void prefetchLodChains(const scene::Scene& scene);
+    void prefetchLodChains(const scene::Scene& scene, bool draftCity);
+    std::set<std::uint64_t> draftPrefetched; // ADR-2421: mesh hashes whose chains the Draft city has already prefetched
     std::uint64_t lodMeshKey(const scene::ProceduralGeometry& object, int level) const;
     // Everything the object needs this frame, in dependency order: record/uniform buffers, the
     // cull buffers (when culling is on) and then every bind group that references them.
@@ -1991,11 +1993,16 @@ std::uint64_t ProceduralRenderer::Impl::lodMeshKey(const scene::ProceduralGeomet
     return key;
 }
 
-void ProceduralRenderer::Impl::prefetchLodChains(const scene::Scene& scene) {
+void ProceduralRenderer::Impl::prefetchLodChains(const scene::Scene& scene, bool draftCity) {
     std::vector<const scene::ProceduralGeometry*> todo;
     for (const scene::ProceduralGeometry& object : scene.procedurals) {
         if (object.source.kind == scene::PrimitiveKind::Mesh && object.source.assetMesh &&
             object.lod.lodCount > 1 && !meshes.contains(lodMeshKey(object, 1))) {
+            todo.push_back(&object);
+        } else if (draftCity && object.source.kind == scene::PrimitiveKind::Mesh && object.source.assetMesh &&
+                   object.lod.lodCount == 1 && !object.isGenerator() && object.meshHash != 0 &&
+                   draftPrefetched.insert(lodMeshKey(object, 1)).second) {
+            // ADR-2421: the Draft city's levels, once a mesh, in parallel, before the frame asks for them one at a time.
             todo.push_back(&object);
         }
     }
@@ -2477,7 +2484,7 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
         im.objects.clear();
         im.objectsScene = scene.identity;
     }
-    im.prefetchLodChains(scene);
+    im.prefetchLodChains(scene, draftCity_);
     im.items.clear();
     im.computeItems.clear();
     im.generatorItems.clear();
@@ -2622,6 +2629,10 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
     std::vector<std::size_t> cullItemOf(objectCount, kNoLead);
     std::vector<char> fullyCulledOf(objectCount, 0);
     std::vector<char> shadowFullyCulledOf(objectCount, 1);
+    // ADR-2421: the Draft city's decision per object -- whether it applied, and the level it chose -- so a part takes
+    // its lead's (the parts of one asset are one placement, and must be at one level).
+    std::vector<char> draftOkOf(objectCount, 0);
+    std::vector<std::int8_t> draftLevelOf(objectCount, 0);
     std::vector<LevelRange> levelRangeOf(objectCount);
     // ADR-038's depth bands move the ladder per band; `objectLevelRange` needs the extremes over
     // every band the scene declares. 1.0 seeds them because it is the value a scene with no bands
@@ -2860,11 +2871,43 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
         // what the shader multiplies by the record and object scales.
         const float lodSourceRadius = std::max(mesh->radius * sourceScaleOf(object),
                                                groupLodRadius[i]);
+        // ADR-2421: the Draft city. A mesh object with nothing of its own to cull or simplify, and nothing that moves its
+        // vertices or records on the GPU (no effector, deformer, wind or effect lane), is proved out of view on the
+        // CPU and, if it is in view, drawn at the simplified level its nearest record's size calls for. Its draws stay
+        // direct: no cull pass, no indirect draw, so what it saves is triangles and draws and it adds no dispatch.
+        const bool castsShadow = object.castsShadow && !shadowViewPlanes.empty();
+        bool draftOk = false;
+        bool draftCulled = false;
+        bool draftShadowCulled = false;
+        int draftLevel = 0;
+        if (draftCity_ && !generated && !cullActive && !usesLive && !windActive && state.bounds.valid &&
+            object.source.kind == scene::PrimitiveKind::Mesh && object.source.assetMesh &&
+            scene.entityFx.recordForProcedural(i) == 0 &&
+            std::none_of(object.deformers.begin(), object.deformers.end(),
+                         [](const scene::Deformer& d) { return d.enabled; })) {
+            if (isPart) {
+                draftOk = draftOkOf[leadIndex] != 0;
+                draftLevel = draftLevelOf[leadIndex];
+            } else {
+                draftOk = true;
+                scene::LodSettings proof;
+                proof.cull = true;
+                proof.minScreenRadius = kDraftCityMinScreenPixels;
+                const bool limitDistance = scene.detailLimits.proceduralDistanceCull;
+                draftCulled = objectFullyCulled(proof, planes, cullCamera, model, state.bounds, cullRadius, limitDistance);
+                draftShadowCulled = castsShadow && objectFullyCulledForShadows(proof, shadowViewPlanes, cullCamera, model,
+                                                                               state.bounds, cullRadius, limitDistance);
+                draftLevel = draftCityLevel(cullCamera, model, state.bounds, lodSourceRadius, im.viewportHeight);
+            }
+        }
+        draftOkOf[i] = draftOk ? 1 : 0;
+        draftLevelOf[i] = static_cast<std::int8_t>(draftLevel);
         const bool fullyCulled = isPart ? fullyCulledOf[leadIndex] != 0
-                                        : (cullActive && !usesLive && !generated &&
-                                           objectFullyCulled(lodSettings, planes, cullCamera, model,
-                                                             state.bounds, cullRadius,
-                                                             scene.detailLimits.proceduralDistanceCull));
+                                        : ((cullActive && !usesLive && !generated &&
+                                            objectFullyCulled(lodSettings, planes, cullCamera, model,
+                                                              state.bounds, cullRadius,
+                                                              scene.detailLimits.proceduralDistanceCull)) ||
+                                           draftCulled);
         if (fullyCulled) {
             ++stats_.culledObjects;
         }
@@ -2873,13 +2916,26 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
         // an object the camera sees at 200 m is past every cascade, because the cascades stop at the
         // shadow range. An object with effectors can prove nothing (the GPU moves its records after
         // these bounds were taken), so it builds the list rather than skipping it.
-        const bool casts = object.castsShadow && !shadowViewPlanes.empty();
+        const bool casts = castsShadow;
         const bool shadowFullyCulled =
             !casts || (isPart ? shadowFullyCulledOf[leadIndex] != 0
-                              : (cullActive && !usesLive && !generated &&
-                                 objectFullyCulledForShadows(lodSettings, shadowViewPlanes, cullCamera, model,
-                                                             state.bounds, cullRadius,
-                                                             scene.detailLimits.proceduralDistanceCull)));
+                              : ((cullActive && !usesLive && !generated &&
+                                  objectFullyCulledForShadows(lodSettings, shadowViewPlanes, cullCamera, model,
+                                                              state.bounds, cullRadius,
+                                                              scene.detailLimits.proceduralDistanceCull)) ||
+                                 draftShadowCulled));
+        if (draftOk) {
+            ++stats_.draftCityObjects;
+            if (fullyCulled) {
+                ++stats_.draftCityCulled;
+            } else if (draftLevel > 0 && mesh->indexCount / 3 >= kDraftCityMinTriangles) {
+                const Impl::CachedMesh* reduced = im.ensureLodMesh(object, draftLevel);
+                if (reduced != nullptr && reduced->indexCount < mesh->indexCount) {
+                    lodMeshes[0] = reduced;
+                    ++stats_.draftCityLevels[draftLevel - 1];
+                }
+            }
+        }
         if (casts && !shadowFullyCulled) {
             ++stats_.shadowCasterObjects; // ADR-1600
         }
