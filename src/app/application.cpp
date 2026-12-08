@@ -1460,6 +1460,7 @@ Application::~Application() {
     saveMidiRig(true); // ADR-1705: an edit made in the last second
     // ADR-2268: the operator's client first (its runner thread is joined; a call still queued is withdrawn), then its
     // session (an open gesture is rolled back while the host queue still runs), all before the control plane.
+    setup_.reset();   // ADR-2426
     perform_.reset(); // ADR-2416: it calls through the operator's client
     performerPort_.reset();
     performController_.reset();
@@ -1802,6 +1803,7 @@ void Application::initStudioShell() {
     initRenderWorkspace();
     initEditWorkspace();
     initPerformWorkspace();
+    initShowSetup();
     commands_.rebind(ui::shell::cmd::kGoTo, [this] { shell_.openPalette(); });
     commands_.rebind(ui::shell::cmd::kNotifications, [this] { shell_.toggleNotifications(); });
     commands_.rebind(ui::shell::cmd::kResetWorkspace, [this] { shell_.resetWorkspace(); });
@@ -1917,6 +1919,82 @@ void Application::initPerformWorkspace() {
     };
     h.land = [this](const ui::shell::LandingContext& ctx) { return shell_.landing.land(ctx); };
     commands_.rebind(ui::shell::cmd::kPerform, [this] { perform_->requestGoLive(); });
+}
+
+// ---- Show setup (ADR-2426; plan Phase F, F-8) --------------------------------------------------------------------------
+
+ui::workspace::SetupFacts Application::showSetupFacts() const {
+    ui::workspace::SetupFacts f;
+    f.projectOpen = store_ != nullptr && store_->session.projectOpen();
+    f.liveEditor = engine_ != nullptr && engine_->mode() == EngineMode::Live;
+    if (store_ != nullptr) {
+        f.showActive = store_->show.active;
+        f.performanceMode = store_->show.performanceMode;
+        f.showReasons = store_->show.reasons;
+    }
+    f.outputsOpen = outputs_.openCount();
+    f.shareOpen = share_.isOpen();
+    f.projectionRunning = projection_.state() == Projection::State::Running;
+    const ui::studio::SetListView view = setListView();
+    f.setListEntries = view.rows.size();
+    for (const ui::studio::SetListRow& row : view.rows) {
+        if (row.status == kColdWarning) {
+            ++f.setListCold;
+        } else if (row.status == kMissingText) {
+            ++f.setListMissing;
+        }
+    }
+    return f;
+}
+
+void Application::initShowSetup() {
+    if (store_ == nullptr || panel_ == nullptr || engine_ == nullptr || perform_ == nullptr) {
+        return;
+    }
+    setup_ = std::make_unique<ui::workspace::ShowSetupWorkspace>(*store_);
+    ui::workspace::ShowSetupHost& h = setup_->host;
+    h.facts = [this] { return showSetupFacts(); };
+    h.drawAudio = [this] { panel_->refreshLiveDevices(); panel_->drawLiveAudio(*engine_); };
+    h.drawMidi = [this] { panel_->drawLiveMidi(*engine_); };
+    h.drawOsc = [this] { panel_->drawLiveOsc(*engine_); };
+    h.drawOutputs = [this] { panel_->drawOutputs(*engine_); };
+    h.drawProjection = [this] { panel_->drawLiveProjection(*engine_); };
+    h.drawQuality = [this] { panel_->drawLiveQuality(*engine_); };
+    h.drawFeel = [this] { panel_->drawLiveFeel(*engine_); };
+    h.setList = [this] { return setListView(); };
+    h.moveEntry = [this](std::size_t index, int delta) {
+        if (setList_.move(index, delta) >= 0) {
+            setListChanged();
+        }
+    };
+    h.removeEntry = [this](std::size_t index) {
+        if (setList_.remove(index)) {
+            setListChanged();
+        }
+    };
+    h.addOpenProject = [this] {
+        if (engine_ != nullptr && setList_.add(engine_->projectPath())) {
+            setListChanged();
+        }
+    };
+    h.addFromFile = [this] {
+        window_->openFileDialog(platform::Window::DialogKind::Any, [this](std::string path) {
+            if (!path.empty() && setList_.add(path)) {
+                setListChanged();
+            }
+        });
+    };
+    h.goLive = [this] { perform_->requestGoLive(); };
+    commands_.rebind(
+        ui::shell::cmd::kShowSetup, [this] { (void)store_->setWorkspace(ui::shell::WorkspaceId::Setup); },
+        [this] {
+            ui::shell::WorkspaceContext ctx;
+            ctx.projectOpen = store_->session.projectOpen();
+            ctx.performanceMode = store_->show.performanceMode;
+            const ui::shell::WorkspaceAvailability a =
+                ui::shell::workspaceAvailability(ui::shell::WorkspaceId::Setup, ctx);
+            return a.enabled ? ui::session::Gate::ok() : ui::session::Gate{ui::session::GateState::Disabled, a.reason, {}};
+        });
 }
 
 ui::studio::MonitorInputs Application::performMonitorInputs() {
@@ -2563,6 +2641,10 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
             }
             if (id == ui::shell::WorkspaceId::Edit && edit_ != nullptr) { // ADR-2410 (E-2)
                 edit_->draw(dockspace, rebuild);
+                return true;
+            }
+            if (id == ui::shell::WorkspaceId::Setup && setup_ != nullptr) { // ADR-2426 (F-8)
+                setup_->draw(dockspace);
                 return true;
             }
             if (id == ui::shell::WorkspaceId::Perform && perform_ != nullptr) { // ADR-2416 (F-3)

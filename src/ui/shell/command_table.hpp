@@ -29,6 +29,7 @@ inline constexpr const char* kUndo = "edit.undo";
 inline constexpr const char* kRedo = "edit.redo";
 inline constexpr const char* kGoTo = "view.go_to";
 inline constexpr const char* kPerform = "view.perform";
+inline constexpr const char* kShowSetup = "view.show_setup"; // ADR-2426: the page before Perform
 inline constexpr const char* kNotifications = "view.notifications";
 inline constexpr const char* kResetWorkspace = "view.reset_workspace";
 inline constexpr const char* kSettings = "studio.settings";

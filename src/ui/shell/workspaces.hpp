@@ -7,6 +7,8 @@
 //   - The six development WORKSPACES -- Overview, Create, Inspect, Edit, Render, Advanced -- are named panel sets over
 //     one open project. Switching one changes only Studio's panels and the viewport's role: no engine call, no undo,
 //     one frame. Each has its own dock tree (`dockspace`), kept alive while another is shown.
+//   - SHOW SETUP (ADR-2426) is a page: the development side of a show. It is not in the switcher; the Perform button's
+//     menu and the palette reach it, and it is not entered during performance mode.
 //   - PERFORM is a mode: entering it turns on the engine's performance mode, which makes a show. It is in the
 //     registry so the switcher and the palette can name it. Entering it goes through the Go-live gate; it is left only by
 //     turning performance mode off (ADR-2416), so no other workspace change is accepted while it is on.
@@ -25,7 +27,7 @@
 
 namespace avgen::ui::shell {
 
-enum class WorkspaceId : std::uint8_t { Home, Overview, Create, Inspect, Edit, Render, Advanced, Perform };
+enum class WorkspaceId : std::uint8_t { Home, Overview, Create, Inspect, Edit, Render, Advanced, Setup, Perform };
 
 // What the one shared viewport is for in a workspace (plan section 3's table).
 enum class ViewportRole : std::uint8_t {
@@ -36,7 +38,8 @@ enum class ViewportRole : std::uint8_t {
     OutputPreview, // a downscaled copy of the live target (Perform)
 };
 
-enum class WorkspaceKind : std::uint8_t { State, Workspace, Mode };
+// A Page is a place that is not in the switcher: it is reached from a menu or the palette (Show setup).
+enum class WorkspaceKind : std::uint8_t { State, Workspace, Page, Mode };
 
 struct WorkspaceDef {
     WorkspaceId id;
@@ -54,7 +57,7 @@ struct WorkspaceDef {
     std::string_view owner;     // "A1": who fills it (for the registry test and the inventory)
 };
 
-// Every place, in switcher order: Home, the six workspaces, Perform.
+// Every place, in switcher order: Home, the six workspaces, Show setup, Perform.
 [[nodiscard]] std::span<const WorkspaceDef> workspaces();
 [[nodiscard]] const WorkspaceDef& workspace(WorkspaceId id);
 [[nodiscard]] const WorkspaceDef* findWorkspace(std::string_view key);
@@ -67,6 +70,7 @@ struct WorkspaceDef {
 struct WorkspaceContext {
     bool projectOpen = false;
     bool showActive = false;
+    bool performanceMode = false; // Show setup is not entered inside a show made by performance mode
     bool manualOnly = false;      // agents off (Settings): Create leaves the bar
 };
 struct WorkspaceAvailability {

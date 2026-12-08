@@ -10,7 +10,7 @@ namespace avgen::ui::shell {
 
 namespace {
 
-constexpr std::array<WorkspaceDef, 8> kWorkspaces = {{
+constexpr std::array<WorkspaceDef, 9> kWorkspaces = {{
     {WorkspaceId::Home, "home", "Home", WorkspaceKind::State, ViewportRole::None, "", 0, 1,
      "Start or reopen a project", "No project open", "Create a project, open one, or start from an example.", "A1"},
     {WorkspaceId::Overview, "overview", "Overview", WorkspaceKind::Workspace, ViewportRole::None, "ws/overview", 1, 1,
@@ -30,6 +30,9 @@ constexpr std::array<WorkspaceDef, 8> kWorkspaces = {{
      "Output settings, one jobs list and the project's outputs appear here.", "A5"},
     {WorkspaceId::Advanced, "advanced", "Advanced", WorkspaceKind::Workspace, ViewportRole::Primary, "ws/advanced", 6,
      1, "Every engineering panel, unchanged", "Advanced", "Every engineering panel.", "A4"},
+    {WorkspaceId::Setup, "setup", "Show setup", WorkspaceKind::Page, ViewportRole::None, "ws/setup", 0, 1,
+     "Devices, outputs, projection, live quality and the set list for a show", "Show setup",
+     "Devices, outputs and shares, the projection, live quality and the set list.", "A5"},
     {WorkspaceId::Perform, "perform", "Perform", WorkspaceKind::Mode, ViewportRole::OutputPreview, "ws/perform", 0, 1,
      "Run a show: performance mode, the set list and the monitor", "Perform",
      "Performance mode, the output preview, the set list and the monitor.", "A5"},
@@ -83,6 +86,13 @@ WorkspaceAvailability workspaceAvailability(WorkspaceId id, const WorkspaceConte
             a.reason = "Close the project to return Home";
         }
         return a;
+    case WorkspaceId::Setup:
+        // Gated like Edit: a project, and never inside performance mode (Perform is left on purpose first). A running
+        // show (an output, say) does not close the page: closing that output is done here.
+        a.visible = false; // a page, not a switcher segment
+        a.enabled = ctx.projectOpen && !ctx.performanceMode;
+        a.reason = !ctx.projectOpen ? "Open a project first" : ctx.performanceMode ? "Leave Perform first" : "";
+        return a;
     case WorkspaceId::Perform:
         a.enabled = ctx.projectOpen;
         a.reason = ctx.projectOpen ? "" : "Open a project first";
@@ -119,7 +129,8 @@ WorkspaceId defaultLanding(const LandingContext& ctx) {
         return WorkspaceId::Overview;
     }
     case LandingEvent::ReturnedFromPerform:
-        return ctx.leftForPerform && workspace(*ctx.leftForPerform).kind == WorkspaceKind::Workspace
+        return ctx.leftForPerform && (workspace(*ctx.leftForPerform).kind == WorkspaceKind::Workspace ||
+                                      workspace(*ctx.leftForPerform).kind == WorkspaceKind::Page)
                    ? *ctx.leftForPerform
                    : WorkspaceId::Overview;
     case LandingEvent::ProjectClosed: return WorkspaceId::Home;
