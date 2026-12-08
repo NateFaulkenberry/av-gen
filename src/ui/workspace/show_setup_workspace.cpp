@@ -57,6 +57,14 @@ void ShowSetupWorkspace::draw(ImGuiID dockspace) {
         muted("Everything a show needs, set up before you go live. Nothing here changes the project's picture.");
         ImGui::Separator();
 
+        drawGoLive(facts);
+        ImGui::Separator();
+
+        const SectionState setList = sectionState(SetupSection::SetList, facts);
+        section("Set list", setList);
+        drawSetList(setList);
+        ImGui::Separator();
+
         // Devices (tier X): not during a show.
         const SectionState devices = sectionState(SetupSection::Devices, facts);
         section("Devices", devices);
@@ -78,7 +86,7 @@ void ShowSetupWorkspace::draw(ImGuiID dockspace) {
         ImGui::Separator();
 
         const SectionState projection = sectionState(SetupSection::Projection, facts);
-        section("Projection", projection);
+        section("Projection", SectionState{projection.editable, std::string()}); // the Outputs note covers it
         ImGui::BeginDisabled(!projection.editable);
         call(host.drawProjection);
         ImGui::EndDisabled();
@@ -93,12 +101,6 @@ void ShowSetupWorkspace::draw(ImGuiID dockspace) {
         ImGui::EndDisabled();
         ImGui::Separator();
 
-        const SectionState setList = sectionState(SetupSection::SetList, facts);
-        section("Set list", setList);
-        drawSetList(setList);
-        ImGui::Separator();
-
-        drawGoLive(facts);
     }
     ImGui::End();
 }
@@ -152,8 +154,6 @@ void ShowSetupWorkspace::drawGoLive(const SetupFacts& facts) {
     const GoLiveRow row = goLiveRow(facts);
     muted(row.summary);
     ImGui::Spacing();
-    const float width = ImGui::CalcTextSize("Go live...").x + ImGui::GetStyle().FramePadding.x * 4.0f;
-    ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetContentRegionMax().x - width));
     ImGui::BeginDisabled(!row.enabled);
     if (ImGui::Button("Go live...") && host.goLive) {
         host.goLive();

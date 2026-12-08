@@ -369,9 +369,9 @@ void PerformWorkspace::drawSetList() {
         ImGui::PushID(row.index);
         ImGui::AlignTextToFramePadding();
         ImGui::PushStyleColor(ImGuiCol_Text, row.current ? palette().live : palette().textMuted);
-        ImGui::TextUnformatted(row.current ? kit::icon::kDot : " ");
+        ImGui::TextUnformatted(row.current ? kit::icon::kDot : "");
         ImGui::PopStyleColor();
-        ImGui::SameLine();
+        ImGui::SameLine(24.0f);
         ImGui::TextUnformatted(fmt::format("{}  {}", row.index + 1, row.name).c_str());
         const float cueWidth = ImGui::CalcTextSize("Cue").x + ImGui::GetStyle().FramePadding.x * 2.0f;
         ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 8.0f,
