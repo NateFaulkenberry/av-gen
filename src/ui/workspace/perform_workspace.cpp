@@ -316,6 +316,9 @@ void PerformWorkspace::drawMonitor() {
         const double by[2] = {v.frameBudgetMs, v.frameBudgetMs};
         ImPlot::PlotLine("budget", bx, by, 2);
         if (!v.graph.missX.empty()) {
+            // The theme's warning colour, as everywhere else over-budget is drawn (ImPlot's own cycle made it green).
+            const ImVec4 warn = ImGui::ColorConvertU32ToFloat4(palette().warning);
+            ImPlot::SetNextMarkerStyle(ImPlotMarker_Circle, 4.0f, warn, 1.0f, warn);
             ImPlot::PlotScatter("over budget", v.graph.missX.data(), v.graph.missY.data(),
                                 static_cast<int>(v.graph.missX.size()));
         }

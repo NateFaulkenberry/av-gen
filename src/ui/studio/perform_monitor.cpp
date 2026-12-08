@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace avgen::ui::studio {
 
@@ -100,11 +101,25 @@ MonitorView PerformMonitor::view(FrameSeries series, double graphSeconds) const 
     }
 
     // headroom
-    if (in.medianFrameMs >= 0.0) {
-        const double h = in.frameBudgetMs - in.medianFrameMs;
+    // The tighter of two margins: the frame budget against the median frame (a display-capped frame never reads over),
+    // and, when the GPU is timed and the loop is not paced, the GPU budget against the GPU's time. Either can be
+    // negative and is shown as it is: "over by 0.7 ms" in the warning colour. Green is only for a real margin.
+    if (in.medianFrameMs >= 0.0 || (gpu >= 0.0 && !in.rung.paced)) {
+        double h = std::numeric_limits<double>::infinity();
+        if (in.medianFrameMs >= 0.0) {
+            h = in.frameBudgetMs - in.medianFrameMs;
+        }
+        if (gpu >= 0.0 && !in.rung.paced) {
+            h = std::min(h, gpuBudget - gpu);
+        }
         v.headroomMs = h;
-        v.headroom = fmt::format("headroom {:+.1f} ms", h);
-        v.headroomTone = h >= 0.0 ? Tone::Good : Tone::Warn;
+        if (h < -0.05) {
+            v.headroom = fmt::format("over by {:.1f} ms", -h);
+            v.headroomTone = Tone::Warn;
+        } else {
+            v.headroom = fmt::format("headroom {:+.1f} ms", std::max(h, 0.0));
+            v.headroomTone = h >= kGoodHeadroomMs ? Tone::Good : Tone::Normal;
+        }
     } else {
         v.headroom = "headroom --";
     }

@@ -122,6 +122,9 @@ struct MonitorView {
 // second for OSC, which arrives in bursts).
 inline constexpr double kActiveSeconds = 1.0;
 
+// Headroom below this is "no margin", not good news: it is drawn in the normal colour, never green.
+inline constexpr double kGoodHeadroomMs = 0.5;
+
 class PerformMonitor {
 public:
     // The show starts: counts restart, the history clears. `controllerMissedDeadlines` is its counter now.
