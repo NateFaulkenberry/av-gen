@@ -377,7 +377,8 @@ std::string usageText() {
            "  --capture-ui <f>    write the editor, ImGui and all, as a PNG\n"
            "  --capture-ui-frame <n>  which frame to grab (default 90)\n"
            "  --workspace <name>        land in this workspace: overview, create, inspect, edit,\n"
-           "                            render or advanced (advanced works without a project)\n"
+           "                            render, advanced (works without a project) or perform (goes through the\n"
+           "                            Go-live gate; with a blocker it opens the sheet in the workspace you were in)\n"
            "  --capture-ui-panel <a,b>  open and raise these panels first, so a closed or\n"
            "                      tab-buried panel can be photographed; last named ends up on top\n"
            "  --capture-ui-open <a,b>  open Studio surfaces first: settings:<section> (general,\n"
@@ -942,8 +943,9 @@ Result<AppOptions> parseArgsImpl(int argc, char** argv) {
             auto v = need(i, "--workspace");
             if (!v) return std::unexpected(v.error());
             const ui::shell::WorkspaceDef* w = ui::shell::findWorkspace(*v);
-            if (w == nullptr || w->kind != ui::shell::WorkspaceKind::Workspace) {
-                return fail("--workspace: '{}' is not a workspace (overview, create, inspect, edit, render, advanced)",
+            if (w == nullptr || w->kind == ui::shell::WorkspaceKind::State) {
+                return fail("--workspace: '{}' is not a workspace (overview, create, inspect, edit, render, advanced, "
+                            "perform)",
                             *v);
             }
             options.startWorkspace = *v;
