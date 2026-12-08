@@ -68,7 +68,7 @@ void rootEntries(std::vector<TypingEntry>& e) {
         static_cast<void>(treatments);
         json features = described(object(json::object(), "drop"),
                                   "Per heavy feature id (clouds, astral, ecosystem, volume, volumetricLight, shadows, "
-                                  "motionBlurDof, crowd), its treatment in the editor's Draft view: full, reduced, "
+                                  "motionBlurDof, crowd, city), its treatment in the editor's Draft view: full, reduced, "
                                   "standin or hidden. An unknown id or treatment is one load warning and is left out.");
         add(e, "/editor",
             described(object({{"draft", object({{"features", features},

@@ -80,7 +80,7 @@ TEST_CASE("every heavy feature on a live renderer declares a valid Draft treatme
     // ADR-2203: the engine's list for checking a project's editor.draft block is exactly the declared ids
     const std::set<std::string> listed(std::begin(rendering::kDraftFeatureIds), std::end(rendering::kDraftFeatureIds));
     CHECK(listed == ids);
-    for (const char* id : {"clouds", "volume", "volumetricLight", "shadows", "motionBlurDof", "crowd"}) {
+    for (const char* id : {"clouds", "volume", "volumetricLight", "shadows", "motionBlurDof", "crowd", "city"}) {
         CHECK(ids.count(id) == 1);
     }
     CHECK(ctx->errorCount() == 0);
@@ -566,5 +566,126 @@ TEST_CASE("volumetric light's Draft treatment draws the preview grid and reports
     auto back = r.renderToImage(s, t, 320, 180);
     REQUIRE(back.has_value());
     CHECK(gpu::hashImage(*back) == gpu::hashImage(*full));
+    CHECK(ctx->errorCount() == 0);
+}
+
+namespace {
+
+// a UV sphere of `rings` x `segments`: enough triangles that the LOD chain has something to take away
+std::shared_ptr<scene::MeshData> sphereMesh(int rings, int segments) {
+    auto m = std::make_shared<scene::MeshData>();
+    m->name = "sphere";
+    for (int r = 0; r <= rings; ++r) {
+        const float v = static_cast<float>(r) / static_cast<float>(rings);
+        const float phi = v * 3.14159265f;
+        for (int s = 0; s <= segments; ++s) {
+            const float u = static_cast<float>(s) / static_cast<float>(segments);
+            const float theta = u * 6.2831853f;
+            const glm::vec3 n(std::sin(phi) * std::cos(theta), std::cos(phi), std::sin(phi) * std::sin(theta));
+            m->vertices.push_back({n, n, {u, v}});
+        }
+    }
+    for (int r = 0; r < rings; ++r) {
+        for (int s = 0; s < segments; ++s) {
+            const auto a = static_cast<std::uint32_t>(r * (segments + 1) + s);
+            const auto b = a + static_cast<std::uint32_t>(segments + 1);
+            m->indices.insert(m->indices.end(), {a, b, a + 1, a + 1, b, b + 1});
+        }
+    }
+    return m;
+}
+
+scene::ProceduralGeometry sphereAt(const std::shared_ptr<scene::MeshData>& mesh, const std::string& name,
+                                   glm::vec3 position) {
+    scene::ProceduralGeometry g;
+    g.name = name;
+    g.source.kind = scene::PrimitiveKind::Mesh;
+    g.source.asset = "sphere.glb";
+    g.source.assetMesh = mesh;
+    g.meshHash = 0x2421ull;
+    g.structureVersion = 1;
+    g.material.baseColor = {0.7f, 0.7f, 0.8f};
+    g.material.roughness = 0.6f;
+    scene::InstanceRecord r{};
+    r.position = glm::vec4(position, 1.0f);
+    r.rotation = {0.0f, 0.0f, 0.0f, 1.0f};
+    r.scale = {1.0f, 1.0f, 1.0f, 0.0f};
+    r.random = {0.25f, 0.5f, 0.75f, 0.125f};
+    r.color = {1.0f, 1.0f, 1.0f, 0.0f};
+    g.instances.push_back(r);
+    return g;
+}
+
+} // namespace
+
+TEST_CASE("Draft's city Reduced draws a simplified level by distance and nothing out of view; Full never does",
+          "[gpu][renderer][draft][city][adr2421]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    constexpr std::uint32_t W = 192, H = 108;
+    scene::Scene s;
+    s.environment.backgroundColor = {0.0f, 0.0f, 0.0f};
+    s.environment.showSkybox = false;
+    s.camera.position = {0.0f, 0.0f, 0.0f};
+    s.camera.target = {0.0f, 0.0f, -1.0f};
+    s.camera.fovYRadians = 0.87f;
+    s.camera.nearPlane = 0.1f;
+    s.camera.farPlane = 500.0f;
+    scene::PunctualLight key;
+    key.direction = glm::normalize(glm::vec3(-0.3f, -0.55f, -0.75f));
+    key.intensity = 4.0f;
+    s.addLight(key);
+    const auto mesh = sphereMesh(24, 48); // 2,304 triangles
+    s.procedurals.push_back(sphereAt(mesh, "near", {-0.6f, 0.0f, -2.0f}));
+    s.procedurals.push_back(sphereAt(mesh, "mid", {0.0f, 0.0f, -10.0f}));
+    s.procedurals.push_back(sphereAt(mesh, "far", {0.5f, 0.0f, -40.0f}));
+    s.procedurals.push_back(sphereAt(mesh, "behind", {0.0f, 0.0f, 30.0f}));
+    FrameTime t{};
+    t.renderTime = 1.0;
+
+    rendering::SceneRenderer r(*ctx, shaders);
+    REQUIRE(r.init().has_value());
+    auto full = r.renderToImage(s, t, W, H);
+    REQUIRE(full.has_value());
+    const auto fullStats = r.stats().procedural;
+    CHECK(fullStats.draftCityObjects == 0);
+    CHECK(fullStats.draftCityCulled == 0);
+    CHECK_FALSE(r.effectiveQualitySettings().cityDraft);
+
+    rendering::DraftRequest draft;
+    draft.mode = rendering::ViewMode::Draft;
+    CHECK(r.setDraft(draft).empty());
+    REQUIRE(r.draftTreatment("city") == rendering::DraftTreatment::Reduced);
+    CHECK(r.effectiveQualitySettings().cityDraft);
+    CHECK_FALSE(r.qualitySettings().cityDraft); // the request is kept as asked
+    auto drafted = r.renderToImage(s, t, W, H);
+    REQUIRE(drafted.has_value());
+    const auto d = r.stats().procedural;
+    CHECK(d.draftCityObjects == 4);
+    CHECK(d.draftCityCulled == 1);      // the one behind the camera
+    CHECK(d.draftCityLevels[0] == 1);   // "mid" at level 1
+    CHECK(d.draftCityLevels[1] == 1);   // "far" at level 2
+    CHECK(d.submittedCamera.triangles < fullStats.submittedCamera.triangles);
+    CHECK(d.submittedCamera.draws < fullStats.submittedCamera.draws); // the culled one is not drawn
+    CHECK(d.indirectDraws == 0);                                      // direct draws: no cull pass, no dispatch
+    CHECK(d.cullDispatches == 0);
+    // the city is listed as a Draft treatment, with what it does
+    const auto rows = r.draftState(s);
+    CHECK(std::any_of(rows.begin(), rows.end(), [](const rendering::DraftFeatureState& f) { return f.feature == "city"; }));
+
+    // an override back to Full is the Full picture exactly
+    draft.overrides.emplace_back("city", rendering::DraftTreatment::Full);
+    CHECK(r.setDraft(draft).empty());
+    CHECK_FALSE(r.effectiveQualitySettings().cityDraft);
+    auto overridden = r.renderToImage(s, t, W, H);
+    REQUIRE(overridden.has_value());
+    CHECK(r.stats().procedural.draftCityObjects == 0);
+
+    // and Full again is the frame the renderer drew before it ever heard of Draft
+    r.setDraft({});
+    auto back = r.renderToImage(s, t, W, H);
+    REQUIRE(back.has_value());
+    CHECK(gpu::hashImage(*back) == gpu::hashImage(*full));
+    CHECK(r.stats().procedural.submittedCamera.triangles == fullStats.submittedCamera.triangles);
     CHECK(ctx->errorCount() == 0);
 }

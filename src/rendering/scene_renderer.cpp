@@ -2343,8 +2343,9 @@ namespace {
 // unchanged, which is what keeps a Full frame bit-identical.
 QualitySettings applyDraftCeilings(const QualitySettings& s, DraftTreatment shadows, DraftTreatment volume,
                                    DraftTreatment motionBlurDof, DraftTreatment volumetricLight,
-                                   DraftTreatment clouds) {
+                                   DraftTreatment clouds, DraftTreatment city) {
     QualitySettings q = s;
+    q.cityDraft = q.cityDraft || city == DraftTreatment::Reduced; // ADR-2421
     if (shadows == DraftTreatment::Reduced) {
         q.cascadeCount = std::min(q.cascadeCount, 1u);
         q.shadowResolution = std::min(q.shadowResolution, 1024u);
@@ -2387,6 +2388,7 @@ std::vector<DraftDeclaration> SceneRenderer::draftDeclarations() const {
     out.push_back(ShadowRenderer::draftDeclaration());
     out.push_back(PostProcessor::motionBlurDofDraftDeclaration());
     out.push_back(SkinningRenderer::draftDeclaration());
+    out.push_back(ProceduralRenderer::draftDeclaration());
     return out;
 }
 
@@ -2451,6 +2453,9 @@ std::vector<DraftFeatureState> SceneRenderer::draftState(const scene::Scene& sce
     if (!scene.rigs.empty()) {
         row(SkinningRenderer::draftDeclaration(), "the crowd casts no shadow");
     }
+    if (!scene.procedurals.empty()) {
+        row(ProceduralRenderer::draftDeclaration(), "simplified by distance, nothing drawn out of view");
+    }
     // A Reduced or StandIn row says what it is; "hidden" needs no detail. The details above describe Reduced.
     for (DraftFeatureState& st : out) {
         if (st.treatment != DraftTreatment::Reduced) {
@@ -2467,7 +2472,7 @@ void SceneRenderer::setQualitySettings(const QualitySettings& requested) {
             ? requested
             : applyDraftCeilings(requested, draftTreatment("shadows"), draftTreatment("volume"),
                                  draftTreatment("motionBlurDof"), draftTreatment("volumetricLight"),
-                                 draftTreatment("clouds"));
+                                 draftTreatment("clouds"), draftTreatment("city"));
     const float before = qualitySettings_.renderScale;
     qualitySettings_ = settings;
     // Only when it actually moved, and only when there is something to re-size. `resize()` is
@@ -4958,6 +4963,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         // change between frames and the cull pass reads this on every one.
         procedurals_->setLodHysteresisAllowed(qualitySettings_.lodHysteresisAllowed);
         procedurals_->setLiveLevers(qualitySettings_.lodBias, qualitySettings_.drawDistanceScale); // ADR-1094
+        procedurals_->setDraftCity(qualitySettings_.cityDraft);                                    // ADR-2421
         // ADR-155: per-rung material tier for the scatter. Distant rungs shade flat; the foreground
         // is rung 0 and is untouched.
         procedurals_->setFlatTierFromRung(qualitySettings_.materialTiers ? qualitySettings_.flatTierFromRung
