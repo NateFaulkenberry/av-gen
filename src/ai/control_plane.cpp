@@ -33,14 +33,23 @@ api::SessionOptions studioSessionOptions() {
 
 namespace {
 
+// ADR-2419: the art lane's Blender tools live in the assistant's registry (so the art role's tools/list carries their
+// schemas), never in the engine's catalogue; their bodies refuse, and the runner runs them on the art lane instead.
+api::SessionOptions withArtTools(api::SessionOptions options) {
+    for (Tool& t : artToolDefinitions()) {
+        options.extraTools.push_back(std::move(t));
+    }
+    return options;
+}
+
 std::unique_ptr<api::Session> makeSession(api::SessionOptions options, api::Host& host) {
-    auto session = api::Session::create(std::move(options), host);
+    auto session = api::Session::create(withArtTools(std::move(options)), host);
     if (session) {
         return std::move(*session);
     }
     // Only a relative root refuses; the assistant still works, with no roots at all.
     log::error("ai: {}; the assistant's session has no roots", session.error().message);
-    return std::move(*api::Session::create(studioSessionOptions(), host));
+    return std::move(*api::Session::create(withArtTools(studioSessionOptions()), host));
 }
 
 constexpr auto kPoll = std::chrono::milliseconds{50};
@@ -83,6 +92,7 @@ ControlPlane::ControlPlane(app::Engine& engine, app::JobSystem* jobs, api::Sessi
     : jobs_(jobs), ownedHost_(std::make_unique<api::EngineHost>(engine, api::EngineHostOptions{})), host_(ownedHost_.get()),
       session_(makeSession(std::move(options), *host_)), runner_(std::make_unique<ToolRunner>(*session_)) {
     runner_->setDelegations(ledger_);
+    runner_->setArtLane(artLane_);
     host_->local().setAssistantInfo([this] { return assistantInfo(); });
     log::info("ai: control plane ready -- {} tool(s) across {} domain(s)", tools().size(), tools().domains().size());
 }
@@ -91,6 +101,7 @@ ControlPlane::ControlPlane(api::EngineHost& host, app::JobSystem* jobs, api::Ses
     : jobs_(jobs), host_(&host), session_(makeSession(std::move(options), *host_)),
       runner_(std::make_unique<ToolRunner>(*session_)) {
     runner_->setDelegations(ledger_);
+    runner_->setArtLane(artLane_);
     host_->local().setAssistantInfo([this] { return assistantInfo(); });
     log::info("ai: control plane ready -- {} tool(s) across {} domain(s)", tools().size(), tools().domains().size());
 }
@@ -167,7 +178,12 @@ std::string ControlPlane::unconfiguredReason() const {
     return {};
 }
 
+void ControlPlane::setArtLane(ArtLaneConfig config) { artLane_->configure(std::move(config)); }
+
+ArtLaneStatus ControlPlane::artLaneStatus() const { return artLane_->status(); }
+
 void ControlPlane::setProject(fs::path folder, std::string resumeSession) {
+    artLane_->setProject(folder);
     const std::lock_guard lock(configMutex_);
     if (folder != project_) {
         project_ = std::move(folder);
@@ -263,7 +279,7 @@ Result<void> ControlPlane::ensureClaude() {
         cfg.extraEnvironment = setup_.extraEnvironment;
         cfg.offerProjectLifecycle = agentMayChangeProject_;
         if (agentsEnabled_) {
-            cfg.agents = defaultAgentRoles();
+            cfg.agents = agentRoles(artLane_->status().available); // ADR-2419: the art text names Blender only when on
             cfg.maxConcurrentAgents = maxConcurrentAgents_;
         }
         resume = resume_;
@@ -272,8 +288,9 @@ Result<void> ControlPlane::ensureClaude() {
     cfg.projectKey = claudeProjectKey(cfg.projectDir);
     cfg.roleText = claudeRoleText() + delegationRoleText(cfg.agents, cfg.maxConcurrentAgents);
     // ADR-2413: what each role's connection is offered. The session outlives the Claude session built here.
-    cfg.offered = [tools = &session_->tools()](std::string_view role, std::string_view tool) {
-        return roleMayCall(role, tool, *tools);
+    cfg.offered = [tools = &session_->tools(), lane = artLane_](std::string_view role, std::string_view tool) {
+        // ADR-2419: a Blender tool only while the art lane can run it (Blender and blender-mcp found, the sandbox there).
+        return roleMayCall(role, tool, *tools) && (!isArtTool(tool) || lane->offers(tool));
     };
     cfg.ledger = ledger_;
     std::error_code ec;

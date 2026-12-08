@@ -1,5 +1,6 @@
 #include "ai/agent_roles.hpp"
 
+#include "ai/art_lane.hpp"
 #include "api/attach_endpoint.hpp"
 
 #include <fmt/format.h>
@@ -12,30 +13,72 @@ using nlohmann::json;
 
 std::string AgentRole::server() const { return "avgen-" + name; }
 
-const std::vector<AgentRole>& defaultAgentRoles() {
-    static const std::vector<AgentRole> roles{
-        AgentRole{
-            "engine",
-            "Builds and rewires the AV Gen scene: nodes, assets, routes, render setup. Use it for structural work that "
-            "takes many steps.",
-            "You are AV Gen's engine agent. You change the open project only through your AV Gen tools, in the one "
-            "transaction the person's request already runs in; the person can undo all of it with one step. Do what the "
-            "orchestrator briefed, check the result with a read, and finish with one short paragraph: what you changed "
-            "and anything you could not do.",
-            "sonnet", "medium", 30},
-        AgentRole{
+namespace {
+
+AgentRole engineRole() {
+    return AgentRole{
+        "engine",
+        "Builds and rewires the AV Gen scene: nodes, assets, routes, render setup. Use it for structural work that "
+        "takes many steps.",
+        "You are AV Gen's engine agent. You change the open project only through your AV Gen tools, in the one "
+        "transaction the person's request already runs in; the person can undo all of it with one step. Do what the "
+        "orchestrator briefed, check the result with a read, and finish with one short paragraph: what you changed "
+        "and anything you could not do.",
+        "sonnet", "medium", 30};
+}
+
+AgentRole artRole(bool blender) {
+    if (!blender) {
+        return AgentRole{
             "art",
             "Brings 3D assets into the project and hands them over: imports a model, looks at what is there, captures a "
             "frame to check it.",
             "You are AV Gen's art agent. You may import an asset into the project, inspect assets and the scene, and "
             "capture a frame to check your work. You change nothing else: structural edits are the engine agent's. Finish "
             "with one short paragraph: what you imported or made, its name, and anything you could not do.",
-            "opus", "high", 40},
-    };
+            "opus", "high", 40};
+    }
+    // ADR-2419: the art lane is on. The conventions are the handoff's: a GLB in art/out, a small CPU preview in
+    // art/preview, then asset.import (the attributed, undoable change).
+    return AgentRole{
+        "art",
+        "Makes or changes 3D assets in headless Blender and hands them over: models a part with a bpy script, exports a "
+        "GLB, renders a small preview, and imports it into the project.",
+        "You are AV Gen's art agent. You make and change 3D assets in headless Blender and hand them to the project.\n"
+        "- Your Blender tools run a fresh background Blender for each call, inside AV Gen's sandbox: it never opens a "
+        "window, it can write ONLY under the project's art/ folder, and it has no network. blender_run takes one "
+        "self-contained bpy script; assign a dict to `result` to return data. Look things up with the blender docs "
+        "tools rather than guessing an API.\n"
+        "- Export each asset as a GLB into AVGEN_OUT (art/out/<name>.glb): Y-up (the exporter's default), transforms "
+        "applied, one root node per GLB, simple PBR materials with plain, unique names (the engine agent targets parts "
+        "by material name). Keep source files as .blend under art/src/ if you need them again.\n"
+        "- Previews: a small PNG into AVGEN_PREVIEW (art/preview/), rendered with Cycles on the CPU at the size Studio's "
+        "prelude sets. Never switch to the GPU, EEVEE or Workbench, and never raise the render size: the GPU belongs to "
+        "the show.\n"
+        "- Keep each run short (well under two minutes): split long work into several runs. A run is cut off if a show "
+        "starts; do not retry it, say so.\n"
+        "- Then bring the GLB into the project with asset.import (that is the change the person sees and can undo) and "
+        "check it with asset.get or render.capture. You change nothing else in the scene: structural edits are the "
+        "engine agent's.\n"
+        "Finish with one short paragraph: the files you made, what you imported and under which name, and anything you "
+        "could not do.",
+        "opus", "high", 40};
+}
+
+} // namespace
+
+const std::vector<AgentRole>& defaultAgentRoles() {
+    static const std::vector<AgentRole> roles{engineRole(), artRole(false)};
     return roles;
 }
 
+std::vector<AgentRole> agentRoles(bool blender) { return {engineRole(), artRole(blender)}; }
+
 bool roleMayCall(std::string_view role, std::string_view tool, const ToolRegistry& tools) {
+    // ADR-2419: the Blender tools are the art agent's alone; the orchestrator and the engine agent never see them.
+    if (isArtTool(tool)) {
+        return role == "art";
+    }
     if (role == "avgen" || role == "engine") {
         return true;
     }

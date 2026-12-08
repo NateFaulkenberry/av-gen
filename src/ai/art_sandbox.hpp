@@ -1,0 +1,59 @@
+#pragma once
+
+// The art lane's sandbox (ADR-2419; the C2 plan, sections 4.2 and 6, risk R4).
+//
+// Studio runs `blender-mcp`, and the headless Blender it starts, under a macOS sandbox profile it writes for each run of
+// the lane. The profile is the security boundary of the art agent: the agent writes Python that Blender runs, so what that
+// Python can touch is what the profile allows.
+//
+//   writes   the project's `art/` folder and the lane's scratch folder only (and /dev/null and the terminal devices)
+//   reads    no file data under the person's home, except the project, the `blender-mcp` package and its interpreter,
+//            the Blender application and the scratch folder; everything outside the home stays readable (the system)
+//   exec     only the `blender-mcp` launcher, its interpreter and Blender
+//   network  none at all, localhost included (the person's own Blender listens there for its MCP add-on)
+//   never    `<home>/.claude`, `<home>/Library/Keychains` and `/Library/Keychains` (no read, no write, whatever any rule
+//            above says), and the Security server's Mach services (the Keychain's other door)
+//
+// What it cannot do: stop Blender using the GPU. Blender probes Metal at start-up and crashes when IOKit is denied, so
+// CPU-only is the prelude's rule (ai/art_lane), not this wall (risk R5).
+//
+// `sandbox-exec` is deprecated by Apple but works on macOS 26; this file is the one place that knows about it, so a
+// replacement changes nothing else (R4). Nothing here reads a file's contents, the environment or a credential.
+
+#include "core/error.hpp"
+
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace avgen::ai {
+
+inline constexpr const char* kSandboxExec = "/usr/bin/sandbox-exec";
+
+struct ArtSandbox {
+    std::filesystem::path home;    // the person's home folder
+    std::filesystem::path project; // the open project's folder: readable
+    std::filesystem::path art;     // <project>/art: readable and writable
+    std::filesystem::path scratch; // the lane's own folder: readable and writable (HOME, TMPDIR, Blender's user folders)
+    // Folders (or files) whose contents may be read: the blender-mcp package, its interpreter, the Blender application.
+    std::vector<std::filesystem::path> readRoots;
+    // What may be executed: a file is matched exactly, a folder by everything under it.
+    std::vector<std::filesystem::path> executables;
+};
+
+// The locations no rule can open, for `home`: `<home>/.claude`, `<home>/Library/Keychains`, `/Library/Keychains`.
+[[nodiscard]] std::vector<std::filesystem::path> artSandboxDenied(const std::filesystem::path& home);
+
+// The profile text (SBPL). Every path is made absolute and resolved (the kernel matches resolved paths: a symlinked
+// interpreter is allowed under its real name). Refuses an empty or relative path, a path the profile language cannot
+// quote safely (a double quote, a backslash or a control character), an art folder outside the project, and a scratch or
+// art folder inside one of the never-open locations.
+[[nodiscard]] Result<std::string> artSandboxProfile(const ArtSandbox& sandbox);
+
+// `sandbox-exec -f <profile> <argv...>`.
+[[nodiscard]] std::vector<std::string> sandboxedArgv(const std::filesystem::path& profile, const std::vector<std::string>& argv);
+
+// Whether this machine can run the sandbox at all (macOS with `sandbox-exec`). The art lane is off without it.
+[[nodiscard]] bool artSandboxSupported();
+
+} // namespace avgen::ai

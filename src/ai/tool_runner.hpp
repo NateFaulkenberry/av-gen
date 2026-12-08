@@ -26,14 +26,22 @@
 //
 // Calls run one at a time, in arrival order, on the runner's worker. A call that arrives with no iteration open, or
 // while the iteration is held (a usage-limit pause), is refused with a structured error the model can read.
+//
+// The art lane (ADR-2419): the art agent's Blender tools (`blender.*`, ai/art_lane) run on a SECOND worker, in arrival
+// order, so a three-minute Blender run does not block the engine agent's calls. Everything above applies to both lanes:
+// holds, decisions, budgets (one count across both), cancel and attribution. A show that starts while a Blender run is
+// going cuts it off (its process group is killed) and the call is refused as held; a Blender tool is refused while a show
+// holds the task, read or not. The files a run produced go into its result (`produced[]`) and its delegation's record.
 
 #include "ai/agent_task.hpp"
+#include "ai/art_lane.hpp"
 #include "ai/delegation.hpp"
 #include "ai/transaction.hpp"
 #include "api/attach_call.hpp"
 #include "api/session.hpp"
 #include "api/show_state.hpp"
 
+#include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -66,6 +74,8 @@ public:
     // ADR-2413: the ledger the stream feeds; the runner joins each call's tool_use id to it and counts calls by role, and
     // `close` writes `byAgent` and `delegations` into the outcome from it. Null: no delegation (today's behaviour).
     void setDelegations(std::shared_ptr<DelegationLedger> ledger);
+    // ADR-2419: the art lane the `blender.*` calls run on. Null: those calls are refused as unavailable.
+    void setArtLane(std::shared_ptr<ArtLane> lane);
     // A new child is starting: calls wait, queued, until `admit` (the ControlPlane has read its init line and accepted
     // the CLI version), so nothing reaches the engine from a child Studio has not vetted. `close` refuses them.
     void expectInit();
@@ -123,10 +133,14 @@ private:
         api::AttachCall call;
         api::AttachReply reply;
     };
-    void work();
-    void runOne(Pending& pending);
+    void work(bool art);
+    void runOne(Pending& pending, bool art);
     [[nodiscard]] nlohmann::json invoke(const api::AttachCall& call, const std::string& delegation, AgentTask& task,
                                         bool& success, std::string& summary);
+    // ADR-2419: an art tool, on the art worker.
+    [[nodiscard]] nlohmann::json invokeArt(const api::AttachCall& call, const std::string& delegation, AgentTask& task,
+                                           bool& success, std::string& summary);
+    [[nodiscard]] bool idleLocked() const;
     void openTransaction(AgentTask& task);
     // U-4
     [[nodiscard]] api::CallResult callGated(const api::AttachCall& call, AgentTask& task, api::CallOptions& options,
@@ -153,6 +167,12 @@ private:
     mutable std::condition_variable changed_;
     std::deque<Pending> queue_;
     bool running_ = false; // a call is on the worker
+    // ADR-2419: the art lane's queue and worker.
+    std::deque<Pending> artQueue_;
+    bool artRunning_ = false;
+    std::string artTool_;            // the art call running now
+    std::atomic<bool> artCut_{false}; // a show cut the running art call off
+    std::shared_ptr<ArtLane> artLane_;
     bool stopping_ = false;
     bool held_ = false;
     bool admitted_ = true;
@@ -186,6 +206,7 @@ private:
     std::chrono::steady_clock::time_point began_ = std::chrono::steady_clock::now();
 
     std::thread worker_;
+    std::thread artWorker_;
 };
 
 } // namespace avgen::ai

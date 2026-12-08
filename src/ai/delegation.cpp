@@ -24,7 +24,8 @@ nlohmann::json Delegation::toJson() const {
                           {"toolCalls", toolCalls},
                           {"tokens", tokens},
                           {"rateLimited", rateLimited},
-                          {"summary", summary}};
+                          {"summary", summary},
+                          {"produced", produced.is_array() ? produced : nlohmann::json::array()}};
 }
 
 double DelegationLedger::nowLocked() const {
@@ -156,6 +157,29 @@ void DelegationLedger::noteCall(const std::string& role, const std::string& dele
         if (Delegation* d = findLocked(delegation); d != nullptr) {
             ++d->toolCalls;
         }
+    }
+}
+
+void DelegationLedger::noteProduced(const std::string& delegation, const nlohmann::json& files) {
+    if (delegation.empty() || !files.is_array() || files.empty()) {
+        return;
+    }
+    const std::lock_guard lock(mutex_);
+    Delegation* d = findLocked(delegation);
+    if (d == nullptr) {
+        return;
+    }
+    if (!d->produced.is_array()) {
+        d->produced = nlohmann::json::array();
+    }
+    for (const nlohmann::json& f : files) {
+        // A file written twice is listed once, as it was last.
+        const std::string path = f.value("path", std::string{});
+        auto& list = d->produced;
+        list.erase(std::remove_if(list.begin(), list.end(),
+                                  [&](const nlohmann::json& g) { return g.value("path", std::string{}) == path; }),
+                   list.end());
+        list.push_back(f);
     }
 }
 

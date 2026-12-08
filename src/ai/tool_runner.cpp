@@ -76,29 +76,58 @@ std::string callTarget(const json& arguments) {
 } // namespace
 
 ToolRunner::ToolRunner(api::Session& session) : session_(&session) {
-    worker_ = std::thread([this] { work(); });
+    worker_ = std::thread([this] { work(false); });
+    artWorker_ = std::thread([this] { work(true); });
 }
 
 ToolRunner::~ToolRunner() {
     std::deque<Pending> left;
+    std::shared_ptr<ArtLane> lane;
     {
         const std::lock_guard lock(mutex_);
         stopping_ = true;
         left.swap(queue_);
+        for (Pending& p : artQueue_) {
+            left.push_back(std::move(p));
+        }
+        artQueue_.clear();
+        lane = artLane_;
     }
     changed_.notify_all();
+    if (lane) {
+        lane->cancelRunning(); // a Blender run must not hold the shutdown
+    }
     for (Pending& p : left) {
         p.reply(refusal(ToolErrorCode::Cancelled, "the assistant is shutting down"));
     }
     if (worker_.joinable()) {
         worker_.join();
     }
+    if (artWorker_.joinable()) {
+        artWorker_.join();
+    }
 }
 
 api::AttachCallHook ToolRunner::hook() {
     return [this](const api::AttachCall& call, api::AttachReply reply) {
         // U-4: a write that arrives while the task is Held is refused at once, not queued behind the call that waits
-        // for the person. Reads still queue and run in order.
+        // for the person. Reads still queue and run in order. ADR-2419: so is any Blender run while a show holds it.
+        const ArtToolSpec* art = findArtTool(call.tool);
+        if (art != nullptr && art->launchesBlender) {
+            std::optional<json> refused;
+            {
+                const std::lock_guard lock(mutex_);
+                if (!stopping_ && task_ != nullptr && showHeld_) {
+                    refused_.push_back(call.tool);
+                    refreshHoldLocked();
+                    refused = holdRefusalLocked(call.tool).toWire();
+                }
+            }
+            if (refused) {
+                reply(std::move(*refused));
+                return;
+            }
+        }
         if (const Tool* t = session_->tools().find(call.tool); t != nullptr && !t->definition.annotations.readOnly) {
             std::optional<json> refused;
             {
@@ -117,7 +146,7 @@ api::AttachCallHook ToolRunner::hook() {
         {
             const std::lock_guard lock(mutex_);
             if (!stopping_) {
-                queue_.push_back(Pending{call, std::move(reply)});
+                (art != nullptr ? artQueue_ : queue_).push_back(Pending{call, std::move(reply)});
                 changed_.notify_all();
                 return;
             }
@@ -129,6 +158,11 @@ api::AttachCallHook ToolRunner::hook() {
 void ToolRunner::setDelegations(std::shared_ptr<DelegationLedger> ledger) {
     const std::lock_guard lock(mutex_);
     ledger_ = std::move(ledger);
+}
+
+void ToolRunner::setArtLane(std::shared_ptr<ArtLane> lane) {
+    const std::lock_guard lock(mutex_);
+    artLane_ = std::move(lane);
 }
 
 namespace {
@@ -233,14 +267,16 @@ std::vector<std::string> ToolRunner::takeCutOff() {
     return out;
 }
 
+bool ToolRunner::idleLocked() const { return queue_.empty() && !running_ && artQueue_.empty() && !artRunning_; }
+
 bool ToolRunner::idle() const {
     const std::lock_guard lock(mutex_);
-    return queue_.empty() && !running_;
+    return idleLocked();
 }
 
 bool ToolRunner::waitIdle(std::chrono::milliseconds timeout) const {
     std::unique_lock lock(mutex_);
-    return changed_.wait_for(lock, timeout, [&] { return queue_.empty() && !running_; });
+    return changed_.wait_for(lock, timeout, [&] { return idleLocked(); });
 }
 
 bool ToolRunner::transactionOpen() const {
@@ -258,31 +294,40 @@ void ToolRunner::setBudgetHandler(std::function<void(const std::string&)> handle
     budget_ = std::move(handler);
 }
 
-void ToolRunner::work() {
+void ToolRunner::work(bool art) {
+    std::deque<Pending>& queue = art ? artQueue_ : queue_;
+    bool& running = art ? artRunning_ : running_;
     for (;;) {
         Pending pending;
         {
             std::unique_lock lock(mutex_);
             changed_.wait(lock, [&] {
-                return stopping_ || (!queue_.empty() && (admitted_ || closing_ || task_ == nullptr));
+                return stopping_ || (!queue.empty() && (admitted_ || closing_ || task_ == nullptr));
             });
             if (stopping_) {
                 return;
             }
-            pending = std::move(queue_.front());
-            queue_.pop_front();
-            running_ = true;
+            pending = std::move(queue.front());
+            queue.pop_front();
+            running = true;
+            if (art) {
+                artTool_ = pending.call.tool;
+                artCut_.store(false);
+            }
         }
-        runOne(pending);
+        runOne(pending, art);
         {
             const std::lock_guard lock(mutex_);
-            running_ = false;
+            running = false;
+            if (art) {
+                artTool_.clear();
+            }
         }
         changed_.notify_all();
     }
 }
 
-void ToolRunner::runOne(Pending& pending) {
+void ToolRunner::runOne(Pending& pending, bool art) {
     const api::AttachCall& call = pending.call;
     // ADR-2413: which delegation this call belongs to, from the stream (never from the connection or the arguments); empty
     // for the orchestrator and whenever the stream cannot vouch for the id.
@@ -302,9 +347,11 @@ void ToolRunner::runOne(Pending& pending) {
         const std::lock_guard lock(mutex_);
         task = task_;
     }
-    // U-4: before a write, ask the host whether a show is running now (not a frame ago).
+    // U-4: before a write, ask the host whether a show is running now (not a frame ago). ADR-2419: and before Blender.
+    const ArtToolSpec* artSpec = findArtTool(call.tool);
+    const bool launchesBlender = artSpec != nullptr && artSpec->launchesBlender;
     if (const Tool* t = session_->tools().find(call.tool);
-        task != nullptr && t != nullptr && !t->definition.annotations.readOnly && !task->finished()) {
+        task != nullptr && t != nullptr && (!t->definition.annotations.readOnly || launchesBlender) && !task->finished()) {
         checkShowNow(*task);
     }
     bool holdRefused = false;
@@ -312,7 +359,8 @@ void ToolRunner::runOne(Pending& pending) {
         std::unique_lock lock(mutex_);
         task = task_;
         if (const Tool* t = session_->tools().find(call.tool);
-            task != nullptr && t != nullptr && !t->definition.annotations.readOnly && (showHeld_ || decision_)) {
+            task != nullptr && t != nullptr &&
+            ((!t->definition.annotations.readOnly && (showHeld_ || decision_)) || (launchesBlender && showHeld_))) {
             refused_.push_back(call.tool);
             refreshHoldLocked();
             holdRefused = true;
@@ -420,7 +468,12 @@ void ToolRunner::runOne(Pending& pending) {
         a.mutates = definition != nullptr && definition->definition.annotations.mutatesProject;
         task->append(std::move(a));
     }
-    if (!task->finished() && task->state() == TaskState::ExecutingTools) {
+    bool otherLaneRunning = false;
+    {
+        const std::lock_guard lock(mutex_);
+        otherLaneRunning = art ? running_ : artRunning_;
+    }
+    if (!task->finished() && task->state() == TaskState::ExecutingTools && !otherLaneRunning) {
         task->setState(TaskState::WaitingForModel);
     }
     pending.reply(std::move(envelope));
@@ -466,6 +519,9 @@ json ToolRunner::invoke(const api::AttachCall& call, const std::string& delegati
     };
     // The iteration owns its transaction (ADR-2153). A model that tried to open, close or abandon it would take the
     // iteration's rollback away from it. The endpoint never offers these; refused here too.
+    if (isArtTool(call.tool)) {
+        return invokeArt(call, delegation, task, success, summary);
+    }
     if (call.tool.rfind("transaction.", 0) == 0) {
         return finish(ToolResult::failure(ToolErrorCode::FailedPrecondition,
                                           fmt::format("'{}' is not available to the assistant: its request already runs "
@@ -598,6 +654,63 @@ json ToolRunner::invoke(const api::AttachCall& call, const std::string& delegati
     return called.toWire();
 }
 
+// ADR-2419: one art tool on the art lane. Not `Session::call`: the lane runs blender-mcp in its sandbox, and the engine's
+// own record of the iteration is the `asset.import` that brings a produced file in.
+json ToolRunner::invokeArt(const api::AttachCall& call, const std::string& delegation, AgentTask& task, bool& success,
+                           std::string& summary) {
+    std::shared_ptr<ArtLane> lane;
+    std::shared_ptr<DelegationLedger> ledger;
+    {
+        const std::lock_guard lock(mutex_);
+        lane = artLane_;
+        ledger = ledger_;
+    }
+    if (!lane) {
+        const api::CallResult off = api::CallResult::refused(
+            ToolError{ToolErrorCode::Unavailable, "there is no art lane in this session", "", nullptr});
+        success = false;
+        summary = off.error->message;
+        return off.toWire();
+    }
+    const auto cancelled = [&] { return task.cancel().cancelled() || call.cancel.cancelled() || artCut_.load(); };
+    api::CallResult r = lane->call(call.tool, call.arguments, cancelled);
+    json produced = r.success ? r.result.value("produced", json::array())
+                              : (r.error && r.error->details.is_object() ? r.error->details.value("produced", json::array())
+                                                                         : json::array());
+    if (ledger) {
+        ledger->noteProduced(delegation, produced);
+    }
+    if (artCut_.load() && !r.success) {
+        // Cut off by the show: listed with the writes the show refused, and answered as the hold.
+        {
+            const std::lock_guard lock(mutex_);
+            refused_.push_back(call.tool);
+            refreshHoldLocked();
+        }
+        Activity a;
+        a.kind = ActivityKind::Note;
+        a.title = "Cut off by the show";
+        a.detail = fmt::format("'{}' was stopped when the show started: Blender does not run during a show", call.tool);
+        a.success = false;
+        a.agent = call.role;
+        a.delegation = delegation;
+        task.append(std::move(a));
+        api::CallResult held = holdRefusal(call.tool);
+        if (held.error) {
+            held.error->message = fmt::format("'{}' was cut off: a show started, and Blender does not run during one",
+                                              call.tool);
+            held.error->details["cutOff"] = true;
+            held.error->details["produced"] = produced;
+        }
+        success = false;
+        summary = held.error ? held.error->message : held.summary;
+        return held.toWire();
+    }
+    success = r.success;
+    summary = r.success ? r.summary : (r.error ? r.error->message : r.summary);
+    return r.toWire();
+}
+
 // ---- U-4: holds and decisions (ADR-2391) ---------------------------------------------------------------------------
 
 bool ToolRunner::holdable(TaskState state) {
@@ -646,7 +759,7 @@ void ToolRunner::refreshHoldLocked() {
         }
     } else if (!held && task.state() == TaskState::Held) {
         task.setHold(std::nullopt);
-        task.setState(running_ ? TaskState::ExecutingTools : TaskState::WaitingForModel);
+        task.setState(running_ || artRunning_ ? TaskState::ExecutingTools : TaskState::WaitingForModel);
     } else if (!held) {
         task.setHold(std::nullopt);
     }
@@ -718,6 +831,15 @@ void ToolRunner::noteShow(const api::ShowState& show) {
             a.success = true;
             a.data = json{{"reason", "show"}, {"show", names}};
             task_->append(std::move(a));
+        }
+        // ADR-2419: Blender at full CPU on the show machine is the stall the show rules exist to prevent. A run going
+        // now is cut off: its process group is killed (the lane's cancel takes no lock the runner holds or waits on).
+        if (const ArtToolSpec* spec = findArtTool(artTool_);
+            artRunning_ && spec != nullptr && spec->launchesBlender && !artCut_.load()) {
+            artCut_.store(true);
+            if (artLane_) {
+                (void)artLane_->cancelRunning();
+            }
         }
     } else if (showHeld_ && !showEnded_) {
         showEnded_ = true;

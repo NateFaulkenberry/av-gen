@@ -290,6 +290,12 @@ if(UNIX)
     target_link_libraries(avgen_fake_claude PRIVATE nlohmann_json::nlohmann_json)
     add_dependencies(avgen_tests avgen_fake_claude)
     target_compile_definitions(avgen_tests PRIVATE AVGEN_FAKE_CLAUDE="$<TARGET_FILE:avgen_fake_claude>")
+    # ADR-2419: the stand-in for `blender-mcp` (and for Blender's one-off empty file), run under the art lane's real
+    # sandbox profile. It links nothing of AV Gen's.
+    add_executable(avgen_fake_blender_mcp "${CMAKE_CURRENT_SOURCE_DIR}/tools/fake_blender_mcp.cpp")
+    target_link_libraries(avgen_fake_blender_mcp PRIVATE nlohmann_json::nlohmann_json)
+    add_dependencies(avgen_tests avgen_fake_blender_mcp)
+    target_compile_definitions(avgen_tests PRIVATE AVGEN_FAKE_BLENDER_MCP="$<TARGET_FILE:avgen_fake_blender_mcp>")
 endif()
 if(TARGET avgen_audio_lab_replay)
     add_dependencies(avgen_tests avgen_audio_lab_replay)

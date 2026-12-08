@@ -49,6 +49,8 @@ struct Delegation {
     std::uint64_t tokens = 0; // task_notification's total_tokens, when given (a cross-check of the per-message sums)
     bool rateLimited = false; // it retried because of a rate limit (the plan section 6: a pause, not a failure)
     std::string summary;
+    // ADR-2419: the files the art lane saw this delegation's calls write under `<project>/art/` ({path, bytes, sha256}).
+    nlohmann::json produced = nlohmann::json::array();
     [[nodiscard]] nlohmann::json toJson() const;
 };
 [[nodiscard]] const char* delegationStateName(Delegation::State state);
@@ -71,6 +73,8 @@ public:
     void observe(const StreamEvent& event);
     // The runner, for a call that ran on `role`'s connection.
     void noteCall(const std::string& role, const std::string& delegation);
+    // ADR-2419: the runner's art lane, for the files one of `delegation`'s calls produced (`ProducedFile::toJson`s).
+    void noteProduced(const std::string& delegation, const nlohmann::json& files);
 
     // The delegation `toolUseId` belongs to for a call on `role`'s connection, or empty. Waits up to `wait` for a
     // `tool_use` block the reader has not yet seen.
