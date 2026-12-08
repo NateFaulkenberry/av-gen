@@ -42,9 +42,11 @@ struct LiveTierRow {
     LiveTier tier;
     std::string_view why;
 };
-inline constexpr std::array<LiveTierRow, 11> kLiveTierByName = {{
+inline constexpr std::array<LiveTierRow, 13> kLiveTierByName = {{
     {"sequencer.set_playhead", LiveTier::Never, "a seek moves the show's own clock"},
     {"transport.step", LiveTier::Never, "a step moves the show's own clock"},
+    {"sequencer.move_key", LiveTier::Never, "a key edit rewrites the timeline the show is playing"},
+    {"sequencer.delete_key", LiveTier::Never, "a key edit rewrites the timeline the show is playing"},
     {"asset.import_audio", LiveTier::Never, "it replaces what the audience is hearing"},
     {"asset.import", LiveTier::Never, "an import changes the show's project"},
     {"audio.import_stem", LiveTier::Never, "it changes what the audience is hearing"},

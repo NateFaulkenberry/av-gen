@@ -170,6 +170,7 @@ struct ToolAnnotations {
 // ADR-2411: the reasons a tool is held back during a show, in the words a person reads in the refusal. The by-name
 // reasons live where the tool is registered.
 inline constexpr std::string_view kLiveWhySnapshot = "each edit costs a whole-document snapshot, which stalls the live frame";
+inline constexpr std::string_view kLiveWhyKeyEdit = "a key edit rewrites the timeline the show is playing";
 inline constexpr std::string_view kLiveWhyStructural = "a structural edit rebuilds the scene, which stalls the live frame";
 inline constexpr std::string_view kLiveWhyJob = "a job competes with the live frame for the GPU and the machine";
 inline constexpr std::string_view kLiveWhyProject = "a project call replaces or rewrites the show's project";

@@ -4370,7 +4370,7 @@ void registerSequencerTools(ToolRegistry& registry) {
                  {"time", schema::number("The key's current time, in the track's time base")},
                  {"newTime", schema::number("Where the key moves to, in the track's time base", 0.0)}},
                 {"target", "time", "newTime"}),
-            as(mutating(), ExecutionClass::Rebind),
+            withLive(as(mutating(), ExecutionClass::Rebind), LiveShow::Never, kLiveWhyKeyEdit),
             [](const json& args, ToolContext& ctx) -> ToolResult {
                 app::Engine& engine = ctx.engine();
                 const double newTime = args.at("newTime").get<double>();
@@ -4422,7 +4422,7 @@ void registerSequencerTools(ToolRegistry& registry) {
                 ToolAnnotations a = mutating();
                 a.destructive = true;
                 a.executionClass = ExecutionClass::Rebind;
-                return a;
+                return withLive(a, LiveShow::Never, kLiveWhyKeyEdit);
             }(),
             [](const json& args, ToolContext& ctx) -> ToolResult {
                 app::Engine& engine = ctx.engine();
