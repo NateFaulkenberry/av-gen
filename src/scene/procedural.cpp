@@ -1966,7 +1966,7 @@ namespace {
 struct LodChainMemo {
     std::mutex mutex;
     std::list<std::pair<std::uint64_t, std::shared_ptr<const assets::LodChain>>> entries; // most recent first
-    static constexpr std::size_t kMax = 1024; // every chain a prefetch builds must still be here when the frame asks (ADR-2421: the city kit's parts alone are several hundred)
+    static constexpr std::size_t kMax = 256; // every chain a prefetch builds must still be here when the frame asks
 };
 
 LodChainMemo& lodChainMemo() {
