@@ -1,0 +1,482 @@
+#include "ui/workspace/perform_workspace.hpp"
+
+#include "ui/kit/fonts.hpp"
+#include "ui/kit/icons.hpp"
+#include "ui/kit/widgets.hpp"
+#include "ui/session/tool_ids.gen.hpp"
+#include "ui/theme.hpp"
+
+#include <fmt/format.h>
+#include <imgui_internal.h>
+#include <implot.h>
+
+#include <algorithm>
+#include <string>
+
+namespace avgen::ui::workspace {
+
+namespace {
+
+constexpr const char* kBodyWindow = "Perform###perform.body";
+constexpr const char* kGoLiveSheet = "Go live###perform.golive";
+constexpr const char* kQuestionSheet = "The show has ended###perform.rides";
+constexpr const char* kGoLiveModal = "perform.golive";
+constexpr const char* kQuestionModal = "perform.rides";
+
+void muted(std::string_view text, bool wrap = true) {
+    ImGui::PushStyleColor(ImGuiCol_Text, palette().textMuted);
+    if (wrap) {
+        ImGui::PushTextWrapPos(0.0f);
+    }
+    ImGui::TextUnformatted(text.data(), text.data() + text.size());
+    if (wrap) {
+        ImGui::PopTextWrapPos();
+    }
+    ImGui::PopStyleColor();
+}
+
+void heading(std::string_view text) {
+    kit::StrongScope strong;
+    ImGui::TextUnformatted(text.data(), text.data() + text.size());
+}
+
+ImU32 toneColour(studio::Tone t) {
+    const Palette& p = palette();
+    switch (t) {
+    case studio::Tone::Good: return p.success;
+    case studio::Tone::Warn: return p.warning;
+    case studio::Tone::Off: return p.textDisabled;
+    case studio::Tone::Normal: break;
+    }
+    return p.text;
+}
+
+void toned(studio::Tone t, const std::string& text) {
+    ImGui::PushStyleColor(ImGuiCol_Text, toneColour(t));
+    ImGui::TextUnformatted(text.c_str());
+    ImGui::PopStyleColor();
+}
+
+const char* actionLabel(studio::GoLiveAction a) {
+    switch (a) {
+    case studio::GoLiveAction::SaveAndGoLive: return "Save and go live";
+    case studio::GoLiveAction::GoLiveUnsaved: return "Go live unsaved";
+    case studio::GoLiveAction::Wait: return "Wait";
+    case studio::GoLiveAction::StopKeep: return "Stop and keep";
+    case studio::GoLiveAction::StopUndo: return "Stop and undo";
+    case studio::GoLiveAction::Confirm: return "Go live";
+    case studio::GoLiveAction::Cancel: return "Cancel";
+    }
+    return "";
+}
+
+} // namespace
+
+// ---- entering and leaving ----------------------------------------------------------------------------------------------
+
+void PerformWorkspace::requestGoLive() {
+    if (store_->workspace.current == shell::WorkspaceId::Perform) {
+        return; // a tap of the chord inside Perform means nothing: leaving is a deliberate hold
+    }
+    gate_.begin(studio::GoLiveFacts::from(*store_));
+    sheetWanted_ = true;
+    if (gate_.alreadyLive()) {
+        sheetWanted_ = false;
+        (void)store_->setWorkspace(shell::WorkspaceId::Perform);
+    }
+}
+
+void PerformWorkspace::leave() {
+    if (!controller_->active()) {
+        return;
+    }
+    controller_->leave();
+    ended();
+}
+
+void PerformWorkspace::perform(const studio::GoLiveStep& step) {
+    switch (step.kind) {
+    case studio::GoLiveStep::Kind::None: return;
+    case studio::GoLiveStep::Kind::Save:
+    case studio::GoLiveStep::Kind::SetViewFull: {
+        if (!step.tool) {
+            return;
+        }
+        const bool save = step.kind == studio::GoLiveStep::Kind::Save;
+        session::CallSpec spec;
+        spec.route = session::Route::Inline;
+        spec.onDone = [this, save](const api::CallResult& r) {
+            const std::string why = r.success ? std::string() : (r.error ? r.error->message : std::string());
+            perform(save ? gate_.saveFinished(r.success, why) : gate_.viewSet(r.success, why));
+        };
+        (void)client_->call(*step.tool, step.arguments, std::move(spec));
+        return;
+    }
+    case studio::GoLiveStep::Kind::StopTask: {
+        const bool ok = host.stopTask ? host.stopTask(step.keepChanges) : false;
+        perform(gate_.taskStopped(ok, ok ? std::string() : std::string("the task could not be stopped")));
+        return;
+    }
+    case studio::GoLiveStep::Kind::EnterPerformance:
+        (void)controller_->enter();
+        begin();
+        (void)store_->setWorkspace(shell::WorkspaceId::Perform);
+        gate_.entered();
+        sheetWanted_ = false;
+        return;
+    }
+}
+
+void PerformWorkspace::begin() {
+    if (live_) {
+        return;
+    }
+    live_ = true;
+    rides_.begin(*port_);
+    port_->quiet = true; // rides do not mark the project unsaved
+    const studio::MonitorInputs in = host.monitorInputs ? host.monitorInputs() : studio::MonitorInputs{};
+    monitor_.beginShow(in.controllerMissedDeadlines, now_);
+}
+
+void PerformWorkspace::ended() {
+    if (!live_) {
+        return;
+    }
+    live_ = false;
+    port_->quiet = false;
+    if (store_->workspace.current == shell::WorkspaceId::Perform) {
+        shell::LandingContext ctx;
+        ctx.event = shell::LandingEvent::ReturnedFromPerform;
+        ctx.manualOnly = store_->prefs.manualOnly;
+        ctx.leftForPerform = store_->workspace.leftForPerform;
+        if (const auto it = store_->prefs.lastWorkspaceByProject.find(store_->session.project.file);
+            it != store_->prefs.lastWorkspaceByProject.end()) {
+            ctx.lastForProject = it->second;
+        }
+        const shell::WorkspaceId target = host.land ? host.land(ctx) : shell::defaultLanding(ctx);
+        if (!store_->setWorkspace(target)) {
+            (void)store_->setWorkspace(shell::WorkspaceId::Advanced);
+        }
+    }
+    const studio::RideQuestion q = studio::rideQuestion(rides_.changes(*port_));
+    if (q.asked()) {
+        question_ = q;
+    } else {
+        rides_.end();
+    }
+}
+
+void PerformWorkspace::keepRides() {
+    if (host.noteKept) {
+        host.noteKept();
+    }
+    question_.reset();
+    rides_.end();
+}
+
+void PerformWorkspace::putRidesBack() {
+    const bool quiet = port_->quiet;
+    port_->quiet = true; // putting values back is not an edit either
+    rides_.putBack(*port_);
+    port_->quiet = quiet;
+    question_.reset();
+    rides_.end();
+}
+
+// ---- every frame ---------------------------------------------------------------------------------------------------------
+
+void PerformWorkspace::update(studio::Clock::time_point /*now*/, double dtSeconds) {
+    dt_ = dtSeconds;
+    now_ += dtSeconds;
+    (void)controller_->sync();
+    const bool on = controller_->active();
+    if (on && !live_) {
+        begin(); // something else turned it on: the same bookkeeping
+    } else if (!on && live_) {
+        ended();
+    } else if (on && store_->workspace.current != shell::WorkspaceId::Perform &&
+               gate_.state() != studio::GoLiveState::Entering) {
+        leave(); // the show is Perform's; with Studio somewhere else it is over
+    }
+    if (!gate_.finished() && gate_.state() != studio::GoLiveState::Idle) {
+        perform(gate_.update(studio::GoLiveFacts::from(*store_)));
+    } else if (gate_.finished()) {
+        sheetWanted_ = false;
+    }
+    if (live_ && host.monitorInputs) {
+        monitor_.update(host.monitorInputs(), now_);
+    }
+}
+
+// ---- the body --------------------------------------------------------------------------------------------------------------
+
+void PerformWorkspace::draw(ImGuiID dockspace) {
+    ImGuiWindowClass cls;
+    cls.DockNodeFlagsOverrideSet = ImGuiDockNodeFlags_NoTabBar | ImGuiDockNodeFlags_NoDockingSplit;
+    ImGui::SetNextWindowClass(&cls);
+    ImGui::SetNextWindowDockID(dockspace, ImGuiCond_Always);
+    if (ImGui::Begin(kBodyWindow, nullptr,
+                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar)) {
+        view_ = monitor_.view(FrameSeries::Frame, 10.0);
+        drawHeader();
+        ImGui::Separator();
+        const float total = ImGui::GetContentRegionAvail().x;
+        const float controlsWidth = std::clamp(total * 0.34f, 300.0f, 460.0f);
+        if (ImGui::BeginChild("##perform.monitor", ImVec2(total - controlsWidth - 12.0f, 0.0f), ImGuiChildFlags_None)) {
+            drawMonitor();
+        }
+        ImGui::EndChild();
+        ImGui::SameLine();
+        if (ImGui::BeginChild("##perform.controls", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None)) {
+            drawControls();
+        }
+        ImGui::EndChild();
+    }
+    ImGui::End();
+}
+
+void PerformWorkspace::drawHeader() {
+    const Palette& p = palette();
+    kit::chip("perform", "PERFORM", p.live, IM_COL32_WHITE, "Performance mode is on: an audience may be watching.");
+    ImGui::SameLine();
+    std::string reasons;
+    for (const std::string& r : store_->show.reasons) {
+        reasons += (reasons.empty() ? "" : " · ") + r;
+    }
+    muted(reasons.empty() ? "SHOW" : "SHOW · " + reasons, false);
+    // Right: the chord's hint and the button.
+    const std::string hint = "or hold Cmd+Shift+L";
+    const float buttonWidth = ImGui::CalcTextSize("Leave Perform").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+    const float hintWidth = ImGui::CalcTextSize(hint.c_str()).x;
+    ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 16.0f,
+                             ImGui::GetWindowWidth() - buttonWidth - hintWidth - ImGui::GetStyle().ItemSpacing.x * 2.0f -
+                                 ImGui::GetStyle().WindowPadding.x));
+    muted(hint, false);
+    ImGui::SameLine();
+    if (ImGui::Button("Leave Perform")) {
+        leave();
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Turn performance mode off and go back to where you were. The Escape key does nothing here.");
+    }
+    // The held chord: Cmd (or Ctrl) + Shift + L, held. A tap is nothing.
+    const ImGuiIO& io = ImGui::GetIO();
+    const bool down = (io.KeySuper || io.KeyCtrl) && io.KeyShift && ImGui::IsKeyDown(ImGuiKey_L);
+    if (chord_.update(down, dt_)) {
+        leave();
+        return;
+    }
+    if (chord_.holding()) {
+        const ImVec2 at = ImGui::GetWindowPos();
+        const float w = ImGui::GetWindowWidth();
+        ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(at.x, at.y), ImVec2(at.x + w * static_cast<float>(chord_.progress()), at.y + 3.0f),
+                                                  p.live);
+    }
+}
+
+void PerformWorkspace::drawMonitor() {
+    const studio::MonitorView& v = view_;
+    heading("Monitor");
+    if (ImPlot::BeginPlot("##perform.graph", ImVec2(-1, 190), ImPlotFlags_NoMenus | ImPlotFlags_NoBoxSelect |
+                                                                  ImPlotFlags_NoMouseText)) {
+        ImPlot::SetupAxes("seconds ago", "ms", ImPlotAxisFlags_None, ImPlotAxisFlags_None);
+        ImPlot::SetupAxesLimits(-v.graphSeconds, 0.0, 0.0, std::max(v.graph.peak, v.frameBudgetMs) * 1.15, ImPlotCond_Always);
+        if (!v.graph.xs.empty()) {
+            ImPlot::PlotLine("frame", v.graph.xs.data(), v.graph.ys.data(), static_cast<int>(v.graph.xs.size()));
+        }
+        const double bx[2] = {-v.graphSeconds, 0.0};
+        const double by[2] = {v.frameBudgetMs, v.frameBudgetMs};
+        ImPlot::PlotLine("budget", bx, by, 2);
+        if (!v.graph.missX.empty()) {
+            ImPlot::PlotScatter("over budget", v.graph.missX.data(), v.graph.missY.data(),
+                                static_cast<int>(v.graph.missX.size()));
+        }
+        ImPlot::EndPlot();
+    }
+    ImGui::TextUnformatted(v.frame.empty() ? "no frames yet" : v.frame.c_str());
+    ImGui::SameLine();
+    toned(v.gpuTone, v.gpu);
+    if (!v.headroom.empty()) {
+        ImGui::SameLine();
+        toned(v.headroomTone, v.headroom);
+    }
+    ImGui::Spacing();
+    toned(v.rungTone, v.rung);
+    if (!v.rungReadOnly) {
+        ImGui::SameLine();
+        rungChoice_ = v.rungChoice;
+        const kit::Segment seg[] = {{"Auto"}, {"Ultra"}, {"High"}, {"Medium"}, {"Low"}, {"Emergency"}};
+        const int c = kit::segmented("rung", seg, 6, static_cast<int>(v.rungChoice));
+        if (c >= 0 && host.setRung) {
+            host.setRung(static_cast<std::size_t>(c));
+        }
+    } else {
+        ImGui::SameLine();
+        muted("set on the command line", false);
+    }
+    if (!v.rungNote.empty()) {
+        muted(v.rungNote);
+    }
+    toned(v.droppedTone, v.droppedText);
+    ImGui::Separator();
+    toned(v.midi.tone, v.midi.text);
+    toned(v.osc.tone, v.osc.text);
+    toned(v.audio.tone, v.audio.text);
+    muted(v.latency, false);
+}
+
+void PerformWorkspace::drawControls() {
+    heading("Live input");
+    muted(studio::kNotUndoneLabel, false);
+    ImGui::Spacing();
+    for (const studio::PerformerState& s : controls_.read()) {
+        const studio::PerformerSpec& spec = studio::performerSpec(s.id);
+        ImGui::PushID(spec.label);
+        ImGui::AlignTextToFramePadding();
+        muted(spec.label, false);
+        ImGui::SameLine(96.0f);
+        ImGui::BeginDisabled(!s.available);
+        float n = static_cast<float>(s.normalized);
+        ImGui::SetNextItemWidth(-64.0f);
+        const std::string text = s.available ? s.text : std::string("not in this project");
+        if (ImGui::SliderFloat("##v", &n, 0.0f, 1.0f, text.c_str(), ImGuiSliderFlags_NoRoundToFormat)) {
+            (void)controls_.setNormalized(s.id, static_cast<double>(n));
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+            ImGui::SetTooltip("%s", spec.hint);
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Reset")) {
+            controls_.reset(s.id);
+        }
+        ImGui::EndDisabled();
+        ImGui::PopID();
+    }
+}
+
+// ---- the sheets ----------------------------------------------------------------------------------------------------------
+
+void PerformWorkspace::drawSheets() {
+    drawGoLiveSheet();
+    drawQuestion();
+}
+
+void PerformWorkspace::drawGoLiveSheet() {
+    const bool up = sheetWanted_ && !gate_.finished() && gate_.state() != studio::GoLiveState::Idle;
+    if (up && !ImGui::IsPopupOpen(kGoLiveSheet)) {
+        if (host.modals != nullptr && !host.modals->request(kGoLiveModal)) {
+            return;
+        }
+        ImGui::OpenPopup(kGoLiveSheet);
+    }
+    ImGui::SetNextWindowSize(ImVec2(520.0f, 0.0f), ImGuiCond_Appearing);
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (!ImGui::BeginPopupModal(kGoLiveSheet, nullptr,
+                                ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) {
+        return;
+    }
+    studio::GoLiveAction chosen = studio::GoLiveAction::Cancel;
+    bool any = false;
+    const Palette& p = palette();
+    const bool busy = gate_.busy();
+    ImGui::BeginDisabled(busy);
+    for (const studio::GoLiveRow& row : gate_.rows()) {
+        ImGui::PushID(static_cast<int>(row.id));
+        const ImU32 colour = row.state == studio::GoLiveRowState::Blocker   ? p.error
+                             : row.state == studio::GoLiveRowState::Warning ? p.warning
+                             : row.state == studio::GoLiveRowState::Info    ? p.accent
+                                                                           : p.success;
+        ImGui::PushStyleColor(ImGuiCol_Text, colour);
+        ImGui::TextUnformatted(row.state == studio::GoLiveRowState::Ok ? kit::icon::kSuccess : kit::icon::kWarning);
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 460.0f);
+        ImGui::TextUnformatted(row.text.c_str());
+        ImGui::PopTextWrapPos();
+        for (const studio::GoLiveAction a : row.actions) {
+            ImGui::Indent(20.0f);
+            if (ImGui::Button(actionLabel(a))) {
+                chosen = a;
+                any = true;
+            }
+            if (a == studio::GoLiveAction::StopUndo && gate_.undoMayStallAudience() && ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("A show is already on an output: undoing changes the world and the audience may see a stall.");
+            }
+            ImGui::Unindent(20.0f);
+        }
+        ImGui::PopID();
+    }
+    if (gate_.state() == studio::GoLiveState::Refused) {
+        ImGui::PushStyleColor(ImGuiCol_Text, p.error);
+        ImGui::TextWrapped("%s", gate_.refusal().c_str());
+        ImGui::PopStyleColor();
+    }
+    ImGui::Separator();
+    ImGui::BeginDisabled(!gate_.canConfirm());
+    if (ImGui::Button("Go live")) {
+        chosen = studio::GoLiveAction::Confirm;
+        any = true;
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel")) {
+        chosen = studio::GoLiveAction::Cancel;
+        any = true;
+    }
+    ImGui::EndDisabled();
+    const bool done = !up;
+    if (any) {
+        perform(gate_.choose(chosen));
+    }
+    if (done || gate_.finished()) {
+        ImGui::CloseCurrentPopup();
+        if (host.modals != nullptr) {
+            host.modals->release(kGoLiveModal);
+        }
+        sheetWanted_ = false;
+    }
+    ImGui::EndPopup();
+}
+
+void PerformWorkspace::drawQuestion() {
+    if (!question_) {
+        return;
+    }
+    if (!ImGui::IsPopupOpen(kQuestionSheet)) {
+        if (host.modals != nullptr && !host.modals->request(kQuestionModal)) {
+            return;
+        }
+        ImGui::OpenPopup(kQuestionSheet);
+    }
+    ImGui::SetNextWindowSize(ImVec2(460.0f, 0.0f), ImGuiCond_Appearing);
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (!ImGui::BeginPopupModal(kQuestionSheet, nullptr,
+                                ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) {
+        return;
+    }
+    heading(question_->title);
+    muted("You moved these while the show ran. They did not mark the project unsaved.");
+    for (const std::string& line : question_->lines) {
+        ImGui::BulletText("%s", line.c_str());
+    }
+    ImGui::Spacing();
+    bool close = false;
+    if (ImGui::Button("Keep these values")) {
+        keepRides();
+        close = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Put them back")) {
+        putRidesBack();
+        close = true;
+    }
+    if (close) {
+        ImGui::CloseCurrentPopup();
+        if (host.modals != nullptr) {
+            host.modals->release(kQuestionModal);
+        }
+    }
+    ImGui::EndPopup();
+}
+
+} // namespace avgen::ui::workspace

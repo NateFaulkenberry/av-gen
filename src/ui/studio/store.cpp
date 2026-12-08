@@ -168,6 +168,11 @@ bool StudioStore::setWorkspace(shell::WorkspaceId id) {
     if (id == workspace.current) {
         return true;
     }
+    // F-3 (ADR-2416): while performance mode is on, Perform is left only by turning it off (Leave Perform): no
+    // shortcut, palette entry or landing rule can drop the performer out of a show.
+    if (workspace.current == shell::WorkspaceId::Perform && show.performanceMode) {
+        return false;
+    }
     if (id == shell::WorkspaceId::Perform) {
         workspace.leftForPerform = workspace.current;
     } else if (workspace.current == shell::WorkspaceId::Perform) {

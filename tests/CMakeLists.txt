@@ -172,6 +172,7 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/ui/studio/go_live_gate.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/studio/perform_monitor.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/studio/performer_controls.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/studio/perform_rides.cpp" # ADR-2416 (F-3): show rides and the held chord
     "${CMAKE_SOURCE_DIR}/src/ui/shell/workspaces.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/shell/commands.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/shell/command_table.cpp"

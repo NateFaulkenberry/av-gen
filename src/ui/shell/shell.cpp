@@ -42,7 +42,6 @@ WorkspaceContext contextOf(const studio::StudioStore& store) {
     ctx.projectOpen = store.session.projectOpen() || store.workspace.scratch;
     ctx.showActive = store.show.active;
     ctx.manualOnly = store.prefs.manualOnly;
-    ctx.performAvailable = false; // Phase F
     return ctx;
 }
 
@@ -122,10 +121,13 @@ void StudioShell::draw(ShellHost& host, const FrameFacts& frame) {
     }
     firstFrame_ = false;
 
-    drawMenuBar(host);
-    drawProjectBar(host);
-    drawBannerStrip(host); // after the project bar and before the workspaces: it takes their space
-    drawStatusBar(host, frame);
+    // F-3 (ADR-2416): Perform is the whole window. No menu, project bar, banners or status bar: nothing the show is not.
+    if (store.workspace.current != WorkspaceId::Perform) {
+        drawMenuBar(host);
+        drawProjectBar(host);
+        drawBannerStrip(host); // after the project bar and before the workspaces: it takes their space
+        drawStatusBar(host, frame);
+    }
     drawWorkspaces(host);
     drawToasts(host);
     drawNotificationCentre(host);

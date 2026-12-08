@@ -69,16 +69,18 @@ TEST_CASE("Advanced hosts every legacy panel; no other workspace hosts any", "[u
     }
 }
 
-TEST_CASE("Workspace availability: no project, a show, manual-only, Perform not yet", "[ui][shell]") {
+TEST_CASE("Workspace availability: no project, a show, manual-only, Perform needs a project", "[ui][shell]") {
     WorkspaceContext none;
     CHECK_FALSE(workspaceAvailability(WorkspaceId::Edit, none).enabled);
     CHECK(workspaceAvailability(WorkspaceId::Home, none).enabled);
     WorkspaceContext open{.projectOpen = true};
     CHECK(workspaceAvailability(WorkspaceId::Edit, open).enabled);
     CHECK_FALSE(workspaceAvailability(WorkspaceId::Home, open).enabled);
-    const auto perform = workspaceAvailability(WorkspaceId::Perform, open);
-    CHECK_FALSE(perform.enabled);
-    CHECK_FALSE(perform.reason.empty());
+    // ADR-2416 (F-3): Perform is in the registry; it needs a project to show.
+    CHECK(workspaceAvailability(WorkspaceId::Perform, open).enabled);
+    const auto noProject = workspaceAvailability(WorkspaceId::Perform, none);
+    CHECK_FALSE(noProject.enabled);
+    CHECK_FALSE(noProject.reason.empty());
     WorkspaceContext show{.projectOpen = true, .showActive = true};
     CHECK_FALSE(workspaceAvailability(WorkspaceId::Advanced, show).enabled);
     CHECK(workspaceAvailability(WorkspaceId::Inspect, show).enabled);
@@ -264,7 +266,7 @@ TEST_CASE("Studio's command table registers with no overlapping chord and no glo
     for (const avgen::ui::EditorPanel& p : avgen::ui::editorPanels()) {
         CHECK(r.find(panelCommandId(p.id)) != nullptr);
     }
-    // Declared, unbound: Disabled with a reason until its owner binds it (Perform until Phase F).
+    // Declared, unbound in the table: Disabled with a reason until the application binds it (Perform: ADR-2416).
     CHECK(r.gateOf(*r.find(cmd::kPerform), {}).state == us::GateState::Disabled);
     // Live-safe commands only, for Perform: switching away from a show to Advanced is not one.
     CHECK_FALSE(r.find(workspaceCommandId("advanced"))->liveSafe);

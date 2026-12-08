@@ -84,9 +84,8 @@ WorkspaceAvailability workspaceAvailability(WorkspaceId id, const WorkspaceConte
         }
         return a;
     case WorkspaceId::Perform:
-        a.enabled = ctx.performAvailable && ctx.projectOpen;
-        a.reason = !ctx.performAvailable ? "Perform is not in this build yet" : !ctx.projectOpen ? "Open a project first"
-                                                                                                 : "";
+        a.enabled = ctx.projectOpen;
+        a.reason = ctx.projectOpen ? "" : "Open a project first";
         return a;
     case WorkspaceId::Create:
         a.visible = !ctx.manualOnly;

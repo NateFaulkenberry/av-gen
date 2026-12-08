@@ -113,6 +113,10 @@ public:
     bool write(PerformerControl id, double value) override;
     void reset(PerformerControl id) override;
 
+    // ADR-2416: true during a show. A write then changes the value and nothing else: no revision moves, so the project
+    // is not marked unsaved (the show's end asks whether to keep the values: `ShowRides`).
+    bool quiet = false;
+
 private:
     app::Engine* engine_;
     std::function<void(float)> onSmoothing_;
