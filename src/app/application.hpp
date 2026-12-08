@@ -29,6 +29,7 @@
 #include "pathtrace/trace_job.hpp"
 #include "app/output_manager.hpp"
 #include "app/live_scenes.hpp"
+#include "app/set_list.hpp"
 #include "app/project_switch.hpp"
 #include "app/projection.hpp"
 #include "app/render_settings.hpp"
@@ -53,6 +54,7 @@
 #include "ui/session/session_client.hpp"
 #include "ui/studio/project_controller.hpp"
 #include "ui/studio/project_surfaces.hpp"
+#include "ui/studio/set_list_view.hpp"
 #include "ui/studio/store.hpp"
 #include "ui/studio/write_guard.hpp"
 #include "ui/shell/commands.hpp"
@@ -667,10 +669,18 @@ private:
     [[nodiscard]] std::optional<QualityProfile> liveQualityProfile() const;
     void serviceLiveQuality();
     Projection projection_;
-    std::vector<ExampleInfo> liveScenes_;           // ADR-1063/1341: every live example, Sonic Live first
+    SetList setList_;                               // ADR-2425: the performer's own projects, in play order
+    WarmLedger warmLedger_;                         // ADR-2425: the loads this machine has done (cold or warm)
+    std::int64_t exeStamp_ = 0;                     // the executable's modification time, one half of a warm stamp
     std::optional<ResponseCarry> carryResponse_;    // ADR-1063: the performer's response, across a switch
     std::optional<std::filesystem::path> resumePlayAfterSwitch_; // ADR-1342: the switched-to scene to start playing
     void switchLiveScene(int index);
+    // ADR-2425: the one door to a cue. Refuses a source that is not the person (an agent, another session) and an entry
+    // whose file is gone; otherwise switches. Returns whether it switched.
+    bool cue(const CueRequest& request);
+    void setListChanged();      // the list was edited: saved, the legacy panel's labels refreshed
+    void noteWarmProject();     // the open project is in the list and loaded: this machine has compiled it now
+    [[nodiscard]] ui::studio::SetListView setListView() const;
     void serviceLiveScenes();
     std::vector<ProjectionDisplay> projectionDisplays_;
     std::chrono::steady_clock::time_point projectionLastScan_{};

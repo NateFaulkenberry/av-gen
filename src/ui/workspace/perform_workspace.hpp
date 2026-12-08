@@ -33,6 +33,7 @@
 #include "ui/studio/perform_monitor.hpp"
 #include "ui/studio/perform_rides.hpp"
 #include "ui/studio/performer_controls.hpp"
+#include "ui/studio/set_list_view.hpp"
 #include "ui/studio/store.hpp"
 
 #include <imgui.h>
@@ -54,6 +55,11 @@ struct PerformHost {
     std::function<void()> noteKept;
     // Where Leave goes (the shell's landing rules, event ReturnedFromPerform).
     std::function<shell::WorkspaceId(const shell::LandingContext&)> land;
+    // ADR-2425 (F-6): the set list the person cues from. Every cue here is the person's own button; the assistant and
+    // other sessions have no way to reach `cue` or `step`.
+    std::function<studio::SetListView()> setList;
+    std::function<void(int index)> cue;
+    std::function<void(int delta)> step; // -1 previous, +1 next
     kit::ModalPolicy* modals = nullptr;
 };
 
@@ -91,6 +97,7 @@ private:
     void drawHeader();
     void drawMonitor();
     void drawControls();
+    void drawSetList();
     void drawGoLiveSheet();
     void drawQuestion();
 

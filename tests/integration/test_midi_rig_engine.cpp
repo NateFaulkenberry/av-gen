@@ -290,7 +290,13 @@ TEST_CASE("mapped app actions reach the transport and the live scene switcher", 
 TEST_CASE("every live scene has the rig's common parameters", "[integration][midi][rig][liveset][adr1705]") {
     auto examples = app::loadExamples({std::filesystem::path(AVGEN_SOURCE_DIR) / "examples"});
     REQUIRE(examples.has_value());
-    const auto live = app::liveSceneList(*examples);
+    // The live examples (the Live menu, less the hidden and the diagnostic ones): the scenes the rig's common set is for.
+    std::vector<app::ExampleInfo> live;
+    for (const app::ExampleInfo& e : *examples) {
+        if (e.live && !e.hidden && !e.diagnostic) {
+            live.push_back(e);
+        }
+    }
     REQUIRE(live.size() >= 20);
     std::set<std::string> shared;
     std::set<std::string> calledCommon; // every path any scene has that the rig calls common

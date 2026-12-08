@@ -357,7 +357,58 @@ void PerformWorkspace::drawMonitor() {
     muted(v.latency, false);
 }
 
+void PerformWorkspace::drawSetList() {
+    heading("Set list");
+    const studio::SetListView view = host.setList ? host.setList() : studio::SetListView{};
+    if (view.rows.empty()) {
+        muted(view.empty.empty() ? std::string(studio::kSetListEmpty) : view.empty);
+        ImGui::Spacing();
+        return;
+    }
+    for (const studio::SetListRow& row : view.rows) {
+        ImGui::PushID(row.index);
+        ImGui::AlignTextToFramePadding();
+        ImGui::PushStyleColor(ImGuiCol_Text, row.current ? palette().live : palette().textMuted);
+        ImGui::TextUnformatted(row.current ? kit::icon::kDot : " ");
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        ImGui::TextUnformatted(fmt::format("{}  {}", row.index + 1, row.name).c_str());
+        const float cueWidth = ImGui::CalcTextSize("Cue").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+        ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 8.0f,
+                                 ImGui::GetContentRegionMax().x - cueWidth));
+        ImGui::BeginDisabled(!row.canCue);
+        if (ImGui::SmallButton("Cue") && host.cue) {
+            host.cue(row.index);
+        }
+        ImGui::EndDisabled();
+        if (!row.status.empty()) {
+            ImGui::Indent(18.0f);
+            toned(row.tone, row.status);
+            ImGui::Unindent(18.0f);
+        }
+        ImGui::PopID();
+    }
+    ImGui::Spacing();
+    ImGui::BeginDisabled(!view.canPrev);
+    if (ImGui::Button("Previous") && host.step) {
+        host.step(-1);
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!view.canNext);
+    if (ImGui::Button("Next") && host.step) {
+        host.step(1);
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    muted("Page Up / Page Down, or a MIDI program change", false);
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+}
+
 void PerformWorkspace::drawControls() {
+    drawSetList();
     heading("Live input");
     muted(studio::kNotUndoneLabel, false);
     ImGui::Spacing();
