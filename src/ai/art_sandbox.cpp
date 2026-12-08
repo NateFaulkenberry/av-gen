@@ -1,0 +1,163 @@
+#include "ai/art_sandbox.hpp"
+
+#include <fmt/format.h>
+
+#include <algorithm>
+#include <system_error>
+
+#include <unistd.h>
+
+namespace avgen::ai {
+namespace fs = std::filesystem;
+
+namespace {
+
+// The resolved form the kernel matches against: absolute, symlinks followed for the part that exists, no `.` or `..`.
+Result<fs::path> resolved(const fs::path& p, const char* what) {
+    if (p.empty() || p.is_relative()) {
+        return fail("art sandbox: the {} path '{}' is not absolute", what, p.string());
+    }
+    std::error_code ec;
+    fs::path out = fs::weakly_canonical(p, ec);
+    if (ec) {
+        return fail("art sandbox: cannot resolve the {} path '{}': {}", what, p.string(), ec.message());
+    }
+    const std::string s = out.string();
+    for (const char c : s) {
+        const auto u = static_cast<unsigned char>(c);
+        if (c == '"' || c == '\\' || u < 0x20 || u == 0x7f) {
+            return fail("art sandbox: the {} path '{}' has a character the profile cannot quote", what, p.string());
+        }
+    }
+    // A trailing separator would make `subpath` match nothing.
+    if (out.has_relative_path() && out.filename().empty()) {
+        out = out.parent_path();
+    }
+    return out;
+}
+
+bool within(const fs::path& p, const fs::path& root) {
+    const auto [r, q] = std::mismatch(root.begin(), root.end(), p.begin(), p.end());
+    return r == root.end();
+}
+
+std::string quoted(const fs::path& p) { return fmt::format("\"{}\"", p.string()); }
+
+} // namespace
+
+std::vector<fs::path> artSandboxDenied(const fs::path& home) {
+    return {home / ".claude", home / "Library" / "Keychains", fs::path("/Library/Keychains")};
+}
+
+Result<std::string> artSandboxProfile(const ArtSandbox& sandbox) {
+    auto home = resolved(sandbox.home, "home");
+    auto project = resolved(sandbox.project, "project");
+    auto art = resolved(sandbox.art, "art");
+    auto scratch = resolved(sandbox.scratch, "scratch");
+    for (auto* r : {&home, &project, &art, &scratch}) {
+        if (!*r) {
+            return std::unexpected(r->error());
+        }
+    }
+    if (!within(*art, *project)) {
+        return fail("art sandbox: the art folder '{}' is not inside the project '{}'", art->string(), project->string());
+    }
+    std::vector<fs::path> denied;
+    for (const fs::path& d : artSandboxDenied(*home)) {
+        auto r = resolved(d, "denied");
+        if (!r) {
+            return std::unexpected(r.error());
+        }
+        denied.push_back(*r);
+    }
+    for (const fs::path& d : denied) {
+        for (const fs::path* writable : {&*art, &*scratch}) {
+            if (within(*writable, d) || within(d, *writable)) {
+                return fail("art sandbox: '{}' overlaps '{}', which is never opened", writable->string(), d.string());
+            }
+        }
+    }
+    // A read or exec root that holds the home folder would undo the home deny (a launcher whose interpreter is
+    // /bin/sh names "/"): refused. The project alone may be anywhere: it is the person's choice, and the never-open
+    // locations stay closed whatever it holds.
+    const auto holdsHome = [&](const fs::path& p) { return within(*home, p); };
+    std::vector<fs::path> reads{*project};
+    for (const fs::path& r : sandbox.readRoots) {
+        auto p = resolved(r, "read");
+        if (!p) {
+            return std::unexpected(p.error());
+        }
+        if (holdsHome(*p)) {
+            return fail("art sandbox: the read root '{}' holds the home folder", p->string());
+        }
+        reads.push_back(*p);
+    }
+    std::vector<std::string> execs;
+    for (const fs::path& e : sandbox.executables) {
+        auto p = resolved(e, "executable");
+        if (!p) {
+            return std::unexpected(p.error());
+        }
+        if (holdsHome(*p)) {
+            return fail("art sandbox: the executable root '{}' holds the home folder", p->string());
+        }
+        std::error_code ec;
+        const bool folder = fs::is_directory(*p, ec);
+        execs.push_back(fmt::format("({} {})", folder ? "subpath" : "literal", quoted(*p)));
+        reads.push_back(*p);
+    }
+
+    std::string out;
+    out += "(version 1)\n";
+    out += ";; AV Gen art lane (ADR-2419). Generated for one run of the lane; never edited by hand.\n";
+    out += "(allow default)\n";
+    out += ";; No network, localhost included: the person's own Blender listens there.\n";
+    out += "(deny network*)\n";
+    out += ";; Writes: the art folder and the scratch folder only.\n";
+    out += "(deny file-write*)\n";
+    out += "(allow file-write* (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/dtracehelper\") "
+           "(regex #\"^/dev/tty\") (regex #\"^/dev/fd/\"))\n";
+    out += ";; Reads: nothing under the home folder but what the lane needs. (The operation names must match: an allow of\n";
+    out += ";; file-read* does not undo a deny of file-read-data.)\n";
+    out += fmt::format("(deny file-read-data (subpath {}))\n", quoted(*home));
+    out += "(allow file-read-data";
+    for (const fs::path& r : reads) {
+        out += fmt::format(" (subpath {})", quoted(r));
+    }
+    out += ")\n";
+    out += fmt::format("(allow file-read-data file-write* (subpath {}) (subpath {}))\n", quoted(*art), quoted(*scratch));
+    out += ";; Exec: the server, its interpreter and Blender.\n";
+    out += "(deny process-exec)\n";
+    if (!execs.empty()) {
+        out += "(allow process-exec";
+        for (const std::string& e : execs) {
+            out += " " + e;
+        }
+        out += ")\n";
+    }
+    out += ";; Never, whatever the rules above allow: Claude Code's folder and the Keychains.\n";
+    out += "(deny file-read-data file-read-metadata file-write*";
+    for (const fs::path& d : denied) {
+        out += fmt::format(" (subpath {})", quoted(d));
+    }
+    out += ")\n";
+    out += "(deny mach-lookup (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd\") "
+           "(global-name \"com.apple.secd\") (global-name \"com.apple.security.agent\"))\n";
+    return out;
+}
+
+std::vector<std::string> sandboxedArgv(const fs::path& profile, const std::vector<std::string>& argv) {
+    std::vector<std::string> out{kSandboxExec, "-f", profile.string()};
+    out.insert(out.end(), argv.begin(), argv.end());
+    return out;
+}
+
+bool artSandboxSupported() {
+#if defined(__APPLE__)
+    return ::access(kSandboxExec, X_OK) == 0;
+#else
+    return false;
+#endif
+}
+
+} // namespace avgen::ai

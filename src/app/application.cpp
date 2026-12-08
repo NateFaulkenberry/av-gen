@@ -1608,6 +1608,21 @@ void Application::applyClaudeSettings() {
     }
     setup.model = c.model;
     setup.effort = c.effort;
+    {
+        // ADR-2419: the art agent's Blender lane. Found here (Settings > Claude > Agents, then the usual places) and never
+        // installed; without Blender or blender-mcp the art agent has no Blender tools and the lane's status says why.
+        ai::ArtLaneConfig art;
+        art.blender = ai::locateBlender(c.agents.blender, path != nullptr ? path : "");
+        art.blenderMcp = ai::locateBlenderMcp(c.agents.blenderMcp, path != nullptr ? path : "",
+                                              home != nullptr ? std::filesystem::path(home) : std::filesystem::path{});
+        art.home = home != nullptr ? std::filesystem::path(home) : std::filesystem::path{};
+        std::error_code ec;
+        art.tempParent = std::filesystem::temp_directory_path(ec);
+        ai_->setArtLane(std::move(art));
+        if (const ai::ArtLaneStatus lane = ai_->artLaneStatus(); !lane.available) {
+            log::info("ai: the art agent has no Blender tools: {}", lane.reason);
+        }
+    }
     if (const ai::ClaudeSetup now = ai_->claude(); now.executable.filename() == "avgen_fake_claude") {
         return; // an --ai-script run keeps its stand-in
     }

@@ -63,6 +63,15 @@ struct AssistantLimits {
     friend bool operator==(const AssistantLimits&, const AssistantLimits&) = default;
 };
 
+// ADR-2419 (C2 Piece 3): Settings > Claude > Agents. The art agent's Blender and blender-mcp, "" = found where they
+// usually are. Studio never installs either; without both the art agent has no Blender tools and Settings says why.
+// (Piece 6 adds the per-agent switches, models and the agents-at-once cap here.)
+struct AgentSettings {
+    std::string blender;    // the Blender executable or its .app bundle
+    std::string blenderMcp; // the blender-mcp launcher (inside its virtual environment)
+    friend bool operator==(const AgentSettings&, const AgentSettings&) = default;
+};
+
 struct ClaudeSettings {
     std::string executable;    // "" = find `claude` on PATH (then ~/.local/bin)
     std::string activeAccount; // an id, or "" for none
@@ -71,6 +80,7 @@ struct ClaudeSettings {
     std::string model = "opus";
     std::string effort = "high";
     AssistantLimits limits;
+    AgentSettings agents;
 
     [[nodiscard]] nlohmann::json toJson() const;
     // Refuses a document with any token-shaped key or value (a hard failure, as `ai::AiSettings` does), and a label

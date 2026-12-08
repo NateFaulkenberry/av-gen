@@ -204,7 +204,8 @@ json ClaudeSettings::toJson() const {
                 {"effort", effort},
                 {"limits", json{{"maxIterations", limits.maxIterations},
                                 {"maxToolCalls", limits.maxToolCalls},
-                                {"maxSeconds", limits.maxSeconds}}}};
+                                {"maxSeconds", limits.maxSeconds}}},
+                {"agents", json{{"blender", agents.blender}, {"blenderMcp", agents.blenderMcp}}}};
 }
 
 Result<ClaudeSettings> ClaudeSettings::fromJson(const json& doc) {
@@ -231,6 +232,19 @@ Result<ClaudeSettings> ClaudeSettings::fromJson(const json& doc) {
     // U-20: the assistant's model, effort and caps (clamped, as the old assistant settings were).
     if (const auto it = doc.find("model"); it != doc.end() && it->is_string()) out.model = it->get<std::string>();
     if (const auto it = doc.find("effort"); it != doc.end() && it->is_string()) out.effort = it->get<std::string>();
+    // ADR-2419: the art agent's Blender paths (absolute, or empty for "find it").
+    if (const auto it = doc.find("agents"); it != doc.end() && it->is_object()) {
+        for (auto [key, field] : {std::pair{"blender", &out.agents.blender}, std::pair{"blenderMcp", &out.agents.blenderMcp}}) {
+            if (const auto v = it->find(key); v != it->end() && v->is_string()) {
+                const std::string path = v->get<std::string>();
+                if (path.empty() || path.front() == '/') {
+                    *field = path;
+                } else {
+                    log::warn("settings: the art agent's '{}' path is not absolute and was dropped", key);
+                }
+            }
+        }
+    }
     if (const auto it = doc.find("limits"); it != doc.end() && it->is_object()) {
         out.limits.maxIterations = std::clamp(it->value("maxIterations", out.limits.maxIterations), 1, 100);
         out.limits.maxToolCalls = std::clamp(it->value("maxToolCalls", out.limits.maxToolCalls), 1, 1000);

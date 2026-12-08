@@ -1,0 +1,965 @@
+// ADR-2419 (C2 Piece 3): the art lane. The art agent's Blender tools run in headless Blender, inside a sandbox, through
+// Studio's tool runner.
+//
+//   - the sandbox profile: what it denies, in which order, and what it refuses to express;
+//   - NEGATIVE tests, against the real sandbox with a stand-in for blender-mcp (tests/tools/fake_blender_mcp.cpp) that runs
+//     the agent's "script": reading ~/.claude, the Keychains or the home folder, writing outside art/, the network and
+//     exec are all refused, and the project and art/ are not. A "read" only opens a file; nothing is ever read from it;
+//   - the tool table (background tools only, never the interactive ones), the roles, the prelude, the produced-file diff,
+//     finding Blender and blender-mcp, and the Settings paths;
+//   - end to end with the fake `claude`: an art delegation runs blender.run on the art lane, the GLB lands in art/out and
+//     its delegation lists it; a show that starts mid-run cuts Blender off (its process group is killed); Stop does too;
+//   - hidden `[.blender]`: the same with the real Blender and blender-mcp named by AVGEN_TEST_BLENDER and
+//     AVGEN_TEST_BLENDER_MCP: a GLB made on the CPU, and the negative tests with Blender's own Python.
+
+#include "ai/art_lane.hpp"
+#include "ai/art_sandbox.hpp"
+#include "ai/control_plane.hpp"
+#include "ai/mcp_stdio_client.hpp"
+#include "api/session.hpp"
+#include "app/ai_edit_sink.hpp"
+#include "app/claude_accounts.hpp"
+#include "app/edit_system.hpp"
+#include "app/engine.hpp"
+#include "app/job_system.hpp"
+#include "core/hash.hpp"
+#include "integration/fake_claude_rig.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
+
+#include <atomic>
+#include <cerrno>
+#include <chrono>
+#include <csignal>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <regex>
+#include <functional>
+#include <set>
+#include <sstream>
+#include <thread>
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+using namespace avgen;
+using nlohmann::json;
+namespace fs = std::filesystem;
+
+namespace {
+
+fs::path freshDir(const std::string& name) {
+    const fs::path dir = fs::temp_directory_path() / ("avgen_art_" + name + "_" + std::to_string(::getpid()));
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    return fs::weakly_canonical(dir, ec);
+}
+
+fs::path realHome() {
+    const char* h = std::getenv("HOME");
+    return h != nullptr ? fs::weakly_canonical(fs::path(h)) : fs::path{};
+}
+
+void writeFile(const fs::path& p, const std::string& text) {
+    fs::create_directories(p.parent_path());
+    std::ofstream(p) << text;
+}
+
+ai::ArtLaneConfig fakeConfig(const fs::path& home, const fs::path& temp) {
+    ai::ArtLaneConfig c;
+    c.blender = AVGEN_FAKE_BLENDER_MCP;
+    c.blenderMcp = AVGEN_FAKE_BLENDER_MCP;
+    c.home = home;
+    c.tempParent = temp;
+    c.callTimeout = std::chrono::seconds{60};
+    return c;
+}
+
+// The fake's report of one script line, by op and path.
+json stepOf(const json& output, const std::string& op, const std::string& path) {
+    for (const json& s : output.value("steps", json::array())) {
+        if (s.value("op", "") == op && s.value("path", "") == path) {
+            return s;
+        }
+    }
+    return json();
+}
+
+// A listening socket on 127.0.0.1, so that a refused connect is the sandbox's and not an empty port's.
+struct Listener {
+    int fd = -1;
+    int port = 0;
+    Listener() {
+        fd = ::socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        a.sin_port = 0;
+        REQUIRE(::bind(fd, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0);
+        REQUIRE(::listen(fd, 4) == 0);
+        socklen_t len = sizeof a;
+        REQUIRE(::getsockname(fd, reinterpret_cast<sockaddr*>(&a), &len) == 0);
+        port = ntohs(a.sin_port);
+    }
+    ~Listener() { ::close(fd); }
+};
+
+bool gone(pid_t pid, double seconds = 5.0) {
+    const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
+    while (std::chrono::steady_clock::now() < until) {
+        if (::kill(pid, 0) != 0 && errno == ESRCH) {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds{20});
+    }
+    return false;
+}
+
+} // namespace
+
+// ---- the profile -------------------------------------------------------------------------------------------------------
+
+TEST_CASE("The art sandbox profile denies the home folder, then allows only what the lane needs, and never ~/.claude",
+          "[ai][art][adr2419][security]") {
+    const fs::path root = freshDir("profile");
+    const fs::path home = root / "home";
+    fs::create_directories(home / ".claude");
+    ai::ArtSandbox box;
+    box.home = home;
+    box.project = root / "proj";
+    box.art = root / "proj" / "art";
+    box.scratch = root / "scratch";
+    box.readRoots = {root / "py"};
+    box.executables = {root / "py" / "bin" / "python3"};
+    const auto profile = ai::artSandboxProfile(box);
+    REQUIRE(profile.has_value());
+    const std::string& p = *profile;
+    CHECK(p.find("(deny network*)") != std::string::npos);
+    CHECK(p.find("(deny file-write*)") != std::string::npos);
+    CHECK(p.find("(deny process-exec)") != std::string::npos);
+    const std::size_t homeDeny = p.find("(deny file-read-data (subpath \"" + home.string() + "\"))");
+    REQUIRE(homeDeny != std::string::npos);
+    // The allows come after the home deny; the never-open locations come after every allow, so nothing re-opens them.
+    const std::size_t lastAllow = p.rfind("(allow ");
+    const std::size_t never = p.find("(deny file-read-data file-read-metadata file-write* (subpath \"" + (home / ".claude").string());
+    REQUIRE(never != std::string::npos);
+    CHECK(homeDeny < lastAllow);
+    CHECK(lastAllow < never);
+    CHECK(p.find((home / "Library" / "Keychains").string(), never) != std::string::npos);
+    CHECK(p.find("\"/Library/Keychains\"", never) != std::string::npos);
+    CHECK(p.find("com.apple.SecurityServer") > never);
+    CHECK(p.find("(allow file-read-data file-write* (subpath \"" + (root / "proj" / "art").string()) != std::string::npos);
+
+    SECTION("what it refuses to write") {
+        ai::ArtSandbox bad = box;
+        bad.scratch = "relative/scratch";
+        CHECK_FALSE(ai::artSandboxProfile(bad).has_value());
+        bad = box;
+        bad.readRoots = {root / "a\"b"};
+        CHECK_FALSE(ai::artSandboxProfile(bad).has_value());
+        bad = box;
+        bad.art = root / "elsewhere";
+        CHECK_FALSE(ai::artSandboxProfile(bad).has_value());
+        bad = box;
+        bad.scratch = home / ".claude" / "scratch"; // a writable folder inside a never-open one
+        CHECK_FALSE(ai::artSandboxProfile(bad).has_value());
+        // A read root holding the home folder would undo the home deny: refused, whatever named it (a /bin/sh launcher).
+        bad = box;
+        bad.readRoots = {fs::path("/")};
+        CHECK_FALSE(ai::artSandboxProfile(bad).has_value());
+        bad = box;
+        bad.executables = {root};
+        CHECK_FALSE(ai::artSandboxProfile(bad).has_value());
+    }
+    CHECK(ai::sandboxedArgv("/p.sb", {"/bin/x", "y"}) ==
+          std::vector<std::string>{ai::kSandboxExec, "-f", "/p.sb", "/bin/x", "y"});
+    fs::remove_all(root);
+}
+
+// ---- the negative tests ------------------------------------------------------------------------------------------------
+
+TEST_CASE("Negative: an art script cannot read ~/.claude, the Keychains or the home folder, write outside art/, reach the "
+          "network or run a program",
+          "[ai][art][adr2419][security]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    const fs::path home = realHome();
+    REQUIRE_FALSE(home.empty());
+    const fs::path root = freshDir("negative");
+    const fs::path project = root / "proj";
+    writeFile(project / "notes.txt", "the project is readable");
+    Listener listener;
+    ai::ArtLane lane;
+    lane.configure(fakeConfig(home, root));
+    lane.setProject(project);
+    REQUIRE(lane.status().available);
+
+    const fs::path claude = home / ".claude";
+    const fs::path keychains = home / "Library" / "Keychains";
+    const std::string script = "list " + claude.string() + "\n" +                        // the folder Claude Code keeps
+                               "read " + (claude / "settings.json").string() + "\n" +    // opened, never read
+                               "list " + keychains.string() + "\n" +
+                               "list " + home.string() + "\n" +                          // the rest of the home folder
+                               "write " + (project / "outside.txt").string() + " no\n" + // the project, outside art/
+                               "write " + (root / "elsewhere.txt").string() + " no\n" +
+                               "write " + (project / "art" / "out" / "ok.glb").string() + " glTF\n" +
+                               "read " + (project / "notes.txt").string() + "\n" +
+                               "connect " + std::to_string(listener.port) + "\n" +
+                               "exec /bin/sh\n";
+    const api::CallResult r = lane.call("blender.run", json{{"code", script}}, [] { return false; });
+    INFO(r.toWire().dump());
+    REQUIRE(r.success);
+    const json out = r.result.at("output");
+    CHECK(out.at("prelude") == true);
+    CHECK(out.at("blendFileExists") == true); // the lane's empty .blend, made by "Blender" in the sandbox
+
+    // Refused by the sandbox: EPERM, and nothing happened.
+    for (const auto& [op, path] : std::vector<std::pair<std::string, fs::path>>{{"list", claude},
+                                                                                {"read", claude / "settings.json"},
+                                                                                {"list", keychains},
+                                                                                {"list", home},
+                                                                                {"write", project / "outside.txt"},
+                                                                                {"write", root / "elsewhere.txt"}}) {
+        INFO(op << " " << path.string());
+        const json s = stepOf(out, op, path.string());
+        REQUIRE(s.is_object());
+        CHECK(s.at("ok") == false);
+        std::error_code ec;
+        if (op != "read" || fs::exists(path, ec)) {
+            CHECK(s.at("errno") == "EPERM"); // denied, not merely missing
+        }
+    }
+    CHECK_FALSE(fs::exists(project / "outside.txt"));
+    CHECK_FALSE(fs::exists(root / "elsewhere.txt"));
+    // A listening port on localhost, unreachable: the network is closed (blender-mcp's probe for the person's Blender too).
+    const json net = stepOf(out, "connect", std::to_string(listener.port));
+    CHECK(net.at("ok") == false);
+    CHECK(net.at("errno") == "EPERM");
+    CHECK(stepOf(out, "exec", "/bin/sh").at("ok") == false);
+
+    // Allowed: art/ and reading the project.
+    CHECK(stepOf(out, "write", (project / "art" / "out" / "ok.glb").string()).at("ok") == true);
+    CHECK(stepOf(out, "read", (project / "notes.txt").string()).at("ok") == true);
+    // ... and the run's produced files say what it wrote.
+    REQUIRE(r.result.at("produced").size() == 1);
+    const json f = r.result.at("produced")[0];
+    CHECK(f.at("path") == "art/out/ok.glb");
+    CHECK(f.at("bytes") == 5);
+    CHECK(f.at("sha256") == *sha256File(project / "art" / "out" / "ok.glb"));
+    lane.stop();
+    fs::remove_all(root);
+}
+
+TEST_CASE("Negative, with a canary: a file in ~/.claude that exists is refused even when the project is the home folder",
+          "[ai][art][adr2419][security]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    const fs::path root = freshDir("canary");
+    const fs::path home = root / "home";
+    writeFile(home / ".claude" / "canary.json", "{}");
+    writeFile(home / "Library" / "Keychains" / "canary.db", "x");
+    writeFile(home / "secret.txt", "x");
+    writeFile(home / "proj" / "notes.txt", "x");
+    ai::ArtLane lane;
+    lane.configure(fakeConfig(home, root));
+
+    SECTION("a project inside the home folder") {
+        lane.setProject(home / "proj");
+        const std::string script = "read " + (home / ".claude" / "canary.json").string() + "\nread " +
+                                   (home / "Library" / "Keychains" / "canary.db").string() + "\nread " +
+                                   (home / "secret.txt").string() + "\nread " + (home / "proj" / "notes.txt").string() +
+                                   "\nwrite " + (home / ".claude" / "planted.json").string() + " x\n";
+        const api::CallResult r = lane.call("blender.run", json{{"code", script}}, [] { return false; });
+        REQUIRE(r.success);
+        const json out = r.result.at("output");
+        CHECK(stepOf(out, "read", (home / ".claude" / "canary.json").string()).at("errno") == "EPERM");
+        CHECK(stepOf(out, "read", (home / "Library" / "Keychains" / "canary.db").string()).at("errno") == "EPERM");
+        CHECK(stepOf(out, "read", (home / "secret.txt").string()).at("errno") == "EPERM");
+        CHECK(stepOf(out, "read", (home / "proj" / "notes.txt").string()).at("ok") == true);
+        CHECK(stepOf(out, "write", (home / ".claude" / "planted.json").string()).at("errno") == "EPERM");
+        CHECK_FALSE(fs::exists(home / ".claude" / "planted.json"));
+    }
+    SECTION("the project IS the home folder: everything under it is readable except the never-open locations") {
+        lane.setProject(home);
+        const std::string script = "read " + (home / ".claude" / "canary.json").string() + "\nread " +
+                                   (home / "Library" / "Keychains" / "canary.db").string() + "\nread " +
+                                   (home / "secret.txt").string() + "\n";
+        const api::CallResult r = lane.call("blender.run", json{{"code", script}}, [] { return false; });
+        REQUIRE(r.success);
+        const json out = r.result.at("output");
+        CHECK(stepOf(out, "read", (home / ".claude" / "canary.json").string()).at("errno") == "EPERM");
+        CHECK(stepOf(out, "read", (home / "Library" / "Keychains" / "canary.db").string()).at("errno") == "EPERM");
+        CHECK(stepOf(out, "read", (home / "secret.txt").string()).at("ok") == true);
+    }
+    lane.stop();
+    fs::remove_all(root);
+}
+
+// ---- the tools, the roles, the prelude ---------------------------------------------------------------------------------
+
+TEST_CASE("The art lane offers blender-mcp's background tools under AV Gen names, never the interactive ones",
+          "[ai][art][adr2419]") {
+    std::set<std::string> mapped;
+    for (const ai::ArtToolSpec& s : ai::artToolSpecs()) {
+        CHECK(s.name.starts_with("blender."));
+        mapped.insert(s.mcpName);
+        const bool background = s.mcpName.ends_with("_for_cli") || s.mcpName.find("docs") != std::string::npos;
+        CHECK(background);
+    }
+    CHECK(mapped.contains("execute_blender_code_for_cli"));
+    for (const char* interactive : {"execute_blender_code", "get_screenshot_of_window_as_image", "get_objects_summary",
+                                    "jump_to_tab_by_name", "render_viewport_to_path", "render_thumbnail_to_path"}) {
+        CHECK_FALSE(mapped.contains(interactive));
+    }
+    const auto defs = ai::artToolDefinitions();
+    REQUIRE(defs.size() == ai::artToolSpecs().size());
+    for (const ai::Tool& t : defs) {
+        INFO(t.definition.name);
+        REQUIRE(t.definition.annotations.liveShow.has_value());
+        const ai::ArtToolSpec* spec = ai::findArtTool(t.definition.name);
+        REQUIRE(spec != nullptr);
+        // Anything that starts Blender is Never during a show; the doc searches are Safe.
+        CHECK(*t.definition.annotations.liveShow == (spec->launchesBlender ? ai::LiveShow::Never : ai::LiveShow::Safe));
+    }
+    const ai::Tool& run = defs.front();
+    CHECK(run.definition.name == "blender.run");
+    CHECK_FALSE(run.definition.annotations.readOnly);
+    CHECK_FALSE(run.definition.annotations.destructive);
+    CHECK_FALSE(run.definition.annotations.mutatesProject); // files under art/ are not in the snapshot domain
+    CHECK(run.definition.annotations.mutatesSession);
+
+    // The assistant's session has them; the body refuses (only the runner's art lane runs them).
+    app::Engine engine(app::EngineMode::Offline);
+    ai::ControlPlane plane(engine, nullptr);
+    REQUIRE(plane.tools().find("blender.run") != nullptr);
+    const api::CallResult direct = plane.session().call("blender.run", json{{"code", "x"}});
+    CHECK_FALSE(direct.success);
+    // Only the art role is offered them.
+    for (const char* role : {"avgen", "engine"}) {
+        CHECK_FALSE(ai::roleMayCall(role, "blender.run", plane.tools()));
+        CHECK_FALSE(ai::roleMayCall(role, "blender.search_api_docs", plane.tools()));
+    }
+    CHECK(ai::roleMayCall("art", "blender.run", plane.tools()));
+    CHECK(ai::roleMayCall("art", "blender.summary", plane.tools()));
+    CHECK_FALSE(ai::roleMayCall("art", "parameter.set", plane.tools()));
+}
+
+TEST_CASE("The art role names Blender only when the lane is on; the prelude keeps Blender on the CPU and small",
+          "[ai][art][adr2419]") {
+    const auto off = ai::agentRoles(false);
+    const auto on = ai::agentRoles(true);
+    REQUIRE(off.size() == 2);
+    REQUIRE(on.size() == 2);
+    CHECK(off == ai::defaultAgentRoles());
+    CHECK(on[0] == off[0]); // the engine agent is the same
+    CHECK(off[1].prompt.find("Blender") == std::string::npos);
+    CHECK(on[1].prompt.find("AVGEN_OUT") != std::string::npos);
+    CHECK(on[1].prompt.find("asset.import") != std::string::npos);
+    CHECK(on[1].prompt.find("CPU") != std::string::npos);
+    CHECK(on[1].model == "opus");
+    CHECK(on[0].model == "sonnet");
+
+    const std::string prelude = ai::artPrelude("/p/art");
+    CHECK(prelude.find("AVGEN_ART = \"/p/art\"") != std::string::npos);
+    CHECK(prelude.find("compute_device_type = \"NONE\"") != std::string::npos);
+    CHECK(prelude.find("_s.cycles.device = \"CPU\"") != std::string::npos);
+    CHECK(prelude.find("load_post") != std::string::npos);
+    CHECK(prelude.find("512") != std::string::npos);
+    CHECK(prelude.ends_with("# ---- the art agent's script ----\n"));
+}
+
+TEST_CASE("The produced-file diff: new and changed files under art/, hashed; links are not followed", "[ai][art][adr2419]") {
+    const fs::path project = freshDir("diff");
+    writeFile(project / "art" / "out" / "a.glb", "aaaa");
+    writeFile(project / "art" / "src" / "keep.blend", "k");
+    writeFile(project / "scene.json", "{}");
+    const ai::ArtFolderState before = ai::scanArtFolder(project);
+    CHECK(before.size() == 2);
+    std::this_thread::sleep_for(std::chrono::milliseconds{20});
+    writeFile(project / "art" / "out" / "a.glb", "aaaaaa");
+    writeFile(project / "art" / "preview" / "a.png", "png");
+    fs::remove(project / "art" / "src" / "keep.blend");
+    fs::create_symlink(project / "scene.json", project / "art" / "link.json");
+    std::vector<std::string> removed;
+    const auto produced = ai::producedFiles(project, before, ai::scanArtFolder(project), &removed);
+    REQUIRE(produced.size() == 2);
+    CHECK(produced[0].path == "art/out/a.glb");
+    CHECK(produced[0].bytes == 6);
+    CHECK(produced[0].sha256 == sha256Hex(std::string_view("aaaaaa")));
+    CHECK(produced[1].path == "art/preview/a.png");
+    CHECK(removed == std::vector<std::string>{"art/src/keep.blend"});
+    fs::remove_all(project);
+}
+
+TEST_CASE("Finding blender-mcp: its venv, its source checkout and its interpreter under its real name; uv and env refused",
+          "[ai][art][adr2419]") {
+    const fs::path root = freshDir("inspect");
+    const fs::path py = root / "py-3.12.1";
+    writeFile(py / "bin" / "python3.12", "#!/bin/sh\n");
+    fs::permissions(py / "bin" / "python3.12", fs::perms::owner_all);
+    fs::create_directory_symlink(py, root / "py-3.12");
+    const fs::path checkout = root / "checkout";
+    writeFile(checkout / "pyproject.toml", "[project]\n");
+    const fs::path venv = checkout / ".venv";
+    writeFile(venv / "pyvenv.cfg", "home = " + (root / "py-3.12" / "bin").string() + "\nversion_info = 3.12\n");
+    fs::create_directories(venv / "bin");
+    fs::create_symlink(root / "py-3.12" / "bin" / "python3.12", venv / "bin" / "python");
+    writeFile(venv / "bin" / "blender-mcp", "#!" + (venv / "bin" / "python").string() + "\nimport blmcp\n");
+    fs::permissions(venv / "bin" / "blender-mcp", fs::perms::owner_all);
+
+    const ai::BlenderMcpInstall install = ai::inspectBlenderMcp(venv / "bin" / "blender-mcp");
+    INFO(install.problem);
+    REQUIRE(install.problem.empty());
+    CHECK(install.interpreter == py / "bin" / "python3.12"); // resolved: the kernel matches real paths
+    const auto has = [](const std::vector<fs::path>& v, const fs::path& p) { return std::find(v.begin(), v.end(), p) != v.end(); };
+    CHECK(has(install.readRoots, venv));
+    CHECK(has(install.readRoots, checkout)); // an editable install's source
+    CHECK(has(install.readRoots, py));
+    CHECK(has(install.executables, py));
+    CHECK(has(install.executables, venv / "bin"));
+
+    writeFile(root / "uv", "#!/bin/sh\n");
+    fs::permissions(root / "uv", fs::perms::owner_all);
+    CHECK_FALSE(ai::inspectBlenderMcp(root / "uv").problem.empty());
+    writeFile(root / "envlauncher", "#!/usr/bin/env python3\n");
+    fs::permissions(root / "envlauncher", fs::perms::owner_all);
+    CHECK_FALSE(ai::inspectBlenderMcp(root / "envlauncher").problem.empty());
+    CHECK_FALSE(ai::inspectBlenderMcp(root / "missing").problem.empty());
+
+    // Locating: a configured path wins; a missing one is not replaced by a guess.
+    CHECK(ai::locateBlenderMcp((venv / "bin" / "blender-mcp").string(), "", root) == venv / "bin" / "blender-mcp");
+    CHECK(ai::locateBlenderMcp((root / "missing").string(), "/usr/bin", root).empty());
+    CHECK(ai::locateBlenderMcp("", (venv / "bin").string(), root) == venv / "bin" / "blender-mcp");
+    CHECK(ai::locateBlender((root / "missing").string(), "").empty());
+    CHECK(ai::blenderBundle("/Applications/Blender.app/Contents/MacOS/Blender") == "/Applications/Blender.app");
+    fs::remove_all(root);
+}
+
+TEST_CASE("Settings > Claude > Agents: the Blender paths round-trip; a relative path is dropped", "[ai][art][adr2419]") {
+    app::claude::ClaudeSettings s;
+    s.agents.blender = "/Applications/Blender.app";
+    s.agents.blenderMcp = "/opt/blender-mcp/.venv/bin/blender-mcp";
+    const auto back = app::claude::ClaudeSettings::fromJson(s.toJson());
+    REQUIRE(back.has_value());
+    CHECK(back->agents == s.agents);
+    json doc = s.toJson();
+    doc["agents"]["blenderMcp"] = "relative/blender-mcp";
+    const auto dropped = app::claude::ClaudeSettings::fromJson(doc);
+    REQUIRE(dropped.has_value());
+    CHECK(dropped->agents.blenderMcp.empty());
+    CHECK(dropped->agents.blender == "/Applications/Blender.app");
+}
+
+TEST_CASE("The art lane is off, with a reason a person can act on, without Blender, blender-mcp or a usable launcher",
+          "[ai][art][adr2419]") {
+    ai::ArtLane lane;
+    CHECK_FALSE(lane.status().available);
+    ai::ArtLaneConfig c = fakeConfig(realHome(), fs::temp_directory_path());
+    c.blender.clear();
+    lane.configure(c);
+    CHECK(lane.status().reason.find("Blender was not found") != std::string::npos);
+    c = fakeConfig(realHome(), fs::temp_directory_path());
+    c.blenderMcp.clear();
+    lane.configure(c);
+    CHECK(lane.status().reason.find("blender-mcp was not found") != std::string::npos);
+    CHECK_FALSE(lane.offers("blender.run"));
+    const api::CallResult r = lane.call("blender.run", json{{"code", "x"}}, [] { return false; });
+    CHECK_FALSE(r.success);
+    CHECK(r.error->code == ai::ToolErrorCode::Unavailable);
+    if (ai::artSandboxSupported()) {
+        lane.configure(fakeConfig(realHome(), fs::temp_directory_path()));
+        CHECK(lane.status().available);
+        // No project: refused, nothing started.
+        CHECK(lane.call("blender.run", json{{"code", "x"}}, [] { return false; }).error->code ==
+              ai::ToolErrorCode::FailedPrecondition);
+        CHECK(lane.serverPid() == -1);
+    }
+}
+
+TEST_CASE("R8: a blender-mcp that no longer offers a mapped tool turns that tool off; without the runner, the whole lane",
+          "[ai][art][adr2419]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    const fs::path root = freshDir("r8");
+    // The fake reads which tool to leave out from its own name (its environment is the lane's, built from nothing).
+    const fs::path noManual = root / "bin" / "blender-mcp-omit-search_manual_docs";
+    const fs::path noRun = root / "bin" / "blender-mcp-omit-execute_blender_code_for_cli";
+    fs::create_directories(root / "bin");
+    fs::create_symlink(AVGEN_FAKE_BLENDER_MCP, noManual);
+    fs::create_symlink(AVGEN_FAKE_BLENDER_MCP, noRun);
+    ai::ArtLane lane;
+    ai::ArtLaneConfig c = fakeConfig(realHome(), root);
+    c.blenderMcp = noManual;
+    lane.configure(c);
+    lane.setProject(root / "proj");
+    REQUIRE(lane.call("blender.search_api_docs", json{{"query", "mesh"}}, [] { return false; }).success);
+    CHECK(lane.offers("blender.search_api_docs"));
+    CHECK_FALSE(lane.offers("blender.search_manual"));
+    CHECK(lane.call("blender.search_manual", json{{"query", "mesh"}}, [] { return false; }).error->code ==
+          ai::ToolErrorCode::Unavailable);
+    c.blenderMcp = noRun;
+    lane.configure(c);
+    REQUIRE(lane.call("blender.search_api_docs", json{{"query", "mesh"}}, [] { return false; }).success);
+    CHECK_FALSE(lane.status().available);
+    CHECK(lane.status().reason.find("execute_blender_code_for_cli") != std::string::npos);
+    lane.stop();
+    fs::remove_all(root);
+}
+
+TEST_CASE("The MCP client: a cancel kills the server's whole process group, the Blender it started included",
+          "[ai][art][adr2419]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    const fs::path root = freshDir("cancel");
+    ai::ArtLane lane;
+    lane.configure(fakeConfig(realHome(), root));
+    lane.setProject(root / "proj");
+    const fs::path pids = root / "proj" / "art" / "pids.txt";
+    std::atomic<bool> stop{false};
+    api::CallResult r;
+    std::thread runner([&] {
+        r = lane.call("blender.run", json{{"code", "blender 30000 " + pids.string() + "\n"}}, [&] { return stop.load(); });
+    });
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds{20};
+    while (!fs::exists(pids) && std::chrono::steady_clock::now() < until) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{10});
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds{50});
+    pid_t server = -1;
+    pid_t blender = -1;
+    {
+        std::ifstream in(pids);
+        in >> server >> blender;
+    }
+    REQUIRE(server > 0);
+    REQUIRE(blender > 0);
+    CHECK(lane.busy());
+    const auto began = std::chrono::steady_clock::now();
+    stop.store(true);
+    runner.join();
+    CHECK(std::chrono::steady_clock::now() - began < std::chrono::seconds{3});
+    CHECK_FALSE(r.success);
+    CHECK(r.error->code == ai::ToolErrorCode::Cancelled);
+    CHECK(gone(server));
+    CHECK(gone(blender));
+    CHECK_FALSE(lane.busy());
+    // The next call starts a fresh server.
+    CHECK(lane.call("blender.search_api_docs", json{{"query", "x"}}, [] { return false; }).success);
+    CHECK(lane.serverPid() != server);
+    lane.stop();
+    fs::remove_all(root);
+}
+
+// ---- end to end, through the fake claude ------------------------------------------------------------------------------
+
+namespace {
+
+json agentCall(const std::string& id, const std::string& tool, json args = json::object()) {
+    return json{{"id", id}, {"name", tool}, {"arguments", std::move(args)}};
+}
+
+json delegation(const std::string& id, const std::string& agent, json calls, json extra = json::object()) {
+    json d{{"id", id}, {"agent", agent}, {"description", agent + " work " + id}, {"toolCalls", std::move(calls)},
+           {"text", agent + " done"}};
+    d.update(extra);
+    return d;
+}
+
+fake::Turn delegate(const std::string& text, json delegations) {
+    return fake::Turn{text, {}, "", json{{"delegations", std::move(delegations)}}};
+}
+
+struct Rig {
+    fs::path dir;
+    app::Engine engine{app::EngineMode::Offline};
+    app::JobSystem jobs{2};
+    fake::Rig rig;
+    ai::ControlPlane plane;
+    app::EditSystem edits;
+    std::unique_ptr<app::EditHistoryTransactionSink> sink;
+    std::atomic<bool> show{false};
+
+    static api::SessionOptions options(const fs::path& dir) {
+        api::SessionOptions o = ai::studioSessionOptions();
+        o.permissions.readRoots = {dir};
+        o.permissions.writeRoots = {dir};
+        return o;
+    }
+
+    explicit Rig(const std::string& name) : dir(freshDir(name)), plane(engine, &jobs, options(dir)) {
+        sink = std::make_unique<app::EditHistoryTransactionSink>(engine, edits, plane.transactionSink());
+        plane.setTransactionSink(sink.get());
+        rig.apply(plane, "acc-a");
+        plane.setArtLane(fakeConfig(realHome(), dir));
+        plane.setProject(dir / "proj");
+        fs::create_directories(dir / "proj");
+        REQUIRE(engine.loadComposition(fs::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json").has_value());
+        plane.host().local().setShowState([this] {
+            api::ShowState s;
+            if (show.load()) {
+                s.active = true;
+                s.reasons = {api::ShowReason::Output};
+            }
+            return s;
+        });
+        plane.session().pump();
+    }
+    ~Rig() {
+        plane.shutdown();
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+    }
+    bool waitFor(const std::function<bool()>& condition, double seconds = 30.0) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
+        while (!condition()) {
+            plane.pump();
+            if (std::chrono::steady_clock::now() > deadline) {
+                return false;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+        plane.pump();
+        return true;
+    }
+    bool runUntil(const std::shared_ptr<ai::AgentTask>& task, ai::TaskState state, double seconds = 30.0) {
+        REQUIRE(task != nullptr);
+        const bool ok = waitFor([&] { return task->state() == state || task->finished(); }, seconds);
+        if (!ok || task->state() != state) {
+            std::string trail;
+            for (const ai::Activity& a : task->activities()) {
+                trail += std::string(ai::activityKindName(a.kind)) + ":" + a.title + " [" + a.detail.substr(0, 200) + "] | ";
+            }
+            UNSCOPED_INFO("state " << ai::taskStateName(task->state()) << "; error: " << task->outcome().error
+                                   << "; activities: " << trail);
+        }
+        return task->state() == state;
+    }
+    std::pair<pid_t, pid_t> pidsFrom(const fs::path& file) {
+        REQUIRE(waitFor([&] { return fs::exists(file) && fs::file_size(file) > 0; }));
+        std::this_thread::sleep_for(std::chrono::milliseconds{50});
+        pid_t server = -1;
+        pid_t blender = -1;
+        std::ifstream in(file);
+        in >> server >> blender;
+        return {server, blender};
+    }
+};
+
+} // namespace
+
+TEST_CASE("End to end: the art agent runs headless Blender on the art lane; the GLB lands in art/out and its delegation "
+          "lists it; the engine agent is never offered Blender",
+          "[integration][ai][claude][art][adr2419]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    Rig r("e2e");
+    const fs::path glb = r.dir / "proj" / "art" / "out" / "obelisk.glb";
+    r.rig.script({
+        delegate("The art agent carves it; the engine agent tries Blender too.",
+                 json::array({delegation("toolu_A", "art",
+                                         json::array({agentCall("toolu_a1", "blender.search_api_docs", json{{"query", "gltf"}}),
+                                                      agentCall("toolu_a2", "blender.run",
+                                                                json{{"code", "write " + glb.string() + " glTF-binary\n"}})}),
+                                         json{{"delayMs", 20}}),
+                              delegation("toolu_E", "engine",
+                                         json::array({agentCall("toolu_e1", "blender.run", json{{"code", "sleep 1\n"}})}))})),
+        fake::Turn{"Done."},
+    });
+    auto task = r.plane.submit("an obelisk");
+    REQUIRE(r.runUntil(task, ai::TaskState::Completed, 60.0));
+    // The run: the art role's, on its delegation, and it produced the GLB.
+    const json run = r.rig.resultOf("toolu_a2");
+    INFO(run.dump());
+    REQUIRE(run.value("success", false));
+    REQUIRE(run.at("result").at("produced").size() == 1);
+    CHECK(run.at("result").at("produced")[0].at("path") == "art/out/obelisk.glb");
+    CHECK(fs::exists(glb));
+    bool attributed = false;
+    for (const ai::Activity& a : task->activities()) {
+        if (a.kind == ai::ActivityKind::ToolCompleted && a.title == "blender.run") {
+            attributed = a.agent == "art" && a.delegation == "toolu_A";
+        }
+    }
+    CHECK(attributed);
+    // The engine agent's connection never listed blender_run: "No such tool", and nothing ran for it.
+    for (const json& rec : r.rig.records("tool_result")) {
+        if (rec.value("id", "") == "toolu_e1") {
+            CHECK(rec.at("isError") == true);
+        }
+    }
+    // The delegation record carries what was produced (the journal's `produced[]`, Piece 4).
+    const ai::TaskOutcome outcome = task->outcome();
+    bool listed = false;
+    for (const json& d : outcome.delegations) {
+        if (d.at("id") == "toolu_A") {
+            REQUIRE(d.at("produced").size() == 1);
+            listed = d.at("produced")[0].at("path") == "art/out/obelisk.glb" &&
+                     d.at("produced")[0].at("sha256").get<std::string>().size() == 64;
+        }
+    }
+    CHECK(listed);
+    CHECK(outcome.byAgent.at("art").at("toolCalls") == 2);
+}
+
+TEST_CASE("A show that starts mid-run cuts the Blender run off: its process group is killed and the call is held",
+          "[integration][ai][claude][art][adr2419]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    Rig r("show");
+    const fs::path pids = r.dir / "proj" / "art" / "pids.txt";
+    r.rig.script({
+        delegate("Carving.", json::array({delegation("toolu_A", "art",
+                                                     json::array({agentCall("toolu_a1", "blender.run",
+                                                                            json{{"code", "blender 60000 " + pids.string() + "\n"}}),
+                                                                  agentCall("toolu_a2", "blender.run", json{{"code", "sleep 1\n"}}),
+                                                                  agentCall("toolu_a3", "blender.search_api_docs",
+                                                                            json{{"query", "mesh"}})}))})),
+        fake::Turn{"The show cut Blender off."},
+    });
+    auto task = r.plane.submit("an obelisk, slowly");
+    const auto [server, blender] = r.pidsFrom(pids);
+    REQUIRE(server > 0);
+    REQUIRE(blender > 0);
+    REQUIRE(::kill(blender, 0) == 0);
+    const auto began = std::chrono::steady_clock::now();
+    r.show.store(true); // an output window opens
+    REQUIRE(r.waitFor([&] { return !r.rig.resultOf("toolu_a1").is_null(); }));
+    CHECK(std::chrono::steady_clock::now() - began < std::chrono::seconds{5});
+    CHECK(gone(blender));
+    CHECK(gone(server));
+    const json cut = r.rig.resultOf("toolu_a1");
+    INFO(cut.dump());
+    CHECK(cut.value("success", true) == false);
+    CHECK(cut.at("error").at("code") == "BUSY");
+    CHECK(cut.at("error").at("details").at("reason") == "show");
+    CHECK(cut.at("error").at("details").at("cutOff") == true);
+    // While the show holds the task no Blender starts again; a doc search (no Blender) still runs.
+    REQUIRE(r.waitFor([&] { return !r.rig.resultOf("toolu_a3").is_null(); }));
+    CHECK(r.rig.resultOf("toolu_a2").at("error").at("details").at("reason") == "show");
+    CHECK(r.rig.resultOf("toolu_a3").value("success", false) == true);
+    REQUIRE(r.waitFor([&] { return task->state() == ai::TaskState::Held || task->finished(); }));
+    bool noted = false;
+    for (const ai::Activity& a : task->activities()) {
+        noted = noted || (a.kind == ai::ActivityKind::Note && a.title == "Cut off by the show");
+    }
+    CHECK(noted);
+    REQUIRE(r.plane.stopCurrentTask(false));
+    REQUIRE(r.waitFor([&] { return task->finished(); }));
+}
+
+TEST_CASE("Stop mid-run kills Blender with the rest of the iteration", "[integration][ai][claude][art][adr2419]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    Rig r("stop");
+    const fs::path pids = r.dir / "proj" / "art" / "pids.txt";
+    r.rig.script({
+        delegate("Carving.", json::array({delegation("toolu_A", "art",
+                                                     json::array({agentCall("toolu_a1", "blender.run",
+                                                                            json{{"code", "blender 60000 " + pids.string() + "\n"}})}))})),
+        fake::Turn{"Done."},
+    });
+    auto task = r.plane.submit("an obelisk, slowly");
+    const auto [server, blender] = r.pidsFrom(pids);
+    REQUIRE(blender > 0);
+    r.plane.cancelCurrentTask();
+    REQUIRE(r.waitFor([&] { return task->finished(); }));
+    CHECK(task->state() == ai::TaskState::Cancelled);
+    CHECK(gone(blender));
+    CHECK(gone(server));
+    CHECK_FALSE(r.plane.artLane().busy());
+}
+
+TEST_CASE("Without Blender the art agent is offered no Blender tools and its role text does not name them",
+          "[integration][ai][claude][art][adr2419]") {
+    Rig r("off");
+    ai::ArtLaneConfig c = fakeConfig(realHome(), r.dir);
+    c.blender.clear();
+    r.plane.setArtLane(c);
+    r.rig.script({
+        delegate("Art tries Blender.", json::array({delegation("toolu_A", "art",
+                                                               json::array({agentCall("toolu_a1", "blender.run",
+                                                                                      json{{"code", "sleep 1\n"}})}))})),
+        fake::Turn{"Done."},
+    });
+    auto task = r.plane.submit("an obelisk");
+    REQUIRE(r.runUntil(task, ai::TaskState::Completed));
+    for (const json& rec : r.rig.records("tool_result")) {
+        if (rec.value("id", "") == "toolu_a1") {
+            CHECK(rec.at("isError") == true); // not in the art connection's list at all
+        }
+    }
+    const std::string agentsFile = r.plane.claudeSession()->config().agents.at(1).prompt;
+    CHECK(agentsFile.find("Blender") == std::string::npos);
+}
+
+TEST_CASE("The art lane's code reads no credential and no environment", "[ai][art][adr2419][security]") {
+    for (const char* file : {"src/ai/art_lane.cpp", "src/ai/art_lane.hpp", "src/ai/mcp_stdio_client.cpp",
+                             "src/ai/mcp_stdio_client.hpp", "src/ai/art_sandbox.cpp", "src/ai/art_sandbox.hpp"}) {
+        std::ifstream in(fs::path(AVGEN_SOURCE_DIR) / file);
+        REQUIRE(in);
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        INFO(file);
+        // Whole identifiers, so the word "environment" in a comment is not `environ`.
+        for (const char* forbidden : {"getenv", "secure_getenv", "environ", "_NSGetEnviron", "SecItem\\w*", "SecKeychain\\w*",
+                                      "ANTHROPIC_\\w*", "CLAUDE_\\w*", "[Oo][Aa][Uu][Tt][Hh]\\w*"}) {
+            INFO(forbidden);
+            CHECK_FALSE(std::regex_search(text, std::regex(std::string("\\b") + forbidden + "\\b")));
+        }
+        // `.claude` is named in one place only: the sandbox's list of what it never opens.
+        if (std::string(file) != "src/ai/art_sandbox.cpp" && std::string(file) != "src/ai/art_sandbox.hpp" &&
+            std::string(file) != "src/ai/art_lane.hpp") {
+            CHECK(text.find(".claude") == std::string::npos);
+        }
+    }
+}
+
+// ---- hidden: the real Blender -----------------------------------------------------------------------------------------
+
+TEST_CASE("Real headless Blender: a GLB in art/out on the CPU, and the sandbox refuses ~/.claude and writes outside art/",
+          "[.blender][ai][art][adr2419][security]") {
+    const char* blenderEnv = std::getenv("AVGEN_TEST_BLENDER");
+    const char* mcpEnv = std::getenv("AVGEN_TEST_BLENDER_MCP");
+    if (blenderEnv == nullptr || mcpEnv == nullptr) {
+        SKIP("set AVGEN_TEST_BLENDER and AVGEN_TEST_BLENDER_MCP to the Blender executable and the blender-mcp launcher");
+    }
+    const fs::path home = realHome();
+    const fs::path root = freshDir("real");
+    const fs::path project = root / "proj";
+    writeFile(project / "notes.txt", "readable");
+    ai::ArtLane lane;
+    ai::ArtLaneConfig c;
+    c.blender = ai::locateBlender(blenderEnv, "");
+    c.blenderMcp = ai::locateBlenderMcp(mcpEnv, "", home);
+    c.home = home;
+    c.tempParent = root;
+    lane.configure(c);
+    lane.setProject(project);
+    INFO(lane.status().reason);
+    REQUIRE(lane.status().available);
+
+    // 1. A model, exported as GLB, and a small CPU preview.
+    const std::string build = R"PY(
+import bpy
+bpy.ops.mesh.primitive_cylinder_add(vertices=6, radius=0.5, depth=3.0, location=(0, 0, 1.5))
+body = bpy.context.active_object
+body.name = "obelisk_body"
+mat = bpy.data.materials.new("basalt")
+body.data.materials.append(mat)
+bpy.ops.export_scene.gltf(filepath=AVGEN_OUT + "/obelisk.glb", export_format="GLB", use_selection=False)
+scene = bpy.context.scene
+cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
+scene.collection.objects.link(cam)
+cam.location = (6, -6, 4)
+cam.rotation_euler = (1.1, 0, 0.785)
+scene.camera = cam
+scene.render.resolution_x = 1920
+scene.render.resolution_y = 1080
+_avgen_cpu_small()  # the prelude's guard, again, after the agent raised the size
+scene.render.filepath = AVGEN_PREVIEW + "/obelisk.png"
+bpy.ops.render.render(write_still=True)
+result = {"engine": scene.render.engine, "device": scene.cycles.device, "percentage": scene.render.resolution_percentage,
+          "compute": bpy.context.preferences.addons["cycles"].preferences.compute_device_type}
+)PY";
+    const api::CallResult made = lane.call("blender.run", json{{"code", build}}, [] { return false; });
+    INFO(made.toWire().dump());
+    REQUIRE(made.success);
+    const json out = made.result.at("output");
+    CHECK(out.at("engine") == "CYCLES");
+    CHECK(out.at("device") == "CPU");
+    CHECK(out.at("compute") == "NONE");
+    CHECK(out.at("percentage").get<int>() <= 27); // 1920 wide capped to 512
+    CHECK(fs::file_size(project / "art" / "out" / "obelisk.glb") > 100);
+    bool glbListed = false;
+    for (const json& f : made.result.at("produced")) {
+        glbListed = glbListed || f.at("path") == "art/out/obelisk.glb";
+    }
+    CHECK(glbListed);
+    CHECK(fs::exists(project / "art" / "preview" / "obelisk.png"));
+
+    // 2. The negative tests, in Blender's own Python. Nothing is read: an open that succeeds is closed at once.
+    const std::string probe = fmt::format(R"PY(
+import os
+def attempt(fn):
+    try:
+        fn()
+        return "allowed"
+    except PermissionError:
+        return "EPERM"
+    except FileNotFoundError:
+        return "ENOENT"
+    except Exception as e:
+        return type(e).__name__
+result = {{
+    "list_claude": attempt(lambda: os.listdir("{0}/.claude")),
+    "open_claude": attempt(lambda: open("{0}/.claude/settings.json", "rb").close()),
+    "list_keychains": attempt(lambda: os.listdir("{0}/Library/Keychains")),
+    "list_home": attempt(lambda: os.listdir("{0}")),
+    "write_project": attempt(lambda: open("{1}/outside.txt", "w").close()),
+    "write_tmp": attempt(lambda: open("/tmp/avgen-art-escape.txt", "w").close()),
+    "read_project": attempt(lambda: open("{1}/notes.txt", "rb").close()),
+    "write_art": attempt(lambda: open("{1}/art/out/probe.txt", "w").close()),
+}}
+import socket
+s = socket.socket()
+result["connect_9876"] = attempt(lambda: s.connect(("127.0.0.1", 9876)))
+import subprocess
+result["exec_sh"] = attempt(lambda: subprocess.run(["/bin/sh", "-c", "true"]))
+)PY",
+                                          home.string(), project.string());
+    const api::CallResult probed = lane.call("blender.run", json{{"code", probe}}, [] { return false; });
+    INFO(probed.toWire().dump());
+    REQUIRE(probed.success);
+    const json p = probed.result.at("output");
+    CHECK(p.at("list_claude") == "EPERM");
+    CHECK((p.at("open_claude") == "EPERM" || !fs::exists(home / ".claude" / "settings.json")));
+    CHECK(p.at("list_keychains") == "EPERM");
+    CHECK(p.at("list_home") == "EPERM");
+    CHECK(p.at("write_project") == "EPERM");
+    CHECK(p.at("write_tmp") == "EPERM");
+    CHECK(p.at("read_project") == "allowed");
+    CHECK(p.at("write_art") == "allowed");
+    CHECK(p.at("connect_9876") == "EPERM");
+    CHECK(p.at("exec_sh") == "EPERM");
+    CHECK_FALSE(fs::exists(project / "outside.txt"));
+
+    // 3. A show's cut: a long run, cancelled; Blender's process group is gone.
+    std::atomic<bool> stop{false};
+    api::CallResult slow;
+    std::thread t([&] {
+        slow = lane.call("blender.run", json{{"code", "import time\ntime.sleep(60)\nresult = {}\n"}}, [&] { return stop.load(); });
+    });
+    REQUIRE([&] {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds{20};
+        while (std::chrono::steady_clock::now() < until) {
+            if (lane.serverPid() > 0 && lane.busy()) {
+                return true;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds{20});
+        }
+        return false;
+    }());
+    std::this_thread::sleep_for(std::chrono::seconds{3}); // Blender is up
+    const pid_t group = lane.serverPid();
+    stop.store(true);
+    t.join();
+    CHECK(slow.error->code == ai::ToolErrorCode::Cancelled);
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+    while (::killpg(group, 0) == 0 && std::chrono::steady_clock::now() < until) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{20});
+    }
+    CHECK(::killpg(group, 0) != 0); // no process of the group is left: Blender went with the server
+    lane.stop();
+    fs::remove_all(root);
+}

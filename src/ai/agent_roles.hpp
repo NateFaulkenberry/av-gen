@@ -11,7 +11,8 @@
 //   role          MCP server        tools (through AttachOptions::offered)                       model, effort
 //   orchestrator  avgen             today's set                                                  the Settings model
 //   engine        avgen-engine      the engine catalogue (today's filter)                        sonnet, medium
-//   art           avgen-art         asset.import, asset.get, render.capture and the reads only   opus, high
+//   art           avgen-art         asset.import, asset.get, render.capture, the reads and the   opus, high
+//                                   Blender tools of the art lane (ADR-2419)
 //
 // No nesting and no background tasks are Claude Code settings Studio passes through the environment
 // (claude_env::SessionVariables::subagents), so a turn's `result` comes after every agent it started has finished.
@@ -42,12 +43,15 @@ struct AgentRole {
     [[nodiscard]] std::string server() const;
 };
 
-// The delegated roles, in order. Not the orchestrator.
+// The delegated roles, in order. Not the orchestrator. The art agent without Blender (the art lane off).
 [[nodiscard]] const std::vector<AgentRole>& defaultAgentRoles();
+// ADR-2419: the same, with the art agent's text for the art lane when `blender` (its Blender tools are offered).
+[[nodiscard]] std::vector<AgentRole> agentRoles(bool blender);
 
 // May `role`'s connection call `tool`? The orchestrator and the engine agent: every tool (the attach endpoint's own
 // base filter still applies on top: never `transaction.*`, the project lifecycle or the performance mode). The art agent:
-// `asset.import`, `asset.get`, `render.capture` and the read-only tools; no other writes. An unknown role: nothing.
+// `asset.import`, `asset.get`, `render.capture` and the read-only tools; no other writes. The Blender tools
+// (`blender.*`, ADR-2419): the art agent only. An unknown role: nothing.
 [[nodiscard]] bool roleMayCall(std::string_view role, std::string_view tool, const ToolRegistry& tools);
 
 // The `agents.json` text: `{ "<name>": { description, prompt, tools: ["mcp__avgen-<name>__*", "Read"],

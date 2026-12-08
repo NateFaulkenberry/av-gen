@@ -1,0 +1,190 @@
+#pragma once
+
+// The art lane (ADR-2419; C2 Piece 3; the C2 plan, section 4): the art agent's Blender tools, run in headless Blender
+// inside a sandbox, through Studio's tool runner.
+//
+//   art agent ── mcp__avgen-art__blender_run ──▶ Studio's attach endpoint (the art ticket) ──▶ ToolRunner, art lane
+//        ──▶ ArtLane ── McpStdioClient (stdio JSON-RPC) ──▶ sandbox-exec ── blender-mcp ── blender --background
+//
+// Studio starts `blender-mcp` itself, in a process group of its own, under a profile written for this run of the lane
+// (ai/art_sandbox): it writes only `<project>/art/` and the lane's scratch folder, reads nothing else of the person's home,
+// never opens `~/.claude` or the Keychains, and has no network. Only `blender-mcp`'s background tools are offered, under
+// AV Gen names (one table, `artToolSpecs`, risk R8); the tools that drive the person's open Blender are never offered
+// (owner decision 2: headless only; Blender never opens a window: the server always runs it with `--background`).
+//
+// Each run of `blender.run` gets a fixed prelude first (`artPrelude`): Cycles on the CPU, a small render size, the art
+// folders as `AVGEN_OUT` / `AVGEN_PREVIEW`. It is a rule, not a wall (R5): the sandbox cannot keep Blender off the GPU.
+// After every call the lane diffs `<project>/art/`: the result carries `produced[]` (path, bytes, sha256).
+//
+// Studio never installs Blender or blender-mcp. Both are found (Settings, then the usual places); without either, or
+// without the sandbox, the lane is off and `status().reason` says why in words a person can act on.
+//
+// Nothing here reads a credential, `~/.claude` or the Keychain. The server's environment is built from nothing: no
+// variable of Studio's own environment reaches it.
+
+#include "ai/mcp_stdio_client.hpp"
+#include "ai/tool_api.hpp"
+#include "api/session.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace avgen::ai {
+
+// ---- the tools -------------------------------------------------------------------------------------------------------
+
+struct ArtToolSpec {
+    enum class Args : std::uint8_t { Run, BlendFile, Search, Identifier };
+    std::string name;    // AV Gen's: "blender.run"
+    std::string mcpName; // blender-mcp's: "execute_blender_code_for_cli"
+    std::string title;
+    std::string description;
+    Args args = Args::Run;
+    bool readOnly = false;
+    bool launchesBlender = false; // starts a Blender process: refused during a show, cancelled when one starts
+};
+// Every tool the art lane offers, in order. The one place blender-mcp's names appear.
+[[nodiscard]] const std::vector<ArtToolSpec>& artToolSpecs();
+[[nodiscard]] const ArtToolSpec* findArtTool(std::string_view name);
+[[nodiscard]] bool isArtTool(std::string_view name);
+// The tools as registry entries for the assistant's session, so the art role's `tools/list` carries them with their
+// schemas and annotations. Their bodies refuse: they run only on the runner's art lane, never through `Session::call`.
+[[nodiscard]] std::vector<Tool> artToolDefinitions();
+
+// ---- finding Blender and blender-mcp ----------------------------------------------------------------------------------
+
+// A configured path (an executable file, or a `.app` bundle), else `/Applications/Blender.app/Contents/MacOS/Blender`, else
+// `blender` on `pathEnv`. Empty when none is executable.
+[[nodiscard]] std::filesystem::path locateBlender(std::string_view configured, std::string_view pathEnv);
+// A configured path, else `blender-mcp` on `pathEnv`, else `<home>/.local/bin/blender-mcp`. Empty when none.
+[[nodiscard]] std::filesystem::path locateBlenderMcp(std::string_view configured, std::string_view pathEnv,
+                                                     const std::filesystem::path& home);
+
+// What the sandbox must let a blender-mcp launcher read and run: the launcher, its virtual environment (and the source
+// checkout around it, for an editable install), and its interpreter under its real name. Read from the launcher's first
+// line and the venv's `pyvenv.cfg`; nothing else is opened. `problem` is set for a launcher that cannot be used (missing,
+// not executable, or `uv`/`uvx`, which may download).
+struct BlenderMcpInstall {
+    std::filesystem::path launcher;
+    std::filesystem::path interpreter; // resolved
+    std::vector<std::filesystem::path> readRoots;
+    std::vector<std::filesystem::path> executables;
+    std::string problem;
+};
+[[nodiscard]] BlenderMcpInstall inspectBlenderMcp(const std::filesystem::path& launcher);
+// The `.app` bundle around a Blender executable, or the executable's own folder.
+[[nodiscard]] std::filesystem::path blenderBundle(const std::filesystem::path& blender);
+
+// ---- the produced-file diff -------------------------------------------------------------------------------------------
+
+struct ArtFileStamp {
+    std::uint64_t bytes = 0;
+    std::int64_t modified = 0; // nanoseconds, as the file system reports them
+    bool operator==(const ArtFileStamp&) const = default;
+};
+using ArtFolderState = std::map<std::string, ArtFileStamp>; // path relative to the project ("art/out/a.glb")
+
+struct ProducedFile {
+    std::string path; // relative to the project: "art/out/obelisk.glb"
+    std::uint64_t bytes = 0;
+    std::string sha256; // empty for a file over 512 MB
+    [[nodiscard]] nlohmann::json toJson() const;
+};
+// Regular files under `<project>/art`, recursively; symbolic links are not followed or listed.
+[[nodiscard]] ArtFolderState scanArtFolder(const std::filesystem::path& project);
+// New and changed files (hashed), and the paths that went away.
+[[nodiscard]] std::vector<ProducedFile> producedFiles(const std::filesystem::path& project, const ArtFolderState& before,
+                                                      const ArtFolderState& after, std::vector<std::string>* removed = nullptr);
+
+// ---- the prelude ------------------------------------------------------------------------------------------------------
+
+// Python prepended to every `blender.run`: Cycles on the CPU (and no GPU compute device), at most 32 samples and 512
+// pixels on the long side, re-applied after any file load; `AVGEN_ART`, `AVGEN_OUT`, `AVGEN_PREVIEW` set and made; the
+// working folder is the art folder.
+[[nodiscard]] std::string artPrelude(const std::filesystem::path& artFolder);
+
+// ---- the lane ---------------------------------------------------------------------------------------------------------
+
+struct ArtLaneConfig {
+    std::filesystem::path blender;    // the executable inside the bundle
+    std::filesystem::path blenderMcp; // its launcher
+    std::filesystem::path home;       // the person's home: the sandbox denies reading it
+    std::filesystem::path tempParent; // where the lane's scratch folder is made
+    std::chrono::milliseconds callTimeout{std::chrono::minutes{5}};
+    std::chrono::milliseconds startTimeout{std::chrono::seconds{30}};
+    bool operator==(const ArtLaneConfig&) const = default;
+};
+
+struct ArtLaneStatus {
+    bool available = false;
+    std::string reason; // empty when available
+    std::filesystem::path blender;
+    std::filesystem::path blenderMcp;
+    [[nodiscard]] nlohmann::json toJson() const;
+};
+
+class ArtLane {
+public:
+    ArtLane() = default;
+    ~ArtLane(); // stop()
+    ArtLane(const ArtLane&) = delete;
+    ArtLane& operator=(const ArtLane&) = delete;
+
+    // A new configuration ends a running server; the next call starts one with it.
+    void configure(ArtLaneConfig config);
+    [[nodiscard]] ArtLaneConfig config() const;
+    // The open project's folder (empty: none; the lane then refuses). A change ends a running server.
+    void setProject(std::filesystem::path folder);
+    [[nodiscard]] ArtLaneStatus status() const;
+    // Whether `tool` may be offered now: the lane is available and the server (once started) offers its blender-mcp tool.
+    [[nodiscard]] bool offers(std::string_view tool) const;
+
+    // Runs one art tool. On the runner's art worker; one at a time. `cancelled` is polled: when it turns true the Blender
+    // process group is killed and the call ends Cancelled. `produced[]` is in the result (and in error details).
+    [[nodiscard]] api::CallResult call(const std::string& tool, const nlohmann::json& arguments,
+                                       const std::function<bool()>& cancelled);
+    // Any thread: kills a running server and its Blender now. True when one was running a call.
+    bool cancelRunning();
+    [[nodiscard]] bool busy() const;
+    // Ends the server and removes the scratch folder.
+    void stop();
+    // The running server's pid (its process group), or -1. Tests.
+    [[nodiscard]] pid_t serverPid() const;
+    // The scratch folder of this run of the lane (empty before the first call). Tests.
+    [[nodiscard]] std::filesystem::path scratch() const;
+
+private:
+    [[nodiscard]] Result<std::shared_ptr<McpStdioClient>> ensureServer(const std::function<bool()>& cancelled);
+    [[nodiscard]] Result<void> ensureScratch();
+    [[nodiscard]] Result<void> ensureEmptyBlend(const std::function<bool()>& cancelled);
+    [[nodiscard]] Result<std::filesystem::path> blendFileArgument(const nlohmann::json& arguments);
+    void stopLocked();
+
+    mutable std::mutex mutex_;
+    ArtLaneConfig config_;
+    std::filesystem::path project_;
+    std::filesystem::path scratch_;
+    std::filesystem::path profile_;
+    std::shared_ptr<McpStdioClient> client_;
+    std::filesystem::path clientProject_; // the project the running server was sandboxed for
+    std::vector<std::string> missing_;     // mapped blender-mcp tools the server did not list
+    std::string startProblem_;             // the last start failure
+    std::atomic<bool> busy_{false};
+    // What a cancel reaches, under its own mutex so `cancelRunning` never waits behind a server that is starting.
+    mutable std::mutex handleMutex_;
+    std::shared_ptr<McpStdioClient> runningClient_; // the server a call is using (or starting)
+    pid_t emptyBlendPid_ = -1;                      // the one-off Blender that writes the empty file, while it runs
+};
+
+} // namespace avgen::ai

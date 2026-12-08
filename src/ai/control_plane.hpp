@@ -112,6 +112,11 @@ public:
     // ADR-2413: the delegated roles (the `engine` and `art` Claude Code subagents) and how many may run at once. On by
     // default; off, the child launches exactly as it did before delegation. Applies to the next message.
     void setAgents(bool enabled, int maxConcurrent = 2);
+    // ADR-2419: where Blender and blender-mcp are, for the art agent's lane. Applies to the next art call (a running
+    // server is ended). Without both, or without the macOS sandbox, the art lane is off and `artLaneStatus` says why.
+    void setArtLane(ArtLaneConfig config);
+    [[nodiscard]] ArtLaneStatus artLaneStatus() const;
+    [[nodiscard]] ArtLane& artLane() { return *artLane_; }
     // The delegations the current iteration made so far, from the stream (empty without one).
     [[nodiscard]] std::vector<Delegation> delegations() const { return ledger_->delegations(); }
     // True when there is a `claude` to run, an account folder to run it in and a relay for it to start.
@@ -220,6 +225,8 @@ private:
     std::unique_ptr<api::Session> session_;
     // ADR-2413: what the stream says about the subagents; fed by the Claude session's reader, read by the runner.
     std::shared_ptr<DelegationLedger> ledger_ = std::make_shared<DelegationLedger>();
+    // ADR-2419: the art agent's Blender lane; the runner runs `blender.*` calls on it.
+    std::shared_ptr<ArtLane> artLane_ = std::make_shared<ArtLane>();
     std::unique_ptr<ToolRunner> runner_;
 
     mutable std::mutex configMutex_; // setup_, relay_, limits_, project_, resume_
