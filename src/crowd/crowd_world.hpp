@@ -111,7 +111,13 @@ struct AgentPose {
 // from the recorder, routes), never from the frame being drawn.
 struct GroupInput {
     float speedScale = 1.0f; // multiplies the group's cruise speeds; 0.5..1.5, snapped to kSpeedScaleQuantum
+    float gather = 0.0f;     // 0..1: how far a goal the schedule gives moves toward the command's destination (0: not at all)
+    float density = 1.0f;    // 0.5..2: scales the spacing of slots in a destination area and of a formation's slots
 };
+inline constexpr float kDensityMin = 0.5f;
+inline constexpr float kDensityMax = 2.0f;
+[[nodiscard]] float clampGather(float gather);
+[[nodiscard]] float clampDensity(float density);
 inline constexpr float kSpeedScaleMin = 0.5f;
 inline constexpr float kSpeedScaleMax = 1.5f;
 inline constexpr float kSpeedScaleQuantum = 0.05f; // 21 levels, 1.0 among them: the walking rate takes few values (ADR-2116 sharing)
@@ -182,13 +188,14 @@ private:
 public:
     // ADR-2225: where slot `j` of `count` stands for a formation entry, anchored at `anchor` facing `heading`.
     [[nodiscard]] static glm::vec2 formationSlot(const ScheduleEntry& e, std::size_t j, std::size_t count,
-                                                 glm::vec2 anchor, glm::vec2 heading);
+                                                 glm::vec2 anchor, glm::vec2 heading, float spacingScale = 1.0f);
 
 private:
     [[nodiscard]] glm::vec2 clearOfStatics(glm::vec2 p, float body) const;
     [[nodiscard]] glm::vec2 preferredVelocity(std::size_t i);
     void recordCheckpoint();
     [[nodiscard]] float cruiseOf(std::size_t i) const;
+    [[nodiscard]] glm::vec2 shapedGoal(const ScheduleEntry& e, std::size_t gi, glm::vec2 goal) const;
 
     CrowdDesc desc_;
     std::vector<AgentInit> agents_;
@@ -201,6 +208,7 @@ private:
     std::uint64_t inputKey_ = 0;
     InputFn inputFn_;
     std::uint64_t inputsKey_ = 0;
+    std::vector<float> gather_, density_; // per group, this step's (clamped); transient like speedScale_
     std::vector<float> speedScale_; // per group, this step's (quantised) scale; transient, derived from the step
     bool checkpointsOn_ = true;
     int threads_ = 1;

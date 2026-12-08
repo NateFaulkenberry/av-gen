@@ -120,6 +120,9 @@ void CrowdWorld::configure(CrowdDesc desc, std::vector<AgentInit> agents, const 
     surface_ = surface;
     threads_ = desc_.threads;
     members_.assign(desc_.groups.size(), {});
+    speedScale_.assign(desc_.groups.size(), 1.0f);
+    gather_.assign(desc_.groups.size(), 0.0f);
+    density_.assign(desc_.groups.size(), 1.0f);
     for (std::size_t i = 0; i < agents_.size(); ++i) {
         const int g = std::clamp(agents_[i].group, 0, static_cast<int>(desc_.groups.size()) - 1);
         agents_[i].group = g;
@@ -157,6 +160,9 @@ float quantiseSpeedScale(float scale) {
     const float c = std::clamp(scale, kSpeedScaleMin, kSpeedScaleMax);
     return std::round(c / kSpeedScaleQuantum) * kSpeedScaleQuantum;
 }
+
+float clampGather(float gather) { return gather == gather ? std::clamp(gather, 0.0f, 1.0f) : 0.0f; }
+float clampDensity(float density) { return density == density ? std::clamp(density, kDensityMin, kDensityMax) : 1.0f; }
 
 void CrowdWorld::setInputs(InputFn fn, std::uint64_t key) {
     if (key == inputsKey_ && static_cast<bool>(fn) == static_cast<bool>(inputFn_)) {
@@ -255,8 +261,8 @@ void CrowdWorld::reset() {
 }
 
 glm::vec2 CrowdWorld::formationSlot(const ScheduleEntry& e, std::size_t j, std::size_t count, glm::vec2 anchor,
-                                    glm::vec2 heading) {
-    const float s = e.spacing;
+                                    glm::vec2 heading, float spacingScale) {
+    const float s = e.spacing * spacingScale;
     const float fj = static_cast<float>(j);
     glm::vec2 local(0.0f); // x: to the right of the heading, y: along it
     switch (e.shape) {
@@ -360,10 +366,37 @@ void CrowdWorld::assignCommand(std::size_t entryIndex, std::int64_t k) {
         } else {
             state_.goal[i] = slotFor(e, slotOf[m], members.size(), git->seed, entryIndex);
         }
+        state_.goal[i] = shapedGoal(e, gi, state_.goal[i]);
         state_.mode[i] = AgentMode::Departing;
         state_.departAt[i] =
             k + static_cast<std::int64_t>(std::floor(hash01(git->seed, entryIndex, m, 3) * e.stagger * kStepsPerSecond));
     }
+}
+
+// ADR-2225 amendment: this step's `density` and `gather` applied to a goal the schedule gave. Density scales an area's
+// slots about its centre (explicit points have no spacing); gather then moves the goal toward the command's destination.
+// Both are neutral at their defaults, bit for bit.
+glm::vec2 CrowdWorld::shapedGoal(const ScheduleEntry& e, std::size_t gi, glm::vec2 goal) const {
+    const float density = density_[gi];
+    const float gather = gather_[gi];
+    if (e.area && density != 1.0f) {
+        goal = e.area->center + (goal - e.area->center) * density;
+    }
+    if (gather > 0.0f) {
+        glm::vec2 dest(0.0f);
+        if (e.area) {
+            dest = e.area->center;
+        } else if (!e.points.empty()) {
+            for (const glm::vec2& p : e.points) {
+                dest += p;
+            }
+            dest /= static_cast<float>(e.points.size());
+        } else {
+            return goal;
+        }
+        goal += (dest - goal) * gather;
+    }
+    return goal;
 }
 
 // ADR-2225: a formation command. The anchor starts at the members' centroid and gets one route to the destination;
@@ -417,7 +450,7 @@ void CrowdWorld::assignFormation(std::size_t entryIndex, std::size_t gi, std::in
     if (e.shape == FormationShape::Cluster) {
         std::vector<std::uint8_t> placed(members.size(), 0);
         for (std::size_t j = 0; j < members.size(); ++j) {
-            const glm::vec2 slot = formationSlot(e, j, members.size(), centroid, heading);
+            const glm::vec2 slot = formationSlot(e, j, members.size(), centroid, heading, density_[gi]);
             std::size_t best = members.size();
             float bestD = 0.0f;
             for (std::size_t m = 0; m < members.size(); ++m) {
@@ -445,7 +478,7 @@ void CrowdWorld::assignFormation(std::size_t entryIndex, std::size_t gi, std::in
         std::vector<glm::vec2> slotAxes(members.size()), memberAxes(members.size());
         for (std::size_t j = 0; j < members.size(); ++j) {
             bySlot[j] = byMember[j] = j;
-            slotAxes[j] = axes(formationSlot(e, j, members.size(), centroid, heading));
+            slotAxes[j] = axes(formationSlot(e, j, members.size(), centroid, heading, density_[gi]));
             memberAxes[j] = axes(state_.pos[members[j]]);
         }
         std::stable_sort(bySlot.begin(), bySlot.end(), [&](std::size_t a, std::size_t b) { return before(slotAxes[a], slotAxes[b]); });
@@ -468,7 +501,7 @@ void CrowdWorld::assignFormation(std::size_t entryIndex, std::size_t gi, std::in
         state_.slowFor[i] = 0.0f;
         state_.anchor[i] = state_.pos[i];
         state_.anchorStep[i] = k;
-        state_.goal[i] = formationSlot(e, static_cast<std::size_t>(state_.formSlot[i]), members.size(), centroid, heading);
+        state_.goal[i] = formationSlot(e, static_cast<std::size_t>(state_.formSlot[i]), members.size(), centroid, heading, density_[gi]);
         state_.mode[i] = AgentMode::Departing;
         state_.departAt[i] =
             k + static_cast<std::int64_t>(std::floor(hash01(g.seed, entryIndex, m, 3) * e.stagger * kStepsPerSecond));
@@ -543,7 +576,7 @@ void CrowdWorld::updateFormations() {
                     // which must stay within 0.95 of the group's maximum.
                     float reach = 0.5f;
                     for (std::size_t j = 0; j < count; ++j) {
-                        reach = std::max(reach, glm::length(formationSlot(e, j, count, glm::vec2(0.0f), glm::vec2(0.0f, 1.0f))));
+                        reach = std::max(reach, glm::length(formationSlot(e, j, count, glm::vec2(0.0f), glm::vec2(0.0f, 1.0f), density_[gi])));
                     }
                     const float omega = std::clamp((0.95f * g.maxSpeed - speed) / reach, 0.1f, 1.5f);
                     const float a = std::clamp(turn, -omega * kDtF, omega * kDtF);
@@ -558,7 +591,7 @@ void CrowdWorld::updateFormations() {
                 continue;
             }
             const glm::vec2 slot = clearOfStatics(
-                formationSlot(e, static_cast<std::size_t>(state_.formSlot[i]), count, anchor, heading), g.radius + 0.05f);
+                formationSlot(e, static_cast<std::size_t>(state_.formSlot[i]), count, anchor, heading, density_[gi]), g.radius + 0.05f);
             state_.goal[i] = slot;
             // Out of sight of its slot (round a corner, the far side of a door): route to it, but only when the
             // route it has ends well away from where the slot now is (served by the counted path queue).
@@ -790,9 +823,14 @@ void CrowdWorld::stepOnce() {
     const std::int64_t k = state_.step + 1;
     const std::size_t n = agents_.size();
     speedScale_.assign(desc_.groups.size(), 1.0f);
+    gather_.assign(desc_.groups.size(), 0.0f);
+    density_.assign(desc_.groups.size(), 1.0f);
     if (inputFn_) {
         for (std::size_t g = 0; g < speedScale_.size(); ++g) {
-            speedScale_[g] = quantiseSpeedScale(inputFn_(static_cast<int>(g), k).speedScale);
+            const GroupInput in = inputFn_(static_cast<int>(g), k);
+            speedScale_[g] = quantiseSpeedScale(in.speedScale);
+            gather_[g] = clampGather(in.gather);
+            density_[g] = clampDensity(in.density);
         }
     }
     applySchedule(k);
@@ -806,6 +844,7 @@ void CrowdWorld::stepOnce() {
             const std::uint32_t w = ++state_.wanderCount[i];
             state_.goal[i] = e.area ? wanderPoint(*e.area, g.seed, static_cast<std::size_t>(state_.command[i]), i, w)
                                     : e.points[(i + w) % e.points.size()];
+            state_.goal[i] = shapedGoal(e, static_cast<std::size_t>(agents_[i].group), state_.goal[i]);
             state_.mode[i] = AgentMode::Moving;
             state_.needPath[i] = 1;
         }

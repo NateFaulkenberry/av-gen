@@ -170,6 +170,10 @@ TEST_CASE("crowd params: the composition registers speedScale per crowd and read
     REQUIRE(p != nullptr);
     CHECK(p->flags().modulatable);
     CHECK(p->baseComponent(0) == 1.0f);
+    REQUIRE(slow->parameters.findAs<float>("crowds/wanderA/gather") != nullptr);
+    REQUIRE(slow->parameters.findAs<float>("crowds/wanderA/density") != nullptr);
+    CHECK(slow->parameters.findAs<float>("crowds/wanderA/gather")->baseComponent(0) == 0.0f);
+    CHECK(slow->parameters.findAs<float>("crowds/wanderA/density")->baseComponent(0) == 1.0f);
     p->setBase(0.5f);
     signals::SignalBus bus;
     FrameTime time;
@@ -181,4 +185,79 @@ TEST_CASE("crowd params: the composition registers speedScale per crowd and read
         lab->composition->updateBehaviour(time, bus);
     }
     CHECK(base->composition->navigatedCrowd().stateHash() != slow->composition->navigatedCrowd().stateHash());
+}
+
+TEST_CASE("crowd params: gather draws arrivals toward the destination, density spreads or packs the slots", "[crowd][params][adr2225]") {
+    if (!alienPresent()) {
+        SKIP("the CC0 alien is not present");
+    }
+    // e08: group wanderA is sent to an area at (-12, 10), 8 x 6 m, at 30 s; by 70 s every member has arrived.
+    const auto spread = [](float gather, float density, std::uint64_t key) {
+        auto lab = loadLab("e08-replay");
+        crowd::CrowdWorld& w = lab->composition->navigatedCrowd();
+        w.setInputs([=](int, std::int64_t) { return crowd::GroupInput{1.0f, gather, density}; }, key);
+        w.advanceTo(70.0);
+        double sum = 0.0;
+        std::size_t n = 0;
+        for (std::size_t i = 0; i < w.size(); ++i) {
+            if (w.agents()[i].group == 0) {
+                sum += glm::length(w.state().pos[i] - glm::vec2(-12.0f, 10.0f));
+                ++n;
+            }
+        }
+        return sum / static_cast<double>(n);
+    };
+    const double neutral = spread(0.0f, 1.0f, 21);
+    CHECK(spread(1.0f, 1.0f, 22) < neutral);   // everyone is drawn to the centre
+    CHECK(spread(0.0f, 0.5f, 23) < neutral);   // packed slots
+    CHECK(spread(0.0f, 2.0f, 24) > neutral);   // spread slots
+}
+
+TEST_CASE("crowd params: gather and density at their defaults change nothing, and out-of-range values are clamped", "[crowd][params][adr2225]") {
+    CHECK(crowd::clampGather(-1.0f) == 0.0f);
+    CHECK(crowd::clampGather(7.0f) == 1.0f);
+    CHECK(crowd::clampGather(std::nanf("")) == 0.0f);
+    CHECK(crowd::clampDensity(0.0f) == crowd::kDensityMin);
+    CHECK(crowd::clampDensity(99.0f) == crowd::kDensityMax);
+    CHECK(crowd::clampDensity(std::nanf("")) == 1.0f);
+    if (!alienPresent()) {
+        SKIP("the CC0 alien is not present");
+    }
+    auto plain = loadLab("e09-formations");
+    auto unit = loadLab("e09-formations");
+    unit->composition->navigatedCrowd().setInputs([](int, std::int64_t) { return crowd::GroupInput{1.0f, 0.0f, 1.0f}; }, 31);
+    plain->composition->navigatedCrowd().advanceTo(60.0);
+    unit->composition->navigatedCrowd().advanceTo(60.0);
+    CHECK(plain->composition->navigatedCrowd().stateHash() == unit->composition->navigatedCrowd().stateHash());
+}
+
+TEST_CASE("crowd params: changing gather and density are the same on a checkpointed seek and a replay from zero",
+          "[crowd][params][determinism][adr2225]") {
+    if (!alienPresent()) {
+        SKIP("the CC0 alien is not present");
+    }
+    for (const char* env : {"e08-replay", "e09-formations"}) {
+        const auto inputs = [](int, std::int64_t k) {
+            const float t = static_cast<float>(k) / 60.0f;
+            return crowd::GroupInput{1.0f, 0.5f + 0.5f * std::sin(t / 7.0f), 1.0f + 0.5f * std::sin(t / 5.0f)};
+        };
+        auto reference = loadLab(env);
+        crowd::CrowdWorld& ref = reference->composition->navigatedCrowd();
+        ref.setInputs(inputs, 41);
+        ref.setCheckpoints(false);
+        auto seeker = loadLab(env);
+        crowd::CrowdWorld& w = seeker->composition->navigatedCrowd();
+        w.setInputs(inputs, 41);
+        w.advanceTo(50.0);
+        std::mt19937 rng(2228);
+        std::uniform_real_distribution<double> pick(0.0, 50.0);
+        for (int i = 0; i < 5; ++i) {
+            const double t = pick(rng);
+            w.advanceTo(t);
+            ref.advanceToStep(0);
+            ref.advanceTo(t);
+            INFO(env << " t = " << t);
+            CHECK(w.stateHash() == ref.stateHash());
+        }
+    }
 }
