@@ -151,7 +151,9 @@ target_sources(avgen_tests PRIVATE
     # ADR-1026: the Live panel's projection -- the display choice, the scaling and the state machine.
     "${CMAKE_SOURCE_DIR}/src/app/projection.cpp"
     # ADR-1063: the live scene switcher's decisions -- the list, stepping, program change, the response carry.
-    "${CMAKE_SOURCE_DIR}/src/app/live_scenes.cpp")
+    "${CMAKE_SOURCE_DIR}/src/app/live_scenes.cpp"
+    # ADR-2425: the set list -- the performer's own projects, who may cue, cold or warm.
+    "${CMAKE_SOURCE_DIR}/src/app/set_list.cpp")
 # ADR-2260..2269 (Studio UI overhaul, Phase B): the preferences override, the Session access layer (src/ui/session/,
 # every file ImGui-free by rule), the shared store and the shell's registries. Globbed for session/ so a file added
 # there is tested without touching this list; the shell's drawing halves (M2) are not on it.
@@ -173,6 +175,7 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/ui/studio/perform_monitor.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/studio/performer_controls.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/studio/perform_rides.cpp" # ADR-2416 (F-3): show rides and the held chord
+    "${CMAKE_SOURCE_DIR}/src/ui/studio/set_list_view.cpp" # ADR-2425 (F-6): the set list's rows
     "${CMAKE_SOURCE_DIR}/src/ui/shell/workspaces.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/shell/commands.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/shell/command_table.cpp"

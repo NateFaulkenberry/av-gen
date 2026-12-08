@@ -3,17 +3,10 @@
 #include "params/parameter_set.hpp"
 
 #include <algorithm>
-#include <system_error>
 
 namespace avgen::app {
 
 namespace {
-
-std::filesystem::path normalised(const std::filesystem::path& p) {
-    std::error_code ec;
-    auto abs = std::filesystem::absolute(p, ec);
-    return (ec ? p : abs).lexically_normal();
-}
 
 // Attack and release are multipliers: carried as a ratio. The rest are 0..1 positions: carried as a difference.
 bool ratio(std::size_t i) {
@@ -21,36 +14,6 @@ bool ratio(std::size_t i) {
 }
 
 } // namespace
-
-std::vector<ExampleInfo> liveSceneList(const std::vector<ExampleInfo>& examples) {
-    std::vector<ExampleInfo> out;
-    // ADR-1720: a diagnostic entry (the Audio Response Lab) is opened from the menu, never stepped onto mid-set.
-    const auto performable = [](const ExampleInfo& e) { return e.live && !e.hidden && !e.diagnostic; };
-    for (const ExampleInfo& e : examples) {
-        if (performable(e) && e.name == "Sonic Live") {
-            out.push_back(e);
-        }
-    }
-    for (const ExampleInfo& e : examples) {
-        if (performable(e) && e.name != "Sonic Live") {
-            out.push_back(e);
-        }
-    }
-    return out;
-}
-
-int liveSceneIndex(const std::vector<ExampleInfo>& list, const std::filesystem::path& project) {
-    if (project.empty()) {
-        return -1;
-    }
-    const auto want = normalised(project);
-    for (std::size_t i = 0; i < list.size(); ++i) {
-        if (normalised(list[i].file) == want) {
-            return static_cast<int>(i);
-        }
-    }
-    return -1;
-}
 
 int steppedLiveScene(int current, int delta, int count) {
     if (count <= 0) {
@@ -64,14 +27,6 @@ int steppedLiveScene(int current, int delta, int count) {
 
 int liveSceneForProgram(int program, int count) {
     return count > 0 && program >= 0 ? program % count : -1;
-}
-
-std::string liveSceneLabel(const ExampleInfo& scene) {
-    const std::string prefix = scene.category + " - ";
-    if (!scene.category.empty() && scene.name.rfind(prefix, 0) == 0) {
-        return scene.name.substr(prefix.size());
-    }
-    return scene.name;
 }
 
 std::optional<ResponseCarry> captureResponse(const params::ParameterSet& params) {

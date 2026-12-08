@@ -103,11 +103,6 @@ TEST_CASE("A diagnostic live entry is in the menu and not in the switcher", "[ex
     CHECK(sections[1].category == "Diagnostics");
     CHECK(names(*all, sections[1]) == std::vector<std::string>{"Lab"});
 
-    const auto scenes = app::liveSceneList(*all);
-    REQUIRE(scenes.size() == 2);
-    CHECK(scenes[0].name == "Sonic Live");
-    CHECK(scenes[1].name == "Lake");
-
     std::ofstream(dir / "index.json") << R"({"examples":[
         {"name":"Lab","category":"Diagnostics","description":"d","project":"b.json","live":true,"diagnostic":"yes"}]})";
     CHECK_FALSE(app::loadExampleIndex(dir / "index.json").has_value());
@@ -154,11 +149,7 @@ TEST_CASE("The real index: Live Projects and the switcher's sets", "[examples][l
     CHECK(liveCategories.contains("Worlds"));
     CHECK(liveNames.contains("Rainbow World"));
 
-    // The switcher (ADR-1341): every live entry, Sonic Live first -- exactly the Live submenu's entries, less the
-    // diagnostic ones (ADR-1720), which the menu lists and the switcher never steps onto.
-    const auto scenes = app::liveSceneList(*all);
-    REQUIRE(!scenes.empty());
-    CHECK(scenes.front().name == "Sonic Live");
+    // The diagnostic entries (ADR-1720) are in the Live menu (the Audio Response Lab is a lab you open on purpose).
     std::set<std::string> diagnostic;
     for (const auto& e : *all) {
         if (e.live && e.diagnostic) {
@@ -168,13 +159,6 @@ TEST_CASE("The real index: Live Projects and the switcher's sets", "[examples][l
     CHECK(diagnostic.contains("Audio Response Lab"));
     CHECK(liveNames.contains("Audio Response Lab"));
     CHECK(liveCategories.contains("Diagnostics"));
-    CHECK(scenes.size() + diagnostic.size() == liveNames.size());
-    for (const auto& e : scenes) {
-        INFO(e.name);
-        CHECK(e.live);
-        CHECK_FALSE(e.diagnostic);
-        CHECK(liveNames.contains(e.name));
-    }
 #endif
 }
 
@@ -250,7 +234,7 @@ TEST_CASE("An example's song under ~ is looked for in the home folder", "[exampl
 }
 
 // ADR-1343: a hidden entry stays in the index (and in every index test, which still loads it) but is offered nowhere:
-// not in File > Examples, not in the Live panel's Scene list.
+// not in File > Examples.
 TEST_CASE("A hidden example is in the index but in no menu", "[examples][live][adr1343]") {
     auto shown = example("Shown", "Sonic VFX", true);
     auto hidden = example("Hidden", "Sonic VFX", true);
@@ -262,9 +246,6 @@ TEST_CASE("A hidden example is in the index but in no menu", "[examples][live][a
     REQUIRE(live.size() == 1);
     CHECK(names(all, live[0]) == std::vector<std::string>{"Shown"});
     CHECK(app::exampleSections(all, false).empty());
-    const auto scenes = app::liveSceneList(all);
-    REQUIRE(scenes.size() == 1);
-    CHECK(scenes[0].name == "Shown");
 
     const auto dir = std::filesystem::temp_directory_path() / "avgen_example_hidden_test";
     std::filesystem::remove_all(dir);

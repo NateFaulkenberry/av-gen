@@ -82,6 +82,16 @@ json AppSettings::toJson() const {
     if (!live.midiDisabled.empty()) {
         doc["live"]["midiDisabled"] = live.midiDisabled; // ADR-1704
     }
+    if (!live.setList.empty()) {
+        doc["live"]["setList"] = live.setList; // ADR-2425
+    }
+    if (!live.warmed.empty()) {
+        json warmed = json::array();
+        for (const auto& w : live.warmed) {
+            warmed.push_back(json{{"file", w.file}, {"project", w.project}, {"exe", w.exe}});
+        }
+        doc["live"]["warmed"] = std::move(warmed);
+    }
     if (!live.inputSources.empty()) {
         json devices = json::object();
         for (const auto& [device, sources] : live.inputSources) {
@@ -196,6 +206,21 @@ Result<AppSettings> AppSettings::fromJson(const json& doc) {
             for (const auto& id : *off) {
                 if (id.is_string()) {
                     out.live.midiDisabled.push_back(id.get<std::string>());
+                }
+            }
+        }
+        if (const auto list = lv->find("setList"); list != lv->end() && list->is_array()) { // ADR-2425
+            for (const auto& path : *list) {
+                if (path.is_string() && !path.get<std::string>().empty()) {
+                    out.live.setList.push_back(path.get<std::string>());
+                }
+            }
+        }
+        if (const auto warmed = lv->find("warmed"); warmed != lv->end() && warmed->is_array()) {
+            for (const auto& w : *warmed) {
+                if (w.is_object() && w.contains("file") && w["file"].is_string()) {
+                    out.live.warmed.push_back({w["file"].get<std::string>(), w.value("project", std::int64_t{0}),
+                                               w.value("exe", std::int64_t{0})});
                 }
             }
         }

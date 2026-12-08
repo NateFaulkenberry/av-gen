@@ -1905,6 +1905,16 @@ void Application::initPerformWorkspace() {
         saveSettings(); // serviceLiveQuality applies it on the next frame
     };
     h.noteKept = [this] { engine_->noteAuthoredWriteWithoutUndo(); };
+    // ADR-2425 (F-6): the set list's buttons are the person's own: the Button source, and nothing else reaches them.
+    h.setList = [this] { return setListView(); };
+    h.cue = [this](int index) { (void)cue(CueRequest{CueSource::Button, index}); };
+    h.step = [this](int delta) {
+        if (auto request = keyCue(delta, setList_.indexOf(engine_->projectPath()), static_cast<int>(setList_.size()),
+                                  engine_->liveSonic())) {
+            request->source = CueSource::Button;
+            (void)cue(*request);
+        }
+    };
     h.land = [this](const ui::shell::LandingContext& ctx) { return shell_.landing.land(ctx); };
     commands_.rebind(ui::shell::cmd::kPerform, [this] { perform_->requestGoLive(); });
 }
@@ -3972,17 +3982,18 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             settings_.live.midiDisabled = ids;
             saveSettings();
         };
-        if (auto examples = loadExamples(exampleSearchDirs(executablePath)); examples) {
-            // ADR-1063/1341: the scenes a performer steps through -- every live example, whatever is open.
-            liveScenes_ = liveSceneList(*examples);
-            panel_->liveScenes.clear();
-            panel_->liveSceneFamilies.clear();
-            for (const ExampleInfo& scene : liveScenes_) {
-                panel_->liveScenes.push_back(liveSceneLabel(scene));
-                panel_->liveSceneFamilies.push_back(scene.category);
+        // ADR-2425: the scenes a performer steps through are the set list: their own projects, in their order.
+        setList_ = SetList::fromPaths(settings_.live.setList);
+        {
+            std::vector<WarmRecord> records;
+            for (const auto& w : settings_.live.warmed) {
+                records.push_back(WarmRecord{w.file, w.project, w.exe});
             }
+            warmLedger_ = WarmLedger(std::move(records));
         }
-        panel_->onLiveScene = [this](int index) { switchLiveScene(index); };
+        exeStamp_ = fileStamp(executablePath_);
+        setListChanged();
+        panel_->onLiveScene = [this](int index) { (void)cue(CueRequest{CueSource::Button, index}); };
         panel_->onStartProjection = [this] { startProjection(); };
         panel_->onStopProjection = [this] { stopProjection(); };
         panel_->onLiveQualityChanged = [this] { saveSettings(); }; // ADR-1087: serviceLiveQuality applies it
@@ -4394,11 +4405,11 @@ void Application::loadAny(const std::filesystem::path& path) {
 // ---- ADR-1063: the live scene switcher ------------------------------------------------------------------------
 
 void Application::switchLiveScene(int index) {
-    if (engine_ == nullptr || index < 0 || index >= static_cast<int>(liveScenes_.size())) {
+    if (engine_ == nullptr || index < 0 || index >= static_cast<int>(setList_.size())) {
         return;
     }
-    const std::filesystem::path& target = liveScenes_[static_cast<std::size_t>(index)].file;
-    const int current = liveSceneIndex(liveScenes_, engine_->projectPath());
+    const std::filesystem::path target = setList_.entries()[static_cast<std::size_t>(index)].file;
+    const int current = setList_.indexOf(engine_->projectPath());
     if (current == index) {
         return;
     }
@@ -4411,8 +4422,8 @@ void Application::switchLiveScene(int index) {
         if (engine_->isPlaying() || projection_.state() == Projection::State::Running) {
             resumePlayAfterSwitch_ = target;
         }
-        // From one live scene to another: straight in, with the performer's response carried. A performer mid-set is
-        // not asked whether to save an example; anything else goes through the prompt, as every open does (ADR-440).
+        // From one listed project to another: straight in, with the performer's response carried. A performer mid-set is
+        // not asked whether to save; anything else goes through the prompt, as every open does (ADR-440).
         carryResponse_ = captureResponse(engine_->params());
         beginOpen(target);
         return;
@@ -4420,38 +4431,87 @@ void Application::switchLiveScene(int index) {
     loadAny(target);
 }
 
+// ADR-2425: the one door to a cue. The sources that are the person (the set list's buttons, Page Up and Down, a program
+// change, a mapped step) arrive here; an assistant's or another session's would be refused, as the live policy already
+// refuses `project.open` to them during a show.
+bool Application::cue(const CueRequest& request) {
+    if (const std::string why = cueRefusal(request.source); !why.empty()) {
+        log::warn("set list: cue from {} refused: {}", cueSourceName(request.source), why);
+        return false;
+    }
+    if (request.index < 0 || request.index >= static_cast<int>(setList_.size())) {
+        return false;
+    }
+    const SetListEntry& entry = setList_.entries()[static_cast<std::size_t>(request.index)];
+    std::error_code ec;
+    if (!std::filesystem::exists(entry.file, ec)) {
+        log::warn("set list: {}: {}", entry.name, kMissingText);
+        return false;
+    }
+    switchLiveScene(request.index);
+    return true;
+}
+
+void Application::setListChanged() {
+    settings_.live.setList = setList_.toPaths();
+    if (panel_ != nullptr) {
+        panel_->liveScenes.clear();
+        panel_->liveSceneFamilies.clear();
+        for (const SetListEntry& e : setList_.entries()) {
+            panel_->liveScenes.push_back(e.name);
+        }
+    }
+    saveSettings();
+}
+
+void Application::noteWarmProject() {
+    const int at = setList_.indexOf(engine_->projectPath());
+    if (at < 0) {
+        return;
+    }
+    const std::filesystem::path& file = setList_.entries()[static_cast<std::size_t>(at)].file;
+    const std::int64_t stamp = fileStamp(file);
+    if (warmLedger_.warm(file, stamp, exeStamp_)) {
+        return;
+    }
+    warmLedger_.record(file, stamp, exeStamp_);
+    settings_.live.warmed.clear();
+    for (const WarmRecord& r : warmLedger_.records()) {
+        settings_.live.warmed.push_back({r.file.string(), r.projectStamp, r.exeStamp});
+    }
+    saveSettings();
+}
+
+ui::studio::SetListView Application::setListView() const {
+    return ui::studio::buildSetListView(setList_, warmLedger_, exeStamp_,
+                                        engine_ != nullptr ? engine_->projectPath() : std::filesystem::path{});
+}
+
 void Application::serviceLiveScenes() {
     if (engine_ == nullptr) {
         return;
     }
     if (panel_ != nullptr) {
-        panel_->liveSceneCurrent = liveSceneIndex(liveScenes_, engine_->projectPath());
+        panel_->liveSceneCurrent = setList_.indexOf(engine_->projectPath());
     }
     // ADR-1342: the scene a switch asked to keep playing has loaded (its load parked the transport): play it.
     if (resumePlayAfterSwitch_ && !pendingOpen_) {
-        ExampleInfo target;
-        target.file = *resumePlayAfterSwitch_;
-        if (liveSceneIndex({target}, engine_->projectPath()) == 0 && !engine_->isPlaying()) {
+        if (setList_.indexOf(*resumePlayAfterSwitch_) == setList_.indexOf(engine_->projectPath()) &&
+            setList_.indexOf(engine_->projectPath()) >= 0 && !engine_->isPlaying()) {
             if (auto r = engine_->play(); !r) {
                 log::warn("live scene switch: transport: {}", r.error().message);
             }
         }
         resumePlayAfterSwitch_.reset(); // once: the open finished (or failed); either way the request is spent
     }
-    if (const auto program = engine_->control().takeProgramChange()) {
-        const int index = liveSceneForProgram(*program, static_cast<int>(liveScenes_.size()));
-        if (index >= 0) {
-            switchLiveScene(index);
-        }
+    if (!pendingOpen_) {
+        noteWarmProject(); // a listed project that has loaded is compiled on this machine now
     }
-    // ADR-1705: a mapped Next / Previous live scene, under Page Down / Page Up's rule (a live scene is open, or live
-    // input runs).
-    if (const int steps = engine_->control().takeLiveSceneSteps(); steps != 0) {
-        const int count = static_cast<int>(liveScenes_.size());
-        const int current = liveSceneIndex(liveScenes_, engine_->projectPath());
-        if (count > 0 && (current >= 0 || engine_->liveSonic())) {
-            switchLiveScene(steppedLiveScene(current, steps, count));
-        }
+    // A program change from a device, or a mapped Next / Previous (ADR-1063, ADR-1705): the person's own hardware.
+    if (const auto request = controlCue(engine_->control().takeProgramChange(), engine_->control().takeLiveSceneSteps(),
+                                        setList_.indexOf(engine_->projectPath()), static_cast<int>(setList_.size()),
+                                        engine_->liveSonic())) {
+        (void)cue(*request);
     }
     saveMidiRig(false);
 }
@@ -5946,6 +6006,11 @@ void Application::handleInputEvent(const SDL_Event& event) {
                     }
                 }
             }
+            // ADR-2425 (F-6): Page Up and Page Down are the set list's, and the only keys Perform lets through.
+            if (inPerform && event.type == SDL_EVENT_KEY_DOWN && !imgui_->wantsTextInput() && !imgui_->itemActive() &&
+                (event.key.key == SDLK_PAGEUP || event.key.key == SDLK_PAGEDOWN) && handleEditorShortcut(event)) {
+                return;
+            }
             if (inPerform && (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) &&
                 !imgui_->wantsTextInput() && !imgui_->itemActive()) {
                 return;
@@ -6025,16 +6090,16 @@ bool Application::handleTransportShortcut(const SDL_Event& event) {
         return true;
     case SDLK_PAGEUP:
     case SDLK_PAGEDOWN: {
-        // ADR-1063: the previous / next live scene, while live input runs or a live scene is open.
-        const int count = static_cast<int>(liveScenes_.size());
-        const int current = liveSceneIndex(liveScenes_, engine_->projectPath());
-        if (count == 0 || (current < 0 && !engine_->liveSonic())) {
-            return false;
+        // ADR-1063/2425: the previous / next set-list entry, while live input runs or a listed project is open.
+        const int step = event.key.key == SDLK_PAGEDOWN ? 1 : -1;
+        if (const auto request = keyCue(step, setList_.indexOf(engine_->projectPath()),
+                                        static_cast<int>(setList_.size()), engine_->liveSonic())) {
+            if (!event.key.repeat) {
+                (void)cue(*request);
+            }
+            return true;
         }
-        if (!event.key.repeat) {
-            switchLiveScene(steppedLiveScene(current, event.key.key == SDLK_PAGEDOWN ? 1 : -1, count));
-        }
-        return true;
+        return false;
     }
     case SDLK_L:
         if (!event.key.repeat) {
