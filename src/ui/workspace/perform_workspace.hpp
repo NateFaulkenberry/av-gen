@@ -107,6 +107,7 @@ private:
     std::optional<studio::RideQuestion> question_;
     bool live_ = false;
     bool sheetWanted_ = false;
+    bool strayHandled_ = false;
     double now_ = 0.0;
     double dt_ = 0.0;
     std::size_t rungChoice_ = 0;

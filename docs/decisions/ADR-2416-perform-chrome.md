@@ -40,7 +40,10 @@
 8. **The driver.** `PerformWorkspace` performs the gate's steps: `project.save` and `view.set_mode full` on the operator
    session, `ControlPlane::stopCurrentTask` for the agent, then performance mode on and the move to Perform. It follows the
    host's mode every frame (`PerformController::sync`), so a show turned on or off elsewhere is the same bookkeeping.
-9. **Not in this piece.** The output preview tile (F-4), the set list (F-6), the show setup page (F-8) and the live sweep
+9. **Landing in Perform by itself.** `--workspace perform` puts Studio in Perform with no show behind it. The workspace runs
+   the gate once: with nothing to decide it goes live (this is how the look capture is taken); with a blocker the person is
+   put back where they were and the sheet opens there, because no modal may open over Perform.
+10. **Not in this piece.** The output preview tile (F-4), the set list (F-6), the show setup page (F-8) and the live sweep
    (F-11). The held chord and button replace nothing that exists; the Live panel's own controls are unchanged outside a show.
 
 ## Consequences
