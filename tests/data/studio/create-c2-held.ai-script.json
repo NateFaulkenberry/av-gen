@@ -1,0 +1,31 @@
+{
+  "turns": [
+    {
+      "text": "The art agent will check the scene while the engine agent takes the drums stem out of the mix.",
+      "delegations": [
+        {
+          "id": "toolu_art_2",
+          "agent": "art",
+          "description": "Check the scene before the mix changes",
+          "toolCalls": [
+            {"id": "a1", "name": "scene.get_summary", "arguments": {}}
+          ],
+          "text": "The scene is as it was."
+        },
+        {
+          "id": "toolu_eng_2",
+          "agent": "engine",
+          "description": "Take the drums stem out of the mix",
+          "delayMs": 200,
+          "toolCalls": [
+            {"id": "e1", "name": "audio.remove_stem", "arguments": {"key": "drums"}}
+          ],
+          "text": "The drums stem is out."
+        }
+      ]
+    },
+    {
+      "text": "Done."
+    }
+  ]
+}

@@ -14,6 +14,8 @@
 
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -29,7 +31,10 @@ enum class ResultKind : std::uint8_t { Still, Clip };
 struct ResultCard {
     std::string job;       // the engine's job id
     std::string title;     // the output's file stem (a capture) or its folder (a sequence)
-    std::string author;    // "Orchestrator" for an iteration's; the job feed's source otherwise ("You"); may be ""
+    std::string author;    // "Orchestrator", "Art agent", "Engine agent" (the job's `provenance.actor`, ADR-2420); else the
+                           // job feed's source ("You"); may be ""
+    std::string actor;     // `provenance.actor.role` as the engine recorded it ("" when it recorded none)
+    bool art = false;      // ADR-2420: an agent's own file (an art preview), not a render job
     std::string at;        // when the job was made (ISO-8601)
     ResultKind kind = ResultKind::Still;
     std::string image;     // a PNG to show (the capture, or a sequence's first frame); "" for a video
@@ -62,6 +67,17 @@ struct ResultAttachment {
 // no job or no files is skipped.
 [[nodiscard]] std::vector<ResultCard> parseOutputs(const nlohmann::json& result);
 
+// ADR-2420: who a result says made it, from `provenance.actor.role`: "Orchestrator" (avgen, assistant), "Engine agent",
+// "Art agent"; "" for the person or a role this build does not name (the job feed's source says more).
+[[nodiscard]] std::string actorAuthor(std::string_view role);
+
+// ADR-2420: the previews an agent made, as result cards. Each PNG a delegation `produced` under a `preview/` folder is a card
+// authored "Art agent" (or the agent's own name) in the iteration that asked for it. `projectFolder` resolves the
+// project-relative paths; `exists` says whether the file is still there.
+[[nodiscard]] std::vector<ResultCard> agentPreviewCards(const IterationLog& log,
+                                                        const std::filesystem::path& projectFolder,
+                                                        const std::function<bool(const std::filesystem::path&)>& exists);
+
 struct IterationWindow {
     std::string id;
     int n = 0;
@@ -86,10 +102,12 @@ struct ResultGroup {
 // `sources` maps a job id to who started it ("Assistant", "You", "Render panel"), from the job feed; an iteration's
 // cards say "Orchestrator". Groups with no cards after the filter are left out. ThisIteration keeps only the newest
 // iteration's group. `attached` (job id to attachment) puts a review render in the iteration that asked for it, whenever
-// it finished, and orders those by their moment's time after the iteration's other results.
+// it finished, and orders those by their moment's time after the iteration's other results. `agentCards` (ADR-2420) join
+// their iteration's group; one whose iteration has no window is left out.
 [[nodiscard]] std::vector<ResultGroup> groupResults(std::vector<ResultCard> cards,
                                                     const std::vector<IterationWindow>& windows, ResultFilter filter,
                                                     const std::map<std::string, std::string>& sources = {},
-                                                    const std::map<std::string, ResultAttachment>& attached = {});
+                                                    const std::map<std::string, ResultAttachment>& attached = {},
+                                                    const std::vector<ResultCard>& agentCards = {});
 
 } // namespace avgen::ui::workspace

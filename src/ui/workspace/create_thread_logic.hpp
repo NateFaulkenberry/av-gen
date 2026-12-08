@@ -53,6 +53,31 @@ enum class ThreadRowKind : std::uint8_t {
     Working,      // the live "Working" row at the end of a running iteration
     Decision,     // a closed decision: a compact row ("Discard your unsaved changes? You chose Cancel.")
     Held,         // a Held task's card (U-4): a decision with its options, or the show hold; `card` says which
+    Delegation,   // ADR-2420: work handed to an agent, one folded row; `delegation` says everything it shows
+};
+
+// ADR-2420 (C2 plan 5.1): one delegation as a row. Folded by default; its steps, files and the agent's own words show when
+// it is expanded (the view keeps which). Every value is copied from the control plane's list or the journal.
+struct DelegationStep {
+    std::string title;
+    std::string target;
+    bool running = false;
+    bool failed = false;
+    bool undone = false; // it changed the project and the iteration was rolled back
+};
+struct DelegationCard {
+    std::string agent;       // "art", "engine"
+    std::string chip;        // "ART", "ENGINE"
+    std::string description; // what the orchestrator asked for
+    // "working", "held", "done", "failed", "stopped", "rolledback": the dot's colour and the word.
+    std::string state;
+    std::string headline;    // "Working · blender run · 41 s", "Done · 38 s", "Held: decision"
+    std::string stats;       // "3 calls · 2 files so far · 18k tokens"
+    bool running = false;
+    std::vector<DelegationStep> steps; // the newest `kVisibleSteps`
+    std::size_t earlier = 0;           // steps folded into Details > Steps
+    std::vector<std::string> produced; // files it made, project-relative
+    std::string closing;               // the agent's own closing words
 };
 
 struct ThreadRow {
@@ -72,6 +97,8 @@ struct ThreadRow {
     bool undone = false;
     // Held: the card (its buttons are the plane's: answerDecision, resumeCurrentTask, stopCurrentTask).
     HeldCard card;
+    // Delegation: the agent's row.
+    DelegationCard delegation;
 };
 
 // Per-iteration notices the view adds this run (an account switch). Keyed by iteration id.
@@ -102,6 +129,15 @@ struct ThreadInputs {
 inline constexpr std::size_t kVisibleSteps = 6;
 [[nodiscard]] std::vector<ThreadRow> liveRows(const Iteration& it, std::string_view finalText,
                                               bool* closingShown = nullptr);
+
+// ADR-2420: the rows of an iteration read from the journal (it has no live task): one per delegation, with the agent's
+// closing words from `messages`. Empty for a live iteration (`liveRows` places its delegations where they began).
+[[nodiscard]] std::vector<ThreadRow> delegationRows(const Iteration& it, const std::vector<app::JournalMessage>& messages);
+
+// The seconds a delegation has been working, "41 s" / "2 min 5 s".
+[[nodiscard]] std::string durationText(double seconds);
+// "18k tokens", "1.2k tokens", "340 tokens".
+[[nodiscard]] std::string tokensText(std::uint64_t tokens);
 
 // The system cards of one iteration, in order (the part of `buildThread` that reads the live task and the outcome).
 [[nodiscard]] std::vector<ThreadRow> systemCards(const Iteration& it, const std::function<std::string(const std::string&)>& accountLabel);
@@ -142,7 +178,7 @@ struct HeaderState {
     std::string chip;     // "Iteration 3 · Working", "Paused: usage limit", "Ready"
     ChipRole role = ChipRole::Muted;
     std::string activity; // the orchestrator's current step, or what to do next
-    std::string agents;   // "Orchestrator working", "" when idle
+    std::string agents;   // "Orchestrator working", "Art: blender run 41 s \xc2\xb7 Engine: waiting", "" when idle
     bool decision = false; // Approve and Reject show
 };
 [[nodiscard]] HeaderState headerFor(const HeaderFacts& f);

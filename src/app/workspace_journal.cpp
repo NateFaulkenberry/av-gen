@@ -93,6 +93,9 @@ nlohmann::json outcomeRecord(const JournalOutcome& o) {
     if (o.tokensIn || o.tokensOut) {
         j["usage"] = {{"in", o.tokensIn.value_or(0)}, {"out", o.tokensOut.value_or(0)}};
     }
+    if (!o.byAgent.is_null()) {
+        j["byAgent"] = o.byAgent;
+    }
     j["at"] = o.at;
     return j;
 }
@@ -168,7 +171,7 @@ std::string journalPrimer(const JournalState& journal, std::size_t cap) {
     return out;
 }
 
-bool knownMessageRole(std::string_view role) { return role == "person" || role == "orchestrator"; }
+bool knownMessageRole(std::string_view role) { return role == "person" || role == "orchestrator" || role == "agent"; }
 
 nlohmann::json messageRecord(const JournalMessage& m) {
     nlohmann::json j = m.raw.is_object() ? m.raw : nlohmann::json::object();
@@ -179,6 +182,12 @@ nlohmann::json messageRecord(const JournalMessage& m) {
         j["iteration"] = m.iteration;
     }
     j["role"] = m.role;
+    if (m.role == "agent") {
+        j["agent"] = m.agent;
+        if (!m.delegation.empty()) {
+            j["delegation"] = m.delegation;
+        }
+    }
     j["text"] = m.text;
     j["at"] = m.at;
     return j;
@@ -196,9 +205,85 @@ std::optional<JournalMessage> parseMessage(const nlohmann::json& j) {
     }
     m.iteration = stringOr(j, "iteration");
     m.text = stringOr(j, "text");
+    m.agent = stringOr(j, "agent");
+    m.delegation = stringOr(j, "delegation");
+    if (m.role == "agent" && m.agent.empty()) {
+        return std::nullopt; // an agent's message must say whose
+    }
     m.at = stringOr(j, "at");
     m.raw = j;
     return m;
+}
+
+bool knownDelegationState(std::string_view s) {
+    return s == "running" || s == "completed" || s == "failed" || s == "stopped";
+}
+
+std::string delegationJournalId(std::string_view iteration, std::string_view toolUseId) {
+    return fmt::format("{}/{}", iteration, toolUseId);
+}
+
+std::string delegationToolUseId(const JournalDelegation& d) {
+    const std::string prefix = d.iteration + "/";
+    return !d.iteration.empty() && d.id.starts_with(prefix) ? d.id.substr(prefix.size()) : d.id;
+}
+
+namespace {
+double secondsOr(const nlohmann::json& j, const char* key) {
+    const auto it = j.find(key);
+    return it != j.end() && it->is_number() ? it->get<double>() : 0.0;
+}
+} // namespace
+
+nlohmann::json delegationRecord(const JournalDelegation& d) {
+    nlohmann::json j = d.raw.is_object() ? d.raw : nlohmann::json::object();
+    j["v"] = kJournalVersion;
+    j["type"] = "delegation";
+    j["id"] = d.id;
+    j["iteration"] = d.iteration;
+    j["agent"] = d.agent;
+    j["description"] = d.description;
+    j["state"] = d.state;
+    j["startedAt"] = d.startedAt;
+    j["endedAt"] = d.endedAt;
+    j["toolCalls"] = d.toolCalls;
+    j["tokens"] = d.tokens;
+    nlohmann::json produced = nlohmann::json::array();
+    for (const JournalProduced& p : d.produced) {
+        produced.push_back({{"path", p.path}, {"bytes", p.bytes}, {"sha256", p.sha256}});
+    }
+    j["produced"] = std::move(produced);
+    j["at"] = d.at;
+    return j;
+}
+
+std::optional<JournalDelegation> parseDelegation(const nlohmann::json& j) {
+    if (!j.is_object() || stringOr(j, "type") != "delegation") {
+        return std::nullopt;
+    }
+    JournalDelegation d;
+    d.id = stringOr(j, "id");
+    d.agent = stringOr(j, "agent");
+    d.state = stringOr(j, "state");
+    if (d.id.empty() || d.agent.empty() || !knownDelegationState(d.state)) {
+        return std::nullopt;
+    }
+    d.iteration = stringOr(j, "iteration");
+    d.description = stringOr(j, "description");
+    d.startedAt = secondsOr(j, "startedAt");
+    d.endedAt = secondsOr(j, "endedAt");
+    d.toolCalls = intOr(j, "toolCalls");
+    d.tokens = u64(j, "tokens").value_or(0);
+    if (const auto a = j.find("produced"); a != j.end() && a->is_array()) {
+        for (const nlohmann::json& e : *a) {
+            if (e.is_object() && !stringOr(e, "path").empty()) {
+                d.produced.push_back({stringOr(e, "path"), u64(e, "bytes").value_or(0), stringOr(e, "sha256")});
+            }
+        }
+    }
+    d.at = stringOr(j, "at");
+    d.raw = j;
+    return d;
 }
 
 bool knownNoteKind(std::string_view kind) { return kind == "pin" || kind == "region" || kind == "time"; }
@@ -393,6 +478,9 @@ std::optional<JournalOutcome> parseOutcome(const nlohmann::json& j) {
         o.tokensIn = u64(*u, "in");
         o.tokensOut = u64(*u, "out");
     }
+    if (const auto b = j.find("byAgent"); b != j.end() && b->is_object()) {
+        o.byAgent = *b;
+    }
     o.at = stringOr(j, "at");
     o.raw = j;
     return o;
@@ -547,6 +635,20 @@ JournalState foldJournal(std::string_view text) {
                 *existing = std::move(*n);
             } else {
                 state.notes.push_back(std::move(*n));
+            }
+            ++r.records;
+        } else if (type == "delegation") {
+            auto d = parseDelegation(j);
+            if (!d) {
+                ++r.invalid;
+                continue;
+            }
+            auto existing = std::find_if(state.delegations.begin(), state.delegations.end(),
+                                         [&](const JournalDelegation& e) { return e.id == d->id; });
+            if (existing != state.delegations.end()) {
+                *existing = std::move(*d);
+            } else {
+                state.delegations.push_back(std::move(*d));
             }
             ++r.records;
         } else if (type == "decision") {

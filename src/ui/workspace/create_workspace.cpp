@@ -86,6 +86,19 @@ ImU32 colourFor(ChipRole r) {
     return p.textMuted;
 }
 
+// ADR-2420: one kit token per agent, so a row's chip reads by its word and its colour. The orchestrator is the agent token,
+// the art agent the draft one (the creative work), the engine agent the processing one.
+ImU32 agentColour(std::string_view role) {
+    const Palette& p = palette();
+    if (role == "art") {
+        return p.draft;
+    }
+    if (role == "engine") {
+        return p.processing;
+    }
+    return p.agent;
+}
+
 ImU32 withAlpha(ImU32 c, float a) {
     ImVec4 v = ImGui::ColorConvertU32ToFloat4(c);
     v.w *= a;
@@ -595,6 +608,15 @@ bool CreateWorkspace::captureOpen(const std::string& what) {
         detailsOpen_ = true;
         return true;
     }
+    if (what == "create-expand") { // ADR-2420: every delegation row open
+        expandAll_ = true;
+        return true;
+    }
+    if (what.starts_with("create-steps:")) { // ADR-2420: Details > Steps, filtered to an agent ("art", "engine", "avgen")
+        detailsOpen_ = true;
+        stepsFilter_ = what.substr(13);
+        return true;
+    }
     if (what.starts_with("create-filter:")) {
         if (const auto f = filterFromName(what.substr(14))) {
             filter_ = *f;
@@ -663,6 +685,8 @@ void CreateWorkspace::update() {
         std::fill(draft_.begin(), draft_.end(), '\0');
         status_.clear();
         detailsOpen_ = false;
+        expanded_.clear();
+        stepsFilter_.clear();
         notices_.clear();
         heights_.clear();
         rowsSeen_ = 0;
@@ -1095,6 +1119,7 @@ void CreateWorkspace::drawThread(float height) {
             case ThreadRowKind::Error: est = text + line * 2.0f + 12.0f; break;
             case ThreadRowKind::Decision: est = text; break;
             case ThreadRowKind::Held: est = text + line * 5.0f + 40.0f; break;
+            case ThreadRowKind::Delegation: est = line * 2.0f + 20.0f; break;
             default: est = text + line + 16.0f; break;
             }
             e = Height{width, est, false};
@@ -1266,6 +1291,10 @@ void CreateWorkspace::drawRow(const ThreadRow& row, float width) {
         drawHeldCard(row, width);
         break;
     }
+    case ThreadRowKind::Delegation: {
+        drawDelegationRow(row, width);
+        break;
+    }
     case ThreadRowKind::Activity: {
         // One tool call: a status glyph, what it did, what it touched. Compact, indented under the orchestrator.
         const ImU32 colour = row.failed ? p.error : row.running ? p.agent : row.undone ? p.textMuted : p.success;
@@ -1310,6 +1339,139 @@ void CreateWorkspace::drawRow(const ThreadRow& row, float width) {
         break;
     }
     }
+}
+
+// ADR-2420 (C2 plan 5.1): one delegation, a folded row that shows live. The chip is a word (ART, ENGINE), never colour
+// alone. A click on the head opens it: the agent's steps, the files it made and its own closing words. Every word is the
+// row's (create_thread_logic copied it from the control plane or the journal).
+void CreateWorkspace::drawDelegationRow(const ThreadRow& row, float width) {
+    const Palette& p = palette();
+    const DelegationCard& d = row.delegation;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float x0 = at.x + kAvatar + 10.0f;
+    const float cardW = std::max(80.0f, width - kAvatar - 10.0f);
+    const float x1 = x0 + cardW;
+    const float pad = 12.0f;
+    const float lineH = ImGui::GetTextLineHeightWithSpacing();
+    const ImU32 accent = agentColour(d.agent);
+    if (expandAll_) {
+        expanded_.insert(row.key);
+    }
+    const bool open = expanded_.contains(row.key);
+    const ImU32 stateColour = d.state == "working"                         ? p.agent
+                              : d.state == "held"                          ? p.held
+                              : d.state == "done"                          ? p.success
+                              : d.state == "failed"                        ? p.error
+                                                                           : p.textMuted;
+    ImDrawListSplitter split;
+    split.Split(dl, 2);
+    split.SetCurrentChannel(dl, 1);
+
+    // The head: a chevron, the chip, what was asked, and where it stands. A click opens or folds it.
+    ImGui::SetCursorScreenPos(ImVec2(x0, at.y));
+    if (ImGui::InvisibleButton("##toggle", ImVec2(cardW, lineH + 8.0f))) {
+        if (open) {
+            expanded_.erase(row.key);
+            expandAll_ = false;
+        } else {
+            expanded_.insert(row.key);
+        }
+    }
+    const bool hovered = ImGui::IsItemHovered();
+    const float headY = at.y + 6.0f;
+    {
+        const float cx = x0 + pad + 4.0f;
+        const float cy = headY + ImGui::GetTextLineHeight() * 0.5f;
+        if (open) {
+            dl->AddTriangleFilled(ImVec2(cx - 4.0f, cy - 2.0f), ImVec2(cx + 4.0f, cy - 2.0f), ImVec2(cx, cy + 3.0f), p.textMuted);
+        } else {
+            dl->AddTriangleFilled(ImVec2(cx - 2.0f, cy - 4.0f), ImVec2(cx - 2.0f, cy + 4.0f), ImVec2(cx + 3.0f, cy), p.textMuted);
+        }
+    }
+    float x = x0 + pad + 14.0f;
+    {
+        kit::StrongScope strong;
+        const ImVec2 sz = ImGui::CalcTextSize(d.chip.c_str());
+        dl->AddRectFilled(ImVec2(x, headY - 1.0f), ImVec2(x + sz.x + 12.0f, headY + sz.y + 1.0f), withAlpha(accent, 0.20f), 3.0f);
+        dl->AddText(ImVec2(x + 6.0f, headY), accent, d.chip.c_str());
+        x += sz.x + 12.0f + 8.0f;
+    }
+    const float headlineW = ImGui::CalcTextSize(d.headline.c_str()).x;
+    const float rightX = x1 - pad - headlineW;
+    {
+        // The state's dot, then the words, right-aligned.
+        const float pulse = d.state == "working" ? 0.55f + 0.45f * std::sin(static_cast<float>(ImGui::GetTime()) * 4.0f) : 1.0f;
+        dl->AddText(ImVec2(rightX, headY), withAlpha(stateColour, pulse), d.headline.c_str());
+    }
+    {
+        kit::StrongScope strong;
+        const std::string what = fitLine(d.description, std::max(40.0f, rightX - x - 16.0f));
+        dl->AddText(ImVec2(x, headY), p.text, what.c_str());
+    }
+    float y = headY + lineH;
+    dl->AddText(ImVec2(x0 + pad + 14.0f, y), p.textMuted, d.stats.c_str());
+    // Details: this agent's steps.
+    ImGui::SetCursorScreenPos(ImVec2(x1 - pad - ImGui::CalcTextSize("Details").x - ImGui::GetStyle().FramePadding.x * 2.0f, y - 2.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 1.0f));
+    if (ImGui::SmallButton("Details")) {
+        selectedId_ = row.iteration;
+        stepsFilter_ = d.agent;
+        detailsOpen_ = true;
+    }
+    ImGui::PopStyleVar();
+    y += lineH;
+    if (open) {
+        const float indent = x0 + pad + 14.0f;
+        const float textW = std::max(60.0f, x1 - pad - indent);
+        if (d.earlier > 0) {
+            dl->AddText(ImVec2(indent, y), p.textMuted,
+                        fmt::format("{} earlier step{}: Details > Steps", d.earlier, d.earlier == 1 ? "" : "s").c_str());
+            y += lineH;
+        }
+        for (const DelegationStep& s : d.steps) {
+            const ImU32 colour = s.failed ? p.error : s.running ? p.agent : s.undone ? p.textMuted : p.success;
+            dl->AddText(ImVec2(indent, y), colour, s.failed ? kit::icon::kFailed : s.running ? kit::icon::kBusy : kit::icon::kCheck);
+            const float tx = indent + 22.0f;
+            dl->AddText(ImVec2(tx, y), s.undone ? p.textMuted : p.text, s.title.c_str());
+            if (!s.target.empty()) {
+                kit::MonoScope mono;
+                const float titleW = ImGui::CalcTextSize(s.title.c_str()).x;
+                dl->AddText(ImVec2(tx + titleW + 10.0f, y), p.textMuted,
+                            fitLine(s.target, std::max(40.0f, x1 - pad - tx - titleW - 10.0f)).c_str());
+            }
+            y += lineH;
+        }
+        for (const std::string& f : d.produced) {
+            kit::MonoScope mono;
+            dl->AddText(ImVec2(indent, y), p.success, "+");
+            dl->AddText(ImVec2(indent + 22.0f, y), p.text, fitLine(f, std::max(40.0f, textW - 22.0f)).c_str());
+            y += lineH;
+        }
+        if (!d.closing.empty()) {
+            ImGui::SetCursorScreenPos(ImVec2(indent, y + 2.0f));
+            ImGui::BeginGroup();
+            {
+                kit::StrongScope strong;
+                ImGui::PushStyleColor(ImGuiCol_Text, accent);
+                ImGui::TextUnformatted(fmt::format("{} agent", agentLabel(d.agent)).c_str());
+                ImGui::PopStyleColor();
+            }
+            selectableText(row.key + "/c", d.closing, textW, p.text);
+            ImGui::EndGroup();
+            y = ImGui::GetItemRectMax().y;
+        } else if (d.steps.empty() && d.produced.empty() && d.earlier == 0) {
+            dl->AddText(ImVec2(indent, y), p.textMuted, "No steps are kept for an earlier run; the summary above is what it recorded.");
+            y += lineH;
+        }
+    }
+    const float bottomY = y + 4.0f;
+    split.SetCurrentChannel(dl, 0);
+    dl->AddRectFilled(ImVec2(x0, at.y), ImVec2(x1, bottomY), hovered ? p.raised : p.lane, 4.0f);
+    dl->AddRectFilled(ImVec2(x0, at.y), ImVec2(x0 + 3.0f, bottomY), withAlpha(accent, 0.9f), 2.0f, ImDrawFlags_RoundCornersLeft);
+    split.Merge(dl);
+    ImGui::SetCursorScreenPos(ImVec2(at.x, bottomY));
+    ImGui::Dummy(ImVec2(width, 0.0f));
 }
 
 // U-4 (ADR-2391): the card of a Held task, in the thread. The words and options are the engine's (create_decision_logic);
@@ -1675,8 +1837,17 @@ std::vector<ResultGroup> CreateWorkspace::resultGroups(ResultFilter filter) cons
     for (const session::JobEntry& j : store->jobs.jobs) {
         sources[j.job.id] = j.source;
     }
+    // ADR-2420: the agents' own previews, in the project's `art/preview` folder, join their iteration's group.
+    std::filesystem::path folder = model_.journalFile();
+    for (int up = 0; up < 3 && !folder.empty(); ++up) {
+        folder = folder.parent_path();
+    }
+    std::error_code ec;
     return groupResults(parseOutputs(outputs_), iterationWindows(model_.log()), filter, sources,
-                        model_.review().attachments());
+                        model_.review().attachments(),
+                        agentPreviewCards(model_.log(), folder, [&ec](const std::filesystem::path& f) {
+                            return std::filesystem::is_regular_file(f, ec);
+                        }));
 }
 
 void CreateWorkspace::drawCard(const ResultCard& card, float width) {
@@ -1951,7 +2122,29 @@ void CreateWorkspace::drawSteps(const Iteration& it) {
         muted("Steps are kept only while the Studio run that made them is open.", true);
         return;
     }
-    for (const ai::Activity& a : visibleSteps(it.task->activities())) {
+    const std::vector<ai::Activity> every = visibleSteps(it.task->activities());
+    // ADR-2420: with agents in the iteration, a chip per agent filters the steps; with none there is nothing to filter.
+    const std::vector<StepFilterChip> chips = stepFilterChips(every);
+    std::string role = stepsFilter_;
+    if (!chips.empty() && !role.empty() &&
+        std::none_of(chips.begin(), chips.end(), [&](const StepFilterChip& c) { return c.role == role; })) {
+        role.clear(); // this iteration has no such agent
+    }
+    for (const StepFilterChip& c : chips) {
+        const bool on = c.role == role;
+        ImGui::PushID(c.label.c_str());
+        const ImU32 colour = c.role.empty() ? p.text : agentColour(c.role == "avgen" ? std::string_view{} : std::string_view(c.role));
+        if (kit::chip("steps-filter", fmt::format("{} {}", c.label, c.count), on ? withAlpha(colour, 0.25f) : 0,
+                      on ? colour : p.textMuted)) {
+            stepsFilter_ = c.role;
+        }
+        ImGui::PopID();
+        ImGui::SameLine();
+    }
+    if (!chips.empty()) {
+        ImGui::NewLine();
+    }
+    for (const ai::Activity& a : filterSteps(every, role)) {
         ImU32 colour = p.textMuted;
         if (!a.success || a.kind == ai::ActivityKind::ToolFailed) {
             colour = p.error;
@@ -1959,7 +2152,11 @@ void CreateWorkspace::drawSteps(const Iteration& it) {
                    a.kind == ai::ActivityKind::TaskFinished) {
             colour = p.text;
         }
-        std::string line = a.title;
+        std::string line = chips.empty() || a.kind == ai::ActivityKind::DelegationStarted ||
+                                   a.kind == ai::ActivityKind::DelegationFinished
+                               ? std::string{}
+                               : "[" + agentChip(activityAgent(a)) + "] ";
+        line += a.title;
         if (!a.detail.empty()) {
             line += line.empty() ? a.detail : "  \xc2\xb7  " + a.detail;
         }

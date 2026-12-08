@@ -102,6 +102,155 @@ std::string personMessageId(std::string_view iteration, std::size_t k) { return 
 
 std::string orchestratorMessageId(std::string_view iteration) { return fmt::format("{}/o", iteration); }
 
+std::string agentMessageId(std::string_view iteration, std::string_view toolUseId) {
+    return fmt::format("{}/a/{}", iteration, toolUseId);
+}
+
+// ---- agents ------------------------------------------------------------------------------------------------------
+
+bool isOrchestratorRole(std::string_view role) {
+    return role.empty() || role == "avgen" || role == "orchestrator" || role == "assistant";
+}
+
+std::string agentLabel(std::string_view role) {
+    if (isOrchestratorRole(role)) {
+        return "Orchestrator";
+    }
+    std::string out(role);
+    out[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(out[0])));
+    return out;
+}
+
+std::string agentChip(std::string_view role) {
+    if (isOrchestratorRole(role)) {
+        return "ORCH";
+    }
+    std::string out(role);
+    for (char& c : out) {
+        c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    }
+    return out;
+}
+
+std::string agentAuthor(std::string_view role) {
+    if (isOrchestratorRole(role)) {
+        return "Orchestrator";
+    }
+    return agentLabel(role) + " agent";
+}
+
+std::string activityAgent(const ai::Activity& a) { return isOrchestratorRole(a.agent) ? std::string{} : a.agent; }
+
+namespace {
+
+std::string stateOf(std::string_view s) {
+    return app::knownDelegationState(s) ? std::string(s) : std::string("failed");
+}
+
+DelegationView viewFromJson(std::string_view iteration, const nlohmann::json& j) {
+    DelegationView v;
+    v.toolUseId = j.value("id", std::string{});
+    v.id = app::delegationJournalId(iteration, v.toolUseId);
+    v.agent = j.value("role", std::string{});
+    v.description = j.value("description", std::string{});
+    v.state = stateOf(j.value("state", std::string("running")));
+    v.startedAt = j.contains("startedAt") && j["startedAt"].is_number() ? j["startedAt"].get<double>() : 0.0;
+    v.endedAt = j.contains("endedAt") && j["endedAt"].is_number() ? j["endedAt"].get<double>() : 0.0;
+    v.toolCalls = j.contains("toolCalls") && j["toolCalls"].is_number_integer() ? j["toolCalls"].get<int>() : 0;
+    v.tokens = j.contains("tokens") && j["tokens"].is_number_unsigned() ? j["tokens"].get<std::uint64_t>() : 0;
+    v.summary = j.value("summary", std::string{});
+    if (const auto p = j.find("produced"); p != j.end() && p->is_array()) {
+        for (const nlohmann::json& e : *p) {
+            if (e.is_object() && e.contains("path") && e["path"].is_string()) {
+                v.produced.push_back({e["path"].get<std::string>(),
+                                      e.contains("bytes") && e["bytes"].is_number_unsigned() ? e["bytes"].get<std::uint64_t>() : 0,
+                                      e.value("sha256", std::string{})});
+            }
+        }
+    }
+    return v;
+}
+
+} // namespace
+
+std::vector<DelegationView> delegationViews(const Iteration& it, const std::vector<app::JournalMessage>& agentMessages) {
+    std::vector<DelegationView> out;
+    if (it.task) {
+        if (it.task->finished() && it.task->outcome().delegations.is_array() && !it.task->outcome().delegations.empty()) {
+            // The control plane's own list, once it is final.
+            for (const nlohmann::json& j : it.task->outcome().delegations) {
+                if (j.is_object()) {
+                    out.push_back(viewFromJson(it.id, j));
+                }
+            }
+            return out;
+        }
+        // Running: the activities the plane appended when it first saw each delegation and when it ended. The newest
+        // record of an id wins; the calls are counted from the steps themselves.
+        const std::vector<ai::Activity> steps = it.task->activities();
+        std::map<std::string, std::size_t> at;
+        for (const ai::Activity& a : steps) {
+            if ((a.kind == ai::ActivityKind::DelegationStarted || a.kind == ai::ActivityKind::DelegationFinished) &&
+                a.data.is_object()) {
+                DelegationView v = viewFromJson(it.id, a.data);
+                if (const auto e = at.find(v.toolUseId); e != at.end()) {
+                    out[e->second] = std::move(v);
+                } else {
+                    at[v.toolUseId] = out.size();
+                    out.push_back(std::move(v));
+                }
+            }
+        }
+        for (DelegationView& v : out) {
+            if (v.running()) {
+                v.toolCalls = 0;
+                for (const ai::Activity& a : steps) {
+                    if (a.kind == ai::ActivityKind::ToolStarted && a.delegation == v.toolUseId) {
+                        ++v.toolCalls;
+                    }
+                }
+            }
+        }
+        return out;
+    }
+    for (const app::JournalDelegation& d : it.delegations) {
+        DelegationView v;
+        v.id = d.id;
+        v.toolUseId = app::delegationToolUseId(d);
+        v.agent = d.agent;
+        v.description = d.description;
+        v.state = d.state;
+        v.startedAt = d.startedAt;
+        v.endedAt = d.endedAt;
+        v.toolCalls = d.toolCalls;
+        v.tokens = d.tokens;
+        v.produced = d.produced;
+        for (const app::JournalMessage& m : agentMessages) {
+            if (m.role == "agent" && m.delegation == d.id) {
+                v.summary = m.text;
+            }
+        }
+        out.push_back(std::move(v));
+    }
+    return out;
+}
+
+app::JournalDelegation delegationOf(const DelegationView& v, std::string_view iteration, std::string at) {
+    app::JournalDelegation d;
+    d.id = v.id;
+    d.iteration = std::string(iteration);
+    d.agent = v.agent;
+    d.description = v.description;
+    d.state = v.state;
+    d.startedAt = v.startedAt;
+    d.endedAt = v.endedAt;
+    d.toolCalls = v.toolCalls;
+    d.tokens = v.tokens;
+    d.produced = v.produced;
+    d.at = std::move(at);
+    return d;
+}
+
 std::string joinMessages(const std::vector<std::string>& messages) {
     std::string out;
     for (const std::string& m : messages) {
@@ -128,6 +277,7 @@ app::JournalOutcome outcomeFrom(std::string iterationId, IterationStatus status,
     j.modelTurns = o.iterations;
     j.changedTargets = o.changedTargets;
     j.affected = o.affected;
+    j.byAgent = o.byAgent;
     if (o.usage.inputTokens > 0 || o.usage.outputTokens > 0) {
         j.tokensIn = o.usage.inputTokens;
         j.tokensOut = o.usage.outputTokens;
@@ -155,6 +305,11 @@ void IterationLog::reset(app::JournalState journal, std::string runToken, std::s
         for (const app::JournalDecision& d : journal.decisions) {
             if (d.iteration == it.id) {
                 it.decisions.push_back(d);
+            }
+        }
+        for (const app::JournalDelegation& d : journal.delegations) {
+            if (d.iteration == it.id) {
+                it.delegations.push_back(d);
             }
         }
         iterations_.push_back(std::move(it));
@@ -241,6 +396,25 @@ std::vector<nlohmann::json> IterationLog::sync(const std::vector<std::shared_ptr
         const ai::TaskOutcome o = it.task->outcome();
         const IterationStatus status = statusOf(it.task->state(), o);
         app::JournalOutcome j = outcomeFrom(it.id, status, o, std::string(at));
+        // ADR-2420: what the agents did, before the outcome that closes the iteration. The control plane's own list,
+        // verbatim; each agent's closing words as a message of its own.
+        for (const DelegationView& d : delegationViews(it)) {
+            app::JournalDelegation rec = delegationOf(d, it.id, std::string(at));
+            records.push_back(app::delegationRecord(rec));
+            if (!d.summary.empty()) {
+                app::JournalMessage m;
+                m.id = agentMessageId(it.id, d.toolUseId);
+                m.iteration = it.id;
+                m.role = "agent";
+                m.agent = d.agent;
+                m.delegation = d.id;
+                m.text = d.summary;
+                m.at = std::string(at);
+                records.push_back(app::messageRecord(m));
+                messages_.push_back(std::move(m));
+            }
+            it.delegations.push_back(std::move(rec));
+        }
         records.push_back(app::outcomeRecord(j));
         it.outcome = std::move(j);
         // What the session returned: the orchestrator's closing words, verbatim. A failure's reason is the outcome's
@@ -470,6 +644,50 @@ std::vector<ai::Activity> visibleSteps(const std::vector<ai::Activity>& activiti
             continue;
         }
         out.push_back(a);
+    }
+    return out;
+}
+
+namespace {
+// A step's agent: the connection that made the call. The delegation's own start and end are the orchestrator's hand-off.
+std::string stepRole(const ai::Activity& a) {
+    if (a.kind == ai::ActivityKind::DelegationStarted || a.kind == ai::ActivityKind::DelegationFinished) {
+        return {};
+    }
+    return activityAgent(a);
+}
+} // namespace
+
+std::vector<StepFilterChip> stepFilterChips(const std::vector<ai::Activity>& steps) {
+    std::map<std::string, std::size_t> counts; // "" is the orchestrator
+    std::vector<std::string> order{""};
+    for (const ai::Activity& a : steps) {
+        const std::string role = stepRole(a);
+        if (!counts.contains(role) && role != "") {
+            order.push_back(role);
+        }
+        ++counts[role];
+    }
+    std::vector<StepFilterChip> out;
+    if (order.size() < 2) {
+        return out; // nobody but the orchestrator: no filter
+    }
+    out.push_back({"", "All", steps.size()});
+    for (const std::string& role : order) {
+        out.push_back({role.empty() ? std::string("avgen") : role, agentLabel(role), counts[role]});
+    }
+    return out;
+}
+
+std::vector<ai::Activity> filterSteps(const std::vector<ai::Activity>& steps, std::string_view role) {
+    if (role.empty()) {
+        return steps;
+    }
+    std::vector<ai::Activity> out;
+    for (const ai::Activity& a : steps) {
+        if (isOrchestratorRole(role) ? stepRole(a).empty() : stepRole(a) == role) {
+            out.push_back(a);
+        }
     }
     return out;
 }
