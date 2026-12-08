@@ -478,13 +478,14 @@ std::vector<ThreadRow> liveRows(const Iteration& it, std::string_view finalText,
         }
     }
     // Pass 2: rows. A long run of calls keeps its newest `kVisibleSteps` and says how many it folded.
+    std::set<std::string> placedAgents;
     std::size_t i = 0;
     while (i < events.size()) {
         if (events[i].delegation) {
             // ADR-2420: the agent's row, where the hand-off happened. Its calls are inside it, not in the thread.
             const std::string& id = events[i].call.delegation;
             const auto v = std::find_if(views.begin(), views.end(), [&](const DelegationView& d) { return d.toolUseId == id; });
-            if (v != views.end()) {
+            if (v != views.end() && placedAgents.insert(id).second) {
                 const auto calls = all.delegated.find(id);
                 out.push_back(delegationRow(it, *v, calls != all.delegated.end() ? calls->second : std::vector<LiveEvent>{}, elapsed));
             }
@@ -532,6 +533,14 @@ std::vector<ThreadRow> liveRows(const Iteration& it, std::string_view finalText,
             out.push_back(std::move(r));
         }
         i = j;
+    }
+    // A delegation the plane's list has but whose start the steps never showed (the list is the control plane's own): its row
+    // comes last rather than not at all.
+    for (const DelegationView& v : views) {
+        if (placedAgents.insert(v.toolUseId).second) {
+            const auto calls = all.delegated.find(v.toolUseId);
+            out.push_back(delegationRow(it, v, calls != all.delegated.end() ? calls->second : std::vector<LiveEvent>{}, elapsed));
+        }
     }
     if (statusOf(it) == IterationStatus::Working) {
         ThreadRow r;
