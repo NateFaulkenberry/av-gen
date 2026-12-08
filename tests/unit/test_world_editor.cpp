@@ -1090,6 +1090,7 @@ TEST_CASE("rotating an object inside a turned group turns it about the world axi
     input.ndc = ui::projectPoint(camera, aspect, ring[12]).ndc; // a further eighth: 45 degrees on
     editor.update(f.engine, nullptr, camera, aspect, input);
     rig.frame(); // the drag's value is sent at the client's next frame
+    f.engine.composition()->update(FrameTime{}); // the engine's frame carries the written base into the node's transform
 
     const glm::quat worldAfter = composition->nodeWorldTransform(*composition->findNode(a)).rotation;
     // The world-space change is a rotation about the world's Y and nothing else.
