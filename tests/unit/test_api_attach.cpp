@@ -9,6 +9,7 @@
 #include "ai/tool_api.hpp"
 #include "api/attach_endpoint.hpp"
 #include "api/describe.hpp"
+#include "api/jsonrpc_server.hpp"
 #include "api/mcp_shaper.hpp"
 #include "api/session.hpp"
 #include "app/engine.hpp"
@@ -962,4 +963,88 @@ TEST_CASE("Until E5 the StudioAgent keeps the assistant's live-policy exemption"
     CHECK(refused.error->code == ai::ToolErrorCode::Busy);
     CHECK(api::isStudioClient(api::ClientKind::StudioAgent));
     CHECK_FALSE(api::isStudioClient(api::ClientKind::Mcp));
+}
+
+// ---- ADR-2413: the tool_use id, and what no client can set ---------------------------------------------------------------
+
+TEST_CASE("An attached call carries Claude Code's tool_use id as a label; the role stays the ticket's",
+          "[api][attach][adr2413][security]") {
+    Rig rig;
+    std::mutex m;
+    std::vector<std::pair<std::string, std::string>> seen; // role, toolUseId
+    auto ep = rig.endpoint([&](const api::AttachCall& call, api::AttachReply reply) {
+        {
+            const std::lock_guard lock(m);
+            seen.emplace_back(call.role, call.toolUseId);
+        }
+        reply(api::CallResult{}.toWire());
+    });
+    const std::string ticket = *ep->issueTicket("art");
+    registerSelf(*ep);
+    Stream s = connectRaw(ep->socketPath());
+    s.send(ticket);
+    s.send(initializeRequest(1, "engine")); // the client names itself as another role
+    REQUIRE(rig.answer(s, 1).has_value());
+    const std::string info = mcpName(*rig.session, "session.info");
+    // The id as Claude Code sends it, alongside keys a hostile client might add to pass as someone else.
+    s.send(callRequest(2, info, json::object(),
+                       json{{"claudecode/toolUseId", "toolu_01ABC"}, {"avgen/role", "engine"}, {"avgen/actor", {{"role", "person"}}},
+                            {"claudecode/agentId", "engine"}}));
+    REQUIRE(rig.answer(s, 2).has_value());
+    // A non-string id is ignored; a long one is cut.
+    s.send(callRequest(3, info, json::object(), json{{"claudecode/toolUseId", json{{"x", 1}}}}));
+    REQUIRE(rig.answer(s, 3).has_value());
+    s.send(callRequest(4, info, json::object(), json{{"claudecode/toolUseId", std::string(500, 'z')}}));
+    REQUIRE(rig.answer(s, 4).has_value());
+    s.send(callRequest(5, info, json::object()));
+    REQUIRE(rig.answer(s, 5).has_value());
+    ::close(s.readFd);
+    const std::lock_guard lock(m);
+    REQUIRE(seen.size() == 4);
+    CHECK(seen[0] == std::pair<std::string, std::string>{"art", "toolu_01ABC"});
+    CHECK(seen[1] == std::pair<std::string, std::string>{"art", ""});
+    CHECK(seen[2].first == "art");
+    CHECK(seen[2].second.size() == 128);
+    CHECK(seen[3] == std::pair<std::string, std::string>{"art", ""});
+}
+
+TEST_CASE("A client of a plain connection cannot set an actor or a delegation by anything it sends",
+          "[api][attach][adr2413][security]") {
+    Rig rig(api::ClientKind::Mcp); // an outside client's session kind: its actor is named from the kind and `initialize`
+    REQUIRE(rig.engine.loadFile(helixScene()).has_value());
+    int fds[2];
+    REQUIRE(::socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0);
+    api::ProtocolServerOptions po;
+    po.protocol = api::ServeProtocol::Mcp;
+    po.closeSessionAtEnd = false;
+    po.forwardLog = false;
+    po.jobNotifications = false;
+    po.socket = true;
+    api::ProtocolServer server(*rig.session, fds[0], fds[0], std::move(po));
+    server.start();
+    Stream s{fds[1], fds[1]};
+    s.send(initializeRequest(1, "outside-client"));
+    REQUIRE(rig.answer(s, 1).has_value());
+    const auto begun = rig.session->call("transaction.begin", json{{"label", "plain"}});
+    REQUIRE(begun.success);
+    const std::string id = begun.result.at("id").get<std::string>();
+    const json meta{{"avgen/transaction", id}, {"avgen/actor", {{"role", "engine"}, {"delegation", "toolu_A"}}},
+                    {"claudecode/toolUseId", "toolu_B"}, {"avgen/role", "engine"}};
+    // With an `actor` among the arguments (the schema may refuse it; if it does not, it is never read) and without.
+    s.send(callRequest(2, mcpName(*rig.session, "parameter.set"),
+                       json{{"path", "scene/volumeDensity"}, {"value", 0.4}, {"actor", {{"role", "engine"}}}}, meta));
+    REQUIRE(rig.answer(s, 2).has_value());
+    s.send(callRequest(3, mcpName(*rig.session, "parameter.set"), json{{"path", "scene/volumeDensity"}, {"value", 0.5}}, meta));
+    REQUIRE(rig.answer(s, 3).has_value());
+    const auto status = rig.session->call("transaction.status", json{{"id", id}});
+    REQUIRE(status.success);
+    CHECK(status.result.at("callLog").size() >= 1); // the clean call was recorded, as the outside client
+    for (const json& entry : status.result.at("callLog")) {
+        INFO(entry.dump());
+        CHECK(entry.at("actor").at("role").get<std::string>().starts_with("mcp:"));
+        CHECK_FALSE(entry.at("actor").contains("delegation"));
+    }
+    (void)rig.session->call("transaction.rollback", json{{"id", id}});
+    ::close(fds[1]);
+    server.join();
 }
