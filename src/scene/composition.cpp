@@ -7011,6 +7011,34 @@ Transform Composition::nodeWorldBaseTransform(const CompositionNode& node) const
     return world;
 }
 
+std::optional<ParticleSystem> Composition::particleSystemAtFinals(std::size_t index) const {
+    const std::size_t count = std::min(nodes_.size(), ranges_.size());
+    for (std::size_t i = 0; i < count; ++i) {
+        const CompositionNode& node = *nodes_[i];
+        const NodeRange& range = ranges_[i];
+        if (node.kind != NodeKind::Particles || range.particleIndex < 0 ||
+            static_cast<std::size_t>(range.particleIndex) != index) {
+            continue;
+        }
+        ParticleSystem ps = node.particleRest;
+        applyParticleParameters(node.particleParams, node.particleRest, ps);
+        ps.enabled = ps.enabled && nodeVisible(node); // as the flatten does (applyParameters)
+        return ps;
+    }
+    return std::nullopt;
+}
+
+bool Composition::everyParticleIsANode() const {
+    std::size_t nodesWithSystems = 0;
+    const std::size_t count = std::min(nodes_.size(), ranges_.size());
+    for (std::size_t i = 0; i < count; ++i) {
+        if (nodes_[i]->kind == NodeKind::Particles && ranges_[i].particleIndex >= 0) {
+            ++nodesWithSystems;
+        }
+    }
+    return nodesWithSystems == scene_.particles.size();
+}
+
 bool Composition::nodeVisible(const CompositionNode& node) const {
     const CompositionNode* n = &node;
     // Bounded by the node count: a hand-edited file can describe a parent cycle, and a flatten that

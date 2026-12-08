@@ -1281,6 +1281,17 @@ public:
 
     // Evaluates the pipeline for one frame: signals -> modulation -> scene.
     void update(const FrameTime& time);
+    // ADR-2393: the part of `update` that decides the parameters a particle system's spawn count reads -- the audio and
+    // stems, the control hub, the time signals, the cues, the sources, the scene states, the timeline's tracks and the
+    // routes -- and nothing after it: no fields, entities, effects, flatten, camera or shader layers. A range render's spawn
+    // pass walks every frame from 0 to the start, and the whole update is ~20 ms of that frame. Valid only where
+    // `particleDriversAreLight()` says nothing the skipped half writes reaches those parameters.
+    void updateDrivers(const FrameTime& time);
+    // Whether `updateDrivers` leaves every particle system's rate, burst, lifetime and visibility exactly as `update` would:
+    // a composition whose every system is a top-level particle node, no camera journey (visibility reads the camera), and no
+    // route onto a particle system or a node's visibility that the seek's replay cannot rebuild (a control, an entity, a
+    // random source) or that a spatial field scales. `why` names the first thing that is not, for the log.
+    [[nodiscard]] bool particleDriversAreLight(std::string* why = nullptr);
 
     // The size the next frames will be rendered at, forwarded to the composition every update.
     // Terrain LOD is a screen-space decision (ADR-046) and a composition is authored without
@@ -1414,6 +1425,7 @@ private:
     // The inputs a replayed signal is a function of, for the checkpoint key.
     [[nodiscard]] std::uint64_t replaySignalKey(bool playing) const;
     class ReplaySignals;
+    void updateImpl(const FrameTime& time, bool driversOnly); // update() and updateDrivers()
     std::unique_ptr<ReplaySignals> replaySignals_;
     // ADR-1998: the moving ground's music over the whole song, for the composition (`setTileMotionSeries`). Offline,
     // the routes on the ground's parameters are run once over the song on a fixed 60 Hz grid (a signal replay from
