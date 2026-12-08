@@ -138,7 +138,7 @@ OutputMapUniforms OutputMapper::uniformsFor(const OutputMapping& mapping) {
 Result<void> OutputMapper::draw(wgpu::CommandEncoder& encoder, const wgpu::TextureView& source,
                                 const wgpu::TextureView& target, std::uint32_t targetWidth,
                                 std::uint32_t targetHeight, const OutputMapping& mapping,
-                                wgpu::TextureFormat targetFormat) {
+                                wgpu::TextureFormat targetFormat, const wgpu::PassTimestampWrites* timestamps) {
     if (!initialised_) {
         return fail("OutputMapper::draw before init");
     }
@@ -181,6 +181,7 @@ Result<void> OutputMapper::draw(wgpu::CommandEncoder& encoder, const wgpu::Textu
     pass.label = blit ? "output-blit" : "output-map";
     pass.colorAttachmentCount = 1;
     pass.colorAttachments = &color;
+    pass.timestampWrites = timestamps; // ADR-2424: the Perform preview times its one pass
     wgpu::RenderPassEncoder rp = encoder.BeginRenderPass(&pass);
     rp.SetViewport(0.0f, 0.0f, static_cast<float>(targetWidth), static_cast<float>(targetHeight), 0.0f, 1.0f);
     rp.SetPipeline(*pipeline);

@@ -31,6 +31,7 @@
 #include "ui/shell/workspaces.hpp"
 #include "ui/studio/go_live_gate.hpp"
 #include "ui/studio/perform_monitor.hpp"
+#include "ui/studio/perform_preview.hpp"
 #include "ui/studio/perform_rides.hpp"
 #include "ui/studio/performer_controls.hpp"
 #include "ui/studio/set_list_view.hpp"
@@ -60,6 +61,8 @@ struct PerformHost {
     std::function<studio::SetListView()> setList;
     std::function<void(int index)> cue;
     std::function<void(int delta)> step; // -1 previous, +1 next
+    // ADR-2424 (F-4): the output preview's decision and small texture, asked once a frame while Perform shows.
+    std::function<studio::PreviewView()> preview;
     kit::ModalPolicy* modals = nullptr;
 };
 
@@ -96,6 +99,7 @@ private:
     void ended();      // it went off
     void drawHeader();
     void drawMonitor();
+    void drawPreview();
     void drawControls();
     void drawSetList();
     void drawGoLiveSheet();

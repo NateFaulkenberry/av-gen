@@ -41,7 +41,8 @@ public:
     [[nodiscard]] Result<void> draw(wgpu::CommandEncoder& encoder, const wgpu::TextureView& source,
                                     const wgpu::TextureView& target, std::uint32_t targetWidth,
                                     std::uint32_t targetHeight, const OutputMapping& mapping,
-                                    wgpu::TextureFormat targetFormat = wgpu::TextureFormat::BGRA8Unorm);
+                                    wgpu::TextureFormat targetFormat = wgpu::TextureFormat::BGRA8Unorm,
+                                    const wgpu::PassTimestampWrites* timestamps = nullptr);
 
     // Identity mappings use a plain blit unless disabled (tests exercise the full path with it).
     void setFastPathEnabled(bool enabled) { fastPath_ = enabled; }
