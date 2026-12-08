@@ -170,6 +170,9 @@ json paramJson(const params::IParameter& p, bool full) {
         j["softMax"] = p.softMax(0);
         j["modulatable"] = p.flags().modulatable;
         j["components"] = p.componentCount();
+        if (!p.flags().exposed) {
+            j["exposed"] = false; // an internal value: present only when false, so a client that never looks is unchanged
+        }
     }
     return j;
 }
@@ -4053,6 +4056,23 @@ void registerEnvironmentTools(ToolRegistry& registry) {
                 for (const params::IParameter* p : engine.params().ordered()) {
                     if (p->group() == "lightrig" && containsNoCase(p->path(), light.name)) {
                         controls.push_back(p->path());
+                    }
+                }
+                // An authored light (ADR-278) registers `lights/<id>/*`; its id is its name until the file says otherwise
+                // (ADR-2422: the Edit inspector finds a light's values from this, and treats a light with none as derived).
+                if (const scene::Composition* comp = engine.composition(); comp != nullptr) {
+                    for (const auto& authored : comp->authoredLights()) {
+                        if (authored.light.name != light.name) {
+                            continue;
+                        }
+                        const std::string id = scene::Composition::authoredLightId(authored);
+                        const std::string base = "lights/" + id + "/";
+                        j["id"] = id;
+                        for (const params::IParameter* p : engine.params().ordered()) {
+                            if (p->path().compare(0, base.size(), base) == 0) {
+                                controls.push_back(p->path());
+                            }
+                        }
                     }
                 }
                 if (const auto slash = light.name.find('/'); slash != std::string::npos) {

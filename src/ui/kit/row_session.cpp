@@ -30,9 +30,14 @@ session::Gate rowEditGate(const session::AvailabilityCache& availability) {
 void RowReader::update(Clock::time_point now, const std::vector<std::string>& paths) {
     // Settle the calls that completed.
     for (auto it = inFlight_.begin(); it != inFlight_.end();) {
-        if (it->done()) {
-            if (it->result().success) {
-                take(it->result().result);
+        if (it->call.done()) {
+            const api::CallResult& r = it->call.result();
+            if (r.success) {
+                take(r.result);
+            } else if (r.error && r.error->code == ai::ToolErrorCode::NotFound) {
+                for (const std::string& path : it->paths) { // none of the chunk exists in this scene
+                    absent_.insert(path);
+                }
             }
             it = inFlight_.erase(it);
         } else {
@@ -58,14 +63,23 @@ void RowReader::update(Clock::time_point now, const std::vector<std::string>& pa
     for (std::size_t i = 0; i < paths.size(); i += kChunk) {
         const std::size_t n = std::min(kChunk, paths.size() - i);
         json list = json::array();
+        std::vector<std::string> chunk;
         for (std::size_t k = 0; k < n; ++k) {
             list.push_back(paths[i + k]);
+            chunk.push_back(paths[i + k]);
         }
-        inFlight_.push_back(client_->call(tool::parameter_get, json{{"paths", std::move(list)}}));
+        inFlight_.push_back({client_->call(tool::parameter_get, json{{"paths", std::move(list)}}), std::move(chunk)});
     }
 }
 
 void RowReader::take(const json& result) {
+    if (const auto missing = result.find("notFound"); missing != result.end() && missing->is_array()) {
+        for (const json& m : *missing) {
+            if (m.is_string()) {
+                absent_.insert(m.get<std::string>());
+            }
+        }
+    }
     const auto it = result.find("parameters");
     if (it == result.end() || !it->is_array()) {
         return;
@@ -104,6 +118,7 @@ void RowReader::noteBase(const std::string& path, const std::vector<float>& base
 
 void RowReader::clear() {
     facts_.clear();
+    absent_.clear();
     inFlight_.clear();
     asked_.clear();
     gate_.reset();
@@ -133,7 +148,8 @@ bool RowGesture::press(const session::Gate& gate, std::string label, std::string
         refuse(refusalNotice(label_, gate.reason, gate.retry), now);
         return false;
     }
-    gesture_ = std::make_unique<session::GestureTransaction>(*client_, label_);
+    // ADR-2422: a row writes one named parameter, so its rollback point is that base (ADR-2409), not the document.
+    gesture_ = std::make_unique<session::GestureTransaction>(*client_, label_, std::vector<std::string>{path_});
     if (!gesture_->begin()) {
         const auto& e = gesture_->error();
         refuse(refusalNotice(label_, e ? e->message : std::string("refused"), e ? e->recovery : std::string{}), now);
@@ -214,7 +230,7 @@ bool RowGesture::reset(const session::Gate& gate, const std::string& label, cons
         noticeAt_ = now;
         return false;
     }
-    session::GestureTransaction g(*client_, name);
+    session::GestureTransaction g(*client_, name, std::vector<std::string>{path});
     if (!g.begin()) {
         const auto& e = g.error();
         notice_ = refusalNotice(label, e ? e->message : std::string("refused"), e ? e->recovery : std::string{});

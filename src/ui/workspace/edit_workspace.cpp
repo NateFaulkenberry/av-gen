@@ -31,7 +31,6 @@ constexpr const char* kInspectorWindow = "Inspector###edit.inspector";
 constexpr const char* kTransportWindow = "Transport###edit.transport";
 constexpr const char* kTabWindows[] = {"Timeline###edit.timeline", "Modulation###edit.modulation", "Audio###edit.audio",
                                        "History###edit.history", "Problems###edit.problems"};
-constexpr std::size_t kMaxRows = 60;
 
 void muted(std::string_view text, bool wrap = false) {
     ImGui::PushStyleColor(ImGuiCol_Text, palette().textMuted);
@@ -124,7 +123,7 @@ const char* editTabName(EditTab tab) {
 
 EditWorkspace::EditWorkspace(session::SessionClient& client, studio::StudioStore& store, inspect::InspectWorkspace& inspect)
     : client_(&client), store_(&store), inspect_(&inspect), reader_(client), gesture_(client),
-      search_(inspect.model().cache()),
+      search_(inspect.model().cache(), 100), typed_(inspect.model().cache()),
       modulation_(client, store, inspect.model().cache()) {}
 
 EditWorkspace::~EditWorkspace() = default;
@@ -168,6 +167,12 @@ void EditWorkspace::update(std::chrono::steady_clock::time_point now) {
         generation_ = store_->workspace.generation;
         reader_.clear();
         search_.reset();
+        typed_.reset();
+        searchBuf_[0] = 0;
+        browseGroup_.clear();
+        lightOp_ = {};
+        lightNote_.clear();
+        renameFor_.clear();
         problems_.reset();
         focusPath_.clear();
         searchedFor_.clear();
@@ -244,6 +249,7 @@ void EditWorkspace::draw(ImGuiID dockspace, bool rebuildLayout) {
     store_->syncSelection();
     inspect_->syncOutlineSelection();
     drawnRows_.clear();
+    extraPolls_.clear();
     inspect::Visible v;
 
     // The canvas first, so the world is submitted whatever a panel does afterwards. The gizmo is the world editor's: Edit
@@ -287,7 +293,9 @@ void EditWorkspace::draw(ImGuiID dockspace, bool rebuildLayout) {
     tabWanted_.reset();
     inspect_->noteVisible(v);
     // The rows drawn this frame are the only ones read; none drawn, none read.
-    reader_.update(now_, drawnRows_);
+    std::vector<std::string> polled = drawnRows_;
+    polled.insert(polled.end(), extraPolls_.begin(), extraPolls_.end());
+    reader_.update(now_, polled);
 }
 
 // ---- the inspector host ----------------------------------------------------------------------------------------------
@@ -309,37 +317,6 @@ void EditWorkspace::readRoutes() {
         }
     }
     reader_.setRoutes(std::move(counts));
-}
-
-// What the inspector's parameter feed is aimed at: the selection's own parameters.
-void EditWorkspace::aimSearch() {
-    const studio::ProjectWorkspaceState& project = store_->workspace.project;
-    std::string query;
-    std::string group;
-    std::string key;
-    const SelectionRef& primary = project.selection.primaryRef();
-    if (!project.selection.empty() && primary.kind == SelectionRef::Kind::Node) {
-        query = "nodes/" + primary.name + "/";
-        key = "node:" + primary.name;
-    } else if (!project.selection.empty() && primary.kind == SelectionRef::Kind::Light) {
-        query = primary.name;
-        key = "light:" + primary.name;
-    } else if (!project.selection.empty() && primary.kind == SelectionRef::Kind::Camera) {
-        group = "camera";
-        key = "camera";
-    } else if (project.subject.kind == studio::InspectedSubject::Kind::Element && project.subject.element == "environment") {
-        group = "env";
-        key = "environment";
-    } else if (project.subject.kind == studio::InspectedSubject::Kind::Element && project.subject.element == "camera") {
-        group = "camera";
-        key = "camera";
-    }
-    if (key == searchedFor_) {
-        return;
-    }
-    searchedFor_ = key;
-    search_.setQuery(query, now_);
-    search_.setGroup(group, now_);
 }
 
 void EditWorkspace::applyRowAction(kit::RowAction action, const std::string& path) {
@@ -367,114 +344,6 @@ void EditWorkspace::applyRowAction(kit::RowAction action, const std::string& pat
     case kit::RowAction::Reset:
         break; // the row's own reset button resets through the gesture
     }
-}
-
-void EditWorkspace::drawValueRows() {
-    kit::PropertyRowEnv env;
-    env.gesture = &gesture_;
-    env.reader = &reader_;
-    env.editGate = kit::rowEditGate(store_->availability);
-    env.gates.edit = env.editGate;
-    env.gates.addKey = store_->availability.gate(tool::sequencer_add_keyframe);
-    env.gates.midiAvailable = host.midiAvailable ? host.midiAvailable() : false;
-    env.now = now_;
-    readRoutes();
-    aimSearch();
-    search_.update(now_);
-
-    std::vector<std::string> paths;
-    if (!focusPath_.empty()) {
-        paths.push_back(focusPath_);
-    }
-    for (const edit::ParamHit& hit : search_.hits()) {
-        if (paths.size() >= kMaxRows) {
-            break;
-        }
-        if (hit.path != focusPath_) {
-            paths.push_back(hit.path);
-        }
-    }
-    if (paths.empty()) {
-        if (search_.pending()) {
-            muted("Looking for values...");
-        } else if (searchedFor_.empty()) {
-            muted("Pick something in the outline or in the picture to see its values.", true);
-        } else {
-            muted("Nothing here has values to set yet.", true);
-        }
-        return;
-    }
-    if (!focusPath_.empty()) {
-        muted("Opened from Problems");
-    }
-    for (const std::string& path : paths) {
-        const kit::RowFacts* facts = reader_.facts(path);
-        if (facts == nullptr) {
-            const std::size_t slash = path.rfind('/');
-            muted(slash == std::string::npos ? path : path.substr(slash + 1));
-            drawnRows_.push_back(path); // asked for, so the first answer arrives
-            continue;
-        }
-        drawnRows_.push_back(path);
-        const kit::PropertyRowResult result = kit::propertyRow(path.c_str(), *facts, env);
-        if (result.action) {
-            applyRowAction(*result.action, path);
-        }
-    }
-    if (search_.more() && paths.size() < kMaxRows && ImGui::SmallButton("Show more")) {
-        search_.loadMore();
-    }
-    if (search_.matched() > kMaxRows) {
-        muted(fmt::format("Showing the first {} of {}. Search every value in Advanced.", kMaxRows, search_.matched()), true);
-    }
-    if (!rowNote_.empty()) {
-        muted(rowNote_, true);
-    }
-}
-
-void EditWorkspace::drawInspector() {
-    if (!store_->session.projectOpen()) {
-        kit::emptyState(kit::icon::kEdit, "No project", "Open a project to edit it.");
-        return;
-    }
-    const studio::ProjectWorkspaceState& project = store_->workspace.project;
-    if (project.selection.empty() && project.subject.kind != studio::InspectedSubject::Kind::Element) {
-        kit::emptyState(kit::icon::kEdit, "Nothing selected",
-                        "Pick something in the outline or click it in the picture. Its values show here.");
-        return;
-    }
-    std::string name;
-    std::string kind;
-    if (!project.selection.empty()) {
-        const SelectionRef& primary = project.selection.primaryRef();
-        name = primary.name;
-        kind = selectionKindName(primary.kind);
-        if (project.selection.size() > 1) {
-            kind += fmt::format(" (and {} more)", project.selection.size() - 1);
-        }
-        if (const auto& facts = inspect_->model().nodeFacts(); facts && facts->name == name && !facts->kind.empty() &&
-                                                                primary.kind == SelectionRef::Kind::Node) {
-            kind = facts->kind;
-        }
-    } else {
-        name = project.subject.element == "environment" ? "Environment" : project.subject.id;
-        kind = project.subject.element;
-    }
-    {
-        kit::StrongScope strong;
-        ImGui::TextUnformatted(name.c_str());
-    }
-    ImGui::SameLine();
-    muted(kind);
-    ImGui::Separator();
-    if (const std::string* notice = gesture_.notice(now_)) {
-        ImGui::PushStyleColor(ImGuiCol_Text, palette().warning);
-        ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextUnformatted(notice->c_str());
-        ImGui::PopTextWrapPos();
-        ImGui::PopStyleColor();
-    }
-    drawValueRows();
 }
 
 // ---- the transport strip ---------------------------------------------------------------------------------------------

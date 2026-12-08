@@ -15,7 +15,7 @@ namespace avgen::ui::kit {
 
 namespace {
 
-enum class Widget { Slider, Drag, Colour, Toggle };
+enum class Widget { Slider, Drag, Colour, Toggle, Whole };
 
 Widget widgetFor(const RowFacts& f) {
     if (f.kind == "bool") {
@@ -23,6 +23,9 @@ Widget widgetFor(const RowFacts& f) {
     }
     if (f.isColour()) {
         return Widget::Colour;
+    }
+    if (f.kind == "int" && f.components() == 1 && f.softMax > f.softMin && std::isfinite(f.softMin) && std::isfinite(f.softMax)) {
+        return Widget::Whole; // a step COUNT drawn as a float reads "3.47" (ADR-570)
     }
     if (f.components() == 1 && f.softMax > f.softMin && std::isfinite(f.softMin) && std::isfinite(f.softMax) &&
         f.softMax - f.softMin < 1.0e5f) {
@@ -32,7 +35,7 @@ Widget widgetFor(const RowFacts& f) {
 }
 
 // Draws the value widget over `values` (the number of components the parameter has). True when the person changed it.
-bool valueWidget(Widget w, const RowFacts& f, std::vector<float>& values, float width) {
+bool valueWidget(Widget w, const RowFacts& f, std::vector<float>& values, float width, bool logarithmic) {
     ImGui::PushItemWidth(width);
     bool changed = false;
     const char* fmtStr = f.kind == "int" ? "%.0f" : "%.3g";
@@ -43,13 +46,25 @@ bool valueWidget(Widget w, const RowFacts& f, std::vector<float>& values, float 
         values[0] = on ? 1.0f : 0.0f;
         break;
     }
-    case Widget::Colour:
-        changed = values.size() == 4 ? ImGui::ColorEdit4("##v", values.data(), ImGuiColorEditFlags_AlphaPreviewHalf)
-                                     : ImGui::ColorEdit3("##v", values.data());
+    case Widget::Colour: {
+        // A colour whose range passes 1 is HDR (an emissive, a light): the picker must not clamp it.
+        const ImGuiColorEditFlags hdr = f.hardMax > 1.0f ? (ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR) : 0;
+        changed = values.size() == 4 ? ImGui::ColorEdit4("##v", values.data(), ImGuiColorEditFlags_AlphaPreviewHalf | hdr)
+                                     : ImGui::ColorEdit3("##v", values.data(), hdr);
         break;
+    }
     case Widget::Slider:
-        changed = ImGui::SliderFloat("##v", values.data(), f.softMin, f.softMax, fmtStr);
+        changed = ImGui::SliderFloat("##v", values.data(), f.softMin, f.softMax, fmtStr,
+                                     logarithmic ? ImGuiSliderFlags_Logarithmic : ImGuiSliderFlags_None);
         break;
+    case Widget::Whole: {
+        int whole = static_cast<int>(std::lround(values[0]));
+        changed = ImGui::SliderInt("##v", &whole, static_cast<int>(f.softMin), static_cast<int>(f.softMax));
+        if (changed) {
+            values[0] = static_cast<float>(whole);
+        }
+        break;
+    }
     case Widget::Drag:
         changed = ImGui::DragScalarN("##v", ImGuiDataType_Float, values.data(), static_cast<int>(values.size()), 0.01f,
                                      nullptr, nullptr, fmtStr);
@@ -109,7 +124,7 @@ PropertyRowResult propertyRow(const char* id, const RowFacts& facts, PropertyRow
         const Widget w = widgetFor(facts);
         const float trailing = 150.0f; // the modulated value, key dot, route badge and reset
         ImGui::BeginGroup();
-        const bool changed = valueWidget(w, facts, values, std::max(80.0f, ImGui::GetContentRegionAvail().x - trailing));
+        const bool changed = valueWidget(w, facts, values, std::max(80.0f, ImGui::GetContentRegionAvail().x - trailing), env.logarithmic);
         ImGui::EndGroup();
         const bool activated = w != Widget::Colour && ImGui::IsItemActivated();
         const bool deactivated = w != Widget::Colour && ImGui::IsItemDeactivated();

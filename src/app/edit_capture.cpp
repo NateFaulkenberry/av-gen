@@ -127,6 +127,13 @@ void EditCapture::begin(Engine& engine) {
     stagingJson_ = stage::stagingToJson(staging_);
     effectsAuthored_ = effectsJson(engine);
     effects_ = engine.capturedEffects();
+    if (const scene::Composition* comp = engine.composition(); comp != nullptr) {
+        lights_ = comp->authoredLights();
+        lightsRestJson_ = comp->authoredLightsRestJson();
+    } else {
+        lights_.clear();
+        lightsRestJson_ = nlohmann::json();
+    }
     unrecoverable_.clear();
     open_ = true;
 }
@@ -212,6 +219,15 @@ ui::EditCommand EditCapture::finish(Engine& engine, std::string label) {
         change->after = engine.capturedEffects();
         change->routesTouched = false; // routes are AutomationChange's, never two records' (see header)
         command.effects = std::move(change);
+    }
+
+    // ---- the authored lights (ADR-2422) -----------------------------------------------------------
+    // Which lights exist and of what kind; a light's numbers are parameters and come back as ParamChange.
+    if (const scene::Composition* comp = engine.composition(); comp != nullptr && comp->authoredLightsRestJson() != lightsRestJson_) {
+        auto change = std::make_unique<ui::LightChange>();
+        change->before = std::move(lights_);
+        change->after = comp->authoredLights();
+        command.lights = std::move(change);
     }
 
     // ---- the author's automation --------------------------------------------------------------
