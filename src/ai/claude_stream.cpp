@@ -77,6 +77,7 @@ const char* streamKindName(StreamKind kind) {
     case StreamKind::RateLimit: return "rate-limit";
     case StreamKind::ApiRetry: return "api-retry";
     case StreamKind::PermissionDenied: return "permission-denied";
+    case StreamKind::Task: return "task";
     case StreamKind::Other: return "other";
     case StreamKind::Invalid: return "invalid";
     }
@@ -124,6 +125,30 @@ StreamEvent parseStreamLine(std::string_view line) {
         e.kind = StreamKind::ApiRetry;
         e.retryError = str(j, "error");
         e.attempt = j.value("attempt", 0);
+    } else if (e.type == "system" && e.subtype.starts_with("task_")) {
+        e.kind = StreamKind::Task;
+        e.taskId = str(j, "task_id");
+        e.taskToolUseId = str(j, "tool_use_id");
+        e.taskDescription = str(j, "description");
+        e.taskAgent = str(j, "subagent_type");
+        e.taskStatus = str(j, "status");
+        e.taskSummary = str(j, "summary");
+        if (const auto patch = j.find("patch"); patch != j.end() && patch->is_object() && e.taskStatus.empty()) {
+            e.taskStatus = str(*patch, "status");
+        }
+        if (const auto u = j.find("usage"); u != j.end() && u->is_object()) {
+            e.taskTotalTokens = u->value("total_tokens", std::uint64_t{0});
+            e.taskToolUses = u->value("tool_uses", std::uint64_t{0});
+            e.taskDurationMs = u->value("duration_ms", std::uint64_t{0});
+        }
+    } else if (e.type == "tool_progress" || (e.type == "system" && e.subtype == "tool_progress")) {
+        e.kind = StreamKind::Task;
+        e.subtype = "tool_progress";
+        e.parentToolUseId = str(j, "parent_tool_use_id");
+        if (const auto r = j.find("subagent_retry"); r != j.end() && r->is_object()) {
+            e.subagentRetry = true;
+            e.subagentRateLimited = r->value("error_status", 0) == 429 || str(*r, "error_category") == "rate_limit";
+        }
     } else if (e.type == "system" && e.subtype.starts_with("permission")) {
         e.kind = StreamKind::PermissionDenied;
     } else if (e.type == "assistant") {
@@ -132,6 +157,10 @@ StreamEvent parseStreamLine(std::string_view line) {
         e.parentToolUseId = str(j, "parent_tool_use_id");
         if (const auto m = j.find("message"); m != j.end() && m->is_object()) {
             e.messageId = str(*m, "id");
+            e.messageModel = str(*m, "model");
+            if (const auto u = m->find("usage"); u != m->end()) {
+                e.messageUsage = usageOf(*u);
+            }
             if (const auto c = m->find("content"); c != m->end()) {
                 e.text = textOf(*c);
                 if (c->is_array()) {

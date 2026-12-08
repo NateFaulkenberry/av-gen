@@ -1,0 +1,97 @@
+#include "ai/agent_roles.hpp"
+
+#include "api/attach_endpoint.hpp"
+
+#include <fmt/format.h>
+
+#include <algorithm>
+
+namespace avgen::ai {
+
+using nlohmann::json;
+
+std::string AgentRole::server() const { return "avgen-" + name; }
+
+const std::vector<AgentRole>& defaultAgentRoles() {
+    static const std::vector<AgentRole> roles{
+        AgentRole{
+            "engine",
+            "Builds and rewires the AV Gen scene: nodes, assets, routes, render setup. Use it for structural work that "
+            "takes many steps.",
+            "You are AV Gen's engine agent. You change the open project only through your AV Gen tools, in the one "
+            "transaction the person's request already runs in; the person can undo all of it with one step. Do what the "
+            "orchestrator briefed, check the result with a read, and finish with one short paragraph: what you changed "
+            "and anything you could not do.",
+            "sonnet", "medium", 30},
+        AgentRole{
+            "art",
+            "Brings 3D assets into the project and hands them over: imports a model, looks at what is there, captures a "
+            "frame to check it.",
+            "You are AV Gen's art agent. You may import an asset into the project, inspect assets and the scene, and "
+            "capture a frame to check your work. You change nothing else: structural edits are the engine agent's. Finish "
+            "with one short paragraph: what you imported or made, its name, and anything you could not do.",
+            "opus", "high", 40},
+    };
+    return roles;
+}
+
+bool roleMayCall(std::string_view role, std::string_view tool, const ToolRegistry& tools) {
+    if (role == "avgen" || role == "engine") {
+        return true;
+    }
+    if (role == "art") {
+        if (tool == "asset.import" || tool == "asset.get" || tool == "render.capture") {
+            return true;
+        }
+        const Tool* t = tools.find(tool);
+        return t != nullptr && t->definition.annotations.readOnly;
+    }
+    return false;
+}
+
+std::string agentsFileText(const std::vector<AgentRole>& roles, const std::filesystem::path& relayExecutable,
+                           const std::vector<std::string>& relayArguments, const std::filesystem::path& socket,
+                           const std::map<std::string, std::string>& tickets) {
+    json out = json::object();
+    for (const AgentRole& r : roles) {
+        const auto ticket = tickets.find(r.name);
+        if (ticket == tickets.end()) {
+            continue; // no ticket, no server: the role is not offered
+        }
+        json args = json::array();
+        for (const std::string& a : relayArguments) {
+            args.push_back(a);
+        }
+        args.push_back(socket.string());
+        const json server{{"type", "stdio"},
+                          {"command", relayExecutable.string()},
+                          {"args", std::move(args)},
+                          {"env", json{{api::kAttachTicketEnv, ticket->second}}}};
+        out[r.name] = json{{"description", r.description},
+                           {"prompt", r.prompt},
+                           {"tools", json::array({fmt::format("mcp__{}__*", r.server()), "Read"})},
+                           {"mcpServers", json::array({json{{r.server(), server}}})},
+                           {"model", r.model},
+                           {"effort", r.effort},
+                           {"maxTurns", r.maxTurns}};
+    }
+    return out.dump(2) + "\n";
+}
+
+std::string delegationRoleText(const std::vector<AgentRole>& roles, int maxConcurrent) {
+    if (roles.empty()) {
+        return {};
+    }
+    std::string list;
+    for (const AgentRole& r : roles) {
+        list += fmt::format("\n- `{}`: {}", r.name, r.description);
+    }
+    return fmt::format(
+        "\n\nDELEGATION. You may hand a self-contained piece of the request to a subagent with the Agent tool "
+        "(subagent_type below). You can also make small edits yourself. Start at most {} agents at once: a call over "
+        "that is refused, and you must not retry it, wait for one to finish. Every agent works in the same transaction "
+        "as you, so the person still undoes the whole request in one step. An agent cannot start another.{}",
+        std::max(1, maxConcurrent), list);
+}
+
+} // namespace avgen::ai

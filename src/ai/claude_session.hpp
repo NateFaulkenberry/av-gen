@@ -29,7 +29,9 @@
 // Threads. `send`, `interrupt`, `closeInput` and `stop` from any one owner thread; `nextEvent` from one consumer.
 // Two internal threads read stdout (into the event queue) and stderr (into a bounded tail).
 
+#include "ai/agent_roles.hpp"
 #include "ai/claude_env.hpp"
+#include "ai/delegation.hpp"
 #include "ai/claude_stream.hpp"
 #include "api/attach_call.hpp"
 #include "api/attach_endpoint.hpp"
@@ -42,7 +44,9 @@
 #include <condition_variable>
 #include <deque>
 #include <filesystem>
+#include <functional>
 #include <memory>
+#include <string_view>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -78,6 +82,14 @@ struct ClaudeSessionConfig {
     std::vector<std::pair<std::string, std::string>> extraEnvironment; // the test harness's; scrubbed names dropped
     // U-4: the assistant may call the project lifecycle tools (open, create, close, save, save as). Off: the person's.
     bool offerProjectLifecycle = false;
+    // ADR-2413: the delegated roles (Claude Code subagents, one inline MCP server each). Empty: no delegation, today's
+    // launch exactly. `maxConcurrentAgents` is CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS.
+    std::vector<AgentRole> agents;
+    int maxConcurrentAgents = 2;
+    // Narrows what a role's connection is offered, beside the attach endpoint's own filter (api::AttachOptions::offered).
+    std::function<bool(std::string_view role, std::string_view tool)> offered;
+    // Fed by the stdout reader with every stream line (before it is queued); null: no delegation bookkeeping.
+    std::shared_ptr<DelegationLedger> ledger;
     std::chrono::milliseconds stopGrace{3000};
 
     [[nodiscard]] Result<void> validate() const;
@@ -92,10 +104,12 @@ struct ClaudeSessionConfig {
 [[nodiscard]] std::string newClaudeSessionId();
 
 // The child's command line after argv[0]. `resume` set: --resume <path>; otherwise --session-id <sessionId>.
+// `agentsFile`: the generated agents.json (--agents), passed when the config has delegated roles.
 [[nodiscard]] std::vector<std::string> claudeArguments(const ClaudeSessionConfig& config,
                                                        const std::filesystem::path& mcpConfig,
                                                        const std::string& sessionId,
-                                                       const std::optional<std::filesystem::path>& resume);
+                                                       const std::optional<std::filesystem::path>& resume,
+                                                       const std::optional<std::filesystem::path>& agentsFile = std::nullopt);
 // mcp.json's text: the one `avgen` server entry running the relay against `socket`, the ticket in its env block.
 [[nodiscard]] std::string claudeMcpConfig(const ClaudeSessionConfig& config, const std::filesystem::path& socket,
                                           const std::string& ticket);
@@ -191,6 +205,7 @@ private:
     bool established_ = false;
     std::atomic<bool> stopTicketWatch_{false};
     std::filesystem::path mcpConfig_;
+    std::filesystem::path agentsFile_;
     std::filesystem::path lockFile_;
     std::vector<std::string> argv_;
 

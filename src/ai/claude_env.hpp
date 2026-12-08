@@ -15,6 +15,7 @@
 #include "core/error.hpp"
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -41,8 +42,16 @@ inline constexpr std::string_view kScrubbedPrefix = "CLAUDE_CODE_";
 // component, refused otherwise) and `extra` variables after the scrub, each replacing an inherited one; an extra with
 // a scrubbed name is dropped, never passed. Also CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=0 (U-4: a held tool call must not
 // be aborted for being quiet; see ADR-2391).
+// ADR-2413: with subagents on, `subagents` adds the three Claude Code settings the control plane relies on: no nesting
+// (CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1), at most `maxConcurrent` agents at once, and no background tasks
+// (CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1, so a turn's `result` comes after the agents it started). They are typed
+// fields on purpose: `extra` cannot carry a CLAUDE_CODE_* name, so a test harness or a setting cannot set them.
+struct SubagentVariables {
+    int maxConcurrent = 2;
+};
 struct SessionVariables {
     std::string projectDirName;
+    std::optional<SubagentVariables> subagents;
     std::vector<std::pair<std::string, std::string>> extra;
 };
 [[nodiscard]] Result<std::vector<std::string>> accountEnvironment(const std::filesystem::path& configDir,

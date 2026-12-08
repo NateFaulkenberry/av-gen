@@ -278,7 +278,6 @@ struct AttachEndpoint::State {
     struct Ticket {
         std::string role;
         std::string secret;
-        bool used = false;
         bool connected = false;
     };
     struct Connection {
@@ -496,14 +495,22 @@ struct AttachEndpoint::State {
                 refuse(c, "bad-ticket");
                 return;
             }
-            if (match->used || match->connected) {
-                const std::string r = match->role;
-                const bool connected = match->connected;
+            // ADR-2413: a role's ticket is reusable (an agent's inline MCP server starts a new relay for each delegation),
+            // but one connection at a time. The relay of the delegation that just ended is a dying process whose socket
+            // close may be seen a moment after the next one connects, so a connection for a role still marked connected
+            // waits (within the handshake deadline) for the close to be seen. The peer checks above are the real guard.
+            changed.wait_until(lock, deadline, [&] { return !match->connected || stopping.load(); });
+            if (stopping.load()) {
                 lock.unlock();
-                refuse(c, connected ? "role-connected" : "ticket-used", r);
+                refuse(c, "stopping");
                 return;
             }
-            match->used = true;
+            if (match->connected) {
+                const std::string r = match->role;
+                lock.unlock();
+                refuse(c, "role-connected", r);
+                return;
+            }
             match->connected = true;
             role = match->role;
         }
@@ -531,10 +538,11 @@ struct AttachEndpoint::State {
             const std::lock_guard lock(mutex);
             for (Ticket& t : tickets) {
                 if (t.role == role) {
-                    t.connected = false; // the ticket stays used: the role cannot attach again
+                    t.connected = false; // the ticket is reusable (ADR-2413): the next connection for the role may attach
                 }
             }
         }
+        changed.notify_all(); // a connection waiting for this role to free
         record(AttachEvent::Kind::Detached, role, {});
     }
 };

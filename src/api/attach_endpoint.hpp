@@ -11,9 +11,11 @@
 //   1. the peer check: the peer's uid (getpeereid / SO_PEERCRED) is this process's; the peer's pid, walked up its
 //      parents, reaches the child Studio registered; and that child's start time is still the one recorded at spawn
 //      (a reused pid fails here);
-//   2. the ticket: the first line is a ticket `issueTicket` minted, compared in constant time, consumed by this
-//      handshake. The ticket names the role; the client never does. A used ticket (so a second connection for the
-//      role) is refused.
+//   2. the ticket: the first line is a ticket `issueTicket` minted, compared in constant time. The ticket names the
+//      role; the client never does. A ticket is reusable (ADR-2413): a Claude Code agent's inline MCP server starts a
+//      new relay for each delegation, so a role attaches once per delegation. Only one connection per role is live
+//      at a time (a second waits for the first to close, then is refused `role-connected` when it does not), and
+//      every connection passes the peer check again.
 // Then the connection speaks MCP with `tools/list` filtered for its role (never `transaction.*`, the project
 // lifecycle tools or the performance-mode setter) and each `tools/call` handed to the hook (api/attach_call.hpp).
 //
@@ -88,7 +90,7 @@ struct AttachEvent {
     Kind kind = Kind::Refused;
     std::string role;   // Attached and Detached; Refused when the ticket was valid for a role
     std::string reason; // Refused: "uid", "not-descendant", "child-start-time", "no-child", "no-ticket",
-                        // "bad-ticket", "ticket-used", "role-connected", "stopping"
+                        // "bad-ticket", "role-connected", "stopping"
 };
 [[nodiscard]] const char* attachEventKindName(AttachEvent::Kind kind);
 
@@ -104,7 +106,7 @@ public:
     [[nodiscard]] const std::filesystem::path& runDir() const;
     [[nodiscard]] const std::filesystem::path& socketPath() const;
 
-    // A single-use ticket for `role` (lowercase letters, digits and '-', at most 32), 64 hex characters from the
+    // A ticket for `role` (lowercase letters, digits and '-', at most 32), 64 hex characters from the
     // system's entropy source. One per role per endpoint: a second ticket for a role is refused.
     [[nodiscard]] Result<std::string> issueTicket(const std::string& role);
     // The `claude` child Studio spawned, and its start time read right after the spawn (`processStartTime`). Once per

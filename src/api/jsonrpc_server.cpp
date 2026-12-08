@@ -762,7 +762,11 @@ private:
             return response(id, mcpCallToolResult(dryRunEnvelope(*name, args, options).toWire()));
         }
         if (options_.callHook) {
-            callThroughHook(id, *name, std::move(args));
+            std::string toolUseId;
+            if (const auto it = meta.find(kMcpMetaClaudeToolUseId); it != meta.end() && it->is_string()) {
+                toolUseId = it->get<std::string>().substr(0, 128);
+            }
+            callThroughHook(id, *name, std::move(args), std::move(toolUseId));
             deferred_ = true;
             return json();
         }
@@ -788,8 +792,8 @@ private:
     }
 
     // ADR-2321: hands the call to the hook on the host thread and returns; `reply` answers it, once, from any thread.
-    void callThroughHook(const json& id, const std::string& name, json args) {
-        AttachCall call{options_.role, id, name, std::move(args), ai::CancelToken{}};
+    void callThroughHook(const json& id, const std::string& name, json args, std::string toolUseId) {
+        AttachCall call{options_.role, id, name, std::move(args), std::move(toolUseId), ai::CancelToken{}};
         const std::string key = id.dump();
         {
             const std::lock_guard lock(inflight_->mutex);

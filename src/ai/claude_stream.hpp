@@ -11,6 +11,8 @@
 //                        usage limit), `num_turns`, `usage`, `permission_denials`
 //   rate_limit_event     `rate_limit_info`: status allowed / allowed_warning / rejected, resetsAt, rateLimitType
 //   system/api_retry     a retry, whose `error` is one of a closed set (rate_limit, authentication_failed, ...)
+//   system/task_*        a subagent (Claude Code's Agent tool): started, progress, updated, notification (ADR-2413)
+//   tool_progress        a heartbeat; inside a subagent it may carry `subagent_retry` (a silent retry of a rate limit)
 //   system/permission_*  a refused tool (Studio's allowlist should make these never happen; logged when they do)
 //
 // Everything else is `Other` and ignored. A line that is not JSON is `Invalid`, never fatal.
@@ -31,7 +33,11 @@
 
 namespace avgen::ai {
 
-enum class StreamKind : std::uint8_t { Init, Assistant, ToolResults, Result, RateLimit, ApiRetry, PermissionDenied, Other, Invalid };
+enum class StreamKind : std::uint8_t {
+    Init, Assistant, ToolResults, Result, RateLimit, ApiRetry, PermissionDenied,
+    Task, // ADR-2413: a subagent's system/task_started, task_progress, task_updated, task_notification, or a tool_progress
+    Other, Invalid
+};
 [[nodiscard]] const char* streamKindName(StreamKind kind);
 
 struct StreamToolUse {
@@ -79,6 +85,8 @@ struct StreamEvent {
     std::vector<StreamToolUse> toolUses;
     std::string error; // the message's own error: "authentication_failed", "rate_limit", ...
     std::string parentToolUseId; // set when a subagent said it
+    StreamUsage messageUsage;    // ADR-2413: this message's own usage (per message, keyed by parent for a per-agent total)
+    std::string messageModel;
 
     // ToolResults.
     std::vector<StreamToolResult> toolResults;
@@ -97,6 +105,19 @@ struct StreamEvent {
     // ApiRetry.
     std::string retryError;
     int attempt = 0;
+
+    // Task (ADR-2413). `parentToolUseId` above is set for a tool_progress inside a subagent.
+    std::string taskId;
+    std::string taskToolUseId;   // the Agent tool_use block's id: the delegation's id
+    std::string taskDescription;
+    std::string taskAgent;       // `subagent_type`
+    std::string taskStatus;      // task_notification: "completed", "failed", "stopped"; task_updated's patch status
+    std::string taskSummary;
+    std::uint64_t taskTotalTokens = 0;
+    std::uint64_t taskToolUses = 0;
+    std::uint64_t taskDurationMs = 0;
+    bool subagentRetry = false;  // a tool_progress that says the subagent is retrying
+    bool subagentRateLimited = false; // ... because of a rate limit (429 / "rate_limit")
 
     nlohmann::json raw;
 };

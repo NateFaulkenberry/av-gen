@@ -28,6 +28,20 @@
 //                  "delayMs": 200,                               // waits first (a SIGINT ends the wait)
 //                  "hangOnLimit": "hang" | "ignoreTerm" } ] }    // after a limit, never end by itself (and
 //                                                               // with ignoreTerm, survive SIGTERM)
+//
+// Subagents (ADR-2413, C2 Piece 2). `--agents <file>` is read as Claude Code reads it (refused, exit 2, when an agent's
+// `tools` is not an array or its definition lacks `mcpServers`). A turn may hand work to an agent:
+//   "delegations": [ { "id": "toolu_A", "agent": "art", "description": "...", "prompt": "...",
+//                      "toolCalls": [ {"id", "name", "arguments"} ],     // the agent's own calls, on ITS relay
+//                      "text": "its closing words",
+//                      "delayMs": 300,                                   // each call waits first (a SIGINT ends it)
+//                      "forgeToolUseId": "toolu_x",                      // a hostile agent: names another call's id in _meta
+//                      "rateLimit": true } ]                              // retries on a 429, then fails (check 9)
+// The main thread emits the `Agent` tool_use block (parent null); the fake starts the agent's inline MCP server (a NEW
+// relay process for each delegation, as Claude Code does) from the agents file, runs the delegations in parallel
+// threads up to CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS (the next gets Claude Code's "Concurrent subagent limit" error),
+// emits task_started, the agent's messages with `parent_tool_use_id`, its tool results, task_notification, and then the
+// main thread's tool_result for the Agent block. Every MCP `tools/call` carries `_meta["claudecode/toolUseId"]`.
 // A --resume transcript with no readable line is refused before anything starts ("No conversation found", exit 1).
 // AVGEN_FAKE_CLAUDE_LOG names a JSON-lines log of what it was given (argv, environment checks, each user message,
 // each tool result). AVGEN_FAKE_CLAUDE_VERSION overrides the version it reports (default 2.1.330).
@@ -44,6 +58,7 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
@@ -72,17 +87,22 @@ std::string envOr(const char* name, std::string fallback = {}) {
     return v != nullptr ? std::string(v) : std::move(fallback);
 }
 
+std::mutex gLogMutex;
+std::mutex gEmitMutex;
+
 void logLine(const json& record) {
     const std::string path = envOr("AVGEN_FAKE_CLAUDE_LOG");
     if (path.empty()) {
         return;
     }
+    const std::lock_guard lock(gLogMutex);
     std::ofstream out(path, std::ios::app);
     out << record.dump(-1, ' ', false, json::error_handler_t::replace) << "\n";
 }
 
 void emit(const json& event) {
     const std::string line = event.dump(-1, ' ', false, json::error_handler_t::replace) + "\n";
+    const std::lock_guard lock(gEmitMutex);
     std::size_t done = 0;
     while (done < line.size()) {
         const ssize_t n = ::write(STDOUT_FILENO, line.data() + done, line.size() - done);
@@ -188,6 +208,135 @@ struct Relay {
     }
 };
 
+bool startRelayFrom(const json& server, const std::string& label, Relay& relay, const std::string& mcpPrefix);
+
+// One delegation (ADR-2413), on its own thread: the agent's inline MCP server is started afresh, its calls carry the
+// tool_use id in `_meta`, and everything it says is stamped with `parent_tool_use_id` = the Agent block's id.
+// Returns the Agent tool's result: {"isError": bool, "text": "..."}.
+json runDelegation(const json& g, const json& agents, const std::string& sessionId, std::atomic<long>& counter) {
+    const std::string id = g.value("id", std::string{});
+    const std::string agentName = g.value("agent", std::string{});
+    const auto began = std::chrono::steady_clock::now();
+    const auto elapsedMs = [&] {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count();
+    };
+    emit(json{{"type", "system"}, {"subtype", "task_started"}, {"task_id", "task_" + id}, {"tool_use_id", id},
+              {"description", g.value("description", std::string{})}, {"subagent_type", agentName},
+              {"is_backgrounded", false}, {"spawn_depth", 1}, {"task_type", "local_agent"}, {"session_id", sessionId}});
+    const auto notify = [&](const std::string& status, const std::string& summary, long tools) {
+        emit(json{{"type", "system"}, {"subtype", "task_notification"}, {"task_id", "task_" + id}, {"tool_use_id", id},
+                  {"status", status}, {"summary", summary},
+                  {"usage", json{{"total_tokens", 10 * (tools + 1)}, {"tool_uses", tools}, {"duration_ms", elapsedMs()}}},
+                  {"session_id", sessionId}});
+    };
+    const auto say = [&](json blocks, const std::string& suffix) {
+        emit(json{{"type", "assistant"},
+                  {"message", json{{"id", "msg_" + id + "_" + suffix},
+                                   {"role", "assistant"},
+                                   {"model", "fake-agent"},
+                                   {"content", std::move(blocks)},
+                                   {"usage", json{{"input_tokens", 7}, {"output_tokens", 3}}}}},
+                  {"parent_tool_use_id", id},
+                  {"session_id", sessionId}});
+    };
+    if (!agents.contains(agentName)) {
+        notify("failed", "no such agent: " + agentName, 0);
+        return json{{"isError", true}, {"text", "Agent type '" + agentName + "' not found"}};
+    }
+    // Rate limit (Piece 0, check 9): silent retries as tool_progress heartbeats, then the agent fails.
+    if (g.value("rateLimit", false)) {
+        for (int attempt = 1; attempt <= 3 && !gInterrupted.load(); ++attempt) {
+            emit(json{{"type", "tool_progress"}, {"parent_tool_use_id", id}, {"session_id", sessionId},
+                      {"subagent_retry", json{{"attempt", attempt}, {"max_retries", 10}, {"retry_delay_ms", 100 * attempt},
+                                              {"error_status", 429}, {"error_category", "rate_limit"}}}});
+            std::this_thread::sleep_for(std::chrono::milliseconds{30});
+        }
+        notify("failed", "rate limited", 0);
+        return json{{"isError", true}, {"text", "the agent hit a rate limit"}};
+    }
+    Relay relay;
+    const json def = agents[agentName];
+    bool up = false;
+    if (def.contains("mcpServers") && def["mcpServers"].is_array() && !def["mcpServers"].empty()) {
+        for (const auto& [name, server] : def["mcpServers"][0].items()) {
+            up = startRelayFrom(server, name, relay, "mcp__" + name + "__");
+            logLine(json{{"event", "agent-relay"}, {"agent", agentName}, {"delegation", id}, {"server", name}, {"up", up},
+                         {"pid", relay.pid}});
+        }
+    }
+    const std::string prefix = "mcp__avgen-" + agentName + "__";
+    long calls = 0;
+    bool failed = false;
+    int n = 0;
+    for (const json& c : g.value("toolCalls", json::array())) {
+        if (gInterrupted.load()) {
+            failed = true;
+            break;
+        }
+        if (const int delay = g.value("delayMs", 0); delay > 0) {
+            const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(delay);
+            while (std::chrono::steady_clock::now() < until && !gInterrupted.load()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds{5});
+            }
+            if (gInterrupted.load()) {
+                failed = true;
+                break;
+            }
+        }
+        const std::string callId = c.value("id", "toolu_" + id + "_" + std::to_string(++counter));
+        const std::string name = mcpName(c.value("name", ""));
+        say(json::array({json{{"type", "tool_use"}, {"id", callId}, {"name", prefix + name},
+                              {"input", c.value("arguments", json::object())}}}),
+            std::to_string(++n));
+        json toolResult;
+        bool isError = false;
+        json structured;
+        if (!up || !relay.connected || !relay.tools.contains(name)) {
+            isError = true;
+            toolResult = json::array({json{{"type", "text"}, {"text", "Error: No such tool available: " + prefix + name}}});
+        } else {
+            auto answer = relay.request("tools/call",
+                                        json{{"name", name},
+                                             {"arguments", c.value("arguments", json::object())},
+                                             {"_meta", json{{"claudecode/toolUseId", g.value("forgeToolUseId", callId)}, {"progressToken", 1}}}},
+                                        true);
+            if (!answer) {
+                failed = true;
+                logLine(json{{"event", "tool_result"}, {"id", callId}, {"name", c.value("name", "")}, {"cut", true}});
+                break;
+            }
+            const json r = answer->value("result", json::object());
+            isError = r.value("isError", false) || answer->contains("error");
+            toolResult = r.contains("content") ? r["content"] : json(answer->value("error", json::object()).dump());
+            structured = r.value("structuredContent", json());
+        }
+        ++calls;
+        logLine(json{{"event", "tool_result"}, {"id", callId}, {"name", c.value("name", "")}, {"isError", isError},
+                     {"content", structured}, {"agent", agentName}, {"delegation", id}});
+        emit(json{{"type", "user"},
+                  {"message", json{{"role", "user"},
+                                   {"content", json::array({json{{"type", "tool_result"}, {"tool_use_id", callId},
+                                                                 {"content", toolResult}, {"is_error", isError}}})}}},
+                  {"parent_tool_use_id", id},
+                  {"session_id", sessionId}});
+    }
+    if (relay.pid > 0) { // Claude Code ends an agent's inline server with the agent: the relay sees its input end
+        ::close(relay.in);
+        ::close(relay.out.fd);
+        int status = 0;
+        ::waitpid(relay.pid, &status, 0);
+        relay.pid = -1;
+    }
+    if (failed) {
+        notify("stopped", "stopped", calls);
+        return json{{"isError", true}, {"text", "the agent was interrupted"}};
+    }
+    const std::string closing = g.value("text", std::string("done"));
+    say(json::array({json{{"type", "text"}, {"text", closing}}}), "final");
+    notify("completed", closing, calls);
+    return json{{"isError", false}, {"text", closing}};
+}
+
 bool startRelay(const fs::path& mcpConfig, Relay& relay) {
     std::ifstream in(mcpConfig);
     const json config = json::parse(in, nullptr, false);
@@ -195,7 +344,11 @@ bool startRelay(const fs::path& mcpConfig, Relay& relay) {
         logLine(json{{"event", "mcp-config"}, {"ok", false}});
         return false;
     }
-    const json server = config["mcpServers"]["avgen"];
+    return startRelayFrom(config["mcpServers"]["avgen"], "avgen", relay, "mcp__avgen__");
+}
+
+// A stdio MCP server entry started the way Claude Code starts one: its command and args, its `env` block added to ours.
+bool startRelayFrom(const json& server, const std::string& label, Relay& relay, const std::string& mcpPrefix) {
     std::vector<std::string> argv{server.value("command", std::string{})};
     for (const json& a : server.value("args", json::array())) {
         argv.push_back(a.get<std::string>());
@@ -207,7 +360,8 @@ bool startRelay(const fs::path& mcpConfig, Relay& relay) {
     for (const auto& [k, v] : server.value("env", json::object()).items()) {
         env.push_back(k + "=" + v.get<std::string>());
     }
-    logLine(json{{"event", "mcp-config"}, {"ok", true}, {"command", argv}, {"envKeys", server.value("env", json::object()).size()}});
+    logLine(json{{"event", "mcp-config"}, {"ok", true}, {"server", label}, {"command", argv},
+                 {"envKeys", server.value("env", json::object()).size()}});
     int toChild[2];
     int fromChild[2];
     if (::pipe(toChild) != 0 || ::pipe(fromChild) != 0) {
@@ -246,7 +400,7 @@ bool startRelay(const fs::path& mcpConfig, Relay& relay) {
                                    {"clientInfo", json{{"name", "fake-claude"}, {"version", "0"}}}},
                               false);
     if (!init || !init->contains("result")) {
-        logLine(json{{"event", "mcp-initialize"}, {"ok", false}, {"answer", init ? *init : json()}});
+        logLine(json{{"event", "mcp-initialize"}, {"ok", false}, {"server", label}, {"answer", init ? *init : json()}});
         return false;
     }
     (void)relay.send(json{{"jsonrpc", "2.0"}, {"method", "notifications/initialized"}});
@@ -259,7 +413,7 @@ bool startRelay(const fs::path& mcpConfig, Relay& relay) {
         relay.tools.insert(t.at("name").get<std::string>());
         names.push_back(t.at("name"));
     }
-    logLine(json{{"event", "tools"}, {"names", names}});
+    logLine(json{{"event", "tools"}, {"server", label}, {"prefix", mcpPrefix}, {"names", names}});
     relay.connected = true;
     return true;
 }
@@ -283,7 +437,7 @@ int main(int argc, char** argv) {
     const std::set<std::string> valued{"--input-format", "--output-format", "--model",          "--effort",
                                        "--mcp-config",   "--setting-sources", "--tools",        "--allowedTools",
                                        "--permission-mode", "--permission-prompts", "--append-system-prompt",
-                                       "--add-dir",      "--max-turns",     "--session-id",     "--resume"};
+                                       "--add-dir",      "--max-turns",     "--session-id",     "--resume", "--agents"};
     const std::set<std::string> bare{"-p", "--verbose", "--strict-mcp-config"};
     for (int i = 0; i < argc; ++i) {
         o.argv.emplace_back(argv[i]);
@@ -340,6 +494,32 @@ int main(int argc, char** argv) {
                   {"result", "fake claude: environment check failed: " + leaked.dump()}, {"session_id", sessionId}});
         return 3;
     }
+
+    // ADR-2413: --agents <file>, as Claude Code reads it. A definition it would refuse is refused here, before anything runs.
+    json agents = json::object();
+    if (o.values.contains("--agents")) {
+        std::ifstream in(value("--agents"));
+        agents = json::parse(in, nullptr, false);
+        if (!agents.is_object()) {
+            return usage("--agents: not a JSON object");
+        }
+        for (const auto& [name, def] : agents.items()) {
+            if (!def.is_object() || !def.contains("description") || !def.contains("prompt")) {
+                return usage("--agents: " + name + " needs a description and a prompt");
+            }
+            if (def.contains("tools") && !def["tools"].is_array()) {
+                return usage("--agents: " + name + ".tools: Invalid input: expected array, received " +
+                             std::string(def["tools"].type_name()));
+            }
+        }
+    }
+    logLine(json{{"event", "agents"}, {"names", [&] { json n = json::array(); for (const auto& [k, v] : agents.items()) { n.push_back(k); } return n; }()},
+                 {"definitions", agents},
+                 {"spawnDepth", envOr("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH")},
+                 {"maxConcurrent", envOr("CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS")},
+                 {"backgroundDisabled", envOr("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS")}});
+    const int concurrencyCap = std::max(1, std::atoi(envOr("CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS", "1000").c_str()));
+    std::atomic<long> delegationCounter{0};
 
     // The transcript: new under the account's projects folder, or the one --resume names.
     fs::path transcript;
@@ -471,7 +651,14 @@ int main(int argc, char** argv) {
                   {"claude_code_version", version},
                   {"tools", tools},
                   {"permissionMode", value("--permission-mode")},
-                  {"mcp_servers", json::array({json{{"name", "avgen"}, {"status", mcpUp ? "connected" : "failed"}}})}});
+                  {"mcp_servers", json::array({json{{"name", "avgen"}, {"status", mcpUp ? "connected" : "failed"}}})},
+                  {"agents", [&] {
+                       json names = json::array({"Explore", "general-purpose", "Plan"});
+                       for (const auto& [k, v] : agents.items()) {
+                           names.push_back(k);
+                       }
+                       return names;
+                   }()}});
 
         int played = 0;
         std::string finalText;
@@ -587,14 +774,71 @@ int main(int argc, char** argv) {
                                       {"input", c.value("arguments", json::object())}});
                 uses.emplace_back(id, c);
             }
+            const json delegations = turn.value("delegations", json::array());
+            for (const json& g : delegations) {
+                blocks.push_back(json{{"type", "tool_use"},
+                                      {"id", g.value("id", std::string{})},
+                                      {"name", "Agent"}, // the stream's name; `init.tools` lists it as Task
+                                      {"input", json{{"description", g.value("description", std::string{})},
+                                                     {"prompt", g.value("prompt", std::string("do it"))},
+                                                     {"subagent_type", g.value("agent", std::string{})}}}});
+            }
             emit(json{{"type", "assistant"},
-                      {"message", json{{"id", "msg_" + std::to_string(cursor)}, {"role", "assistant"}, {"content", blocks}}},
+                      {"message", json{{"id", "msg_" + std::to_string(cursor)}, {"role", "assistant"}, {"content", blocks},
+                                       {"usage", json{{"input_tokens", 11}, {"output_tokens", 5}}}}},
                       {"parent_tool_use_id", nullptr},
                       {"session_id", sessionId}});
-            if (uses.empty()) {
+            if (uses.empty() && delegations.empty()) {
                 result(json{{"subtype", "success"}, {"is_error", false}, {"result", finalText}});
                 break;
             }
+            // ADR-2413: the delegations run beside the main thread's own calls, in parallel up to the cap.
+            std::vector<std::thread> workers;
+            std::map<std::string, json> delegationResults;
+            std::mutex resultsMutex;
+            std::atomic<int> runningAgents{0};
+            for (const json& g : delegations) {
+                const std::string gid = g.value("id", std::string{});
+                if (runningAgents.load() >= concurrencyCap) {
+                    const std::lock_guard lock(resultsMutex);
+                    delegationResults[gid] = json{{"isError", true},
+                                                  {"text", "Concurrent subagent limit reached. You can run " +
+                                                               std::to_string(concurrencyCap) +
+                                                               " subagents at once. Do not retry; wait for one to finish."}};
+                    continue;
+                }
+                ++runningAgents;
+                workers.emplace_back([&, g, gid] {
+                    json r = runDelegation(g, agents, sessionId, delegationCounter);
+                    {
+                        const std::lock_guard lock(resultsMutex);
+                        delegationResults[gid] = std::move(r);
+                    }
+                    --runningAgents;
+                });
+            }
+            const auto finishDelegations = [&] {
+                for (std::thread& w : workers) {
+                    w.join();
+                }
+                workers.clear();
+                if (gInterrupted.load()) {
+                    return; // the whole turn ends: no result for the Agent blocks (Piece 0, check 8)
+                }
+                for (const json& g : delegations) {
+                    const std::string gid = g.value("id", std::string{});
+                    const json& r = delegationResults[gid];
+                    emit(json{{"type", "user"},
+                              {"message", json{{"role", "user"},
+                                               {"content", json::array({json{{"type", "tool_result"},
+                                                                             {"tool_use_id", gid},
+                                                                             {"content", json::array({json{{"type", "text"},
+                                                                                                           {"text", r.value("text", std::string{})}}})},
+                                                                             {"is_error", r.value("isError", false)}}})}}},
+                              {"parent_tool_use_id", nullptr},
+                              {"session_id", sessionId}});
+                }
+            };
             bool stop = false;
             for (const auto& [id, c] : uses) {
                 if (gInterrupted.load()) {
@@ -609,7 +853,11 @@ int main(int argc, char** argv) {
                     isError = true;
                     toolResult = json::array({json{{"type", "text"}, {"text", "Error: No such tool available: mcp__avgen__" + name}}});
                 } else {
-                    auto answer = relay.request("tools/call", json{{"name", name}, {"arguments", c.value("arguments", json::object())}}, true);
+                    auto answer = relay.request("tools/call",
+                                                json{{"name", name},
+                                                     {"arguments", c.value("arguments", json::object())},
+                                                     {"_meta", json{{"claudecode/toolUseId", id}, {"progressToken", 1}}}},
+                                                true);
                     if (!answer) {
                         stop = true;
                         logLine(json{{"event", "tool_result"}, {"id", id}, {"name", c.value("name", "")}, {"cut", true}});
@@ -632,8 +880,12 @@ int main(int argc, char** argv) {
                           {"parent_tool_use_id", nullptr},
                           {"session_id", sessionId}});
             }
+            finishDelegations();
             if (stop && interrupted()) {
                 break;
+            }
+            if (!stop && interrupted()) {
+                break; // a SIGINT during an agent ends the whole turn
             }
             if (stop) {
                 result(json{{"subtype", "error_during_execution"}, {"is_error", true}, {"result", "the MCP server went away"}});

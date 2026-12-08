@@ -25,7 +25,9 @@
 //     time budget; the iteration is driven on a JobSystem worker and the tool calls on the runner's.
 
 #include "ai/agent_task.hpp"
+#include "ai/agent_roles.hpp"
 #include "ai/claude_session.hpp"
+#include "ai/delegation.hpp"
 #include "ai/claude_stream.hpp"
 #include "ai/main_thread_queue.hpp"
 #include "ai/tool_api.hpp"
@@ -107,6 +109,11 @@ public:
     // opens, closes and saves. On, the engine's refusal to discard unsaved work or write over a file is a decision the
     // person answers, never a default. Applies to the next message.
     void setAgentMayChangeProject(bool allowed);
+    // ADR-2413: the delegated roles (the `engine` and `art` Claude Code subagents) and how many may run at once. On by
+    // default; off, the child launches exactly as it did before delegation. Applies to the next message.
+    void setAgents(bool enabled, int maxConcurrent = 2);
+    // The delegations the current iteration made so far, from the stream (empty without one).
+    [[nodiscard]] std::vector<Delegation> delegations() const { return ledger_->delegations(); }
     // True when there is a `claude` to run, an account folder to run it in and a relay for it to start.
     [[nodiscard]] bool configured() const;
     // Why not, in a sentence a person can act on. Empty when configured.
@@ -200,6 +207,8 @@ private:
     void drive(AgentTask& task, Drive& d);
     [[nodiscard]] Result<void> ensureClaude();
     void endChildIfDue();
+    // ADR-2413: DelegationStarted / DelegationFinished activities for what the ledger has learned since the last call.
+    void syncDelegations(AgentTask& task, Drive& d);
     [[nodiscard]] bool taskActive() const;
     [[nodiscard]] std::string primerText();
 
@@ -209,6 +218,8 @@ private:
     std::unique_ptr<api::EngineHost> ownedHost_;
     api::EngineHost* host_;
     std::unique_ptr<api::Session> session_;
+    // ADR-2413: what the stream says about the subagents; fed by the Claude session's reader, read by the runner.
+    std::shared_ptr<DelegationLedger> ledger_ = std::make_shared<DelegationLedger>();
     std::unique_ptr<ToolRunner> runner_;
 
     mutable std::mutex configMutex_; // setup_, relay_, limits_, project_, resume_
@@ -222,6 +233,8 @@ private:
     std::chrono::milliseconds idleClose_{std::chrono::minutes{10}};
     std::function<std::string()> primer_;
     bool agentMayChangeProject_ = false;
+    bool agentsEnabled_ = true;
+    int maxConcurrentAgents_ = 2;
 
     std::mutex claudeMutex_; // claude_: the worker drives it, the main thread may end it between tasks
     std::unique_ptr<ClaudeSession> claude_;

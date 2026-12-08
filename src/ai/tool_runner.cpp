@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <map>
+#include <set>
 
 namespace avgen::ai {
 using nlohmann::json;
@@ -124,6 +126,58 @@ api::AttachCallHook ToolRunner::hook() {
     };
 }
 
+void ToolRunner::setDelegations(std::shared_ptr<DelegationLedger> ledger) {
+    const std::lock_guard lock(mutex_);
+    ledger_ = std::move(ledger);
+}
+
+namespace {
+
+// ADR-2413: the per-role totals the outcome carries. `attribution` is the engine's (`affected.attribution`): for each
+// target, the roles whose calls named it. Tokens, calls and time are the ledger's (the stream and the runner).
+json byAgentOf(const DelegationLedger& ledger, const json& affected, double orchestratorSeconds) {
+    std::map<std::string, AgentTotals> totals = ledger.totals();
+    totals[kOrchestratorRole]; // always present
+    std::map<std::string, std::set<std::string>> targets;
+    std::map<std::string, std::set<std::string>> jobs;
+    const json attribution = affected.is_object() ? affected.value("attribution", json::object()) : json::object();
+    const auto collect = [&](const json& actorsOf, const std::string& prefix, std::map<std::string, std::set<std::string>>& into) {
+        if (!actorsOf.is_object()) {
+            return;
+        }
+        for (const auto& [name, actors] : actorsOf.items()) {
+            for (const json& a : actors) {
+                into[a.get<std::string>()].insert(prefix + name);
+            }
+        }
+    };
+    collect(attribution.value("parameters", json::object()), "parameter:", targets);
+    collect(attribution.value("nodes", json::object()), "node:", targets);
+    collect(attribution.value("files", json::object()), "file:", targets);
+    collect(attribution.value("jobs", json::object()), "job:", jobs);
+    int route = 0;
+    for (const json& r : attribution.value("routes", json::array())) {
+        for (const json& a : r.value("actors", json::array())) {
+            targets[a.get<std::string>()].insert("route:" + std::to_string(route));
+        }
+        ++route;
+    }
+    json out = json::object();
+    for (auto& [role, t] : totals) {
+        if (role == kOrchestratorRole) {
+            t.seconds = orchestratorSeconds;
+        }
+        out[role] = json{{"toolCalls", t.toolCalls},
+                         {"changedTargets", targets[role].size()},
+                         {"jobs", jobs[role].size()},
+                         {"tokens", json{{"in", t.inputTokens}, {"out", t.outputTokens}, {"cached", t.cachedInputTokens}}},
+                         {"seconds", t.seconds}};
+    }
+    return out;
+}
+
+} // namespace
+
 void ToolRunner::begin(std::shared_ptr<AgentTask> task, TaskLimits limits) {
     const std::lock_guard lock(mutex_);
     task_ = std::move(task);
@@ -230,6 +284,17 @@ void ToolRunner::work() {
 
 void ToolRunner::runOne(Pending& pending) {
     const api::AttachCall& call = pending.call;
+    // ADR-2413: which delegation this call belongs to, from the stream (never from the connection or the arguments); empty
+    // for the orchestrator and whenever the stream cannot vouch for the id.
+    std::shared_ptr<DelegationLedger> ledger;
+    {
+        const std::lock_guard lock(mutex_);
+        ledger = ledger_;
+    }
+    const std::string delegation = ledger ? ledger->resolve(call.role, call.toolUseId) : std::string{};
+    if (ledger) {
+        ledger->noteCall(call.role, delegation);
+    }
     std::shared_ptr<AgentTask> task;
     std::function<void(const std::string&)> budget;
     std::string refusedWhy;
@@ -302,6 +367,7 @@ void ToolRunner::runOne(Pending& pending) {
                             : fmt::format("stopped after {:.0f}s", limits_.maxSeconds);
             a.success = false;
             a.agent = call.role;
+        a.delegation = delegation;
             task->append(std::move(a));
             budget(tool ? "tool" : "time");
         }
@@ -325,6 +391,7 @@ void ToolRunner::runOne(Pending& pending) {
         a.detail = definition != nullptr ? definition->definition.title : "unknown tool";
         a.iteration = turn_.load(std::memory_order_relaxed);
         a.agent = call.role;
+        a.delegation = delegation;
         a.target = callTarget(call.arguments);
         a.mutates = definition != nullptr && definition->definition.annotations.mutatesProject;
         task->append(std::move(a));
@@ -332,7 +399,7 @@ void ToolRunner::runOne(Pending& pending) {
     const auto began = std::chrono::steady_clock::now();
     bool success = false;
     std::string summary;
-    json envelope = invoke(call, *task, success, summary);
+    json envelope = invoke(call, delegation, *task, success, summary);
     const double durationMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
     {
         const std::lock_guard lock(mutex_);
@@ -348,6 +415,7 @@ void ToolRunner::runOne(Pending& pending) {
         a.success = success;
         a.iteration = turn_.load(std::memory_order_relaxed);
         a.agent = call.role;
+        a.delegation = delegation;
         a.target = callTarget(call.arguments);
         a.mutates = definition != nullptr && definition->definition.annotations.mutatesProject;
         task->append(std::move(a));
@@ -389,7 +457,8 @@ void ToolRunner::openTransaction(AgentTask& task) {
     task.append(std::move(a));
 }
 
-json ToolRunner::invoke(const api::AttachCall& call, AgentTask& task, bool& success, std::string& summary) {
+json ToolRunner::invoke(const api::AttachCall& call, const std::string& delegation, AgentTask& task, bool& success,
+                        std::string& summary) {
     const auto finish = [&](ToolResult r) {
         success = r.success;
         summary = r.success ? r.summary : (r.error ? r.error->message : r.summary);
@@ -416,17 +485,19 @@ json ToolRunner::invoke(const api::AttachCall& call, AgentTask& task, bool& succ
     }
     options.irreversible = api::Irreversible::Accept;
     // ADR-2405: the role comes from the connection's ticket (never from anything the model wrote); the session honours it
-    // because this is its StudioAgent client. The delegation instance is filled in by the runner's stream join (Piece 2).
+    // because this is its StudioAgent client. The delegation instance is the runner's join of the call's `claudecode/toolUseId`
+    // with the stream (ADR-2413), vouched for by the ledger or empty.
     if (!call.role.empty()) {
-        options.actor = api::Actor{call.role, {}};
+        options.actor = api::Actor{call.role, delegation};
     }
-    options.onProgress = [&task, &call](float fraction, const std::string& note) {
+    options.onProgress = [&task, &call, &delegation](float fraction, const std::string& note) {
         Activity a;
         a.kind = ActivityKind::ToolProgress;
         a.title = call.tool;
         a.detail = note;
         a.progress = fraction;
         a.agent = call.role;
+        a.delegation = delegation;
         task.append(std::move(a));
     };
     api::CallArtifacts artifacts;
@@ -466,6 +537,7 @@ json ToolRunner::invoke(const api::AttachCall& call, AgentTask& task, bool& succ
                 a.title = call.tool;
                 a.detail = phase;
                 a.agent = call.role;
+        a.delegation = delegation;
                 task.append(std::move(a));
             }
             std::this_thread::sleep_for(std::chrono::milliseconds{50});
@@ -500,6 +572,7 @@ json ToolRunner::invoke(const api::AttachCall& call, AgentTask& task, bool& succ
                 a.title = call.tool;
                 a.detail = phase;
                 a.agent = call.role;
+        a.delegation = delegation;
                 task.append(std::move(a));
             }
             std::this_thread::sleep_for(std::chrono::milliseconds{50});
@@ -955,8 +1028,13 @@ void ToolRunner::close(bool commit, TaskOutcome& outcome, const std::string& why
         (void)waitIdle(std::chrono::seconds{35});
     }
     std::string transaction;
+    std::shared_ptr<DelegationLedger> ledger;
+    double orchestratorSeconds = 0.0;
     {
         const std::lock_guard lock(mutex_);
+        ledger = ledger_;
+        orchestratorSeconds =
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - began_).count() - heldSecondsLocked();
         transaction = transaction_;
         transaction_.clear();
         outcome.toolCalls = toolCalls_;
@@ -977,7 +1055,19 @@ void ToolRunner::close(bool commit, TaskOutcome& outcome, const std::string& why
     if (task != nullptr) {
         task->setHold(std::nullopt);
     }
+    // ADR-2413: the delegations and per-role totals, whatever happens to the transaction below (a rollback has no
+    // attribution of its own to read, so its roles carry calls, tokens and time only).
+    const auto delegationsOut = [&] {
+        if (ledger) {
+            outcome.byAgent = byAgentOf(*ledger, outcome.affected, orchestratorSeconds);
+            outcome.delegations = json::array();
+            for (const Delegation& d : ledger->delegations()) {
+                outcome.delegations.push_back(d.toJson());
+            }
+        }
+    };
     if (transaction.empty()) {
+        delegationsOut();
         return;
     }
     // On the host thread through the session, with a FRESH cancel token: a cancelled iteration is exactly the one
@@ -986,9 +1076,11 @@ void ToolRunner::close(bool commit, TaskOutcome& outcome, const std::string& why
         session_->call(commit ? "transaction.commit" : "transaction.rollback", json{{"id", transaction}});
     if (!closed.success) {
         log::warn("ai: could not {} the iteration's transaction: {}", commit ? "commit" : "roll back", closed.summary);
+        delegationsOut();
         return;
     }
     if (!commit) {
+        delegationsOut();
         outcome.rolledBack = true;
         if (task != nullptr) {
             Activity a;
@@ -1017,6 +1109,7 @@ void ToolRunner::close(bool commit, TaskOutcome& outcome, const std::string& why
         }
         outcome.editState = committed.value("editState", std::uint64_t{0});
     }
+    delegationsOut();
     if (task != nullptr) {
         Activity a;
         a.kind = ActivityKind::TransactionCommitted;

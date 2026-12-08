@@ -26,6 +26,9 @@ struct AttachCall {
     nlohmann::json requestId; // the JSON-RPC id of the `tools/call`
     std::string tool;         // the catalogue name (`scene.create_node`), not the MCP name
     nlohmann::json arguments; // an object
+    // ADR-2413: `_meta["claudecode/toolUseId"]`, the id of the `tool_use` block Claude Code is running this call for.
+    // A LABEL the runner joins to the stream it reads itself; it is never trusted as an identity (the role above is).
+    std::string toolUseId;
     ai::CancelToken cancel;
 };
 

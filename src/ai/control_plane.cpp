@@ -12,6 +12,7 @@
 #include <cctype>
 #include <chrono>
 #include <ctime>
+#include <set>
 #include <thread>
 
 #include <unistd.h>
@@ -71,11 +72,17 @@ struct ControlPlane::Drive {
     std::atomic<bool> budget{false}; // a cap was reached (the runner's or the wall clock's)
     bool interrupted = false;        // the budget's SIGINT was sent
     bool parked = false;             // U-4: the turn ended while a show held its writes; waits for the person
+    // ADR-2413: the `result` came while a delegation was still outstanding: wait (bounded) for its notification.
+    bool draining = false;
+    std::chrono::steady_clock::time_point drainUntil;
+    std::set<std::string> announced; // delegations whose start was reported
+    std::set<std::string> finished;  // ... and whose end was
 };
 
 ControlPlane::ControlPlane(app::Engine& engine, app::JobSystem* jobs, api::SessionOptions options)
     : jobs_(jobs), ownedHost_(std::make_unique<api::EngineHost>(engine, api::EngineHostOptions{})), host_(ownedHost_.get()),
       session_(makeSession(std::move(options), *host_)), runner_(std::make_unique<ToolRunner>(*session_)) {
+    runner_->setDelegations(ledger_);
     host_->local().setAssistantInfo([this] { return assistantInfo(); });
     log::info("ai: control plane ready -- {} tool(s) across {} domain(s)", tools().size(), tools().domains().size());
 }
@@ -83,6 +90,7 @@ ControlPlane::ControlPlane(app::Engine& engine, app::JobSystem* jobs, api::Sessi
 ControlPlane::ControlPlane(api::EngineHost& host, app::JobSystem* jobs, api::SessionOptions options)
     : jobs_(jobs), host_(&host), session_(makeSession(std::move(options), *host_)),
       runner_(std::make_unique<ToolRunner>(*session_)) {
+    runner_->setDelegations(ledger_);
     host_->local().setAssistantInfo([this] { return assistantInfo(); });
     log::info("ai: control plane ready -- {} tool(s) across {} domain(s)", tools().size(), tools().domains().size());
 }
@@ -125,6 +133,12 @@ void ControlPlane::setRelay(fs::path executable, std::vector<std::string> argume
 void ControlPlane::setAgentMayChangeProject(bool allowed) {
     const std::lock_guard lock(configMutex_);
     agentMayChangeProject_ = allowed;
+}
+
+void ControlPlane::setAgents(bool enabled, int maxConcurrent) {
+    const std::lock_guard lock(configMutex_);
+    agentsEnabled_ = enabled;
+    maxConcurrentAgents_ = std::clamp(maxConcurrent, 1, 8);
 }
 
 void ControlPlane::setLimits(TaskLimits limits) {
@@ -248,11 +262,20 @@ Result<void> ControlPlane::ensureClaude() {
         cfg.relayArguments = relayArguments_;
         cfg.extraEnvironment = setup_.extraEnvironment;
         cfg.offerProjectLifecycle = agentMayChangeProject_;
+        if (agentsEnabled_) {
+            cfg.agents = defaultAgentRoles();
+            cfg.maxConcurrentAgents = maxConcurrentAgents_;
+        }
         resume = resume_;
         scratch = scratch_;
     }
     cfg.projectKey = claudeProjectKey(cfg.projectDir);
-    cfg.roleText = claudeRoleText();
+    cfg.roleText = claudeRoleText() + delegationRoleText(cfg.agents, cfg.maxConcurrentAgents);
+    // ADR-2413: what each role's connection is offered. The session outlives the Claude session built here.
+    cfg.offered = [tools = &session_->tools()](std::string_view role, std::string_view tool) {
+        return roleMayCall(role, tool, *tools);
+    };
+    cfg.ledger = ledger_;
     std::error_code ec;
     cfg.runParentDir = fs::temp_directory_path(ec);
     if (auto valid = cfg.validate(); !valid) {
@@ -274,7 +297,8 @@ Result<void> ControlPlane::ensureClaude() {
                           old.transcriptsDir == cfg.transcriptsDir && old.model == cfg.model && old.effort == cfg.effort &&
                           old.maxTurns == cfg.maxTurns && old.relayExecutable == cfg.relayExecutable &&
                           old.relayArguments == cfg.relayArguments && old.extraEnvironment == cfg.extraEnvironment &&
-                          old.offerProjectLifecycle == cfg.offerProjectLifecycle;
+                          old.offerProjectLifecycle == cfg.offerProjectLifecycle && old.agents == cfg.agents &&
+                          old.maxConcurrentAgents == cfg.maxConcurrentAgents;
         if (same && (resume.empty() || resume == claude_->conversation())) {
             return {};
         }
@@ -436,6 +460,7 @@ void ControlPlane::runIteration(AgentTask& task, bool resume) {
                                      ambient);
         Drive* raw = d.get();
         runner_->setBudgetHandler([raw](const std::string&) { raw->budget.store(true); });
+        ledger_->reset(); // ADR-2413: the iteration's delegations count from here
         runner_->begin(borrowed(task), limits());
     }
     {
@@ -468,6 +493,8 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
     };
     const auto rollBackAndFail = [&](std::string message, const std::string& why) {
         task.setState(TaskState::RollingBack);
+        ledger_->stopAll(); // ADR-2413: no agent outlives its iteration
+        syncDelegations(task, d);
         runner_->close(false, d.outcome, why);
         finishFailed(std::move(message), false);
     };
@@ -558,6 +585,10 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
         // ends the child's turn; a child that does not answer within seconds is stopped (the next message resumes).
         const bool keep = task.keepOnStop(); // U-4: Stop from a hold may keep what was done
         task.setState(keep ? TaskState::Validating : TaskState::RollingBack);
+        // ADR-2413: Stop ends every delegation. SIGINT below ends the child's whole turn and with it the agents and their
+        // relays (Piece 0, check 8); the ledger says so now, so the outcome and the thread show them stopped.
+        ledger_->stopAll();
+        syncDelegations(task, d);
         runner_->close(keep, d.outcome, "cancelled, so every change made by this task was undone together");
         claude->interrupt();
         // The child is done when it has EXITED, not when its turn's `result` arrived: a SIGINT makes `claude -p` end
@@ -597,6 +628,8 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
     };
     const auto pausePath = [&](Interruption why, const StreamEvent& event) {
         runner_->hold();
+        ledger_->stopAll(); // the child ends; an agent that was running does not survive the pause
+        syncDelegations(task, d);
         TaskPause p;
         p.reason = why == Interruption::SignIn ? TaskPause::Reason::SignIn : TaskPause::Reason::UsageLimit;
         p.account = account;
@@ -650,6 +683,20 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
                 claude->interrupt();
             }
         }
+        if (d.draining && (ledger_->outstanding() == 0 || std::chrono::steady_clock::now() >= d.drainUntil)) {
+            if (ledger_->outstanding() > 0) {
+                Activity a;
+                a.kind = ActivityKind::Note;
+                a.title = "An agent did not report back";
+                a.detail = "the request ended while an agent had not said it was finished; it was stopped";
+                a.success = false;
+                task.append(std::move(a));
+                ledger_->stopAll();
+                syncDelegations(task, d);
+            }
+            done = true;
+            break;
+        }
         auto event = claude->nextEvent(kPoll);
         if (!event || event->child != launch) {
             continue;
@@ -676,7 +723,7 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
                 pausePath(*pending, pendingEvent);
                 return;
             }
-            if (d.interrupted) {
+            if (d.interrupted || d.draining) {
                 break; // the budget's interrupt ended the process rather than the turn: commit what was done
             }
             std::string tail = claude->stderrTail();
@@ -693,6 +740,18 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
             pending = i;
             pendingEvent = e;
         }
+        // ADR-2413 (Piece 0, check 9): a usage limit inside a subagent is not a `result` or an `api_retry`. Claude Code
+        // retries silently, then the agent fails and the main thread carries on to a success. A delegation that retried on
+        // a rate limit and failed is the account's usage limit: the same pause, at the iteration's `result`.
+        if (e.kind == StreamKind::Task && e.subtype == "task_notification" && e.taskStatus == "failed" && !pending) {
+            if (const auto delegation = ledger_->find(e.taskToolUseId); delegation && delegation->rateLimited) {
+                pending = Interruption::UsageLimit;
+                pendingEvent = e;
+                pendingEvent.resultText = e.taskSummary.empty() ? std::string("the Claude account reached its usage limit")
+                                                                : e.taskSummary;
+            }
+        }
+        syncDelegations(task, d);
         switch (e.kind) {
         case StreamKind::Init: {
             if (const auto v = parseCliVersion(e.version); !v || *v < kMinimumClaudeVersion) {
@@ -811,6 +870,13 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
                 return;
             } else if (!e.isError && !e.resultText.empty()) {
                 d.finalText = e.resultText;
+            }
+            if (ledger_->outstanding() > 0 && !d.interrupted && !d.draining) {
+                // ADR-2413: with background tasks off the `result` comes after the agents. If it did not, the iteration
+                // does not end (and nothing commits) while one is outstanding: wait, bounded, for what it still says.
+                d.draining = true;
+                d.drainUntil = std::chrono::steady_clock::now() + std::chrono::seconds{10};
+                break;
             }
             done = true;
             break;
@@ -1110,13 +1176,64 @@ void ControlPlane::setDecisionSink(std::function<void(const DecisionRecord&)> si
     runner_->setDecisionSink(std::move(sink));
 }
 
+void ControlPlane::syncDelegations(AgentTask& task, Drive& d) {
+    for (const Delegation& delegation : ledger_->delegations()) {
+        if (d.announced.insert(delegation.id).second) {
+            Activity a;
+            a.kind = ActivityKind::DelegationStarted;
+            a.title = delegation.description.empty() ? "Delegated to " + delegation.role : delegation.description;
+            a.detail = "handed to the " + delegation.role + " agent";
+            a.agent = delegation.role;
+            a.delegation = delegation.id;
+            a.data = delegation.toJson();
+            task.append(std::move(a));
+        }
+        if (delegation.state != Delegation::State::Running && d.finished.insert(delegation.id).second) {
+            Activity a;
+            a.kind = ActivityKind::DelegationFinished;
+            a.title = delegation.description.empty() ? delegation.role + " finished" : delegation.description;
+            a.detail = std::string(delegationStateName(delegation.state)) + ", " + std::to_string(delegation.toolCalls) +
+                       " call(s)";
+            a.success = delegation.state == Delegation::State::Completed;
+            a.durationMs = (delegation.endedAt - delegation.startedAt) * 1000.0;
+            a.agent = delegation.role;
+            a.delegation = delegation.id;
+            a.data = delegation.toJson();
+            task.append(std::move(a));
+        }
+    }
+}
+
 json ControlPlane::assistantInfo() const {
     const std::shared_ptr<AgentTask> task = currentTask();
     if (task == nullptr) {
         return nullptr;
     }
     const std::optional<TaskHold> hold = task->hold();
+    // ADR-2413: who is doing what. The orchestrator, then each delegated role: idle, working or held.
+    const bool active = !task->finished() && task->state() != TaskState::AwaitingApproval;
+    const bool held = hold.has_value() || task->state() == TaskState::Held;
+    const std::vector<Delegation> delegations = ledger_->delegations();
+    const auto roleEntry = [&](const std::string& role) {
+        const Delegation* running = nullptr;
+        for (const Delegation& d : delegations) {
+            if (d.role == role && d.state == Delegation::State::Running && running == nullptr) {
+                running = &d;
+            }
+        }
+        const bool working = role == kOrchestratorRole ? active : running != nullptr;
+        return json{{"role", role},
+                    {"state", !working ? "idle" : held ? "held" : "working"},
+                    {"delegation", running != nullptr ? json(running->id) : json(nullptr)},
+                    {"step", running != nullptr ? running->toolCalls : 0},
+                    {"since", running != nullptr ? json(running->startedAt) : json(nullptr)}};
+    };
+    json agents = json::array({roleEntry(kOrchestratorRole)});
+    for (const AgentRole& role : defaultAgentRoles()) {
+        agents.push_back(roleEntry(role.name));
+    }
     return json{{"task", {{"id", task->id()}, {"state", taskStateName(task->state())}, {"prompt", task->prompt()}}},
+                {"agents", std::move(agents)},
                 {"held", hold.has_value()},
                 {"hold", hold ? hold->toJson() : json(nullptr)},
                 {"decision", hold && hold->decision ? hold->decision->toJson() : json(nullptr)}};
