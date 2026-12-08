@@ -1,4 +1,5 @@
 #include "app/live_audio_policy.hpp"
+#include "ui/studio/perform_preview.hpp"
 #include "audio/synthetic_capture.hpp"
 #include "app/application.hpp"
 #include "app/offline_render.hpp"
@@ -1465,6 +1466,7 @@ Application::~Application() {
     // session (an open gesture is rolled back while the host queue still runs), all before the control plane.
     setup_.reset();   // ADR-2426
     perform_.reset(); // ADR-2416: it calls through the operator's client
+    performPreview_.reset();
     performerPort_.reset();
     performController_.reset();
     render_.reset();  // ADR-2398: likewise
@@ -1905,6 +1907,7 @@ void Application::initPerformWorkspace() {
     h.modals = &shell_.modals();
     h.stopTask = [this](bool keep) { return ai_ != nullptr && ai_->stopCurrentTask(keep); };
     h.monitorInputs = [this] { return performMonitorInputs(); };
+    h.preview = [this] { return performPreviewView(); };
     h.setRung = [this](std::size_t choice) {
         settings_.liveQualityPinned = ui::studio::rungFromChoice(choice);
         saveSettings(); // serviceLiveQuality applies it on the next frame
@@ -1999,6 +2002,92 @@ void Application::initShowSetup() {
                 ui::shell::workspaceAvailability(ui::shell::WorkspaceId::Setup, ctx);
             return a.enabled ? ui::session::Gate::ok() : ui::session::Gate{ui::session::GateState::Disabled, a.reason, {}};
         });
+// ADR-2424 (F-4). Asked while Perform draws its body. Decides from the live state whether the preview may run, and arms the
+// refresh `servicePerformPreview` does after the frame's submit.
+ui::studio::PreviewView Application::performPreviewView() {
+    ui::studio::PreviewInputs in;
+    in.outputsOpen = outputs_.openCount();
+    if (in.outputsOpen > 0) {
+        for (std::size_t i = 0; i < outputs_.outputs().size(); ++i) {
+            if (outputs_.outputs()[i]->open()) {
+                in.firstOutputNumber = i + 1;
+                break;
+            }
+        }
+    }
+    in.overBudget = previewBudget_.over();
+    in.hasFrame = performPreview_ != nullptr && performPreview_->hasFrame();
+    ui::studio::PreviewView v;
+    v.decision = ui::studio::decidePreview(in);
+    previewDecision_ = v.decision;
+    previewArmed_ = true;
+    if (v.decision.mode == ui::studio::PreviewMode::Live && performPreview_ != nullptr) {
+        v.texture = performPreview_->textureId();
+        v.width = performPreview_->width();
+        v.height = performPreview_->height();
+        v.cost = previewBudget_.recent();
+    }
+    return v;
+}
+
+void Application::servicePerformPreview() {
+    const bool armed = previewArmed_;
+    previewArmed_ = false;
+    if (!armed) {
+        // Perform is not showing (or no show): nothing is kept alive for it, and the next show starts clean.
+        if (performPreview_ != nullptr && performPreview_->hasFrame()) {
+            performPreview_->release();
+            imgui_->forgetCachedTextures();
+        }
+        previewBudget_.reset();
+        previewMeasureFrames_ = 0;
+        return;
+    }
+    ++previewFrame_;
+    if (performPreview_ == nullptr) {
+        // Measurement only: TIMING times the pass on the GPU (a timestamp readback the show never does); OFF skips the
+        // refresh, so the same run gives the frame interval without the preview.
+        const bool timing = std::getenv("AVGEN_PERFORM_PREVIEW_TIMING") != nullptr;
+        previewOff_ = std::getenv("AVGEN_PERFORM_PREVIEW_OFF") != nullptr;
+        previewMeasure_ = timing || previewOff_;
+        performPreview_ = std::make_unique<PerformPreview>(*context_, *mapper_, timing);
+    }
+    if (previewMeasure_) {
+        previewFrameMsLog_.push_back(performFrameMs_);
+        ++previewMeasureFrames_;
+    }
+    if (!previewOff_ && previewDecision_.shouldRefresh(previewFrame_) && finalView_ && finalTexture_) {
+        const PerformPreview::Refresh r = performPreview_->refresh(finalView_, finalWidth_, finalHeight_);
+        if (r.resized) {
+            imgui_->forgetCachedTextures();
+        }
+        if (r.encoded) {
+            const double lastGpu = performPreview_->gpuMs();
+            const double total = r.cpuMs + (lastGpu > 0.0 ? lastGpu : 0.0);
+            if (previewMeasure_) {
+                previewCpuMs_.push_back(r.cpuMs);
+                if (lastGpu >= 0.0) {
+                    previewGpuMs_.push_back(lastGpu);
+                }
+                previewTotalMs_.push_back(total);
+            } else {
+                previewBudget_.add(total); // measuring never latches: the run reports whatever it costs
+            }
+        }
+    }
+    performPreview_->collect();
+    if (previewMeasure_ && !previewMeasureLogged_ && previewMeasureFrames_ >= 600) {
+        previewMeasureLogged_ = true;
+        const auto line = [](const char* name, const std::vector<double>& v) {
+            const ui::studio::CostSummary s = ui::studio::summarise(v);
+            log::info("perform preview {}: {} samples, median {:.4f} ms, p99 {:.4f} ms, max {:.4f} ms", name, s.samples,
+                      s.median, s.p99, s.max);
+        };
+        line("cpu (encode+submit)", previewCpuMs_);
+        line("gpu (pass)", previewGpuMs_);
+        line("total per refresh", previewTotalMs_);
+        line("frame interval", previewFrameMsLog_);
+    }
 }
 
 ui::studio::MonitorInputs Application::performMonitorInputs() {
@@ -7897,6 +7986,7 @@ int Application::runLive() {
         // ADR-1609: this frame's start -> submit, with the newest landed GPU span (the readback lags a frame or two).
         liveLead_.add(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frameWake).count(),
                       renderer_->timeline().frameMs());
+        servicePerformPreview(); // ADR-2424: after the frame's own submit, so it copies the finished frame
         // The editor, as a picture. After Submit so Dear ImGui's draw has actually happened, and
         // before `present()` because the swapchain texture is only ours until then. This is the one
         // capture that contains the interface: `--capture` re-renders the scene and shows the world

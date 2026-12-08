@@ -252,6 +252,7 @@ void PerformWorkspace::draw(ImGuiID dockspace) {
         const float controlsWidth = std::clamp(total * 0.34f, 300.0f, 460.0f);
         if (ImGui::BeginChild("##perform.monitor", ImVec2(total - controlsWidth - 12.0f, 0.0f), ImGuiChildFlags_None)) {
             drawMonitor();
+            drawPreview();
         }
         ImGui::EndChild();
         ImGui::SameLine();
@@ -406,6 +407,52 @@ void PerformWorkspace::drawSetList() {
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
+// ADR-2424 (F-4): what the audience sees, small, under the monitor. A downscaled copy of the live target (a GPU blit into a
+// small texture, one frame behind), or a line saying why there is none.
+void PerformWorkspace::drawPreview() {
+    if (!host.preview) {
+        return;
+    }
+    const studio::PreviewView v = host.preview();
+    ImGui::Spacing();
+    ImGui::Separator();
+    heading("Output");
+    const ImVec2 avail = ImGui::GetContentRegionAvail();
+    const float captionHeight = ImGui::GetTextLineHeightWithSpacing();
+    const float maxW = avail.x;
+    const float maxH = avail.y - captionHeight;
+    if (maxW < 80.0f || maxH < 45.0f) {
+        return; // no room: the monitor is what matters
+    }
+    const std::string placeholder = studio::previewPlaceholder(v.decision);
+    float w = maxW;
+    float h = maxW * 9.0f / 16.0f;
+    if (v.width > 0 && v.height > 0) {
+        h = maxW * static_cast<float>(v.height) / static_cast<float>(v.width);
+    }
+    if (h > maxH) {
+        w *= maxH / h;
+        h = maxH;
+    }
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    ImDrawList* list = ImGui::GetWindowDrawList();
+    const Palette& p = palette();
+    if (v.decision.mode == studio::PreviewMode::Live && v.texture != 0) {
+        ImGui::Image(static_cast<ImTextureID>(v.texture), ImVec2(w, h));
+        list->AddRect(at, ImVec2(at.x + w, at.y + h), p.border);
+        char cost[112];
+        std::snprintf(cost, sizeof(cost), "a copy of the output: %ux%u at %u Hz, %.2f ms a refresh (budget %.1f ms)", v.width,
+                      v.height, 60u / static_cast<unsigned>(studio::kPreviewEveryFrames), v.cost.median,
+                      studio::kPreviewBudgetMs);
+        muted(cost, false);
+    } else {
+        ImGui::Dummy(ImVec2(w, h));
+        list->AddRectFilled(at, ImVec2(at.x + w, at.y + h), p.lane);
+        list->AddRect(at, ImVec2(at.x + w, at.y + h), p.border);
+        const ImVec2 size = ImGui::CalcTextSize(placeholder.c_str());
+        list->AddText(ImVec2(at.x + (w - size.x) * 0.5f, at.y + (h - size.y) * 0.5f),
+                      v.decision.mode == studio::PreviewMode::OverBudget ? p.warning : p.textMuted, placeholder.c_str());
+    }
 }
 
 void PerformWorkspace::drawControls() {
