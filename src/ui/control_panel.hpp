@@ -306,6 +306,9 @@ public:
     std::function<void()> onOutputsChanged; // re-open windows after add/remove/edit
     std::string shareStatus;                // describe() + live stats from the host
     // ADR-2426 (F-8): the Live panel's sections one by one, drawn in place by Show setup. `drawLive` is these in order.
+    // Show setup draws the sections in a readable column: normal-size buttons and no repeated heading. Advanced's Live
+    // panel leaves it false and is unchanged.
+    bool liveCompact = false;
     void refreshLiveDevices();
     void drawLiveProjection(app::Engine& engine);
     void drawLiveQuality(app::Engine& engine);

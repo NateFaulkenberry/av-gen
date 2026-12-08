@@ -314,7 +314,7 @@ void ControlPanel::drawLiveProjection(app::Engine& engine) {
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, mixColour(base, IM_COL32(0, 0, 0, 255), 0.15f));
         ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 255, 255, 255));
         const char* label = !active ? "Start projection" : "Stop projection";
-        if (ImGui::Button(label, ImVec2(-1, ImGui::GetFrameHeight() * 1.6f))) {
+        if (ImGui::Button(label, liveCompact ? ImVec2(0.0f, 0.0f) : ImVec2(-1, ImGui::GetFrameHeight() * 1.6f))) {
             if (active && onStopProjection) {
                 onStopProjection();
             } else if (!active && onStartProjection) {
@@ -436,7 +436,9 @@ void ControlPanel::drawLiveQuality(app::Engine& engine) {
     // ---- live quality (ADR-1087): what the frame is doing to hold the target, and the two choices ----
     if (liveQuality.available) {
         const auto& q = liveQuality;
-        ImGui::TextDisabled("LIVE QUALITY");
+        if (!liveCompact) {
+            ImGui::TextDisabled("LIVE QUALITY");
+        }
         if (machine != nullptr) {
             // The choice and its order are Perform's monitor's too (ui/studio/perform_monitor.hpp).
             static const char* levels[studio::kRungChoices] = {studio::rungChoiceLabel(0), studio::rungChoiceLabel(1),

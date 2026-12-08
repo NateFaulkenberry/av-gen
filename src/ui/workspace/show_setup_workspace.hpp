@@ -44,6 +44,8 @@ struct ShowSetupHost {
     std::function<void()> addFromFile; // a file dialog
     // The Go-live gate (Perform's sheet).
     std::function<void()> goLive;
+    // Brackets the hosted legacy sections: the host sets the panel's compact flag for the call.
+    std::function<void(bool compact)> setCompact;
 };
 
 class ShowSetupWorkspace {
@@ -54,6 +56,7 @@ public:
     void draw(ImGuiID dockspace);
 
 private:
+    static constexpr float kColumnWidth = 900.0f; // a readable column, left with a margin, not the whole window
     void section(const char* title, const SectionState& state);
     void drawSetList(const SectionState& state);
     void drawGoLive(const SetupFacts& facts);
