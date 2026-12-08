@@ -373,6 +373,14 @@ bool startRelayFrom(const json& server, const std::string& label, Relay& relay, 
     posix_spawn_file_actions_adddup2(&actions, fromChild[1], STDOUT_FILENO);
     posix_spawn_file_actions_addclose(&actions, toChild[1]);
     posix_spawn_file_actions_addclose(&actions, fromChild[0]);
+    posix_spawnattr_t attr;
+    posix_spawnattr_init(&attr);
+#ifdef __APPLE__
+    // Delegations start their relays on parallel threads. A relay must not inherit another relay's pipe ends, or closing
+    // one agent's input never ends it (the other relay still holds the write end) and both wait on each other for ever.
+    posix_spawnattr_setflags(&attr, POSIX_SPAWN_CLOEXEC_DEFAULT);
+    posix_spawn_file_actions_addinherit_np(&actions, STDERR_FILENO);
+#endif
     std::vector<char*> cargv;
     for (auto& a : argv) {
         cargv.push_back(a.data());
@@ -383,7 +391,8 @@ bool startRelayFrom(const json& server, const std::string& label, Relay& relay, 
         cenv.push_back(e.data());
     }
     cenv.push_back(nullptr);
-    const int rc = ::posix_spawn(&relay.pid, argv[0].c_str(), &actions, nullptr, cargv.data(), cenv.data());
+    const int rc = ::posix_spawn(&relay.pid, argv[0].c_str(), &actions, &attr, cargv.data(), cenv.data());
+    posix_spawnattr_destroy(&attr);
     posix_spawn_file_actions_destroy(&actions);
     ::close(toChild[0]);
     ::close(fromChild[1]);
