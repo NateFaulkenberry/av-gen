@@ -203,6 +203,34 @@ void PerformWorkspace::update(studio::Clock::time_point /*now*/, double dtSecond
     } else if (gate_.finished()) {
         sheetWanted_ = false;
     }
+    // Perform with no show behind it: Studio landed here by itself (the command line's --workspace perform). It goes
+    // through the gate like any entry; with something to decide, the sheet cannot open over Perform, so the person is put
+    // back where they were and the sheet opens there.
+    if (store_->workspace.current != shell::WorkspaceId::Perform) {
+        strayHandled_ = false;
+    } else if (!on && !live_ && gate_.state() != studio::GoLiveState::Entering) {
+        const bool inFlight = gate_.state() == studio::GoLiveState::Saving ||
+                              gate_.state() == studio::GoLiveState::StoppingTask ||
+                              gate_.state() == studio::GoLiveState::SwitchingView;
+        if (!strayHandled_) {
+            strayHandled_ = true;
+            gate_.begin(studio::GoLiveFacts::from(*store_));
+            sheetWanted_ = true;
+            if (gate_.canConfirm()) {
+                perform(gate_.choose(studio::GoLiveAction::Confirm));
+            }
+        }
+        if (!inFlight && !live_ && !controller_->active() && !(gate_.state() == studio::GoLiveState::Done)) {
+            shell::LandingContext ctx;
+            ctx.event = shell::LandingEvent::ReturnedFromPerform;
+            ctx.manualOnly = store_->prefs.manualOnly;
+            ctx.leftForPerform = store_->workspace.leftForPerform;
+            const shell::WorkspaceId target = host.land ? host.land(ctx) : shell::defaultLanding(ctx);
+            if (!store_->setWorkspace(target)) {
+                (void)store_->setWorkspace(shell::WorkspaceId::Advanced);
+            }
+        }
+    }
     if (live_ && host.monitorInputs) {
         monitor_.update(host.monitorInputs(), now_);
     }
