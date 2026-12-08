@@ -61,6 +61,7 @@
 #include "ui/workspace/create_workspace.hpp"
 #include "ui/workspace/render_workspace.hpp"
 #include "ui/inspect/inspect_workspace.hpp"
+#include "ui/workspace/edit_workspace.hpp"
 #include "share/texture_share.hpp"
 
 #include <webgpu/webgpu_cpp.h>
@@ -798,6 +799,26 @@ private:
     std::unique_ptr<ui::workspace::RenderWorkspace> render_;
     void initRenderWorkspace();
     void serviceRenderCapture(); // --capture-ui-open render-start:<start>:<end>
+    // ADR-2410 (Phase E, E-2): the Edit workspace's frame, on the same client. Reset before the client it calls through.
+    std::unique_ptr<ui::workspace::EditWorkspace> edit_;
+    void initEditWorkspace();
+    void bindGestureArm(); // `--ui-script gesture`
+    // The viewport only looks around, never moving the film's camera: Inspect, and Edit (the camera is set from its
+    // inspector, not by dragging the canvas).
+    [[nodiscard]] bool viewportKeepsFilm() const;
+    // --capture-ui-open edit-demo:<tab>, and `--ui-script gesture`: real property-row drags through the workspace's own
+    // gesture, so the history shows one entry each.
+    void serviceEditCapture();
+    // Runs drags through the row gesture, one per call stage. Returns true while there is more to do.
+    bool stepEditGestures(int drags, std::string& say);
+    int editDemoStage_ = 0;
+    int editDemoDrag_ = 0;
+    std::uint64_t editDemoAt_ = 0;
+    std::size_t editDemoBefore_ = 0;
+    std::size_t editDemoNode_ = 0;
+    std::string editDemoPath_;
+    std::vector<float> editDemoBase_;
+    int editDemoFrames_ = 0;
     // ADR-2365: Inspect never writes to the project; while it is the current workspace the world editor is read-only
     // and the viewport's navigation never reaches the film's camera.
     [[nodiscard]] bool inspectReadOnly() const;

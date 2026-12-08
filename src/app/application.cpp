@@ -297,8 +297,8 @@ std::string usageText() {
            "                      no network, real tools\n"
            "  --ui-script <arms>  drive the editor with a repeatable interaction: comma-separated from\n"
            "                      hover,sliders,panels,select,scrub,camera,tabs,edit,strip,gizmo,box,\n"
-           "                      star,click,drag,\n"
-           "                      star,click\n"
+           "                      star,click,drag,gesture (Edit: property-row drags, one history entry\n"
+           "                      each; --workspace edit; writes the project, so not in all)\n"
            "                      -- or idle, or all\n"
            "  --ui-ab <a>:<b>..   interleave those --ui-script arms in blocks inside ONE process and\n"
            "                      report each arm's frame distribution side by side. The only honest\n"
@@ -381,7 +381,9 @@ std::string usageText() {
            "  --capture-ui-panel <a,b>  open and raise these panels first, so a closed or\n"
            "                      tab-buried panel can be photographed; last named ends up on top\n"
            "  --capture-ui-open <a,b>  open Studio surfaces first: settings:<section> (general,\n"
-           "                      rendering, claude, advanced), account-menu, sign-in:<label>\n"
+           "                      rendering, claude, advanced), account-menu, sign-in:<label>,\n"
+           "                      edit-demo:<tab> (two real drags in Edit, then that bottom tab:\n"
+           "                      timeline, modulation, audio, history, problems)\n"
            "  --capture-ui-stay   keep running after the capture instead of quitting\n"
            "  --open-sequence <a;b;...>  open these in turn, every --open-every <n> frames (60):\n"
            "                      lab:<key>, example:<menu name> or a path; logs process memory\n"
@@ -1457,6 +1459,7 @@ Application::~Application() {
     // ADR-2268: the operator's client first (its runner thread is joined; a call still queued is withdrawn), then its
     // session (an open gesture is rolled back while the host queue still runs), all before the control plane.
     render_.reset();  // ADR-2398: likewise
+    edit_.reset();    // ADR-2410: it holds the inspect workspace and calls through the operator's client
     inspect_.reset(); // ADR-2365: it calls through the operator's client
     create_.reset();
     imageCache_.reset(); // ADR-2360: its texture before the device; its decode thread joined
@@ -1550,6 +1553,7 @@ void Application::initControlPlane(api::SessionOptions session) {
     // underneath -- it is what makes a task abortable, which is a different promise from undoable.
     aiEditSink_ = std::make_unique<EditHistoryTransactionSink>(*engine_, edits_,
                                                                ai_->transactionSink());
+    aiEditSink_->setAuthor("Claude"); // ADR-2410: the History tab says who made an entry
     ai_->setTransactionSink(aiEditSink_.get());
     // ADR-1106/1113: the performance tools run this executable's --live-profile on a scratch copy. Installed in every
     // session (a headless --ai-script run too), so the tools are reachable wherever the control plane is.
@@ -1775,6 +1779,7 @@ void Application::initStudioShell() {
     create_->registerCommands();
     initInspectWorkspace();
     initRenderWorkspace();
+    initEditWorkspace();
     commands_.rebind(ui::shell::cmd::kGoTo, [this] { shell_.openPalette(); });
     commands_.rebind(ui::shell::cmd::kNotifications, [this] { shell_.toggleNotifications(); });
     commands_.rebind(ui::shell::cmd::kResetWorkspace, [this] { shell_.resetWorkspace(); });
@@ -1932,6 +1937,180 @@ void Application::serviceRenderCapture() {
         form.fps = 24.0;
         render_->renderNow();
         log::info("render: capture started {}-{} s ({})", start, end, render_->problem());
+    }
+}
+
+// ---- the Edit workspace (ADR-2410; plan Phase E, E-2) ----------------------------------------------------------------
+
+// The `gesture` arm: three drags through the Edit workspace, each checked for exactly one history entry.
+void Application::bindGestureArm() {
+    uiScript_.setGestureStep([this] {
+        if (editDemoDrag_ >= 3) {
+            return;
+        }
+        std::string say;
+        (void)stepEditGestures(3, say);
+        if (!say.empty()) {
+            log::info("ui-script gesture: {}", say);
+            uiScript_.report(!say.starts_with("FAILED"), say);
+        }
+    });
+}
+
+bool Application::viewportKeepsFilm() const {
+    return store_ != nullptr && (store_->workspace.current == ui::shell::WorkspaceId::Inspect ||
+                                 store_->workspace.current == ui::shell::WorkspaceId::Edit);
+}
+
+void Application::initEditWorkspace() {
+    if (operatorClient_ == nullptr || store_ == nullptr || panel_ == nullptr || inspect_ == nullptr) {
+        return;
+    }
+    edit_ = std::make_unique<ui::workspace::EditWorkspace>(*operatorClient_, *store_, *inspect_);
+    edit_->edits = &edits_;
+    ui::workspace::EditHost& h = edit_->host;
+    h.drawCanvas = [this](const std::function<bool(const ui::CanvasRect&)>& overlay) {
+        panel_->drawInspectCanvas(*engine_, 0, overlay, "Viewport###edit.canvas");
+    };
+    h.transport = [this] {
+        const TransportSnapshot s = engine_->transport().snapshot();
+        ui::edit::TransportFacts f;
+        f.playing = s.playing();
+        f.position = s.positionSeconds;
+        f.duration = s.durationSeconds;
+        f.rate = s.rate;
+        f.fps = s.frameRate.fps() > 0.0 ? s.frameRate.fps() : 30.0;
+        f.loop = s.loop.enabled;
+        f.volume = engine_->volume();
+        return f;
+    };
+    h.play = [this] { (void)engine_->play(); };
+    h.pause = [this] { engine_->pause(); };
+    h.stop = [this] { engine_->stop(); };
+    h.setLoop = [this](bool on) {
+        Transport& t = engine_->transport();
+        t.setLoopEnabled(on);
+        if (t.loop().enabled && !t.loop().usable() && t.durationSeconds() > 0.0) {
+            t.setLoop(TransportLoop{true, 0.0, t.durationSeconds()}); // the loop needs a range; the whole piece is never wrong
+        }
+    };
+    h.setRate = [this](double rate) { (void)engine_->transport().setRate(rate); };
+    h.setVolume = [this](float v) { engine_->setVolume(v); };
+    h.copy = [](const std::string& text) { ImGui::SetClipboardText(text.c_str()); };
+    h.midiLearn = [this](const std::string& path) { panel_->midi.learnFor(*engine_, path); };
+    h.midiAvailable = [] { return true; };
+    h.jumpTo = [this](std::size_t depth) { return edits_.jumpTo(depth, *engine_); };
+    h.openAdvanced = [this] { (void)store_->setWorkspace(ui::shell::WorkspaceId::Advanced); };
+}
+
+// One drag per stage through the Edit workspace's own row gesture: press, six drag frames, release. The history gains
+// exactly one entry per drag, which is what the plan's acceptance step checks (E-1). Returns true while more is to do.
+bool Application::stepEditGestures(int drags, std::string& say) {
+    if (editDemoDrag_ >= drags) {
+        return false;
+    }
+    if (edit_ == nullptr || !store_->session.projectOpen() || store_->workspace.current != ui::shell::WorkspaceId::Edit ||
+        shellFrames_ < 60 || shellFrames_ < editDemoAt_ + 3) {
+        return editDemoDrag_ < drags;
+    }
+    editDemoAt_ = shellFrames_;
+    ui::inspect::InspectModel& model = inspect_->model();
+    ui::kit::RowGesture& g = edit_->gesture();
+    const auto now = std::chrono::steady_clock::now();
+    switch (editDemoStage_) {
+    case 0: { // select something that has values
+        if (!model.summaryKnown() || model.tree().size() == 0) {
+            return true;
+        }
+        if (store_->workspace.project.selection.empty() || (edit_->rowsDrawn() == 0 && ++editDemoFrames_ > 40)) {
+            editDemoFrames_ = 0;
+            const std::size_t i = std::min(editDemoNode_++, model.tree().size() - 1);
+            store_->select({ui::SelectionRef{ui::SelectionRef::Kind::Node, model.tree().node(i).name}});
+            return true;
+        }
+        if (edit_->firstRowPath(editDemoDrag_).empty()) {
+            return true;
+        }
+        editDemoPath_ = edit_->firstRowPath(editDemoDrag_);
+        const ui::kit::RowFacts* facts = edit_->reader().facts(editDemoPath_);
+        if (facts == nullptr || facts->base.empty()) {
+            return true;
+        }
+        editDemoBase_ = facts->base;
+        editDemoBefore_ = edits_.history().undoSize();
+        const ui::session::Gate gate = ui::kit::rowEditGate(store_->availability);
+        if (!g.press(gate, "Set " + facts->label, editDemoPath_, editDemoBase_, now)) {
+            say = "the drag was refused: " + (g.notice(now) != nullptr ? *g.notice(now) : std::string("no reason given"));
+            editDemoDrag_ = drags;
+            return false;
+        }
+        editDemoFrames_ = 0;
+        editDemoStage_ = 1;
+        return true;
+    }
+    case 1: { // drag
+        std::vector<float> v = editDemoBase_;
+        const ui::kit::RowFacts* facts = edit_->reader().facts(editDemoPath_);
+        const float span = std::max(0.05f, std::abs(v.empty() ? 0.0f : v[0]) * 0.05f);
+        // Away from the nearer limit, so a value already at its maximum still moves.
+        const bool down = facts != nullptr && !v.empty() && v[0] + span * 6.0f > facts->hardMax;
+        for (float& c : v) {
+            c += (down ? -span : span) * static_cast<float>(editDemoFrames_ + 1);
+        }
+        if (facts != nullptr && facts->kind == "bool") {
+            v[0] = editDemoBase_[0] > 0.5f ? 0.0f : 1.0f;
+        }
+        g.drag(v);
+        if (++editDemoFrames_ >= 6) {
+            editDemoStage_ = 2;
+        }
+        return true;
+    }
+    default: { // release
+        const bool committed = g.release(now);
+        const std::size_t after = edits_.history().undoSize();
+        say = fmt::format("drag {} of '{}': {} history entr{} ({} -> {})", editDemoDrag_ + 1, editDemoPath_,
+                          after - std::min(after, editDemoBefore_), after - std::min(after, editDemoBefore_) == 1 ? "y" : "ies",
+                          editDemoBefore_, after);
+        if (!committed || after != editDemoBefore_ + 1) {
+            say += " -- NOT one entry per drag";
+            say = "FAILED: " + say;
+        }
+        ++editDemoDrag_;
+        editDemoStage_ = 0;
+        editDemoFrames_ = 0;
+        return editDemoDrag_ < drags;
+    }
+    }
+}
+
+// --capture-ui-open edit-demo:<tab>: two real drags, then the named bottom tab (history, problems, timeline...).
+void Application::serviceEditCapture() {
+    if (!options_.captureUi || options_.captureUiOpen.empty() || edit_ == nullptr) {
+        return;
+    }
+    for (const std::string& what : options_.captureUiOpen) {
+        if (!what.starts_with("edit-demo:")) {
+            continue;
+        }
+        const std::string tab = what.substr(10);
+        std::string say;
+        const bool more = stepEditGestures(2, say);
+        if (!say.empty()) {
+            log::info("edit-demo: {}", say);
+        }
+        if (!more) {
+            for (const auto t : {ui::workspace::EditTab::Timeline, ui::workspace::EditTab::Modulation, ui::workspace::EditTab::Audio,
+                                 ui::workspace::EditTab::History, ui::workspace::EditTab::Problems}) {
+                std::string name = ui::workspace::editTabName(t);
+                for (char& c : name) {
+                    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                }
+                if (name == tab && edit_->tab() != t && shellFrames_ % 20 == 0) {
+                    edit_->showTab(t);
+                }
+            }
+        }
     }
 }
 
@@ -2183,11 +2362,15 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     panel_->editor.readOnly = inspectReadOnly();
     if (inspect_ != nullptr) {
         inspect_->update(std::chrono::steady_clock::now());
+        if (edit_ != nullptr) {
+            edit_->update(std::chrono::steady_clock::now());
+        }
         serviceInspectCapture();
         if (render_ != nullptr) { // ADR-2398: every frame, so a queue goes on while the person is elsewhere
             render_->update(std::chrono::steady_clock::now());
             serviceRenderCapture();
         }
+        serviceEditCapture();
         host.find = [this](char prefix, const std::string& text) {
             inspect_->find(prefix, text, std::chrono::steady_clock::now());
         };
@@ -2269,6 +2452,10 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
             }
             if (id == ui::shell::WorkspaceId::Render && render_ != nullptr) { // ADR-2398 (E-11)
                 render_->draw(dockspace, rebuild);
+                return true;
+            }
+            if (id == ui::shell::WorkspaceId::Edit && edit_ != nullptr) { // ADR-2410 (E-2)
+                edit_->draw(dockspace, rebuild);
                 return true;
             }
             // ADR-2275 (A1): Overview.
@@ -5203,11 +5390,11 @@ void Application::setViewportPose(const CameraPose& pose) {
         comp->setEditorCamera(next);
         return;
     }
-    if (inspectReadOnly()) {
-        // ADR-2365: the film's camera is a project value, and Inspect writes nothing. Reached only while an output
-        // forces the canvas onto the film (ensureFreeCamera moved every other case to the editor viewpoint).
+    if (viewportKeepsFilm()) {
+        // ADR-2365: the film's camera is a project value, and Inspect and Edit's canvas never move it. Reached only while
+        // an output forces the canvas onto the film (ensureFreeCamera moved every other case to the editor viewpoint).
         if (panel_ != nullptr) {
-            panel_->setStatus("the canvas shows the film because an output is watching; Inspect does not move it");
+            panel_->setStatus("the canvas shows the film because an output is watching; looking around does not move it");
         }
         return;
     }
@@ -5240,14 +5427,14 @@ void Application::ensureFreeCamera(bool deliberate) {
     }
     // ADR-2365: Inspect never moves the film's camera. A gesture there while the canvas shows the film switches to the
     // editor viewpoint first, from the frame on screen; while an output forces the film, `setViewportPose` refuses.
-    if (inspectReadOnly()) {
+    if (viewportKeepsFilm()) {
         if (!viewportView_.showsFilm()) {
             return; // forced: setViewportPose refuses the move
         }
         viewportView_ = scene::ViewportView{scene::ViewportCamera::Editor, scene::kNoCamera};
         applyViewportView();
         if (panel_ != nullptr) {
-            panel_->setStatus("Inspect looks around from the editor viewpoint -- the film's camera is unchanged");
+            panel_->setStatus("Looking around from the editor viewpoint -- the film's camera is unchanged");
         }
         return;
     }
@@ -6534,6 +6721,7 @@ int Application::runLive() {
     }
     if (auto arms = parseUiScript(options_.uiScript)) {
         uiScript_ = UiScript(*arms);
+        bindGestureArm();
     }
     if (uiScript_.active()) {
         log::info("ui-script: '{}' driving the editor", options_.uiScript);
@@ -6655,6 +6843,7 @@ int Application::runLive() {
                 }
                 if (auto parsed = parseUiScript(spec.script)) {
                     uiScript_ = UiScript(*parsed);
+                    bindGestureArm();
                 }
                 if (auto* comp = engine_->composition()) {
                     comp->setLegacyProceduralGeneration(spec.legacyProcGen);

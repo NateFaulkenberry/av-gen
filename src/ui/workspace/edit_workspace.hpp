@@ -1,0 +1,171 @@
+#pragma once
+
+// The Edit workspace's frame (ADR-2410; plan Phase E, E-2): drawn into the shell's `ws/edit` dock tree.
+//
+//   ┌ Outline (Inspect's) ─┐┌ Viewport ── [Editor viewpoint ▾] [Frame] ── gizmo ───────┐┌ Inspector ───────────────────┐
+//   │ search · kinds       ││                                                          ││ name · kind                  │
+//   │ ▾ Objects            ││          Studio's canvas (Primary role)                  ││ ▾ Values                     │
+//   │ Lights · Cameras     ││                                                          ││  density  ▮▮▮▯▯ 0.42 ~0.51 ◆ ⇄ ↺│
+//   │ Environment          │└──────────────────────────────────────────────────────────┘│                              │
+//   │                      │┌ ▶ ■ ⏮ ⏭  0:42.10 / 3:51  ════●════════  loop  1x  vol ──┐│                              │
+//   └──────────────────────┘└──────────────────────────────────────────────────────────┘└──────────────────────────────┘
+//   ┌ [Timeline] [Modulation] [Audio] [History] [Problems] ─────────────────────────────────────────────────────────────┐
+//   └───────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+//
+// The frame is the host: it reuses Inspect's outline and the one selection, it holds the one row reader and the one row
+// gesture the property rows share (ui/kit/row_session.hpp), it draws the transport strip, and it hosts the bottom tabs.
+// The inspector's sections (node, light, environment, material, camera) and the Timeline, Modulation and Audio tabs
+// arrive in later pieces; until then the inspector lists the selection's own parameters as property rows, and those
+// tabs say where the work is done today.
+//
+// Every write is a Session call: a drag is one `GestureTransaction` (one history entry), a seek is
+// `sequencer.set_playhead`, a jump in History is the edit system's. The workspace never calls the engine itself except
+// through `EditHost`, which is Studio's own transport (play, pause, stop, loop, rate, volume).
+
+#include "app/edit_system.hpp"
+#include "ui/edit/history_model.hpp"
+#include "ui/edit/param_search.hpp"
+#include "ui/edit/problems_model.hpp"
+#include "ui/edit/transport_logic.hpp"
+#include "ui/editor_layout.hpp"
+#include "ui/inspect/inspect_workspace.hpp"
+#include "ui/kit/row_session.hpp"
+#include "ui/session/session_client.hpp"
+#include "ui/studio/store.hpp"
+
+#include <imgui.h>
+
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace avgen::ui::workspace {
+
+enum class EditTab : std::uint8_t { Timeline, Modulation, Audio, History, Problems };
+[[nodiscard]] const char* editTabName(EditTab tab);
+
+// What the workspace needs from Studio. All Studio-owned; none of it is a Session call.
+struct EditHost {
+    // The canvas, with `overlay` drawn over the image rectangle (the viewpoint menu, the frame buttons).
+    std::function<void(const std::function<bool(const CanvasRect&)>& overlay)> drawCanvas;
+    // Studio's own transport.
+    std::function<edit::TransportFacts()> transport;
+    std::function<void()> play;
+    std::function<void()> pause;
+    std::function<void()> stop;
+    std::function<void(bool)> setLoop;
+    std::function<void(double)> setRate;
+    std::function<void(float)> setVolume;
+    // The row menu and the history.
+    std::function<void(const std::string& text)> copy;
+    std::function<void(const std::string& parameterPath)> midiLearn;
+    std::function<bool()> midiAvailable;
+    std::function<std::size_t(std::size_t depth)> jumpTo; // EditSystem::jumpTo
+    // Where Edit cannot write yet: the Advanced workspace.
+    std::function<void()> openAdvanced;
+};
+
+class EditWorkspace {
+public:
+    EditWorkspace(session::SessionClient& client, studio::StudioStore& store, inspect::InspectWorkspace& inspect);
+
+    EditHost host;
+    // The one undo history and its saved marker (the person's and the assistant's edits share it).
+    app::EditSystem* edits = nullptr;
+
+    // Every frame, whichever workspace shows: reads for what is visible, a project change forgets the last project's.
+    void update(std::chrono::steady_clock::time_point now);
+    // The workspace body.
+    void draw(ImGuiID dockspace, bool rebuildLayout);
+
+    // Brings a bottom tab to the front.
+    void showTab(EditTab tab) { tabWanted_ = tab; }
+    [[nodiscard]] EditTab tab() const { return tab_; }
+    // The `document.patch` findings (an applied or dry-run patch): shown in Problems until the next Validate.
+    void notePatchFindings(const nlohmann::json& findings) { (void)problems_.setPatch(findings); }
+    // Runs Validate now (the button's call). False when its gate refuses it.
+    bool validate();
+
+    [[nodiscard]] edit::ProblemsModel& problems() { return problems_; }
+    [[nodiscard]] kit::RowGesture& gesture() { return gesture_; }
+    [[nodiscard]] kit::RowReader& reader() { return reader_; }
+    // For the gate log and a capture: what the last frame drew.
+    [[nodiscard]] std::size_t rowsDrawn() const { return drawnRows_.size(); }
+    // The nth property row of the last frame (a capture or a script drags it), or empty.
+    [[nodiscard]] std::string firstRowPath(int n) const {
+        return n >= 0 && static_cast<std::size_t>(n) < drawnRows_.size() ? drawnRows_[static_cast<std::size_t>(n)] : std::string{};
+    }
+    [[nodiscard]] std::size_t historyRows() const { return history_.rows.size(); }
+
+private:
+    void buildLayout(ImGuiID dockspace);
+    void drawInspector();
+    void drawValueRows();
+    void drawTransport();
+    void drawBottomTab(EditTab tab);
+    void drawHistory();
+    void drawProblems();
+    void drawNotYet(const char* what, const char* where);
+    void applyRowAction(kit::RowAction action, const std::string& path);
+    void goTo(const edit::Problem& problem);
+    void readRoutes();
+    void readOpenedWarnings();
+    void refreshHistory();
+    void seek(double seconds);
+    void aimSearch();
+    [[nodiscard]] edit::PointerContext pointerContext() const;
+    [[nodiscard]] edit::CheckedAt checkedAt() const;
+
+    session::SessionClient* client_;
+    studio::StudioStore* store_;
+    inspect::InspectWorkspace* inspect_;
+
+    kit::RowReader reader_;
+    kit::RowGesture gesture_;
+    edit::ParamSearch search_;
+    edit::ProblemsModel problems_;
+    std::vector<std::string> drawnRows_;
+    std::string focusPath_;      // a parameter Go to or a search opened: shown first
+    std::string searchedFor_;    // what the inspector's parameter feed is aimed at
+    std::uint64_t generation_ = 0;
+
+    // routes (modulation.list)
+    const nlohmann::json* routesFrom_ = nullptr;
+    std::optional<session::RevisionKey> routesKey_;
+    // the open project's warnings (project.get_state)
+    const nlohmann::json* warningsFrom_ = nullptr;
+    std::uint64_t warningsGeneration_ = 0;
+
+    // bottom tabs
+    EditTab tab_ = EditTab::Timeline;
+    std::optional<EditTab> tabWanted_;
+    std::string modulationFocus_; // "Show in Modulation": the path the tab was asked to show
+
+    // history
+    edit::HistoryView history_;
+    std::uint64_t historyRevision_ = ~std::uint64_t{0};
+    std::optional<std::uint64_t> historySaved_;
+    std::string historyNote_;
+
+    // problems
+    session::CallHandle validateCall_;
+    std::string goToNote_;
+
+    // transport
+    edit::SeekCoalescer seeks_;
+    session::CallHandle seekCall_;
+    bool scrubbing_ = false;
+    double scrubSeconds_ = 0.0;
+    std::string transportNote_;
+    session::CallHandle keyCall_;
+    std::string rowNote_;
+
+    std::chrono::steady_clock::time_point now_{};
+};
+
+} // namespace avgen::ui::workspace
