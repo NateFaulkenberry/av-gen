@@ -65,8 +65,8 @@ TEST_CASE("every heavy feature on a live renderer declares a valid Draft treatme
     rendering::SceneRenderer r(*ctx, shaders);
     REQUIRE(r.init().has_value());
     const auto decls = r.draftDeclarations();
-    // the Environments first (one each: a new one cannot compile without its declaration), then the five others
-    REQUIRE(decls.size() == r.environments().size() + 5);
+    // the Environments first (one each: a new one cannot compile without its declaration), then the six others (volume, volumetricLight, shadows, motionBlurDof, crowd, city)
+    REQUIRE(decls.size() == r.environments().size() + 6);
     std::set<std::string> ids;
     for (std::size_t i = 0; i < decls.size(); ++i) {
         INFO("declaration " << i << ": " << std::string(decls[i].feature));

@@ -7,8 +7,7 @@
 - Code: `src/rendering/procedural_renderer.{hpp,cpp}` (`draftDeclaration`, `setDraftCity`, the decision in `update`);
   `src/rendering/visibility.{hpp,cpp}` (`draftCityLevel` and the three thresholds); `src/rendering/render_quality.hpp`
   (`QualitySettings::cityDraft`); `src/rendering/scene_renderer.cpp` (`applyDraftCeilings`, the declaration list and the
-  state rows); `src/rendering/quality_policy.hpp` (the offline promise); `src/scene/procedural.cpp` (the chain memo's
-  bound).
+  state rows); `src/rendering/quality_policy.hpp` (the offline promise).
 - Tests: `tests/unit/test_visibility_culling.cpp`, `tests/unit/test_cloud_live_quality.cpp` and
   `tests/rendering/test_draft_view_gpu.cpp` (`[adr2421]`).
 
@@ -53,7 +52,7 @@ left direct.
    indirect draw, no readback, the same pipelines, the same bind groups. What changes is the triangle count and the
    number of draws.
 7. **Load.** The chains the first Draft frame needs are built on the worker threads at once (ADR-1814's prefetch,
-   extended to the Draft city's objects, each mesh once), and the chain memo holds 1,024 chains rather than 256.
+   extended to the Draft city's objects, each mesh once), (the chain memo's bound is left at 256: a Full frame must not depend on it, and a chain it evicted is rebuilt on demand).
 8. **Not done.** The plan's static batching of unlike meshes into shared buffers, and the HLOD impostor cards for far
    blocks, are not built. The spike's evidence was that batching saves CPU only, and the level-2 mesh already reduces a
    far block to 12% of its triangles. Each is a piece of work of its own, with the data in `build.py`, and the
