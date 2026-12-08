@@ -45,6 +45,7 @@
 #include "ui/editor_layout.hpp"
 #include "ui/output_preview.hpp"
 #include "ui/unsaved_changes.hpp"
+#include "ui/edit/gizmo_session.hpp"
 #include "ui/session/api_level.hpp"
 #include "ui/session/info_poller.hpp"
 #include "ui/session/job_feed.hpp"
@@ -784,6 +785,9 @@ private:
     std::unique_ptr<ui::session::InfoPoller> operatorPoller_;
     ui::session::JobFeed jobFeed_;
     std::unique_ptr<ui::studio::StudioStore> store_;
+    // ADR-2423 (E-4): the viewport gizmo's Session half, on the operator's client, bound to the one world editor, so
+    // Edit's and Advanced's gizmos are one write path. Destroyed before the client it calls through.
+    std::unique_ptr<ui::edit::GizmoSession> gizmoSession_;
     ui::session::ApiLevelCheck apiLevel_;
     // ---- the Studio shell (ADR-2293/2294): menus, bars, workspaces, palette, and the command registry they bind ----
     ui::shell::CommandRegistry commands_;
