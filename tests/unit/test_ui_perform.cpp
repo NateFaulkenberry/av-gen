@@ -688,6 +688,54 @@ TEST_CASE("The rung choice is Auto, then the five levels, and round-trips", "[ui
     }
 }
 
+TEST_CASE("Headroom is the tighter margin, shows a negative value, and is green only when real",
+          "[ui][perform][f5][adr2407]") {
+    st::PerformMonitor m;
+    m.beginShow(0, 0.0);
+    auto in = frameIn(16.7);
+    in.rung.available = true;
+    in.rung.level = "High";
+    in.rung.automatic = true;
+    in.rung.budgetMs = 14.7;
+    in.rung.gpuMs = 15.4;                      // over the GPU budget
+    in.medianFrameMs = 1000.0 / 60.0;          // a display-capped frame: the frame margin reads exactly zero
+    m.update(in, 0.1);
+    auto v = m.view();
+    REQUIRE(v.headroomMs.has_value());
+    CHECK(*v.headroomMs == Approx(-0.7).margin(1e-9));
+    CHECK(v.headroom == "over by 0.7 ms");
+    CHECK(v.headroomTone == st::Tone::Warn);
+
+    // Inside the GPU budget but with no real margin: neither green nor an alarm.
+    in.rung.gpuMs = 14.6;
+    m.update(in, 0.2);
+    v = m.view();
+    CHECK(v.headroomTone == st::Tone::Normal);
+    CHECK(v.headroom == "headroom +0.0 ms"); // the frame margin is the tighter one
+
+    // A real margin is green.
+    in.rung.gpuMs = 10.0;
+    in.medianFrameMs = 13.0;
+    m.update(in, 0.3);
+    v = m.view();
+    CHECK(v.headroomTone == st::Tone::Good);
+    CHECK(v.headroom == "headroom +3.7 ms");
+
+    // Paced: the GPU span is never a margin (ADR-1362); only the frame's counts.
+    in.rung.paced = true;
+    in.rung.gpuMs = 99.0;
+    m.update(in, 0.4);
+    CHECK(m.view().headroomTone == st::Tone::Good);
+
+    // No GPU timing, no median: nothing to say.
+    st::PerformMonitor fresh;
+    auto none = frameIn(0.0);
+    none.gpuFrameMs = -1.0;
+    none.medianFrameMs = -1.0;
+    fresh.update(none, 0.0);
+    CHECK(fresh.view().headroom == "headroom --");
+}
+
 TEST_CASE("The monitor reads the frame, the GPU against its budget, and the headroom", "[ui][perform][f5][adr2407]") {
     st::PerformMonitor m;
     m.beginShow(0, 0.0);
@@ -715,7 +763,7 @@ TEST_CASE("The monitor reads the frame, the GPU against its budget, and the head
     v = m.view();
     CHECK(v.gpuTone == st::Tone::Warn);
     CHECK(v.headroomTone == st::Tone::Warn);
-    CHECK(v.headroom.starts_with("headroom -"));
+    CHECK(v.headroom == "over by 1.3 ms");
     in.rung.paced = true;
     m.update(in, 0.3);
     CHECK(m.view().gpuTone == st::Tone::Normal);
