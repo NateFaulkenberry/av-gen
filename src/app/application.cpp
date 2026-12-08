@@ -1458,6 +1458,9 @@ Application::~Application() {
     saveMidiRig(true); // ADR-1705: an edit made in the last second
     // ADR-2268: the operator's client first (its runner thread is joined; a call still queued is withdrawn), then its
     // session (an open gesture is rolled back while the host queue still runs), all before the control plane.
+    perform_.reset(); // ADR-2416: it calls through the operator's client
+    performerPort_.reset();
+    performController_.reset();
     render_.reset();  // ADR-2398: likewise
     edit_.reset();    // ADR-2410: it holds the inspect workspace and calls through the operator's client
     inspect_.reset(); // ADR-2365: it calls through the operator's client
@@ -1780,11 +1783,11 @@ void Application::initStudioShell() {
     initInspectWorkspace();
     initRenderWorkspace();
     initEditWorkspace();
+    initPerformWorkspace();
     commands_.rebind(ui::shell::cmd::kGoTo, [this] { shell_.openPalette(); });
     commands_.rebind(ui::shell::cmd::kNotifications, [this] { shell_.toggleNotifications(); });
     commands_.rebind(ui::shell::cmd::kResetWorkspace, [this] { shell_.resetWorkspace(); });
     commands_.rebind(ui::shell::cmd::kSettings, [this] { shell_.openSettings(); });
-    // Perform is declared and unbound until Phase F: the menu, the bar and the palette show it disabled, with why.
     // The command line's workspace, for the first project to open (and scratch work in Advanced with none).
     std::string start = options_.startWorkspace;
     if (start.empty() && !options_.captureUiPanels.empty()) {
@@ -1859,6 +1862,76 @@ void Application::initInspectWorkspace() {
     h.notesToolbar = [this] { create_->notes().drawToolbar(); };
     h.notesOverlay = [this](const ui::CanvasRect& image) { return create_->notes().drawViewport(image); };
     h.canvasPixels = [this] { return std::pair<int, int>{static_cast<int>(renderWidth_), static_cast<int>(renderHeight_)}; };
+}
+
+// ---- the Perform workspace (ADR-2416; plan Phase F, F-3) ---------------------------------------------------------------
+
+void Application::initPerformWorkspace() {
+    if (operatorClient_ == nullptr || store_ == nullptr || panel_ == nullptr || host_ == nullptr) {
+        return;
+    }
+    performController_ = std::make_unique<PerformController>(host_->local(), *store_);
+    performerPort_ = std::make_unique<ui::studio::EnginePerformerPort>(
+        *engine_, [this](float v) {
+            settings_.live.smoothing = v;
+            saveSettings();
+        });
+    perform_ = std::make_unique<ui::workspace::PerformWorkspace>(*operatorClient_, *store_, *performController_,
+                                                                 *performerPort_);
+    ui::workspace::PerformHost& h = perform_->host;
+    h.modals = &shell_.modals();
+    h.stopTask = [this](bool keep) { return ai_ != nullptr && ai_->stopCurrentTask(keep); };
+    h.monitorInputs = [this] { return performMonitorInputs(); };
+    h.setRung = [this](std::size_t choice) {
+        settings_.liveQualityPinned = ui::studio::rungFromChoice(choice);
+        saveSettings(); // serviceLiveQuality applies it on the next frame
+    };
+    h.noteKept = [this] { engine_->noteAuthoredWriteWithoutUndo(); };
+    h.land = [this](const ui::shell::LandingContext& ctx) { return shell_.landing.land(ctx); };
+    commands_.rebind(ui::shell::cmd::kPerform, [this] { perform_->requestGoLive(); });
+}
+
+ui::studio::MonitorInputs Application::performMonitorInputs() {
+    ui::studio::MonitorInputs in;
+    const auto& q = panel_->liveQuality;
+    in.frameIntervalMs = performFrameMs_;
+    in.gpuFrameMs = performGpuMs_;
+    in.cpuFrameMs = performCpuMs_;
+    in.targetFps = q.targetFps;
+    in.frameBudgetMs = q.targetFrameMs;
+    in.medianFrameMs = panel_->perfInsight.medianFrameMs;
+    in.controllerMissedDeadlines = autoResolution_.stats().missedDeadlines;
+    in.rung.available = q.available;
+    in.rung.automatic = q.automatic;
+    in.rung.level = q.level;
+    in.rung.budgetMs = q.budgetMs;
+    in.rung.gpuMs = q.gpuMs;
+    in.rung.cpuMs = q.cpuMs;
+    in.rung.paced = q.paced;
+    in.rung.recentMisses = q.recentMisses;
+    in.rung.atBottom = q.atBottom;
+    in.rung.unsustainable = q.unsustainable;
+    in.rung.fromCommandLine = q.qualityFromCommandLine;
+    in.rung.lastDrop = q.lastDrop;
+    auto& hub = engine_->control();
+    const auto hubStatus = hub.status();
+    const auto live = engine_->liveSonicStatus();
+    in.live.midiOpen = hubStatus.midiOpen;
+    in.live.midiSource = hub.map().midiFilter == "*" ? std::string() : hub.map().midiFilter;
+    in.live.midiSources = hubStatus.midiSources.size();
+    in.live.midiReceiving = live.midiReceiving;
+    in.live.midiMessages = hubStatus.midi.messages;
+    in.live.oscOpen = hubStatus.oscOpen;
+    in.live.oscPort = hubStatus.oscPort;
+    in.live.oscMessages = hubStatus.osc.messages;
+    in.live.audioOpen = engine_->liveSonic();
+    in.live.audioDevice = settings_.live.audioInput;
+    in.live.audioReceiving = live.audioReceiving;
+    in.live.audioLevelDb = live.audioLevelDb;
+    in.live.audioDropped = live.audioDropped;
+    in.live.midiToFrameMs = live.midiToFrameMs;
+    in.live.snapshotToFrameMs = live.snapshotToFrameMs;
+    return in;
 }
 
 // ---- the Render workspace (ADR-2398; plan E-11) ----------------------------------------------------------------------
@@ -2330,7 +2403,7 @@ ui::shell::ShellHost Application::shellHost() {
     host.store = store_.get();
     host.commands = &commands_;
     host.now = std::chrono::steady_clock::now();
-    host.gates.showActive = store_ != nullptr && store_->show.active;
+    host.gates.showActive = store_ != nullptr && (store_->show.active || store_->show.performanceMode);
     if (store_ != nullptr) {
         ui::studio::StudioStore* store = store_.get();
         host.gates.toolGate = [store](const ui::session::ToolId& t) { return store->availability.gate(t); };
@@ -2343,6 +2416,12 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
         return;
     }
     ui::shell::ShellHost host = shellHost();
+    performFrameMs_ = stats.frameIntervalMs;
+    performGpuMs_ = stats.gpuFrameMs;
+    performCpuMs_ = stats.cpuFrameMs;
+    if (perform_ != nullptr) {
+        perform_->update(host.now, stats.frameIntervalMs / 1000.0); // every frame: the show follows the host's mode
+    }
     serviceClaudeAccounts();
     if (claudeAccounts_ != nullptr) {
         host.accountMenu = ui::shell::accountMenuFrom(*claudeAccounts_, store_->prefs.manualOnly);
@@ -2458,6 +2537,10 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
                 edit_->draw(dockspace, rebuild);
                 return true;
             }
+            if (id == ui::shell::WorkspaceId::Perform && perform_ != nullptr) { // ADR-2416 (F-3)
+                perform_->draw(dockspace);
+                return true;
+            }
             // ADR-2275 (A1): Overview.
             return projectUi_ != nullptr && ui::studio::drawProjectWorkspace(*projectUi_, *store_, projectSurfaces_,
                                                                              projectSurfaceHost(), id, dockspace);
@@ -2527,6 +2610,9 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     facts.playing = snapshot.playing();
     facts.message = panel_->statusMessage();
     shell_.draw(host, facts);
+    if (perform_ != nullptr) {
+        perform_->drawSheets(); // the Go-live sheet and the end-of-show question; never over Perform itself
+    }
 }
 
 // ADR-2272: the project experience on the operator session. Its flows call the engine only through `operatorClient_`;
@@ -5810,8 +5896,11 @@ void Application::handleInputEvent(const SDL_Event& event) {
             float pointerY = 0.0f;
             const bool positional = eventPointer(event, pointerX, pointerY);
             const bool inside = !positional || canvas_.contains(pointerX, pointerY);
-            if (ui::viewportOwnsPointer(canvas_.hovered, inside,
-                                        viewportGesture_ != ViewportGesture::None)) {
+            // ADR-2416 (F-3): in Perform nothing reaches the editor: no tool keys, no picks, no transport keys. The
+            // registry's live-safe chords (below) are the only shortcuts, and Escape is bound to nothing.
+            const bool inPerform = store_ != nullptr && store_->workspace.current == ui::shell::WorkspaceId::Perform;
+            if (!inPerform && ui::viewportOwnsPointer(canvas_.hovered, inside,
+                                                      viewportGesture_ != ViewportGesture::None)) {
                 handleViewportEvent(event);
             }
             // Not `wantsKeyboard`. With `NavEnableKeyboard` set, Dear ImGui reports that it wants
@@ -5834,6 +5923,10 @@ void Application::handleInputEvent(const SDL_Event& event) {
                         return;
                     }
                 }
+            }
+            if (inPerform && (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) &&
+                !imgui_->wantsTextInput() && !imgui_->itemActive()) {
+                return;
             }
             if (event.type == SDL_EVENT_KEY_DOWN && !imgui_->wantsTextInput() &&
                 !imgui_->itemActive() && handleEditorShortcut(event)) {

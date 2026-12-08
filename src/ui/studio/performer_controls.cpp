@@ -143,6 +143,12 @@ bool EnginePerformerPort::write(PerformerControl id, double value) {
         return false;
     }
     const double linear = id == PerformerControl::Gain ? gainDbToLinear(value) : value;
+    if (quiet) {
+        // ADR-2416: a ride during a show does not mark the project unsaved; the show's end asks what to keep.
+        const float before = p->baseComponent(0);
+        p->setBaseComponent(0, static_cast<float>(linear));
+        return p->baseComponent(0) != before;
+    }
     return engine_->setAuthoredBaseWithoutUndo(*p, 0, static_cast<float>(linear));
 }
 

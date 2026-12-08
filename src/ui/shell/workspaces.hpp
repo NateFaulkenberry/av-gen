@@ -8,7 +8,8 @@
 //     one open project. Switching one changes only Studio's panels and the viewport's role: no engine call, no undo,
 //     one frame. Each has its own dock tree (`dockspace`), kept alive while another is shown.
 //   - PERFORM is a mode: entering it turns on the engine's performance mode, which makes a show. It is in the
-//     registry so the switcher and the palette can name it, and it is DISABLED until Phase F builds it.
+//     registry so the switcher and the palette can name it. Entering it goes through the Go-live gate; it is left only by
+//     turning performance mode off (ADR-2416), so no other workspace change is accepted while it is on.
 //
 // Landing (which workspace a project opens in) is A1's rule. The shell asks `LandingRules`; the default below is
 // plan section 3's, and A1 installs its own with `setRule`.
@@ -67,7 +68,6 @@ struct WorkspaceContext {
     bool projectOpen = false;
     bool showActive = false;
     bool manualOnly = false;      // agents off (Settings): Create leaves the bar
-    bool performAvailable = false; // Phase F
 };
 struct WorkspaceAvailability {
     bool visible = true;

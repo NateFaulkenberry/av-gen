@@ -59,6 +59,8 @@
 #include "ui/shell/shell.hpp"
 #include "ui/shell/usage_meter_logic.hpp"
 #include "ui/workspace/create_workspace.hpp"
+#include "app/live_mode.hpp"
+#include "ui/workspace/perform_workspace.hpp"
 #include "ui/workspace/render_workspace.hpp"
 #include "ui/inspect/inspect_workspace.hpp"
 #include "ui/workspace/edit_workspace.hpp"
@@ -797,6 +799,14 @@ private:
     // ADR-2398 (E-11): the Render workspace, on the operator's client. Reset before the client it calls through.
     std::unique_ptr<ui::workspace::RenderWorkspace> render_;
     void initRenderWorkspace();
+    // ADR-2416 (F-3): the Perform workspace: the controller is the only caller of setPerformanceMode, the port the
+    // performer's controls write through (quiet during a show). Reset before the client the workspace calls through.
+    std::unique_ptr<app::PerformController> performController_;
+    std::unique_ptr<ui::studio::EnginePerformerPort> performerPort_;
+    std::unique_ptr<ui::workspace::PerformWorkspace> perform_;
+    double performFrameMs_ = 0.0, performGpuMs_ = -1.0, performCpuMs_ = 0.0;
+    void initPerformWorkspace();
+    [[nodiscard]] ui::studio::MonitorInputs performMonitorInputs();
     void serviceRenderCapture(); // --capture-ui-open render-start:<start>:<end>
     // ADR-2410 (Phase E, E-2): the Edit workspace's frame, on the same client. Reset before the client it calls through.
     std::unique_ptr<ui::workspace::EditWorkspace> edit_;

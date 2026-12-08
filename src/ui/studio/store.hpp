@@ -232,7 +232,8 @@ public:
     void clearNotifications();
 
     // Workspace. `setWorkspace` refuses Home while a project is open and a project workspace while none is, and
-    // remembers the project's last workspace (prefs). Entering Perform records where to come back to.
+    // remembers the project's last workspace (prefs). Entering Perform records where to come back to; leaving it is
+    // refused while performance mode is on (the Perform controller turns it off first).
     bool setWorkspace(shell::WorkspaceId id);
     // Scratch mode (see WorkspaceSlice::scratch). Turning it off while no project is open returns Home.
     void setScratch(bool on);
