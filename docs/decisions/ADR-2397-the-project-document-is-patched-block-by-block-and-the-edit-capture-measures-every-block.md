@@ -67,3 +67,10 @@ list, so a Session edit to stems, feeds or `live` was not undoable and Optimize 
 - An unsaved project resolves file references against the process's folder, as `projectBlockDir` says; a saved one against its own.
 - Cost: `captureDocument` and `EditCapture::begin` now also write the block JSON (stems and clips ride the project's size+mtime
   hash cache).
+
+## Amendment (ADR-2414): a failed audio load keeps the arrangement
+
+`Engine::loadAudio` replaced the arrangement before decoding, and a file that did not decode left its clip in it. Since this
+ADR put the arrangement in the snapshot (`projectBlocks.audio`), the project then named the refused file, and the file check
+of a rollback ("a file the project names, as restored, is never deleted") kept the copy `asset.import_audio` made. A failed
+load now puts the previous arrangement back, so the document names nothing it could not decode.

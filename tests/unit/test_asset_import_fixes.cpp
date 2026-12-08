@@ -335,4 +335,11 @@ TEST_CASE("audio the engine cannot decode (Ogg, M4A) is not offered, and is refu
         CHECK(rig.snapshot() == before);
         CHECK_FALSE(fs::exists(rig.project / "audio" / "tone.m4a"));
     }
+    SECTION("a file that does not decode leaves the audio arrangement as it was (ADR-2414)") {
+        const auto clipsBefore = rig.engine.projectBlock("audio");
+        const auto r = rig.s->call("asset.import_audio", json{{"file", (rig.read / "tone.m4a").string()}});
+        CHECK(code(r) == "UNSUPPORTED");
+        CHECK(rig.engine.projectBlock("audio") == clipsBefore);
+        CHECK(rig.engine.audioPath().empty());
+    }
 }

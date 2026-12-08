@@ -2723,10 +2723,20 @@ Result<double> Engine::loadAudio(const std::filesystem::path& path) {
     // is only safe because a one-clip mix is bit-identical to the file (ADR-103, and the test that
     // says so); it is worth it because there is then one audio path rather than two that agree most
     // of the time.
+    // ADR-2414: a file that does not decode leaves the arrangement as it was. The arrangement is project state
+    // (`projectBlocks.audio` since ADR-2397), so a failed load that kept the clip would make the project name the
+    // file, and a rollback would keep the copy it should delete.
+    const std::vector<audio::AudioClip> previousClips = audioClips_;
+    const auto restorePrevious = [&] {
+        audioClips_ = previousClips;
+        (void)rebuildAudio();
+    };
     if (auto r = setAudioClips({audio::AudioClip{.file = path}}); !r) {
+        restorePrevious();
         return std::unexpected(r.error());
     }
     if (!audioFile_) {
+        restorePrevious();
         return fail("'{}' decoded to no audio", path.filename().string());
     }
     audioPath_ = path;
