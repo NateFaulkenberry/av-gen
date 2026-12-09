@@ -125,12 +125,19 @@ asked for a cheaper pass that keeps the guarantee (a range equals the render fro
   full update (the measurement arm).
 - The fallback is per range render, not per system: if any system needs the full update, the whole pass is the full update.
 
-Measured on Neon Dreams (1920x1080, a one-frame range, the new pass's own time; the full update's in brackets):
+Measured on Neon Dreams, on the final tree (1920x1080, a one-frame range, two runs each). "Pass" is the spawn pass's own time; "wall" is the
+whole render of that one frame. Wall before is main with the settle fix and without R5 (the first gate's numbers).
 
-| Range at | Drivers-only pass | Full update |
-|---|---|---|
-| 20.0 s | 0.72 s | 18.0 s |
-| 32.5 s | 1.82 s | 51.5 s |
-| 58.97 s | 1.95 s | 38.9 s |
+| Range at | Pass: drivers-only | Pass: full update | Wall before R5 | Wall after (drivers-only) |
+|---|---|---|---|---|
+| 20.0 s | 0.22-0.26 s | 5.4-6.6 s | 47-56 s | 47-73 s |
+| 32.5 s | 0.58 s | 15.4-15.5 s | 35-38 s | 35.3-35.6 s |
+| 58.97 s | 1.19 s | 30.3-32.2 s | 39 s | 39.8 s |
 
-The spawn counts the two passes leave (4,528, 26,850 and 67,017) and the rendered frame's md5 are identical in all three ranges.
+The two passes leave the same spawn counts (4,528, 26,850 and 67,017) and the same rendered frame, byte for byte, in every range, so the cost of the
+range-start pass is now within the run-to-run spread of a range render (the 47 and 73 s at 20 s are the same render under different machine load).
+The first build's figure above (34 s at 59 s) is the full-update column.
+
+What a range equals the render from 0 for, on the final tree, byte for byte: Cel Dream (10 s to 12 s), the Particle VFX Lab, the Astral Forge latent
+entity and the rain scene. Neon Dreams' pixels differ from its full render by at most one level in 0.02 to 0.2 percent of the pixels, the cloud history's
+convergence ADR-2235 documents; the spawn ring itself is the same (the S tests).
