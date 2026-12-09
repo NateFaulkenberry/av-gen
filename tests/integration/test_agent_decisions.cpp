@@ -10,6 +10,7 @@
 //   - Stop works from every hold; every closed decision is a record.
 
 #include "ai/control_plane.hpp"
+#include "support/destructive_probe.hpp"
 #include "api/session.hpp"
 #include "app/ai_edit_sink.hpp"
 #include "app/edit_system.hpp"
@@ -54,6 +55,7 @@ api::SessionOptions optionsWithRoots(const fs::path& dir) {
     api::SessionOptions o = ai::studioSessionOptions();
     o.permissions.readRoots = {dir};
     o.permissions.writeRoots = {dir};
+    o.extraTools.push_back(testsupport::destructiveProbeTool()); // ADR-2431: no catalogue tool is destructive and not undoable
     return o;
 }
 
@@ -486,14 +488,14 @@ TEST_CASE("A file that exists is a yes or no: replace it, or leave it", "[integr
 
 TEST_CASE("A destructive tool the transaction cannot undo is asked before it runs", "[integration][ai][claude][u4]") {
     Rig r("confirm");
-    r.rig.script({fake::Turn{"Removing it.", {fake::Call{"c1", "audio.remove_stem", json{{"key", "drums"}}}}},
+    r.rig.script({fake::Turn{"Removing it.", {fake::Call{"c1", "test.discard_work", json::object()}}},
                   fake::Turn{"Dealt with."}});
-    auto task = r.plane.submit("remove the drums stem");
+    auto task = r.plane.submit("discard the work");
     REQUIRE(r.runUntil(task, ai::TaskState::Held));
     const auto decision = r.plane.pendingDecision();
     REQUIRE(decision);
     CHECK(decision->kind == ai::DecisionKind::YesNo);
-    CHECK(decision->tool == "audio.remove_stem");
+    CHECK(decision->tool == "test.discard_work");
     CHECK(decision->defaultOption == "no");
     CHECK(r.errorOf("c1").empty()); // it has not run
     SECTION("no") {
@@ -506,7 +508,7 @@ TEST_CASE("A destructive tool the transaction cannot undo is asked before it run
     SECTION("yes: the tool runs and answers as it always does") {
         REQUIRE(r.plane.answerDecision(decision->id, "yes"));
         REQUIRE(r.runUntil(task, ai::TaskState::Completed));
-        CHECK(r.errorOf("c1").value("code", "") == "NOT_FOUND"); // there is no such stem; the point is that it ran
+        CHECK(r.errorOf("c1").empty()); // it ran
     }
 }
 

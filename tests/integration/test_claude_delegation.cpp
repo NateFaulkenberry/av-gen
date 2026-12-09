@@ -12,6 +12,7 @@
 //   - a usage limit inside a subagent is a pause, and the concurrency cap refuses an agent over it.
 
 #include "ai/control_plane.hpp"
+#include "support/destructive_probe.hpp"
 #include "api/session.hpp"
 #include "app/ai_edit_sink.hpp"
 #include "app/edit_system.hpp"
@@ -48,6 +49,7 @@ api::SessionOptions optionsWithRoots(const fs::path& dir) {
     api::SessionOptions o = ai::studioSessionOptions();
     o.permissions.readRoots = {dir};
     o.permissions.writeRoots = {dir};
+    o.extraTools.push_back(testsupport::destructiveProbeTool()); // ADR-2431: no catalogue tool is destructive and not undoable
     return o;
 }
 
@@ -316,7 +318,7 @@ TEST_CASE("One decision holds the whole task, reads go on, and Stop mid-art ends
         delegate("Engine builds, art studies.",
                  json::array({delegation("toolu_E", "engine",
                                          json::array({call("toolu_e1", "scene.create_node", json{{"name", "boulder"}, {"kind", "group"}}),
-                                                      call("toolu_e2", "audio.remove_stem", json{{"key", "drums"}})})),
+                                                      call("toolu_e2", "test.discard_work", json::object())})),
                               // The art agent is mid-work: its one call is a long way off.
                               delegation("toolu_A", "art",
                                          json::array({call("toolu_a1", "parameter.get",
@@ -328,7 +330,7 @@ TEST_CASE("One decision holds the whole task, reads go on, and Stop mid-art ends
     REQUIRE(r.runUntil(task, ai::TaskState::Held));
     const auto decision = r.plane.pendingDecision();
     REQUIRE(decision);
-    CHECK(decision->tool == "audio.remove_stem");
+    CHECK(decision->tool == "test.discard_work");
 
     // session.info.assistant.agents: the orchestrator, then each role; the held task holds them all.
     const json info = r.plane.assistantInfo();
