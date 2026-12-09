@@ -128,6 +128,11 @@ EditWorkspace::EditWorkspace(session::SessionClient& client, studio::StudioStore
 
 EditWorkspace::~EditWorkspace() = default;
 
+void EditWorkspace::showTimelineList(const std::string& name) {
+    ensureTabs();
+    timeline_->showList(name);
+}
+
 void EditWorkspace::ensureTabs() {
     if (audio_ != nullptr) {
         return;

@@ -92,6 +92,8 @@ public:
     // Brings a bottom tab to the front.
     void showTab(EditTab tab) { tabWanted_ = tab; }
     [[nodiscard]] EditTab tab() const { return tab_; }
+    // Brings one of the Timeline tab's lists to the front ("shots", "markers", "keys"): a capture asks.
+    void showTimelineList(const std::string& name);
     // The `document.patch` findings (an applied or dry-run patch): shown in Problems until the next Validate.
     void notePatchFindings(const nlohmann::json& findings) { (void)problems_.setPatch(findings); }
     // Runs Validate now (the button's call). False when its gate refuses it.

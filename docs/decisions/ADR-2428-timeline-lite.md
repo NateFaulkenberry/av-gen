@@ -37,6 +37,9 @@ edit and could not patch the `sequence` block. ADR-2408 and ADR-2397 landed both
    `transaction.begin`); `sequencer.move_key`, `sequencer.delete_key` and `sequencer.set_playhead` are `never`, the adds are
    `paused`. Disabled controls carry `liveShowWhy`. No table of refusals is kept here.
 
+6. **Captures.** `--capture-ui-open edit-tab:<tab>` shows a bottom tab with no demo drags first (a project with no nodes cannot
+   run the drag demo), and `edit-timeline:<shots|markers|keys>` brings one of the Timeline's lists forward.
+
 ## Not done here
 
 - Dragging a key or a shot on the ruler (the ruler seeks only); tangents and interpolation edits; overlays and actors; a
