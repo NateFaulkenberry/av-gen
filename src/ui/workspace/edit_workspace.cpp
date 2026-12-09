@@ -2,6 +2,8 @@
 
 #include "core/log.hpp"
 #include "ui/inspect/selection_logic.hpp"
+#include "ui/workspace/edit_audio_tab.hpp"
+#include "ui/workspace/edit_timeline_tab.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
 #include "ui/kit/property_row.hpp"
@@ -124,6 +126,33 @@ EditWorkspace::EditWorkspace(session::SessionClient& client, studio::StudioStore
     : client_(&client), store_(&store), inspect_(&inspect), reader_(client), gesture_(client),
       search_(inspect.model().cache()) {}
 
+EditWorkspace::~EditWorkspace() = default;
+
+void EditWorkspace::ensureTabs() {
+    if (audio_ != nullptr) {
+        return;
+    }
+    TabEnv env;
+    env.client = client_;
+    env.store = store_;
+    env.cache = &inspect_->model().cache();
+    env.seek = [this](double seconds) { seek(seconds); };
+    env.playhead = [this] { return host.transport ? host.transport().position : 0.0; };
+    env.pickAudioFile = [this](std::function<void(std::string)> done) {
+        if (host.pickAudioFile) {
+            host.pickAudioFile(std::move(done));
+        }
+    };
+    env.openAdvanced = [this] {
+        if (host.openAdvanced) {
+            host.openAdvanced();
+        }
+    };
+    env.focusedRow = [this] { return drawnRows_.empty() ? std::string{} : drawnRows_.front(); };
+    audio_ = std::make_unique<AudioTab>(env);
+    timeline_ = std::make_unique<TimelineTab>(env);
+}
+
 // ---- per frame -----------------------------------------------------------------------------------------------------
 
 void EditWorkspace::update(std::chrono::steady_clock::time_point now) {
@@ -146,6 +175,10 @@ void EditWorkspace::update(std::chrono::steady_clock::time_point now) {
         goToNote_.clear();
         rowNote_.clear();
         transportNote_.clear();
+        if (audio_ != nullptr) {
+            audio_->reset();
+            timeline_->reset();
+        }
     }
 }
 
@@ -567,7 +600,8 @@ void EditWorkspace::drawBottomTab(EditTab tab) {
     }
     switch (tab) {
     case EditTab::Timeline:
-        drawNotYet("The timeline is in Advanced for now", "Markers, shots and keys are edited in Advanced, under Sequence.");
+        ensureTabs();
+        timeline_->draw(now_, host.transport ? host.transport().duration : 0.0);
         break;
     case EditTab::Modulation:
         if (!modulationFocus_.empty()) {
@@ -576,7 +610,8 @@ void EditWorkspace::drawBottomTab(EditTab tab) {
         drawNotYet("Modulation is in Advanced for now", "Routes are made and changed in Advanced, under Modulation.");
         break;
     case EditTab::Audio:
-        drawNotYet("Audio is in Advanced for now", "Stems, gain and tempo are edited in Advanced, under Audio.");
+        ensureTabs();
+        audio_->draw(now_);
         break;
     case EditTab::History: drawHistory(); break;
     case EditTab::Problems: drawProblems(); break;

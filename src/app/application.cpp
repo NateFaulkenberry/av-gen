@@ -2181,6 +2181,9 @@ void Application::initEditWorkspace() {
     h.midiAvailable = [] { return true; };
     h.jumpTo = [this](std::size_t depth) { return edits_.jumpTo(depth, *engine_); };
     h.openAdvanced = [this] { (void)store_->setWorkspace(ui::shell::WorkspaceId::Advanced); };
+    h.pickAudioFile = [this](std::function<void(std::string)> done) {
+        window_->openFileDialog(platform::Window::DialogKind::Audio, std::move(done));
+    };
 }
 
 // One drag per stage through the Edit workspace's own row gesture: press, six drag frames, release. The history gains
