@@ -169,4 +169,37 @@ void resolveNodes(std::vector<ChangeGroup>& groups, const std::function<bool(con
     }
 }
 
+RowPointer rowPointer(const ChangeGroup& group, const ChangeRow& row,
+                      const std::function<std::optional<std::size_t>(const std::string&)>& nodeIndex) {
+    const auto nodePointer = [&]() -> RowPointer {
+        if (row.node.empty() || row.gone || !nodeIndex) {
+            return {};
+        }
+        const std::optional<std::size_t> i = nodeIndex(row.node);
+        return i ? RowPointer{"scene", fmt::format("/nodes/{}", *i)} : RowPointer{};
+    };
+    if (group.name == "Scene") {
+        return nodePointer();
+    }
+    if (group.name == "Look") {
+        if (!row.node.empty()) {
+            return nodePointer();
+        }
+        if (row.label == "scene" || row.label == "env") {
+            return {"scene", "/environment"};
+        }
+        if (row.label == "lights") {
+            return {"scene", "/lights"};
+        }
+        if (row.label == "camera") {
+            return {"scene", "/camera"};
+        }
+        return {};
+    }
+    if (group.name == "Reactivity") {
+        return {"project", "/routes"};
+    }
+    return {};
+}
+
 } // namespace avgen::ui::workspace

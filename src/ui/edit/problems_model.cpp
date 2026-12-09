@@ -137,6 +137,35 @@ ProblemCounts ProblemsModel::counts(CheckedAt now) const {
     return c;
 }
 
+bool isRouteAudit(const std::string& code) { return code == "route.dead" || code == "route.hazard"; }
+
+std::string problemKind(const std::string& code) {
+    struct Kind {
+        const char* code;
+        const char* label;
+    };
+    static constexpr Kind kKinds[] = {
+        {"route.dead", "Dead route"},          {"route.hazard", "Route may not work"},
+        {"asset.missing", "Missing file"},     {"asset.relinked", "File moved"},
+        {"parameter.unknown", "Unknown setting"}, {"scene.unknownKey", "Unknown scene entry"},
+        {"project.warning", "Project warning"}, {"project.unknownKey", "Unknown project entry"},
+        {"scene.parse", "Scene cannot be read"}, {"scene.missing", "Scene missing"},
+        {"project.parse", "Project cannot be read"},
+    };
+    for (const Kind& k : kKinds) {
+        if (code == k.code) {
+            return k.label;
+        }
+    }
+    if (code.rfind("schema.", 0) == 0) {
+        return "Wrong value";
+    }
+    if (code.rfind("trace.", 0) == 0) {
+        return "Path tracing note";
+    }
+    return "Problem";
+}
+
 std::string countsText(const ProblemCounts& c, bool validated) {
     if (c.total() == 0) {
         return validated ? "No problems found" : "Not checked yet";

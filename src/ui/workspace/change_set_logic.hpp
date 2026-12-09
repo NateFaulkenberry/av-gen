@@ -16,7 +16,9 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstddef>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -49,5 +51,18 @@ void resolveNodes(std::vector<ChangeGroup>& groups, const std::function<bool(con
 
 // Whether a click on `row` selects its node in Inspect.
 [[nodiscard]] inline bool selectable(const ChangeRow& row) { return !row.node.empty() && !row.gone; }
+
+// E-13 (ADR-2460): the document and JSON pointer a change row stands for, so Create opens its editor through the one
+// pointer table (`edit::editorFor`) rather than a table of its own. A node row is `/nodes/<index>` of the scene (the
+// index in the scene's node list, from `nodeIndex`), a Look row under "scene", "lights" or "camera" the scene's own
+// section, a Reactivity row the project's `/routes`. Empty `pointer` for a row no editor owns (a file, a render, a node
+// that is gone or not in the list).
+struct RowPointer {
+    std::string document; // "scene" or "project"
+    std::string pointer;
+    [[nodiscard]] bool empty() const { return pointer.empty(); }
+};
+[[nodiscard]] RowPointer rowPointer(const ChangeGroup& group, const ChangeRow& row,
+                                    const std::function<std::optional<std::size_t>(const std::string&)>& nodeIndex);
 
 } // namespace avgen::ui::workspace

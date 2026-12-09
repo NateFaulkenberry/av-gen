@@ -2094,6 +2094,27 @@ void CreateWorkspace::drawChanges(const Iteration& it) {
                     ImGui::PopStyleColor();
                     ImGui::SameLine();
                     muted(r.detail);
+                    // E-13: the row's editor, by the pointer table (the same answer as Problems' Go to).
+                    if (openInEdit) {
+                        const RowPointer rp = rowPointer(g, r, nodeIndex);
+                        if (!rp.empty()) {
+                            edit::EditorTarget target = edit::editorFor(rp.document, rp.pointer);
+                            if (target.known && target.workspace == edit::Workspace::Edit) {
+                                if (target.subject.empty() && target.subjectKind == edit::SubjectKind::Node) {
+                                    target.subject = r.node;
+                                }
+                                ImGui::SameLine();
+                                ImGui::PushID((g.name + "/" + r.label).c_str());
+                                if (ImGui::SmallButton("Edit")) {
+                                    openInEdit(target);
+                                }
+                                if (ImGui::IsItemHovered() && !target.say.empty()) {
+                                    ImGui::SetTooltip("%s", target.say.c_str());
+                                }
+                                ImGui::PopID();
+                            }
+                        }
+                    }
                 }
                 ImGui::TreePop();
             }

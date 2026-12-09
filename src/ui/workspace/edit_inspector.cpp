@@ -571,7 +571,15 @@ session::Gate lightEditGate(const session::AvailabilityCache& a) {
 }
 
 // One `document.patch` as one undo entry named `label`. False with `why` when it was refused.
-bool patchScene(session::SessionClient& client, const std::string& label, const json& ops, std::string& why) {
+// `findings` is the refusal's `details.findings` (what the patch would have broken), for the Problems tab.
+bool patchScene(session::SessionClient& client, const std::string& label, const json& ops, std::string& why, json& findings) {
+    const auto keep = [&findings](const std::optional<ai::ToolError>& e) {
+        if (e && e->details.is_object()) {
+            if (const auto it = e->details.find("findings"); it != e->details.end() && it->is_array()) {
+                findings = *it;
+            }
+        }
+    };
     session::GestureTransaction g(client, label);
     if (!g.begin()) {
         why = g.error() ? g.error()->message : std::string("refused");
@@ -581,16 +589,25 @@ bool patchScene(session::SessionClient& client, const std::string& label, const 
     const api::CallResult done = g.commit();
     if (!done.success) {
         why = done.error ? done.error->message : std::string("refused");
+        keep(done.error);
         return false;
     }
     if (g.error()) { // a refused patch leaves the gesture open with the error; commit then holds no change
         why = g.error()->message;
+        keep(g.error());
         return false;
     }
     return true;
 }
 
 } // namespace
+
+// A refused patch's findings go to the Problems tab, and the note says so.
+void EditWorkspace::notePatchRefused(const json& findings) {
+    if (findings.is_array() && !findings.empty() && problems_.setPatch(findings)) {
+        lightNote_ += " The reasons are in Problems.";
+    }
+}
 
 void EditWorkspace::drawLightActions(const edit::Owner& subject) {
     ImGui::Separator();
@@ -646,11 +663,13 @@ void EditWorkspace::drawLightActions(const edit::Owner& subject) {
                     }
                 }
                 std::string why;
-                if (patchScene(*client_, "Add " + name, edit::addLightPatch(k.type, name, position, direction), why)) {
+                json findings;
+                if (patchScene(*client_, "Add " + name, edit::addLightPatch(k.type, name, position, direction), why, findings)) {
                     lightNote_ = fmt::format("Added {}.", name);
                     store_->select({SelectionRef{SelectionRef::Kind::Light, name}});
                 } else {
                     lightNote_ = "The light was not added: " + why;
+                    notePatchRefused(findings);
                 }
             }
         }
@@ -750,7 +769,8 @@ void EditWorkspace::serviceLightOp() {
         return;
     }
     std::string why;
-    if (patchScene(*client_, label, ops, why)) {
+    json findings;
+    if (patchScene(*client_, label, ops, why, findings)) {
         lightNote_ = label + ".";
         if (!select.empty()) {
             store_->select({SelectionRef{SelectionRef::Kind::Light, select}});
@@ -759,6 +779,7 @@ void EditWorkspace::serviceLightOp() {
         }
     } else {
         lightNote_ = label + " was refused: " + why;
+        notePatchRefused(findings);
     }
 }
 

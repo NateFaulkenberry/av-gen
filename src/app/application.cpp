@@ -1758,6 +1758,19 @@ void Application::initStudioShell() {
         const scene::Composition* comp = engine_ != nullptr ? engine_->composition() : nullptr;
         return comp != nullptr && comp->findNode(node) != nullptr;
     };
+    create_->nodeIndex = [this](const std::string& node) -> std::optional<std::size_t> {
+        if (inspect_ == nullptr) {
+            return std::nullopt;
+        }
+        const auto& nodes = inspect_->model().summary().nodes;
+        for (std::size_t i = 0; i < nodes.size(); ++i) {
+            if (nodes[i].name == node) {
+                return i;
+            }
+        }
+        return std::nullopt;
+    };
+    create_->openInEdit = [this](const ui::edit::EditorTarget& target) { openInEdit(target); };
     create_->revealNode = [this](const std::string& node) {
         if (inspect_ != nullptr) {
             inspect_->revealNode(node); // selects through the store, then switches to Inspect
@@ -1844,6 +1857,7 @@ void Application::initInspectWorkspace() {
     }
     inspect_ = std::make_unique<ui::inspect::InspectWorkspace>(*operatorClient_, *store_);
     ui::inspect::InspectHost& h = inspect_->host;
+    h.openInEdit = [this](const ui::edit::EditorTarget& target) { openInEdit(target); };
     h.drawCanvas = [this](ImGuiID node, const std::function<bool(const ui::CanvasRect&)>& overlay) {
         panel_->drawInspectCanvas(*engine_, node, overlay);
     };
@@ -2292,6 +2306,27 @@ void Application::initEditWorkspace() {
     h.pickAudioFile = [this](std::function<void(std::string)> done) {
         window_->openFileDialog(platform::Window::DialogKind::Audio, std::move(done));
     };
+    h.openWorkspace = [this](ui::edit::Workspace w) {
+        using Id = ui::shell::WorkspaceId;
+        (void)store_->setWorkspace(w == ui::edit::Workspace::Render ? Id::Render
+                                   : w == ui::edit::Workspace::Inspect ? Id::Inspect
+                                   : w == ui::edit::Workspace::Edit ? Id::Edit
+                                                                    : Id::Advanced);
+    };
+}
+
+// E-13: Inspect's Edit button and Create's change rows open Edit on one selection and one section. The Edit workspace
+// does what the pointer table says; Studio then shows it.
+void Application::openInEdit(const ui::edit::EditorTarget& target) {
+    if (edit_ == nullptr || store_ == nullptr) {
+        return;
+    }
+    const std::string note = edit_->open(target);
+    if (note.empty() && target.workspace == ui::edit::Workspace::Edit) {
+        (void)store_->setWorkspace(ui::shell::WorkspaceId::Edit);
+    } else if (!note.empty()) {
+        log::info("edit: {}", note);
+    }
 }
 
 // One drag per stage through the Edit workspace's own row gesture: press, six drag frames, release. The history gains
@@ -2439,6 +2474,16 @@ void Application::serviceEditCapture() {
             edit_->showTimelineList(what.substr(14)); // shots, markers or keys
             continue;
         }
+        if (what == "edit-problems") {
+            // E-10: the Problems tab with a real Validate on the open project.
+            if (store_->session.projectOpen() && shellFrames_ >= 90 && shellFrames_ % 30 == 0) {
+                if (!edit_->problems().validated()) {
+                    (void)edit_->validate();
+                }
+                edit_->showTab(ui::workspace::EditTab::Problems);
+            }
+            continue;
+        }
         if (!what.starts_with("edit-demo:")) {
             continue;
         }
@@ -2476,6 +2521,22 @@ void Application::serviceInspectCapture() {
         if (what.starts_with("palette:") && shellFrames_ == paletteFrame) {
             shell_.openPalette(what.substr(8));
             log::info("inspect-demo: Go to Anything opened with '{}'", what.substr(8));
+        } else if (what.starts_with("inspect-edit:")) {
+            // E-13: select a light in Inspect, then press its Edit button (the same call), so the capture lands in Edit.
+            if (!store_->session.projectOpen() || shellFrames_ < 60 || shellFrames_ % 30 != 0 ||
+                store_->workspace.current != ui::shell::WorkspaceId::Inspect) {
+                continue;
+            }
+            const std::string name = what.substr(13);
+            for (const auto& l : inspect_->model().lights()) {
+                if (!l.derived && (name.empty() || l.name == name)) {
+                    store_->select({ui::SelectionRef{ui::SelectionRef::Kind::Light, l.name}});
+                    if (shellFrames_ >= 150) {
+                        log::info("inspect-edit: Edit pressed for light '{}': {}", l.name, inspect_->pressEdit());
+                    }
+                    break;
+                }
+            }
         } else if (what == "inspect-bottom:stems" && store_->session.projectOpen() && shellFrames_ % 30 == 0) {
             inspect_->showBottom(ui::inspect::InspectWorkspace::Bottom::Stems);
         } else if (what.starts_with("notes-demo:")) {

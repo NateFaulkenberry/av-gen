@@ -564,13 +564,31 @@ void InspectWorkspace::drawInspector() {
     }
 }
 
+bool InspectWorkspace::pressEdit() {
+    const edit::Handoff handoff = edit::editHandoff(store_->workspace.project.subject);
+    if (!host.openInEdit || !handoff.enabled) {
+        status_ = handoff.enabled ? "Edit is not available here" : handoff.why;
+        return false;
+    }
+    host.openInEdit(handoff.target);
+    return true;
+}
+
 void InspectWorkspace::drawHandoffs(const std::string& id, const std::string& file, const std::string& reference,
                                     bool editable) {
     sectionGap();
-    // Edit: A5's property sections and the Edit workspace (Phase E). A stub until then, with why.
-    const session::Gate edit{session::GateState::Disabled, "Editing arrives with the Edit workspace",
-                             "in a later build"};
-    (void)kit::gatedButton("Edit", editable ? edit : edit);
+    // Edit: the Edit workspace on the same selection, at the section that owns it (E-13).
+    (void)editable; // what the subject can open is the hand-off logic's answer, not the caller's
+    const edit::Handoff handoff = edit::editHandoff(store_->workspace.project.subject);
+    session::Gate editGate = session::Gate::ok();
+    if (!host.openInEdit) {
+        editGate = {session::GateState::Disabled, "Edit is not available here", {}};
+    } else if (!handoff.enabled) {
+        editGate = {session::GateState::Disabled, handoff.why, {}};
+    }
+    if (kit::gatedButton("Edit", editGate)) {
+        (void)pressEdit();
+    }
     ImGui::SameLine();
     const session::Gate ask = host.askArtAgent ? session::Gate::ok()
                                                : session::Gate{session::GateState::Disabled, "No assistant in this session", {}};

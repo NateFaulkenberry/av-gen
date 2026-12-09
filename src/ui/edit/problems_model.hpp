@@ -96,6 +96,11 @@ private:
     std::vector<Raw> patch_;
 };
 
+// What a finding's code means to a person, as the row's kind: "Missing file", "Dead route", "Route may not work".
+[[nodiscard]] std::string problemKind(const std::string& code);
+// True for the route audit's verdicts (`route.dead`, `route.hazard`): the tab groups them under "Route audit".
+[[nodiscard]] bool isRouteAudit(const std::string& code);
+
 // "1 error, 2 warnings", "No problems found", or "Not checked yet" before any Validate.
 [[nodiscard]] std::string countsText(const ProblemCounts& c, bool validated);
 

@@ -13,8 +13,9 @@
 //
 // It never writes to the project: every Session call it makes is a read (inspect_model.hpp), the world editor runs
 // read-only in its viewport, and navigation is Studio's own viewpoint (never `camera.set` or `camera.frame_node`).
-// Editing is the Edit workspace's (Phase E); the Edit handoff is a stub until then.
+// Editing is the Edit workspace's; the Edit button opens it on the same selection.
 
+#include "ui/edit/handoff_logic.hpp"
 #include "ui/editor_layout.hpp"
 #include "ui/inspect/inspect_model.hpp"
 #include "scene/camera_rig.hpp"
@@ -43,6 +44,8 @@ struct InspectHost {
     // F and Shift-F: frame the selection, or everything.
     std::function<void(bool all)> frame;
     // Handoffs.
+    // Edit: opens the Edit workspace on the editor `target` names (the same selection, the section that owns it).
+    std::function<void(const edit::EditorTarget& target)> openInEdit;
     std::function<void(const std::string& reference)> askArtAgent;
     std::function<void(const std::filesystem::path& file)> reveal;
     std::function<void(const std::string& text)> copy;
@@ -76,6 +79,8 @@ public:
     }
     // Selects `node`, reveals it in the outline and shows Inspect. A note's "open its node" lands here (C1 calls it).
     void revealNode(const std::string& node);
+    // The Edit button (E-13): opens Edit on what Inspect shows. False, with `say` set, when it cannot.
+    bool pressEdit();
     // Opens an asset's detail in Inspect (never loads it).
     void openAsset(const std::string& id);
     // A note's target (C1, ADR-2368): the note's node, opened in Inspect (selected, revealed, Inspect shown). A note with
