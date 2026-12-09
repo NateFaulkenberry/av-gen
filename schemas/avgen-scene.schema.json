@@ -1683,8 +1683,377 @@
       "x-avgen-untyped": true
     },
     "crowd": {
-      "description": "ADR-2225: the navigated crowd (crowd::crowdFromJson): groups, walls, a time-keyed schedule.",
-      "x-avgen-untyped": true
+      "additionalProperties": true,
+      "description": "ADR-2225: the navigated crowd. Groups' members are the nodes whose animation.crowd names the group; commands are document data keyed by time, so a seek equals a play.",
+      "properties": {
+        "groups": {
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "clips": {
+                "additionalProperties": true,
+                "properties": {
+                  "idle": {
+                    "type": "string"
+                  },
+                  "run": {
+                    "type": "string"
+                  },
+                  "walk": {
+                    "type": "string"
+                  }
+                },
+                "type": "object",
+                "x-avgen-unknownKeys": "drop"
+              },
+              "gait": {
+                "description": "entity::gaitFromJson",
+                "x-avgen-untyped": true
+              },
+              "maxNeighbours": {
+                "maximum": 32.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              "maxSpeed": {
+                "description": "what avoidance may use to get out of the way",
+                "type": "number"
+              },
+              "name": {
+                "description": "The animation.crowd its member nodes carry",
+                "type": "string"
+              },
+              "neighbourDist": {
+                "minimum": 0.5,
+                "type": "number"
+              },
+              "radius": {
+                "minimum": 0.05,
+                "type": "number"
+              },
+              "seed": {
+                "type": "integer"
+              },
+              "speed": {
+                "description": "Cruise speed range [min, max], m/s",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "speedBuckets": {
+                "maximum": 16.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              "timeHorizon": {
+                "minimum": 0.25,
+                "type": "number"
+              },
+              "turnRate": {
+                "description": "rad/s",
+                "minimum": 0.5,
+                "type": "number"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object",
+            "x-avgen-unknownKeys": "drop"
+          },
+          "type": "array"
+        },
+        "pathsPerStep": {
+          "description": "path queries served per step: a count, never a time budget",
+          "minimum": 1.0,
+          "type": "integer"
+        },
+        "portals": {
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "a": {
+                "description": "[x, z] in metres",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "approach": {
+                "description": "metres either side within which agents are managed",
+                "minimum": 1.0,
+                "type": "number"
+              },
+              "b": {
+                "description": "[x, z] in metres",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "holdBack": {
+                "description": "metres from the door a held agent waits",
+                "minimum": 0.5,
+                "type": "number"
+              },
+              "slice": {
+                "description": "seconds one direction may keep the door",
+                "minimum": 0.5,
+                "type": "number"
+              }
+            },
+            "required": [
+              "a",
+              "b"
+            ],
+            "type": "object",
+            "x-avgen-unknownKeys": "drop"
+          },
+          "type": "array"
+        },
+        "schedule": {
+          "description": "Time-keyed commands; kept in time order, entries at one second in file order",
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "area": {
+                "additionalProperties": true,
+                "properties": {
+                  "center": {
+                    "description": "[x, z] in metres",
+                    "items": {
+                      "type": "number"
+                    },
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "type": "array"
+                  },
+                  "halfExtents": {
+                    "description": "Half the area's size, [x, z]",
+                    "items": {
+                      "type": "number"
+                    },
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "center"
+                ],
+                "type": "object",
+                "x-avgen-unknownKeys": "drop"
+              },
+              "arriveRadius": {
+                "minimum": 0.05,
+                "type": "number"
+              },
+              "at": {
+                "description": "timeline seconds",
+                "minimum": 0.0,
+                "type": "number"
+              },
+              "command": {
+                "enum": [
+                  "goto",
+                  "wander",
+                  "hold",
+                  "formation"
+                ],
+                "type": "string"
+              },
+              "dwell": {
+                "description": "wander: seconds at each point, [min, max]",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "face": {
+                "description": "[x, z] in metres",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "formation": {
+                "additionalProperties": true,
+                "properties": {
+                  "shape": {
+                    "enum": [
+                      "line",
+                      "column",
+                      "wedge",
+                      "cluster"
+                    ],
+                    "type": "string"
+                  },
+                  "spacing": {
+                    "description": "metres between slots",
+                    "maximum": 10.0,
+                    "minimum": 0.5,
+                    "type": "number"
+                  }
+                },
+                "type": "object",
+                "x-avgen-unknownKeys": "drop"
+              },
+              "group": {
+                "description": "A group declared above",
+                "type": "string"
+              },
+              "points": {
+                "description": "Destination points, [x, z]",
+                "items": {
+                  "description": "[x, z] in metres",
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              "policy": {
+                "enum": [
+                  "spread",
+                  "index"
+                ],
+                "type": "string"
+              },
+              "stagger": {
+                "description": "seconds over which departures are spread",
+                "minimum": 0.0,
+                "type": "number"
+              }
+            },
+            "required": [
+              "group"
+            ],
+            "type": "object",
+            "x-avgen-unknownKeys": "drop"
+          },
+          "type": "array"
+        },
+        "surface": {
+          "additionalProperties": true,
+          "properties": {
+            "agentClimb": {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "agentHeight": {
+              "minimum": 0.2,
+              "type": "number"
+            },
+            "agentRadius": {
+              "minimum": 0.05,
+              "type": "number"
+            },
+            "backend": {
+              "description": "grid: the terrain's NavGrid; navmesh: built from the scene's static geometry (ADR-2221)",
+              "enum": [
+                "grid",
+                "navmesh"
+              ],
+              "type": "string"
+            },
+            "bounds": {
+              "description": "navmesh: only geometry within this XZ half-size of the origin; 0 = all",
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "cellHeight": {
+              "maximum": 2.0,
+              "minimum": 0.05,
+              "type": "number"
+            },
+            "cellSize": {
+              "description": "navmesh voxel size",
+              "maximum": 2.0,
+              "minimum": 0.05,
+              "type": "number"
+            },
+            "maxSlope": {
+              "description": "degrees",
+              "maximum": 89.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "threads": {
+              "maximum": 64.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "tileCells": {
+              "maximum": 512.0,
+              "minimum": 16.0,
+              "type": "integer"
+            }
+          },
+          "type": "object",
+          "x-avgen-unknownKeys": "warn"
+        },
+        "threads": {
+          "description": "avoidance threads; any value gives the same bits",
+          "maximum": 64.0,
+          "minimum": 1.0,
+          "type": "integer"
+        },
+        "walls": {
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "base": {
+                "description": "world y of the wall's foot",
+                "type": "number"
+              },
+              "height": {
+                "minimum": 0.1,
+                "type": "number"
+              },
+              "points": {
+                "description": "The polyline, [x, z] points",
+                "items": {
+                  "description": "[x, z] in metres",
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "minItems": 2,
+                "type": "array"
+              },
+              "thickness": {
+                "minimum": 0.05,
+                "type": "number"
+              }
+            },
+            "required": [
+              "points"
+            ],
+            "type": "object",
+            "x-avgen-unknownKeys": "drop"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object",
+      "x-avgen-unknownKeys": "warn"
     },
     "ecosystem": {
       "description": "ADR-1200.",

@@ -53,6 +53,73 @@ void add(std::vector<TypingEntry>& out, std::string pointer, json fragment, bool
     out.push_back({std::move(pointer), std::move(fragment), writtenBack, std::move(note)});
 }
 
+// ---- the navigated crowd (crowd::crowdFromJson) ----------------------------------------------------------
+
+json crowdBlock() {
+    const json xz = numbers(2, "[x, z] in metres");
+    const json area = object({{"center", xz}, {"halfExtents", numbers(2, "Half the area's size, [x, z]")}}, "drop", {"center"});
+    json surface = object({{"backend", oneOfNames(std::vector<std::string>{"grid", "navmesh"},
+                                                  "grid: the terrain's NavGrid; navmesh: built from the scene's static geometry (ADR-2221)")},
+                           {"bounds", atLeast(number("navmesh: only geometry within this XZ half-size of the origin; 0 = all"), 0)},
+                           {"cellSize", range(number("navmesh voxel size"), 0.05, 2)},
+                           {"cellHeight", range(number(), 0.05, 2)},
+                           {"agentHeight", atLeast(number(), 0.2)},
+                           {"agentRadius", atLeast(number(), 0.05)},
+                           {"agentClimb", atLeast(number(), 0)},
+                           {"maxSlope", range(number("degrees"), 0, 89)},
+                           {"tileCells", range(integer(), 16, 512)},
+                           {"threads", range(integer(), 1, 64)}},
+                          "warn");
+    json portal = object({{"a", xz}, {"b", xz},
+                          {"approach", atLeast(number("metres either side within which agents are managed"), 1)},
+                          {"slice", atLeast(number("seconds one direction may keep the door"), 0.5)},
+                          {"holdBack", atLeast(number("metres from the door a held agent waits"), 0.5)}},
+                         "drop", {"a", "b"});
+    json wall = object({{"points", described({{"type", "array"}, {"items", xz}, {"minItems", 2}}, "The polyline, [x, z] points")},
+                        {"thickness", atLeast(number(), 0.05)},
+                        {"height", atLeast(number(), 0.1)},
+                        {"base", number("world y of the wall's foot")}},
+                       "drop", {"points"});
+    json group = object({{"name", string("The animation.crowd its member nodes carry")},
+                         {"radius", atLeast(number(), 0.05)},
+                         {"speed", numbers(2, "Cruise speed range [min, max], m/s")},
+                         {"speedBuckets", range(integer(), 1, 16)},
+                         {"maxSpeed", number("what avoidance may use to get out of the way")},
+                         {"neighbourDist", atLeast(number(), 0.5)},
+                         {"maxNeighbours", range(integer(), 1, 32)},
+                         {"timeHorizon", atLeast(number(), 0.25)},
+                         {"turnRate", atLeast(number("rad/s"), 0.5)},
+                         {"seed", integer()},
+                         {"gait", untyped("entity::gaitFromJson")},
+                         {"clips", object({{"idle", string()}, {"walk", string()}, {"run", string()}}, "drop")}},
+                        "drop", {"name"});
+    json entry = object({{"at", atLeast(number("timeline seconds"), 0)},
+                         {"group", string("A group declared above")},
+                         {"command", oneOfNames(std::vector<std::string>{"goto", "wander", "hold", "formation"})},
+                         {"points", arrayOf(xz, "Destination points, [x, z]")},
+                         {"area", area},
+                         {"policy", oneOfNames(std::vector<std::string>{"spread", "index"})},
+                         {"arriveRadius", atLeast(number(), 0.05)},
+                         {"face", xz},
+                         {"stagger", atLeast(number("seconds over which departures are spread"), 0)},
+                         {"dwell", numbers(2, "wander: seconds at each point, [min, max]")},
+                         {"formation", object({{"shape", oneOfNames(std::vector<std::string>{"line", "column", "wedge", "cluster"})},
+                                               {"spacing", range(number("metres between slots"), 0.5, 10)}},
+                                              "drop")}},
+                        "drop", {"group"});
+    json block = object({{"surface", surface},
+                         {"portals", arrayOf(portal)},
+                         {"walls", arrayOf(wall)},
+                         {"groups", arrayOf(group)},
+                         {"schedule", arrayOf(entry, "Time-keyed commands; kept in time order, entries at one second in file order")},
+                         {"pathsPerStep", atLeast(integer("path queries served per step: a count, never a time budget"), 1)},
+                         {"threads", range(integer("avoidance threads; any value gives the same bits"), 1, 64)}},
+                        "warn");
+    return described(std::move(block),
+                     "ADR-2225: the navigated crowd. Groups' members are the nodes whose animation.crowd names the group; "
+                     "commands are document data keyed by time, so a seek equals a play.");
+}
+
 // ---- the document root (kSceneKeys) ----------------------------------------------------------------
 
 void rootEntries(std::vector<TypingEntry>& e) {
@@ -97,9 +164,8 @@ void rootEntries(std::vector<TypingEntry>& e) {
     add(e, "/portal", untyped("ADR-1879."));
     add(e, "/portals", untyped("ADR-1895; needs `portal`."));
     add(e, "/looks", untyped("ADR-1886: named parameter looks by portal crossing."));
-    // ---- 115 Agent 3 (ADR-2225): the navigated crowd. Untyped until its shape settles; typed before the B3
-    // crowd.* Session tools.
-    add(e, "/crowd", untyped("ADR-2225: the navigated crowd (crowd::crowdFromJson): groups, walls, a time-keyed schedule."));
+    // ---- 115 (ADR-2225): the navigated crowd, typed from what `crowd::crowdFromJson` reads and refuses.
+    add(e, "/crowd", crowdBlock());
 }
 
 // ---- environment (kEnvironmentKeys) and its sky (kSkyKeys) ------------------------------------------

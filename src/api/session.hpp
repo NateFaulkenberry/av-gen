@@ -478,6 +478,8 @@ void registerSessionTools(ai::ToolRegistry& registry);
 void registerRenderTools(ai::ToolRegistry& registry);
 // ADR-2204: view.get_state, view.set_mode (api/view_tools.cpp).
 void registerViewTools(ai::ToolRegistry& registry);
+void registerNavTools(ai::ToolRegistry& registry);   // ADR-2225 piece E
+void registerCrowdTools(ai::ToolRegistry& registry); // ADR-2225 piece E
 // `job.wait`'s answer for a record, shared by the tool body (host thread) and `Session::waitOnCaller`.
 [[nodiscard]] CallResult jobWaitResult(const JobRecord& record, bool timedOut);
 // ADR-2157: `document.get`, `document.validate`, `document.patch` and `project.validate`

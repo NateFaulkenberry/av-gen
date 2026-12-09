@@ -10492,6 +10492,1061 @@
         "executionClass": "read",
         "expensive": false,
         "idempotent": true,
+        "liveShow": "safe",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [
+          "composition"
+        ],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "What the crowd walks on: the backend the scene asked for and the one installed, whether it is walkable, the authored walls and portals (by index, for nav.set_wall / nav.remove_wall / nav.set_portal / nav.remove_portal), and what the last install cost.",
+      "domain": "nav",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "mcpName": "nav_get_state",
+      "name": "nav.get_state",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "navigation": {
+            "description": "{requested, active, valid, bounds, walls, portals, install, contentKey}"
+          },
+          "portals": {
+            "description": "The block's portals, by index"
+          },
+          "walls": {
+            "description": "The block's walls, by index"
+          }
+        },
+        "required": [
+          "navigation",
+          "walls",
+          "portals"
+        ],
+        "type": "object"
+      },
+      "since": 3,
+      "title": "Read the navigation surface"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "job",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "a navigation mesh build is a long job, and the crowd is installed again afterwards",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [
+          "composition"
+        ],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Install the crowd again and, with fresh true, throw away the navigation mesh and its cache so it is built from the scene's geometry now (a scene whose static geometry changed since the mesh was cached). Reports what the build cost. A mesh build is a long job: it is never run during a show.",
+      "domain": "nav",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "fresh": {
+            "description": "Ignore the cached mesh and the signature shortcut (default true)",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "nav_build",
+      "name": "nav.build",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "navigation": {
+            "description": "The surface after the build"
+          },
+          "wallMs": {
+            "description": "Wall time, ms",
+            "type": "number"
+          }
+        },
+        "required": [
+          "navigation",
+          "wallMs"
+        ],
+        "type": "object"
+      },
+      "since": 3,
+      "title": "Build the navigation mesh again"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "structural",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "edits the crowd block, which installs the crowd and its navigation mesh again",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [
+          "composition"
+        ],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Set the crowd block's surface: backend grid (the terrain's grid) or navmesh (a Recast mesh built from the scene's static geometry, cached), the XZ half-size of geometry a navmesh takes (0 = all), and the navmesh settings. Only the keys given change.",
+      "domain": "nav",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "agentClimb": {
+            "description": "metres",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "agentHeight": {
+            "description": "metres",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "agentRadius": {
+            "description": "metres",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "backend": {
+            "description": "The surface",
+            "enum": [
+              "grid",
+              "navmesh"
+            ],
+            "type": "string"
+          },
+          "bounds": {
+            "description": "navmesh: only geometry within this XZ half-size of the origin",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "cellHeight": {
+            "description": "navmesh voxel height, metres",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "cellSize": {
+            "description": "navmesh voxel size, metres",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "maxSlope": {
+            "description": "degrees",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "threads": {
+            "description": "build threads",
+            "minimum": 1.0,
+            "type": "integer"
+          },
+          "tileCells": {
+            "description": "cells per tile side",
+            "minimum": 1.0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "nav_set_surface",
+      "name": "nav.set_surface",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "since": 3,
+      "title": "Choose the navigation backend"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "structural",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "edits the crowd block, which installs the crowd and its navigation mesh again",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [
+          "composition"
+        ],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "A wall is a polyline (XZ points, at least 2) with a thickness that the navigation surface sees as a chain of solids. No index appends; an index replaces that wall (fields not given keep their values).",
+      "domain": "nav",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "base": {
+            "description": "World y of its foot",
+            "type": "number"
+          },
+          "height": {
+            "description": "Metres",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "index": {
+            "description": "Replace this wall; omit to append",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "points": {
+            "description": "The polyline, XZ",
+            "items": {
+              "description": "XZ position",
+              "items": {
+                "description": "metres",
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "minItems": 2,
+            "type": "array"
+          },
+          "thickness": {
+            "description": "Metres",
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "nav_set_wall",
+      "name": "nav.set_wall",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "since": 3,
+      "title": "Add or replace an authored wall"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "structural",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "edits the crowd block, which installs the crowd and its navigation mesh again",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [
+          "composition"
+        ],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Remove the wall at an index nav.get_state reports.",
+      "domain": "nav",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "index": {
+            "description": "The wall",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "index"
+        ],
+        "type": "object"
+      },
+      "mcpName": "nav_remove_wall",
+      "name": "nav.remove_wall",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "since": 3,
+      "title": "Remove an authored wall"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "structural",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "edits the crowd block, which installs the crowd and its navigation mesh again",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [
+          "composition"
+        ],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "A portal is a doorway the crowd takes turns through: two jambs (XZ), the metres either side within which agents are managed, the seconds one direction keeps the door, and the metres from the door a held agent waits. No index appends; an index replaces that portal (fields not given keep their values).",
+      "domain": "nav",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "a": {
+            "description": "XZ position",
+            "items": {
+              "description": "metres",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "approach": {
+            "description": "Metres either side",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "b": {
+            "description": "XZ position",
+            "items": {
+              "description": "metres",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "holdBack": {
+            "description": "Metres from the door a held agent waits",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "index": {
+            "description": "Replace this portal; omit to append",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "slice": {
+            "description": "Seconds a direction keeps the door",
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "nav_set_portal",
+      "name": "nav.set_portal",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "since": 3,
+      "title": "Add or replace a portal"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "structural",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "edits the crowd block, which installs the crowd and its navigation mesh again",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [
+          "composition"
+        ],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Remove the portal at an index nav.get_state reports.",
+      "domain": "nav",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "index": {
+            "description": "The portal",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "index"
+        ],
+        "type": "object"
+      },
+      "mcpName": "nav_remove_portal",
+      "name": "nav.remove_portal",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "since": 3,
+      "title": "Remove a portal"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "safe",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [
+          "composition"
+        ],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "The route the crowd's surface would give from one XZ point to another: the status (ok, already_there, unreachable, ...), the waypoints after the start, where the route really ends, its length and what it cost. Changes nothing.",
+      "domain": "nav",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "description": "XZ position",
+            "items": {
+              "description": "metres",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "to": {
+            "description": "XZ position",
+            "items": {
+              "description": "metres",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "tolerance": {
+            "description": "How near the goal counts as arriving (default 0.35)",
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
+      "mcpName": "nav_query_path",
+      "name": "nav.query_path",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "expansions": {
+            "description": "What it cost, in the backend's own unit",
+            "type": "integer"
+          },
+          "goal": {
+            "description": "Where the route really ends, XZ"
+          },
+          "length": {
+            "description": "Metres",
+            "type": "number"
+          },
+          "ok": {
+            "description": "A route exists (or the start is the goal)",
+            "type": "boolean"
+          },
+          "points": {
+            "description": "Waypoints after the start, XZ"
+          },
+          "status": {
+            "description": "Why the route is or is not there",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "ok",
+          "points",
+          "goal",
+          "length",
+          "expansions"
+        ],
+        "type": "object"
+      },
+      "since": 3,
+      "title": "Ask the surface for a route"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "safe",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [
+          "composition"
+        ],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "The crowd block as the scene says it (groups with their member nodes and the parameter paths that drive them, the schedule by index) and where the agents are at the playhead now. Per-group parameters (crowds/<group>/speedScale, gather, density, look, sway, lag, lookTarget) are set with parameter.set, a timeline track or a modulation route.",
+      "domain": "crowd",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "description": "Most agents listed (default 20)",
+            "maximum": 5000.0,
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "crowd_get_state",
+      "name": "crowd.get_state",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "agentCount": {
+            "description": "Agents in the crowd",
+            "type": "integer"
+          },
+          "agents": {
+            "description": "Per agent: node, group, position, mode, goal, speed (up to limit)"
+          },
+          "groups": {
+            "description": "The block's groups, each with members (nodes) and parameters (paths for parameter.set)"
+          },
+          "navigation": {
+            "description": "As nav.get_state"
+          },
+          "schedule": {
+            "description": "The block's schedule, by index (crowd.unschedule), sorted by time"
+          },
+          "seconds": {
+            "description": "The timeline second the agents are at",
+            "type": "number"
+          },
+          "step": {
+            "description": "The 1/60 step",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seconds",
+          "groups",
+          "schedule",
+          "agents",
+          "agentCount"
+        ],
+        "type": "object"
+      },
+      "since": 3,
+      "title": "Read the navigated crowd"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "paused",
+        "liveShowWhy": "simulates the crowd forward on a copy, which can take seconds on the main thread",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [
+          "composition"
+        ],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "The same report, with the agents where the simulation puts them at `time` (a pure function of the block, the parameters and the surface, so a seek and a play agree). It simulates a copy forward, which can take seconds for a long way and a big crowd; the playing crowd is untouched.",
+      "domain": "crowd",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "description": "Most agents listed (default 20)",
+            "maximum": 5000.0,
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "time": {
+            "description": "Timeline seconds",
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "time"
+        ],
+        "type": "object"
+      },
+      "mcpName": "crowd_get_state_at",
+      "name": "crowd.get_state_at",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "agentCount": {
+            "description": "Agents in the crowd",
+            "type": "integer"
+          },
+          "agents": {
+            "description": "Per agent: node, group, position, mode, goal, speed (up to limit)"
+          },
+          "groups": {
+            "description": "The block's groups, each with members (nodes) and parameters (paths for parameter.set)"
+          },
+          "navigation": {
+            "description": "As nav.get_state"
+          },
+          "schedule": {
+            "description": "The block's schedule, by index (crowd.unschedule), sorted by time"
+          },
+          "seconds": {
+            "description": "The timeline second the agents are at",
+            "type": "number"
+          },
+          "step": {
+            "description": "The 1/60 step",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seconds",
+          "groups",
+          "schedule",
+          "agents",
+          "agentCount"
+        ],
+        "type": "object"
+      },
+      "since": 3,
+      "title": "Read the crowd at a timeline second"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "structural",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "edits the crowd block, which installs the crowd and its navigation mesh again",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [
+          "composition"
+        ],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Create a navigated group by name, or change the keys given of an existing one. Its members are the nodes whose animation.crowd names it (crowd.assign_nodes). Registers the group's parameters (crowds/<name>/...) once a node is a member.",
+      "domain": "crowd",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "clips": {
+            "description": "{idle, walk, run}: the clip names",
+            "type": "object"
+          },
+          "gait": {
+            "description": "The gait settings, as the block spells them",
+            "type": "object"
+          },
+          "maxNeighbours": {
+            "description": "Avoidance neighbours",
+            "maximum": 32.0,
+            "minimum": 1.0,
+            "type": "integer"
+          },
+          "maxSpeed": {
+            "description": "What avoidance may use, m/s",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "name": {
+            "description": "The group; also the listening crowd's name (ADR-2117)",
+            "type": "string"
+          },
+          "neighbourDist": {
+            "description": "Metres",
+            "minimum": 0.5,
+            "type": "number"
+          },
+          "radius": {
+            "description": "Body radius, metres",
+            "minimum": 0.05,
+            "type": "number"
+          },
+          "seed": {
+            "description": "Seeds the group's draws",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "speed": {
+            "description": "Cruise speed range [min, max], m/s",
+            "items": {
+              "description": "m/s",
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "speedBuckets": {
+            "description": "Distinct cruise speeds (pose sharing)",
+            "maximum": 16.0,
+            "minimum": 1.0,
+            "type": "integer"
+          },
+          "timeHorizon": {
+            "description": "Seconds",
+            "minimum": 0.25,
+            "type": "number"
+          },
+          "turnRate": {
+            "description": "rad/s",
+            "minimum": 0.5,
+            "type": "number"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "mcpName": "crowd_set_group",
+      "name": "crowd.set_group",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "since": 3,
+      "title": "Add or change a crowd group"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "structural",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "edits the crowd block, which installs the crowd and its navigation mesh again",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [
+          "composition"
+        ],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Remove the group and the schedule entries that command it. Nodes keep their animation.crowd name (they listen as a crowd but no longer walk).",
+      "domain": "crowd",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "The group",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "mcpName": "crowd_remove_group",
+      "name": "crowd.remove_group",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "since": 3,
+      "title": "Remove a crowd group"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "structural",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "edits the crowd block, which installs the crowd and its navigation mesh again",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [
+          "composition"
+        ],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Set animation.crowd of each named node to the group (or, with remove true, clear it for nodes that are in it). Members walk in scene order. The group must exist (crowd.set_group).",
+      "domain": "crowd",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "group": {
+            "description": "The group",
+            "type": "string"
+          },
+          "nodes": {
+            "description": "Node names",
+            "items": {
+              "description": "node",
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "remove": {
+            "description": "Take the nodes out of the group instead (default false)",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "group",
+          "nodes"
+        ],
+        "type": "object"
+      },
+      "mcpName": "crowd_assign_nodes",
+      "name": "crowd.assign_nodes",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "since": 3,
+      "title": "Put nodes in a crowd group"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "structural",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "edits the crowd block, which installs the crowd and its navigation mesh again",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [
+          "composition"
+        ],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Add a command keyed by time: at `at` seconds the group goes to a destination, wanders an area, holds, or walks as a formation. `entry` is one schedule entry as the crowd block spells it ({at, group, command: goto | wander | hold | formation, points | area, policy, arriveRadius, face, stagger, dwell, formation}); the block is validated as a scene load does. Commands are document data, not live calls: the crowd at any second is a function of them, so a seek and a play agree.",
+      "domain": "crowd",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "entry": {
+            "description": "The schedule entry",
+            "type": "object"
+          }
+        },
+        "required": [
+          "entry"
+        ],
+        "type": "object"
+      },
+      "mcpName": "crowd_schedule",
+      "name": "crowd.schedule",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "since": 3,
+      "title": "Schedule a crowd command"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "structural",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "edits the crowd block, which installs the crowd and its navigation mesh again",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [
+          "composition"
+        ],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Remove the entry at an index crowd.get_state reports (the schedule is sorted by time).",
+      "domain": "crowd",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "index": {
+            "description": "The entry",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "index"
+        ],
+        "type": "object"
+      },
+      "mcpName": "crowd_unschedule",
+      "name": "crowd.unschedule",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "since": 3,
+      "title": "Remove a scheduled command"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
         "liveShow": "never",
         "liveShowWhy": "it serialises the whole document",
         "mutatesProject": false,

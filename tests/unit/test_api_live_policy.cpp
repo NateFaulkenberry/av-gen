@@ -62,6 +62,18 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"world.generate", LiveShow::Never},
     {"field.create", LiveShow::Never},
     {"scene.create_node", LiveShow::Never},
+    {"nav.build", LiveShow::Never}, // ADR-2225: a mesh build is a job
+    {"nav.set_surface", LiveShow::Never}, // ADR-2225: an edit of the crowd block installs the crowd again
+    {"nav.set_wall", LiveShow::Never},
+    {"nav.remove_wall", LiveShow::Never},
+    {"nav.set_portal", LiveShow::Never},
+    {"nav.remove_portal", LiveShow::Never},
+    {"crowd.set_group", LiveShow::Never},
+    {"crowd.remove_group", LiveShow::Never},
+    {"crowd.assign_nodes", LiveShow::Never},
+    {"crowd.schedule", LiveShow::Never},
+    {"crowd.unschedule", LiveShow::Never},
+    {"crowd.get_state_at", LiveShow::Paused}, // simulates a copy of the crowd forward
     {"scene.delete_node", LiveShow::Never},
     {"scene.set_parent", LiveShow::Never},
     {"asset.import", LiveShow::Never},
