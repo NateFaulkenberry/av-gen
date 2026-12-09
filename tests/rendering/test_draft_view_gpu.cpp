@@ -689,3 +689,36 @@ TEST_CASE("Draft's city Reduced draws a simplified level by distance and nothing
     CHECK(r.stats().procedural.submittedCamera.triangles == fullStats.submittedCamera.triangles);
     CHECK(ctx->errorCount() == 0);
 }
+
+TEST_CASE("A frame split across command buffers is the frame a single buffer draws (ADR-2445)",
+          "[gpu][renderer][submission][adr2445]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    constexpr std::uint32_t W = 192, H = 108;
+    const scene::Scene s = cloudScene();
+    FrameTime t{};
+    t.renderTime = 1.0;
+    t.frameIndex = 30;
+    rendering::SceneRenderer whole(*ctx, shaders);
+    REQUIRE(whole.init().has_value());
+    auto a = whole.renderToImage(s, t, W, H);
+    REQUIRE(a.has_value());
+    CHECK(whole.frameSubmissions() == 0);
+
+    rendering::SceneRenderer split(*ctx, shaders);
+    REQUIRE(split.init().has_value());
+    split.setSplitSubmissions(true);
+    auto b = split.renderToImage(s, t, W, H);
+    REQUIRE(b.has_value());
+    CHECK(split.frameSubmissions() == 6); // the six split points before the last buffer
+    CHECK(gpu::hashImage(*b) == gpu::hashImage(*a));
+    // and again: the history the split frame leaves is the one a whole frame leaves
+    t.renderTime += 1.0 / 30.0;
+    ++t.frameIndex;
+    auto a2 = whole.renderToImage(s, t, W, H);
+    auto b2 = split.renderToImage(s, t, W, H);
+    REQUIRE(a2.has_value());
+    REQUIRE(b2.has_value());
+    CHECK(gpu::hashImage(*b2) == gpu::hashImage(*a2));
+    CHECK(ctx->errorCount() == 0);
+}
