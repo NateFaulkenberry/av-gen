@@ -46,6 +46,9 @@
 
 namespace avgen::ui::workspace {
 
+class AudioTab;    // edit_audio_tab.hpp (E-7)
+class TimelineTab; // edit_timeline_tab.hpp (E-8)
+
 enum class EditTab : std::uint8_t { Timeline, Modulation, Audio, History, Problems };
 [[nodiscard]] const char* editTabName(EditTab tab);
 
@@ -66,6 +69,8 @@ struct EditHost {
     std::function<void(const std::string& parameterPath)> midiLearn;
     std::function<bool()> midiAvailable;
     std::function<std::size_t(std::size_t depth)> jumpTo; // EditSystem::jumpTo
+    // The native file dialog for an audio file; the answer (empty: cancelled) comes on a later frame (E-7).
+    std::function<void(std::function<void(std::string)>)> pickAudioFile;
     // Where Edit cannot write yet: the Advanced workspace.
     std::function<void()> openAdvanced;
 };
@@ -73,6 +78,7 @@ struct EditHost {
 class EditWorkspace {
 public:
     EditWorkspace(session::SessionClient& client, studio::StudioStore& store, inspect::InspectWorkspace& inspect);
+    ~EditWorkspace();
 
     EditHost host;
     // The one undo history and its saved marker (the person's and the assistant's edits share it).
@@ -111,6 +117,7 @@ private:
     void drawHistory();
     void drawProblems();
     void drawNotYet(const char* what, const char* where);
+    void ensureTabs();
     void applyRowAction(kit::RowAction action, const std::string& path);
     void goTo(const edit::Problem& problem);
     void readRoutes();
@@ -164,6 +171,10 @@ private:
     std::string transportNote_;
     session::CallHandle keyCall_;
     std::string rowNote_;
+
+    // the Audio and Timeline tabs (ADR-2427), made on first use
+    std::unique_ptr<AudioTab> audio_;
+    std::unique_ptr<TimelineTab> timeline_;
 
     std::chrono::steady_clock::time_point now_{};
 };
