@@ -112,8 +112,11 @@ simulation, so the crowd stays a function of (time, block, surface) and a seek a
   `lag`, `lookTarget`) are ordinary parameters, so `parameter.set`, timeline tracks and modulation routes already drive
   them, with the same hold tier as any other parameter. `crowd.get_state` lists each group's paths.
 - **Deviations from the plan.** `nav.build` carries the Job execution class as a label; it runs inside the call and does
-  not go through the job table (the mesh build is synchronous, and a repeat is served from the cache). Regions are the
-  block's walls and portals; there are no reachability or off-mesh link tools. Nodes are not spawned (an agent is a node
-  that exists; `crowd.assign_nodes` gives it a group). Baking a crowd is piece B4, not here.
+  not go through the job table. Measured on the lab scenes (a navmesh surface on e03, 200 agents, 206 nodes): a fresh build
+  is 15 ms and a cached one 1 ms (e02: 6 ms), so a job would cost more than the work. A scene with far more static
+  geometry would change that; the mesh build reads the composition, so it would have to be split into a gather on the host
+  thread and a cancellable build on a worker first. Regions are the block's walls and portals; there are no reachability
+  or off-mesh link tools. Nodes are not spawned (an agent is a node that exists; `crowd.assign_nodes` gives it a group).
+  Baking a crowd is piece B4, not here.
 - **The `/crowd` schema** is typed now (surface, portals, walls, groups, schedule, `pathsPerStep`, `threads`) with the
   required keys the parser requires, and every shipped lab scene validates against it.
