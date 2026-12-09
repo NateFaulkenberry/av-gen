@@ -226,6 +226,7 @@ void registerNavTools(ai::ToolRegistry& registry) {
             const auto t0 = std::chrono::steady_clock::now();
             comp->rebuildNavigation(args.value("fresh", true));
             ctx.engine().rebind();
+            comp = ctx.engine().composition();
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             ctx.changes().note("crowd", "navigation installed again");
             return ai::ToolResult::ok(json{{"navigation", navState(*comp)}, {"wallMs", ms}},
@@ -264,6 +265,7 @@ void registerNavTools(ai::ToolRegistry& registry) {
             if (auto failed = commit(ctx, *comp, block, "surface edited")) {
                 return std::move(*failed);
             }
+            comp = ctx.engine().composition(); // an edit runs in a transaction that may rebuild it
             return edited(*comp, fmt::format("surface {}", comp->crowdDesc().surface.backend));
         });
 
@@ -300,6 +302,7 @@ void registerNavTools(ai::ToolRegistry& registry) {
             if (auto failed = commit(ctx, *comp, block, fmt::format("wall {} set", index))) {
                 return std::move(*failed);
             }
+            comp = ctx.engine().composition(); // an edit runs in a transaction that may rebuild it
             return edited(*comp, fmt::format("wall {} set", index), json{{"index", index}});
         });
 
@@ -319,6 +322,7 @@ void registerNavTools(ai::ToolRegistry& registry) {
             if (auto failed = commit(ctx, *comp, block, fmt::format("wall {} removed", index))) {
                 return std::move(*failed);
             }
+            comp = ctx.engine().composition(); // an edit runs in a transaction that may rebuild it
             return edited(*comp, fmt::format("wall {} removed", index));
         });
 
@@ -356,6 +360,7 @@ void registerNavTools(ai::ToolRegistry& registry) {
             if (auto failed = commit(ctx, *comp, block, fmt::format("portal {} set", index))) {
                 return std::move(*failed);
             }
+            comp = ctx.engine().composition(); // an edit runs in a transaction that may rebuild it
             return edited(*comp, fmt::format("portal {} set", index), json{{"index", index}});
         });
 
@@ -375,6 +380,7 @@ void registerNavTools(ai::ToolRegistry& registry) {
             if (auto failed = commit(ctx, *comp, block, fmt::format("portal {} removed", index))) {
                 return std::move(*failed);
             }
+            comp = ctx.engine().composition(); // an edit runs in a transaction that may rebuild it
             return edited(*comp, fmt::format("portal {} removed", index));
         });
 
@@ -585,6 +591,7 @@ void registerCrowdTools(ai::ToolRegistry& registry) {
             if (auto failed = commit(ctx, *comp, block, fmt::format("group {} {}", name, created ? "added" : "changed"))) {
                 return std::move(*failed);
             }
+            comp = ctx.engine().composition(); // an edit runs in a transaction that may rebuild it
             return edited(*comp, fmt::format("group {} {}", name, created ? "added" : "changed"), json{{"created", created}});
         });
 
@@ -620,6 +627,7 @@ void registerCrowdTools(ai::ToolRegistry& registry) {
             if (auto failed = commit(ctx, *comp, block, fmt::format("group {} removed", name))) {
                 return std::move(*failed);
             }
+            comp = ctx.engine().composition(); // an edit runs in a transaction that may rebuild it
             return edited(*comp, fmt::format("group {} removed, {} command(s) with it", name, dropped),
                           json{{"droppedCommands", dropped}});
         });
@@ -663,6 +671,7 @@ void registerCrowdTools(ai::ToolRegistry& registry) {
             if (auto failed = commit(ctx, *comp, blockJson(*comp), fmt::format("{} node(s) {} {}", names.size(), remove ? "left" : "joined", group))) {
                 return std::move(*failed);
             }
+            comp = ctx.engine().composition(); // an edit runs in a transaction that may rebuild it
             return edited(*comp, fmt::format("{} node(s) {} {}", names.size(), remove ? "left" : "joined", group),
                           json{{"nodes", names}});
         });
@@ -689,6 +698,7 @@ void registerCrowdTools(ai::ToolRegistry& registry) {
             if (auto failed = commit(ctx, *comp, block, "command scheduled")) {
                 return std::move(*failed);
             }
+            comp = ctx.engine().composition(); // an edit runs in a transaction that may rebuild it
             return edited(*comp, fmt::format("command scheduled, {} in all", comp->crowdDesc().schedule.size()));
         });
 
@@ -709,6 +719,7 @@ void registerCrowdTools(ai::ToolRegistry& registry) {
             if (auto failed = commit(ctx, *comp, block, fmt::format("command {} removed", index))) {
                 return std::move(*failed);
             }
+            comp = ctx.engine().composition(); // an edit runs in a transaction that may rebuild it
             return edited(*comp, fmt::format("command {} removed", index));
         });
 }
