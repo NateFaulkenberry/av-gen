@@ -385,7 +385,8 @@ std::string usageText() {
            "                      rendering, claude, advanced), account-menu, sign-in:<label>,\n"
            "                      edit-demo:<tab> (two real drags in Edit, then that bottom tab:\n"
            "                      timeline, modulation, audio, history, problems),\n"
-           "                      edit-tab:<tab> (that bottom tab, no drags),\n"
+           "                      edit-tab:<tab> (that bottom tab, no drags), edit-view:film (the\n"
+           "                      film camera in the viewport),\n"
            "                      edit-timeline:<list> (shots, markers or keys)\n"
            "  --capture-ui-stay   keep running after the capture instead of quitting\n"
            "  --open-sequence <a;b;...>  open these in turn, every --open-every <n> frames (60):\n"
@@ -2287,6 +2288,11 @@ void Application::serviceEditCapture() {
                     edit_->showTab(t);
                 }
             }
+            continue;
+        }
+        if (what == "edit-view:film" && shellFrames_ == 90) {
+            viewportView_ = scene::ViewportView{scene::ViewportCamera::Film, scene::kNoCamera}; // what the project renders
+            applyViewportView();
             continue;
         }
         if (what.starts_with("edit-timeline:") && shellFrames_ % 20 == 0 && shellFrames_ > 120) {
