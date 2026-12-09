@@ -859,6 +859,23 @@ public:
     // ADR-2223 (115): the navigated crowd, read-only (labs, tests, the debug view).
     [[nodiscard]] const crowd::CrowdWorld& navigatedCrowd() const { return crowd_; }
     [[nodiscard]] crowd::CrowdWorld& navigatedCrowd() { return crowd_; }
+    // ADR-2225 (B3b part 2, piece E): the crowd block as the scene says it, and the Session tools' edits of it. A
+    // block the caller has validated (`crowd::crowdFromJson`) replaces the old one: the crowd and its navigation mesh are
+    // installed again, the parameters of a crowd name that is new are registered (an old one keeps its values), and one
+    // no node names is unregistered. The caller re-binds the engine's routes and tracks afterwards.
+    [[nodiscard]] const crowd::CrowdDesc& crowdDesc() const { return crowdDesc_; }
+    void setCrowdDesc(crowd::CrowdDesc desc);
+    // The surface the installed crowd walks on (null when no group exists, or none is walkable).
+    [[nodiscard]] const nav::INavSurface* crowdSurface() const {
+        return crowdSurface_ != nullptr && crowdSurface_->valid() ? crowdSurface_.get() : nullptr;
+    }
+    // Puts a node in a crowd (`animation.crowd`; "" takes it out). False for an unknown node.
+    bool setNodeCrowd(const std::string& node, const std::string& group);
+    // Installs the crowd again; `fresh` also throws away the navigation mesh and its caches, so it is built from the
+    // scene as it is now (nav.build).
+    void rebuildNavigation(bool fresh);
+    // The surface the block asks for, made now (a path query when no group exists to hold one). Null when none is walkable.
+    [[nodiscard]] std::unique_ptr<nav::INavSurface> makeNavSurface();
     // ADR-2228: this frame's crowd diagnostics as line segments (points in pairs, a colour per segment). Kept
     // here rather than in `Scene`: they are a debug layer's input, not something any renderer draws.
     [[nodiscard]] const std::vector<glm::vec3>& crowdDebugPoints() const { return crowdDebugPoints_; }
@@ -2205,6 +2222,7 @@ private:
     };
     std::vector<CrowdParams> crowds_;
     void registerCrowdParameters(params::ParameterSet& params);
+    void refreshCrowdParameters(); // incremental: a new crowd name gets its parameters, a name no node holds loses them
     std::shared_ptr<const ParamSeries> crowdSeries_;
     bool crowdLive_ = false;
     void syncCrowdInputs();
@@ -2218,6 +2236,7 @@ private:
     std::unique_ptr<nav::INavSurface> crowdSurface_;
     std::shared_ptr<nav::NavMesh> navMesh_;          // ADR-2221: when the crowd block asks for a navmesh
     std::uint64_t navMeshSignature_ = 0;
+    bool navForceBuild_ = false; // rebuildNavigation(true): this install skips the signature and the cache
 public:
     // ADR-2221: what the last navmesh install cost, by part. `viaSignature`: the mesh came from the cache by the
     // composition's own signature, with no gather.

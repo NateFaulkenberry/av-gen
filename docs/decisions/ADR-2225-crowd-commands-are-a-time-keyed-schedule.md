@@ -91,3 +91,29 @@ Item 3 above said parameters under `crowds/<group>/…` would arrive in B3 and t
 6. **Integrated routes are refused.** A route whose chain integrates (`chain.integrate`) onto `…/crowds/<group>/{speedScale,gather,density}` is rejected by `Modulator::bind` with a message naming the parameter and the reason; it does not bind and moves nothing. A route that smooths (attack, decay) is allowed: its replay is exact (ADR-901, ADR-2239). The refusal is kept after ADR-2239 because the crowd replays from its own checkpoints, not from the route's chain.
 
 **Tests (part 2):** `tests/integration/test_crowd_route.cpp` (a route and a track onto speedScale reach the offline crowd and equal a seek; an integrating route is refused) and `tests/unit/test_crowd_params.cpp`: the quantiser; the path rule; the refusal (and that a smoothing route and an integrating route elsewhere bind); scale 1 is bit-identical to no inputs and a larger scale walks farther; a changing scale equals a replay from zero on a checkpointed seek, and a new key drops the checkpoints; the composition registers `speedScale`, `gather` and `density` and reads their bases; gather draws arrivals toward the destination and density packs or spreads slots; both are neutral at their defaults and clamped; changing gather and density equal a replay from zero on e08 and e09.
+
+## Amendment (2026-12-09, piece E): the nav.* and crowd.* Session tools
+
+The Session tools the first paragraph of this ADR promised. They edit the `crowd` block; none pushes a command into the
+simulation, so the crowd stays a function of (time, block, surface) and a seek agrees with a play.
+
+- **How an edit works.** The tool reads the block (`crowdToJson`), changes it, validates it with `crowdFromJson` (the same
+  validation a scene load runs, so an edit the scene file would refuse is refused with `INVALID_ARGUMENTS` and the block
+  untouched), installs it with `Composition::setCrowdDesc` (crowd, navigation mesh, and the parameters of a crowd name that
+  is new), and rebinds the engine.
+- **Tools.** `nav.get_state`, `nav.query_path` (Safe reads); `nav.set_surface`, `nav.set_wall`, `nav.remove_wall`,
+  `nav.set_portal`, `nav.remove_portal`, `nav.build`; `crowd.get_state` (Safe read); `crowd.get_state_at` (Paused);
+  `crowd.set_group`, `crowd.remove_group`, `crowd.assign_nodes`, `crowd.schedule`, `crowd.unschedule`.
+- **Show tiers.** Every block edit is Never: it installs the crowd again and may rebuild a navigation mesh, which a show
+  cannot afford, and a structural edit is never held for later. `nav.build` is Never as a job. `crowd.get_state_at`
+  simulates a copy of the crowd forward on the main thread, so it is Paused. The two reads are Safe. The sweep in
+  `test_api_live_policy.cpp` pins each.
+- **No `crowd.set_params`.** The per-group parameters (`crowds/<group>/speedScale`, `gather`, `density`, `look`, `sway`,
+  `lag`, `lookTarget`) are ordinary parameters, so `parameter.set`, timeline tracks and modulation routes already drive
+  them, with the same hold tier as any other parameter. `crowd.get_state` lists each group's paths.
+- **Deviations from the plan.** `nav.build` carries the Job execution class as a label; it runs inside the call and does
+  not go through the job table (the mesh build is synchronous, and a repeat is served from the cache). Regions are the
+  block's walls and portals; there are no reachability or off-mesh link tools. Nodes are not spawned (an agent is a node
+  that exists; `crowd.assign_nodes` gives it a group). Baking a crowd is piece B4, not here.
+- **The `/crowd` schema** is typed now (surface, portals, walls, groups, schedule, `pathsPerStep`, `threads`) with the
+  required keys the parser requires, and every shipped lab scene validates against it.

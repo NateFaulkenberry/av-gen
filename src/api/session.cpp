@@ -244,6 +244,8 @@ void registerAllTools(ai::ToolRegistry& registry) {
     registerSessionTools(registry);
     registerRenderTools(registry);
     registerViewTools(registry);
+    registerNavTools(registry);
+    registerCrowdTools(registry);
     registerDocumentTools(registry);
 }
 

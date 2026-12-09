@@ -9173,21 +9173,22 @@ void Composition::installCrowd() {
         const auto s0 = std::chrono::steady_clock::now();
         const std::uint64_t signature = navGeometrySignature();
         navInstall_.signatureMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - s0).count();
-        if (navMesh_ != nullptr && navMeshSignature_ == signature) {
+        if (navMesh_ != nullptr && navMeshSignature_ == signature && !navForceBuild_) {
             navInstall_.kept = true; // a flatten that moved nothing walkable keeps the mesh
         } else {
             auto mesh = std::make_shared<nav::NavMesh>();
             std::uint64_t key = 0;
             bool ok = false;
             const auto b0 = std::chrono::steady_clock::now();
-            if (nav::NavMesh::readSignature(signature, key) && mesh->loadByKey(key, crowdDesc_.surface.navmesh)) {
+            if (!navForceBuild_ && nav::NavMesh::readSignature(signature, key) &&
+                mesh->loadByKey(key, crowdDesc_.surface.navmesh)) {
                 ok = true; // the cheap path: no gather
                 navInstall_.viaSignature = true;
             } else {
                 const auto g0 = std::chrono::steady_clock::now();
                 nav::NavGeometry geometry = nav::gatherNavGeometry(scene_, crowdDesc_.surface.bounds);
                 navInstall_.gatherMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - g0).count();
-                ok = mesh->build(geometry, crowdDesc_.surface.navmesh);
+                ok = mesh->build(geometry, crowdDesc_.surface.navmesh, /*useCache=*/!navForceBuild_);
                 if (ok) {
                     nav::NavMesh::writeSignature(signature, mesh->stats().key);
                 }
@@ -9249,11 +9250,9 @@ void Composition::installCrowd() {
         agents.push_back(std::move(a));
         crowdNodes_.push_back(node.name);
     }
-    std::unique_ptr<nav::INavSurface> surface;
-    if (navMesh_ != nullptr) {
-        surface = std::make_unique<nav::NavMeshSurface>(navMesh_);
-    } else {
-        surface = std::make_unique<nav::GridNavSurface>(buildNavigator());
+    std::unique_ptr<nav::INavSurface> surface = makeNavSurface();
+    if (surface == nullptr) {
+        surface = std::make_unique<nav::GridNavSurface>(buildNavigator()); // invalid: the crowd walks straight lines
     }
     const nav::INavSurface* use = surface->valid() ? surface.get() : nullptr;
     if (use == nullptr) {
@@ -9265,6 +9264,88 @@ void Composition::installCrowd() {
     syncCrowdInputs();
     log::info("crowd: {} agent(s) in {} group(s), surface {}, input key {:016x}", crowd_.size(),
               crowdDesc_.groups.size(), use != nullptr ? nav::navBackendName(use->backend()) : "none", crowd_.inputKey());
+}
+
+std::unique_ptr<nav::INavSurface> Composition::makeNavSurface() {
+    std::unique_ptr<nav::INavSurface> surface;
+    if (navMesh_ != nullptr) {
+        surface = std::make_unique<nav::NavMeshSurface>(navMesh_);
+    } else {
+        surface = std::make_unique<nav::GridNavSurface>(buildNavigator());
+    }
+    return surface->valid() ? std::move(surface) : nullptr;
+}
+
+void Composition::setCrowdDesc(crowd::CrowdDesc desc) {
+    ensureBuilt();
+    crowdDesc_ = std::move(desc);
+    installCrowd();
+    refreshCrowdParameters();
+    syncCrowdInputs();
+}
+
+void Composition::rebuildNavigation(bool fresh) {
+    ensureBuilt();
+    navForceBuild_ = fresh;
+    installCrowd();
+    navForceBuild_ = false;
+    syncCrowdInputs();
+}
+
+bool Composition::setNodeCrowd(const std::string& node, const std::string& group) {
+    CompositionNode* n = findNode(node);
+    if (n == nullptr) {
+        return false;
+    }
+    n->animation.crowd = group;
+    return true;
+}
+
+// Registers the parameters of a crowd name no node held before, and removes those of one no node holds now; a name that
+// stays keeps its parameters (and so its bases, its routes' targets and its timeline tracks).
+void Composition::refreshCrowdParameters() {
+    if (params_ == nullptr) {
+        return;
+    }
+    std::vector<std::string> wanted;
+    for (const auto& np : nodes_) {
+        const std::string& name = np->animation.crowd;
+        if (!name.empty() && std::find(wanted.begin(), wanted.end(), name) == wanted.end()) {
+            wanted.push_back(name);
+        }
+    }
+    std::vector<CrowdParams> kept;
+    for (const CrowdParams& c : crowds_) {
+        if (std::find(wanted.begin(), wanted.end(), c.name) != wanted.end()) {
+            kept.push_back(c);
+        } else {
+            for (const char* leaf : {"look", "sway", "lag", "lookTarget", "speedScale", "gather", "density"}) {
+                params_->remove(prefix_ + "crowds/" + c.name + "/" + leaf);
+            }
+        }
+    }
+    for (const std::string& name : wanted) {
+        if (std::any_of(kept.begin(), kept.end(), [&](const CrowdParams& c) { return c.name == name; })) {
+            continue;
+        }
+        const std::string base = prefix_ + "crowds/" + name + "/";
+        CrowdParams c;
+        c.name = name;
+        c.look = &params_->add(floatDesc(base + "look", 0.0f, 0.0f, 1.0f, 0.0f, 1.0f));
+        c.sway = &params_->add(floatDesc(base + "sway", 0.0f, 0.0f, 1.0f, 0.0f, 1.0f));
+        c.lag = &params_->add(floatDesc(base + "lag", 0.0f, -600.0f, 600.0f, 0.0f, 10.0f));
+        c.lookTarget = &params_->add(vec3Desc(base + "lookTarget", glm::vec3(0.0f), -1e5f, 1e5f, -1e3f, 1e3f));
+        c.speedScale = &params_->add(floatDesc(base + "speedScale", 1.0f, crowd::kSpeedScaleMin, crowd::kSpeedScaleMax,
+                                               crowd::kSpeedScaleMin, crowd::kSpeedScaleMax));
+        c.gather = &params_->add(floatDesc(base + "gather", 0.0f, 0.0f, 1.0f, 0.0f, 1.0f));
+        c.density = &params_->add(floatDesc(base + "density", 1.0f, crowd::kDensityMin, crowd::kDensityMax,
+                                            crowd::kDensityMin, crowd::kDensityMax));
+        for (const char* leaf : {"look", "sway", "lag", "lookTarget", "speedScale", "gather", "density"}) {
+            registeredPaths_.push_back(base + leaf);
+        }
+        kept.push_back(c);
+    }
+    crowds_ = std::move(kept);
 }
 
 std::vector<params::IParameter*> Composition::crowdSimulationParameters() const {
