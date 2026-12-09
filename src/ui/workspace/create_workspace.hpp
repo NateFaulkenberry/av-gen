@@ -164,6 +164,7 @@ private:
     void drawNotConfigured(bool compact);
     void drawSteps(const Iteration& it);
     void drawChanges(const Iteration& it);
+    void drawUsage(const Iteration& it); // ADR-2450: Details > Usage
 
     CreateModel model_;
     NotesController notes_;
@@ -181,6 +182,7 @@ private:
     std::set<std::string> expanded_;
     bool expandAll_ = false; // `--capture-ui-open create-expand`: a capture opens every delegation row
     std::string stepsFilter_;
+    std::string changesFilter_; // ADR-2450: What changed' agent chip ("" = All)
     std::deque<std::string> scriptedSends_;
     ResultFilter filter_ = ResultFilter::Everything;
     ResultViewer viewer_;

@@ -558,6 +558,7 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
         bool mono = false;
         std::function<void()> click;
         std::string tip;
+        bool forceTip = false; // a capture shows the tooltip without a pointer (ADR-2450)
     };
     std::vector<Item> left;
     const bool dirty = store.session.projectOpen() && store.session.dirty();
@@ -586,6 +587,7 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
             it.colour = p.held;
         }
         it.tip = agentTip(store.agents);
+        it.forceTip = agentTipForced_;
         it.click = [this, &host] { openStatusTarget(host, agentTarget()); };
         left.push_back(std::move(it));
     }
@@ -641,6 +643,13 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
         }
         if (!it.tip.empty() && ImGui::IsItemHovered()) {
             ImGui::SetTooltip("%s", it.tip.c_str());
+        } else if (!it.tip.empty() && it.forceTip) {
+            ImGui::SetNextWindowPos(ImVec2(ImGui::GetItemRectMin().x, ImGui::GetItemRectMin().y - 6.0f), ImGuiCond_Always,
+                                    ImVec2(0.0f, 1.0f));
+            if (ImGui::BeginTooltip()) {
+                ImGui::TextUnformatted(it.tip.c_str());
+                ImGui::EndTooltip();
+            }
         }
         if (it.click && ImGui::IsItemHovered()) {
             ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);

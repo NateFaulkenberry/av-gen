@@ -3318,6 +3318,8 @@ void Application::serviceClaudeAccounts() {
                     }
                 }
             }
+        } else if (what == "status-agent-tip") { // ADR-2450: the status bar's agent tooltip, shown without a pointer
+            shell_.showAgentTip();
         } else if (what == "account-menu" && shellFrames_ == menuFrame) {
             shell_.openAccountMenu();
         } else if (what.starts_with("create-") && shellFrames_ == 1 && create_ != nullptr) {

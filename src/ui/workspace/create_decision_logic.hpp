@@ -23,6 +23,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace avgen::ui::workspace {
@@ -43,7 +44,8 @@ struct HeldOption {
 
 struct HeldCard {
     HeldKind kind = HeldKind::Show;
-    std::string title;      // "Waiting for you" | "Held while the show runs" | "Show ended: Resume?"
+    std::string title;      // "Waiting for you" | "Art agent asks" (ADR-2450) | "Held while the show runs" | "Show ended: Resume?"
+    std::string agent;      // ADR-2450: a decision raised by a delegated agent's call: its role ("art", "engine"); "" for the orchestrator
     std::string prompt;     // the decision's own question, or what a show hold means
     std::string detail;     // what was held ("Held: parameter.set, parameter.set"), or the tool that asked
     std::string note;       // a caution that applies now ("A show is running: an answer is recorded but not applied")
@@ -61,6 +63,9 @@ struct HeldCard {
 [[nodiscard]] std::optional<HeldCard> heldCardFor(const std::optional<ai::TaskHold>& hold);
 // The card for a task: its hold while it is Held and not finished.
 [[nodiscard]] std::optional<HeldCard> heldCardFor(const ai::AgentTask& task);
+
+// ADR-2450: "Art agent", "Engine agent" for a delegated role; "" for the orchestrator (or no role).
+[[nodiscard]] std::string askingAgentName(std::string_view role);
 
 // "Waiting for you", "Held while the show runs", "Show ended: Resume?": the status wording for each (the chip, the
 // section marker).

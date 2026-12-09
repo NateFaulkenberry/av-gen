@@ -192,6 +192,7 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/create_thread_logic.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/create_decision_logic.cpp" # C1: decision cards and the show-hold card
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/create_results_logic.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/workspace/create_usage_logic.cpp" # ADR-2450: per-agent usage, the weekly share
     # C1: the result viewer's decisions and the review set's planner.
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/result_viewer_logic.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/review_set_logic.cpp"

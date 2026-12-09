@@ -119,6 +119,9 @@ public:
     [[nodiscard]] ArtLane& artLane() { return *artLane_; }
     // The delegations the current iteration made so far, from the stream (empty without one).
     [[nodiscard]] std::vector<Delegation> delegations() const { return ledger_->delegations(); }
+    // ADR-2450: what each role has spent so far this iteration, in `TaskOutcome::byAgent`'s shape ({toolCalls, tokens{in, out,
+    // cached}, seconds} per role; "avgen" always present, with `orchestratorSeconds`). Null when the iteration has none.
+    [[nodiscard]] nlohmann::json liveByAgent(double orchestratorSeconds) const;
     // True when there is a `claude` to run, an account folder to run it in and a relay for it to start.
     [[nodiscard]] bool configured() const;
     // Why not, in a sentence a person can act on. Empty when configured.

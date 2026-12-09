@@ -33,6 +33,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -109,6 +110,10 @@ struct Iteration {
     std::vector<app::JournalDecision> decisions; // closed decisions read from the journal (an iteration of an earlier run)
     std::vector<app::JournalDelegation> delegations; // ADR-2420: the agents' work read from the journal (an earlier run)
     std::string account; // the Claude account it started on (this run only; "" when unknown)
+    // ADR-2450: the account's weekly utilisation (0..1) as Claude Code last reported it when the log first saw the task and
+    // when it ended (this run); an earlier run's are read from the journal's outcome.
+    std::optional<double> weeklyBefore;
+    std::optional<double> weeklyAfter;
     [[nodiscard]] bool live() const { return task != nullptr; }
 };
 
@@ -175,6 +180,10 @@ public:
     void expectMessages(std::string taskId, std::vector<std::string> messages);
     // The Claude account `sync` stamps on the iterations it adopts from now on.
     void setAccount(std::string account) { account_ = std::move(account); }
+    // ADR-2450: reads the account's weekly utilisation now (0..1; nothing when Claude Code reported no weekly figure).
+    // `sync` stamps it on an iteration when it adopts it and again when it ends, and writes both in the outcome.
+    void setWeeklyProbe(std::function<std::optional<double>()> probe) { weeklyProbe_ = std::move(probe); }
+    [[nodiscard]] std::optional<double> weeklyNow() const { return weeklyProbe_ ? weeklyProbe_() : std::nullopt; }
     [[nodiscard]] const std::vector<app::JournalMessage>& messages() const { return messages_; }
     // U-4: a decision the control plane closed, as the journal's record. Kept on its iteration (a live one reads its
     // task's own list; this is what the reopened project's thread shows, and what a closed decision is). Not found: false.
@@ -197,6 +206,7 @@ private:
     std::set<std::string> foreign_;
     std::string runToken_;
     std::string account_;
+    std::function<std::optional<double>()> weeklyProbe_;
     app::JournalReadReport report_;
 };
 
@@ -206,7 +216,20 @@ private:
 // The store's `agents` projection: this run's iterations, newest first.
 // The newest tool the task started, for the status bar ("scene.set_parameter"); empty before its first one.
 [[nodiscard]] std::string currentStep(const ai::AgentTask& task);
-[[nodiscard]] std::vector<studio::AgentTask> agentsProjection(const IterationLog& log);
+// ADR-2450: what the running iteration's agents have spent so far (`ControlPlane::liveByAgent`) and the orchestrator's model.
+struct LiveAgents {
+    nlohmann::json byAgent;
+    std::string orchestratorModel;
+};
+// ADR-2450: the active account's weekly utilisation (0..1) as Claude Code last reported it; nothing when it reported a
+// different window or none.
+[[nodiscard]] std::optional<double> weeklyUtilisation(const ai::ControlPlane* plane);
+// ADR-2450: the lines of the status bar's tooltip for one iteration, orchestrator first, then each delegated agent in the
+// plan's order. Empty when no agent was delegated to. `elapsed` is the task's seconds so far (a delegation's `startedAt` is
+// on the same clock).
+[[nodiscard]] std::vector<studio::AgentLine> agentLines(const Iteration& it, const LiveAgents& live, double elapsed);
+// `live`, when given, is for the newest unfinished iteration (the plane runs one at a time).
+[[nodiscard]] std::vector<studio::AgentTask> agentsProjection(const IterationLog& log, const LiveAgents* live = nullptr);
 
 // ---- the gates ---------------------------------------------------------------------------------------------------
 

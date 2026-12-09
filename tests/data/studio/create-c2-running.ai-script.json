@@ -1,0 +1,32 @@
+{
+  "turns": [
+    {
+      "text": "The art agent carves the obelisk while the engine agent builds its place in the scene.",
+      "delegations": [
+        {
+          "id": "toolu_art_3",
+          "agent": "art",
+          "description": "Carve the obelisk and export parts",
+          "toolCalls": [
+            {"id": "a1", "name": "scene.get_summary", "arguments": {}, "delayMs": 100},
+            {"id": "a2", "name": "parameter.get", "arguments": {"paths": ["scene/volumeDensity"]}, "delayMs": 600000}
+          ],
+          "text": "Carved."
+        },
+        {
+          "id": "toolu_eng_3",
+          "agent": "engine",
+          "description": "Place the obelisk and route the kick to its seams",
+          "toolCalls": [
+            {"id": "e1", "name": "scene.create_node", "arguments": {"name": "obelisk_body", "kind": "group"}, "delayMs": 150},
+            {"id": "e2", "name": "parameter.get", "arguments": {"paths": ["scene/volumeDensity"]}, "delayMs": 600000}
+          ],
+          "text": "Placed."
+        }
+      ]
+    },
+    {
+      "text": "Done."
+    }
+  ]
+}
