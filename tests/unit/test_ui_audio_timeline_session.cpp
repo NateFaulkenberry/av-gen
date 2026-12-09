@@ -11,7 +11,7 @@
 #include "ui/edit/audio_logic.hpp"
 #include "ui/edit/document_edit.hpp"
 #include "ui/edit/timeline_logic.hpp"
-#include "ui/session/live_overlay.hpp"
+#include "ui/session/tool_id.hpp"
 #include "ui/session/operator_session.hpp"
 #include "ui/session/tool_ids.gen.hpp"
 
@@ -116,7 +116,14 @@ struct Rig {
     [[nodiscard]] std::size_t entries() { return edits.history().undoSize(); }
 };
 
-const us::Gate kShow = *us::liveOverlay(tool::document_patch, true);
+namespace {
+// The gate the UI draws for a tool while a show runs (availability.cpp's showGate, from the catalogue tier).
+us::Gate showGateOf(const us::ToolId& t) {
+    return us::Gate{us::GateState::Busy, "Not during a show: " + std::string(t.whyFor({})), "Waits for the show to stop"};
+}
+} // namespace
+
+const us::Gate kShow = showGateOf(tool::document_patch);
 
 } // namespace
 
@@ -228,10 +235,10 @@ TEST_CASE("E-7 and E-8: during a show every write is refused with the reason and
     const auto patch = editor.patch(kShow, "Stem a gain", ed::stemFieldPatch(0, "a", "gainDb", 3.0));
     CHECK_FALSE(patch.ok);
     CHECK(patch.say.find("Not during a show") != std::string::npos);
-    const auto wrapped = editor.wrapped(*us::liveOverlay(tool::audio_import_stem, true), "Import", tool::audio_import_stem, json{{"file", r.wav.string()}});
+    const auto wrapped = editor.wrapped(showGateOf(tool::audio_import_stem), "Import", tool::audio_import_stem, json{{"file", r.wav.string()}});
     CHECK_FALSE(wrapped.ok);
     bool refused = false;
-    CHECK_FALSE(editor.single(*us::liveOverlay(tool::sequencer_move_key, true), "Move key", tool::sequencer_move_key, json::object(),
+    CHECK_FALSE(editor.single(showGateOf(tool::sequencer_move_key), "Move key", tool::sequencer_move_key, json::object(),
                               [&](const ed::EditOutcome& o) { refused = !o.ok && o.say.find("Not during a show") != std::string::npos; }));
     CHECK(refused);
     CHECK(r.entries() == base);
