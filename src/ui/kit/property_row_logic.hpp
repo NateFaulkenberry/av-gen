@@ -63,8 +63,18 @@ struct RowView {
 // "0.42", "-3", "1200"; at most three significant digits, no trailing zeros.
 [[nodiscard]] std::string formatRowValue(float v);
 [[nodiscard]] std::string formatRowValues(const std::vector<float>& v);
-// "density" from "scene/fog/density"; "Fog density" from a label already readable is returned as it is.
+// "Fog density" from "scene/fogDensity": the engine's label when it is a readable one, else the last path segment split
+// at its capitals and capitalised. The engine's own label defaults to that segment ("roughnessScale"), which is a name
+// in the file, not a label, so it is humanised too.
 [[nodiscard]] std::string readableLabel(const std::string& label, const std::string& path);
+// The named options of a parameter that is a choice, not a quantity ("camera/mode": Orbit, Free, Spline); empty for
+// every other parameter. The value is the option's index.
+[[nodiscard]] std::vector<std::string> rowChoices(const std::string& path);
+// " K" for a colour temperature, "" for a parameter with no unit of its own.
+[[nodiscard]] const char* rowUnitSuffix(const std::string& path);
+// The printf format a slider or drag shows `values` with: three significant digits, never scientific notation, plus the
+// unit ("%.0f K" for 6500).
+[[nodiscard]] std::string rowValueFormat(const std::string& path, const std::vector<float>& values);
 // The first note, capitalised, and how many more there are: "Modulation route 'a' -> 'b' replaces this value (and 1 more)".
 [[nodiscard]] std::string overrideWarning(const std::vector<std::string>& notes);
 

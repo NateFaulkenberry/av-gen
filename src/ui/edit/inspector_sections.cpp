@@ -282,7 +282,7 @@ InspectorSection lightSection(const std::string& id, const std::string& type, co
     };
 
     add("Emission",
-        {row("intensity", intensityLabel(type), {}, true), row("color", "Colour"), row("temperature", "Temperature (K)"),
+        {row("intensity", intensityLabel(type), {}, true), row("color", "Colour"), row("temperature", "Temperature"),
          row("tint")},
         "Colour and temperature multiply: 6500 K is neutral and leaves the colour alone.");
     std::string where;
@@ -508,6 +508,7 @@ InspectorSection cameraSection(int mode, bool explicitFov, const std::vector<std
     s.empty = "This scene exposes no camera values.";
     static constexpr std::array<std::string_view, 6> kOrder{"Placement", "Lens", "Exposure", "Focus", "Motion", "Other"};
     std::map<std::string, std::vector<RowSpec>> by;
+    std::set<std::string> toldAlready; // the ignored-because note and its fix are shown once per cause, on the first row
     for (const std::string& path : hits) {
         if (!startsWith(path, "camera/")) {
             continue;
@@ -527,12 +528,15 @@ InspectorSection cameraSection(int mode, bool explicitFov, const std::vector<std
                    leaf == "roll") {
             group = "Placement";
         }
-        RowSpec r = row(path, path == "camera/mode" ? "Mode" : "", path == "camera/mode" ? "0 orbit, 1 free, 2 spline." : "");
+        RowSpec r = row(path, path == "camera/mode" ? "Mode" : "");
         const ParameterInertness inert = parameterInertness(path, mode, explicitFov);
         if (inert.inert) {
             r.ignored = true;
-            r.ignoredWhy = std::string(inert.because) + ", and this belongs to " + std::string(inert.belongsTo);
-            r.fix = RowFix{std::string(inert.fixPath), inert.fixValue, std::string(inert.fixLabel)};
+            const std::string why = std::string(inert.because) + ", and this belongs to " + std::string(inert.belongsTo);
+            if (toldAlready.insert(why).second) {
+                r.ignoredWhy = why;
+                r.fix = RowFix{std::string(inert.fixPath), inert.fixValue, std::string(inert.fixLabel)};
+            }
         }
         by[group].push_back(std::move(r));
     }
