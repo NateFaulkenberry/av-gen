@@ -38,7 +38,8 @@ Widget widgetFor(const RowFacts& f) {
 bool valueWidget(Widget w, const RowFacts& f, std::vector<float>& values, float width, bool logarithmic) {
     ImGui::PushItemWidth(width);
     bool changed = false;
-    const char* fmtStr = f.kind == "int" ? "%.0f" : "%.3g";
+    const std::string fmtOwned = f.kind == "int" ? std::string("%.0f") : rowValueFormat(f.path, values);
+    const char* fmtStr = fmtOwned.c_str();
     switch (w) {
     case Widget::Toggle: {
         bool on = values[0] > 0.5f;
@@ -91,13 +92,22 @@ PropertyRowResult propertyRow(const char* id, const RowFacts& facts, PropertyRow
 
     ImGui::PushID(id);
     const float avail = ImGui::GetContentRegionAvail().x;
-    const float labelW = env.labelWidth > 0.0f ? env.labelWidth : avail * 0.38f;
+    // The label column fits its own label (the section passes the longest), between 38% and 55% of the width.
+    float labelW = env.labelWidth;
+    if (labelW <= 0.0f) {
+        const float want = ImGui::CalcTextSize(view.label.c_str()).x + metrics().itemSpacingX * 2.0f;
+        labelW = std::clamp(want, avail * 0.38f, avail * 0.55f);
+    }
+    labelW = std::min(labelW, avail * 0.55f);
 
     // The label is a selectable, so a right-click opens the row menu and a hover names the path.
     ImGui::AlignTextToFramePadding();
     ImGui::Selectable(view.label.c_str(), false, ImGuiSelectableFlags_None, ImVec2(labelW - metrics().itemSpacingX, 0.0f));
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("%s", facts.path.c_str());
+        const bool clipped = ImGui::CalcTextSize(view.label.c_str()).x > labelW - metrics().itemSpacingX;
+        const bool described = !facts.label.empty() && facts.label.size() > view.label.size() + 3;
+        ImGui::SetTooltip("%s%s%s%s%s", clipped ? view.label.c_str() : "", clipped ? "\n" : "",
+                          described ? facts.label.c_str() : "", described ? "\n" : "", facts.path.c_str());
     }
     if (ImGui::BeginPopupContextItem("rowmenu")) {
         for (const RowMenuEntry& e : rowMenu(facts, env.gates)) {
@@ -120,7 +130,35 @@ PropertyRowResult propertyRow(const char* id, const RowFacts& facts, PropertyRow
         values = *g->snapBack();
     }
 
-    if (editable) {
+    const std::vector<std::string> choices = rowChoices(facts.path);
+    if (editable && !choices.empty() && facts.components() == 1) {
+        // A choice among named options: one pick is one press, one write and one release, so one history entry.
+        const long current = std::lround(values[0]);
+        const std::string shownName = current >= 0 && static_cast<std::size_t>(current) < choices.size()
+                                          ? choices[static_cast<std::size_t>(current)]
+                                          : std::string("?");
+        ImGui::PushItemWidth(std::max(80.0f, ImGui::GetContentRegionAvail().x - 150.0f));
+        if (ImGui::BeginCombo("##v", shownName.c_str())) {
+            for (std::size_t i = 0; i < choices.size(); ++i) {
+                if (ImGui::Selectable(choices[i].c_str(), static_cast<long>(i) == current) && static_cast<long>(i) != current) {
+                    const std::vector<float> picked{static_cast<float>(i)};
+                    if (g->press(env.editGate, "Set " + view.label, facts.path, facts.base, env.now)) {
+                        g->drag(picked);
+                        if (g->release(env.now)) {
+                            out.committed = true;
+                            if (env.reader != nullptr) {
+                                env.reader->noteBase(facts.path, picked);
+                            }
+                        }
+                    } else {
+                        g->release(env.now); // refused: the notice shows under the row
+                    }
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::PopItemWidth();
+    } else if (editable) {
         const Widget w = widgetFor(facts);
         const float trailing = 150.0f; // the modulated value, key dot, route badge and reset
         ImGui::BeginGroup();

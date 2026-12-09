@@ -68,7 +68,7 @@ TEST_CASE("A parameter row says base, modulated, key, routes, reset and the over
     const auto g = kit::parseRowFacts(q);
     REQUIRE(g.has_value());
     CHECK(g->modulated.empty());
-    CHECK(kit::rowView(*g).label == "fog density");
+    CHECK(kit::rowView(*g).label == "Fog density");
     CHECK_FALSE(kit::parseRowFacts(json{{"path", "x"}}).has_value());
     CHECK(kit::formatRowValues({0.5f, 0.25f, 1.0f}) == "(0.5, 0.25, 1)");
 }

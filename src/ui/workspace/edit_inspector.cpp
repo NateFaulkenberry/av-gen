@@ -325,7 +325,7 @@ void EditWorkspace::drawRowSpec(const edit::RowSpec& spec, kit::PropertyRowEnv& 
             return; // this scene does not register it
         }
         drawnRows_.push_back(spec.path); // asked for, so the first answer arrives
-        muted(spec.label.empty() ? spec.path.substr(spec.path.rfind('/') + 1) : spec.label, false);
+        muted(spec.label.empty() ? kit::readableLabel({}, spec.path) : spec.label, false);
         return;
     }
     if (!facts->exposed) {
@@ -337,12 +337,18 @@ void EditWorkspace::drawRowSpec(const edit::RowSpec& spec, kit::PropertyRowEnv& 
         shown.label = spec.label;
     }
     env.logarithmic = spec.logarithmic;
+    if (spec.ignored) {
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.6f); // marked, not locked
+    }
     const kit::PropertyRowResult result = kit::propertyRow(spec.path.c_str(), shown, env);
     env.logarithmic = false;
+    if (spec.ignored) {
+        ImGui::PopStyleVar();
+    }
     if (result.action) {
         applyRowAction(*result.action, spec.path);
     }
-    if (spec.ignored) {
+    if (spec.ignored && !spec.ignoredWhy.empty()) {
         ImGui::PushID(spec.path.c_str());
         muted(fmt::format("Ignored: {}. The value is kept and saved.", spec.ignoredWhy), true);
         if (spec.fix) {
@@ -367,6 +373,19 @@ void EditWorkspace::drawSection(const edit::InspectorSection& section, kit::Prop
         if (section.rowCount() == 0) {
             muted(section.empty.empty() ? "Nothing to set." : section.empty);
         }
+        // One label column for the whole section, as wide as its longest label (the row caps it).
+        float widest = 0.0f;
+        for (const edit::Group& g : section.groups) {
+            for (const edit::RowSpec& r : g.rows) {
+                const kit::RowFacts* f = reader_.facts(r.path);
+                if (f != nullptr && f->exposed) {
+                    const std::string label = r.label.empty() ? kit::readableLabel(f->label, f->path) : r.label;
+                    widest = std::max(widest, ImGui::CalcTextSize(label.c_str()).x);
+                }
+            }
+        }
+        const float savedLabelWidth = env.labelWidth;
+        env.labelWidth = widest > 0.0f ? widest + 2.0f * kit::metrics().itemSpacingX + ImGui::GetStyle().IndentSpacing : 0.0f;
         for (const edit::Group& g : section.groups) {
             ImGui::PushID(g.title.c_str());
             bool groupOpen = true;
@@ -395,6 +414,7 @@ void EditWorkspace::drawSection(const edit::InspectorSection& section, kit::Prop
             }
             ImGui::PopID();
         }
+        env.labelWidth = savedLabelWidth;
     }
     ImGui::PopID();
 }

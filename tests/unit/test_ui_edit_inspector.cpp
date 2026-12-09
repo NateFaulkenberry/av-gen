@@ -8,6 +8,7 @@
 #include "app/engine.hpp"
 #include "scene/composition.hpp"
 #include "ui/edit/inspector_sections.hpp"
+#include "ui/kit/property_row_logic.hpp"
 #include "ui/kit/row_session.hpp"
 #include "ui/session/gesture_transaction.hpp"
 #include "ui/session/operator_session.hpp"
@@ -323,4 +324,82 @@ TEST_CASE("An authored light lists its own controls, so the outline can select i
         CHECK(l.value("id", "") == "key");
     }
     CHECK(sawKey);
+}
+
+TEST_CASE("The camera's ignored note and its fix appear once, not on every row", "[ui][edit][inspector]") {
+    const std::vector<std::string> hits{"camera/mode", "camera/distance", "camera/height", "camera/orbitSpeed", "camera/position"};
+    const ed::InspectorSection freeCam = ed::cameraSection(1, true, hits);
+    int told = 0;
+    int ignored = 0;
+    int fixes = 0;
+    for (const ed::Group& g : freeCam.groups) {
+        for (const ed::RowSpec& r : g.rows) {
+            ignored += r.ignored ? 1 : 0;
+            told += r.ignoredWhy.empty() ? 0 : 1;
+            fixes += r.fix ? 1 : 0;
+            CHECK(r.note.find("0 orbit") == std::string::npos); // the mode is a menu now
+        }
+    }
+    CHECK(ignored == 3);
+    CHECK(told == 1);
+    CHECK(fixes == 1);
+}
+
+TEST_CASE("Camera mode is a menu of the named modes, in the engine's order", "[ui][edit][inspector]") {
+    const auto choices = avgen::ui::kit::rowChoices("camera/mode");
+    REQUIRE(choices.size() == 3);
+    for (int i = 0; i < 3; ++i) {
+        std::string expected = ed::cameraModeName(i);
+        expected[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(expected[0])));
+        CHECK(choices[static_cast<std::size_t>(i)] == expected);
+    }
+    CHECK(avgen::ui::kit::rowChoices("camera/fov").empty());
+}
+
+TEST_CASE("Values print without scientific notation, and a temperature reads in kelvin", "[ui][edit][inspector]") {
+    CHECK(avgen::ui::kit::rowValueFormat("lights/key/temperature", {6500.0f}) == "%.0f K");
+    CHECK(avgen::ui::kit::rowValueFormat("scene/volumeMaxDistance", {12000.0f}) == "%.0f");
+    CHECK(avgen::ui::kit::rowValueFormat("scene/x", {0.42f}) == "%.3g");
+    CHECK(avgen::ui::kit::rowValueFormat("scene/x", {0.00002f}) == "%.6f");
+    CHECK(avgen::ui::kit::formatRowValue(6500.0f) == "6500");
+    for (const float v : {0.0f, 1.0f, 999.0f, 1000.0f, 65000.0f, 1.0e6f, 0.0003f, 2.5e-6f}) {
+        CHECK(avgen::ui::kit::formatRowValue(v).find('e') == std::string::npos);
+    }
+    nlohmann::json p = {{"path", "lights/key/temperature"}, {"value", 6500.0}, {"modulatedValue", 7000.0}};
+    const auto facts = avgen::ui::kit::parseRowFacts(p);
+    REQUIRE(facts.has_value());
+    CHECK(avgen::ui::kit::rowView(*facts).base == "6500 K");
+    CHECK(avgen::ui::kit::rowView(*facts).modulated == "7000 K");
+    p = {{"path", "camera/mode"}, {"value", 1.0}};
+    CHECK(avgen::ui::kit::rowView(*avgen::ui::kit::parseRowFacts(p)).base == "Free");
+}
+
+TEST_CASE("The engine's label, which is the internal name, is replaced by a readable one", "[ui][edit][inspector]") {
+    CHECK(avgen::ui::kit::readableLabel("roughnessScale", "nodes/metal-0/roughnessScale") == "Roughness scale");
+    CHECK(avgen::ui::kit::readableLabel("lightIntensity", "nodes/a/lightIntensity") == "Light intensity");
+    CHECK(avgen::ui::kit::readableLabel("position", "nodes/a/position") == "Position");
+    CHECK(avgen::ui::kit::readableLabel("fov", "camera/fov") == "Field of view");
+    CHECK(avgen::ui::kit::readableLabel("Fog density", "scene/volumeDensity") == "Fog density"); // an authored label stays
+    CHECK(avgen::ui::kit::readableLabel({}, "scene/fog_height") == "Fog height");
+}
+
+TEST_CASE("Every parameter the engine registers has a readable name", "[ui][edit][inspector]") {
+    app::Engine engine{app::EngineMode::Offline};
+    REQUIRE(engine.loadFile(lightsScene()).has_value());
+    std::size_t checked = 0;
+    for (const auto* p : engine.params().ordered()) {
+        const std::string label = avgen::ui::kit::readableLabel(p->label(), p->path());
+        INFO(p->path() << " -> '" << label << "'");
+        REQUIRE_FALSE(label.empty());
+        CHECK((std::isupper(static_cast<unsigned char>(label[0])) != 0 || std::isdigit(static_cast<unsigned char>(label[0])) != 0));
+        CHECK(label.find('/') == std::string::npos);
+        CHECK(label.find('_') == std::string::npos);
+        for (std::size_t i = 1; i < label.size(); ++i) { // no camelCase left: a capital never follows a lower-case letter
+            const bool camel = std::isupper(static_cast<unsigned char>(label[i])) != 0 &&
+                               std::islower(static_cast<unsigned char>(label[i - 1])) != 0;
+            CHECK_FALSE(camel);
+        }
+        ++checked;
+    }
+    CHECK(checked > 100);
 }

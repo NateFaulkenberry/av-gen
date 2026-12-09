@@ -45,7 +45,7 @@ struct RowSpec {
     std::string note;       // a muted line under the row; "" = none
     bool logarithmic = false;
     bool ignored = false;   // the current state does not use it (a marker, not a lock: the value is real and saved)
-    std::string ignoredWhy; // "the camera is in free mode, and this belongs to the orbit camera"
+    std::string ignoredWhy; // set on the FIRST row of a cause only; later rows are just marked. "the camera is in free mode, and this belongs to the orbit camera"
     std::optional<RowFix> fix;
 };
 

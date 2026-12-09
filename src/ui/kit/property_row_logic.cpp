@@ -112,25 +112,107 @@ std::string formatRowValues(const std::vector<float>& v) {
     return s + ")";
 }
 
-std::string readableLabel(const std::string& label, const std::string& path) {
-    if (!label.empty()) {
-        return label;
+namespace {
+
+std::string lastSegment(const std::string& path) {
+    const std::size_t slash = path.find_last_of('/');
+    return slash == std::string::npos ? path : path.substr(slash + 1);
+}
+
+// Names a split of the camelCase leaf cannot get right: acronyms and words with a conventional spelling.
+struct NameOverride {
+    const char* leaf;
+    const char* name;
+};
+constexpr NameOverride kNameOverrides[] = {
+    {"fov", "Field of view"}, {"ior", "IOR"},       {"hdr", "HDR"},     {"uv", "UV"},   {"lod", "LOD"},
+    {"rgb", "RGB"},           {"ssao", "SSAO"},     {"ssr", "SSR"},     {"dof", "Depth of field"},
+};
+
+} // namespace
+
+namespace {
+
+// "roughnessScale" -> "Roughness scale"; "fov" -> "Field of view"; one word is capitalised.
+std::string humaniseName(const std::string& name) {
+    for (const NameOverride& o : kNameOverrides) {
+        if (name == o.leaf) {
+            return o.name;
+        }
     }
-    std::string last = path.substr(path.find_last_of('/') == std::string::npos ? 0 : path.find_last_of('/') + 1);
     std::string out;
-    for (std::size_t i = 0; i < last.size(); ++i) {
-        const char c = last[i];
+    for (std::size_t i = 0; i < name.size(); ++i) {
+        const char c = name[i];
         if (c == '_' || c == '-') {
             out += ' ';
         } else if (std::isupper(static_cast<unsigned char>(c)) != 0 && i > 0 &&
-                   std::islower(static_cast<unsigned char>(last[i - 1])) != 0) {
+                   std::islower(static_cast<unsigned char>(name[i - 1])) != 0) {
             out += ' ';
             out += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         } else {
             out += c;
         }
     }
+    if (!out.empty()) {
+        out[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(out[0])));
+    }
     return out;
+}
+
+} // namespace
+
+std::string readableLabel(const std::string& label, const std::string& path) {
+    std::string head = label;
+    // A long parenthetical is a description, not part of the name: it goes to the tooltip ("samples (taps along ...)").
+    if (const std::size_t paren = head.find(" ("); paren != std::string::npos) {
+        const std::string tail = head.substr(paren + 2);
+        if (tail.size() > 14 || tail.find(',') != std::string::npos) {
+            head.resize(paren);
+        }
+    }
+    if (head.empty()) {
+        head = lastSegment(path);
+    }
+    // The engine's label defaults to the path ("camera/mode", "falloff/noiseAmount"): an internal name, not a label.
+    if (const std::size_t slash = head.find_last_of('/'); slash != std::string::npos && head.find(' ') == std::string::npos) {
+        head = head.substr(slash + 1);
+    }
+    if (head.find(' ') == std::string::npos && head.find('(') == std::string::npos) {
+        return humaniseName(head); // one token: split its camelCase
+    }
+    head[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(head[0])));
+    return head;
+}
+
+const char* rowUnitSuffix(const std::string& path) {
+    const std::string last = lastSegment(path);
+    if (last == "temperature" || last == "colorTemperature" || last == "colourTemperature") {
+        return " K";
+    }
+    return "";
+}
+
+std::vector<std::string> rowChoices(const std::string& path) {
+    if (path == "camera/mode") {
+        return {"Orbit", "Free", "Spline"};
+    }
+    return {};
+}
+
+std::string rowValueFormat(const std::string& path, const std::vector<float>& values) {
+    float mag = 0.0f;
+    for (const float v : values) {
+        if (std::isfinite(v)) {
+            mag = std::max(mag, std::fabs(v));
+        }
+    }
+    std::string f = "%.3g";
+    if (mag >= 1000.0f) {
+        f = "%.0f"; // %.3g would print 6.5e+03
+    } else if (mag > 0.0f && mag < 1.0e-3f) {
+        f = "%.6f";
+    }
+    return f + rowUnitSuffix(path);
 }
 
 std::string overrideWarning(const std::vector<std::string>& notes) {
@@ -151,8 +233,19 @@ RowView rowView(const RowFacts& f) {
     RowView v;
     v.label = readableLabel(f.label, f.path);
     v.base = formatRowValues(f.base);
+    if (const auto choices = rowChoices(f.path); !choices.empty() && f.base.size() == 1) {
+        const long i = std::lround(f.base[0]);
+        if (i >= 0 && static_cast<std::size_t>(i) < choices.size()) {
+            v.base = choices[static_cast<std::size_t>(i)];
+        }
+    } else if (*rowUnitSuffix(f.path) != '\0') {
+        v.base += rowUnitSuffix(f.path);
+    }
     if (!f.modulated.empty()) {
         v.modulated = formatRowValues(f.modulated);
+        if (*rowUnitSuffix(f.path) != '\0') {
+            v.modulated += rowUnitSuffix(f.path);
+        }
     }
     v.keyed = f.automated;
     if (f.routes > 0) {
