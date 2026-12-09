@@ -592,48 +592,34 @@ bool EditWorkspace::validate() {
     return true;
 }
 
-void EditWorkspace::goTo(const edit::Problem& problem) {
-    const edit::EditorTarget& t = problem.target;
-    goToNote_.clear();
-    if (!t.known) {
-        goToNote_ = "This one is not edited in Edit yet. Open Advanced to fix it.";
-        return;
-    }
-    if (t.workspace != edit::Workspace::Edit) {
-        goToNote_ = t.say.empty() ? "This one is fixed in another workspace." : t.say;
-        return;
-    }
-    switch (t.section) {
-    case edit::Section::Node:
-        if (!t.subject.empty()) {
-            store_->select({SelectionRef{SelectionRef::Kind::Node, t.subject}});
-        } else {
-            goToNote_ = "Could not tell which object this is about.";
-        }
+void EditWorkspace::goTo(const edit::Problem& problem) { goToNote_ = open(problem.target); }
+
+std::string EditWorkspace::open(const edit::EditorTarget& target) {
+    const edit::GoToPlan plan = edit::planGoTo(target);
+    switch (plan.kind) {
+    case edit::GoToPlan::Kind::None: return plan.note;
+    case edit::GoToPlan::Kind::SelectNode: store_->select({SelectionRef{SelectionRef::Kind::Node, plan.name}}); break;
+    case edit::GoToPlan::Kind::SelectLight:
+        selectFromOutline(*store_, SelectionRef{SelectionRef::Kind::Light, plan.name}, PickModifier::Replace);
         break;
-    case edit::Section::Light:
-        if (!t.subject.empty()) {
-            selectFromOutline(*store_, SelectionRef{SelectionRef::Kind::Light, t.subject}, PickModifier::Replace);
-        } else {
-            goToNote_ = "Could not tell which light this is about.";
-        }
-        break;
-    case edit::Section::Environment:
+    case edit::GoToPlan::Kind::SelectEnvironment:
         selectWorld(*store_, WorldSelection{WorldSelection::Kind::Environment, ""});
         break;
-    case edit::Section::Camera:
-        selectWorld(*store_, WorldSelection{WorldSelection::Kind::Camera, ""});
+    case edit::GoToPlan::Kind::SelectCamera: selectWorld(*store_, WorldSelection{WorldSelection::Kind::Camera, ""}); break;
+    case edit::GoToPlan::Kind::FocusParameter: focusPath_ = plan.name; break;
+    case edit::GoToPlan::Kind::ShowTab:
+        tabWanted_ = plan.tab == edit::Section::Modulation ? EditTab::Modulation
+                     : plan.tab == edit::Section::Timeline ? EditTab::Timeline
+                                                           : EditTab::Audio;
         break;
-    case edit::Section::Parameters:
-        focusPath_ = t.subject;
-        break;
-    case edit::Section::Modulation: tabWanted_ = EditTab::Modulation; break;
-    case edit::Section::Timeline: tabWanted_ = EditTab::Timeline; break;
-    case edit::Section::Audio: tabWanted_ = EditTab::Audio; break;
-    default:
-        goToNote_ = t.say.empty() ? "This one is not edited in Edit yet." : t.say;
-        break;
+    case edit::GoToPlan::Kind::OpenWorkspace:
+        if (host.openWorkspace) {
+            host.openWorkspace(plan.workspace);
+            return {};
+        }
+        return plan.note.empty() ? "This one is fixed in another workspace." : plan.note;
     }
+    return {};
 }
 
 void EditWorkspace::drawProblems() {
@@ -655,6 +641,9 @@ void EditWorkspace::drawProblems() {
         ImGui::TextUnformatted("  The project has changed since this check.");
         ImGui::PopStyleColor();
     }
+    if (!gate.enabled() && !gate.reason.empty()) {
+        muted(gate.reason + (gate.retry.empty() ? std::string{} : " (" + gate.retry + ")"), true);
+    }
     if (!goToNote_.empty()) {
         muted(goToNote_, true);
     }
@@ -666,32 +655,44 @@ void EditWorkspace::drawProblems() {
     }
     const Palette& p = palette();
     if (ImGui::BeginChild("##problems-list", ImVec2(0, 0), false)) {
-        int id = 0;
-        for (const edit::Problem& problem : list) {
-            ImGui::PushID(id++);
-            const bool error = problem.severity == edit::Severity::Error;
-            const bool note = problem.severity == edit::Severity::Note;
-            ImGui::PushStyleColor(ImGuiCol_Text, error ? p.error : note ? p.textMuted : p.warning);
-            ImGui::TextUnformatted(error ? kit::icon::kError : note ? kit::icon::kInfo : kit::icon::kWarning);
-            ImGui::PopStyleColor();
-            ImGui::SameLine();
-            ImGui::PushStyleColor(ImGuiCol_Text, problem.stale ? p.textDisabled : p.text);
-            ImGui::TextUnformatted(problem.message.c_str());
-            ImGui::PopStyleColor();
-            ImGui::SameLine();
-            if (problem.target.known && ImGui::SmallButton("Go to")) {
-                goTo(problem);
+        // The route audit's verdicts are their own group, the rest keep the errors-first order.
+        for (const bool audit : {false, true}) {
+            bool header = false;
+            int id = audit ? 10000 : 0;
+            for (const edit::Problem& problem : list) {
+                if (edit::isRouteAudit(problem.code) != audit) {
+                    continue;
+                }
+                if (audit && !header) {
+                    header = true;
+                    ImGui::Spacing();
+                    muted("Route audit: routes that cannot reach the picture, or may not do what they say");
+                }
+                ImGui::PushID(id++);
+                const bool error = problem.severity == edit::Severity::Error;
+                const bool note = problem.severity == edit::Severity::Note;
+                ImGui::PushStyleColor(ImGuiCol_Text, error ? p.error : note ? p.textMuted : p.warning);
+                ImGui::TextUnformatted(error ? kit::icon::kError : note ? kit::icon::kInfo : kit::icon::kWarning);
+                ImGui::PopStyleColor();
+                ImGui::SameLine();
+                ImGui::PushStyleColor(ImGuiCol_Text, problem.stale ? p.textDisabled : p.text);
+                ImGui::TextUnformatted(edit::problemKind(problem.code).c_str());
+                ImGui::PopStyleColor();
+                ImGui::SameLine();
+                muted(problem.message);
+                ImGui::SameLine();
+                if (problem.target.known && ImGui::SmallButton("Go to")) {
+                    goTo(problem);
+                }
+                if (ImGui::IsItemHovered() && !problem.target.say.empty()) {
+                    ImGui::SetTooltip("%s", problem.target.say.c_str());
+                }
+                if (!problem.pointer.empty() || problem.stale) {
+                    kit::MonoScope mono;
+                    muted(fmt::format("    {} {}{}", problem.code, problem.pointer, problem.stale ? "  (older check)" : ""));
+                }
+                ImGui::PopID();
             }
-            if (ImGui::IsItemHovered() && !problem.target.say.empty()) {
-                ImGui::SetTooltip("%s", problem.target.say.c_str());
-            }
-            if (!problem.pointer.empty()) {
-                kit::MonoScope mono;
-                muted(fmt::format("    {} {}{}", problem.code, problem.pointer, problem.stale ? "  (older check)" : ""));
-            } else {
-                muted("    " + problem.code);
-            }
-            ImGui::PopID();
         }
     }
     ImGui::EndChild();

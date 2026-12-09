@@ -23,6 +23,7 @@
 // through `EditHost`, which is Studio's own transport (play, pause, stop, loop, rate, volume).
 
 #include "app/edit_system.hpp"
+#include "ui/edit/handoff_logic.hpp"
 #include "ui/edit/history_model.hpp"
 #include "ui/edit/inspector_sections.hpp"
 #include "ui/edit/param_search.hpp"
@@ -76,6 +77,8 @@ struct EditHost {
     std::function<void(std::function<void(std::string)>)> pickAudioFile;
     // Where Edit cannot write yet: the Advanced workspace.
     std::function<void()> openAdvanced;
+    // Go to for an editor in another workspace (Inspect's Assets, Render, Advanced): switches to it.
+    std::function<void(edit::Workspace)> openWorkspace;
 };
 
 class EditWorkspace {
@@ -99,8 +102,14 @@ public:
     void showTimelineList(const std::string& name);
     // The `document.patch` findings (an applied or dry-run patch): shown in Problems until the next Validate.
     void notePatchFindings(const nlohmann::json& findings) { (void)problems_.setPatch(findings); }
-    // Runs Validate now (the button's call). False when its gate refuses it.
+    // Runs Validate now (the button's call). False when its gate refuses it. The one place `project.validate` is
+    // called: when it becomes a cancellable job, only `validate` and its completion change.
     bool validate();
+    // Opens the editor `target` names, through the pointer table's answer: selects what it names in the one selection,
+    // brings the bottom tab forward, or asks Studio for the other workspace. Returns the note to show ("" when it
+    // opened). The caller shows the Edit workspace.
+    std::string open(const edit::EditorTarget& target);
+    [[nodiscard]] const std::string& goToNote() const { return goToNote_; }
 
     [[nodiscard]] edit::ProblemsModel& problems() { return problems_; }
     [[nodiscard]] kit::RowGesture& gesture() { return gesture_; }
@@ -140,6 +149,7 @@ private:
     void ensureTabs();
     void applyRowAction(kit::RowAction action, const std::string& path);
     void goTo(const edit::Problem& problem);
+    void notePatchRefused(const nlohmann::json& findings);
     void readRoutes();
     void readOpenedWarnings();
     void refreshHistory();

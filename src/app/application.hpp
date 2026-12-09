@@ -48,6 +48,7 @@
 #include "ui/output_preview.hpp"
 #include "ui/unsaved_changes.hpp"
 #include "ui/edit/gizmo_session.hpp"
+#include "ui/edit/handoff_logic.hpp"
 #include "ui/session/api_level.hpp"
 #include "ui/session/info_poller.hpp"
 #include "ui/session/job_feed.hpp"
@@ -844,6 +845,7 @@ private:
     // ADR-2410 (Phase E, E-2): the Edit workspace's frame, on the same client. Reset before the client it calls through.
     std::unique_ptr<ui::workspace::EditWorkspace> edit_;
     void initEditWorkspace();
+    void openInEdit(const ui::edit::EditorTarget& target);
     void bindGestureArm(); // `--ui-script gesture`
     // The viewport only looks around, never moving the film's camera: Inspect, and Edit (the camera is set from its
     // inspector, not by dragging the canvas).

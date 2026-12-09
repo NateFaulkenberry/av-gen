@@ -35,6 +35,7 @@
 #include "ui/workspace/review_driver.hpp"
 #include "ui/workspace/notes_panel.hpp"
 
+#include "ui/edit/pointer_editor.hpp"
 #include <imgui.h>
 
 #include <chrono>
@@ -81,6 +82,10 @@ public:
     // as removed); `revealNode` selects the node in the store's one selection and switches to Inspect.
     std::function<bool(const std::string& node)> nodeExists;
     std::function<void(const std::string& node)> revealNode;
+    // E-13: a change row's Edit button. `nodeIndex` is a node's place in the scene document's node list (the pointer
+    // table works in indexes); `openInEdit` opens Edit on the editor the table names.
+    std::function<std::optional<std::size_t>(const std::string& node)> nodeIndex;
+    std::function<void(const edit::EditorTarget& target)> openInEdit;
     // C0.3: the Claude accounts (C0.1's model), for the limit banner's "Switch to <label> and resume" and the labels.
     std::function<std::vector<AccountChoice>()> accounts;
     std::function<bool(const std::string& id)> chooseAccount; // makes it the active account; true when it is now
