@@ -113,17 +113,28 @@ struct Rig {
         REQUIRE(h.result().success);
         return h.result().result;
     }
+    // `audio.get_feeds`: what the Audio tab reads (ADR-2434).
+    [[nodiscard]] ed::AudioDocument feeds() {
+        const us::CallHandle h = client->call(tool::audio_get_feeds, json::object());
+        settle(h);
+        REQUIRE(h.result().success);
+        return ed::parseAudioFeeds(h.result().result);
+    }
+    // The Timeline tab's two reads: the document for shots and markers, `sequencer.get_state {keys}` for the keys.
+    [[nodiscard]] ed::TimelineView view() {
+        const us::CallHandle h = client->call(tool::sequencer_get_state, json{{"keys", true}});
+        settle(h);
+        REQUIRE(h.result().success);
+        return ed::mergeTimeline(ed::parseSequence(project()), ed::parseTracks(h.result().result));
+    }
     [[nodiscard]] std::size_t entries() { return edits.history().undoSize(); }
 };
 
-namespace {
 // The gate the UI draws for a tool while a show runs (availability.cpp's showGate, from the catalogue tier).
 us::Gate showGateOf(const us::ToolId& t) {
-    return us::Gate{us::GateState::Busy, "Not during a show: " + std::string(t.whyFor({})), "Waits for the show to stop"};
+    REQUIRE(t.tierFor() != us::LiveTier::Safe);
+    return us::Gate{us::GateState::Busy, "Not during a show: " + std::string(t.whyFor()), "Waits for the show to stop"};
 }
-} // namespace
-
-const us::Gate kShow = showGateOf(tool::document_patch);
 
 } // namespace
 
@@ -134,13 +145,13 @@ TEST_CASE("E-7: a stem imports, edits and removes as one history entry each, and
     const std::string key = ed::stemKeyFromFile(r.wav.string(), none);
     REQUIRE(key == "drum_bus");
 
-    // import: a session-class tool inside the gesture's transaction
-    const auto imported = editor.wrapped(us::Gate::ok(), "Import stem " + key, tool::audio_import_stem, json{{"file", r.wav.string()}, {"key", key}});
+    // import: one undoable tool call (ADR-2434), no explicit transaction
+    const auto imported = r.single("Import stem " + key, tool::audio_import_stem, json{{"file", r.wav.string()}, {"key", key}});
     INFO(imported.say);
     REQUIRE(imported.ok);
     REQUIRE(r.engine.stems().size() == 1);
     CHECK(r.entries() == 1);
-    CHECK(r.edits.history().undoLabel() == "Import stem drum_bus");
+    CHECK(r.edits.history().undoLabel() == "Import an analysis stem"); // the implicit transaction is named for the tool's title, never its dotted name (ADR-2434)
 
     // gain, offset, role and label: each one patch, one entry
     const auto stems = [&] {
@@ -180,7 +191,7 @@ TEST_CASE("E-7: a stem imports, edits and removes as one history entry each, and
 TEST_CASE("E-7: a stale stem index is refused whole and nothing is recorded", "[ui][edit][audio][adr2427]") {
     Rig r("stale");
     ed::DocumentEditor editor(*r.client);
-    REQUIRE(editor.wrapped(us::Gate::ok(), "Import stem a", tool::audio_import_stem, json{{"file", r.wav.string()}, {"key", "a"}}).ok);
+    REQUIRE(r.single("Import stem a", tool::audio_import_stem, json{{"file", r.wav.string()}, {"key", "a"}}).ok);
     const std::size_t before = r.entries();
     const auto out = editor.patch(us::Gate::ok(), "Stem b gain", ed::stemFieldPatch(0, "b", "gainDb", 6.0)); // index 0 is "a"
     CHECK_FALSE(out.ok);
@@ -195,23 +206,23 @@ TEST_CASE("E-7: a stale stem index is refused whole and nothing is recorded", "[
 TEST_CASE("E-7: the feeds and the tempo override are one entry each and read back", "[ui][edit][audio][adr2427]") {
     Rig r("feeds");
     ed::DocumentEditor editor(*r.client);
-    REQUIRE(editor.wrapped(us::Gate::ok(), "Import stem a", tool::audio_import_stem, json{{"file", r.wav.string()}, {"key", "a"}}).ok);
+    REQUIRE(r.single("Import stem a", tool::audio_import_stem, json{{"file", r.wav.string()}, {"key", "a"}}).ok);
     const std::size_t base = r.entries();
-    ed::AudioDocument doc = ed::parseAudioDocument(r.project());
+    ed::AudioDocument doc = r.feeds();
     REQUIRE(editor.patch(us::Gate::ok(), "Beat feed: a", ed::feedPatch(doc, "beat", "stem.a")).ok);
     REQUIRE(editor.patch(us::Gate::ok(), "Tempo 126", ed::tempoPatch(doc, 126.0)).ok);
-    doc = ed::parseAudioDocument(r.project());
+    doc = r.feeds();
     CHECK(doc.feeds.at("beat") == "stem.a");
     CHECK(doc.hasTempo);
     CHECK(r.entries() == base + 2);
     REQUIRE(editor.patch(us::Gate::ok(), "Beat anchor", ed::anchorPatch(doc, 0.5)).ok);
-    doc = ed::parseAudioDocument(r.project());
+    doc = r.feeds();
     REQUIRE(doc.anchor.has_value());
     CHECK(*doc.anchor == 0.5);
     REQUIRE(editor.patch(us::Gate::ok(), "Use detected", ed::clearTempoPatch(doc)).ok);
-    CHECK_FALSE(ed::parseAudioDocument(r.project()).hasTempo);
+    CHECK_FALSE(r.feeds().hasTempo);
     REQUIRE(r.edits.execute(app::EditAction::Undo, r.engine)); // back to the override, anchor and all
-    doc = ed::parseAudioDocument(r.project());
+    doc = r.feeds();
     CHECK(doc.hasTempo);
     REQUIRE(doc.anchor.has_value());
 }
@@ -219,9 +230,9 @@ TEST_CASE("E-7: the feeds and the tempo override are one entry each and read bac
 TEST_CASE("E-7: a stem is removed as one entry and its removal undoes", "[ui][edit][audio][adr2427]") {
     Rig r("remove");
     ed::DocumentEditor editor(*r.client);
-    REQUIRE(editor.wrapped(us::Gate::ok(), "Import stem a", tool::audio_import_stem, json{{"file", r.wav.string()}, {"key", "a"}}).ok);
+    REQUIRE(r.single("Import stem a", tool::audio_import_stem, json{{"file", r.wav.string()}, {"key", "a"}}).ok);
     const std::size_t base = r.entries();
-    REQUIRE(editor.wrapped(us::Gate::ok(), "Remove stem a", tool::audio_remove_stem, json{{"key", "a"}}).ok);
+    REQUIRE(r.single("Remove stem a", tool::audio_remove_stem, json{{"key", "a"}}).ok);
     CHECK(r.engine.stems().empty());
     CHECK(r.entries() == base + 1);
     REQUIRE(r.edits.execute(app::EditAction::Undo, r.engine));
@@ -232,11 +243,12 @@ TEST_CASE("E-7 and E-8: during a show every write is refused with the reason and
     Rig r("show");
     ed::DocumentEditor editor(*r.client);
     const std::size_t base = r.entries();
-    const auto patch = editor.patch(kShow, "Stem a gain", ed::stemFieldPatch(0, "a", "gainDb", 3.0));
+    const auto patch = editor.patch(showGateOf(tool::document_patch), "Stem a gain", ed::stemFieldPatch(0, "a", "gainDb", 3.0));
     CHECK_FALSE(patch.ok);
     CHECK(patch.say.find("Not during a show") != std::string::npos);
-    const auto wrapped = editor.wrapped(showGateOf(tool::audio_import_stem), "Import", tool::audio_import_stem, json{{"file", r.wav.string()}});
-    CHECK_FALSE(wrapped.ok);
+    const auto imported = r.single("Import", tool::audio_import_stem, json{{"file", r.wav.string()}}, showGateOf(tool::audio_import_stem));
+    CHECK_FALSE(imported.ok);
+    CHECK(imported.say.find("Not during a show") != std::string::npos);
     bool refused = false;
     CHECK_FALSE(editor.single(showGateOf(tool::sequencer_move_key), "Move key", tool::sequencer_move_key, json::object(),
                               [&](const ed::EditOutcome& o) { refused = !o.ok && o.say.find("Not during a show") != std::string::npos; }));
@@ -259,7 +271,7 @@ TEST_CASE("E-8: a key is added, moved and deleted with one entry each, and a bad
     REQUIRE(r.single("Add key", tool::sequencer_add_keyframe, json{{"target", path}, {"time", 3.0}, {"value", 0.6}}).ok);
     CHECK(r.entries() == base + 2);
 
-    ed::TimelineView view = ed::parseTimeline(r.project(), {});
+    ed::TimelineView view = r.view();
     REQUIRE(view.tracks.size() == 1);
     const ed::TrackRow track = view.tracks[0];
     REQUIRE(track.keys.size() == 2);
@@ -269,9 +281,10 @@ TEST_CASE("E-8: a key is added, moved and deleted with one entry each, and a bad
     INFO(moved.say);
     REQUIRE(moved.ok);
     CHECK(r.entries() == base + 3);
-    view = ed::parseTimeline(r.project(), {});
+    view = r.view();
     CHECK(view.tracks[0].keys[0].time == 2.0);
     CHECK(view.tracks[0].keys[0].value == "0.2"); // the value went with it
+    CHECK(view.tracks[0].keys[0].interp == "smooth");
 
     const auto onto = r.single("Move key", tool::sequencer_move_key, ed::moveKeyArgs(view.tracks[0], 2.0, 3.0));
     CHECK_FALSE(onto.ok); // the engine refuses it too: a move never replaces a key
@@ -279,13 +292,13 @@ TEST_CASE("E-8: a key is added, moved and deleted with one entry each, and a bad
 
     REQUIRE(r.single("Delete key", tool::sequencer_delete_key, ed::deleteKeyArgs(view.tracks[0], 2.0)).ok);
     CHECK(r.entries() == base + 4);
-    view = ed::parseTimeline(r.project(), {});
+    view = r.view();
     REQUIRE(view.tracks[0].keys.size() == 1);
     CHECK(ed::deleteRefusal(view.tracks[0]).find("only key") != std::string::npos);
     CHECK_FALSE(r.single("Delete key", tool::sequencer_delete_key, ed::deleteKeyArgs(view.tracks[0], 3.0)).ok); // the engine agrees
 
     REQUIRE(r.edits.execute(app::EditAction::Undo, r.engine)); // the delete comes back
-    view = ed::parseTimeline(r.project(), {});
+    view = r.view();
     CHECK(view.tracks[0].keys.size() == 2);
 }
 
@@ -297,7 +310,7 @@ TEST_CASE("E-8: markers and shots are added, a shot is edited and removed, and a
     REQUIRE(r.single("Add shot", tool::sequence_add_shot, ed::addShotArgs(8.0, 6.0, "Verse")).ok);
     CHECK(r.entries() == base + 3);
 
-    ed::TimelineView view = ed::parseTimeline(r.project(), {});
+    ed::TimelineView view = r.view();
     REQUIRE(view.shots.size() == 2);
     REQUIRE(view.markers.size() == 1);
     CHECK(view.markers[0].name == "hook");
@@ -306,10 +319,10 @@ TEST_CASE("E-8: markers and shots are added, a shot is edited and removed, and a
 
     REQUIRE(editor.patch(ok, "Rename shot 2", ed::shotFieldPatch(view.shots[1], "name", "Chorus")).ok);
     const ed::ShotRow beforeRename = view.shots[1];
-    view = ed::parseTimeline(r.project(), {});
+    view = r.view();
     REQUIRE(editor.patch(ok, "Shot 2 length", ed::shotFieldPatch(view.shots[1], "duration", 10.0)).ok);
     CHECK(r.entries() == base + 5);
-    view = ed::parseTimeline(r.project(), {});
+    view = r.view();
     CHECK(view.shots[1].name == "Chorus");
     CHECK(view.shots[1].duration == 10.0);
 
@@ -320,11 +333,11 @@ TEST_CASE("E-8: markers and shots are added, a shot is edited and removed, and a
 
     REQUIRE(editor.patch(ok, "Remove shot", ed::removeShotPatch(view.shots[0])).ok);
     REQUIRE(editor.patch(ok, "Remove marker", ed::removeMarkerPatch(view.markers[0])).ok);
-    view = ed::parseTimeline(r.project(), {});
+    view = r.view();
     CHECK(view.shots.size() == 1);
     CHECK(view.markers.empty());
     REQUIRE(r.edits.execute(app::EditAction::Undo, r.engine));
-    view = ed::parseTimeline(r.project(), {});
+    view = r.view();
     CHECK(view.markers.size() == 1); // the marker is back
 }
 
@@ -332,12 +345,12 @@ TEST_CASE("E-7: the main track imports as one entry", "[ui][edit][audio][adr2427
     Rig r("main");
     ed::DocumentEditor editor(*r.client);
     CHECK_FALSE(r.engine.hasAudio());
-    const auto out = editor.wrapped(us::Gate::ok(), "Import main track", tool::asset_import_audio, json{{"file", r.wav.string()}});
+    const auto out = r.single("Import main track", tool::asset_import_audio, json{{"file", r.wav.string()}});
     INFO(out.say);
     REQUIRE(out.ok);
     CHECK(r.engine.hasAudio());
     CHECK(r.entries() == 1);
-    CHECK(r.edits.history().undoLabel() == "Import main track");
+    CHECK(r.edits.history().undoLabel() == "Import audio"); // as above (ADR-2434)
     REQUIRE(r.edits.execute(app::EditAction::Undo, r.engine));
     CHECK_FALSE(r.engine.hasAudio());
 }

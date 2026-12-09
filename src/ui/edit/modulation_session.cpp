@@ -17,6 +17,8 @@ session::Gate depthGate(const session::AvailabilityCache& availability) {
 session::Gate createGate(const session::AvailabilityCache& availability) { return availability.gate(tool::modulation_create); }
 session::Gate removeGate(const session::AvailabilityCache& availability) { return availability.gate(tool::modulation_remove); }
 
+session::Gate editGate(const session::AvailabilityCache& availability) { return availability.gate(tool::modulation_set_route); }
+
 // ---- DepthGesture ----------------------------------------------------------------------------------------------------
 
 void DepthGesture::refuse(std::string text, Clock::time_point now) {
@@ -141,6 +143,30 @@ bool RouteWrites::create(const session::Gate& gate, const RouteDraft& draft, Clo
     return true;
 }
 
+bool RouteWrites::edit(const session::Gate& gate, const RouteRow& before, const RouteDraft& now, Clock::time_point when) {
+    if (busy()) {
+        return false;
+    }
+    const std::string label = editLabel(before);
+    if (!gate.enabled()) {
+        say(kit::refusalNotice(label, gate.reason, gate.retry), true, when);
+        return false;
+    }
+    if (const DraftCheck check = checkDraft(now); !check.ok) {
+        say(check.problem, true, when);
+        return false;
+    }
+    const RouteEdit e = setRouteArgs(before, now);
+    if (!e.changed) {
+        say("Nothing changed on " + before.title() + ".", true, when);
+        return false;
+    }
+    kind_ = Kind::Edit;
+    subject_ = before.title();
+    call_ = client_->call(tool::modulation_set_route, e.args);
+    return true;
+}
+
 bool RouteWrites::remove(const session::Gate& gate, const RouteRow& row, Clock::time_point now) {
     if (busy()) {
         return false;
@@ -179,7 +205,7 @@ void RouteWrites::poll(Clock::time_point now) {
     const Kind kind = kind_;
     kind_ = Kind::None;
     if (!r.success) {
-        const std::string what = kind == Kind::Create ? "Route " : kind == Kind::Remove ? "Removing " : "Switching ";
+        const std::string what = kind == Kind::Create ? "Route " : kind == Kind::Remove ? "Removing " : kind == Kind::Edit ? "Editing " : "Switching ";
         say(kit::refusalNotice(what + subject_, r.error ? r.error->message : std::string("refused"),
                                r.error ? r.error->recovery : std::string{}),
             true, now);
@@ -190,6 +216,13 @@ void RouteWrites::poll(Clock::time_point now) {
         }
         say(std::move(text), false, now);
         created_ = true;
+    } else if (kind == Kind::Edit) {
+        std::string text = "Changed route " + subject_ + ".";
+        for (const auto& w : r.warnings) {
+            text += " " + w.message;
+        }
+        say(std::move(text), false, now);
+        edited_ = true;
     } else if (kind == Kind::Remove) {
         say("Removed route " + subject_ + ".", false, now);
     } else {

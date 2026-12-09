@@ -2,10 +2,11 @@
 
 // The Timeline tab's logic half, ImGui-free (ADR-2428; plan Phase E, E-8).
 //
-// The tab shows the markers, shots and keys of the open project. The list comes from the project document
-// (`document.get {project}`: `sequence` for the shots and markers, `timeline` for the tracks and their keys), because
-// that is the one read that names each item by the index a patch needs; `sequencer.get_state` adds what the document
-// does not say (which tracks the installed sequence owns, so a key edit there would be replaced at the next install).
+// The tab shows the markers, shots and keys of the open project. The KEYS come from `sequencer.get_state {keys: true}`
+// (ADR-2434): each track's keys (`keyDetails`: time, value and interpolation) in its own time base, which is the name a key is edited by, and which
+// tracks the installed sequence owns (a key edit there would be replaced at the next install). The shots and markers
+// still come from the project document (`document.get {project}`, `sequence`), because that is the one read that names
+// each of them by the index a patch needs.
 //
 // Writes:
 //   a key moved or deleted    `sequencer.move_key` / `sequencer.delete_key` (ADR-2408), one call, one entry
@@ -57,7 +58,8 @@ struct MarkerRow {
 };
 
 struct TimelineView {
-    bool haveDocument = false;
+    bool haveDocument = false; // the sequence (shots and markers) was read
+    bool haveTracks = false;   // the keys were read
     std::vector<MarkerRow> markers; // sections and cues, by time; beats are counted, not listed
     std::size_t beatMarkers = 0;
     std::vector<ShotRow> shots;
@@ -66,10 +68,13 @@ struct TimelineView {
     std::size_t totalKeys() const;
 };
 
-// `documentGetResult` is `document.get {project}`'s result; `ownedTargets` is `sequencer.get_state`'s `ownedBySequence`.
-[[nodiscard]] TimelineView parseTimeline(const nlohmann::json& documentGetResult, const std::vector<std::string>& ownedTargets,
-                                         double minimumDuration = 0.0);
-[[nodiscard]] std::vector<std::string> ownedTargets(const nlohmann::json& sequencerStateResult);
+// The shots and markers from `document.get {project}`'s result (`sequence`). `tracks` stays empty.
+[[nodiscard]] TimelineView parseSequence(const nlohmann::json& documentGetResult, double minimumDuration = 0.0);
+// The tracks and their key times from `sequencer.get_state {keys: true}`'s result, `ownedBySequence` marked. Only tracks
+// that carry `keyDetails` are listed; a malformed track is skipped.
+[[nodiscard]] std::vector<TrackRow> parseTracks(const nlohmann::json& sequencerStateResult);
+// The two reads as one view: the longest of the shots, markers and key times (seconds tracks), and `minimumDuration`.
+[[nodiscard]] TimelineView mergeTimeline(TimelineView sequence, std::vector<TrackRow> tracks, double minimumDuration = 0.0);
 
 // The key's own address, for `sequencer.move_key` and `sequencer.delete_key`.
 [[nodiscard]] nlohmann::json keyAddress(const TrackRow& track, double time);

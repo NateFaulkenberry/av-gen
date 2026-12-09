@@ -705,7 +705,9 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
     ai::TransactionSink& implicitSink = sink_ == defaultSink_.get() ? *implicitSink_ : *sink_;
     if (joined == nullptr && a.mutatesProject && !sessionTool && implicitSink.available()) {
         implicitId = fmt::format("txn-{}", nextTransaction_++);
-        implicit = std::make_unique<ai::Transaction>(implicitSink, name);
+        // The history entry is named for what the tool does, its catalogue title ("Import an analysis stem"), never
+        // for its dotted name (ADR-2434).
+        implicit = std::make_unique<ai::Transaction>(implicitSink, tool.definition.title.empty() ? name : tool.definition.title);
     }
     const std::string key = joined != nullptr ? transactionKey(joined->id)
                             : implicit        ? transactionKey(implicitId)

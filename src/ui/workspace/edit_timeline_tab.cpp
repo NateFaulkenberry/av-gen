@@ -42,24 +42,25 @@ TimelineTab::TimelineTab(TabEnv env) : env_(std::move(env)), editor_(*env_.clien
 void TimelineTab::reset() {
     parsed_.reset();
     view_ = {};
-    owned_.clear();
-    refreshedOwned_ = false;
+    tracksParsed_.reset();
+    sequence_ = {};
+    tracks_.clear();
     editor_.clear();
 }
 
 void TimelineTab::readAll() {
     session::ReadCache& cache = *env_.cache;
     const session::RevisionKey key = cache.key();
-    const auto state = cache.read(tool::sequencer_get_state, json::object(), session::Refetch::OnProject);
-    if (state.value != nullptr) {
-        owned_ = edit::ownedTargets(*state.value);
-    }
-    // The document is a whole-document read the live policy never allows in a show: the last answer stays, the edits
-    // are gated.
+    // The keys: `sequencer.get_state {keys: true}` (ADR-2434), a Read the live policy allows in a show.
+    const auto state = cache.read(tool::sequencer_get_state, json{{"keys", true}}, session::Refetch::OnProject);
+    tracks_ = tracksParsed_.get(state, key, [](const json& r) { return edit::parseTracks(r); });
+    // The shots and markers: the document is a whole-document read the live policy never allows in a show: the last
+    // answer stays, the edits are gated.
     if (env_.store->availability.gate(tool::document_get).enabled()) {
         const auto read = cache.read(tool::document_get, json{{"document", "project"}}, session::Refetch::OnProject);
-        view_ = parsed_.get(read, key, [&](const json& r) { return edit::parseTimeline(r, owned_, duration_); });
+        sequence_ = parsed_.get(read, key, [&](const json& r) { return edit::parseSequence(r, duration_); });
     }
+    view_ = edit::mergeTimeline(sequence_, tracks_, duration_);
 }
 
 void TimelineTab::patch(const std::string& label, json ops, Clock::time_point now) {

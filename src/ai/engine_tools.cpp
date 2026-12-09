@@ -636,7 +636,7 @@ json outputSchemaFor(std::string_view name) {
     }
     if (name == "sequencer.get_state") {
         return obj({{"enabled", schema::boolean("The timeline plays")},
-                    {"tracks", schema::array(any("{index, target, component, timeBase, mode, enabled, keys, bound}"),
+                    {"tracks", schema::array(any("{index, target, component, timeBase, mode, enabled, keys, bound, keyTimes?, keyDetails?}"),
                                              "Its tracks")}},
                    {"enabled", "tracks"});
     }
@@ -4165,8 +4165,9 @@ void registerSequencerTools(ToolRegistry& registry) {
         "beats, the tempo, and -- important -- any track whose target parameter does not exist. An "
         "unbound track is animation that silently does nothing, so it is always reported. `keys: true` adds each "
         "track's exact key times (`keyTimes`, in the track's own time base, ascending): the names a key is edited "
-        "by (sequencer.move_key, sequencer.delete_key). `target` limits the tracks to one parameter path.",
-        schema::object({{"keys", schema::boolean("Add keyTimes to each track (default false)")},
+        "by (sequencer.move_key, sequencer.delete_key) -- and `keyDetails`, the same keys as `[{time, value, interp}]` "
+        "(value is the array of components, interp the interpolation name). `target` limits the tracks to one parameter path.",
+        schema::object({{"keys", schema::boolean("Add keyTimes and keyDetails to each track (default false)")},
                         {"target", schema::string("Only the tracks that drive this parameter path")}}),
         readOnly(),
         [](const json& args, ToolContext& ctx) -> ToolResult {
@@ -4198,6 +4199,7 @@ void registerSequencerTools(ToolRegistry& registry) {
                         times.push_back(k.time);
                     }
                     j["keyTimes"] = std::move(times);
+                    j["keyDetails"] = params::trackKeyDetails(t);
                 }
                 if (t.loopLength > 0.0) {
                     j["loopLength"] = t.loopLength;

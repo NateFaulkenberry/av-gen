@@ -59,7 +59,7 @@ ModulationTab::ModulationTab(session::SessionClient& client, studio::StudioStore
 void ModulationTab::focus(const std::string& path) {
     focus_ = path;
     // The form starts where the person is looking, unless they already chose another target by hand.
-    if (!path.empty() && (draft_.target.empty() || draft_.target == autoTarget_)) {
+    if (!editing_ && !path.empty() && (draft_.target.empty() || draft_.target == autoTarget_)) {
         draft_.target = path;
         autoTarget_ = path;
     }
@@ -77,6 +77,7 @@ void ModulationTab::reset() {
     signalsFrom_ = nullptr;
     signals_.clear();
     draft_ = {};
+    editing_.reset();
     autoTarget_.clear();
     targetQuery_.clear();
     sourceQuery_.clear();
@@ -116,6 +117,18 @@ void ModulationTab::draw(Clock::time_point now) {
         draft_.source.clear(); // the next route starts clean; the target stays (the person is often making several)
         draft_.chain = json::object();
         draft_.amount = 1.0;
+    }
+    if (writes_.takeEdited()) {
+        editing_.reset();
+        draft_ = {};
+        chainOpen_ = false;
+    }
+    if (editing_) { // the route moved or went away under the form (another edit, an agent): the form lets go of it
+        const auto it = std::find_if(list_.rows.begin(), list_.rows.end(), [&](const edit::RouteRow& r) { return r.index == editing_->index; });
+        if (it == list_.rows.end() || it->identity() != editing_->identity()) {
+            editing_.reset();
+            draft_ = {};
+        }
     }
     visible_ = edit::visibleRoutes(list_.rows, focus_, filter_);
     shown_ = visible_.size();
@@ -278,6 +291,26 @@ void ModulationTab::drawRow(const edit::RouteRow& row) {
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted("Remove?");
         ImGui::SameLine();
+        const session::Gate ed = edit::editGate(store_->availability);
+        const bool canEdit = row.removable() && ed.enabled();
+        ImGui::BeginDisabled(!canEdit);
+        if (ImGui::SmallButton("Edit")) {
+            editing_ = row;
+            draft_ = edit::draftFromRow(row);
+            autoTarget_.clear();
+            chainOpen_ = !draft_.chain.empty();
+        }
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            if (!row.removable()) {
+                ImGui::SetTooltip("This route belongs to a %s, which would make it again. Change that instead.", row.owner.c_str());
+            } else if (!canEdit) {
+                kit::gateTooltip(ed);
+            } else {
+                ImGui::SetTooltip("Change this route's source, op, polarity or chain in place. One Cmd+Z takes it back.");
+            }
+        }
+        ImGui::SameLine();
         const session::Gate rm = edit::removeGate(store_->availability);
         if (kit::gatedButton("Yes", rm)) {
             if (const auto index = confirm_.confirm(row)) {
@@ -301,8 +334,7 @@ void ModulationTab::drawRow(const edit::RouteRow& row) {
             chainOpen_ = !draft_.chain.empty();
         }
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Copy to a new route: change it on the right, make it, then remove this one.\n"
-                              "A route's chain cannot be changed in place yet.");
+            ImGui::SetTooltip("Copy to a new route: the form on the right starts from this route and makes a twin.");
         }
         ImGui::SameLine();
         const session::Gate rm = edit::removeGate(store_->availability);
@@ -342,14 +374,14 @@ void ModulationTab::drawChain(const edit::RouteRow& row) {
     if (const std::string verdict = edit::verdictText(row); !verdict.empty()) {
         coloured(palette().warning, verdict);
     }
-    muted("Read-only: no tool changes a route's chain yet. Copy it to a new route to change it.", true);
+    muted(row.removable() ? "Edit changes the chain in place." : "This route's owner makes it again; change that instead.", true);
 }
 
 // ---- the form ------------------------------------------------------------------------------------------------------
 
 void ModulationTab::drawForm() {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("New route");
+    ImGui::TextUnformatted(editing_ ? fmt::format("Edit route #{}", editing_->index).c_str() : "New route");
     const float labelW = 64.0f;
 
     ImGui::AlignTextToFramePadding();
@@ -360,16 +392,23 @@ void ModulationTab::drawForm() {
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Target");
     ImGui::SameLine(labelW);
-    drawTargetPicker();
+    if (editing_) {
+        ImGui::TextUnformatted(draft_.target.c_str()); // the target stays: a route that moves another parameter is a new route
+    } else {
+        drawTargetPicker();
+    }
 
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Depth");
-    ImGui::SameLine(labelW);
-    float amount = static_cast<float>(draft_.amount);
-    ImGui::SetNextItemWidth(-1.0f);
-    if (ImGui::SliderFloat("##newdepth", &amount, static_cast<float>(edit::kDepthMin), static_cast<float>(edit::kDepthMax), "%+.2f",
-                           ImGuiSliderFlags_AlwaysClamp)) {
-        draft_.amount = static_cast<double>(amount);
+    if (!editing_) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Depth");
+        ImGui::SameLine(labelW);
+        float amount = static_cast<float>(draft_.amount);
+        ImGui::SetNextItemWidth(-1.0f);
+        if (ImGui::SliderFloat("##newdepth", &amount, static_cast<float>(edit::kDepthMin), static_cast<float>(edit::kDepthMax), "%+.2f",
+                               ImGuiSliderFlags_AlwaysClamp)) {
+            draft_.amount = static_cast<double>(amount);
+        }
+
     }
 
     ImGui::AlignTextToFramePadding();
@@ -404,6 +443,32 @@ void ModulationTab::drawForm() {
     }
 
     const edit::DraftCheck check = edit::checkDraft(draft_);
+    if (editing_) {
+        const session::Gate gate = edit::editGate(store_->availability);
+        session::Gate shown = gate;
+        const bool changed = edit::setRouteArgs(*editing_, draft_).changed;
+        if (gate.enabled() && !check.ok) {
+            shown.state = session::GateState::Disabled;
+            shown.reason = check.problem;
+        } else if (gate.enabled() && !changed) {
+            shown.state = session::GateState::Disabled;
+            shown.reason = "Nothing changed yet.";
+        }
+        if (kit::gatedButton("Apply", shown)) {
+            (void)writes_.edit(gate, *editing_, draft_, now_);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel")) {
+            editing_.reset();
+            draft_ = {};
+            chainOpen_ = false;
+        }
+        ImGui::SameLine();
+        if (!check.ok) {
+            muted(check.problem, true);
+        }
+        return;
+    }
     const session::Gate gate = edit::createGate(store_->availability);
     session::Gate shown = gate;
     if (gate.enabled() && !check.ok) {

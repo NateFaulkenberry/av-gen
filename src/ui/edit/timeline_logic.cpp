@@ -28,21 +28,22 @@ json op(const char* o, std::string path, json value = nullptr) {
     }
     return j;
 }
+// "0.2" for a one-component key (the engine writes `[0.2]`), "[0.5, 0.1]" for more.
 std::string valueText(const json& v) {
     if (v.is_number()) {
-        return fmt::format("{:.3g}", v.get<double>());
-    }
-    if (v.is_array() && v.size() == 1) {
-        return valueText(v[0]);
+        return fmt::format("{:.4g}", v.get<double>());
     }
     if (v.is_array()) {
-        std::string out = "[";
-        for (std::size_t i = 0; i < v.size() && i < 4; ++i) {
-            out += (i ? ", " : "") + valueText(v[i]);
+        if (v.size() == 1) {
+            return valueText(v[0]);
         }
-        return out + (v.size() > 4 ? ", ...]" : "]");
+        std::string out = "[";
+        for (std::size_t i = 0; i < v.size(); ++i) {
+            out += (i == 0 ? "" : ", ") + valueText(v[i]);
+        }
+        return out + "]";
     }
-    return v.is_string() ? v.get<std::string>() : v.dump();
+    return "-";
 }
 constexpr double kSameTime = 1e-6; // the engine's own tolerance for "the same key" (ADR-2408)
 
@@ -56,19 +57,7 @@ std::size_t TimelineView::totalKeys() const {
     return n;
 }
 
-std::vector<std::string> ownedTargets(const json& r) {
-    std::vector<std::string> out;
-    if (const auto it = r.find("ownedBySequence"); it != r.end() && it->is_array()) {
-        for (const json& t : *it) {
-            if (t.is_string()) {
-                out.push_back(t.get<std::string>());
-            }
-        }
-    }
-    return out;
-}
-
-TimelineView parseTimeline(const json& r, const std::vector<std::string>& owned, double minimumDuration) {
+TimelineView parseSequence(const json& r, double minimumDuration) {
     TimelineView v;
     const auto c = r.find("content");
     if (c == r.end() || !c->is_object()) {
@@ -116,39 +105,56 @@ TimelineView parseTimeline(const json& r, const std::vector<std::string>& owned,
         v.duration = std::max(v.duration, number(*s, "duration"));
     }
     std::stable_sort(v.markers.begin(), v.markers.end(), [](const MarkerRow& a, const MarkerRow& b) { return a.time < b.time; });
-    if (const auto t = c->find("timeline"); t != c->end() && t->is_object()) {
-        if (const auto tracks = t->find("tracks"); tracks != t->end() && tracks->is_array()) {
-            for (std::size_t i = 0; i < tracks->size(); ++i) {
-                const json& e = (*tracks)[i];
-                if (!e.is_object()) {
-                    continue;
-                }
-                TrackRow row;
-                row.index = i;
-                row.target = text(e, "target");
-                row.component = static_cast<int>(number(e, "component", -1.0));
-                row.timeBase = text(e, "timeBase").empty() ? "seconds" : text(e, "timeBase");
-                row.enabled = e.value("enabled", true);
-                row.ownedBySequence = std::find(owned.begin(), owned.end(), row.target) != owned.end();
-                if (const auto keys = e.find("keys"); keys != e.end() && keys->is_array()) {
-                    for (const json& k : *keys) {
-                        if (!k.is_object()) {
-                            continue;
-                        }
-                        KeyRow key;
-                        key.time = number(k, "time");
-                        key.value = k.contains("value") ? valueText(k["value"]) : std::string{};
-                        key.interp = text(k, "interp");
-                        if (row.timeBase == "seconds") {
-                            v.duration = std::max(v.duration, key.time);
-                        }
-                        row.keys.push_back(std::move(key));
-                    }
-                }
-                v.tracks.push_back(std::move(row));
+    return v;
+}
+
+std::vector<TrackRow> parseTracks(const json& r) {
+    std::vector<TrackRow> out;
+    std::vector<std::string> owned;
+    if (const auto it = r.find("ownedBySequence"); it != r.end() && it->is_array()) {
+        for (const json& t : *it) {
+            if (t.is_string()) {
+                owned.push_back(t.get<std::string>());
             }
         }
     }
+    const auto tracks = r.find("tracks");
+    if (tracks == r.end() || !tracks->is_array()) {
+        return out;
+    }
+    for (const json& e : *tracks) {
+        const auto times = e.is_object() ? e.find("keyDetails") : json::const_iterator{};
+        if (!e.is_object() || times == e.end() || !times->is_array()) {
+            continue;
+        }
+        TrackRow row;
+        row.index = static_cast<std::size_t>(number(e, "index", static_cast<double>(out.size())));
+        row.target = text(e, "target");
+        row.component = static_cast<int>(number(e, "component", -1.0));
+        row.timeBase = text(e, "timeBase").empty() ? "seconds" : text(e, "timeBase");
+        row.enabled = e.value("enabled", true);
+        row.ownedBySequence = std::find(owned.begin(), owned.end(), row.target) != owned.end();
+        for (const json& k : *times) {
+            if (k.is_object() && k.contains("time") && k.at("time").is_number()) {
+                row.keys.push_back(KeyRow{k.at("time").get<double>(), valueText(k.contains("value") ? k.at("value") : json{}), text(k, "interp")});
+            }
+        }
+        out.push_back(std::move(row));
+    }
+    return out;
+}
+
+TimelineView mergeTimeline(TimelineView v, std::vector<TrackRow> tracks, double minimumDuration) {
+    v.haveTracks = true;
+    v.duration = std::max(v.duration, minimumDuration);
+    for (const TrackRow& t : tracks) {
+        if (t.timeBase == "seconds") {
+            for (const KeyRow& k : t.keys) {
+                v.duration = std::max(v.duration, k.time);
+            }
+        }
+    }
+    v.tracks = std::move(tracks);
     return v;
 }
 

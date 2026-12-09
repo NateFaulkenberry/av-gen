@@ -29,8 +29,22 @@ json projectDoc() {
       "transport":{"tempo":{"bpm":120.0,"source":"user","anchor":0.5}},
       "sequence":{"duration":30,"shots":[{"name":"Intro","start":0,"duration":8,"scene":"a"},{"name":"Verse","start":8,"duration":12}],
         "markers":[{"time":0,"name":"INTRO","kind":"section"},{"time":1,"name":"b","kind":"beat"},{"time":2,"name":"b","kind":"beat"},{"time":12,"name":"hook","kind":"cue"}]},
-      "timeline":{"tracks":[{"target":"scene/fog","component":-1,"timeBase":"seconds","enabled":true,"keys":[{"time":1,"value":0.2,"interp":"linear"},{"time":4,"value":[0.5,0.1],"interp":"smooth"}]},
-                            {"target":"cam/fov","component":0,"timeBase":"beats","keys":[{"time":2,"value":40}]}]}}})");
+      "timeline":{}}})");
+}
+// `audio.get_feeds`'s answer (ADR-2432).
+json feedsAnswer() {
+    return json::parse(R"({"feeds":{"beat":"stem.drums","levels":"role.bass"},"transport":{"tempo":{"bpm":120.0,"source":"user","anchor":0.5}},
+      "tempoOverride":{"bpm":120.0,"source":"user"},"beatAnchor":0.5})");
+}
+// `sequencer.get_state {keys: true}`'s answer: tracks with their key times, and the ones the installed sequence owns.
+json stateAnswer() {
+    return json::parse(R"({"ownedBySequence":["cam/fov"],"tracks":[
+      {"index":0,"target":"scene/fog","component":-1,"timeBase":"seconds","enabled":true,"keyDetails":[{"time":1,"value":[0.2],"interp":"linear"},{"time":4,"value":[0.5,0.1],"interp":"smooth"}]},
+      {"index":1,"target":"cam/fov","component":0,"timeBase":"beats","keyDetails":[{"time":2,"value":[40],"interp":"linear"}]},
+      {"index":2,"target":"no/keys"}]})");
+}
+TimelineView timeline(double minimum = 0.0) {
+    return mergeTimeline(parseSequence(projectDoc(), minimum), parseTracks(stateAnswer()), minimum);
 }
 } // namespace
 
@@ -85,8 +99,8 @@ TEST_CASE("Meters read the analysis and fall slowly", "[ui][edit][audio][adr2427
     CHECK_FALSE(parseMeters(json::object()).hasAudio);
 }
 
-TEST_CASE("The project document gives the feeds and the tempo override", "[ui][edit][audio][adr2427]") {
-    const AudioDocument d = parseAudioDocument(projectDoc());
+TEST_CASE("audio.get_feeds gives the feeds, the tempo override and the anchor", "[ui][edit][audio][adr2427]") {
+    const AudioDocument d = parseAudioFeeds(feedsAnswer());
     REQUIRE(d.feeds.size() == 2);
     CHECK(d.feeds.at("beat") == "stem.drums");
     CHECK(d.hasTempo);
@@ -95,7 +109,7 @@ TEST_CASE("The project document gives the feeds and the tempo override", "[ui][e
     CHECK_THAT(*d.anchor, WithinAbs(0.5, 1e-9));
     CHECK(feedsOfStem(d, "drums") == "beat");
     CHECK(feedsOfStem(d, "bass").empty()); // a role feed is not a stem feed
-    CHECK_FALSE(parseAudioDocument(json::object()).hasTempo);
+    CHECK_FALSE(parseAudioFeeds(json::object()).hasTempo);
 }
 
 TEST_CASE("Feed choices are the mix, each stem and each role", "[ui][edit][audio][adr2427]") {
@@ -116,14 +130,14 @@ TEST_CASE("Stem and feed edits are patches that test what they replace", "[ui][e
     CHECK(gain[0] == json::parse(R"({"op":"test","path":"/assets/stems/1/key","value":"bass"})"));
     CHECK(gain[1] == json::parse(R"({"op":"add","path":"/assets/stems/1/gainDb","value":-6.5})"));
 
-    const AudioDocument d = parseAudioDocument(projectDoc());
+    const AudioDocument d = parseAudioFeeds(feedsAnswer());
     CHECK(feedPatch(d, "beat", "stem.bass") == json::parse(R"([{"op":"add","path":"/feeds/beat","value":"stem.bass"}])"));
     CHECK(feedPatch(d, "beat", "audio") == json::parse(R"([{"op":"remove","path":"/feeds/beat"}])"));
     CHECK(feedPatch(d, "history", "audio").empty()); // already the mix: nothing to write
 }
 
 TEST_CASE("Tempo and anchor edits keep what they do not touch", "[ui][edit][audio][adr2427]") {
-    const AudioDocument d = parseAudioDocument(projectDoc());
+    const AudioDocument d = parseAudioFeeds(feedsAnswer());
     const json tempo = tempoPatch(d, 128.0);
     CHECK(tempo[0].at("path") == "/transport/tempo");
     CHECK(tempo[0].at("value") == json::parse(R"({"bpm":128.0,"source":"user","anchor":0.5})")); // the anchor stays
@@ -137,7 +151,7 @@ TEST_CASE("Tempo and anchor edits keep what they do not touch", "[ui][edit][audi
 }
 
 TEST_CASE("The timeline reads shots, markers and keys with the indexes edits need", "[ui][edit][timeline][adr2428]") {
-    const TimelineView v = parseTimeline(projectDoc(), {"cam/fov"}, 0.0);
+    const TimelineView v = timeline();
     REQUIRE(v.haveDocument);
     REQUIRE(v.shots.size() == 2);
     CHECK(v.shots[1].name == "Verse");
@@ -148,19 +162,23 @@ TEST_CASE("The timeline reads shots, markers and keys with the indexes edits nee
     CHECK(v.markers[1].name == "hook");
     CHECK(v.markers[1].index == 3); // its place among ALL markers: that is what a patch addresses
     CHECK(v.markers[1].kind == "cue");
-    REQUIRE(v.tracks.size() == 2);
+    REQUIRE(v.tracks.size() == 2); // a track with no keyDetails is skipped
     CHECK(v.tracks[0].keys.size() == 2);
+    CHECK_THAT(v.tracks[0].keys[1].time, WithinAbs(4.0, 1e-9));
+    CHECK(v.tracks[0].keys[0].value == "0.2");
     CHECK(v.tracks[0].keys[1].value == "[0.5, 0.1]");
+    CHECK(v.tracks[0].keys[1].interp == "smooth");
     CHECK_FALSE(v.tracks[0].ownedBySequence);
     CHECK(v.tracks[1].ownedBySequence);
     CHECK(v.tracks[1].timeBase == "beats");
     CHECK(v.totalKeys() == 3);
     CHECK_THAT(v.duration, WithinAbs(30.0, 1e-9)); // the sequence's own length
-    CHECK_FALSE(parseTimeline(json::object(), {}).haveDocument);
+    CHECK_FALSE(parseSequence(json::object()).haveDocument);
+    CHECK(parseTracks(json::object()).empty());
 }
 
 TEST_CASE("A key is named by its track and time, and a bad move is said before it is sent", "[ui][edit][timeline][adr2428]") {
-    const TimelineView v = parseTimeline(projectDoc(), {});
+    const TimelineView v = timeline();
     const TrackRow& t = v.tracks[0];
     CHECK(moveKeyArgs(t, 1.0, 2.5) == json::parse(R"({"target":"scene/fog","component":-1,"time":1.0,"newTime":2.5})"));
     CHECK(deleteKeyArgs(t, 4.0) == json::parse(R"({"target":"scene/fog","component":-1,"time":4.0})"));
@@ -173,7 +191,7 @@ TEST_CASE("A key is named by its track and time, and a bad move is said before i
 }
 
 TEST_CASE("Shot and marker edits are patches that test the name at the index", "[ui][edit][timeline][adr2428]") {
-    const TimelineView v = parseTimeline(projectDoc(), {});
+    const TimelineView v = timeline();
     CHECK(shotFieldPatch(v.shots[1], "duration", 6.5) ==
           json::parse(R"([{"op":"test","path":"/sequence/shots/1/name","value":"Verse"},{"op":"add","path":"/sequence/shots/1/duration","value":6.5}])"));
     CHECK(removeShotPatch(v.shots[0]) ==
@@ -187,7 +205,7 @@ TEST_CASE("Shot and marker edits are patches that test the name at the index", "
 }
 
 TEST_CASE("The add buttons build their calls and default names", "[ui][edit][timeline][adr2428]") {
-    const TimelineView v = parseTimeline(projectDoc(), {});
+    const TimelineView v = timeline();
     CHECK(addMarkerArgs(12.5, "drop", true) == json::parse(R"({"time":12.5,"name":"drop","kind":"cue"})"));
     CHECK(addMarkerArgs(-2.0, "x", false).at("time") == 0.0);
     CHECK(addShotArgs(3.0, 0.0, "s").at("duration") == 8.0);

@@ -86,15 +86,15 @@ struct MainTrack {
 };
 [[nodiscard]] MainTrack parseMainTrack(const nlohmann::json& sequenceStateResult);
 
-// The feeds the document names, by feed name ("beat", "levels"...), and the tempo override.
+// The feeds the project names, by feed name ("beat", "levels"...), the tempo override and the beat anchor: what
+// `audio.get_feeds` says (ADR-2434), not the whole document.
 struct AudioDocument {
     std::map<std::string, std::string, std::less<>> feeds; // value as written: "stem.<key>" or "role.<role>"
     bool hasTempo = false;
     double tempoBpm = 0.0;
     std::optional<double> anchor;
-    bool hasLoop = false;
 };
-[[nodiscard]] AudioDocument parseAudioDocument(const nlohmann::json& documentGetResult);
+[[nodiscard]] AudioDocument parseAudioFeeds(const nlohmann::json& audioGetFeedsResult);
 
 // The feeds, in the order the tab lists them, with what each one drives.
 struct FeedInfo {

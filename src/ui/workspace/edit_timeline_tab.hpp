@@ -50,10 +50,11 @@ private:
     edit::DocumentEditor editor_;
     edit::FieldEdit fields_;
     Note note_;
-    Parsed<edit::TimelineView> parsed_;
+    Parsed<edit::TimelineView> parsed_;               // shots and markers (the document)
+    Parsed<std::vector<edit::TrackRow>> tracksParsed_; // key times (`sequencer.get_state {keys}`)
+    edit::TimelineView sequence_;
+    std::vector<edit::TrackRow> tracks_;
     edit::TimelineView view_;
-    std::vector<std::string> owned_;
-    bool refreshedOwned_ = false;
     int wantedList_ = -1;
     double playhead_ = 0.0;
     double duration_ = 0.0;

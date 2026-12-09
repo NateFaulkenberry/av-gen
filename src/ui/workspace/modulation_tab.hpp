@@ -13,8 +13,9 @@
 // Everything is a Session call. A depth drag is one `GestureTransaction` (one history entry; Esc commits nothing),
 // create and remove are one call and one entry each, the remove confirm is built into the row (two clicks, tied to the
 // route it was armed on), and a tool the live policy or a task's writer lock holds back is drawn disabled with the
-// engine's own reason. A route's chain is read-only: no tool edits a chain in place (`document.patch` leaves `routes` to
-// the route tools), so a row offers "Copy to new route" instead.
+// engine's own reason. A row's Edit opens the form on that route (ADR-2434): source, op, polarity and chain change in place
+// through `modulation.set_route`, one history entry; the target and depth are not part of it. A route its owner remakes
+// has no Edit. "Copy" still makes a twin.
 //
 // The property row's route badge opens this tab on that row's routes (`EditWorkspace::showTab` with a focus path).
 
@@ -50,6 +51,7 @@ public:
     [[nodiscard]] std::size_t routesShown() const { return shown_; }
     [[nodiscard]] const edit::RouteList& routes() const { return list_; }
     [[nodiscard]] edit::RouteDraft& draft() { return draft_; }
+    [[nodiscard]] bool editing() const { return editing_.has_value(); }
 
 private:
     void readRoutes();
@@ -72,6 +74,7 @@ private:
     edit::RouteWrites writes_;
     edit::ParamSearch targets_;
     edit::RemoveConfirm confirm_;
+    std::optional<edit::RouteRow> editing_; // the route the form is editing, as it was when Edit was pressed
 
     // the routes (revision-keyed `modulation.list`)
     const nlohmann::json* routesFrom_ = nullptr;

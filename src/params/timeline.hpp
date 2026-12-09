@@ -44,6 +44,9 @@ namespace avgen::params {
 // is Hermite with the explicit tangents (value units per time unit).
 enum class KeyInterp : std::uint8_t { Step, Linear, Smooth, EaseIn, EaseOut, EaseInOut, Bezier };
 [[nodiscard]] const char* keyInterpName(KeyInterp interp);
+// A track's keys as `[{time, value: [..], interp}]`, in the project file's own value and interpolation vocabulary (no
+// tangents): what `sequencer.get_state {keys: true}` reports as `keyDetails` (ADR-2434).
+[[nodiscard]] nlohmann::json trackKeyDetails(const struct Track& track);
 [[nodiscard]] std::optional<KeyInterp> keyInterpFromName(std::string_view name);
 
 enum class TimeBase : std::uint8_t { Seconds, Beats };
@@ -114,6 +117,10 @@ struct Track {
     // beat-based track answers false.
     [[nodiscard]] bool jumpsWithin(double t0, double t1, double rampSeconds) const;
 };
+
+// A track's keys as `[{time, value: [..], interp}]`, in the project file's own value and interpolation vocabulary (no
+// tangents): what `sequencer.get_state {keys: true}` reports as `keyDetails` (ADR-2434).
+[[nodiscard]] [[nodiscard]] nlohmann::json trackKeyDetails(const Track& track);
 
 struct Cue {
     double time = 0.0;
