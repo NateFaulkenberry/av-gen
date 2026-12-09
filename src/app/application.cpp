@@ -2070,9 +2070,9 @@ void Application::servicePerformPreview() {
                     previewGpuMs_.push_back(lastGpu);
                 }
                 previewTotalMs_.push_back(total);
-            } else {
-                previewBudget_.add(total); // measuring never latches: the run reports whatever it costs
             }
+            // The caption reads this window; a measuring run fills it too but never latches (it reports whatever it costs).
+            previewBudget_.add(total, !previewMeasure_);
         }
     }
     performPreview_->collect();

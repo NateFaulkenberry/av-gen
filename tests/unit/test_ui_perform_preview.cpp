@@ -132,3 +132,12 @@ TEST_CASE("the small texture keeps the target's aspect and is never larger than 
     CHECK(st::previewSizeFor(320, 180) == st::PreviewSize{320, 180});   // already small: not enlarged
     CHECK(st::previewSizeFor(0, 1080) == st::PreviewSize{});
 }
+
+TEST_CASE("a measuring run's samples reach the caption's window without latching the preview off", "[ui][perform][preview]") {
+    st::PreviewBudget b;
+    for (int i = 0; i < 100; ++i) {
+        b.add(st::kPreviewBudgetMs * 5.0, false); // well over budget, but only being measured
+    }
+    CHECK(b.recent().median > 0.0);
+    CHECK_FALSE(b.over());
+}

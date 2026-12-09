@@ -22,7 +22,7 @@ CostSummary summarise(std::vector<double> samples) {
     return s;
 }
 
-void PreviewBudget::add(double ms) {
+void PreviewBudget::add(double ms, bool latch) {
     if (!(ms >= 0.0)) {
         return; // a cost that could not be measured is not a sample
     }
@@ -32,7 +32,7 @@ void PreviewBudget::add(double ms) {
         ring_[next_] = ms;
     }
     next_ = (next_ + 1) % window_;
-    if (ring_.size() >= window_ && summarise(ring_).median > budgetMs_) {
+    if (latch && ring_.size() >= window_ && summarise(ring_).median > budgetMs_) {
         over_ = true;
     }
 }
