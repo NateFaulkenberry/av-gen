@@ -11,7 +11,7 @@ Every call through a session returns the same envelope: `{success, result, summa
 ## Domains
 
 - [asset](#asset) (6)
-- [audio](#audio) (4)
+- [audio](#audio) (5)
 - [camera](#camera) (3)
 - [capability](#capability) (2)
 - [crowd](#crowd) (7)
@@ -23,7 +23,7 @@ Every call through a session returns the same envelope: `{success, result, summa
 - [job](#job) (4)
 - [lighting](#lighting) (1)
 - [material](#material) (1)
-- [modulation](#modulation) (4)
+- [modulation](#modulation) (5)
 - [nav](#nav) (8)
 - [output](#output) (1)
 - [parameter](#parameter) (5)
@@ -109,15 +109,15 @@ Output schema: `{"additionalProperties":true,"properties":{"files":{"description
 
 ### `asset.import_audio`: Import audio
 
-MCP name `asset_import_audio`. Class `session`. Permissions: `read`, `write`. Requires: nothing. Since API 1. Flags: mutatesSession, idempotent.
+MCP name `asset_import_audio`. Class `rebind`. Permissions: `read`, `write`. Requires: nothing. Since API 1. Flags: mutatesProject, idempotent, undoable.
 
-Copy an audio file into the open project and make it the session's track, then analyze it. Copied rather than referenced on purpose: a project that points at a file on somebody's desktop stops working the day that file moves, and the project format stores a relative path and a hash precisely so it does not have to. Reports the duration, rate and channel count read back from the decoder, because an import that silently decoded nothing is the failure worth catching.
+Copy an audio file into the open project and make it the session's track, then analyze it. Copied rather than referenced on purpose: a project that points at a file on somebody's desktop stops working the day that file moves, and the project format stores a relative path and a hash precisely so it does not have to. Reports the duration, rate and channel count read back from the decoder, because an import that silently decoded nothing is the failure worth catching. One undoable edit (assets.audio): an undo or a rollback puts the previous track back, so a copy never overwrites a file -- the same bytes already in the project's audio folder are the track, and different bytes under the same name go beside it as <name>-2.<ext>.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
 | `file` | string |  |  | Path to the audio file, as reported by asset.list_importable |
 
-Output schema: `{"additionalProperties":true,"properties":{"analyzed":{"description":"The analysis track was built","type":"boolean"},"beatCount":{"description":"Beats detected","type":"integer"},"channels":{"description":"Channels","type":"integer"},"durationSeconds":{"description":"Length","type":"number"},"file":{"description":"The copy in the project","type":"string"},"frames":{"description":"Sample frames","type":"integer"},"sampleRate":{"description":"Hz","type":"integer"},"source":{"description":"The file it came from","type":"string"}},"required":["file","source","durationSeconds","analyzed"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"analyzed":{"description":"The analysis track was built","type":"boolean"},"beatCount":{"description":"Beats detected","type":"integer"},"channels":{"description":"Channels","type":"integer"},"duplicate":{"description":"These bytes were already in the project's audio folder; nothing was copied","type":"boolean"},"durationSeconds":{"description":"Length","type":"number"},"file":{"description":"The copy in the project","type":"string"},"frames":{"description":"Sample frames","type":"integer"},"sampleRate":{"description":"Hz","type":"integer"},"source":{"description":"The file it came from","type":"string"}},"required":["file","source","durationSeconds","analyzed"],"type":"object"}`
 
 ## audio
 
@@ -131,11 +131,21 @@ Input: none.
 
 Output schema: `{"additionalProperties":true,"properties":{"bands":{"description":"bass, lowMid, mid, highMid, treble","items":{"description":"0..1","type":"number"},"type":"array"},"hasAudio":{"description":"The project has audio","type":"boolean"},"hasFrame":{"description":"An analysis frame has been published","type":"boolean"},"tempoBpm":{"description":"The analysis frame's tempo","type":"number"},"timeSeconds":{"description":"The frame's time","type":"number"}},"required":["hasAudio","hasFrame"],"type":"object"}`
 
+### `audio.get_feeds`: Feeds, tempo override and beat anchor
+
+MCP name `audio_get_feeds`. Class `read`. Permissions: none. Requires: nothing. Since API 3. Flags: readOnly, idempotent.
+
+What the project says about its audio inputs, without the whole document: `feeds` (which stems or channels run the beat, the causal onsets and the response; `{}` means the mix feeds everything), `transport` (the loop and the artist's tempo, as the project file's `transport` block), and the tempo override and beat anchor pulled out of it. The tempo the analysis detected is `audio.get_analysis`; only a tempo the artist set is here. The shapes are the blocks document.patch {document: project} edits, so a read here names what a patch changes.
+
+Input: none.
+
+Output schema: `{"additionalProperties":false,"properties":{"beatAnchor":{"description":"The marked beat, in seconds, or null"},"feeds":{"additionalProperties":true,"properties":{},"type":"object"},"tempoOverride":{"description":"{bpm, source} the artist's tempo, or null when none is set"},"transport":{"additionalProperties":true,"properties":{},"type":"object"}},"required":["feeds","transport","tempoOverride","beatAnchor"],"type":"object"}`
+
 ### `audio.import_stem`: Import an analysis stem
 
-MCP name `audio_import_stem`. Class `session`. Permissions: `read`, `write`. Requires: nothing. Since API 2. Flags: mutatesSession, idempotent.
+MCP name `audio_import_stem`. Class `rebind`. Permissions: `read`, `write`. Requires: nothing. Since API 2. Flags: mutatesProject, idempotent, undoable.
 
-Copy a stem (one part of the song: drums, bass, ...) into the open project's assets/audio/stems/, record it in assets/manifest.json, and analyse it beside the mix. A stem is analysis only -- never played or mixed -- and publishes its own signals, stem.<key>.* (active, rms, peak, level, onset, onsetStrength, the five bands, centroid, width, onsetLow/Mid/High), which `signals` lists as they are on the bus now; route them with modulation.create. `key` is that identity: lower-case letters, digits and _, unique in the project, and never changed by a relabel. `role` (default other) is the artist's statement of what the stem is, never inferred; role.<role>.* follows the first stem of each role. Importing the same bytes again reuses the project's copy. The stem is session state: project.save keeps it (assets.stems), and a rollback does not remove it.
+Copy a stem (one part of the song: drums, bass, ...) into the open project's assets/audio/stems/, record it in assets/manifest.json, and analyse it beside the mix. A stem is analysis only -- never played or mixed -- and publishes its own signals, stem.<key>.* (active, rms, peak, level, onset, onsetStrength, the five bands, centroid, width, onsetLow/Mid/High), which `signals` lists as they are on the bus now; route them with modulation.create. `key` is that identity: lower-case letters, digits and _, unique in the project, and never changed by a relabel. `role` (default other) is the artist's statement of what the stem is, never inferred; role.<role>.* follows the first stem of each role. Importing the same bytes again reuses the project's copy. One undoable edit (assets.stems): a rollback or an undo takes the stem out of the list, and the copied file stays in the project's assets unless a rolled-back transaction made it and nothing names it.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
@@ -161,9 +171,9 @@ Output schema: `{"additionalProperties":false,"properties":{"roles":{"descriptio
 
 ### `audio.remove_stem`: Remove an analysis stem
 
-MCP name `audio_remove_stem`. Class `session`. Permissions: none. Requires: nothing. Since API 2. Flags: mutatesSession, destructive.
+MCP name `audio_remove_stem`. Class `rebind`. Permissions: `read`, `write`. Requires: nothing. Since API 2. Flags: mutatesProject, destructive, undoable.
 
-Take a stem out of the project's analysis list. Its file stays in the project's assets (another stem or a later import may use it). The bus cannot undeclare a name, so its stem.<key>.* signals stay listed and read 0 (inactive) from now on: a route on one does nothing, and `routes` counts them. Session state, like the import: project.save writes the list without it.
+Take a stem out of the project's analysis list. Its file stays in the project's assets (another stem or a later import may use it). The bus cannot undeclare a name, so its stem.<key>.* signals stay listed and read 0 (inactive) from now on: a route on one does nothing, and `routes` counts them. One undoable edit (assets.stems): an undo or a rollback puts the stem back.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
@@ -686,7 +696,7 @@ Every modulation route: which signal drives which parameter, how hard, with what
 | `source` | string |  |  | Only routes from this signal |
 | `target` | string |  |  | Only routes aimed at this parameter path |
 
-Output schema: `{"additionalProperties":true,"properties":{"masterGain":{"description":"Multiplies every route's amount","type":"number"},"routes":{"description":"The routes, by index","items":{"additionalProperties":true,"properties":{"amount":{"description":"Depth (-8..8)","type":"number"},"bound":{"description":"Both ends resolved","type":"boolean"},"chain":{"description":"Its processor chain, in the project document's keys"},"component":{"description":"-1: all components","type":"integer"},"enabled":{"description":"On","type":"boolean"},"index":{"description":"Its index (modulation.set_depth and modulation.remove take it)","type":"integer"},"lastOutput":{"description":"What it wrote in the last frame","type":"number"},"liveness":{"description":"The route audit's verdict: {verdict: live | dead | hazard, findings [{rule, verdict, reason}]}"},"op":{"description":"add, multiply, replace, min or max","type":"string"},"owner":{"description":"A subsystem that made it (procedural graph, entity reaction)","type":"string"},"polarity":{"description":"unipolar or bipolar","type":"string"},"source":{"description":"Signal","type":"string"},"target":{"description":"Parameter path","type":"string"}},"required":["index","source","target","amount","op","bound","chain"],"type":"object"},"type":"array"},"total":{"description":"Routes in all","type":"integer"}},"required":["routes","total"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"masterGain":{"description":"Multiplies every route's amount","type":"number"},"routes":{"description":"The routes, by index","items":{"additionalProperties":true,"properties":{"amount":{"description":"Depth (-8..8)","type":"number"},"bound":{"description":"Both ends resolved","type":"boolean"},"chain":{"description":"Its processor chain, in the project document's keys"},"component":{"description":"-1: all components","type":"integer"},"enabled":{"description":"On","type":"boolean"},"index":{"description":"Its index (modulation.set_depth, modulation.set_route and modulation.remove take it)","type":"integer"},"lastOutput":{"description":"What it wrote in the last frame","type":"number"},"liveness":{"description":"The route audit's verdict: {verdict: live | dead | hazard, findings [{rule, verdict, reason}]}"},"op":{"description":"add, multiply, replace, min or max","type":"string"},"owner":{"description":"A subsystem that made it (procedural graph, entity reaction)","type":"string"},"polarity":{"description":"unipolar or bipolar","type":"string"},"source":{"description":"Signal","type":"string"},"target":{"description":"Parameter path","type":"string"}},"required":["index","source","target","amount","op","bound","chain"],"type":"object"},"type":"array"},"total":{"description":"Routes in all","type":"integer"}},"required":["routes","total"],"type":"object"}`
 
 ### `modulation.create`: Create a modulation route
 
@@ -704,7 +714,7 @@ Connect a signal to a parameter so it moves with the music. 'amount' (-8..8) sca
 | `source` | string | yes |  | Signal name from signal.list, e.g. 'audio.bass' |
 | `target` | string | yes |  | Parameter path from parameter.search |
 
-Output schema: `{"additionalProperties":true,"properties":{"amount":{"description":"Depth (-8..8)","type":"number"},"bound":{"description":"Both ends resolved","type":"boolean"},"chain":{"description":"Its processor chain, in the project document's keys"},"component":{"description":"-1: all components","type":"integer"},"enabled":{"description":"On","type":"boolean"},"index":{"description":"Its index (modulation.set_depth and modulation.remove take it)","type":"integer"},"lastOutput":{"description":"What it wrote in the last frame","type":"number"},"liveness":{"description":"The route audit's verdict: {verdict: live | dead | hazard, findings [{rule, verdict, reason}]}"},"op":{"description":"add, multiply, replace, min or max","type":"string"},"owner":{"description":"A subsystem that made it (procedural graph, entity reaction)","type":"string"},"polarity":{"description":"unipolar or bipolar","type":"string"},"source":{"description":"Signal","type":"string"},"target":{"description":"Parameter path","type":"string"}},"required":["index","source","target","amount","op","bound","chain"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"amount":{"description":"Depth (-8..8)","type":"number"},"bound":{"description":"Both ends resolved","type":"boolean"},"chain":{"description":"Its processor chain, in the project document's keys"},"component":{"description":"-1: all components","type":"integer"},"enabled":{"description":"On","type":"boolean"},"index":{"description":"Its index (modulation.set_depth, modulation.set_route and modulation.remove take it)","type":"integer"},"lastOutput":{"description":"What it wrote in the last frame","type":"number"},"liveness":{"description":"The route audit's verdict: {verdict: live | dead | hazard, findings [{rule, verdict, reason}]}"},"op":{"description":"add, multiply, replace, min or max","type":"string"},"owner":{"description":"A subsystem that made it (procedural graph, entity reaction)","type":"string"},"polarity":{"description":"unipolar or bipolar","type":"string"},"source":{"description":"Signal","type":"string"},"target":{"description":"Parameter path","type":"string"}},"required":["index","source","target","amount","op","bound","chain"],"type":"object"}`
 
 ### `modulation.set_depth`: Change a route's depth
 
@@ -718,7 +728,25 @@ Change how hard an existing modulation route drives its target.
 | `enabled` | boolean |  |  | Turn the route on or off |
 | `index` | integer | yes | >= 0.0 | Route index from modulation.list |
 
-Output schema: `{"additionalProperties":true,"properties":{"amount":{"description":"Depth (-8..8)","type":"number"},"bound":{"description":"Both ends resolved","type":"boolean"},"chain":{"description":"Its processor chain, in the project document's keys"},"component":{"description":"-1: all components","type":"integer"},"enabled":{"description":"On","type":"boolean"},"index":{"description":"Its index (modulation.set_depth and modulation.remove take it)","type":"integer"},"lastOutput":{"description":"What it wrote in the last frame","type":"number"},"liveness":{"description":"The route audit's verdict: {verdict: live | dead | hazard, findings [{rule, verdict, reason}]}"},"op":{"description":"add, multiply, replace, min or max","type":"string"},"owner":{"description":"A subsystem that made it (procedural graph, entity reaction)","type":"string"},"polarity":{"description":"unipolar or bipolar","type":"string"},"source":{"description":"Signal","type":"string"},"target":{"description":"Parameter path","type":"string"}},"required":["index","source","target","amount","op","bound","chain"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"amount":{"description":"Depth (-8..8)","type":"number"},"bound":{"description":"Both ends resolved","type":"boolean"},"chain":{"description":"Its processor chain, in the project document's keys"},"component":{"description":"-1: all components","type":"integer"},"enabled":{"description":"On","type":"boolean"},"index":{"description":"Its index (modulation.set_depth, modulation.set_route and modulation.remove take it)","type":"integer"},"lastOutput":{"description":"What it wrote in the last frame","type":"number"},"liveness":{"description":"The route audit's verdict: {verdict: live | dead | hazard, findings [{rule, verdict, reason}]}"},"op":{"description":"add, multiply, replace, min or max","type":"string"},"owner":{"description":"A subsystem that made it (procedural graph, entity reaction)","type":"string"},"polarity":{"description":"unipolar or bipolar","type":"string"},"source":{"description":"Signal","type":"string"},"target":{"description":"Parameter path","type":"string"}},"required":["index","source","target","amount","op","bound","chain"],"type":"object"}`
+
+### `modulation.set_route`: Edit a route's chain, operation, polarity, source or target
+
+MCP name `modulation_set_route`. Class `rebind`. Permissions: none. Requires: nothing. Since API 1. Flags: mutatesProject, idempotent, undoable.
+
+Change an existing modulation route in place, as ONE edit: its processor `chain` (replaced whole, in a project file's route-chain keys, checked by the same reader the file load uses; `{}` is the default chain), its `op`, `polarity`, `component`, `source` or `target`. Only the fields you pass change. Depth and on/off are modulation.set_depth. The edit is bound before it is kept: a source or target that does not resolve, a component out of range, or a chain this target refuses is refused and the route is exactly as it was. A route owned by a procedural graph or an entity's reactions cannot be edited here.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `chain` | object |  |  |  |
+| `component` | integer |  | >= -1.0, <= 3.0 | Drive only this component (0-based); -1 drives all |
+| `index` | integer | yes | >= 0.0 | Route index from modulation.list |
+| `op` | string, one of `add`, `multiply`, `replace`, `min`, `max` |  |  | How it combines |
+| `polarity` | string, one of `unipolar`, `bipolar` |  |  | Bipolar maps 0..1 to -1..1 first |
+| `source` | string |  |  | Signal name from signal.list |
+| `target` | string |  |  | Parameter path from parameter.search |
+
+Output schema: `{"additionalProperties":true,"properties":{"amount":{"description":"Depth (-8..8)","type":"number"},"bound":{"description":"Both ends resolved","type":"boolean"},"chain":{"description":"Its processor chain, in the project document's keys"},"component":{"description":"-1: all components","type":"integer"},"enabled":{"description":"On","type":"boolean"},"index":{"description":"Its index (modulation.set_depth, modulation.set_route and modulation.remove take it)","type":"integer"},"lastOutput":{"description":"What it wrote in the last frame","type":"number"},"liveness":{"description":"The route audit's verdict: {verdict: live | dead | hazard, findings [{rule, verdict, reason}]}"},"op":{"description":"add, multiply, replace, min or max","type":"string"},"owner":{"description":"A subsystem that made it (procedural graph, entity reaction)","type":"string"},"polarity":{"description":"unipolar or bipolar","type":"string"},"source":{"description":"Signal","type":"string"},"target":{"description":"Parameter path","type":"string"}},"required":["index","source","target","amount","op","bound","chain"],"type":"object"}`
 
 ### `modulation.remove`: Remove a modulation route
 
@@ -1467,9 +1495,12 @@ Output schema: `{"additionalProperties":true,"properties":{"audio":{"description
 
 MCP name `sequencer_get_state`. Class `read`. Permissions: none. Requires: nothing. Since API 1. Flags: readOnly, idempotent.
 
-The timeline: its tracks and what each one drives, its cues, the playhead in seconds and beats, the tempo, and -- important -- any track whose target parameter does not exist. An unbound track is animation that silently does nothing, so it is always reported.
+The timeline: its tracks and what each one drives, its cues, the playhead in seconds and beats, the tempo, and -- important -- any track whose target parameter does not exist. An unbound track is animation that silently does nothing, so it is always reported. `keys: true` adds each track's exact key times (`keyTimes`, in the track's own time base, ascending): the names a key is edited by (sequencer.move_key, sequencer.delete_key). `target` limits the tracks to one parameter path.
 
-Input: none.
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `keys` | boolean |  |  | Add keyTimes to each track (default false) |
+| `target` | string |  |  | Only the tracks that drive this parameter path |
 
 Output schema: `{"additionalProperties":true,"properties":{"enabled":{"description":"The timeline plays","type":"boolean"},"tracks":{"description":"Its tracks","items":{"description":"{index, target, component, timeBase, mode, enabled, keys, bound}"},"type":"array"}},"required":["enabled","tracks"],"type":"object"}`
 

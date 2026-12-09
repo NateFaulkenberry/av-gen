@@ -31,7 +31,7 @@ inline constexpr ToolId asset_search{.name = "asset.search", .domain = "asset", 
 inline constexpr ToolId asset_get{.name = "asset.get", .domain = "asset", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 3};
 inline constexpr ToolId asset_import{.name = "asset.import", .domain = "asset", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 3, .liveShow = LiveTier::Never, .liveShowWhy = "an import changes the show's project"};
 inline constexpr ToolId asset_list_importable{.name = "asset.list_importable", .domain = "asset", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 1};
-inline constexpr ToolId asset_import_audio{.name = "asset.import_audio", .domain = "asset", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 1, .liveShow = LiveTier::Never, .liveShowWhy = "it replaces what the audience is hearing"};
+inline constexpr ToolId asset_import_audio{.name = "asset.import_audio", .domain = "asset", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 1, .liveShow = LiveTier::Never, .liveShowWhy = "it replaces what the audience is hearing"};
 inline constexpr ToolId sequence_add_marker{.name = "sequence.add_marker", .domain = "sequence", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .since = 1, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
 inline constexpr ToolId sequence_add_shot{.name = "sequence.add_shot", .domain = "sequence", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .since = 1, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
 inline constexpr ToolId sequence_add_overlay{.name = "sequence.add_overlay", .domain = "sequence", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .since = 1, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
@@ -68,12 +68,14 @@ inline constexpr ToolId sequencer_set_playhead{.name = "sequencer.set_playhead",
 inline constexpr ToolId sequence_get_state{.name = "sequence.get_state", .domain = "sequence", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 3};
 inline constexpr ToolId audio_get_analysis{.name = "audio.get_analysis", .domain = "audio", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 3};
 inline constexpr ToolId signal_list{.name = "signal.list", .domain = "signal", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 3};
-inline constexpr ToolId audio_import_stem{.name = "audio.import_stem", .domain = "audio", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 2, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience is hearing"};
+inline constexpr ToolId audio_get_feeds{.name = "audio.get_feeds", .domain = "audio", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 3};
+inline constexpr ToolId audio_import_stem{.name = "audio.import_stem", .domain = "audio", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 2, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience is hearing"};
 inline constexpr ToolId audio_list_stems{.name = "audio.list_stems", .domain = "audio", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 2};
-inline constexpr ToolId audio_remove_stem{.name = "audio.remove_stem", .domain = "audio", .execClass = ExecClass::Session, .mutatesSession = true, .destructive = true, .hasOutputSchema = true, .since = 2, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience is hearing"};
+inline constexpr ToolId audio_remove_stem{.name = "audio.remove_stem", .domain = "audio", .execClass = ExecClass::Rebind, .mutatesProject = true, .destructive = true, .undoable = true, .hasOutputSchema = true, .since = 2, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience is hearing"};
 inline constexpr ToolId modulation_list{.name = "modulation.list", .domain = "modulation", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 3};
 inline constexpr ToolId modulation_create{.name = "modulation.create", .domain = "modulation", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 3, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
 inline constexpr ToolId modulation_set_depth{.name = "modulation.set_depth", .domain = "modulation", .execClass = ExecClass::Instant, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 3, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
+inline constexpr ToolId modulation_set_route{.name = "modulation.set_route", .domain = "modulation", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 1, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
 inline constexpr ToolId modulation_remove{.name = "modulation.remove", .domain = "modulation", .execClass = ExecClass::Rebind, .mutatesProject = true, .destructive = true, .undoable = true, .hasOutputSchema = true, .since = 1, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
 inline constexpr ToolId performance_get_stats{.name = "performance.get_stats", .domain = "performance", .execClass = ExecClass::Read, .readOnly = true, .since = 1};
 inline constexpr ToolId performance_profile_scene{.name = "performance.profile_scene", .domain = "performance", .execClass = ExecClass::Job, .readOnly = true, .expensive = true, .since = 1, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
@@ -136,7 +138,7 @@ inline constexpr ToolId document_patch{.name = "document.patch", .domain = "docu
 inline constexpr ToolId project_validate{.name = "project.validate", .domain = "project", .execClass = ExecClass::Job, .readOnly = true, .expensive = true, .hasOutputSchema = true, .since = 2, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
 
 // Every tool, in catalogue order.
-inline constexpr std::array<ToolId, 122> kAll{
+inline constexpr std::array<ToolId, 124> kAll{
     capability_list,
     capability_list_tools,
     project_get_state,
@@ -193,12 +195,14 @@ inline constexpr std::array<ToolId, 122> kAll{
     sequence_get_state,
     audio_get_analysis,
     signal_list,
+    audio_get_feeds,
     audio_import_stem,
     audio_list_stems,
     audio_remove_stem,
     modulation_list,
     modulation_create,
     modulation_set_depth,
+    modulation_set_route,
     modulation_remove,
     performance_get_stats,
     performance_profile_scene,
