@@ -8,7 +8,9 @@
 #include "params/serialization.hpp"
 #include "ui/edit/modulation_logic.hpp"
 #include "ui/edit/modulation_session.hpp"
-#include "ui/session/live_overlay.hpp"
+#include "ui/session/tool_id.hpp"
+
+#include <optional>
 #include "ui/session/operator_session.hpp"
 #include "ui/session/tool_ids.gen.hpp"
 
@@ -97,6 +99,16 @@ json listJson() {
         {"nonsense":true}]})");
 }
 
+} // namespace
+
+namespace {
+// The gate the UI draws for a tool while a show runs (availability.cpp's showGate, from the catalogue tier).
+std::optional<us::Gate> showGateOf(const us::ToolId& t) {
+    if (t.tierFor() == us::LiveTier::Safe) {
+        return std::nullopt;
+    }
+    return us::Gate{us::GateState::Busy, "Not during a show: " + std::string(t.whyFor()), "Waits for the show to stop"};
+}
 } // namespace
 
 TEST_CASE("The route list parses, filters by target and by a typed fragment", "[ui][edit][modulation][adr2433]") {
@@ -270,7 +282,7 @@ TEST_CASE("A depth drag is one history entry; Esc commits nothing", "[ui][edit][
         CHECK_FALSE(g.active());
     }
     SECTION("a show refuses the press, with the live overlay's reason, and writes nothing") {
-        const auto busy = us::liveOverlay(tool::modulation_set_depth, true);
+        const auto busy = showGateOf(tool::modulation_set_depth);
         REQUIRE(busy.has_value());
         CHECK_FALSE(g.press(*busy, row, now));
         CHECK(g.phase() == ed::DepthGesture::Phase::Refused);
@@ -345,7 +357,7 @@ TEST_CASE("Create and remove are one history entry each, and a route can be swit
         CHECK(r.edits.history().undoSize() == 0);
     }
     SECTION("a show refuses create and remove with the reason, and nothing is queued") {
-        const auto busy = us::liveOverlay(tool::modulation_create, true);
+        const auto busy = showGateOf(tool::modulation_create);
         REQUIRE(busy.has_value());
         CHECK_FALSE(writes.create(*busy, draft, now));
         REQUIRE(writes.notice(now) != nullptr);
