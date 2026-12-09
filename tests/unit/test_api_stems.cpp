@@ -294,17 +294,14 @@ TEST_CASE("audio.import_stem in a rolled-back transaction: the snapshot restores
 
     api::CallOptions in;
     in.transaction = rig.s->call("transaction.begin", json{{"label", "stems"}}).result.at("id").get<std::string>();
-    // Irreversible: refused inside a transaction unless accepted.
-    CHECK(code(rig.s->call("audio.import_stem", json{{"file", file}, {"key", "drums"}}, in)) == "FAILED_PRECONDITION");
-    CHECK_FALSE(fs::exists(copy));
-    in.irreversible = api::Irreversible::Accept;
+    // ADR-2431: undoable, so no `irreversible: accept` is asked for and the transaction is not partial.
     const auto imported = rig.s->call("audio.import_stem", json{{"file", file}, {"key", "drums"}}, in);
     INFO(code(imported));
     REQUIRE(imported.success);
     const auto back = rig.s->call("transaction.rollback", json{{"id", *in.transaction}});
     INFO(back.result.dump(2));
     REQUIRE(back.success);
-    CHECK(back.result.at("notRestored").at("tools") == json{"audio.import_stem"});
+    CHECK(back.result.at("notRestored").at("tools").empty());
     // ADR-2397: the snapshot holds the stem list and the rollback restores it before the files, so rule 2 finds nothing
     // naming the copy and deletes it.
     CHECK(rig.engine.stems().empty());

@@ -389,6 +389,20 @@ ToolAnnotations mutatingDestructive() {
     return withLive(a, LiveShow::Never, kLiveWhyStructural);
 }
 
+// ADR-2431: an import or removal of audio the project names (a stem, the track). The project document is the
+// state -- `assets.stems` and `assets.audio` are in the snapshot's `projectBlocks` (ADR-2397) and in the edit
+// capture -- so the call is one undoable edit. The FILE it copied is not state: it stays in the project's assets after
+// an undo (the next redo or re-import finds it there), and a rolled-back transaction's compensation log deletes it
+// when nothing names it. Never a show-time call: it changes what the audience hears.
+ToolAnnotations projectAudio(bool destructive, std::string why) {
+    ToolAnnotations a = mutating();
+    a.destructive = destructive;
+    a.idempotent = !destructive;
+    a.executionClass = ExecutionClass::Rebind;
+    a.permissions = {"read", "write"};
+    return withLive(std::move(a), LiveShow::Never, std::move(why));
+}
+
 // ADR-2150: the stated exceptions to the derived execution class, and the session permissions a
 // tool needs. Written where the tool is registered, so the catalogue says what the code does.
 ToolAnnotations as(ToolAnnotations a, ExecutionClass c) {
@@ -461,7 +475,7 @@ json outputSchemaFor(std::string_view name) {
                                  {"clamped", schema::boolean("The value was clamped to the hard range")},
                                  {"overridden", any("Routes or tracks that overwrite it every frame")}},
                                 {"path", "previous", "value"});
-    const json route = obj({{"index", schema::integer("Its index (modulation.set_depth and modulation.remove take it)")},
+    const json route = obj({{"index", schema::integer("Its index (modulation.set_depth, modulation.set_route and modulation.remove take it)")},
                             {"source", schema::string("Signal")},
                             {"target", schema::string("Parameter path")},
                             {"component", schema::integer("-1: all components")},
@@ -522,7 +536,7 @@ json outputSchemaFor(std::string_view name) {
                     {"masterGain", schema::number("Multiplies every route's amount")}},
                    {"routes", "total"});
     }
-    if (name == "modulation.create" || name == "modulation.set_depth") {
+    if (name == "modulation.create" || name == "modulation.set_depth" || name == "modulation.set_route") {
         return route;
     }
     if (name == "modulation.remove") {
@@ -665,6 +679,7 @@ json outputSchemaFor(std::string_view name) {
                     {"channels", schema::integer("Channels")},
                     {"frames", schema::integer("Sample frames")},
                     {"analyzed", schema::boolean("The analysis track was built")},
+                    {"duplicate", schema::boolean("These bytes were already in the project's audio folder; nothing was copied")},
                     {"beatCount", schema::integer("Beats detected")}},
                    {"file", "source", "durationSeconds", "analyzed"});
     }
@@ -2449,10 +2464,12 @@ void registerParameterTools(ToolRegistry& registry) {
         "desktop stops working the day that file moves, and the project format stores a relative "
         "path and a hash precisely so it does not have to. Reports the duration, rate and channel "
         "count read back from the decoder, because an import that silently decoded nothing is the "
-        "failure worth catching.",
+        "failure worth catching. One undoable edit (assets.audio): an undo or a rollback puts the previous track back, "
+        "so a copy never overwrites a file -- the same bytes already in the project's audio folder are the track, and "
+        "different bytes under the same name go beside it as <name>-2.<ext>.",
         schema::object({{"file", schema::string("Path to the audio file, as reported by "
                                                 "asset.list_importable")}}),
-        withLive(needs(sessionWrite(), {"read", "write"}), LiveShow::Never, "it replaces what the audience is hearing"),
+        projectAudio(false, "it replaces what the audience is hearing"),
         [](const json& args, ToolContext& ctx) -> ToolResult {
             const std::string given = args.value("file", std::string{});
             if (given.empty()) {
@@ -2483,17 +2500,32 @@ void registerParameterTools(ToolRegistry& registry) {
                 return ToolResult::failure(audioDir.error());
             }
             std::filesystem::create_directories(*audioDir, ec);
-            const std::filesystem::path target = *audioDir / resolved->filename();
-            const bool existed = std::filesystem::exists(target, ec);
-            // 113's final read (1): an exclusive temp and a rename -- a link planted at <project>/audio/<name> is
-            // replaced, never written through.
-            if (auto copied = api::copyFileAtomic(*resolved, target); !copied) {
-                return ToolResult::failure(ToolErrorCode::Unavailable,
-                                           fmt::format("cannot copy into the project: {}", copied.error().message));
+            // ADR-2431: a copy is never written over another file, so an undo that puts the previous track back finds
+            // it as it was. The same bytes already there are the track (nothing is copied); different bytes under
+            // the name go beside it as <stem>-<n><ext>.
+            const auto sourceHash = sha256File(*resolved);
+            if (!sourceHash) {
+                return ToolResult::failure(ToolErrorCode::Unavailable, sourceHash.error().message);
             }
-            if (existed) {
-                ctx.noteOverwrittenFile(target);
+            std::filesystem::path target = *audioDir / resolved->filename();
+            bool reuse = false;
+            for (int n = 2; std::filesystem::exists(target, ec); ++n) {
+                const auto existing = sha256File(target);
+                if (existing && *existing == *sourceHash) {
+                    reuse = true;
+                    break;
+                }
+                target = *audioDir / fmt::format("{}-{}{}", resolved->stem().string(), n, resolved->extension().string());
+            }
+            if (reuse) {
+                ctx.noteUsedFile(target); // a rollback of the import that made it must not delete it
             } else {
+                // 113's final read (1): an exclusive temp and a rename -- a link planted at <project>/audio/<name> is
+                // replaced, never written through.
+                if (auto copied = api::copyFileAtomic(*resolved, target); !copied) {
+                    return ToolResult::failure(ToolErrorCode::Unavailable,
+                                               fmt::format("cannot copy into the project: {}", copied.error().message));
+                }
                 // A failed decode below is a failed call, so the session's compensation log removes the copy.
                 ctx.noteCreatedFile(target);
             }
@@ -2506,6 +2538,7 @@ void registerParameterTools(ToolRegistry& registry) {
             json out;
             out["file"] = target.string();
             out["source"] = resolved->string();
+            out["duplicate"] = reuse;
             out["durationSeconds"] = *duration;
             if (const auto file = engine.audioFile(); file != nullptr) {
                 out["sampleRate"] = file->sampleRate();
@@ -4110,13 +4143,22 @@ void registerSequencerTools(ToolRegistry& registry) {
     add(registry, "sequencer.get_state", "Timeline state",
         "The timeline: its tracks and what each one drives, its cues, the playhead in seconds and "
         "beats, the tempo, and -- important -- any track whose target parameter does not exist. An "
-        "unbound track is animation that silently does nothing, so it is always reported.",
-        noArgs(), readOnly(),
-        [](const json&, ToolContext& ctx) -> ToolResult {
+        "unbound track is animation that silently does nothing, so it is always reported. `keys: true` adds each "
+        "track's exact key times (`keyTimes`, in the track's own time base, ascending): the names a key is edited "
+        "by (sequencer.move_key, sequencer.delete_key). `target` limits the tracks to one parameter path.",
+        schema::object({{"keys", schema::boolean("Add keyTimes to each track (default false)")},
+                        {"target", schema::string("Only the tracks that drive this parameter path")}}),
+        readOnly(),
+        [](const json& args, ToolContext& ctx) -> ToolResult {
             app::Engine& engine = ctx.engine();
+            const bool withKeys = args.value("keys", false);
+            const std::string onlyTarget = args.value("target", std::string{});
             json tracks = json::array();
             for (std::size_t i = 0; i < engine.timeline().tracks().size(); ++i) {
                 const params::Track& t = engine.timeline().tracks()[i];
+                if (!onlyTarget.empty() && t.target != onlyTarget) {
+                    continue;
+                }
                 json j;
                 j["index"] = i;
                 j["target"] = t.target;
@@ -4129,6 +4171,13 @@ void registerSequencerTools(ToolRegistry& registry) {
                 if (!t.keys.empty()) {
                     j["firstKeyTime"] = t.firstKeyTime();
                     j["lastKeyTime"] = t.lastKeyTime();
+                }
+                if (withKeys) {
+                    json times = json::array();
+                    for (const params::Key& k : t.keys) {
+                        times.push_back(k.time);
+                    }
+                    j["keyTimes"] = std::move(times);
                 }
                 if (t.loopLength > 0.0) {
                     j["loopLength"] = t.loopLength;
@@ -4753,11 +4802,45 @@ void registerAudioTools(ToolRegistry& registry) {
             return ToolResult::ok(std::move(out), fmt::format("{} signal(s)", matched));
         });
 
+    // ADR-2432: the feeds, the tempo override and the beat anchor, as a read of their own. They are blocks of the
+    // project document (`feeds`, `transport`), and the only other read of them is `document.get {project}`, a
+    // whole-document serialisation that is `never` during a show.
+    addContract(registry, "audio.get_feeds", "Feeds, tempo override and beat anchor",
+        "What the project says about its audio inputs, without the whole document: `feeds` (which stems or channels "
+        "run the beat, the causal onsets and the response; `{}` means the mix feeds everything), `transport` (the loop "
+        "and the artist's tempo, as the project file's `transport` block), and the tempo override and beat anchor "
+        "pulled out of it. The tempo the analysis detected is `audio.get_analysis`; only a tempo the artist set is "
+        "here. The shapes are the blocks document.patch {document: project} edits, so a read here names what a patch "
+        "changes.",
+        noArgs(), readOnly(),
+        schema::object({{"feeds", schema::object(json::object(), {}, true)},
+                        {"transport", schema::object(json::object(), {}, true)},
+                        {"tempoOverride", anything("{bpm, source} the artist's tempo, or null when none is set")},
+                        {"beatAnchor", anything("The marked beat, in seconds, or null")}},
+                       {"feeds", "transport", "tempoOverride", "beatAnchor"}),
+        3,
+        [](const json&, ToolContext& ctx) -> ToolResult {
+            app::Engine& engine = ctx.engine();
+            json feeds = engine.projectBlock("feeds");
+            json transport = engine.projectBlock("transport");
+            json out;
+            out["feeds"] = feeds.is_object() ? std::move(feeds) : json::object();
+            out["transport"] = transport.is_object() ? std::move(transport) : json::object();
+            const json& tempo = out["transport"].contains("tempo") ? out["transport"]["tempo"] : json();
+            out["tempoOverride"] = tempo.is_object() ? json{{"bpm", tempo.value("bpm", 0.0)},
+                                                           {"source", tempo.value("source", std::string{})}}
+                                                     : json(nullptr);
+            out["beatAnchor"] = tempo.is_object() && tempo.contains("anchor") ? tempo.at("anchor") : json(nullptr);
+            const std::string summary = out["tempoOverride"].is_null() ? "no tempo override" : "tempo override set";
+            return ToolResult::ok(std::move(out), summary);
+        });
+
     // ---- analysis stems (ADR-2158) ------------------------------------------------------------------------
     //
     // A stem is analysis only (ADR-1520): never played, never mixed. Importing one is `Engine::setStems` with
-    // one more entry, so the tools and Studio's sequence panel share one path; the list is session state that
-    // `project.save` writes as `assets.stems` and no snapshot reaches, hence session writes, `undoable=false`.
+    // one more entry, so the tools and Studio's sequence panel share one path. ADR-2431: the list is the project's
+    // `assets.stems` block, which the snapshot and the edit capture hold (ADR-2397), so both tools are one undoable
+    // edit (`projectAudio`); the copied file stays in the project's assets.
     json importStemOutput = stemFieldsSchema();
     importStemOutput["sha256"] = schema::string("SHA-256 of the file");
     importStemOutput["size"] = schema::integer("Bytes");
@@ -4775,8 +4858,8 @@ void registerAudioTools(ToolRegistry& registry) {
         "modulation.create. `key` is that identity: lower-case letters, digits and _, unique in the project, and "
         "never changed by a relabel. `role` (default other) is the artist's statement of what the stem is, never "
         "inferred; role.<role>.* follows the first stem of each role. Importing the same bytes again reuses the "
-        "project's copy. The stem is session state: project.save keeps it (assets.stems), and a rollback does not "
-        "remove it.",
+        "project's copy. One undoable edit (assets.stems): a rollback or an undo takes the stem out of the list, and "
+        "the copied file stays in the project's assets unless a rolled-back transaction made it and nothing names it.",
         schema::object({{"file", schema::string("Path to the stem's audio file (wav, aiff, flac, mp3)")},
                         {"key", schema::string("The signal identity, stem.<key>.*: [a-z0-9_]+, unique, e.g. drums")},
                         {"role", schema::string("What the stem is (default other)", stemRoleNames())},
@@ -4789,7 +4872,7 @@ void registerAudioTools(ToolRegistry& registry) {
                                                    {"tool", schema::string("The exporting tool")},
                                                    {"toolVersion", schema::string("Its version")}})}},
                        {"file", "key"}),
-        withLive(needs(sessionWrite(), {"read", "write"}), LiveShow::Never, "it changes what the audience is hearing"),
+        projectAudio(false, "it changes what the audience is hearing"),
         schema::object(importStemOutput,
                        {"key", "label", "role", "offsetSeconds", "gainDb", "id", "path", "sha256", "size", "duplicate",
                         "analysis", "signals", "roleSignals", "analysisMs"},
@@ -5020,10 +5103,10 @@ void registerAudioTools(ToolRegistry& registry) {
     addContract(registry, "audio.remove_stem", "Remove an analysis stem",
         "Take a stem out of the project's analysis list. Its file stays in the project's assets (another stem or a "
         "later import may use it). The bus cannot undeclare a name, so its stem.<key>.* signals stay listed and read "
-        "0 (inactive) from now on: a route on one does nothing, and `routes` counts them. Session state, like the "
-        "import: project.save writes the list without it.",
+        "0 (inactive) from now on: a route on one does nothing, and `routes` counts them. One undoable edit "
+        "(assets.stems): an undo or a rollback puts the stem back.",
         schema::object({{"key", schema::string("The stem's key, from audio.list_stems")}}, {"key"}),
-        withLive(sessionWrite(true), LiveShow::Never, "it changes what the audience is hearing"),
+        projectAudio(true, "it changes what the audience is hearing"),
         schema::object({{"key", schema::string("The stem removed")},
                         {"remaining", schema::integer("Stems left in the project")},
                         {"routes", schema::integer("Modulation routes whose source is one of its stem.<key>.* "
@@ -5219,12 +5302,30 @@ void registerModulationTools(ToolRegistry& registry) {
                 }
                 route.chain = *chain;
             }
+            if (route.component >= 0 && static_cast<std::size_t>(route.component) >= param->componentCount()) {
+                return ToolResult::failure(
+                    ToolErrorCode::OutOfRange,
+                    fmt::format("component {} is out of range for '{}' ({} components)", route.component, target,
+                                param->componentCount()),
+                    "omit component to drive all of them", json{{"field", "component"}});
+            }
+            // ADR-2429: bind first, keep it only if it bound. A route that did not resolve is taken out again, so a
+            // refused create leaves the modulator as it was whatever host called it.
             engine.modulator().addRoute(std::move(route));
             engine.rebind();
 
-            const auto& routes = engine.modulator().routes();
+            auto& routes = engine.modulator().routes();
             const std::size_t index = routes.size() - 1;
             const params::ModRoute& created = routes[index];
+            if (created.targetParam == nullptr || created.sourceId == signals::kInvalidSignal) {
+                routes.pop_back();
+                engine.rebind();
+                return ToolResult::failure(
+                    ToolErrorCode::Conflict,
+                    fmt::format("the route '{}' -> '{}' did not bind and would do nothing; no route was added", source,
+                                target),
+                    "check both names with signal.list and parameter.search");
+            }
             const scene::SceneLivenessFacts facts(bindLivenessInputs(engine));
             json out = routeJson(created, index, &facts);
             // ADR-2179: a route that binds and does nothing is a successful call with a warning in the envelope, not
@@ -5237,13 +5338,6 @@ void registerModulationTools(ToolRegistry& registry) {
                                          f.at("reason").get<std::string>(), f.at("rule").get<std::string>()),
                              fmt::format("/routes/{}", index));
                 }
-            }
-            if (!out["bound"].get<bool>()) {
-                return ToolResult::failure(
-                    ToolErrorCode::Conflict,
-                    fmt::format("the route '{}' -> '{}' did not bind and would do nothing", source,
-                                target),
-                    "check both names with signal.list and parameter.search");
             }
             ctx.changes().note(target, fmt::format("modulated by {} ({} {:.2f})", source,
                                                    params::modOpName(created.op), created.amount));
@@ -5277,6 +5371,148 @@ void registerModulationTools(ToolRegistry& registry) {
                                fmt::format("route depth {:.2f}, {}", route.amount,
                                            route.enabled ? "enabled" : "disabled"));
             return ToolResult::ok(routeJson(route, index), "route updated");
+        });
+
+    add(registry, "modulation.set_route", "Edit a route's chain, operation, polarity, source or target",
+        "Change an existing modulation route in place, as ONE edit: its processor `chain` (replaced whole, in a "
+        "project file's route-chain keys, checked by the same reader the file load uses; `{}` is the default chain), "
+        "its `op`, `polarity`, `component`, `source` or `target`. Only the fields you pass change. Depth and "
+        "on/off are modulation.set_depth. The edit is bound before it is kept: a source or target that does not "
+        "resolve, a component out of range, or a chain this target refuses is refused and the route is exactly as it "
+        "was. A route owned by a procedural graph or an entity's reactions cannot be edited here.",
+        schema::object({{"index", schema::integer("Route index from modulation.list", 0)},
+                        {"source", schema::string("Signal name from signal.list")},
+                        {"target", schema::string("Parameter path from parameter.search")},
+                        {"op", schema::string("How it combines", {"add", "multiply", "replace", "min", "max"})},
+                        {"polarity", schema::string("Bipolar maps 0..1 to -1..1 first", {"unipolar", "bipolar"})},
+                        {"component", schema::integer("Drive only this component (0-based); -1 drives all", -1, 3)},
+                        {"chain", chainSchema()}},
+                       {"index"}),
+        as(mutating(), ExecutionClass::Rebind),
+        [routeJson](const json& args, ToolContext& ctx) -> ToolResult {
+            app::Engine& engine = ctx.engine();
+            auto& routes = engine.modulator().routes();
+            const auto index = static_cast<std::size_t>(args.at("index").get<double>());
+            if (index >= routes.size()) {
+                return ToolResult::failure(
+                    ToolErrorCode::NotFound,
+                    fmt::format("route {} does not exist ({} route(s))", index, routes.size()),
+                    "call modulation.list for current indices");
+            }
+            if (routes[index].fromGraph || routes[index].fromEntity || routes[index].fromMacro) {
+                return ToolResult::failure(
+                    ToolErrorCode::Conflict,
+                    fmt::format("route {} is owned by a {} and would be recreated", index,
+                                routes[index].fromGraph ? "procedural graph"
+                                : routes[index].fromEntity ? "entity reaction" : "world macro"),
+                    "change the graph, the entity's reactions or the macro instead");
+            }
+            bool any = false;
+            for (const char* k : {"source", "target", "op", "polarity", "component", "chain"}) {
+                any = any || args.contains(k);
+            }
+            if (!any) {
+                return ToolResult::failure(ToolErrorCode::InvalidArguments,
+                                           "nothing to change: pass source, target, op, polarity, component or chain",
+                                           "modulation.set_depth changes depth and on/off");
+            }
+            params::ModRoute edited = routes[index];
+            if (args.contains("source")) {
+                edited.source = args.at("source").get<std::string>();
+                if (!engine.signals().find(edited.source)) {
+                    return ToolResult::failure(ToolErrorCode::NotFound,
+                                               fmt::format("no signal named '{}'", edited.source),
+                                               "call signal.list to see the exact signal names on the bus",
+                                               json{{"field", "source"}});
+                }
+            }
+            if (args.contains("target")) {
+                edited.target = args.at("target").get<std::string>();
+            }
+            const params::IParameter* param = engine.params().find(edited.target);
+            if (param == nullptr) {
+                return notFoundParameter(edited.target);
+            }
+            if (!param->flags().modulatable) {
+                return ToolResult::failure(ToolErrorCode::Unsupported,
+                                           fmt::format("'{}' is not a modulation target", edited.target),
+                                           "call parameter.search with modulatableOnly to find one that is");
+            }
+            if (args.contains("op")) {
+                const auto op = args.at("op").is_string() ? params::modOpFromName(args.at("op").get<std::string>())
+                                                          : std::nullopt;
+                if (!op) {
+                    return ToolResult::failure(ToolErrorCode::InvalidArguments,
+                                               fmt::format("op {} is not one of add, multiply, replace, min, max",
+                                                           args.at("op").dump()),
+                                               {}, json{{"field", "op"}});
+                }
+                edited.op = *op;
+            }
+            if (args.contains("polarity")) {
+                const std::string polarity = args.at("polarity").is_string() ? args.at("polarity").get<std::string>() : "";
+                if (polarity != "unipolar" && polarity != "bipolar") {
+                    return ToolResult::failure(ToolErrorCode::InvalidArguments,
+                                               fmt::format("polarity {} is not unipolar or bipolar",
+                                                           args.at("polarity").dump()),
+                                               {}, json{{"field", "polarity"}});
+                }
+                edited.polarity = polarity == "bipolar" ? params::Polarity::Bipolar : params::Polarity::Unipolar;
+            }
+            if (args.contains("component")) {
+                edited.component = static_cast<int>(args.at("component").get<double>());
+            }
+            if (edited.component >= 0 && static_cast<std::size_t>(edited.component) >= param->componentCount()) {
+                return ToolResult::failure(
+                    ToolErrorCode::OutOfRange,
+                    fmt::format("component {} is out of range for '{}' ({} components)", edited.component,
+                                edited.target, param->componentCount()),
+                    "pass component -1 to drive all of them", json{{"field", "component"}});
+            }
+            if (args.contains("chain")) {
+                auto chain = params::chainFromJson(args.at("chain"));
+                if (!chain) {
+                    return ToolResult::failure(ToolErrorCode::InvalidArguments, chain.error().message,
+                                               "the chain takes a project file's route chain keys",
+                                               json{{"field", "chain"}});
+                }
+                edited.chain = *chain;
+            }
+            // The edited route starts its chain's memory afresh: a smoother or a delay line fed by the old chain
+            // would otherwise answer for the new one.
+            edited.state = params::ProcessorChain::State{};
+            edited.lastOutput = 0.0f;
+
+            // ADR-2429: bound before it is kept.
+            const params::ModRoute previous = routes[index];
+            routes[index] = std::move(edited);
+            engine.rebind();
+            const params::ModRoute& now = routes[index];
+            if (now.targetParam == nullptr || now.sourceId == signals::kInvalidSignal) {
+                const std::string source = now.source;
+                const std::string target = now.target;
+                routes[index] = previous;
+                engine.rebind();
+                return ToolResult::failure(
+                    ToolErrorCode::Conflict,
+                    fmt::format("the edited route '{}' -> '{}' did not bind; route {} is as it was", source, target,
+                                index),
+                    "the chain or component is one this target refuses; modulation.list shows the route unchanged");
+            }
+            const scene::SceneLivenessFacts facts(bindLivenessInputs(engine));
+            json out = routeJson(now, index, &facts);
+            for (const json& f : out["liveness"]["findings"]) {
+                const std::string verdict = f.at("verdict").get<std::string>();
+                if (verdict != "live") {
+                    ctx.warn(verdict == "dead" ? "route.dead" : "route.hazard",
+                             fmt::format("route {} ({} -> {}): {} [{}]", index, now.source, now.target,
+                                         f.at("reason").get<std::string>(), f.at("rule").get<std::string>()),
+                             fmt::format("/routes/{}", index));
+                }
+            }
+            ctx.changes().note(now.target, fmt::format("route from {} edited ({} {:.2f})", now.source,
+                                                       params::modOpName(now.op), now.amount));
+            return ToolResult::ok(std::move(out), fmt::format("route {} edited", index));
         });
 
     add(registry, "modulation.remove", "Remove a modulation route",
