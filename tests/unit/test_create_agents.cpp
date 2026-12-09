@@ -479,3 +479,12 @@ TEST_CASE("A result is authored by provenance.actor, and an agent's previews are
     // Clips leave the stills out.
     CHECK(groupResults(cards, iterationWindows(log), ResultFilter::Clips, sources, {}, previews).empty());
 }
+
+TEST_CASE("a row measured at another width keeps its measured height until it is drawn again", "[create][thread]") {
+    // An expanded delegation row is much taller than its estimate; a width change (the scrollbar appearing) must not
+    // send it back to the estimate, or the next rows draw over it.
+    CHECK(rowLayoutHeight(true, 240.0f, 62.0f) == 240.0f);
+    CHECK(rowLayoutHeight(true, 240.0f, 62.0f) == 240.0f);
+    CHECK(rowLayoutHeight(false, 0.0f, 62.0f) == 62.0f);
+    CHECK(rowLayoutHeight(false, 55.0f, 62.0f) == 62.0f);
+}
