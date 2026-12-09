@@ -72,6 +72,14 @@ set(AVGEN_TOOL_ENGINE_UI_SOURCES
     "${CMAKE_SOURCE_DIR}/src/ui/world_probe.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/brush.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/gizmo.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/edit/gizmo_session.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/kit/property_row_logic.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/session/gates.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/session/availability.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/session/gesture_transaction.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/session/session_client.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/session/tool_ids_gen.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/session/live_overlay.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/output_preview.cpp")
 
 # Compiled once for every tool here that links `avgen_core` alone, instead of once per tool.
