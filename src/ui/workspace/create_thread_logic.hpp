@@ -194,6 +194,12 @@ struct RowWindow {
 };
 [[nodiscard]] RowWindow visibleRows(const std::vector<float>& heights, float spacing, float scrollY, float viewH);
 
+// The height a row is laid out with before it is drawn this frame. A row measured at another width keeps its measured
+// height until it is drawn again: falling back to the text estimate on every width change makes the list flicker between
+// two layouts when the scrollbar's own appearance changes the width (an expanded row then draws over its neighbours).
+// A row never measured gets the estimate.
+[[nodiscard]] float rowLayoutHeight(bool measuredBefore, float measuredHeight, float estimate);
+
 // ---- the limit banner (the Claude accounts plan, section 6) ----------------------------------------------------------
 
 struct AccountChoice {

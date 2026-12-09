@@ -962,6 +962,10 @@ HeaderState headerFor(const HeaderFacts& f) {
 
 // ---- the list ----------------------------------------------------------------------------------------------------
 
+float rowLayoutHeight(bool measuredBefore, float measuredHeight, float estimate) {
+    return measuredBefore && measuredHeight > 0.0f ? measuredHeight : estimate;
+}
+
 RowWindow visibleRows(const std::vector<float>& heights, float spacing, float scrollY, float viewH) {
     RowWindow w;
     float y = 0.0f;

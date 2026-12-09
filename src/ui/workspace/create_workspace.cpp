@@ -1107,7 +1107,7 @@ void CreateWorkspace::drawThread(float height) {
     const float line = ImGui::GetTextLineHeightWithSpacing();
     for (std::size_t i = 0; i < rows.size(); ++i) {
         Height& e = heights_[rows[i].key];
-        if (e.width != width || e.height <= 0.0f) {
+        if (e.height <= 0.0f || (!e.measured && e.width != width)) { // a measured row keeps its height across a width change (rowLayoutHeight)
             const float textW = std::max(40.0f, width - kAvatar - 40.0f);
             const float text = ImGui::CalcTextSize(rows[i].text.c_str(), nullptr, false, textW).y;
             float est = 0.0f;
