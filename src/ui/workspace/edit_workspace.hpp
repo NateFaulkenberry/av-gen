@@ -32,6 +32,7 @@
 #include "ui/kit/row_session.hpp"
 #include "ui/session/session_client.hpp"
 #include "ui/studio/store.hpp"
+#include "ui/workspace/modulation_tab.hpp"
 
 #include <imgui.h>
 
@@ -153,7 +154,7 @@ private:
     // bottom tabs
     EditTab tab_ = EditTab::Timeline;
     std::optional<EditTab> tabWanted_;
-    std::string modulationFocus_; // "Show in Modulation": the path the tab was asked to show
+    ModulationTab modulation_; // E-6: the routes, a depth gesture, create and remove
 
     // history
     edit::HistoryView history_;
