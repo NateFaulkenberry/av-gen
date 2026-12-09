@@ -77,7 +77,7 @@ TEST_CASE("Usage rows come from byAgent in the plan's order with each role's mod
     CHECK(s.heading == "Usage  #3  12 min  Account: Studio");
     REQUIRE(s.rows.size() == 3);
     CHECK(s.rows[0].tokens == "6.1k in \xc2\xb7 1.2k out");
-    CHECK(s.rows[0].cache == "(cache 40k)");
+    CHECK(s.rows[0].cache == "(cache 40.0k)");
     CHECK(s.weekly == "Weekly limit: 60.4% -> 61.9% across this iteration (from Claude Code's reports)");
     const UsageSummary none = usageSummary(1, json(nullptr), -1.0, "", {}, "");
     CHECK(none.heading == "Usage  #1");
