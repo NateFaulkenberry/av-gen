@@ -3,6 +3,9 @@
 #include "api/session.hpp"
 #include "api/open_for_write.hpp"
 #include "assets/asset_catalog.hpp"
+#include "assets/asset_inspect.hpp"
+#include "assets/asset_preview.hpp"
+#include "assets/asset_probe.hpp"
 #include "assets/asset_registry.hpp"
 #include "assets/image.hpp"
 
@@ -847,60 +850,6 @@ std::expected<ProjectTarget, ToolError> projectTarget(const ToolContext& ctx, st
     return ProjectTarget{*resolved, resolved->stem().string()};
 }
 
-// ADR-2156: what the engine's own load of an imported model found -- `GltfLoadSummary`, plus the counts and
-// names an author checks a file against (triangles, the clips and their lengths, the parts, the joints).
-json importSummaryJson(const assets::SceneAsset& asset) {
-    const assets::GltfLoadSummary& s = asset.summary;
-    std::size_t triangles = 0;
-    for (const auto& mesh : asset.scene.meshes) {
-        triangles += mesh.indices.size() / 3;
-    }
-    const auto unique = [](std::vector<std::string> v) {
-        std::vector<std::string> out;
-        for (std::string& x : v) {
-            if (!x.empty() && std::find(out.begin(), out.end(), x) == out.end() && out.size() < 256) {
-                out.push_back(std::move(x));
-            }
-        }
-        return out;
-    };
-    std::vector<std::string> entityNames;
-    std::vector<std::string> materialNames;
-    for (const auto& e : asset.scene.entities) {
-        entityNames.push_back(e.name);
-        materialNames.push_back(e.materialName);
-    }
-    json clips = json::array();
-    json rigs = json::array();
-    for (const auto& rig : asset.scene.rigs) {
-        std::vector<std::string> joints;
-        for (const auto& j : rig.skeleton.joints) {
-            joints.push_back(j.name);
-        }
-        rigs.push_back(json{{"name", rig.name}, {"joints", unique(std::move(joints))}});
-        for (const auto& clip : rig.clips) {
-            clips.push_back(json{{"name", clip.name}, {"seconds", clip.length()}, {"rig", rig.name}});
-        }
-    }
-    return json{{"meshes", s.meshes},
-                {"entities", s.entities},
-                {"materials", s.materials},
-                {"textures", s.textures},
-                {"lights", s.lights},
-                {"cameras", s.cameras},
-                {"rigs", s.rigs},
-                {"joints", s.joints},
-                {"clips", s.clips},
-                {"triangles", triangles},
-                {"bounds", json{{"min", {s.boundsMin.x, s.boundsMin.y, s.boundsMin.z}},
-                                {"max", {s.boundsMax.x, s.boundsMax.y, s.boundsMax.z}}}},
-                {"warnings", s.warnings},
-                {"entityNames", unique(std::move(entityNames))},
-                {"materialNames", unique(std::move(materialNames))},
-                {"rigDetail", std::move(rigs)},
-                {"clipDetail", std::move(clips)}};
-}
-
 // Loads `file` with a PRIVATE registry on a worker thread (the engine's registry belongs to the host thread
 // and has no lock) and summarises it. The caller still waits for it: a tool body runs on the host thread, and
 // the Session has no phase that runs a body anywhere else yet (S6 jobs).
@@ -911,7 +860,7 @@ Result<json> summariseModel(const std::filesystem::path& file, const std::filesy
         if (!loaded) {
             return std::unexpected(loaded.error());
         }
-        return importSummaryJson(**loaded);
+        return assets::importSummaryJson(**loaded);
     });
     return pending.get();
 }
@@ -2056,8 +2005,22 @@ void registerParameterTools(ToolRegistry& registry) {
                         {"source", schema::string("project, builtin or external", {"project", "builtin", "external"})},
                         {"path", schema::string("Absolute path")},
                         {"tags", schema::array(schema::string("tag"), "Tags")},
-                        {"manifest", anything("The project manifest's entry {size, sha256, source, import}, or null")}},
-                       {"id", "name", "type", "source", "path", "tags", "manifest"}, true),
+                        {"manifest", anything("The project manifest's entry {size, sha256, source, import}, or null")},
+                        {"drift", anything("A project asset against its manifest entry, by size only (it never hashes): none, "
+                                           "size (the file changed), missing, or unlisted (no entry); null for any other asset")},
+                        {"file", anything("{exists, size, modified (UTC, ISO 8601)} from one stat of the file")},
+                        {"kind", schema::string("The type, as `type` says it (model, environment, texture, audio, scene)")},
+                        {"decodable", anything("This build has a decoder for the file: false for a .webp or .m4a, and for an "
+                                               "image or audio file whose header will not parse; null for a scene")},
+                        {"header", anything("The cheap tier, read without decoding. texture/environment: {width, height, "
+                                            "channels, bitDepth (8, 16, 32), hdr, container, exr?}; audio: {sampleRate, "
+                                            "channels, nativeFormat, declaredFrames, declaredSeconds}; model: {container, "
+                                            "generator, version, extensionsUsed, extensionsRequired}; null when there is "
+                                            "none or it did not parse")},
+                        {"headerError", schema::string("Why `header` is null, when the file would not parse")},
+                        {"preview", anything("{cached, path} for a project asset whose thumbnail (asset.preview) is already "
+                                             "cached by content hash; null when it is not (nothing is generated here)")}},
+                       {"id", "name", "type", "source", "path", "tags"}, true), // `manifest` is null for a non-project asset, and the validator reads null as absent
         3,
         [recordJson](const json& args, ToolContext& ctx) -> ToolResult {
             // ADR-2173: the id or path is resolved and that one file classified; the catalogue is never walked. The
@@ -2089,6 +2052,43 @@ void registerParameterTools(ToolRegistry& registry) {
                     out["manifest"] = json{{"size", entry->size}, {"sha256", entry->sha256},
                                            {"source", entry->source}, {"import", entry->import}};
                 }
+            }
+            // ADR-2441: the cheap tier. One stat and one header read; nothing is decoded and nothing is hashed, so a
+            // show may call this. (Everything that decodes is asset.inspect, a CPU job.)
+            std::error_code statEc;
+            const std::uint64_t size = std::filesystem::file_size(*resolved, statEc);
+            json file{{"exists", !statEc}, {"size", statEc ? json(nullptr) : json(size)}, {"modified", nullptr}};
+            if (!statEc) {
+                const auto modified = std::filesystem::last_write_time(*resolved, statEc);
+                if (!statEc) {
+                    const auto sys = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+                        modified - std::filesystem::file_time_type::clock::now() + std::chrono::system_clock::now());
+                    const std::time_t t = std::chrono::system_clock::to_time_t(sys);
+                    std::tm tm{};
+                    gmtime_r(&t, &tm);
+                    char buf[32];
+                    std::strftime(buf, sizeof buf, "%Y-%m-%dT%H:%M:%SZ", &tm);
+                    file["modified"] = buf;
+                }
+            }
+            out["file"] = std::move(file);
+            out["kind"] = record->type;
+            const assets::ProbeResult probe = assets::probeAsset(*resolved, record->type);
+            out["decodable"] = record->type == "scene" ? json(nullptr) : json(probe.decodable);
+            out["header"] = probe.header;
+            if (!probe.headerError.empty()) out["headerError"] = probe.headerError;
+            out["drift"] = nullptr;
+            if (out["manifest"].is_object()) {
+                const std::uint64_t listed = out["manifest"].at("size").get<std::uint64_t>();
+                out["drift"] = statEc ? "missing" : (listed != size ? "size" : "none");
+            } else if (record->source == assets::AssetSource::Project && record->id.starts_with("asset://project/")) {
+                out["drift"] = "unlisted";
+            }
+            out["preview"] = nullptr;
+            if (out["manifest"].is_object() && !folder.empty()) {
+                const std::filesystem::path cached =
+                    assets::findCachedPreview(folder / ".avgen" / "previews", out["manifest"].at("sha256").get<std::string>());
+                if (!cached.empty()) out["preview"] = json{{"cached", true}, {"path", cached.string()}};
             }
             return ToolResult::ok(std::move(out), "asset metadata");
         });

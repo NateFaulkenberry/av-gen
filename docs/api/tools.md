@@ -10,11 +10,10 @@ Every call through a session returns the same envelope: `{success, result, summa
 
 ## Domains
 
-- [asset](#asset) (6)
-- [audio](#audio) (5)
+- [asset](#asset) (8)
+- [audio](#audio) (4)
 - [camera](#camera) (3)
 - [capability](#capability) (2)
-- [crowd](#crowd) (7)
 - [director](#director) (12)
 - [document](#document) (3)
 - [entity](#entity) (1)
@@ -23,12 +22,11 @@ Every call through a session returns the same envelope: `{success, result, summa
 - [job](#job) (4)
 - [lighting](#lighting) (1)
 - [material](#material) (1)
-- [modulation](#modulation) (5)
-- [nav](#nav) (8)
+- [modulation](#modulation) (4)
 - [output](#output) (1)
 - [parameter](#parameter) (5)
 - [performance](#performance) (7)
-- [project](#project) (13)
+- [project](#project) (14)
 - [render](#render) (5)
 - [scene](#scene) (8)
 - [sequence](#sequence) (4)
@@ -78,7 +76,7 @@ One asset, by its asset://project/ id or by a path (a relative path resolves aga
 |---|---|---|---|---|
 | `id` | string | yes |  | An asset://project/ id, or a file path |
 
-Output schema: `{"additionalProperties":true,"properties":{"id":{"description":"asset://project/... for a project asset, else the absolute path","type":"string"},"manifest":{"description":"The project manifest's entry {size, sha256, source, import}, or null"},"name":{"description":"File stem","type":"string"},"path":{"description":"Absolute path","type":"string"},"source":{"description":"project, builtin or external","enum":["project","builtin","external"],"type":"string"},"tags":{"description":"Tags","items":{"description":"tag","type":"string"},"type":"array"},"type":{"description":"model, environment, texture, audio or scene","type":"string"}},"required":["id","name","type","source","path","tags","manifest"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"decodable":{"description":"This build has a decoder for the file: false for a .webp or .m4a, and for an image or audio file whose header will not parse; null for a scene"},"drift":{"description":"A project asset against its manifest entry, by size only (it never hashes): none, size (the file changed), missing, or unlisted (no entry); null for any other asset"},"file":{"description":"{exists, size, modified (UTC, ISO 8601)} from one stat of the file"},"header":{"description":"The cheap tier, read without decoding. texture/environment: {width, height, channels, bitDepth (8, 16, 32), hdr, container, exr?}; audio: {sampleRate, channels, nativeFormat, declaredFrames, declaredSeconds}; model: {container, generator, version, extensionsUsed, extensionsRequired}; null when there is none or it did not parse"},"headerError":{"description":"Why `header` is null, when the file would not parse","type":"string"},"id":{"description":"asset://project/... for a project asset, else the absolute path","type":"string"},"kind":{"description":"The type, as `type` says it (model, environment, texture, audio, scene)","type":"string"},"manifest":{"description":"The project manifest's entry {size, sha256, source, import}, or null"},"name":{"description":"File stem","type":"string"},"path":{"description":"Absolute path","type":"string"},"preview":{"description":"{cached, path} for a project asset whose thumbnail (asset.preview) is already cached by content hash; null when it is not (nothing is generated here)"},"source":{"description":"project, builtin or external","enum":["project","builtin","external"],"type":"string"},"tags":{"description":"Tags","items":{"description":"tag","type":"string"},"type":"array"},"type":{"description":"model, environment, texture, audio or scene","type":"string"}},"required":["id","name","type","source","path","tags"],"type":"object"}`
 
 ### `asset.import`: Import an asset into the project
 
@@ -109,15 +107,43 @@ Output schema: `{"additionalProperties":true,"properties":{"files":{"description
 
 ### `asset.import_audio`: Import audio
 
-MCP name `asset_import_audio`. Class `rebind`. Permissions: `read`, `write`. Requires: nothing. Since API 1. Flags: mutatesProject, idempotent, undoable.
+MCP name `asset_import_audio`. Class `session`. Permissions: `read`, `write`. Requires: nothing. Since API 1. Flags: mutatesSession, idempotent.
 
-Copy an audio file into the open project and make it the session's track, then analyze it. Copied rather than referenced on purpose: a project that points at a file on somebody's desktop stops working the day that file moves, and the project format stores a relative path and a hash precisely so it does not have to. Reports the duration, rate and channel count read back from the decoder, because an import that silently decoded nothing is the failure worth catching. One undoable edit (assets.audio): an undo or a rollback puts the previous track back, so a copy never overwrites a file -- the same bytes already in the project's audio folder are the track, and different bytes under the same name go beside it as <name>-2.<ext>.
+Copy an audio file into the open project and make it the session's track, then analyze it. Copied rather than referenced on purpose: a project that points at a file on somebody's desktop stops working the day that file moves, and the project format stores a relative path and a hash precisely so it does not have to. Reports the duration, rate and channel count read back from the decoder, because an import that silently decoded nothing is the failure worth catching.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
 | `file` | string |  |  | Path to the audio file, as reported by asset.list_importable |
 
-Output schema: `{"additionalProperties":true,"properties":{"analyzed":{"description":"The analysis track was built","type":"boolean"},"beatCount":{"description":"Beats detected","type":"integer"},"channels":{"description":"Channels","type":"integer"},"duplicate":{"description":"These bytes were already in the project's audio folder; nothing was copied","type":"boolean"},"durationSeconds":{"description":"Length","type":"number"},"file":{"description":"The copy in the project","type":"string"},"frames":{"description":"Sample frames","type":"integer"},"sampleRate":{"description":"Hz","type":"integer"},"source":{"description":"The file it came from","type":"string"}},"required":["file","source","durationSeconds","analyzed"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"analyzed":{"description":"The analysis track was built","type":"boolean"},"beatCount":{"description":"Beats detected","type":"integer"},"channels":{"description":"Channels","type":"integer"},"durationSeconds":{"description":"Length","type":"number"},"file":{"description":"The copy in the project","type":"string"},"frames":{"description":"Sample frames","type":"integer"},"sampleRate":{"description":"Hz","type":"integer"},"source":{"description":"The file it came from","type":"string"}},"required":["file","source","durationSeconds","analyzed"],"type":"object"}`
+
+### `asset.inspect`: Inspect an asset
+
+MCP name `asset_inspect`. Class `job`. Permissions: `read`. Requires: nothing. Since API 3. Flags: readOnly, idempotent, expensive, supportsCancellation, supportsProgress, deterministic.
+
+Everything the engine can say about one asset's content, as a CPU job (it never blocks the host thread, and it is cancellable). Returns {job} at once: job.wait for the result, job.status for progress, job.cancel to stop. depth "structure" (default) reads the glTF document, an image's header or an audio file's header and decodes nothing: a model's node tree (empty nodes too), meshes with triangle and vertex counts, materials and their texture slots, images with whether each file exists, skins (skinJoints against rigJoints, which counts the ancestors above the skin), animations (seconds, and whether the loader keeps them), extensions, dependencies and totals. depth "load" adds what the engine's own loader and decoders find: the import summary verbatim as `engine`, the placed bounds and the loader's warnings; an image's pixel statistics; an audio file's exact frames, peak and non-finite samples. `hashMatches` compares the file's sha256 with the project manifest's. `limit` caps the nodes, meshes, materials and images listed (truncated: true). asset.get is the cheap tier of the same facts.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `depth` | string, one of `structure`, `load` |  |  | structure (default) or load |
+| `id` | string | yes |  | An asset://project/ id, or a file path |
+| `limit` | integer |  | >= 1.0, <= 100000.0 | Most nodes, meshes, materials and images listed (default 500) |
+
+Output schema: `{"additionalProperties":true,"properties":{"job":{"description":"The job's id: job.wait for the result, job.status for progress, job.cancel to stop","type":"string"},"kind":{"description":"inspect or preview","type":"string"},"state":{"description":"queued","type":"string"},"tool":{"description":"The tool that started it","type":"string"}},"required":["job","state","kind","tool"],"type":"object"}`
+
+### `asset.preview`: Make an asset thumbnail
+
+MCP name `asset_preview`. Class `job`. Permissions: `read`. Requires: nothing. Since API 3. Flags: readOnly, idempotent, expensive, supportsCancellation, supportsProgress, deterministic.
+
+A small PNG thumbnail of a model, texture or environment, as a CPU job. Returns {job} at once; the finished job's result is {path, sha256, sourceSha256, width, height, bytes, cached, method}. The file is cached by the source's content hash (<project>/.avgen/previews/<sha256>-thumb-<w>x<h>-v<n>.png, or the session's scratch folder when the project cannot be written), so a second call for the same content is a lookup and a changed file never shows a stale picture. Images are downscaled (an HDR one tone-mapped); a model is drawn by a CPU software rasteriser over the engine's load of it (flat shading, base colours, one three-quarter view): no GPU, no device. asset.get's `preview` says whether a thumbnail is already cached.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `height` | integer |  | >= 16.0, <= 1024.0 | Box the thumbnail fits in, pixels (default 128) |
+| `id` | string | yes |  | An asset://project/ id, or a file path |
+| `width` | integer |  | >= 16.0, <= 1024.0 | Box the thumbnail fits in, pixels (default 128) |
+
+Output schema: `{"additionalProperties":true,"properties":{"job":{"description":"The job's id: job.wait for the result, job.status for progress, job.cancel to stop","type":"string"},"kind":{"description":"inspect or preview","type":"string"},"state":{"description":"queued","type":"string"},"tool":{"description":"The tool that started it","type":"string"}},"required":["job","state","kind","tool"],"type":"object"}`
 
 ## audio
 
@@ -131,21 +157,11 @@ Input: none.
 
 Output schema: `{"additionalProperties":true,"properties":{"bands":{"description":"bass, lowMid, mid, highMid, treble","items":{"description":"0..1","type":"number"},"type":"array"},"hasAudio":{"description":"The project has audio","type":"boolean"},"hasFrame":{"description":"An analysis frame has been published","type":"boolean"},"tempoBpm":{"description":"The analysis frame's tempo","type":"number"},"timeSeconds":{"description":"The frame's time","type":"number"}},"required":["hasAudio","hasFrame"],"type":"object"}`
 
-### `audio.get_feeds`: Feeds, tempo override and beat anchor
-
-MCP name `audio_get_feeds`. Class `read`. Permissions: none. Requires: nothing. Since API 3. Flags: readOnly, idempotent.
-
-What the project says about its audio inputs, without the whole document: `feeds` (which stems or channels run the beat, the causal onsets and the response; `{}` means the mix feeds everything), `transport` (the loop and the artist's tempo, as the project file's `transport` block), and the tempo override and beat anchor pulled out of it. The tempo the analysis detected is `audio.get_analysis`; only a tempo the artist set is here. The shapes are the blocks document.patch {document: project} edits, so a read here names what a patch changes.
-
-Input: none.
-
-Output schema: `{"additionalProperties":false,"properties":{"beatAnchor":{"description":"The marked beat, in seconds, or null"},"feeds":{"additionalProperties":true,"properties":{},"type":"object"},"tempoOverride":{"description":"{bpm, source} the artist's tempo, or null when none is set"},"transport":{"additionalProperties":true,"properties":{},"type":"object"}},"required":["feeds","transport","tempoOverride","beatAnchor"],"type":"object"}`
-
 ### `audio.import_stem`: Import an analysis stem
 
-MCP name `audio_import_stem`. Class `rebind`. Permissions: `read`, `write`. Requires: nothing. Since API 2. Flags: mutatesProject, idempotent, undoable.
+MCP name `audio_import_stem`. Class `session`. Permissions: `read`, `write`. Requires: nothing. Since API 2. Flags: mutatesSession, idempotent.
 
-Copy a stem (one part of the song: drums, bass, ...) into the open project's assets/audio/stems/, record it in assets/manifest.json, and analyse it beside the mix. A stem is analysis only -- never played or mixed -- and publishes its own signals, stem.<key>.* (active, rms, peak, level, onset, onsetStrength, the five bands, centroid, width, onsetLow/Mid/High), which `signals` lists as they are on the bus now; route them with modulation.create. `key` is that identity: lower-case letters, digits and _, unique in the project, and never changed by a relabel. `role` (default other) is the artist's statement of what the stem is, never inferred; role.<role>.* follows the first stem of each role. Importing the same bytes again reuses the project's copy. One undoable edit (assets.stems): a rollback or an undo takes the stem out of the list, and the copied file stays in the project's assets unless a rolled-back transaction made it and nothing names it.
+Copy a stem (one part of the song: drums, bass, ...) into the open project's assets/audio/stems/, record it in assets/manifest.json, and analyse it beside the mix. A stem is analysis only -- never played or mixed -- and publishes its own signals, stem.<key>.* (active, rms, peak, level, onset, onsetStrength, the five bands, centroid, width, onsetLow/Mid/High), which `signals` lists as they are on the bus now; route them with modulation.create. `key` is that identity: lower-case letters, digits and _, unique in the project, and never changed by a relabel. `role` (default other) is the artist's statement of what the stem is, never inferred; role.<role>.* follows the first stem of each role. Importing the same bytes again reuses the project's copy. The stem is session state: project.save keeps it (assets.stems), and a rollback does not remove it.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
@@ -171,9 +187,9 @@ Output schema: `{"additionalProperties":false,"properties":{"roles":{"descriptio
 
 ### `audio.remove_stem`: Remove an analysis stem
 
-MCP name `audio_remove_stem`. Class `rebind`. Permissions: `read`, `write`. Requires: nothing. Since API 2. Flags: mutatesProject, destructive, undoable.
+MCP name `audio_remove_stem`. Class `session`. Permissions: none. Requires: nothing. Since API 2. Flags: mutatesSession, destructive.
 
-Take a stem out of the project's analysis list. Its file stays in the project's assets (another stem or a later import may use it). The bus cannot undeclare a name, so its stem.<key>.* signals stay listed and read 0 (inactive) from now on: a route on one does nothing, and `routes` counts them. One undoable edit (assets.stems): an undo or a rollback puts the stem back.
+Take a stem out of the project's analysis list. Its file stays in the project's assets (another stem or a later import may use it). The bus cannot undeclare a name, so its stem.<key>.* signals stay listed and read 0 (inactive) from now on: a route on one does nothing, and `routes` counts them. Session state, like the import: project.save writes the list without it.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
@@ -246,106 +262,6 @@ List every operation this build of AV Gen exposes, with a one-line description. 
 | `domain` | string |  |  | Only tools in this namespace, e.g. 'parameter' |
 
 Output schema: `{"additionalProperties":true,"properties":{"count":{"description":"Tools listed","type":"integer"},"tools":{"description":"Tools","items":{"description":"{name, description, ...}"},"type":"array"}},"required":["count","tools"],"type":"object"}`
-
-## crowd
-
-### `crowd.get_state`: Read the navigated crowd
-
-MCP name `crowd_get_state`. Class `read`. Permissions: none. Requires: `composition`. Since API 3. Flags: readOnly, idempotent.
-
-The crowd block as the scene says it (groups with their member nodes and the parameter paths that drive them, the schedule by index) and where the agents are at the playhead now. Per-group parameters (crowds/<group>/speedScale, gather, density, look, sway, lag, lookTarget) are set with parameter.set, a timeline track or a modulation route.
-
-| Input | Type | Required | Range | Description |
-|---|---|---|---|---|
-| `limit` | integer |  | >= 0.0, <= 5000.0 | Most agents listed (default 20) |
-
-Output schema: `{"additionalProperties":true,"properties":{"agentCount":{"description":"Agents in the crowd","type":"integer"},"agents":{"description":"Per agent: node, group, position, mode, goal, speed (up to limit)"},"groups":{"description":"The block's groups, each with members (nodes) and parameters (paths for parameter.set)"},"navigation":{"description":"As nav.get_state"},"schedule":{"description":"The block's schedule, by index (crowd.unschedule), sorted by time"},"seconds":{"description":"The timeline second the agents are at","type":"number"},"step":{"description":"The 1/60 step","type":"integer"}},"required":["seconds","groups","schedule","agents","agentCount"],"type":"object"}`
-
-### `crowd.get_state_at`: Read the crowd at a timeline second
-
-MCP name `crowd_get_state_at`. Class `read`. Permissions: none. Requires: `composition`. Since API 3. Flags: readOnly, idempotent.
-
-The same report, with the agents where the simulation puts them at `time` (a pure function of the block, the parameters and the surface, so a seek and a play agree). It simulates a copy forward, which can take seconds for a long way and a big crowd; the playing crowd is untouched.
-
-| Input | Type | Required | Range | Description |
-|---|---|---|---|---|
-| `limit` | integer |  | >= 0.0, <= 5000.0 | Most agents listed (default 20) |
-| `time` | number | yes | >= 0.0 | Timeline seconds |
-
-Output schema: `{"additionalProperties":true,"properties":{"agentCount":{"description":"Agents in the crowd","type":"integer"},"agents":{"description":"Per agent: node, group, position, mode, goal, speed (up to limit)"},"groups":{"description":"The block's groups, each with members (nodes) and parameters (paths for parameter.set)"},"navigation":{"description":"As nav.get_state"},"schedule":{"description":"The block's schedule, by index (crowd.unschedule), sorted by time"},"seconds":{"description":"The timeline second the agents are at","type":"number"},"step":{"description":"The 1/60 step","type":"integer"}},"required":["seconds","groups","schedule","agents","agentCount"],"type":"object"}`
-
-### `crowd.set_group`: Add or change a crowd group
-
-MCP name `crowd_set_group`. Class `structural`. Permissions: none. Requires: `composition`. Since API 3. Flags: mutatesProject, idempotent, undoable.
-
-Create a navigated group by name, or change the keys given of an existing one. Its members are the nodes whose animation.crowd names it (crowd.assign_nodes). Registers the group's parameters (crowds/<name>/...) once a node is a member.
-
-| Input | Type | Required | Range | Description |
-|---|---|---|---|---|
-| `clips` | object |  |  | {idle, walk, run}: the clip names |
-| `gait` | object |  |  | The gait settings, as the block spells them |
-| `maxNeighbours` | integer |  | >= 1.0, <= 32.0 | Avoidance neighbours |
-| `maxSpeed` | number |  | >= 0.0 | What avoidance may use, m/s |
-| `name` | string | yes |  | The group; also the listening crowd's name (ADR-2117) |
-| `neighbourDist` | number |  | >= 0.5 | Metres |
-| `radius` | number |  | >= 0.05 | Body radius, metres |
-| `seed` | integer |  | >= 0.0 | Seeds the group's draws |
-| `speed` | array of number |  |  | Cruise speed range [min, max], m/s |
-| `speedBuckets` | integer |  | >= 1.0, <= 16.0 | Distinct cruise speeds (pose sharing) |
-| `timeHorizon` | number |  | >= 0.25 | Seconds |
-| `turnRate` | number |  | >= 0.5 | rad/s |
-
-Output schema: `{"additionalProperties":true,"properties":{},"type":"object"}`
-
-### `crowd.remove_group`: Remove a crowd group
-
-MCP name `crowd_remove_group`. Class `structural`. Permissions: none. Requires: `composition`. Since API 3. Flags: mutatesProject, idempotent, undoable.
-
-Remove the group and the schedule entries that command it. Nodes keep their animation.crowd name (they listen as a crowd but no longer walk).
-
-| Input | Type | Required | Range | Description |
-|---|---|---|---|---|
-| `name` | string | yes |  | The group |
-
-Output schema: `{"additionalProperties":true,"properties":{},"type":"object"}`
-
-### `crowd.assign_nodes`: Put nodes in a crowd group
-
-MCP name `crowd_assign_nodes`. Class `structural`. Permissions: none. Requires: `composition`. Since API 3. Flags: mutatesProject, idempotent, undoable.
-
-Set animation.crowd of each named node to the group (or, with remove true, clear it for nodes that are in it). Members walk in scene order. The group must exist (crowd.set_group).
-
-| Input | Type | Required | Range | Description |
-|---|---|---|---|---|
-| `group` | string | yes |  | The group |
-| `nodes` | array of string | yes |  | Node names |
-| `remove` | boolean |  |  | Take the nodes out of the group instead (default false) |
-
-Output schema: `{"additionalProperties":true,"properties":{},"type":"object"}`
-
-### `crowd.schedule`: Schedule a crowd command
-
-MCP name `crowd_schedule`. Class `structural`. Permissions: none. Requires: `composition`. Since API 3. Flags: mutatesProject, idempotent, undoable.
-
-Add a command keyed by time: at `at` seconds the group goes to a destination, wanders an area, holds, or walks as a formation. `entry` is one schedule entry as the crowd block spells it ({at, group, command: goto | wander | hold | formation, points | area, policy, arriveRadius, face, stagger, dwell, formation}); the block is validated as a scene load does. Commands are document data, not live calls: the crowd at any second is a function of them, so a seek and a play agree.
-
-| Input | Type | Required | Range | Description |
-|---|---|---|---|---|
-| `entry` | object | yes |  | The schedule entry |
-
-Output schema: `{"additionalProperties":true,"properties":{},"type":"object"}`
-
-### `crowd.unschedule`: Remove a scheduled command
-
-MCP name `crowd_unschedule`. Class `structural`. Permissions: none. Requires: `composition`. Since API 3. Flags: mutatesProject, idempotent, undoable.
-
-Remove the entry at an index crowd.get_state reports (the schedule is sorted by time).
-
-| Input | Type | Required | Range | Description |
-|---|---|---|---|---|
-| `index` | integer | yes | >= 0.0 | The entry |
-
-Output schema: `{"additionalProperties":true,"properties":{},"type":"object"}`
 
 ## director
 
@@ -619,7 +535,7 @@ One job's record: its state (queued, preparing, running, succeeded, failed, canc
 |---|---|---|---|---|
 | `id` | string | yes |  | The job id a render tool returned |
 
-Output schema: `{"additionalProperties":true,"properties":{"cancelRequested":{"description":"job.cancel was called","type":"boolean"},"created":{"description":"UTC, ISO 8601","type":"string"},"error":{"description":"{code, message, recovery, details?} when it failed, else null"},"finished":{"description":"UTC, ISO 8601, or null"},"framesDone":{"description":"Frames of the range rendered","type":"integer"},"framesTotal":{"description":"Frames in the range","type":"integer"},"id":{"description":"The job's id, e.g. job-3","type":"string"},"kind":{"description":"capture or sequence","enum":["capture","sequence"],"type":"string"},"lockHolder":{"description":"Who holds the lock while waitingForLock, as the lock says; else null"},"outputs":{"description":"The files written, partial ones too when it failed or was cancelled","items":{"description":"{path, frame?, bytes, sha256}"},"type":"array"},"phase":{"description":"What it is doing now, in words (waiting for the GPU lock, compiling pipelines, playing history, rendering; a hybrid job: \"tracing frame N of M: <stage>\", the stage one of building scene, building acceleration, rendering (with its samples), denoising)","type":"string"},"progress":{"description":"0..1 over the whole job, history frames included; a hybrid frame being traced counts by its samples (nothing while its scene and BVH build)","maximum":1.0,"minimum":0.0,"type":"number"},"provenance":{"additionalProperties":true,"properties":{"actor":{"description":"ADR-2405: {role, delegation?}: who submitted the job (\"person\", \"assistant\", an attached role, or \"<client kind>:<client name>\"); null in a context no session made"},"documents":{"description":"{scene, project}: the content hashes document.get reports, at submit"},"engine":{"description":"api::version(): {engine, revision, branch, buildType, dirty, api, projectFormat, sceneFormat}"},"project":{"description":"{file (null when never saved), revision, sceneRevision, dirty} at submit"},"render":{"description":"{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}, final (false for a Draft render), renderer}"},"session":{"description":"{uid, client {kind, name, version}}"},"snapshot":{"description":"{path, sha256, bytes}: the project copy the job loaded (the path lives with the session)"},"transaction":{"description":"{id, label, state: open | committed | rolled-back} when submitted inside an explicit transaction, else null"}},"required":["engine","session","project","documents","render"],"type":"object"},"request":{"description":"The normalised request: time range, size, fps, format, history, output path"},"result":{"description":"When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"},"state":{"description":"Where it is in its life","enum":["queued","preparing","running","succeeded","failed","cancelled"],"type":"string"},"tool":{"description":"The tool that started it","type":"string"},"trace":{"description":"renderer hybrid: {active, stage, frame, samplesDone, samplesTotal, framesTraced}. `active` while a frame traces on the CPU (the job keeps the machine's GPU lock for the whole job); `stage` building scene | building acceleration | rendering | denoising; `frame` the range frame being traced (0-based). Null for a raster job"},"waitingForLock":{"description":"It waits for another process's machine GPU lock (phase \"waiting for the GPU lock\"); job.wait does not count that time against its timeout","type":"boolean"}},"required":["id","tool","kind","state","phase","progress","outputs","result","error"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"cancelRequested":{"description":"job.cancel was called","type":"boolean"},"created":{"description":"UTC, ISO 8601","type":"string"},"error":{"description":"{code, message, recovery, details?} when it failed, else null"},"finished":{"description":"UTC, ISO 8601, or null"},"framesDone":{"description":"Frames of the range rendered","type":"integer"},"framesTotal":{"description":"Frames in the range","type":"integer"},"id":{"description":"The job's id, e.g. job-3","type":"string"},"kind":{"description":"capture or sequence (a render); inspect, preview or validate (a CPU job, ADR-2440)","enum":["capture","sequence","inspect","preview","validate"],"type":"string"},"lockHolder":{"description":"Who holds the lock while waitingForLock, as the lock says; else null"},"outputs":{"description":"The files written, partial ones too when it failed or was cancelled","items":{"description":"{path, frame?, bytes, sha256}"},"type":"array"},"phase":{"description":"What it is doing now, in words (waiting for the GPU lock, compiling pipelines, playing history, rendering; a hybrid job: \"tracing frame N of M: <stage>\", the stage one of building scene, building acceleration, rendering (with its samples), denoising)","type":"string"},"progress":{"description":"0..1 over the whole job, history frames included; a hybrid frame being traced counts by its samples (nothing while its scene and BVH build)","maximum":1.0,"minimum":0.0,"type":"number"},"provenance":{"additionalProperties":true,"properties":{"actor":{"description":"ADR-2405: {role, delegation?}: who submitted the job (\"person\", \"assistant\", an attached role, or \"<client kind>:<client name>\"); null in a context no session made"},"documents":{"description":"{scene, project}: the content hashes document.get reports, at submit"},"engine":{"description":"api::version(): {engine, revision, branch, buildType, dirty, api, projectFormat, sceneFormat}"},"project":{"description":"A render: {file (null when never saved), revision, sceneRevision, dirty} at submit"},"render":{"description":"{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}, final (false for a Draft render), renderer}"},"session":{"description":"{uid, client {kind, name, version}}"},"snapshot":{"description":"{path, sha256, bytes}: the project copy the job loaded (the path lives with the session)"},"transaction":{"description":"{id, label, state: open | committed | rolled-back} when submitted inside an explicit transaction, else null"}},"required":["engine","session"],"type":"object"},"request":{"description":"The normalised request: time range, size, fps, format, history, output path"},"result":{"description":"When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"},"state":{"description":"Where it is in its life","enum":["queued","preparing","running","succeeded","failed","cancelled"],"type":"string"},"tool":{"description":"The tool that started it","type":"string"},"trace":{"description":"renderer hybrid: {active, stage, frame, samplesDone, samplesTotal, framesTraced}. `active` while a frame traces on the CPU (the job keeps the machine's GPU lock for the whole job); `stage` building scene | building acceleration | rendering | denoising; `frame` the range frame being traced (0-based). Null for a raster job"},"waitingForLock":{"description":"It waits for another process's machine GPU lock (phase \"waiting for the GPU lock\"); job.wait does not count that time against its timeout","type":"boolean"}},"required":["id","tool","kind","state","phase","progress","outputs"],"type":"object"}`
 
 ### `job.wait`: Wait for a job
 
@@ -632,7 +548,7 @@ Block until the job ends or `timeoutMs` passes (default 30000), then return its 
 | `id` | string | yes |  | The job id a render tool returned |
 | `timeoutMs` | integer |  | >= 0.0 | How long to wait, milliseconds (default 30000) |
 
-Output schema: `{"additionalProperties":true,"properties":{"cancelRequested":{"description":"job.cancel was called","type":"boolean"},"created":{"description":"UTC, ISO 8601","type":"string"},"error":{"description":"{code, message, recovery, details?} when it failed, else null"},"finished":{"description":"UTC, ISO 8601, or null"},"framesDone":{"description":"Frames of the range rendered","type":"integer"},"framesTotal":{"description":"Frames in the range","type":"integer"},"id":{"description":"The job's id, e.g. job-3","type":"string"},"kind":{"description":"capture or sequence","enum":["capture","sequence"],"type":"string"},"lockHolder":{"description":"Who holds the lock while waitingForLock, as the lock says; else null"},"outputs":{"description":"The files written, partial ones too when it failed or was cancelled","items":{"description":"{path, frame?, bytes, sha256}"},"type":"array"},"phase":{"description":"What it is doing now, in words (waiting for the GPU lock, compiling pipelines, playing history, rendering; a hybrid job: \"tracing frame N of M: <stage>\", the stage one of building scene, building acceleration, rendering (with its samples), denoising)","type":"string"},"progress":{"description":"0..1 over the whole job, history frames included; a hybrid frame being traced counts by its samples (nothing while its scene and BVH build)","maximum":1.0,"minimum":0.0,"type":"number"},"provenance":{"additionalProperties":true,"properties":{"actor":{"description":"ADR-2405: {role, delegation?}: who submitted the job (\"person\", \"assistant\", an attached role, or \"<client kind>:<client name>\"); null in a context no session made"},"documents":{"description":"{scene, project}: the content hashes document.get reports, at submit"},"engine":{"description":"api::version(): {engine, revision, branch, buildType, dirty, api, projectFormat, sceneFormat}"},"project":{"description":"{file (null when never saved), revision, sceneRevision, dirty} at submit"},"render":{"description":"{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}, final (false for a Draft render), renderer}"},"session":{"description":"{uid, client {kind, name, version}}"},"snapshot":{"description":"{path, sha256, bytes}: the project copy the job loaded (the path lives with the session)"},"transaction":{"description":"{id, label, state: open | committed | rolled-back} when submitted inside an explicit transaction, else null"}},"required":["engine","session","project","documents","render"],"type":"object"},"request":{"description":"The normalised request: time range, size, fps, format, history, output path"},"result":{"description":"When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"},"state":{"description":"Where it is in its life","enum":["queued","preparing","running","succeeded","failed","cancelled"],"type":"string"},"timedOut":{"description":"The wait ended at timeoutMs with the job still unfinished","type":"boolean"},"tool":{"description":"The tool that started it","type":"string"},"trace":{"description":"renderer hybrid: {active, stage, frame, samplesDone, samplesTotal, framesTraced}. `active` while a frame traces on the CPU (the job keeps the machine's GPU lock for the whole job); `stage` building scene | building acceleration | rendering | denoising; `frame` the range frame being traced (0-based). Null for a raster job"},"waitingForLock":{"description":"It waits for another process's machine GPU lock (phase \"waiting for the GPU lock\"); job.wait does not count that time against its timeout","type":"boolean"}},"required":["id","tool","kind","state","phase","progress","outputs","result","error","timedOut"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"cancelRequested":{"description":"job.cancel was called","type":"boolean"},"created":{"description":"UTC, ISO 8601","type":"string"},"error":{"description":"{code, message, recovery, details?} when it failed, else null"},"finished":{"description":"UTC, ISO 8601, or null"},"framesDone":{"description":"Frames of the range rendered","type":"integer"},"framesTotal":{"description":"Frames in the range","type":"integer"},"id":{"description":"The job's id, e.g. job-3","type":"string"},"kind":{"description":"capture or sequence (a render); inspect, preview or validate (a CPU job, ADR-2440)","enum":["capture","sequence","inspect","preview","validate"],"type":"string"},"lockHolder":{"description":"Who holds the lock while waitingForLock, as the lock says; else null"},"outputs":{"description":"The files written, partial ones too when it failed or was cancelled","items":{"description":"{path, frame?, bytes, sha256}"},"type":"array"},"phase":{"description":"What it is doing now, in words (waiting for the GPU lock, compiling pipelines, playing history, rendering; a hybrid job: \"tracing frame N of M: <stage>\", the stage one of building scene, building acceleration, rendering (with its samples), denoising)","type":"string"},"progress":{"description":"0..1 over the whole job, history frames included; a hybrid frame being traced counts by its samples (nothing while its scene and BVH build)","maximum":1.0,"minimum":0.0,"type":"number"},"provenance":{"additionalProperties":true,"properties":{"actor":{"description":"ADR-2405: {role, delegation?}: who submitted the job (\"person\", \"assistant\", an attached role, or \"<client kind>:<client name>\"); null in a context no session made"},"documents":{"description":"{scene, project}: the content hashes document.get reports, at submit"},"engine":{"description":"api::version(): {engine, revision, branch, buildType, dirty, api, projectFormat, sceneFormat}"},"project":{"description":"A render: {file (null when never saved), revision, sceneRevision, dirty} at submit"},"render":{"description":"{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}, final (false for a Draft render), renderer}"},"session":{"description":"{uid, client {kind, name, version}}"},"snapshot":{"description":"{path, sha256, bytes}: the project copy the job loaded (the path lives with the session)"},"transaction":{"description":"{id, label, state: open | committed | rolled-back} when submitted inside an explicit transaction, else null"}},"required":["engine","session"],"type":"object"},"request":{"description":"The normalised request: time range, size, fps, format, history, output path"},"result":{"description":"When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"},"state":{"description":"Where it is in its life","enum":["queued","preparing","running","succeeded","failed","cancelled"],"type":"string"},"timedOut":{"description":"The wait ended at timeoutMs with the job still unfinished","type":"boolean"},"tool":{"description":"The tool that started it","type":"string"},"trace":{"description":"renderer hybrid: {active, stage, frame, samplesDone, samplesTotal, framesTraced}. `active` while a frame traces on the CPU (the job keeps the machine's GPU lock for the whole job); `stage` building scene | building acceleration | rendering | denoising; `frame` the range frame being traced (0-based). Null for a raster job"},"waitingForLock":{"description":"It waits for another process's machine GPU lock (phase \"waiting for the GPU lock\"); job.wait does not count that time against its timeout","type":"boolean"}},"required":["id","tool","kind","state","phase","progress","outputs","timedOut"],"type":"object"}`
 
 ### `job.cancel`: Cancel a job
 
@@ -644,7 +560,7 @@ Stop a job: a queued one never starts; a running one stops after the frame it is
 |---|---|---|---|---|
 | `id` | string | yes |  | The job id a render tool returned |
 
-Output schema: `{"additionalProperties":true,"properties":{"cancelRequested":{"description":"job.cancel was called","type":"boolean"},"created":{"description":"UTC, ISO 8601","type":"string"},"error":{"description":"{code, message, recovery, details?} when it failed, else null"},"finished":{"description":"UTC, ISO 8601, or null"},"framesDone":{"description":"Frames of the range rendered","type":"integer"},"framesTotal":{"description":"Frames in the range","type":"integer"},"id":{"description":"The job's id, e.g. job-3","type":"string"},"kind":{"description":"capture or sequence","enum":["capture","sequence"],"type":"string"},"lockHolder":{"description":"Who holds the lock while waitingForLock, as the lock says; else null"},"outputs":{"description":"The files written, partial ones too when it failed or was cancelled","items":{"description":"{path, frame?, bytes, sha256}"},"type":"array"},"phase":{"description":"What it is doing now, in words (waiting for the GPU lock, compiling pipelines, playing history, rendering; a hybrid job: \"tracing frame N of M: <stage>\", the stage one of building scene, building acceleration, rendering (with its samples), denoising)","type":"string"},"progress":{"description":"0..1 over the whole job, history frames included; a hybrid frame being traced counts by its samples (nothing while its scene and BVH build)","maximum":1.0,"minimum":0.0,"type":"number"},"provenance":{"additionalProperties":true,"properties":{"actor":{"description":"ADR-2405: {role, delegation?}: who submitted the job (\"person\", \"assistant\", an attached role, or \"<client kind>:<client name>\"); null in a context no session made"},"documents":{"description":"{scene, project}: the content hashes document.get reports, at submit"},"engine":{"description":"api::version(): {engine, revision, branch, buildType, dirty, api, projectFormat, sceneFormat}"},"project":{"description":"{file (null when never saved), revision, sceneRevision, dirty} at submit"},"render":{"description":"{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}, final (false for a Draft render), renderer}"},"session":{"description":"{uid, client {kind, name, version}}"},"snapshot":{"description":"{path, sha256, bytes}: the project copy the job loaded (the path lives with the session)"},"transaction":{"description":"{id, label, state: open | committed | rolled-back} when submitted inside an explicit transaction, else null"}},"required":["engine","session","project","documents","render"],"type":"object"},"request":{"description":"The normalised request: time range, size, fps, format, history, output path"},"result":{"description":"When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"},"state":{"description":"Where it is in its life","enum":["queued","preparing","running","succeeded","failed","cancelled"],"type":"string"},"tool":{"description":"The tool that started it","type":"string"},"trace":{"description":"renderer hybrid: {active, stage, frame, samplesDone, samplesTotal, framesTraced}. `active` while a frame traces on the CPU (the job keeps the machine's GPU lock for the whole job); `stage` building scene | building acceleration | rendering | denoising; `frame` the range frame being traced (0-based). Null for a raster job"},"waitingForLock":{"description":"It waits for another process's machine GPU lock (phase \"waiting for the GPU lock\"); job.wait does not count that time against its timeout","type":"boolean"}},"required":["id","tool","kind","state","phase","progress","outputs","result","error"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"cancelRequested":{"description":"job.cancel was called","type":"boolean"},"created":{"description":"UTC, ISO 8601","type":"string"},"error":{"description":"{code, message, recovery, details?} when it failed, else null"},"finished":{"description":"UTC, ISO 8601, or null"},"framesDone":{"description":"Frames of the range rendered","type":"integer"},"framesTotal":{"description":"Frames in the range","type":"integer"},"id":{"description":"The job's id, e.g. job-3","type":"string"},"kind":{"description":"capture or sequence (a render); inspect, preview or validate (a CPU job, ADR-2440)","enum":["capture","sequence","inspect","preview","validate"],"type":"string"},"lockHolder":{"description":"Who holds the lock while waitingForLock, as the lock says; else null"},"outputs":{"description":"The files written, partial ones too when it failed or was cancelled","items":{"description":"{path, frame?, bytes, sha256}"},"type":"array"},"phase":{"description":"What it is doing now, in words (waiting for the GPU lock, compiling pipelines, playing history, rendering; a hybrid job: \"tracing frame N of M: <stage>\", the stage one of building scene, building acceleration, rendering (with its samples), denoising)","type":"string"},"progress":{"description":"0..1 over the whole job, history frames included; a hybrid frame being traced counts by its samples (nothing while its scene and BVH build)","maximum":1.0,"minimum":0.0,"type":"number"},"provenance":{"additionalProperties":true,"properties":{"actor":{"description":"ADR-2405: {role, delegation?}: who submitted the job (\"person\", \"assistant\", an attached role, or \"<client kind>:<client name>\"); null in a context no session made"},"documents":{"description":"{scene, project}: the content hashes document.get reports, at submit"},"engine":{"description":"api::version(): {engine, revision, branch, buildType, dirty, api, projectFormat, sceneFormat}"},"project":{"description":"A render: {file (null when never saved), revision, sceneRevision, dirty} at submit"},"render":{"description":"{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}, final (false for a Draft render), renderer}"},"session":{"description":"{uid, client {kind, name, version}}"},"snapshot":{"description":"{path, sha256, bytes}: the project copy the job loaded (the path lives with the session)"},"transaction":{"description":"{id, label, state: open | committed | rolled-back} when submitted inside an explicit transaction, else null"}},"required":["engine","session"],"type":"object"},"request":{"description":"The normalised request: time range, size, fps, format, history, output path"},"result":{"description":"When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"},"state":{"description":"Where it is in its life","enum":["queued","preparing","running","succeeded","failed","cancelled"],"type":"string"},"tool":{"description":"The tool that started it","type":"string"},"trace":{"description":"renderer hybrid: {active, stage, frame, samplesDone, samplesTotal, framesTraced}. `active` while a frame traces on the CPU (the job keeps the machine's GPU lock for the whole job); `stage` building scene | building acceleration | rendering | denoising; `frame` the range frame being traced (0-based). Null for a raster job"},"waitingForLock":{"description":"It waits for another process's machine GPU lock (phase \"waiting for the GPU lock\"); job.wait does not count that time against its timeout","type":"boolean"}},"required":["id","tool","kind","state","phase","progress","outputs"],"type":"object"}`
 
 ### `job.list`: List jobs
 
@@ -654,7 +570,7 @@ This session's jobs, oldest first, each as job.status reports it.
 
 Input: none.
 
-Output schema: `{"additionalProperties":true,"properties":{"jobs":{"description":"The session's jobs, oldest first","items":{"additionalProperties":true,"properties":{"cancelRequested":{"description":"job.cancel was called","type":"boolean"},"created":{"description":"UTC, ISO 8601","type":"string"},"error":{"description":"{code, message, recovery, details?} when it failed, else null"},"finished":{"description":"UTC, ISO 8601, or null"},"framesDone":{"description":"Frames of the range rendered","type":"integer"},"framesTotal":{"description":"Frames in the range","type":"integer"},"id":{"description":"The job's id, e.g. job-3","type":"string"},"kind":{"description":"capture or sequence","enum":["capture","sequence"],"type":"string"},"lockHolder":{"description":"Who holds the lock while waitingForLock, as the lock says; else null"},"outputs":{"description":"The files written, partial ones too when it failed or was cancelled","items":{"description":"{path, frame?, bytes, sha256}"},"type":"array"},"phase":{"description":"What it is doing now, in words (waiting for the GPU lock, compiling pipelines, playing history, rendering; a hybrid job: \"tracing frame N of M: <stage>\", the stage one of building scene, building acceleration, rendering (with its samples), denoising)","type":"string"},"progress":{"description":"0..1 over the whole job, history frames included; a hybrid frame being traced counts by its samples (nothing while its scene and BVH build)","maximum":1.0,"minimum":0.0,"type":"number"},"provenance":{"additionalProperties":true,"properties":{"actor":{"description":"ADR-2405: {role, delegation?}: who submitted the job (\"person\", \"assistant\", an attached role, or \"<client kind>:<client name>\"); null in a context no session made"},"documents":{"description":"{scene, project}: the content hashes document.get reports, at submit"},"engine":{"description":"api::version(): {engine, revision, branch, buildType, dirty, api, projectFormat, sceneFormat}"},"project":{"description":"{file (null when never saved), revision, sceneRevision, dirty} at submit"},"render":{"description":"{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}, final (false for a Draft render), renderer}"},"session":{"description":"{uid, client {kind, name, version}}"},"snapshot":{"description":"{path, sha256, bytes}: the project copy the job loaded (the path lives with the session)"},"transaction":{"description":"{id, label, state: open | committed | rolled-back} when submitted inside an explicit transaction, else null"}},"required":["engine","session","project","documents","render"],"type":"object"},"request":{"description":"The normalised request: time range, size, fps, format, history, output path"},"result":{"description":"When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"},"state":{"description":"Where it is in its life","enum":["queued","preparing","running","succeeded","failed","cancelled"],"type":"string"},"tool":{"description":"The tool that started it","type":"string"},"trace":{"description":"renderer hybrid: {active, stage, frame, samplesDone, samplesTotal, framesTraced}. `active` while a frame traces on the CPU (the job keeps the machine's GPU lock for the whole job); `stage` building scene | building acceleration | rendering | denoising; `frame` the range frame being traced (0-based). Null for a raster job"},"waitingForLock":{"description":"It waits for another process's machine GPU lock (phase \"waiting for the GPU lock\"); job.wait does not count that time against its timeout","type":"boolean"}},"required":["id","tool","kind","state","phase","progress","outputs","result","error"],"type":"object"},"type":"array"}},"required":["jobs"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"jobs":{"description":"The session's jobs, oldest first","items":{"additionalProperties":true,"properties":{"cancelRequested":{"description":"job.cancel was called","type":"boolean"},"created":{"description":"UTC, ISO 8601","type":"string"},"error":{"description":"{code, message, recovery, details?} when it failed, else null"},"finished":{"description":"UTC, ISO 8601, or null"},"framesDone":{"description":"Frames of the range rendered","type":"integer"},"framesTotal":{"description":"Frames in the range","type":"integer"},"id":{"description":"The job's id, e.g. job-3","type":"string"},"kind":{"description":"capture or sequence (a render); inspect, preview or validate (a CPU job, ADR-2440)","enum":["capture","sequence","inspect","preview","validate"],"type":"string"},"lockHolder":{"description":"Who holds the lock while waitingForLock, as the lock says; else null"},"outputs":{"description":"The files written, partial ones too when it failed or was cancelled","items":{"description":"{path, frame?, bytes, sha256}"},"type":"array"},"phase":{"description":"What it is doing now, in words (waiting for the GPU lock, compiling pipelines, playing history, rendering; a hybrid job: \"tracing frame N of M: <stage>\", the stage one of building scene, building acceleration, rendering (with its samples), denoising)","type":"string"},"progress":{"description":"0..1 over the whole job, history frames included; a hybrid frame being traced counts by its samples (nothing while its scene and BVH build)","maximum":1.0,"minimum":0.0,"type":"number"},"provenance":{"additionalProperties":true,"properties":{"actor":{"description":"ADR-2405: {role, delegation?}: who submitted the job (\"person\", \"assistant\", an attached role, or \"<client kind>:<client name>\"); null in a context no session made"},"documents":{"description":"{scene, project}: the content hashes document.get reports, at submit"},"engine":{"description":"api::version(): {engine, revision, branch, buildType, dirty, api, projectFormat, sceneFormat}"},"project":{"description":"A render: {file (null when never saved), revision, sceneRevision, dirty} at submit"},"render":{"description":"{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}, final (false for a Draft render), renderer}"},"session":{"description":"{uid, client {kind, name, version}}"},"snapshot":{"description":"{path, sha256, bytes}: the project copy the job loaded (the path lives with the session)"},"transaction":{"description":"{id, label, state: open | committed | rolled-back} when submitted inside an explicit transaction, else null"}},"required":["engine","session"],"type":"object"},"request":{"description":"The normalised request: time range, size, fps, format, history, output path"},"result":{"description":"When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"},"state":{"description":"Where it is in its life","enum":["queued","preparing","running","succeeded","failed","cancelled"],"type":"string"},"tool":{"description":"The tool that started it","type":"string"},"trace":{"description":"renderer hybrid: {active, stage, frame, samplesDone, samplesTotal, framesTraced}. `active` while a frame traces on the CPU (the job keeps the machine's GPU lock for the whole job); `stage` building scene | building acceleration | rendering | denoising; `frame` the range frame being traced (0-based). Null for a raster job"},"waitingForLock":{"description":"It waits for another process's machine GPU lock (phase \"waiting for the GPU lock\"); job.wait does not count that time against its timeout","type":"boolean"}},"required":["id","tool","kind","state","phase","progress","outputs"],"type":"object"},"type":"array"}},"required":["jobs"],"type":"object"}`
 
 ## lighting
 
@@ -696,7 +612,7 @@ Every modulation route: which signal drives which parameter, how hard, with what
 | `source` | string |  |  | Only routes from this signal |
 | `target` | string |  |  | Only routes aimed at this parameter path |
 
-Output schema: `{"additionalProperties":true,"properties":{"masterGain":{"description":"Multiplies every route's amount","type":"number"},"routes":{"description":"The routes, by index","items":{"additionalProperties":true,"properties":{"amount":{"description":"Depth (-8..8)","type":"number"},"bound":{"description":"Both ends resolved","type":"boolean"},"chain":{"description":"Its processor chain, in the project document's keys"},"component":{"description":"-1: all components","type":"integer"},"enabled":{"description":"On","type":"boolean"},"index":{"description":"Its index (modulation.set_depth, modulation.set_route and modulation.remove take it)","type":"integer"},"lastOutput":{"description":"What it wrote in the last frame","type":"number"},"liveness":{"description":"The route audit's verdict: {verdict: live | dead | hazard, findings [{rule, verdict, reason}]}"},"op":{"description":"add, multiply, replace, min or max","type":"string"},"owner":{"description":"A subsystem that made it (procedural graph, entity reaction)","type":"string"},"polarity":{"description":"unipolar or bipolar","type":"string"},"source":{"description":"Signal","type":"string"},"target":{"description":"Parameter path","type":"string"}},"required":["index","source","target","amount","op","bound","chain"],"type":"object"},"type":"array"},"total":{"description":"Routes in all","type":"integer"}},"required":["routes","total"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"masterGain":{"description":"Multiplies every route's amount","type":"number"},"routes":{"description":"The routes, by index","items":{"additionalProperties":true,"properties":{"amount":{"description":"Depth (-8..8)","type":"number"},"bound":{"description":"Both ends resolved","type":"boolean"},"chain":{"description":"Its processor chain, in the project document's keys"},"component":{"description":"-1: all components","type":"integer"},"enabled":{"description":"On","type":"boolean"},"index":{"description":"Its index (modulation.set_depth and modulation.remove take it)","type":"integer"},"lastOutput":{"description":"What it wrote in the last frame","type":"number"},"liveness":{"description":"The route audit's verdict: {verdict: live | dead | hazard, findings [{rule, verdict, reason}]}"},"op":{"description":"add, multiply, replace, min or max","type":"string"},"owner":{"description":"A subsystem that made it (procedural graph, entity reaction)","type":"string"},"polarity":{"description":"unipolar or bipolar","type":"string"},"source":{"description":"Signal","type":"string"},"target":{"description":"Parameter path","type":"string"}},"required":["index","source","target","amount","op","bound","chain"],"type":"object"},"type":"array"},"total":{"description":"Routes in all","type":"integer"}},"required":["routes","total"],"type":"object"}`
 
 ### `modulation.create`: Create a modulation route
 
@@ -714,7 +630,7 @@ Connect a signal to a parameter so it moves with the music. 'amount' (-8..8) sca
 | `source` | string | yes |  | Signal name from signal.list, e.g. 'audio.bass' |
 | `target` | string | yes |  | Parameter path from parameter.search |
 
-Output schema: `{"additionalProperties":true,"properties":{"amount":{"description":"Depth (-8..8)","type":"number"},"bound":{"description":"Both ends resolved","type":"boolean"},"chain":{"description":"Its processor chain, in the project document's keys"},"component":{"description":"-1: all components","type":"integer"},"enabled":{"description":"On","type":"boolean"},"index":{"description":"Its index (modulation.set_depth, modulation.set_route and modulation.remove take it)","type":"integer"},"lastOutput":{"description":"What it wrote in the last frame","type":"number"},"liveness":{"description":"The route audit's verdict: {verdict: live | dead | hazard, findings [{rule, verdict, reason}]}"},"op":{"description":"add, multiply, replace, min or max","type":"string"},"owner":{"description":"A subsystem that made it (procedural graph, entity reaction)","type":"string"},"polarity":{"description":"unipolar or bipolar","type":"string"},"source":{"description":"Signal","type":"string"},"target":{"description":"Parameter path","type":"string"}},"required":["index","source","target","amount","op","bound","chain"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"amount":{"description":"Depth (-8..8)","type":"number"},"bound":{"description":"Both ends resolved","type":"boolean"},"chain":{"description":"Its processor chain, in the project document's keys"},"component":{"description":"-1: all components","type":"integer"},"enabled":{"description":"On","type":"boolean"},"index":{"description":"Its index (modulation.set_depth and modulation.remove take it)","type":"integer"},"lastOutput":{"description":"What it wrote in the last frame","type":"number"},"liveness":{"description":"The route audit's verdict: {verdict: live | dead | hazard, findings [{rule, verdict, reason}]}"},"op":{"description":"add, multiply, replace, min or max","type":"string"},"owner":{"description":"A subsystem that made it (procedural graph, entity reaction)","type":"string"},"polarity":{"description":"unipolar or bipolar","type":"string"},"source":{"description":"Signal","type":"string"},"target":{"description":"Parameter path","type":"string"}},"required":["index","source","target","amount","op","bound","chain"],"type":"object"}`
 
 ### `modulation.set_depth`: Change a route's depth
 
@@ -728,25 +644,7 @@ Change how hard an existing modulation route drives its target.
 | `enabled` | boolean |  |  | Turn the route on or off |
 | `index` | integer | yes | >= 0.0 | Route index from modulation.list |
 
-Output schema: `{"additionalProperties":true,"properties":{"amount":{"description":"Depth (-8..8)","type":"number"},"bound":{"description":"Both ends resolved","type":"boolean"},"chain":{"description":"Its processor chain, in the project document's keys"},"component":{"description":"-1: all components","type":"integer"},"enabled":{"description":"On","type":"boolean"},"index":{"description":"Its index (modulation.set_depth, modulation.set_route and modulation.remove take it)","type":"integer"},"lastOutput":{"description":"What it wrote in the last frame","type":"number"},"liveness":{"description":"The route audit's verdict: {verdict: live | dead | hazard, findings [{rule, verdict, reason}]}"},"op":{"description":"add, multiply, replace, min or max","type":"string"},"owner":{"description":"A subsystem that made it (procedural graph, entity reaction)","type":"string"},"polarity":{"description":"unipolar or bipolar","type":"string"},"source":{"description":"Signal","type":"string"},"target":{"description":"Parameter path","type":"string"}},"required":["index","source","target","amount","op","bound","chain"],"type":"object"}`
-
-### `modulation.set_route`: Edit a route's chain, operation, polarity, source or target
-
-MCP name `modulation_set_route`. Class `rebind`. Permissions: none. Requires: nothing. Since API 1. Flags: mutatesProject, idempotent, undoable.
-
-Change an existing modulation route in place, as ONE edit: its processor `chain` (replaced whole, in a project file's route-chain keys, checked by the same reader the file load uses; `{}` is the default chain), its `op`, `polarity`, `component`, `source` or `target`. Only the fields you pass change. Depth and on/off are modulation.set_depth. The edit is bound before it is kept: a source or target that does not resolve, a component out of range, or a chain this target refuses is refused and the route is exactly as it was. A route owned by a procedural graph or an entity's reactions cannot be edited here.
-
-| Input | Type | Required | Range | Description |
-|---|---|---|---|---|
-| `chain` | object |  |  |  |
-| `component` | integer |  | >= -1.0, <= 3.0 | Drive only this component (0-based); -1 drives all |
-| `index` | integer | yes | >= 0.0 | Route index from modulation.list |
-| `op` | string, one of `add`, `multiply`, `replace`, `min`, `max` |  |  | How it combines |
-| `polarity` | string, one of `unipolar`, `bipolar` |  |  | Bipolar maps 0..1 to -1..1 first |
-| `source` | string |  |  | Signal name from signal.list |
-| `target` | string |  |  | Parameter path from parameter.search |
-
-Output schema: `{"additionalProperties":true,"properties":{"amount":{"description":"Depth (-8..8)","type":"number"},"bound":{"description":"Both ends resolved","type":"boolean"},"chain":{"description":"Its processor chain, in the project document's keys"},"component":{"description":"-1: all components","type":"integer"},"enabled":{"description":"On","type":"boolean"},"index":{"description":"Its index (modulation.set_depth, modulation.set_route and modulation.remove take it)","type":"integer"},"lastOutput":{"description":"What it wrote in the last frame","type":"number"},"liveness":{"description":"The route audit's verdict: {verdict: live | dead | hazard, findings [{rule, verdict, reason}]}"},"op":{"description":"add, multiply, replace, min or max","type":"string"},"owner":{"description":"A subsystem that made it (procedural graph, entity reaction)","type":"string"},"polarity":{"description":"unipolar or bipolar","type":"string"},"source":{"description":"Signal","type":"string"},"target":{"description":"Parameter path","type":"string"}},"required":["index","source","target","amount","op","bound","chain"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"amount":{"description":"Depth (-8..8)","type":"number"},"bound":{"description":"Both ends resolved","type":"boolean"},"chain":{"description":"Its processor chain, in the project document's keys"},"component":{"description":"-1: all components","type":"integer"},"enabled":{"description":"On","type":"boolean"},"index":{"description":"Its index (modulation.set_depth and modulation.remove take it)","type":"integer"},"lastOutput":{"description":"What it wrote in the last frame","type":"number"},"liveness":{"description":"The route audit's verdict: {verdict: live | dead | hazard, findings [{rule, verdict, reason}]}"},"op":{"description":"add, multiply, replace, min or max","type":"string"},"owner":{"description":"A subsystem that made it (procedural graph, entity reaction)","type":"string"},"polarity":{"description":"unipolar or bipolar","type":"string"},"source":{"description":"Signal","type":"string"},"target":{"description":"Parameter path","type":"string"}},"required":["index","source","target","amount","op","bound","chain"],"type":"object"}`
 
 ### `modulation.remove`: Remove a modulation route
 
@@ -759,122 +657,6 @@ Delete a modulation route by index. Indices shift afterwards, so re-read modulat
 | `index` | integer | yes | >= 0.0 | Route index from modulation.list |
 
 Output schema: `{"additionalProperties":true,"properties":{"remaining":{"description":"Routes left","type":"integer"},"removed":{"description":"{source, target}"}},"required":["removed","remaining"],"type":"object"}`
-
-## nav
-
-### `nav.get_state`: Read the navigation surface
-
-MCP name `nav_get_state`. Class `read`. Permissions: none. Requires: `composition`. Since API 3. Flags: readOnly, idempotent.
-
-What the crowd walks on: the backend the scene asked for and the one installed, whether it is walkable, the authored walls and portals (by index, for nav.set_wall / nav.remove_wall / nav.set_portal / nav.remove_portal), and what the last install cost.
-
-Input: none.
-
-Output schema: `{"additionalProperties":true,"properties":{"navigation":{"description":"{requested, active, valid, bounds, walls, portals, install, contentKey}"},"portals":{"description":"The block's portals, by index"},"walls":{"description":"The block's walls, by index"}},"required":["navigation","walls","portals"],"type":"object"}`
-
-### `nav.build`: Build the navigation mesh again
-
-MCP name `nav_build`. Class `job`. Permissions: none. Requires: `composition`. Since API 3. Flags: mutatesProject, idempotent, undoable.
-
-Install the crowd again and, with fresh true, throw away the navigation mesh and its cache so it is built from the scene's geometry now (a scene whose static geometry changed since the mesh was cached). Reports what the build cost. A mesh build is a long job: it is never run during a show.
-
-| Input | Type | Required | Range | Description |
-|---|---|---|---|---|
-| `fresh` | boolean |  |  | Ignore the cached mesh and the signature shortcut (default true) |
-
-Output schema: `{"additionalProperties":true,"properties":{"navigation":{"description":"The surface after the build"},"wallMs":{"description":"Wall time, ms","type":"number"}},"required":["navigation","wallMs"],"type":"object"}`
-
-### `nav.set_surface`: Choose the navigation backend
-
-MCP name `nav_set_surface`. Class `structural`. Permissions: none. Requires: `composition`. Since API 3. Flags: mutatesProject, idempotent, undoable.
-
-Set the crowd block's surface: backend grid (the terrain's grid) or navmesh (a Recast mesh built from the scene's static geometry, cached), the XZ half-size of geometry a navmesh takes (0 = all), and the navmesh settings. Only the keys given change.
-
-| Input | Type | Required | Range | Description |
-|---|---|---|---|---|
-| `agentClimb` | number |  | >= 0.0 | metres |
-| `agentHeight` | number |  | >= 0.0 | metres |
-| `agentRadius` | number |  | >= 0.0 | metres |
-| `backend` | string, one of `grid`, `navmesh` |  |  | The surface |
-| `bounds` | number |  | >= 0.0 | navmesh: only geometry within this XZ half-size of the origin |
-| `cellHeight` | number |  | >= 0.0 | navmesh voxel height, metres |
-| `cellSize` | number |  | >= 0.0 | navmesh voxel size, metres |
-| `maxSlope` | number |  | >= 0.0 | degrees |
-| `threads` | integer |  | >= 1.0 | build threads |
-| `tileCells` | integer |  | >= 1.0 | cells per tile side |
-
-Output schema: `{"additionalProperties":true,"properties":{},"type":"object"}`
-
-### `nav.set_wall`: Add or replace an authored wall
-
-MCP name `nav_set_wall`. Class `structural`. Permissions: none. Requires: `composition`. Since API 3. Flags: mutatesProject, idempotent, undoable.
-
-A wall is a polyline (XZ points, at least 2) with a thickness that the navigation surface sees as a chain of solids. No index appends; an index replaces that wall (fields not given keep their values).
-
-| Input | Type | Required | Range | Description |
-|---|---|---|---|---|
-| `base` | number |  |  | World y of its foot |
-| `height` | number |  | >= 0.0 | Metres |
-| `index` | integer |  | >= 0.0 | Replace this wall; omit to append |
-| `points` | array of array of number |  |  | The polyline, XZ |
-| `thickness` | number |  | >= 0.0 | Metres |
-
-Output schema: `{"additionalProperties":true,"properties":{},"type":"object"}`
-
-### `nav.remove_wall`: Remove an authored wall
-
-MCP name `nav_remove_wall`. Class `structural`. Permissions: none. Requires: `composition`. Since API 3. Flags: mutatesProject, idempotent, undoable.
-
-Remove the wall at an index nav.get_state reports.
-
-| Input | Type | Required | Range | Description |
-|---|---|---|---|---|
-| `index` | integer | yes | >= 0.0 | The wall |
-
-Output schema: `{"additionalProperties":true,"properties":{},"type":"object"}`
-
-### `nav.set_portal`: Add or replace a portal
-
-MCP name `nav_set_portal`. Class `structural`. Permissions: none. Requires: `composition`. Since API 3. Flags: mutatesProject, idempotent, undoable.
-
-A portal is a doorway the crowd takes turns through: two jambs (XZ), the metres either side within which agents are managed, the seconds one direction keeps the door, and the metres from the door a held agent waits. No index appends; an index replaces that portal (fields not given keep their values).
-
-| Input | Type | Required | Range | Description |
-|---|---|---|---|---|
-| `a` | array of number |  |  | XZ position |
-| `approach` | number |  | >= 0.0 | Metres either side |
-| `b` | array of number |  |  | XZ position |
-| `holdBack` | number |  | >= 0.0 | Metres from the door a held agent waits |
-| `index` | integer |  | >= 0.0 | Replace this portal; omit to append |
-| `slice` | number |  | >= 0.0 | Seconds a direction keeps the door |
-
-Output schema: `{"additionalProperties":true,"properties":{},"type":"object"}`
-
-### `nav.remove_portal`: Remove a portal
-
-MCP name `nav_remove_portal`. Class `structural`. Permissions: none. Requires: `composition`. Since API 3. Flags: mutatesProject, idempotent, undoable.
-
-Remove the portal at an index nav.get_state reports.
-
-| Input | Type | Required | Range | Description |
-|---|---|---|---|---|
-| `index` | integer | yes | >= 0.0 | The portal |
-
-Output schema: `{"additionalProperties":true,"properties":{},"type":"object"}`
-
-### `nav.query_path`: Ask the surface for a route
-
-MCP name `nav_query_path`. Class `read`. Permissions: none. Requires: `composition`. Since API 3. Flags: readOnly, idempotent.
-
-The route the crowd's surface would give from one XZ point to another: the status (ok, already_there, unreachable, ...), the waypoints after the start, where the route really ends, its length and what it cost. Changes nothing.
-
-| Input | Type | Required | Range | Description |
-|---|---|---|---|---|
-| `from` | array of number | yes |  | XZ position |
-| `to` | array of number | yes |  | XZ position |
-| `tolerance` | number |  | >= 0.0 | How near the goal counts as arriving (default 0.35) |
-
-Output schema: `{"additionalProperties":true,"properties":{"expansions":{"description":"What it cost, in the backend's own unit","type":"integer"},"goal":{"description":"Where the route really ends, XZ"},"length":{"description":"Metres","type":"number"},"ok":{"description":"A route exists (or the start is the goal)","type":"boolean"},"points":{"description":"Waypoints after the start, XZ"},"status":{"description":"Why the route is or is not there","type":"string"}},"required":["status","ok","points","goal","length","expansions"],"type":"object"}`
 
 ## output
 
@@ -1225,6 +1007,18 @@ Check a project without opening it in this session: it is loaded on a private of
 
 Output schema: `{"additionalProperties":true,"properties":{"counts":{"description":"{error, warning, info}"},"file":{"description":"The project validated, or (session) for the in-memory one","type":"string"},"findings":{"description":"Structured findings","items":{"additionalProperties":false,"properties":{"code":{"description":"A finding code (docs/api/errors.md)","enum":["schema.type","schema.required","schema.enum","schema.range","schema.invalid","scene.unknownKey","scene.parse","scene.missing","project.parse","project.unknownKey","project.warning","asset.missing","asset.relinked","parameter.unknown","route.dead","route.hazard","trace.degraded","trace.unsupported","trace.composited","trace.caveat"],"type":"string"},"document":{"description":"scene or project","enum":["scene","project"],"type":"string"},"message":{"description":"What was found, in a sentence","type":"string"},"pointer":{"description":"A JSON pointer into `document`; empty for the whole document","type":"string"},"severity":{"description":"error, warning or info","enum":["error","warning","info"],"type":"string"}},"required":["severity","code","pointer","message","document"],"type":"object"},"type":"array"},"loaded":{"description":"{parameters, routes, hasComposition} when the load succeeded, else null"},"valid":{"description":"No finding is an error","type":"boolean"}},"required":["valid","file","findings","counts"],"type":"object"}`
 
+### `project.validate_start`: Validate a project in the background
+
+MCP name `project_validate_start`. Class `job`. Permissions: `read`. Requires: nothing. Since API 2. Flags: readOnly, idempotent, expensive, supportsCancellation, supportsProgress.
+
+Start project.validate as a CPU job and return {job} at once: the host thread is not held while the project loads on a private engine. job.status reports the stage and progress, job.cancel stops it between stages, and the finished job's `result` is exactly project.validate's answer ({valid, file, findings, counts, loaded}). `path` is a project file (resolved like project.open); without it, the open project as it is in memory, through a scratch copy that the job removes when it ends. project.validate itself stays synchronous for one-shot clients.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `path` | string |  |  | A project .json; omit for the open project as it is now |
+
+Output schema: `{"additionalProperties":true,"properties":{"job":{"description":"job.wait for the result, job.status for progress, job.cancel to stop","type":"string"},"kind":{"description":"validate","type":"string"},"state":{"description":"queued","type":"string"},"tool":{"description":"project.validate_start","type":"string"}},"required":["job","state","kind","tool"],"type":"object"}`
+
 ## render
 
 ### `render.probe`: Look at the frame
@@ -1268,7 +1062,7 @@ Render one frame of the project as it is in this session -- unsaved edits includ
 | `view` | string, one of `full`, `draft` |  |  | full (default): the final picture; draft: the Draft view (ADR-2200), fast look-see frames whose result says final: false |
 | `width` | integer |  | >= 1.0, <= 16384.0 | Pixels (default: the project's render width) |
 
-Output schema: `{"additionalProperties":true,"properties":{"camera":{"description":"ADR-2206: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}"},"end":{"description":"Range end, seconds (exclusive)","type":"number"},"final":{"description":"ADR-2206: false for a Draft render -- never a deliverable","type":"boolean"},"format":{"description":"png, exr or video","enum":["png","exr","video"],"type":"string"},"fps":{"description":"Frames per second","type":"number"},"frames":{"description":"Frames it will render (the range is [start, end))","type":"integer"},"height":{"description":"Pixels","type":"integer"},"history":{"description":"play or seek","enum":["play","seek"],"type":"string"},"historyFrames":{"description":"history: play -- frames rendered and discarded before the range","type":"integer"},"job":{"description":"The job's id: pass it to job.wait, job.status or job.cancel","type":"string"},"kind":{"description":"capture or sequence","enum":["capture","sequence"],"type":"string"},"path":{"description":"Where the output goes (absolute)","type":"string"},"pathtrace":{"description":"renderer hybrid: the trace settings in effect {samples, bounces, seed, threads, denoise} (the project's \"pathtrace\" block with the request's on top); else null"},"preRoll":{"description":"history: seek -- whether the range is pre-rolled (false: skipped on request)","type":"boolean"},"provenance":{"additionalProperties":true,"properties":{"actor":{"description":"ADR-2405: {role, delegation?}: who submitted the job (\"person\", \"assistant\", an attached role, or \"<client kind>:<client name>\"); null in a context no session made"},"documents":{"description":"{scene, project}: the content hashes document.get reports, at submit"},"engine":{"description":"api::version(): {engine, revision, branch, buildType, dirty, api, projectFormat, sceneFormat}"},"project":{"description":"{file (null when never saved), revision, sceneRevision, dirty} at submit"},"render":{"description":"{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}, final (false for a Draft render), renderer}"},"session":{"description":"{uid, client {kind, name, version}}"},"snapshot":{"description":"{path, sha256, bytes}: the project copy the job loaded (the path lives with the session)"},"transaction":{"description":"{id, label, state: open | committed | rolled-back} when submitted inside an explicit transaction, else null"}},"required":["engine","session","project","documents","render"],"type":"object"},"renderer":{"description":"raster or hybrid","enum":["raster","hybrid"],"type":"string"},"start":{"description":"Range start, seconds","type":"number"},"state":{"description":"queued","enum":["queued"],"type":"string"},"view":{"description":"ADR-2206: the view it draws","enum":["full","draft"],"type":"string"},"width":{"description":"Pixels","type":"integer"}},"required":["job","state","kind","frames","path","provenance"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"camera":{"description":"ADR-2206: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}"},"end":{"description":"Range end, seconds (exclusive)","type":"number"},"final":{"description":"ADR-2206: false for a Draft render -- never a deliverable","type":"boolean"},"format":{"description":"png, exr or video","enum":["png","exr","video"],"type":"string"},"fps":{"description":"Frames per second","type":"number"},"frames":{"description":"Frames it will render (the range is [start, end))","type":"integer"},"height":{"description":"Pixels","type":"integer"},"history":{"description":"play or seek","enum":["play","seek"],"type":"string"},"historyFrames":{"description":"history: play -- frames rendered and discarded before the range","type":"integer"},"job":{"description":"The job's id: pass it to job.wait, job.status or job.cancel","type":"string"},"kind":{"description":"capture or sequence","enum":["capture","sequence"],"type":"string"},"path":{"description":"Where the output goes (absolute)","type":"string"},"pathtrace":{"description":"renderer hybrid: the trace settings in effect {samples, bounces, seed, threads, denoise} (the project's \"pathtrace\" block with the request's on top); else null"},"preRoll":{"description":"history: seek -- whether the range is pre-rolled (false: skipped on request)","type":"boolean"},"provenance":{"additionalProperties":true,"properties":{"actor":{"description":"ADR-2405: {role, delegation?}: who submitted the job (\"person\", \"assistant\", an attached role, or \"<client kind>:<client name>\"); null in a context no session made"},"documents":{"description":"{scene, project}: the content hashes document.get reports, at submit"},"engine":{"description":"api::version(): {engine, revision, branch, buildType, dirty, api, projectFormat, sceneFormat}"},"project":{"description":"A render: {file (null when never saved), revision, sceneRevision, dirty} at submit"},"render":{"description":"{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}, final (false for a Draft render), renderer}"},"session":{"description":"{uid, client {kind, name, version}}"},"snapshot":{"description":"{path, sha256, bytes}: the project copy the job loaded (the path lives with the session)"},"transaction":{"description":"{id, label, state: open | committed | rolled-back} when submitted inside an explicit transaction, else null"}},"required":["engine","session"],"type":"object"},"renderer":{"description":"raster or hybrid","enum":["raster","hybrid"],"type":"string"},"start":{"description":"Range start, seconds","type":"number"},"state":{"description":"queued","enum":["queued"],"type":"string"},"view":{"description":"ADR-2206: the view it draws","enum":["full","draft"],"type":"string"},"width":{"description":"Pixels","type":"integer"}},"required":["job","state","kind","frames","path","provenance"],"type":"object"}`
 
 ### `render.start`: Render a sequence
 
@@ -1292,7 +1086,7 @@ Render a range of the project as it is in this session (unsaved edits included; 
 | `view` | string, one of `full`, `draft` |  |  | full (default): the final picture; draft: the Draft view (ADR-2200), fast look-see frames whose result says final: false |
 | `width` | integer |  | >= 1.0, <= 16384.0 | Pixels (default: the project's render width) |
 
-Output schema: `{"additionalProperties":true,"properties":{"camera":{"description":"ADR-2206: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}"},"end":{"description":"Range end, seconds (exclusive)","type":"number"},"final":{"description":"ADR-2206: false for a Draft render -- never a deliverable","type":"boolean"},"format":{"description":"png, exr or video","enum":["png","exr","video"],"type":"string"},"fps":{"description":"Frames per second","type":"number"},"frames":{"description":"Frames it will render (the range is [start, end))","type":"integer"},"height":{"description":"Pixels","type":"integer"},"history":{"description":"play or seek","enum":["play","seek"],"type":"string"},"historyFrames":{"description":"history: play -- frames rendered and discarded before the range","type":"integer"},"job":{"description":"The job's id: pass it to job.wait, job.status or job.cancel","type":"string"},"kind":{"description":"capture or sequence","enum":["capture","sequence"],"type":"string"},"path":{"description":"Where the output goes (absolute)","type":"string"},"pathtrace":{"description":"renderer hybrid: the trace settings in effect {samples, bounces, seed, threads, denoise} (the project's \"pathtrace\" block with the request's on top); else null"},"preRoll":{"description":"history: seek -- whether the range is pre-rolled (false: skipped on request)","type":"boolean"},"provenance":{"additionalProperties":true,"properties":{"actor":{"description":"ADR-2405: {role, delegation?}: who submitted the job (\"person\", \"assistant\", an attached role, or \"<client kind>:<client name>\"); null in a context no session made"},"documents":{"description":"{scene, project}: the content hashes document.get reports, at submit"},"engine":{"description":"api::version(): {engine, revision, branch, buildType, dirty, api, projectFormat, sceneFormat}"},"project":{"description":"{file (null when never saved), revision, sceneRevision, dirty} at submit"},"render":{"description":"{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}, final (false for a Draft render), renderer}"},"session":{"description":"{uid, client {kind, name, version}}"},"snapshot":{"description":"{path, sha256, bytes}: the project copy the job loaded (the path lives with the session)"},"transaction":{"description":"{id, label, state: open | committed | rolled-back} when submitted inside an explicit transaction, else null"}},"required":["engine","session","project","documents","render"],"type":"object"},"renderer":{"description":"raster or hybrid","enum":["raster","hybrid"],"type":"string"},"start":{"description":"Range start, seconds","type":"number"},"state":{"description":"queued","enum":["queued"],"type":"string"},"view":{"description":"ADR-2206: the view it draws","enum":["full","draft"],"type":"string"},"width":{"description":"Pixels","type":"integer"}},"required":["job","state","kind","frames","path","provenance"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"camera":{"description":"ADR-2206: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}"},"end":{"description":"Range end, seconds (exclusive)","type":"number"},"final":{"description":"ADR-2206: false for a Draft render -- never a deliverable","type":"boolean"},"format":{"description":"png, exr or video","enum":["png","exr","video"],"type":"string"},"fps":{"description":"Frames per second","type":"number"},"frames":{"description":"Frames it will render (the range is [start, end))","type":"integer"},"height":{"description":"Pixels","type":"integer"},"history":{"description":"play or seek","enum":["play","seek"],"type":"string"},"historyFrames":{"description":"history: play -- frames rendered and discarded before the range","type":"integer"},"job":{"description":"The job's id: pass it to job.wait, job.status or job.cancel","type":"string"},"kind":{"description":"capture or sequence","enum":["capture","sequence"],"type":"string"},"path":{"description":"Where the output goes (absolute)","type":"string"},"pathtrace":{"description":"renderer hybrid: the trace settings in effect {samples, bounces, seed, threads, denoise} (the project's \"pathtrace\" block with the request's on top); else null"},"preRoll":{"description":"history: seek -- whether the range is pre-rolled (false: skipped on request)","type":"boolean"},"provenance":{"additionalProperties":true,"properties":{"actor":{"description":"ADR-2405: {role, delegation?}: who submitted the job (\"person\", \"assistant\", an attached role, or \"<client kind>:<client name>\"); null in a context no session made"},"documents":{"description":"{scene, project}: the content hashes document.get reports, at submit"},"engine":{"description":"api::version(): {engine, revision, branch, buildType, dirty, api, projectFormat, sceneFormat}"},"project":{"description":"A render: {file (null when never saved), revision, sceneRevision, dirty} at submit"},"render":{"description":"{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}, final (false for a Draft render), renderer}"},"session":{"description":"{uid, client {kind, name, version}}"},"snapshot":{"description":"{path, sha256, bytes}: the project copy the job loaded (the path lives with the session)"},"transaction":{"description":"{id, label, state: open | committed | rolled-back} when submitted inside an explicit transaction, else null"}},"required":["engine","session"],"type":"object"},"renderer":{"description":"raster or hybrid","enum":["raster","hybrid"],"type":"string"},"start":{"description":"Range start, seconds","type":"number"},"state":{"description":"queued","enum":["queued"],"type":"string"},"view":{"description":"ADR-2206: the view it draws","enum":["full","draft"],"type":"string"},"width":{"description":"Pixels","type":"integer"}},"required":["job","state","kind","frames","path","provenance"],"type":"object"}`
 
 ### `render.renderers`: List renderers and their settings
 
@@ -1495,12 +1289,9 @@ Output schema: `{"additionalProperties":true,"properties":{"audio":{"description
 
 MCP name `sequencer_get_state`. Class `read`. Permissions: none. Requires: nothing. Since API 1. Flags: readOnly, idempotent.
 
-The timeline: its tracks and what each one drives, its cues, the playhead in seconds and beats, the tempo, and -- important -- any track whose target parameter does not exist. An unbound track is animation that silently does nothing, so it is always reported. `keys: true` adds each track's exact key times (`keyTimes`, in the track's own time base, ascending): the names a key is edited by (sequencer.move_key, sequencer.delete_key). `target` limits the tracks to one parameter path.
+The timeline: its tracks and what each one drives, its cues, the playhead in seconds and beats, the tempo, and -- important -- any track whose target parameter does not exist. An unbound track is animation that silently does nothing, so it is always reported.
 
-| Input | Type | Required | Range | Description |
-|---|---|---|---|---|
-| `keys` | boolean |  |  | Add keyTimes to each track (default false) |
-| `target` | string |  |  | Only the tracks that drive this parameter path |
+Input: none.
 
 Output schema: `{"additionalProperties":true,"properties":{"enabled":{"description":"The timeline plays","type":"boolean"},"tracks":{"description":"Its tracks","items":{"description":"{index, target, component, timeBase, mode, enabled, keys, bound}"},"type":"array"}},"required":["enabled","tracks"],"type":"object"}`
 

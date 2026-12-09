@@ -54,6 +54,7 @@
 #include "ai/tool_context.hpp"
 #include "ai/transaction.hpp"
 #include "api/compensation.hpp"
+#include "api/cpu_jobs.hpp"
 #include "api/jobs.hpp"
 #include "api/path_policy.hpp"
 #include "api/show_state.hpp"
@@ -362,6 +363,9 @@ public:
     // ---- jobs (ADR-2159; any thread) ----
     [[nodiscard]] JobTable& jobs() { return *jobs_; }
     [[nodiscard]] const std::shared_ptr<JobTable>& jobTable() const { return jobs_; }
+    // ADR-2440: CPU jobs (asset.inspect, asset.preview, project.validate background) report into `jobs()` from worker
+    // threads this runner owns; they stop and are joined when the session closes.
+    [[nodiscard]] CpuJobRunner& cpuJobs() { return cpuJobs_; }
     // Where this session's render snapshots go: a folder of its own under the system temp directory, made on
     // first use and removed when the session is destroyed. Never inside a project or a root.
     [[nodiscard]] Result<std::filesystem::path> scratchDir();
@@ -465,6 +469,7 @@ private:
     Host* host_;
     std::atomic<SessionState> state_{SessionState::Ready};
     std::shared_ptr<JobTable> jobs_ = std::make_shared<JobTable>();
+    CpuJobRunner cpuJobs_; // after jobs_: destroyed first, so no worker outlives the table it reports to
     std::mutex scratchMutex_;
     std::filesystem::path scratch_;
 };
@@ -476,6 +481,8 @@ void registerAllTools(ai::ToolRegistry& registry);
 void registerSessionTools(ai::ToolRegistry& registry);
 // `render.capture`, `render.start` and `job.*` (api/render_tools.cpp, ADR-2159).
 void registerRenderTools(ai::ToolRegistry& registry);
+// ADR-2440..2444: asset.inspect and asset.preview, the CPU-job asset tools (api/asset_tools.cpp).
+void registerAssetTools(ai::ToolRegistry& registry);
 // ADR-2204: view.get_state, view.set_mode (api/view_tools.cpp).
 void registerViewTools(ai::ToolRegistry& registry);
 void registerNavTools(ai::ToolRegistry& registry);   // ADR-2225 piece E

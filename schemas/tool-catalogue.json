@@ -1180,8 +1180,28 @@
       "outputSchema": {
         "additionalProperties": true,
         "properties": {
+          "decodable": {
+            "description": "This build has a decoder for the file: false for a .webp or .m4a, and for an image or audio file whose header will not parse; null for a scene"
+          },
+          "drift": {
+            "description": "A project asset against its manifest entry, by size only (it never hashes): none, size (the file changed), missing, or unlisted (no entry); null for any other asset"
+          },
+          "file": {
+            "description": "{exists, size, modified (UTC, ISO 8601)} from one stat of the file"
+          },
+          "header": {
+            "description": "The cheap tier, read without decoding. texture/environment: {width, height, channels, bitDepth (8, 16, 32), hdr, container, exr?}; audio: {sampleRate, channels, nativeFormat, declaredFrames, declaredSeconds}; model: {container, generator, version, extensionsUsed, extensionsRequired}; null when there is none or it did not parse"
+          },
+          "headerError": {
+            "description": "Why `header` is null, when the file would not parse",
+            "type": "string"
+          },
           "id": {
             "description": "asset://project/... for a project asset, else the absolute path",
+            "type": "string"
+          },
+          "kind": {
+            "description": "The type, as `type` says it (model, environment, texture, audio, scene)",
             "type": "string"
           },
           "manifest": {
@@ -1194,6 +1214,9 @@
           "path": {
             "description": "Absolute path",
             "type": "string"
+          },
+          "preview": {
+            "description": "{cached, path} for a project asset whose thumbnail (asset.preview) is already cached by content hash; null when it is not (nothing is generated here)"
           },
           "source": {
             "description": "project, builtin or external",
@@ -1223,8 +1246,7 @@
           "type",
           "source",
           "path",
-          "tags",
-          "manifest"
+          "tags"
         ],
         "type": "object"
       },
@@ -8680,7 +8702,7 @@
                 "description": "api::version(): {engine, revision, branch, buildType, dirty, api, projectFormat, sceneFormat}"
               },
               "project": {
-                "description": "{file (null when never saved), revision, sceneRevision, dirty} at submit"
+                "description": "A render: {file (null when never saved), revision, sceneRevision, dirty} at submit"
               },
               "render": {
                 "description": "{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}, final (false for a Draft render), renderer}"
@@ -8697,10 +8719,7 @@
             },
             "required": [
               "engine",
-              "session",
-              "project",
-              "documents",
-              "render"
+              "session"
             ],
             "type": "object"
           },
@@ -9041,7 +9060,7 @@
                 "description": "api::version(): {engine, revision, branch, buildType, dirty, api, projectFormat, sceneFormat}"
               },
               "project": {
-                "description": "{file (null when never saved), revision, sceneRevision, dirty} at submit"
+                "description": "A render: {file (null when never saved), revision, sceneRevision, dirty} at submit"
               },
               "render": {
                 "description": "{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}, final (false for a Draft render), renderer}"
@@ -9058,10 +9077,7 @@
             },
             "required": [
               "engine",
-              "session",
-              "project",
-              "documents",
-              "render"
+              "session"
             ],
             "type": "object"
           },
@@ -9178,10 +9194,13 @@
             "type": "string"
           },
           "kind": {
-            "description": "capture or sequence",
+            "description": "capture or sequence (a render); inspect, preview or validate (a CPU job, ADR-2440)",
             "enum": [
               "capture",
-              "sequence"
+              "sequence",
+              "inspect",
+              "preview",
+              "validate"
             ],
             "type": "string"
           },
@@ -9218,7 +9237,7 @@
                 "description": "api::version(): {engine, revision, branch, buildType, dirty, api, projectFormat, sceneFormat}"
               },
               "project": {
-                "description": "{file (null when never saved), revision, sceneRevision, dirty} at submit"
+                "description": "A render: {file (null when never saved), revision, sceneRevision, dirty} at submit"
               },
               "render": {
                 "description": "{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}, final (false for a Draft render), renderer}"
@@ -9235,10 +9254,7 @@
             },
             "required": [
               "engine",
-              "session",
-              "project",
-              "documents",
-              "render"
+              "session"
             ],
             "type": "object"
           },
@@ -9279,9 +9295,7 @@
           "state",
           "phase",
           "progress",
-          "outputs",
-          "result",
-          "error"
+          "outputs"
         ],
         "type": "object"
       },
@@ -9361,10 +9375,13 @@
             "type": "string"
           },
           "kind": {
-            "description": "capture or sequence",
+            "description": "capture or sequence (a render); inspect, preview or validate (a CPU job, ADR-2440)",
             "enum": [
               "capture",
-              "sequence"
+              "sequence",
+              "inspect",
+              "preview",
+              "validate"
             ],
             "type": "string"
           },
@@ -9401,7 +9418,7 @@
                 "description": "api::version(): {engine, revision, branch, buildType, dirty, api, projectFormat, sceneFormat}"
               },
               "project": {
-                "description": "{file (null when never saved), revision, sceneRevision, dirty} at submit"
+                "description": "A render: {file (null when never saved), revision, sceneRevision, dirty} at submit"
               },
               "render": {
                 "description": "{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}, final (false for a Draft render), renderer}"
@@ -9418,10 +9435,7 @@
             },
             "required": [
               "engine",
-              "session",
-              "project",
-              "documents",
-              "render"
+              "session"
             ],
             "type": "object"
           },
@@ -9467,8 +9481,6 @@
           "phase",
           "progress",
           "outputs",
-          "result",
-          "error",
           "timedOut"
         ],
         "type": "object"
@@ -9544,10 +9556,13 @@
             "type": "string"
           },
           "kind": {
-            "description": "capture or sequence",
+            "description": "capture or sequence (a render); inspect, preview or validate (a CPU job, ADR-2440)",
             "enum": [
               "capture",
-              "sequence"
+              "sequence",
+              "inspect",
+              "preview",
+              "validate"
             ],
             "type": "string"
           },
@@ -9584,7 +9599,7 @@
                 "description": "api::version(): {engine, revision, branch, buildType, dirty, api, projectFormat, sceneFormat}"
               },
               "project": {
-                "description": "{file (null when never saved), revision, sceneRevision, dirty} at submit"
+                "description": "A render: {file (null when never saved), revision, sceneRevision, dirty} at submit"
               },
               "render": {
                 "description": "{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}, final (false for a Draft render), renderer}"
@@ -9601,10 +9616,7 @@
             },
             "required": [
               "engine",
-              "session",
-              "project",
-              "documents",
-              "render"
+              "session"
             ],
             "type": "object"
           },
@@ -9645,9 +9657,7 @@
           "state",
           "phase",
           "progress",
-          "outputs",
-          "result",
-          "error"
+          "outputs"
         ],
         "type": "object"
       },
@@ -9844,10 +9854,13 @@
                   "type": "string"
                 },
                 "kind": {
-                  "description": "capture or sequence",
+                  "description": "capture or sequence (a render); inspect, preview or validate (a CPU job, ADR-2440)",
                   "enum": [
                     "capture",
-                    "sequence"
+                    "sequence",
+                    "inspect",
+                    "preview",
+                    "validate"
                   ],
                   "type": "string"
                 },
@@ -9884,7 +9897,7 @@
                       "description": "api::version(): {engine, revision, branch, buildType, dirty, api, projectFormat, sceneFormat}"
                     },
                     "project": {
-                      "description": "{file (null when never saved), revision, sceneRevision, dirty} at submit"
+                      "description": "A render: {file (null when never saved), revision, sceneRevision, dirty} at submit"
                     },
                     "render": {
                       "description": "{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}, final (false for a Draft render), renderer}"
@@ -9901,10 +9914,7 @@
                   },
                   "required": [
                     "engine",
-                    "session",
-                    "project",
-                    "documents",
-                    "render"
+                    "session"
                   ],
                   "type": "object"
                 },
@@ -9945,9 +9955,7 @@
                 "state",
                 "phase",
                 "progress",
-                "outputs",
-                "result",
-                "error"
+                "outputs"
               ],
               "type": "object"
             },
@@ -10127,6 +10135,176 @@
       },
       "since": 3,
       "title": "What a trace would drop"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": true,
+        "executionClass": "job",
+        "expensive": true,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "a CPU job decodes files on a worker thread, which competes with the live frame for the machine",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [
+          "read"
+        ],
+        "readOnly": true,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": true,
+        "supportsProgress": true,
+        "undoable": false
+      },
+      "description": "Everything the engine can say about one asset's content, as a CPU job (it never blocks the host thread, and it is cancellable). Returns {job} at once: job.wait for the result, job.status for progress, job.cancel to stop. depth \"structure\" (default) reads the glTF document, an image's header or an audio file's header and decodes nothing: a model's node tree (empty nodes too), meshes with triangle and vertex counts, materials and their texture slots, images with whether each file exists, skins (skinJoints against rigJoints, which counts the ancestors above the skin), animations (seconds, and whether the loader keeps them), extensions, dependencies and totals. depth \"load\" adds what the engine's own loader and decoders find: the import summary verbatim as `engine`, the placed bounds and the loader's warnings; an image's pixel statistics; an audio file's exact frames, peak and non-finite samples. `hashMatches` compares the file's sha256 with the project manifest's. `limit` caps the nodes, meshes, materials and images listed (truncated: true). asset.get is the cheap tier of the same facts.",
+      "domain": "asset",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "depth": {
+            "description": "structure (default) or load",
+            "enum": [
+              "structure",
+              "load"
+            ],
+            "type": "string"
+          },
+          "id": {
+            "description": "An asset://project/ id, or a file path",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Most nodes, meshes, materials and images listed (default 500)",
+            "maximum": 100000.0,
+            "minimum": 1.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "mcpName": "asset_inspect",
+      "name": "asset.inspect",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "job": {
+            "description": "The job's id: job.wait for the result, job.status for progress, job.cancel to stop",
+            "type": "string"
+          },
+          "kind": {
+            "description": "inspect or preview",
+            "type": "string"
+          },
+          "state": {
+            "description": "queued",
+            "type": "string"
+          },
+          "tool": {
+            "description": "The tool that started it",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job",
+          "state",
+          "kind",
+          "tool"
+        ],
+        "type": "object"
+      },
+      "since": 3,
+      "title": "Inspect an asset"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": true,
+        "executionClass": "job",
+        "expensive": true,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "a CPU job decodes files on a worker thread, which competes with the live frame for the machine",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [
+          "read"
+        ],
+        "readOnly": true,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": true,
+        "supportsProgress": true,
+        "undoable": false
+      },
+      "description": "A small PNG thumbnail of a model, texture or environment, as a CPU job. Returns {job} at once; the finished job's result is {path, sha256, sourceSha256, width, height, bytes, cached, method}. The file is cached by the source's content hash (<project>/.avgen/previews/<sha256>-thumb-<w>x<h>-v<n>.png, or the session's scratch folder when the project cannot be written), so a second call for the same content is a lookup and a changed file never shows a stale picture. Images are downscaled (an HDR one tone-mapped); a model is drawn by a CPU software rasteriser over the engine's load of it (flat shading, base colours, one three-quarter view): no GPU, no device. asset.get's `preview` says whether a thumbnail is already cached.",
+      "domain": "asset",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "height": {
+            "description": "Box the thumbnail fits in, pixels (default 128)",
+            "maximum": 1024.0,
+            "minimum": 16.0,
+            "type": "integer"
+          },
+          "id": {
+            "description": "An asset://project/ id, or a file path",
+            "type": "string"
+          },
+          "width": {
+            "description": "Box the thumbnail fits in, pixels (default 128)",
+            "maximum": 1024.0,
+            "minimum": 16.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "mcpName": "asset_preview",
+      "name": "asset.preview",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "job": {
+            "description": "The job's id: job.wait for the result, job.status for progress, job.cancel to stop",
+            "type": "string"
+          },
+          "kind": {
+            "description": "inspect or preview",
+            "type": "string"
+          },
+          "state": {
+            "description": "queued",
+            "type": "string"
+          },
+          "tool": {
+            "description": "The tool that started it",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job",
+          "state",
+          "kind",
+          "tool"
+        ],
+        "type": "object"
+      },
+      "since": 3,
+      "title": "Make an asset thumbnail"
     },
     {
       "annotations": {
@@ -12117,6 +12295,75 @@
       },
       "since": 2,
       "title": "Validate a project"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "job",
+        "expensive": true,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "a job competes with the live frame for the GPU and the machine",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [
+          "read"
+        ],
+        "readOnly": true,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": true,
+        "supportsProgress": true,
+        "undoable": false
+      },
+      "description": "Start project.validate as a CPU job and return {job} at once: the host thread is not held while the project loads on a private engine. job.status reports the stage and progress, job.cancel stops it between stages, and the finished job's `result` is exactly project.validate's answer ({valid, file, findings, counts, loaded}). `path` is a project file (resolved like project.open); without it, the open project as it is in memory, through a scratch copy that the job removes when it ends. project.validate itself stays synchronous for one-shot clients.",
+      "domain": "project",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "description": "A project .json; omit for the open project as it is now",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "project_validate_start",
+      "name": "project.validate_start",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "job": {
+            "description": "job.wait for the result, job.status for progress, job.cancel to stop",
+            "type": "string"
+          },
+          "kind": {
+            "description": "validate",
+            "type": "string"
+          },
+          "state": {
+            "description": "queued",
+            "type": "string"
+          },
+          "tool": {
+            "description": "project.validate_start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job",
+          "state",
+          "kind",
+          "tool"
+        ],
+        "type": "object"
+      },
+      "since": 2,
+      "title": "Validate a project in the background"
     }
   ],
   "version": 1

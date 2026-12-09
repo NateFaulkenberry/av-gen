@@ -51,6 +51,9 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"document.get", LiveShow::Never},
     {"document.validate", LiveShow::Never},
     {"project.validate", LiveShow::Never},
+    {"project.validate_start", LiveShow::Never}, // ADR-2443: a CPU job
+    {"asset.inspect", LiveShow::Never},          // ADR-2442: a CPU job
+    {"asset.preview", LiveShow::Never},          // ADR-2444: a CPU job
     {"project.diff_saved", LiveShow::Never},
     {"project.create_snapshot", LiveShow::Never},
     {"project.restore_snapshot", LiveShow::Never},

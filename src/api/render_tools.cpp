@@ -113,7 +113,8 @@ json jobRecordSchema(bool withTimedOut) {
     json props{
         {"id", schema::string("The job's id, e.g. job-3")},
         {"tool", schema::string("The tool that started it")},
-        {"kind", schema::string("capture or sequence", {"capture", "sequence"})},
+        {"kind", schema::string("capture or sequence (a render); inspect, preview or validate (a CPU job, ADR-2440)",
+                                {"capture", "sequence", "inspect", "preview", "validate"})},
         {"state", schema::string("Where it is in its life",
                                  {"queued", "preparing", "running", "succeeded", "failed", "cancelled"})},
         {"phase", schema::string("What it is doing now, in words (waiting for the GPU lock, compiling pipelines, "
@@ -145,7 +146,9 @@ json jobRecordSchema(bool withTimedOut) {
         {"created", schema::string("UTC, ISO 8601")},
         {"finished", anything("UTC, ISO 8601, or null")},
         {"error", anything("{code, message, recovery, details?} when it failed, else null")}};
-    std::vector<std::string> required{"id", "tool", "kind", "state", "phase", "progress", "outputs", "result", "error"};
+    // `result` and `error` are null until the job ends (and `error` for a job that succeeds); the validator reads null as absent,
+    // so they are described but not required.
+    std::vector<std::string> required{"id", "tool", "kind", "state", "phase", "progress", "outputs"};
     if (withTimedOut) {
         props["timedOut"] = schema::boolean("The wait ended at timeoutMs with the job still unfinished");
         required.push_back("timedOut");
@@ -161,7 +164,7 @@ json provenanceSchema() {
          {"session", anything("{uid, client {kind, name, version}}")},
          {"actor", anything("ADR-2405: {role, delegation?}: who submitted the job (\"person\", \"assistant\", an attached "
                             "role, or \"<client kind>:<client name>\"); null in a context no session made")},
-         {"project", anything("{file (null when never saved), revision, sceneRevision, dirty} at submit")},
+         {"project", anything("A render: {file (null when never saved), revision, sceneRevision, dirty} at submit")},
          {"transaction", anything("{id, label, state: open | committed | rolled-back} when submitted inside an "
                                   "explicit transaction, else null")},
          {"documents", anything("{scene, project}: the content hashes document.get reports, at submit")},
@@ -170,7 +173,7 @@ json provenanceSchema() {
          {"render", anything("{tier (the effective one), tierSource: project | request, history, view: full | draft, "
                              "camera: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}, "
                              "final (false for a Draft render), renderer}")}},
-        {"engine", "session", "project", "documents", "render"}, true);
+        {"engine", "session"}, true); // a CPU job (ADR-2440) has no project snapshot, documents or render block
 }
 
 json rendererArgSchema() {
