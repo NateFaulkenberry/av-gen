@@ -407,6 +407,8 @@ void PerformWorkspace::drawSetList() {
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
+}
+
 // ADR-2424 (F-4): what the audience sees, small, under the monitor. A downscaled copy of the live target (a GPU blit into a
 // small texture, one frame behind), or a line saying why there is none.
 void PerformWorkspace::drawPreview() {
