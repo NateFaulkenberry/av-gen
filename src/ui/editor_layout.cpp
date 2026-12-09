@@ -106,7 +106,7 @@ constexpr std::array<EditorPanel, 20> kPanels{{
     // person's decision. The AI panel keeps the conversation; this is the view of what it proposed.
     {"Director", "Director", DockRegion::Right, false,
      "a proposed plan: what can and cannot be done, what it would change, and Preview / Accept / Reject",
-     "A proposed plan's Preview, Accept and Reject. It stays until the decision cards in Create are checked against it (G-6)."},
+     "Nothing else shows a proposed plan. Create's decision cards answer the engine's own questions (a save or discard, a show hold), not a plan's items, so Preview, Accept, Reject, the preview stills and the UFO set-piece edits live only here (G-6, ADR-2433)."},
     // The Dear ImGui widget gallery used to be listed here. Removed at the owner's request: it is a
     // demo of the UI toolkit rather than a part of this application, it is the one panel in the View
     // menu that does nothing for the work, and a floating window of unrelated widgets turning up in

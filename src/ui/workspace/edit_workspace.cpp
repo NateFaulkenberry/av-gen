@@ -124,7 +124,8 @@ const char* editTabName(EditTab tab) {
 
 EditWorkspace::EditWorkspace(session::SessionClient& client, studio::StudioStore& store, inspect::InspectWorkspace& inspect)
     : client_(&client), store_(&store), inspect_(&inspect), reader_(client), gesture_(client),
-      search_(inspect.model().cache()) {}
+      search_(inspect.model().cache()),
+      modulation_(client, store, inspect.model().cache()) {}
 
 EditWorkspace::~EditWorkspace() = default;
 
@@ -170,7 +171,7 @@ void EditWorkspace::update(std::chrono::steady_clock::time_point now) {
         problems_.reset();
         focusPath_.clear();
         searchedFor_.clear();
-        modulationFocus_.clear();
+        modulation_.reset();
         routesFrom_ = nullptr;
         routesKey_.reset();
         warningsFrom_ = nullptr;
@@ -354,7 +355,7 @@ void EditWorkspace::applyRowAction(kit::RowAction action, const std::string& pat
         }
         break;
     case kit::RowAction::ShowInModulation:
-        modulationFocus_ = path;
+        modulation_.focus(path);
         tabWanted_ = EditTab::Modulation;
         break;
     case kit::RowAction::AddKey: {
@@ -609,10 +610,7 @@ void EditWorkspace::drawBottomTab(EditTab tab) {
         timeline_->draw(now_, host.transport ? host.transport().duration : 0.0);
         break;
     case EditTab::Modulation:
-        if (!modulationFocus_.empty()) {
-            muted("Routes for " + modulationFocus_);
-        }
-        drawNotYet("Modulation is in Advanced for now", "Routes are made and changed in Advanced, under Modulation.");
+        modulation_.draw(now_);
         break;
     case EditTab::Audio:
         ensureTabs();
