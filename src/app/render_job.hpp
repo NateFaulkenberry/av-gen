@@ -374,6 +374,7 @@ private:
     double encoderWaitSeconds_ = 0.0; // render thread blocked on a full encoder queue
     std::uint64_t sequenceHash_ = 14695981039346656037ull;
     std::uint64_t lastHash_ = 0;
+    float lastMeanSample_ = 0.0f; // ADR-2421: a coarse mean of the last frame written, to catch a silent black frame
     std::vector<std::uint64_t> frameHashes_;
     // ADR-320. `previewScratch_` is where the copy is built, outside the lock and reusing last
     // frame's allocation; `preview_` is what a caller takes. One frame of each, because the drop

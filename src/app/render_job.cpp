@@ -1427,6 +1427,28 @@ void RenderJob::handleFrame(gpu::ReadbackRing::Frame frame) {
     lastHash_ = frame.format == gpu::ReadbackRing::Format::Rgba16Float ? gpu::hashImage(frame.imageF)
                                                                        : gpu::hashImage(frame.image);
     sequenceHash_ = (sequenceHash_ ^ lastHash_) * 1099511628211ull;
+    {
+        // A frame that is entirely black straight after a lit one is not a picture any scene here draws; it is a pass
+        // that wrote nothing (found 2026-12-08: one frame in a Full render, no GPU error, and the temporal history it
+        // poisoned took three frames to recover). Say so, loudly, rather than write it silently.
+        float sum = 0.0f;
+        float peak = 0.0f;
+        std::size_t n = 0;
+        const auto take = [&](float v) { sum += v; peak = std::max(peak, v); ++n; };
+        if (frame.format == gpu::ReadbackRing::Format::Rgba16Float) {
+            const auto& d = frame.imageF.rgba;
+            for (std::size_t i = 0; i + 3 < d.size(); i += 4 * 61) take(std::max({d[i], d[i + 1], d[i + 2]}));
+        } else {
+            const auto& d = frame.image.rgba;
+            for (std::size_t i = 0; i + 3 < d.size(); i += 4 * 61) take(static_cast<float>(std::max({d[i], d[i + 1], d[i + 2]})) / 255.0f);
+        }
+        const float mean = n > 0 ? sum / static_cast<float>(n) : 0.0f;
+        if (n > 0 && peak <= 0.0f && lastMeanSample_ > 0.02f) {
+            log::error("render frame {}: the frame is entirely black after a lit one (previous mean {:.3f}); a pass wrote nothing and no GPU error was raised",
+                       frame.index, static_cast<double>(lastMeanSample_));
+        }
+        lastMeanSample_ = mean;
+    }
     frameHashes_.push_back(lastHash_);
     ++readBack_;
     log::debug("render frame {} hash={:016x}", frame.index, lastHash_);
