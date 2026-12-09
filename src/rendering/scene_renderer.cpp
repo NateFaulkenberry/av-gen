@@ -3351,11 +3351,26 @@ void SceneRenderer::rebuildObjectBindGroups() {
 // state, and carving it up on a guess is how a renderer acquires a subtle frame-ordering bug.
 // docs/reports/qa-2026-09-22.md records it as the largest single decomposition question left.
 
+// ADR-2445: finish what has been encoded so far, submit it, and carry on in a fresh encoder. Only called between
+// passes, where nothing is open; the caller's own encoder variable is the one replaced, so the frame's last commands
+// (the readback copy and the execution stamp) land in the final buffer, and a buffer the OS aborted makes that stamp
+// miss, as it does for a single buffer.
+void SceneRenderer::splitSubmission(wgpu::CommandEncoder& encoder) {
+    if (!splitSubmissions_) {
+        return;
+    }
+    wgpu::CommandBuffer commands = encoder.Finish();
+    context_.queue().Submit(1, &commands);
+    encoder = context_.device().CreateCommandEncoder();
+    ++frameSubmissions_;
+}
+
 Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::Scene& scene, const FrameTime& time,
                                    const gpu::TargetView& target, const ShaderFrameInputs* shaderInputs) {
     if (!initialised_) {
         return fail("renderer not initialised");
     }
+    frameSubmissions_ = 0;
     if (!hdr_.valid() || target.width != hdr_.width() || target.height != hdr_.height()) {
         if (auto r = resize(target.width, target.height); !r) {
             return r;
@@ -5100,6 +5115,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
     }
     stage(cpu.shadowEncodeMs);
 
+    splitSubmission(encoder); // ADR-2445
     // ---- background pass: the HDR clear and the background user-shader layers ----
     // These are fullscreen quads with a single colour output, so they get their own pass; the
     // geometry pass that follows loads the colour and clears the auxiliary targets.
@@ -5308,6 +5324,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         stats_.state.bindGroupBinds += 4;
     }
 
+    splitSubmission(encoder); // ADR-2445
     // ---- pass 1: scene -> HDR + the auxiliary targets (ADR-035) ----
     {
         std::array<wgpu::RenderPassColorAttachment, kSceneTargetCount> attachments{};
@@ -5754,6 +5771,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
     }
     stage(cpu.sceneEncodeMs);
 
+    splitSubmission(encoder); // ADR-2445
     // ---- ADR-1200: the Environment seam -- specialised renderers, over the lit scene and under the medium ----
     if (needsDepthPrepass) {
         EnvironmentFrame envFrame;
@@ -5812,6 +5830,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         rp.End();
     }
 
+    splitSubmission(encoder); // ADR-2445
     // ---- volumetric atmosphere (ADR-032): raymarch + depth-aware composite ----
     // ADR-139: at `QualitySettings::volumeResolutionScale` of the scene's resolution, not a
     // hard-coded half. ADR-140: the two passes are timed separately as `volume.march` and
@@ -5887,6 +5906,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
     }
     stage(cpu.volumeEncodeMs);
 
+    splitSubmission(encoder); // ADR-2445
     // ---- post layers: HDR -> ping-pong HDR ----
     wgpu::TextureView finalHdr = hdr_.colorView();
     hdrOutput_ = hdr_.colorTexture();
@@ -6008,6 +6028,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
     }
 
 
+    splitSubmission(encoder); // ADR-2445
     // ---- built-in post chain: DoF, motion blur, bloom, grading ----
     {
         PostFrameInputs postIn;
