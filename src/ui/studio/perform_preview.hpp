@@ -39,7 +39,8 @@ public:
     explicit PreviewBudget(double budgetMs = kPreviewBudgetMs, std::size_t window = kPreviewWindow)
         : budgetMs_(budgetMs), window_(window) {}
     // One refresh's total cost in ms.
-    void add(double ms);
+    // `latch` false keeps the sample for the caption without ever tripping the over-budget latch (measuring runs).
+    void add(double ms, bool latch = true);
     // Latched once a full window's median is over the budget; only `reset` (a new show) clears it.
     [[nodiscard]] bool over() const { return over_; }
     [[nodiscard]] CostSummary recent() const; // over the window
