@@ -2002,6 +2002,8 @@ void Application::initShowSetup() {
                 ui::shell::workspaceAvailability(ui::shell::WorkspaceId::Setup, ctx);
             return a.enabled ? ui::session::Gate::ok() : ui::session::Gate{ui::session::GateState::Disabled, a.reason, {}};
         });
+}
+
 // ADR-2424 (F-4). Asked while Perform draws its body. Decides from the live state whether the preview may run, and arms the
 // refresh `servicePerformPreview` does after the frame's submit.
 ui::studio::PreviewView Application::performPreviewView() {
