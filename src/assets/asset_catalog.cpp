@@ -251,9 +251,16 @@ Result<std::vector<AssetRecord>> catalogAssets(const std::vector<fs::path>& cont
     for (const auto& root : contentRoots) {
         const auto canonicalRoot = fs::weakly_canonical(root, ec);
         if (ec || !fs::is_directory(canonicalRoot, ec)) continue;
-        for (const auto& entry : fs::recursive_directory_iterator(
-                 canonicalRoot, fs::directory_options::skip_permission_denied, ec)) {
+        for (fs::recursive_directory_iterator it(canonicalRoot, fs::directory_options::skip_permission_denied, ec), end;
+             !ec && it != end; it.increment(ec)) {
+            const auto& entry = *it;
+            ec.clear(); // a per-file failure below skips that file, not the rest of the walk
             if (records.size() >= limit) break;
+            // ADR-2444: a dot folder (.avgen/previews, the preview cache) holds the engine's own files, never assets.
+            if (entry.is_directory(ec) && entry.path().filename().string().starts_with(".")) {
+                it.disable_recursion_pending();
+                continue;
+            }
             if (!entry.is_regular_file(ec)) continue;
             const std::string filename = entry.path().filename().string();
             if (filename == "manifest.json" || filename.starts_with(".")) continue; // the lock file; staging copies

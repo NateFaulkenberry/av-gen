@@ -31,6 +31,7 @@
 #include "ai/tool_api.hpp"
 #include "ai/tool_context.hpp"
 #include "ai/transaction.hpp"
+#include "api/cpu_jobs.hpp"
 #include "api/describe.hpp"
 #include "api/session.hpp"
 #include "api/warning_codes.hpp"
@@ -49,7 +50,9 @@
 #include <atomic>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <unistd.h>
@@ -453,7 +456,12 @@ std::string auditPointer(const char* list, const scene::AuditEntry& e) {
 
 // Validates the project file at `file` on a private Offline engine. `displayFile` is what the result
 // names (the scratch copy's path means nothing to a client).
-json validateProjectFile(const fs::path& file, const std::string& displayFile) {
+// ADR-2443: `stage` is told what the validation is about to do (0..1, in words) and answers whether to stop; the
+// default does neither. A stopped validation returns null.
+using ValidateStage = std::function<bool(double, const char*)>;
+json validateProjectFile(const fs::path& file, const std::string& displayFile, const ValidateStage& stage = {}) {
+    const auto proceed = [&](double fraction, const char* phase) { return !stage || stage(fraction, phase); };
+    if (!proceed(0.05, "reading the project")) return nullptr;
     std::vector<Finding> findings;
     const json doc = readJson(file);
     if (doc.is_null()) {
@@ -476,6 +484,7 @@ json validateProjectFile(const fs::path& file, const std::string& displayFile) {
         }
     }
 
+    if (!proceed(0.15, "loading the project on a private engine")) return nullptr;
     app::Engine engine(app::EngineMode::Offline);
     engine.setLiveControl(false);
     json summary = nullptr;
@@ -516,6 +525,7 @@ json validateProjectFile(const fs::path& file, const std::string& displayFile) {
                                     "project"});
             }
         }
+        if (!proceed(0.6, "checking the scene")) return nullptr;
         if (auto r2 = engine.requireProjectScene(); !r2) {
             findings.push_back({FindingCode::SceneMissing, "/assets/scene", r2.error().message, "project"});
         }
@@ -550,6 +560,7 @@ json validateProjectFile(const fs::path& file, const std::string& displayFile) {
             nodeAssetFindings(comp->toJson(), engine.assetRegistry(), findings);
         }
         // The route audit (ADR-902), as `avgen --audit-routes` runs it.
+        if (!proceed(0.8, "auditing the routes")) return nullptr;
         const scene::RouteAudit audit = engine.auditRoutes();
         const auto report = [&](const char* list, const std::vector<scene::AuditEntry>& entries) {
             for (const scene::AuditEntry& e : entries) {
@@ -1356,6 +1367,72 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
                                              report.at("counts").at("error").get<int>(),
                                              report.at("counts").at("warning").get<int>());
             return ToolResult::ok(std::move(report), summary);
+        });
+
+    // ADR-2443: the same validation as a CPU job. The tool body does what needs the Engine (resolving the path, or
+    // writing the scratch copy of the open project) and returns {job}; the load, the schema checks and the route audit
+    // run on a worker thread against a private engine, cancellable between stages, with progress.
+    ai::ToolAnnotations validateStart = validatorAnnotations({"read"});
+    validateStart.readOnly = true;
+    validateStart.supportsCancellation = true;
+    validateStart.supportsProgress = true;
+    validateStart.requiresMainThread = true; // the body writes the session's scratch copy; the work does not
+    add(registry, "project.validate_start", "Validate a project in the background",
+        "Start project.validate as a CPU job and return {job} at once: the host thread is not held while the project "
+        "loads on a private engine. job.status reports the stage and progress, job.cancel stops it between stages, and "
+        "the finished job's `result` is exactly project.validate's answer ({valid, file, findings, counts, loaded}). "
+        "`path` is a project file (resolved like project.open); without it, the open project as it is in memory, "
+        "through a scratch copy that the job removes when it ends. project.validate itself stays synchronous for "
+        "one-shot clients.",
+        schema::object({{"path", schema::string("A project .json; omit for the open project as it is now")}}),
+        validateStart,
+        schema::object({{"job", schema::string("job.wait for the result, job.status for progress, job.cancel to stop")},
+                        {"state", schema::string("queued")},
+                        {"kind", schema::string("validate")},
+                        {"tool", schema::string("project.validate_start")}},
+                       {"job", "state", "kind", "tool"}, true),
+        [](const json& args, ai::ToolContext& ctx) -> ToolResult {
+            Session* session = ctx.session();
+            if (session == nullptr) {
+                return ToolResult::failure(ToolErrorCode::FailedPrecondition, "'project.validate_start' runs inside a session",
+                                           "call it through api::Session::call");
+            }
+            fs::path file;
+            std::string display;
+            std::shared_ptr<ScratchDir> scratch; // owned by the job: the copy outlives this call
+            if (args.contains("path")) {
+                const auto resolved = ctx.paths().forRead(args.at("path").get<std::string>());
+                if (!resolved) {
+                    return ToolResult::failure(resolved.error());
+                }
+                file = *resolved;
+                display = resolved->string();
+            } else {
+                app::Engine& engine = ctx.engine();
+                scratch = std::make_shared<ScratchDir>();
+                const fs::path stem = engine.projectPath().empty() ? fs::path("session") : engine.projectPath().stem();
+                file = scratch->path / (stem.string() + ".json");
+                if (auto r = engine.writeProjectCopy(file); !r) {
+                    return ToolResult::failure(ToolErrorCode::Unavailable, r.error().message);
+                }
+                display = "(session)";
+            }
+            json request{{"path", args.contains("path") ? args.at("path") : json(nullptr)}};
+            return startCpuJob(*session, "project.validate_start", "validate", std::move(request),
+                               [file, display, scratch](CpuJobContext& job) {
+                                   CpuJobOutcome out;
+                                   const json report = validateProjectFile(file, display, [&job](double p, const char* phase) {
+                                       job.progress(p, phase);
+                                       return !job.cancelled();
+                                   });
+                                   if (report.is_null()) {
+                                       out.error = ai::ToolError{ToolErrorCode::Cancelled, "the validation was cancelled",
+                                                                 "submit it again", nullptr};
+                                       return out;
+                                   }
+                                   out.result = report;
+                                   return out;
+                               });
         });
 }
 

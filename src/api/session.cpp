@@ -243,6 +243,7 @@ void registerAllTools(ai::ToolRegistry& registry) {
     ai::registerDirectorTools(registry);
     registerSessionTools(registry);
     registerRenderTools(registry);
+    registerAssetTools(registry);
     registerViewTools(registry);
     registerNavTools(registry);
     registerCrowdTools(registry);
@@ -351,6 +352,7 @@ void Session::close() {
         return;
     }
     // ADR-2159: this session's jobs stop with it (partial output is kept, as job.cancel keeps it).
+    cpuJobs_.cancelAll(); // ADR-2440: a CPU job stops at its next checkpoint; the destructor joins it
     if (host_->queue().running()) {
         host_->cancelJobs(*jobs_);
     }
