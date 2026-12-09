@@ -96,6 +96,16 @@ nlohmann::json outcomeRecord(const JournalOutcome& o) {
     if (!o.byAgent.is_null()) {
         j["byAgent"] = o.byAgent;
     }
+    if (o.weeklyBefore || o.weeklyAfter) {
+        nlohmann::json w = nlohmann::json::object();
+        if (o.weeklyBefore) {
+            w["before"] = *o.weeklyBefore;
+        }
+        if (o.weeklyAfter) {
+            w["after"] = *o.weeklyAfter;
+        }
+        j["weekly"] = std::move(w);
+    }
     j["at"] = o.at;
     return j;
 }
@@ -399,6 +409,9 @@ nlohmann::json decisionRecord(const JournalDecision& d) {
     j["kind"] = d.kind;
     j["prompt"] = d.prompt;
     j["tool"] = d.tool;
+    if (!d.agent.empty()) {
+        j["agent"] = d.agent;
+    }
     nlohmann::json options = nlohmann::json::array();
     for (const JournalDecisionOption& o : d.options) {
         options.push_back({{"id", o.id}, {"label", o.label}, {"destructive", o.destructive}});
@@ -427,6 +440,7 @@ std::optional<JournalDecision> parseDecision(const nlohmann::json& j) {
     d.kind = stringOr(j, "kind");
     d.prompt = stringOr(j, "prompt");
     d.tool = stringOr(j, "tool");
+    d.agent = stringOr(j, "agent");
     if (const auto o = j.find("options"); o != j.end() && o->is_array()) {
         for (const nlohmann::json& e : *o) {
             if (e.is_object()) {
@@ -480,6 +494,14 @@ std::optional<JournalOutcome> parseOutcome(const nlohmann::json& j) {
     }
     if (const auto b = j.find("byAgent"); b != j.end() && b->is_object()) {
         o.byAgent = *b;
+    }
+    if (const auto w = j.find("weekly"); w != j.end() && w->is_object()) {
+        if (const auto b = w->find("before"); b != w->end() && b->is_number()) {
+            o.weeklyBefore = b->get<double>();
+        }
+        if (const auto a = w->find("after"); a != w->end() && a->is_number()) {
+            o.weeklyAfter = a->get<double>();
+        }
     }
     o.at = stringOr(j, "at");
     o.raw = j;

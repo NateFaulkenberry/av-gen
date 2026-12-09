@@ -1221,6 +1221,18 @@ void ControlPlane::syncDelegations(AgentTask& task, Drive& d) {
     }
 }
 
+json ControlPlane::liveByAgent(double orchestratorSeconds) const {
+    std::map<std::string, AgentTotals> totals = ledger_->totals();
+    totals[kOrchestratorRole];
+    json out = json::object();
+    for (auto& [role, t] : totals) {
+        out[role] = json{{"toolCalls", t.toolCalls},
+                         {"tokens", json{{"in", t.inputTokens}, {"out", t.outputTokens}, {"cached", t.cachedInputTokens}}},
+                         {"seconds", role == kOrchestratorRole ? orchestratorSeconds : t.seconds}};
+    }
+    return out;
+}
+
 json ControlPlane::assistantInfo() const {
     const std::shared_ptr<AgentTask> task = currentTask();
     if (task == nullptr) {

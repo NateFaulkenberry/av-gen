@@ -158,6 +158,8 @@ struct Decision {
     std::vector<DecisionOption> options;
     std::string defaultOption;
     std::string tool;   // the call that raised it
+    // ADR-2450: the role whose connection made that call ("avgen", "engine", "art"): the connection's, never the model's.
+    std::string agent;
     nlohmann::json subject = nlohmann::json::object(); // what it is about: file, revisions, path, the arguments
     [[nodiscard]] nlohmann::json toJson() const;
     [[nodiscard]] bool offers(const std::string& option) const;

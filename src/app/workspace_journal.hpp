@@ -84,6 +84,10 @@ struct JournalOutcome {
     // ADR-2420: per agent role ("avgen" = the orchestrator, "engine", "art"): {toolCalls, changedTargets, jobs,
     // tokens{in,out,cached}, seconds}, copied from `ai::TaskOutcome::byAgent`. Null when the iteration ran without agents.
     nlohmann::json byAgent;
+    // ADR-2450: the account's weekly utilisation (0..1) as Claude Code last reported it when the iteration began and when it
+    // ended, so the Usage section can say how much of the week it spent. Absent when no weekly report was seen.
+    std::optional<double> weeklyBefore;
+    std::optional<double> weeklyAfter;
     std::string at;
     nlohmann::json raw; // the record as written, unknown fields included
 };
@@ -187,6 +191,7 @@ struct JournalDecision {
     std::string kind;   // "save_discard_cancel" | "yes_no"
     std::string prompt;
     std::string tool;
+    std::string agent; // ADR-2450: the role whose call raised it ("avgen", "engine", "art"); "" in an older journal
     std::vector<JournalDecisionOption> options;
     std::string defaultOption;
     std::string answer;     // an option id, or "stopped" / "cancelled"

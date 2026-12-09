@@ -1020,6 +1020,7 @@ Decision confirmation(const api::AttachCall& call, const Tool& tool) {
     Decision d;
     d.kind = DecisionKind::YesNo;
     d.tool = call.tool;
+    d.agent = call.role;
     d.prompt = fmt::format("Allow the assistant to run '{}'? {}", tool.definition.title,
                            "It cannot be undone with the rest of the request.");
     d.options = {{"yes", "Yes, do it", true}, {"no", "No", false}};
@@ -1033,6 +1034,7 @@ std::optional<Decision> decisionFor(const api::AttachCall& call, const json& arg
     const json& details = error.details;
     Decision d;
     d.tool = call.tool;
+    d.agent = call.role;
     if (error.code == ToolErrorCode::FailedPrecondition && details.is_object() && details.value("dirty", false) &&
         args.value("ifDirty", std::string("refuse")) != "discard") {
         d.kind = DecisionKind::SaveDiscardCancel;

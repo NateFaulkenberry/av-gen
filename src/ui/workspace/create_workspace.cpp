@@ -2,6 +2,7 @@
 
 #include "ui/workspace/change_set_logic.hpp"
 #include "ui/workspace/create_claude.hpp"
+#include "ui/workspace/create_usage_logic.hpp"
 
 #include "ai/control_plane.hpp"
 #include "app/edit_system.hpp"
@@ -610,6 +611,11 @@ bool CreateWorkspace::captureOpen(const std::string& what) {
     }
     if (what == "create-expand") { // ADR-2420: every delegation row open
         expandAll_ = true;
+        return true;
+    }
+    if (what.starts_with("create-changes:")) { // ADR-2450: Details > What changed, filtered to an agent ("art", "engine", "avgen")
+        detailsOpen_ = true;
+        changesFilter_ = what.substr(15);
         return true;
     }
     if (what.starts_with("create-steps:")) { // ADR-2420: Details > Steps, filtered to an agent ("art", "engine", "avgen")
@@ -2034,6 +2040,10 @@ void CreateWorkspace::drawDetails(ImGuiID dockspace) {
         if (ImGui::CollapsingHeader("Steps")) {
             drawSteps(*it);
         }
+        ImGui::SetNextItemOpen(true, ImGuiCond_Once);
+        if (ImGui::CollapsingHeader("Usage")) {
+            drawUsage(*it);
+        }
     }
     ImGui::EndChild();
     const shell::GateContext ctx = gates ? gates() : shell::GateContext{};
@@ -2069,6 +2079,33 @@ void CreateWorkspace::drawChanges(const Iteration& it) {
     if (affected != nullptr) {
         std::vector<ChangeGroup> groups = groupAffected(*affected);
         resolveNodes(groups, nodeExists);
+        // ADR-2450: a chip per agent filters the rows, only when an agent other than the orchestrator named a change.
+        const std::vector<AgentChip> chips = agentChips(groups);
+        std::string role = changesFilter_;
+        if (!role.empty() && std::none_of(chips.begin(), chips.end(), [&](const AgentChip& c) { return c.role == role; })) {
+            role.clear();
+        }
+        const bool tagged = !chips.empty();
+        float lineRight = 0.0f;
+        for (const AgentChip& c : chips) {
+            const std::string label = fmt::format("{} {}", c.label, c.count);
+            // Wrap like text: a chip that does not fit starts the next line, so none is clipped or overlaps.
+            const float w = ImGui::CalcTextSize(label.c_str()).x + 28.0f;
+            if (lineRight > 0.0f && lineRight + w > ImGui::GetContentRegionAvail().x) {
+                lineRight = 0.0f;
+            } else if (lineRight > 0.0f) {
+                ImGui::SameLine();
+            }
+            const bool on = c.role == role;
+            const ImU32 colour = c.role.empty() ? p.text : agentColour(c.role == "avgen" ? std::string_view{} : std::string_view(c.role));
+            ImGui::PushID(c.label.c_str());
+            if (kit::chip("changes-filter", label, on ? withAlpha(colour, 0.25f) : 0, on ? colour : p.textMuted)) {
+                changesFilter_ = c.role;
+            }
+            ImGui::PopID();
+            lineRight += w + ImGui::GetStyle().ItemSpacing.x;
+        }
+        groups = filterByAgent(groups, role);
         if (groups.empty()) {
             muted("Nothing changed.", true);
         }
@@ -2094,6 +2131,14 @@ void CreateWorkspace::drawChanges(const Iteration& it) {
                     ImGui::PopStyleColor();
                     ImGui::SameLine();
                     muted(r.detail);
+                    if (tagged && !r.actors.empty()) {
+                        ImGui::SameLine();
+                        const std::string who = actorWords(r.actors);
+                        const std::string first = r.actors.front();
+                        ImGui::PushStyleColor(ImGuiCol_Text, first == "unattributed" ? p.warning : agentColour(first == "avgen" ? std::string_view{} : std::string_view(first)));
+                        ImGui::TextUnformatted(who.c_str());
+                        ImGui::PopStyleColor();
+                    }
                     // E-13: the row's editor, by the pointer table (the same answer as Problems' Go to).
                     if (openInEdit) {
                         const RowPointer rp = rowPointer(g, r, nodeIndex);
@@ -2134,6 +2179,64 @@ void CreateWorkspace::drawChanges(const Iteration& it) {
             ImGui::TreePop();
         }
         muted("Recorded before nodes, routes and files were kept.", true);
+    }
+}
+
+void CreateWorkspace::drawUsage(const Iteration& it) {
+    const Palette& p = palette();
+    // The numbers are the control plane's: live while the iteration runs, then the outcome's (journal or task).
+    nlohmann::json by;
+    WeeklyReading weekly{it.weeklyBefore, std::nullopt};
+    double seconds = -1.0;
+    std::optional<app::JournalOutcome> outcome = it.outcome;
+    if (!outcome && it.task && it.task->finished()) {
+        outcome = outcomeFrom(it.id, statusOf(it), it.task->outcome(), {});
+    }
+    const std::string orchestratorModel = model_.plane != nullptr ? model_.plane->claude().model : std::string{};
+    if (outcome) {
+        by = outcome->byAgent;
+        weekly = {outcome->weeklyBefore ? outcome->weeklyBefore : it.weeklyBefore,
+                  outcome->weeklyAfter ? outcome->weeklyAfter : it.weeklyAfter};
+        if (by.is_object() && by.contains("avgen") && by["avgen"].contains("seconds")) {
+            seconds = by["avgen"]["seconds"].get<double>();
+        }
+    } else if (it.task && model_.plane != nullptr) {
+        by = model_.plane->liveByAgent(it.task->elapsedSeconds());
+        weekly.after = weeklyUtilisation(model_.plane);
+        seconds = it.task->elapsedSeconds();
+    }
+    std::string account;
+    if (!it.account.empty()) {
+        account = accountLabel(it.account);
+    }
+    const UsageSummary u = usageSummary(it.n, by, seconds, account, weekly, orchestratorModel);
+    muted(u.heading);
+    if (!u.note.empty()) {
+        muted(u.note, true);
+    }
+    if (!u.rows.empty() && ImGui::BeginTable("usage-rows", 4, ImGuiTableFlags_SizingStretchProp)) {
+        for (const UsageRowText& r : u.rows) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            const std::string role = r.agent == "Orchestrator" ? std::string{} : r.agent;
+            std::string lower = role;
+            for (char& ch : lower) {
+                ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            }
+            ImGui::PushStyleColor(ImGuiCol_Text, agentColour(lower));
+            ImGui::TextUnformatted(r.agent.c_str());
+            ImGui::PopStyleColor();
+            ImGui::TableNextColumn();
+            muted(r.model);
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(r.tokens.c_str());
+            ImGui::TableNextColumn();
+            muted(r.cache);
+        }
+        ImGui::EndTable();
+    }
+    if (!u.weekly.empty()) {
+        wrapped(u.weekly, p.textMuted);
     }
 }
 

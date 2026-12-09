@@ -20,6 +20,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace avgen::ui::workspace {
@@ -34,6 +35,9 @@ struct ChangeRow {
     // Set by `resolveNodes`: the node is no longer in the scene (removed by this change or since). Reads as removed,
     // and never selects.
     bool gone = false;
+    // ADR-2450 (C2 plan 5.3): who named this row's targets, from `affected.attribution` (roles: "avgen", "engine", "art",
+    // "unattributed", an outside client's). Empty when the block carries no attribution (an older iteration).
+    std::vector<std::string> actors;
 };
 
 struct ChangeGroup {
@@ -44,6 +48,21 @@ struct ChangeGroup {
 
 // Only groups with something in them, in the order above. Tolerant: a missing or malformed member is an empty one.
 [[nodiscard]] std::vector<ChangeGroup> groupAffected(const nlohmann::json& affected);
+
+// ADR-2450: the filter chips over the groups' rows, in the plan's order (All, Art, Engine, Orchestrator, then any other
+// role, Unattributed last). A row counts for each of its actors. Empty when no row has an actor (no attribution) or only
+// the orchestrator made changes: there is nothing to filter. "Unattributed" appears only when a row has it.
+struct AgentChip {
+    std::string role;  // "" = All
+    std::string label; // "All", "Art", "Engine", "Orchestrator", "Unattributed"
+    std::size_t count = 0;
+};
+[[nodiscard]] std::vector<AgentChip> agentChips(const std::vector<ChangeGroup>& groups);
+// The groups holding only the rows `role` named ("" keeps every row). A group with no row left is dropped; the summary
+// of a filtered group counts its rows ("3 changes"); an unfiltered group keeps the engine's summary.
+[[nodiscard]] std::vector<ChangeGroup> filterByAgent(const std::vector<ChangeGroup>& groups, std::string_view role);
+// "ART", "ART + ENGINE", "UNATTRIBUTED": the word on a row (never colour alone). Empty for a row with no actors.
+[[nodiscard]] std::string actorWords(const std::vector<std::string>& actors);
 
 // C1 (ADR-2281): marks the rows whose node `exists` denies as gone, so the card shows them as removed and a click does
 // nothing. `exists` is the host's question of the live scene; the UI keeps no copy of it.

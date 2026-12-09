@@ -213,6 +213,7 @@ nlohmann::json Decision::toJson() const {
                           {"options", std::move(opts)},
                           {"default", defaultOption},
                           {"tool", tool},
+                          {"agent", agent},
                           {"subject", subject}};
 }
 

@@ -151,6 +151,21 @@ struct WorkspaceSlice {
 
 // ---- agents (A2 owns the model) ----------------------------------------------------------------------------------
 
+// ADR-2450 (C2 plan 5.2): one agent's line in the status bar's tooltip, copied from the control plane's ledger and the task's
+// steps. The orchestrator is the first line; a delegated agent has one when it was handed work this iteration.
+struct AgentLine {
+    std::string role;   // "avgen", "art", "engine"
+    std::string label;  // "Orchestrator", "Art", "Engine"
+    std::string step;   // the tool it is on ("blender.run"); "" when it names none
+    double seconds = 0.0; // how long the running agent has worked (a delegation: since it began)
+    bool running = false;
+    bool finished = false;  // a delegated agent that has ended
+    bool waiting = false;   // the orchestrator, while an agent works for it
+    int toolCalls = 0;
+    std::uint64_t tokens = 0; // in + out
+    std::string model;
+};
+
 struct AgentTask {
     std::string id;
     std::string label; // the request, short
@@ -174,6 +189,11 @@ struct AgentTask {
     // line; resuming is Create's, after the person has left.
     bool heldForShow = false;
     std::string step; // the step it is on ("scene.set_parameter"), empty when the task does not say
+    // ADR-2450: who is doing what, orchestrator first; only when an agent was delegated to (else empty).
+    std::vector<AgentLine> lines;
+    // ADR-2450: the share of the weekly limit this iteration has spent so far, in percentage points, when Claude Code's
+    // weekly reports before and now are both known.
+    std::optional<double> weeklyShare;
     // The task can change the project, so the person's own edits are refused until it ends or is stopped.
     [[nodiscard]] bool holdsWriter() const { return !finished && phase != Phase::Deciding; }
 };

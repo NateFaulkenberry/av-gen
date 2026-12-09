@@ -3,6 +3,7 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <cctype>
 #include <set>
 
 namespace avgen::ui::workspace {
@@ -40,6 +41,15 @@ std::string refusedLine(const std::vector<std::string>& refused) {
 
 } // namespace
 
+std::string askingAgentName(std::string_view role) {
+    if (role.empty() || role == "avgen" || role == "orchestrator" || role == "assistant") {
+        return {};
+    }
+    std::string out(role);
+    out[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(out[0])));
+    return out + " agent";
+}
+
 std::optional<HeldCard> heldCardFor(const std::optional<ai::TaskHold>& hold) {
     if (!hold) {
         return std::nullopt;
@@ -50,7 +60,8 @@ std::optional<HeldCard> heldCardFor(const std::optional<ai::TaskHold>& hold) {
     if (hold->reason == ai::TaskHold::Reason::Decision && hold->decision) {
         const ai::Decision& d = *hold->decision;
         c.kind = HeldKind::Decision;
-        c.title = "Waiting for you";
+        c.agent = askingAgentName(d.agent).empty() ? std::string{} : d.agent;
+        c.title = c.agent.empty() ? std::string("Waiting for you") : askingAgentName(d.agent) + " asks";
         c.prompt = d.prompt;
         c.detail = d.tool.empty() ? std::string{} : fmt::format("Asked by {}", d.tool);
         c.decisionId = d.id;
@@ -91,6 +102,9 @@ std::optional<HeldCard> heldCardFor(const ai::AgentTask& task) {
 
 std::string heldChip(const std::optional<ai::TaskHold>& hold) {
     const std::optional<HeldCard> c = heldCardFor(hold);
+    if (c && c->hasDecision()) {
+        return "Waiting for you"; // the chip is the project's state; the card names who asks
+    }
     return c ? c->title : std::string("Held");
 }
 
@@ -102,6 +116,7 @@ app::JournalDecision journalDecisionFrom(const ai::DecisionRecord& r, const std:
     d.kind = ai::decisionKindName(r.decision.kind);
     d.prompt = r.decision.prompt;
     d.tool = r.decision.tool;
+    d.agent = r.decision.agent;
     for (const ai::DecisionOption& o : r.decision.options) {
         d.options.push_back({o.id, o.label, o.destructive});
     }
@@ -122,6 +137,9 @@ std::string closedDecisionText(const app::JournalDecision& d) {
         }
     }
     std::string out = d.prompt.empty() ? std::string("A question.") : d.prompt;
+    if (const std::string who = askingAgentName(d.agent); !who.empty()) {
+        out = who + " asked: " + out;
+    }
     if (d.answeredBy == "stop" || d.answer == "stopped" || d.answer == "cancelled") {
         return out + " Stopped before you answered.";
     }

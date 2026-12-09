@@ -3,7 +3,10 @@
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 
+#include <algorithm>
+#include <cctype>
 #include <map>
+#include <set>
 
 namespace avgen::ui::workspace {
 
@@ -58,10 +61,61 @@ std::string owner(const std::string& path) {
     return head;
 }
 
+// The roles listed for `key` in an attribution member (`{ "<name>": ["art", ...] }`).
+std::vector<std::string> actorsOf(const nlohmann::json& attribution, const char* member_, const std::string& key) {
+    std::vector<std::string> out;
+    const nlohmann::json& m = member(attribution, member_);
+    if (!m.is_object()) {
+        return out;
+    }
+    const auto it = m.find(key);
+    if (it == m.end() || !it->is_array()) {
+        return out;
+    }
+    for (const nlohmann::json& a : *it) {
+        if (a.is_string() && std::find(out.begin(), out.end(), a.get<std::string>()) == out.end()) {
+            out.push_back(a.get<std::string>());
+        }
+    }
+    return out;
+}
+
+void addActors(std::vector<std::string>& into, const std::vector<std::string>& more) {
+    for (const std::string& a : more) {
+        if (std::find(into.begin(), into.end(), a) == into.end()) {
+            into.push_back(a);
+        }
+    }
+}
+
+// The attributed route whose `route` object matches `r` (source, target), else none.
+std::vector<std::string> routeActors(const nlohmann::json& attribution, const nlohmann::json& r) {
+    std::vector<std::string> out;
+    const nlohmann::json& routes = member(attribution, "routes");
+    if (!routes.is_array() || !r.is_object()) {
+        return out;
+    }
+    for (const nlohmann::json& e : routes) {
+        const nlohmann::json& route = member(e, "route");
+        if (route.is_object() && route.value("source", std::string{}) == r.value("source", std::string{}) &&
+            route.value("target", std::string{}) == r.value("target", std::string{}) &&
+            route.value("component", -1) == r.value("component", -1)) {
+            for (const nlohmann::json& a : member(e, "actors")) {
+                if (a.is_string()) {
+                    addActors(out, {a.get<std::string>()});
+                }
+            }
+            break;
+        }
+    }
+    return out;
+}
+
 } // namespace
 
 std::vector<ChangeGroup> groupAffected(const nlohmann::json& affected) {
     std::vector<ChangeGroup> out;
+    const nlohmann::json& attribution = member(affected, "attribution");
 
     {
         ChangeGroup g{"Scene", {}, {}};
@@ -71,7 +125,8 @@ std::vector<ChangeGroup> groupAffected(const nlohmann::json& affected) {
             const auto items = list(nodes, key);
             for (const nlohmann::json& n : items) {
                 // A removed node is no longer there to select.
-                g.rows.push_back({text(n), key, false, std::string(key) == "removed" ? std::string{} : text(n), false});
+                g.rows.push_back({text(n), key, false, std::string(key) == "removed" ? std::string{} : text(n), false,
+                                  actorsOf(attribution, "nodes", text(n))});
             }
             if (!items.empty()) {
                 parts.push_back(fmt::format("{}{}", sign, plural(items.size(), "node", "nodes")));
@@ -87,12 +142,14 @@ std::vector<ChangeGroup> groupAffected(const nlohmann::json& affected) {
         const nlohmann::json& params = member(affected, "parameters");
         std::map<std::string, std::size_t> byOwner;
         std::map<std::string, bool> ownerIsNode;
+        std::map<std::string, std::vector<std::string>> ownerActors;
         std::vector<std::string> order;
         std::size_t total = 0;
         for (const char* key : {"changed", "added", "removed"}) {
             for (const nlohmann::json& p : list(params, key)) {
                 const std::string o = owner(text(p));
                 ownerIsNode[o] = ownerIsNode[o] || isNodePath(text(p));
+                addActors(ownerActors[o], actorsOf(attribution, "parameters", text(p)));
                 if (byOwner[o]++ == 0) {
                     order.push_back(o);
                 }
@@ -100,7 +157,8 @@ std::vector<ChangeGroup> groupAffected(const nlohmann::json& affected) {
             }
         }
         for (const std::string& o : order) {
-            g.rows.push_back({o, plural(byOwner[o], "value", "values"), false, ownerIsNode[o] ? o : std::string{}, false});
+            g.rows.push_back({o, plural(byOwner[o], "value", "values"), false, ownerIsNode[o] ? o : std::string{}, false,
+                              ownerActors[o]});
         }
         if (total > 0) {
             g.summary = plural(total, "value", "values");
@@ -120,7 +178,7 @@ std::vector<ChangeGroup> groupAffected(const nlohmann::json& affected) {
                 if (r.is_object() && r.value("component", -1) >= 0) {
                     label += fmt::format(" [{}]", r.value("component", -1));
                 }
-                g.rows.push_back({std::move(label), key, false});
+                g.rows.push_back({std::move(label), key, false, {}, false, routeActors(attribution, r)});
             }
             if (!items.empty()) {
                 parts.push_back(fmt::format("{}{}", sign, plural(items.size(), "route", "routes")));
@@ -137,7 +195,7 @@ std::vector<ChangeGroup> groupAffected(const nlohmann::json& affected) {
         for (const char* key : {"created", "replaced", "overwritten", "deleted"}) {
             for (const nlohmann::json& f : list(files, key)) {
                 const std::string k = key;
-                g.rows.push_back({text(f), k, k == "overwritten"});
+                g.rows.push_back({text(f), k, k == "overwritten", {}, false, actorsOf(attribution, "files", text(f))});
             }
         }
         if (!g.rows.empty()) {
@@ -148,12 +206,108 @@ std::vector<ChangeGroup> groupAffected(const nlohmann::json& affected) {
     {
         ChangeGroup g{"Renders", {}, {}};
         for (const nlohmann::json& j : list(affected, "jobs")) {
-            g.rows.push_back({text(j), "job", false});
+            g.rows.push_back({text(j), "job", false, {}, false, actorsOf(attribution, "jobs", text(j))});
         }
         if (!g.rows.empty()) {
             g.summary = plural(g.rows.size(), "job", "jobs");
             out.push_back(std::move(g));
         }
+    }
+    return out;
+}
+
+namespace {
+
+std::string roleLabel(const std::string& role) {
+    if (role == "unattributed") {
+        return "Unattributed";
+    }
+    if (role == "avgen" || role == "orchestrator" || role == "assistant" || role.empty()) {
+        return "Orchestrator";
+    }
+    std::string out = role;
+    out[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(out[0])));
+    return out;
+}
+
+// One key per distinct actor: the orchestrator's three spellings are one.
+std::string roleKey(const std::string& role) {
+    return roleLabel(role) == "Orchestrator" ? std::string("avgen") : role;
+}
+
+int roleRank(const std::string& key) {
+    return key == "art" ? 0 : key == "engine" ? 1 : key == "avgen" ? 2 : key == "unattributed" ? 4 : 3;
+}
+
+} // namespace
+
+std::vector<AgentChip> agentChips(const std::vector<ChangeGroup>& groups) {
+    std::map<std::string, std::size_t> counts;
+    std::size_t rows = 0;
+    bool anyOther = false;
+    for (const ChangeGroup& g : groups) {
+        for (const ChangeRow& r : g.rows) {
+            ++rows;
+            std::set<std::string> seen;
+            for (const std::string& a : r.actors) {
+                const std::string k = roleKey(a);
+                if (seen.insert(k).second) {
+                    ++counts[k];
+                    anyOther = anyOther || k != "avgen";
+                }
+            }
+        }
+    }
+    if (counts.empty() || !anyOther) {
+        return {};
+    }
+    std::vector<AgentChip> out{{"", "All", rows}};
+    std::vector<std::pair<std::string, std::size_t>> ordered(counts.begin(), counts.end());
+    std::stable_sort(ordered.begin(), ordered.end(), [](const auto& a, const auto& b) {
+        return roleRank(a.first) < roleRank(b.first);
+    });
+    for (const auto& [k, n] : ordered) {
+        out.push_back({k, roleLabel(k), n});
+    }
+    return out;
+}
+
+std::vector<ChangeGroup> filterByAgent(const std::vector<ChangeGroup>& groups, std::string_view role) {
+    if (role.empty()) {
+        return groups;
+    }
+    std::vector<ChangeGroup> out;
+    for (const ChangeGroup& g : groups) {
+        ChangeGroup kept{g.name, {}, {}};
+        for (const ChangeRow& r : g.rows) {
+            if (std::any_of(r.actors.begin(), r.actors.end(), [&](const std::string& a) { return roleKey(a) == role; })) {
+                kept.rows.push_back(r);
+            }
+        }
+        if (!kept.rows.empty()) {
+            kept.summary = plural(kept.rows.size(), "change", "changes");
+            out.push_back(std::move(kept));
+        }
+    }
+    return out;
+}
+
+std::string actorWords(const std::vector<std::string>& actors) {
+    std::vector<std::string> keys;
+    for (const std::string& a : actors) {
+        const std::string k = roleKey(a);
+        if (std::find(keys.begin(), keys.end(), k) == keys.end()) {
+            keys.push_back(k);
+        }
+    }
+    std::stable_sort(keys.begin(), keys.end(), [](const auto& a, const auto& b) { return roleRank(a) < roleRank(b); });
+    std::string out;
+    for (const std::string& k : keys) {
+        std::string w = k == "avgen" ? std::string("ORCH") : k;
+        for (char& c : w) {
+            c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        }
+        out += (out.empty() ? "" : " + ") + w;
     }
     return out;
 }

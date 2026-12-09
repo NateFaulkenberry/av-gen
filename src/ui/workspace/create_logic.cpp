@@ -1,10 +1,12 @@
 #include "ui/workspace/create_logic.hpp"
 
 #include "ai/control_plane.hpp"
+#include "ai/delegation.hpp"
 #include "core/log.hpp"
 #include "ui/edit_history.hpp"
 #include "ui/workspace/create_claude.hpp"
 #include "ui/workspace/create_decision_logic.hpp"
+#include "ui/workspace/create_usage_logic.hpp"
 
 #include <fmt/format.h>
 
@@ -358,6 +360,9 @@ std::vector<nlohmann::json> IterationLog::sync(const std::vector<std::shared_ptr
                     : std::string(at);
         it.task = task;
         it.account = account_;
+        if (weeklyProbe_) {
+            it.weeklyBefore = weeklyProbe_();
+        }
         app::JournalIteration rec;
         rec.id = it.id;
         rec.n = it.n;
@@ -396,6 +401,11 @@ std::vector<nlohmann::json> IterationLog::sync(const std::vector<std::shared_ptr
         const ai::TaskOutcome o = it.task->outcome();
         const IterationStatus status = statusOf(it.task->state(), o);
         app::JournalOutcome j = outcomeFrom(it.id, status, o, std::string(at));
+        if (weeklyProbe_) {
+            it.weeklyAfter = weeklyProbe_();
+        }
+        j.weeklyBefore = it.weeklyBefore;
+        j.weeklyAfter = it.weeklyAfter;
         // ADR-2420: what the agents did, before the outcome that closes the iteration. The control plane's own list,
         // verbatim; each agent's closing words as a message of its own.
         for (const DelegationView& d : delegationViews(it)) {
@@ -502,7 +512,100 @@ std::string currentStep(const ai::AgentTask& task) {
     return {};
 }
 
-std::vector<studio::AgentTask> agentsProjection(const IterationLog& log) {
+std::optional<double> weeklyUtilisation(const ai::ControlPlane* plane) {
+    if (plane == nullptr) {
+        return std::nullopt;
+    }
+    const std::optional<claude::Usage> u = claude::usage(plane, {}, claude::activeAccount(*plane));
+    if (!u || !u->utilization || !u->rateLimitType.starts_with("seven_day")) {
+        return std::nullopt;
+    }
+    return u->utilization;
+}
+
+std::vector<studio::AgentLine> agentLines(const Iteration& it, const LiveAgents& live, double elapsed) {
+    std::vector<studio::AgentLine> out;
+    const std::vector<DelegationView> views = delegationViews(it);
+    if (views.empty()) {
+        return out;
+    }
+    const std::vector<AgentUsage> usage = agentUsage(live.byAgent, live.orchestratorModel);
+    const auto usageOf = [&](const std::string& role) {
+        for (const AgentUsage& u : usage) {
+            if (u.role == role) {
+                return u;
+            }
+        }
+        AgentUsage none;
+        none.role = role;
+        return none;
+    };
+    const std::vector<ai::Activity> steps = it.task ? it.task->activities() : std::vector<ai::Activity>{};
+    const bool anyRunning = std::any_of(views.begin(), views.end(), [](const DelegationView& v) { return v.running(); });
+    {
+        studio::AgentLine l;
+        l.role = ai::kOrchestratorRole;
+        l.label = agentLabel(l.role);
+        l.running = it.task != nullptr && !it.task->finished();
+        l.waiting = anyRunning;
+        for (auto a = steps.rbegin(); a != steps.rend(); ++a) {
+            if (a->kind == ai::ActivityKind::ToolStarted && !a->title.empty() && activityAgent(*a).empty()) {
+                l.step = a->title;
+                break;
+            }
+        }
+        const AgentUsage u = usageOf(l.role);
+        l.toolCalls = u.toolCalls;
+        l.tokens = u.tokens();
+        l.model = u.model;
+        l.seconds = elapsed;
+        out.push_back(std::move(l));
+    }
+    std::vector<std::string> roles;
+    for (const DelegationView& v : views) {
+        if (std::find(roles.begin(), roles.end(), v.agent) == roles.end()) {
+            roles.push_back(v.agent);
+        }
+    }
+    std::stable_sort(roles.begin(), roles.end(), [](const std::string& a, const std::string& b) {
+        return (a == "art" ? 0 : a == "engine" ? 1 : 2) < (b == "art" ? 0 : b == "engine" ? 1 : 2);
+    });
+    for (const std::string& role : roles) {
+        studio::AgentLine l;
+        l.role = role;
+        l.label = agentLabel(role);
+        double began = elapsed;
+        int calls = 0;
+        for (const DelegationView& v : views) {
+            if (v.agent != role) {
+                continue;
+            }
+            calls += v.toolCalls;
+            if (v.running()) {
+                l.running = true;
+                began = std::min(began, v.startedAt);
+            }
+        }
+        l.finished = !l.running;
+        if (l.running) {
+            l.seconds = std::max(0.0, elapsed - began);
+            for (auto a = steps.rbegin(); a != steps.rend(); ++a) {
+                if (a->kind == ai::ActivityKind::ToolStarted && !a->title.empty() && a->agent == role) {
+                    l.step = a->title;
+                    break;
+                }
+            }
+        }
+        const AgentUsage u = usageOf(role);
+        l.toolCalls = u.toolCalls > 0 ? u.toolCalls : calls;
+        l.tokens = u.tokens();
+        l.model = u.model;
+        out.push_back(std::move(l));
+    }
+    return out;
+}
+
+std::vector<studio::AgentTask> agentsProjection(const IterationLog& log, const LiveAgents* live) {
     std::vector<studio::AgentTask> out;
     const auto& its = log.iterations();
     for (auto i = its.rbegin(); i != its.rend(); ++i) {
@@ -527,6 +630,10 @@ std::vector<studio::AgentTask> agentsProjection(const IterationLog& log) {
         t.heldForShow = s == IterationStatus::HeldShow;
         if (!t.finished && i->task != nullptr) {
             t.step = currentStep(*i->task);
+            if (live != nullptr && out.empty()) {
+                t.lines = agentLines(*i, *live, i->task->elapsedSeconds());
+                t.weeklyShare = WeeklyReading{i->weeklyBefore, log.weeklyNow()}.share();
+            }
         }
         out.push_back(std::move(t));
     }
@@ -900,6 +1007,7 @@ void CreateModel::update(std::chrono::system_clock::time_point now) {
     }
     if (plane != nullptr && sawProject_) {
         log_.setAccount(claude::activeAccount(*plane));
+        log_.setWeeklyProbe([plane = plane] { return weeklyUtilisation(plane); });
         write(log_.sync(plane->history(), at, now), journalFile_, journalWritable_);
         installDecisionSink();
         drainDecisions(at);
@@ -934,7 +1042,14 @@ void CreateModel::update(std::chrono::system_clock::time_point now) {
         }
     }
     settleNotes();
-    store->setAgentTasks(agentsProjection(log_));
+    LiveAgents live;
+    if (plane != nullptr) {
+        if (const Iteration* n = log_.newest(); n != nullptr && n->task && !n->task->finished()) {
+            live.byAgent = plane->liveByAgent(n->task->elapsedSeconds());
+            live.orchestratorModel = plane->claude().model;
+        }
+    }
+    store->setAgentTasks(agentsProjection(log_, &live));
 }
 
 void CreateModel::installDecisionSink() {

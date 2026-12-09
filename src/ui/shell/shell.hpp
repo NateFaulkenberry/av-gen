@@ -120,6 +120,8 @@ public:
     void toggleNotifications() { notificationsOpen_ = !notificationsOpen_; }
     // Opens the project bar's account menu on the next frame (a capture photographs it this way).
     void openAccountMenu() { accountMenuWanted_ = true; }
+    // ADR-2450: draws the status bar's agent tooltip without a pointer over it (a capture photographs it this way).
+    void showAgentTip() { agentTipForced_ = true; }
     void resetWorkspace() { resetWanted_ = true; }
     [[nodiscard]] kit::ModalPolicy& modals() { return modals_; }
     // The Advanced dock tree is rebuilt on its next frame (View > Restore Default Layout).
@@ -153,6 +155,7 @@ private:
     int paletteCursor_ = 0;
     bool notificationsOpen_ = false;
     bool accountMenuWanted_ = false;
+    bool agentTipForced_ = false;
     bool settingsOpen_ = false;
     bool resetWanted_ = false;
     bool rebuildAdvanced_ = false;

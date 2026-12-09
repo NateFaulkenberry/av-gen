@@ -1,5 +1,10 @@
 #include "ui/shell/status_logic.hpp"
 
+#include "ui/workspace/create_thread_logic.hpp"
+#include "ui/workspace/create_usage_logic.hpp"
+
+#include <fmt/format.h>
+
 #include <cmath>
 #include <filesystem>
 
@@ -87,6 +92,28 @@ std::string agentName(const studio::AgentTask& t) {
     return t.agent.empty() || t.agent == "Assistant" ? std::string("Claude") : t.agent;
 }
 
+// ADR-2450 (C2 plan 5.2): "Claude \xc2\xb7 2 agents: Art blender.run 41 s \xc2\xb7 Engine scene.set_parameter" while agents work;
+// empty when none does (the single-agent wording stands).
+std::string delegatedText(const studio::AgentTask& t) {
+    std::string who;
+    int running = 0;
+    for (const studio::AgentLine& l : t.lines) {
+        if (l.role == "avgen" || !l.running) {
+            continue;
+        }
+        ++running;
+        who += (who.empty() ? "" : " \xc2\xb7 ") + l.label;
+        if (!l.step.empty()) {
+            who += " " + brief(l.step, 18);
+        }
+        who += " " + workspace::durationText(l.seconds);
+    }
+    if (running == 0) {
+        return {};
+    }
+    return fmt::format("{} \xc2\xb7 {} agent{}: {}", agentName(t), running, running == 1 ? "" : "s", who);
+}
+
 } // namespace
 
 std::string agentText(const studio::AgentsSlice& agents) {
@@ -97,6 +124,9 @@ std::string agentText(const studio::AgentsSlice& agents) {
     const std::string name = agentName(*t);
     switch (t->phase) {
     case studio::AgentTask::Phase::Working:
+        if (const std::string many = delegatedText(*t); !many.empty()) {
+            return many;
+        }
         return name + " working: " + brief(t->step.empty() ? t->label : t->step, 36);
     case studio::AgentTask::Phase::Paused: return name + " paused";
     case studio::AgentTask::Phase::Deciding: return name + ": needs your decision";
@@ -111,7 +141,27 @@ std::string agentTip(const studio::AgentsSlice& agents) {
         return {};
     }
     std::string out = t->label;
-    if (!t->step.empty()) {
+    if (!t->lines.empty()) {
+        // ADR-2450: one line per agent: what it is doing, its calls and tokens, its model.
+        for (const studio::AgentLine& l : t->lines) {
+            std::string doing;
+            if (l.role == "avgen") {
+                doing = !l.running ? "done" : l.waiting ? "waiting for agents" : l.step.empty() ? "working" : l.step;
+            } else if (l.running) {
+                doing = (l.step.empty() ? std::string("working") : l.step) + " (" + workspace::durationText(l.seconds) + ")";
+            } else {
+                doing = "done";
+            }
+            out += fmt::format("\n{}  \xc2\xb7  {}  \xc2\xb7  {} call{}  \xc2\xb7  {} tokens", l.label, doing, l.toolCalls,
+                               l.toolCalls == 1 ? "" : "s", workspace::compactCount(l.tokens));
+            if (!l.model.empty()) {
+                out += "  \xc2\xb7  " + l.model;
+            }
+        }
+        if (t->weeklyShare) {
+            out += "\nThis iteration so far: " + workspace::weeklyShareText({0.0, *t->weeklyShare / 100.0});
+        }
+    } else if (!t->step.empty()) {
         out += "\nStep: " + t->step;
     }
     out += t->holdsWriter() ? "\nYour edits are paused while it holds the project. Stop it to edit."

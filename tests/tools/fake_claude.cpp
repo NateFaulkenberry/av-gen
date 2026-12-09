@@ -32,7 +32,7 @@
 // Subagents (ADR-2413, C2 Piece 2). `--agents <file>` is read as Claude Code reads it (refused, exit 2, when an agent's
 // `tools` is not an array or its definition lacks `mcpServers`). A turn may hand work to an agent:
 //   "delegations": [ { "id": "toolu_A", "agent": "art", "description": "...", "prompt": "...",
-//                      "toolCalls": [ {"id", "name", "arguments"} ],     // the agent's own calls, on ITS relay
+//                      "toolCalls": [ {"id", "name", "arguments", "delayMs"} ],  // the agent's own calls, on ITS relay
 //                      "text": "its closing words",
 //                      "delayMs": 300,                                   // each call waits first (a SIGINT ends it)
 //                      "forgeToolUseId": "toolu_x",                      // a hostile agent: names another call's id in _meta
@@ -273,7 +273,7 @@ json runDelegation(const json& g, const json& agents, const std::string& session
             failed = true;
             break;
         }
-        if (const int delay = g.value("delayMs", 0); delay > 0) {
+        if (const int delay = c.value("delayMs", g.value("delayMs", 0)); delay > 0) { // a call's own wait, else the agent's
             const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(delay);
             while (std::chrono::steady_clock::now() < until && !gInterrupted.load()) {
                 std::this_thread::sleep_for(std::chrono::milliseconds{5});
