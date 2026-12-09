@@ -546,9 +546,26 @@ TEST_CASE("ADR-2432: sequencer.get_state reports each track's key times on reque
     const auto keyed = b.call("sequencer.get_state", json{{"keys", true}});
     REQUIRE(keyed.success);
     CHECK(keyed.value.at("tracks")[0].at("keyTimes") == json::array({1.0, 2.5, 4.0}));
+    // ADR-2434: each key's value and interpolation, in the project file's vocabulary
+    const json& details = keyed.value.at("tracks")[0].at("keyDetails");
+    REQUIRE(details.size() == 3);
+    CHECK(details[1].at("time") == 2.5);
+    CHECK(details[1].at("value") == json::array({2.0}));
+    CHECK(details[1].at("interp") == "linear");
+    CHECK_FALSE(plain.value.at("tracks")[0].contains("keyDetails"));
 
     const auto one = b.call("sequencer.get_state", json{{"keys", true}, {"target", "test/other"}});
     REQUIRE(one.success);
     REQUIRE(one.value.at("tracks").size() == 1);
     CHECK(one.value.at("tracks")[0].at("keyTimes") == json::array({0.5}));
+}
+
+TEST_CASE("ADR-2434: a tool's history entry carries its catalogue title, never its dotted name", "[api][adr2434]") {
+    const ai::ToolRegistry registry = api::makeCatalogueRegistry();
+    for (const ai::Tool* tool : registry.all()) {
+        INFO(tool->definition.name);
+        CHECK_FALSE(tool->definition.title.empty());
+        CHECK(tool->definition.title.find('.') == std::string::npos);
+        CHECK(tool->definition.title != tool->definition.name);
+    }
 }

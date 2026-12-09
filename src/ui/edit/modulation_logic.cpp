@@ -304,6 +304,35 @@ json createArgs(const RouteDraft& d) {
     return a;
 }
 
+RouteEdit setRouteArgs(const RouteRow& before, const RouteDraft& d) {
+    const RouteDraft was = draftFromRow(before);
+    RouteEdit e;
+    e.args = json{{"index", before.index}};
+    if (d.source != was.source) {
+        e.args["source"] = d.source;
+        e.changed = true;
+    }
+    if (d.op != was.op) {
+        e.args["op"] = d.op;
+        e.changed = true;
+    }
+    if (d.polarity != was.polarity) {
+        e.args["polarity"] = d.polarity;
+        e.changed = true;
+    }
+    if (d.component != was.component) {
+        e.args["component"] = d.component;
+        e.changed = true;
+    }
+    if (d.chain != was.chain) {
+        e.args["chain"] = d.chain.is_object() ? d.chain : json::object();
+        e.changed = true;
+    }
+    return e;
+}
+
+std::string editLabel(const RouteRow& before) { return "Edit route " + before.title(); }
+
 std::string createLabel(const RouteDraft& d) { return "Route " + d.source + " -> " + d.target; }
 
 const std::vector<std::string>& opNames() {

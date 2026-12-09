@@ -11,8 +11,9 @@
 //   - the source picker's rows, grouped the way the bus names them
 //   - the remove confirm: indices shift after a removal, so a confirm is tied to the route it was armed on
 //
-// Editing an existing route's chain is NOT offered. `document.patch` refuses `routes` ("the tool that owns it") and no
-// route tool changes a chain, so the page shows the chain read-only and offers "Copy to a new route" instead.
+// A route's chain, op, polarity, component and source are edited in place (ADR-2434, `modulation.set_route`): the form
+// starts from the route as a draft, and only what the person changed is sent. A route its owner remakes (a procedural
+// graph, an entity's reactions) stays read-only. "Copy to a new route" remains for making a twin.
 
 #include <nlohmann/json.hpp>
 
@@ -118,6 +119,17 @@ struct DraftCheck {
 [[nodiscard]] nlohmann::json createArgs(const RouteDraft& draft);
 // The history label of the creation: "Route audio.bass -> nodes/fog/density".
 [[nodiscard]] std::string createLabel(const RouteDraft& draft);
+
+// The `modulation.set_route` arguments for the draft `now` against the route as it was (`before`): the index, then only
+// the fields that changed. The chain, when it changed, goes whole (the tool replaces it whole; `{}` is the default
+// chain). The target and the depth are never sent. Empty `changed` means nothing to send.
+struct RouteEdit {
+    nlohmann::json args;
+    bool changed = false;
+};
+[[nodiscard]] RouteEdit setRouteArgs(const RouteRow& before, const RouteDraft& now);
+// The history label of an edit: "Edit route audio.bass -> nodes/fog/density".
+[[nodiscard]] std::string editLabel(const RouteRow& before);
 
 // The vocabularies the form offers (the engine's own names).
 [[nodiscard]] const std::vector<std::string>& opNames();

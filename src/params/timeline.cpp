@@ -715,6 +715,15 @@ void Timeline::clear() {
     cues_.clear();
 }
 
+nlohmann::json trackKeyDetails(const Track& track) {
+    const std::size_t count = serialisedComponents(track);
+    json keys = json::array();
+    for (const Key& key : track.keys) {
+        keys.push_back(json{{"time", key.time}, {"value", valueToJson(key.value, count)}, {"interp", keyInterpName(key.interp)}});
+    }
+    return keys;
+}
+
 // ---- Timeline: JSON -----------------------------------------------------------------------------
 
 json Timeline::toJson() const {

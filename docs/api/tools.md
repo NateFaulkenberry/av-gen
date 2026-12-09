@@ -1535,14 +1535,14 @@ Output schema: `{"additionalProperties":true,"properties":{"audio":{"description
 
 MCP name `sequencer_get_state`. Class `read`. Permissions: none. Requires: nothing. Since API 1. Flags: readOnly, idempotent.
 
-The timeline: its tracks and what each one drives, its cues, the playhead in seconds and beats, the tempo, and -- important -- any track whose target parameter does not exist. An unbound track is animation that silently does nothing, so it is always reported. `keys: true` adds each track's exact key times (`keyTimes`, in the track's own time base, ascending): the names a key is edited by (sequencer.move_key, sequencer.delete_key). `target` limits the tracks to one parameter path.
+The timeline: its tracks and what each one drives, its cues, the playhead in seconds and beats, the tempo, and -- important -- any track whose target parameter does not exist. An unbound track is animation that silently does nothing, so it is always reported. `keys: true` adds each track's exact key times (`keyTimes`, in the track's own time base, ascending): the names a key is edited by (sequencer.move_key, sequencer.delete_key) -- and `keyDetails`, the same keys as `[{time, value, interp}]` (value is the array of components, interp the interpolation name). `target` limits the tracks to one parameter path.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
-| `keys` | boolean |  |  | Add keyTimes to each track (default false) |
+| `keys` | boolean |  |  | Add keyTimes and keyDetails to each track (default false) |
 | `target` | string |  |  | Only the tracks that drive this parameter path |
 
-Output schema: `{"additionalProperties":true,"properties":{"enabled":{"description":"The timeline plays","type":"boolean"},"tracks":{"description":"Its tracks","items":{"description":"{index, target, component, timeBase, mode, enabled, keys, bound}"},"type":"array"}},"required":["enabled","tracks"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"enabled":{"description":"The timeline plays","type":"boolean"},"tracks":{"description":"Its tracks","items":{"description":"{index, target, component, timeBase, mode, enabled, keys, bound, keyTimes?, keyDetails?}"},"type":"array"}},"required":["enabled","tracks"],"type":"object"}`
 
 ### `sequencer.add_keyframe`: Add a keyframe
 

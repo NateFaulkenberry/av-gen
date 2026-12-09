@@ -3842,13 +3842,13 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "The timeline: its tracks and what each one drives, its cues, the playhead in seconds and beats, the tempo, and -- important -- any track whose target parameter does not exist. An unbound track is animation that silently does nothing, so it is always reported. `keys: true` adds each track's exact key times (`keyTimes`, in the track's own time base, ascending): the names a key is edited by (sequencer.move_key, sequencer.delete_key). `target` limits the tracks to one parameter path.",
+      "description": "The timeline: its tracks and what each one drives, its cues, the playhead in seconds and beats, the tempo, and -- important -- any track whose target parameter does not exist. An unbound track is animation that silently does nothing, so it is always reported. `keys: true` adds each track's exact key times (`keyTimes`, in the track's own time base, ascending): the names a key is edited by (sequencer.move_key, sequencer.delete_key) -- and `keyDetails`, the same keys as `[{time, value, interp}]` (value is the array of components, interp the interpolation name). `target` limits the tracks to one parameter path.",
       "domain": "sequencer",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
           "keys": {
-            "description": "Add keyTimes to each track (default false)",
+            "description": "Add keyTimes and keyDetails to each track (default false)",
             "type": "boolean"
           },
           "target": {
@@ -3870,7 +3870,7 @@
           "tracks": {
             "description": "Its tracks",
             "items": {
-              "description": "{index, target, component, timeBase, mode, enabled, keys, bound}"
+              "description": "{index, target, component, timeBase, mode, enabled, keys, bound, keyTimes?, keyDetails?}"
             },
             "type": "array"
           }

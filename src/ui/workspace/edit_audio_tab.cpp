@@ -77,13 +77,11 @@ void AudioTab::readAll(Clock::time_point) {
                               [](const json& r) { return edit::parseStems(r); });
     main_ = mainParsed_.get(cache.read(tool::sequence_get_state, json{{"limit", 1}}, session::Refetch::OnProject), key,
                             [](const json& r) { return edit::parseMainTrack(r); });
-    // The feeds and the tempo override have no lighter read than the project document. It is a whole-document read the
-    // live policy never allows in a show, so during one the last answer stays and the controls are disabled.
-    if (env_.store->availability.gate(tool::document_get).enabled()) {
-        const auto read = cache.read(tool::document_get, json{{"document", "project"}}, session::Refetch::OnProject);
-        doc_ = docParsed_.get(read, key, [](const json& r) { return edit::parseAudioDocument(r); });
-        docKnown_ = docParsed_.has() && read.value != nullptr;
-    }
+    // The feeds, the tempo override and the beat anchor: `audio.get_feeds` (ADR-2434), a light Read the live policy
+    // allows in a show, so the controls are known whenever the project is.
+    const auto read = cache.read(tool::audio_get_feeds, json::object(), session::Refetch::OnProject);
+    doc_ = docParsed_.get(read, key, [](const json& r) { return edit::parseAudioFeeds(r); });
+    docKnown_ = docParsed_.has() && read.value != nullptr;
 }
 
 void AudioTab::pollMeters(Clock::time_point now) {
@@ -149,15 +147,21 @@ bool AudioTab::numberField(const std::string& id, const char* format, double cur
 void AudioTab::importStem(const std::string& path, Clock::time_point now) {
     const std::string key = edit::stemKeyFromFile(path, stems_);
     const std::string label = "Import stem " + key;
-    const session::Gate gate = edit::wrappedGate(env_.store->availability, tool::audio_import_stem);
-    const edit::EditOutcome out = editor_.wrapped(gate, label, tool::audio_import_stem, json{{"file", path}, {"key", key}});
-    note_.set(out.ok ? fmt::format("Imported {} as stem.{}. Cmd+Z takes it back.", edit::fileName(path), key) : out.say, out.ok, now);
+    const session::Gate gate = env_.store->availability.gate(tool::audio_import_stem);
+    // One undoable call (ADR-2434). A file name already in the project's assets is copied as name-2, never over it.
+    (void)editor_.single(gate, label, tool::audio_import_stem, json{{"file", path}, {"key", key}}, [this, path](const edit::EditOutcome& out) {
+        const std::string landed = out.ok && out.result.is_object() && out.result.value("key", std::string{}).size() > 0
+                                       ? out.result.value("key", std::string{}) : std::string{};
+        note_.set(out.ok ? fmt::format("Imported {} as stem.{}. Cmd+Z takes it back.", edit::fileName(path), landed) : out.say, out.ok, Clock::now());
+    });
 }
 
 void AudioTab::importMain(const std::string& path, Clock::time_point now) {
-    const session::Gate gate = edit::wrappedGate(env_.store->availability, tool::asset_import_audio);
-    const edit::EditOutcome out = editor_.wrapped(gate, "Import main track", tool::asset_import_audio, json{{"file", path}});
-    note_.set(out.ok ? fmt::format("Main track is now {}. Cmd+Z takes it back.", edit::fileName(path)) : out.say, out.ok, now);
+    (void)now;
+    const session::Gate gate = env_.store->availability.gate(tool::asset_import_audio);
+    (void)editor_.single(gate, "Import main track", tool::asset_import_audio, json{{"file", path}}, [this, path](const edit::EditOutcome& out) {
+        note_.set(out.ok ? fmt::format("Main track is now {}. Cmd+Z takes it back.", edit::fileName(path)) : out.say, out.ok, Clock::now());
+    });
 }
 
 void AudioTab::drawMain(Clock::time_point now) {
@@ -177,7 +181,7 @@ void AudioTab::drawMain(Clock::time_point now) {
         muted("none");
     }
     ImGui::SameLine(0.0f, 24.0f);
-    const session::Gate pick = edit::wrappedGate(av, tool::asset_import_audio);
+    const session::Gate pick = av.gate(tool::asset_import_audio);
     if (kit::gatedButton("Import main track...", pick) && env_.pickAudioFile && !picking_) {
         picking_ = true;
         env_.pickAudioFile([this](std::string path) {
@@ -188,7 +192,7 @@ void AudioTab::drawMain(Clock::time_point now) {
         });
     }
     ImGui::SameLine();
-    const session::Gate pickStem = edit::wrappedGate(av, tool::audio_import_stem);
+    const session::Gate pickStem = av.gate(tool::audio_import_stem);
     if (kit::gatedButton("Import stem...", pickStem) && env_.pickAudioFile && !picking_) {
         picking_ = true;
         env_.pickAudioFile([this](std::string path) {
@@ -226,7 +230,7 @@ void AudioTab::drawMeters(Clock::time_point) {
 void AudioTab::drawStems(Clock::time_point now) {
     const session::AvailabilityCache& av = env_.store->availability;
     const session::Gate editGate = edit::wrappedGate(av, tool::document_patch);
-    const session::Gate removeGate = edit::wrappedGate(av, tool::audio_remove_stem);
+    const session::Gate removeGate = av.gate(tool::audio_remove_stem);
     sectionTitle(fmt::format("Stems ({})", stems_.size()).c_str());
     if (stems_.empty()) {
         muted("No stems. A stem is one part of the song (drums, bass...) the analyser reads beside the mix, never played.");
@@ -310,8 +314,11 @@ void AudioTab::drawStems(Clock::time_point now) {
         }
         ImGui::TableNextColumn();
         if (kit::gatedButton("Remove", removeGate)) {
-            const edit::EditOutcome out = editor_.wrapped(removeGate, "Remove stem " + s.key, tool::audio_remove_stem, json{{"key", s.key}});
-            note_.set(out.ok ? fmt::format("Removed stem.{}. Its routes now read 0. Cmd+Z takes it back.", s.key) : out.say, out.ok, now);
+            // No confirmation (ADR-2434): the removal is one undoable edit, and Cmd+Z brings the stem back.
+            const std::string key = s.key;
+            (void)editor_.single(removeGate, "Remove stem " + key, tool::audio_remove_stem, json{{"key", key}}, [this, key](const edit::EditOutcome& out) {
+                note_.set(out.ok ? fmt::format("Removed stem.{}. Its routes now read 0. Cmd+Z takes it back.", key) : out.say, out.ok, Clock::now());
+            });
         }
         ImGui::PopID();
     }

@@ -41,13 +41,12 @@ uses); right, a New route form (a column beside the list when the tab is wide, b
   with the gate's reason (the overlay's, which matches the catalogue's `liveShow` and `liveShowWhy` tool for tool,
   ADR-2411) and a refused write is never queued. No table of its own.
 
-**A route's chain is read-only.** E1 landed (`document.patch {document: project}`) but it refuses `routes`: "a patch that
-touches any other key (`parameters`, `routes`, `timeline`, the scene, the environment) is refused with the tool that owns
-it", and no route tool changes a chain (`modulation.set_depth` takes a depth and an on/off). So the chain is shown as the
-stages that differ from a fresh chain, in the order the engine runs them, with "Copy": the form is filled from the route,
-the person changes it, makes the new route and removes the old one (two history entries). A test pins the gap (the patch is
-refused), so it fails when the engine closes it. Closing it takes a route-edit tool or `routes` as a patchable block with
-U-14 coverage; the tab then edits in place (E-14's "route chain edit").
+**A route's chain was read-only here, until ADR-2434.** E1's `document.patch {document: project}` refuses `routes` ("the
+tool that owns it"), and at the time no route tool changed a chain, so the tab showed the chain as the stages that differ
+from a fresh chain, in the order the engine runs them, with "Copy" (fill the form from the route, make the new one, remove
+the old one: two history entries) and a test pinned the gap. `modulation.set_route` (ADR-2429) closed it and ADR-2434
+adopts it: the row's Edit changes the chain, op, polarity and source in place as one entry. The Copy button stays for
+making a twin. The paragraph's original reasoning is kept above for the record.
 
 **G-6: the Director panel stays.** The C1 decision cards (ADR-2360, amended; `create_decision_logic`) answer an engine
 hold: a save-or-discard or yes/no question raised by a tool call, and a show hold. They carry no plan. The Director panel
@@ -58,5 +57,5 @@ The parity table is in the review folder (`41-e6-modulation/g6-parity.md`).
 
 ## Not done here
 
-Editing a route's chain in place (an engine gap, above), a route's component and polarity after creation, the drawn
+Editing a route's target or component (ADR-2434 edits the chain, op, polarity and source), the drawn
 signal values in the source picker, and the stem-aware shortcuts (a source "from stem..." list) of the Advanced panel.

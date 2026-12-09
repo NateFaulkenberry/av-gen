@@ -161,28 +161,21 @@ MainTrack parseMainTrack(const json& r) {
     return t;
 }
 
-AudioDocument parseAudioDocument(const json& r) {
+AudioDocument parseAudioFeeds(const json& r) {
     AudioDocument d;
-    const auto c = r.find("content");
-    if (c == r.end() || !c->is_object()) {
-        return d;
-    }
-    if (const auto f = c->find("feeds"); f != c->end() && f->is_object()) {
+    if (const auto f = r.find("feeds"); f != r.end() && f->is_object()) {
         for (const auto& [name, value] : f->items()) {
             if (value.is_string()) {
                 d.feeds[name] = value.get<std::string>();
             }
         }
     }
-    if (const auto t = c->find("transport"); t != c->end() && t->is_object()) {
-        d.hasLoop = t->contains("loop");
-        if (const auto tempo = t->find("tempo"); tempo != t->end() && tempo->is_object()) {
-            d.hasTempo = true;
-            d.tempoBpm = number(*tempo, "bpm");
-            if (const auto a = tempo->find("anchor"); a != tempo->end() && a->is_number()) {
-                d.anchor = a->get<double>();
-            }
-        }
+    if (const auto t = r.find("tempoOverride"); t != r.end() && t->is_object()) {
+        d.hasTempo = true;
+        d.tempoBpm = number(*t, "bpm");
+    }
+    if (const auto a = r.find("beatAnchor"); a != r.end() && a->is_number()) {
+        d.anchor = a->get<double>();
     }
     return d;
 }

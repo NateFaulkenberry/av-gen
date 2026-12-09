@@ -31,10 +31,6 @@ EditOutcome DocumentEditor::failed(const std::string& label, const std::optional
 }
 
 EditOutcome DocumentEditor::patch(const session::Gate& gate, const std::string& label, json ops) {
-    return wrapped(gate, label, tool::document_patch, json{{"document", "project"}, {"patch", std::move(ops)}});
-}
-
-EditOutcome DocumentEditor::wrapped(const session::Gate& gate, const std::string& label, const session::ToolId& writer, json args) {
     if (!gate.enabled()) {
         return refused(label, gate);
     }
@@ -42,14 +38,11 @@ EditOutcome DocumentEditor::wrapped(const session::Gate& gate, const std::string
     if (!g.begin()) {
         return failed(label, g.error());
     }
-    // The call is made here, not through `g.set`: a session-class tool (a stem import) is not `undoable` to the
-    // session's own rollback, so it is refused inside a transaction unless the caller accepts that the rollback is
-    // partial. The edit capture measures the blocks it changes (U-14), so the commit is still one history entry.
     session::CallSpec spec;
     spec.route = session::Route::Inline;
     spec.transaction = g.transactionId();
-    spec.irreversible = api::Irreversible::Accept;
-    const session::CallHandle h = client_->call(writer, std::move(args), std::move(spec));
+    const session::CallHandle h = client_->call(
+        tool::document_patch, json{{"document", "project"}, {"patch", std::move(ops)}}, std::move(spec));
     if (!h.result().success) {
         (void)g.cancel();
         return failed(label, h.result().error);

@@ -368,22 +368,100 @@ TEST_CASE("Create and remove are one history entry each, and a route can be swit
     }
 }
 
-TEST_CASE("The gap: no tool edits a route's chain in place, so the tab shows it read-only", "[ui][edit][modulation][adr2433]") {
+TEST_CASE("A route's changes become only the fields that differ, and the chain goes whole", "[ui][edit][modulation][adr2434]") {
+    ed::RouteRow row;
+    row.index = 3;
+    row.source = "audio.bass";
+    row.target = "scene/volumeDensity";
+    row.amount = 0.5;
+    row.chain = json{{"gain", 2.0}, {"delayMs", 120.0}};
+    ed::RouteDraft d = ed::draftFromRow(row);
+    CHECK_FALSE(ed::setRouteArgs(row, d).changed); // nothing touched, nothing to send
+    d.op = "multiply";
+    ed::RouteEdit e = ed::setRouteArgs(row, d);
+    REQUIRE(e.changed);
+    CHECK(e.args == json{{"index", 3}, {"op", "multiply"}});
+    d.polarity = "bipolar";
+    d.source = "audio.mid";
+    d.amount = 7.0; // the depth is never part of an edit
+    d.setChain("gain", 3.0);
+    e = ed::setRouteArgs(row, d);
+    CHECK(e.args.at("source") == "audio.mid");
+    CHECK(e.args.at("polarity") == "bipolar");
+    CHECK_FALSE(e.args.contains("amount"));
+    CHECK_FALSE(e.args.contains("target"));
+    CHECK(e.args.at("chain") == json{{"gain", 3.0}, {"delayMs", 120.0}});
+    d.chain = json::object(); // back to the default chain: `{}` is sent, which clears it
+    CHECK(ed::setRouteArgs(row, d).args.at("chain") == json::object());
+    CHECK(ed::editLabel(row) == "Edit route audio.bass -> scene/volumeDensity");
+}
+
+TEST_CASE("A route is edited in place through modulation.set_route as one history entry", "[ui][edit][modulation][session][adr2434]") {
     Rig r;
     ed::RouteWrites writes(*r.client);
+    const auto now = Clock::now();
     ed::RouteDraft draft;
     draft.source = r.source();
     draft.target = r.target();
-    REQUIRE(writes.create(us::Gate::ok(), draft, Clock::now()));
+    REQUIRE(writes.create(us::Gate::ok(), draft, now));
     r.frames();
-    const std::size_t at = Rig::mine(ed::parseRouteList(r.read(tool::modulation_list)), draft).at(0).index;
-    // `document.patch` leaves `routes` to the route tools (ADR-2397), and `modulation.set_depth` takes only a depth and
-    // an on/off switch. If either changes, this fails and the tab's chain should become editable (E-14).
-    auto h = r.client->call(tool::document_patch, json{{"document", "project"},
-                                                        {"patch", json::array({json{{"op", "replace"}, {"path", "/routes/" + std::to_string(at) + "/chain/gain"}, {"value", 3.0}}})}});
-    r.frames();
-    REQUIRE(h.done());
-    CHECK_FALSE(h.result().success);
-    const json args = ed::createArgs(ed::draftFromRow(Rig::mine(ed::parseRouteList(r.read(tool::modulation_list)), draft).at(0)));
-    CHECK_FALSE(args.contains("chain"));
+    writes.poll(now);
+    REQUIRE(writes.takeCreated());
+    const auto mineNow = [&] { return Rig::mine(ed::parseRouteList(r.read(tool::modulation_list)), draft).at(0); };
+    const ed::RouteRow before = mineNow();
+    REQUIRE(r.edits.history().undoSize() == 1);
+
+    SECTION("the chain, op and polarity change together, and one Cmd+Z puts them back") {
+        ed::RouteDraft edit = ed::draftFromRow(before);
+        edit.op = "multiply";
+        edit.polarity = "bipolar";
+        edit.setChain("gain", 2.0);
+        REQUIRE(writes.edit(us::Gate::ok(), before, edit, now));
+        r.frames();
+        writes.poll(now);
+        REQUIRE(writes.notice(now) != nullptr);
+        INFO(*writes.notice(now));
+        CHECK_FALSE(writes.noticeIsError());
+        CHECK(writes.takeEdited());
+        CHECK(r.edits.history().undoSize() == 2);
+        const ed::RouteRow after = mineNow();
+        CHECK(after.op == "multiply");
+        CHECK(after.polarity == "bipolar");
+        CHECK(ed::chainStages(after.chain).size() == 1);
+        REQUIRE(r.edits.execute(app::EditAction::Undo, r.engine));
+        const ed::RouteRow undone = mineNow();
+        CHECK(undone.op == before.op);
+        CHECK(undone.polarity == before.polarity);
+        CHECK(ed::chainStages(undone.chain).empty());
+    }
+    SECTION("a draft that changes nothing sends nothing") {
+        CHECK_FALSE(writes.edit(us::Gate::ok(), before, ed::draftFromRow(before), now));
+        REQUIRE(writes.notice(now) != nullptr);
+        CHECK(writes.noticeIsError());
+        CHECK(r.edits.history().undoSize() == 1);
+    }
+    SECTION("a source that does not resolve is refused by the engine and the route is as it was") {
+        ed::RouteDraft edit = ed::draftFromRow(before);
+        edit.source = "no.such.signal";
+        REQUIRE(writes.edit(us::Gate::ok(), before, edit, now));
+        r.frames();
+        writes.poll(now);
+        REQUIRE(writes.notice(now) != nullptr);
+        CHECK(writes.noticeIsError());
+        CHECK_FALSE(writes.takeEdited());
+        CHECK(r.edits.history().undoSize() == 1);
+        CHECK(mineNow().source == before.source);
+    }
+    SECTION("a show refuses the edit with the reason, and nothing is queued") {
+        const auto busy = showGateOf(tool::modulation_set_route);
+        REQUIRE(busy.has_value());
+        ed::RouteDraft edit = ed::draftFromRow(before);
+        edit.op = "max";
+        CHECK_FALSE(writes.edit(*busy, before, edit, now));
+        REQUIRE(writes.notice(now) != nullptr);
+        CHECK(writes.notice(now)->find("Not during a show") != std::string::npos);
+        r.frames();
+        CHECK(r.edits.history().undoSize() == 1);
+        CHECK(mineNow().op == before.op);
+    }
 }
