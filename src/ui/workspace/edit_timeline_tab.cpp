@@ -28,9 +28,7 @@ void muted(std::string_view text) {
 }
 
 bool seekLink(const std::string& text) {
-    ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(0, 0, 0, 0));
     const bool hit = ImGui::SmallButton(text.c_str());
-    ImGui::PopStyleColor();
     if (ImGui::IsItemHovered()) {
         tooltipUnformatted("Go to this time");
     }
