@@ -407,19 +407,20 @@ void TimelineTab::draw(Clock::time_point now, double pieceDuration) {
     }
     drawRuler(now);
     if (ImGui::BeginTabBar("##timeline.lists")) {
-        if (ImGui::BeginTabItem(fmt::format("Shots ({})###shots", view_.shots.size()).c_str())) {
+        if (ImGui::BeginTabItem(fmt::format("Shots ({})###shots", view_.shots.size()).c_str(), nullptr, wantedList_ == 0 ? ImGuiTabItemFlags_SetSelected : 0)) {
             drawShots(now);
             ImGui::EndTabItem();
         }
-        if (ImGui::BeginTabItem(fmt::format("Markers ({})###markers", view_.markers.size()).c_str())) {
+        if (ImGui::BeginTabItem(fmt::format("Markers ({})###markers", view_.markers.size()).c_str(), nullptr, wantedList_ == 1 ? ImGuiTabItemFlags_SetSelected : 0)) {
             drawMarkers(now);
             ImGui::EndTabItem();
         }
-        if (ImGui::BeginTabItem(fmt::format("Keys ({})###keys", view_.totalKeys()).c_str())) {
+        if (ImGui::BeginTabItem(fmt::format("Keys ({})###keys", view_.totalKeys()).c_str(), nullptr, wantedList_ == 2 ? ImGuiTabItemFlags_SetSelected : 0)) {
             drawKeys(now);
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();
+        wantedList_ = -1;
     }
 }
 

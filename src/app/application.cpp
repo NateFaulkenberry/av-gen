@@ -384,7 +384,9 @@ std::string usageText() {
            "  --capture-ui-open <a,b>  open Studio surfaces first: settings:<section> (general,\n"
            "                      rendering, claude, advanced), account-menu, sign-in:<label>,\n"
            "                      edit-demo:<tab> (two real drags in Edit, then that bottom tab:\n"
-           "                      timeline, modulation, audio, history, problems)\n"
+           "                      timeline, modulation, audio, history, problems),\n"
+           "                      edit-tab:<tab> (that bottom tab, no drags),\n"
+           "                      edit-timeline:<list> (shots, markers or keys)\n"
            "  --capture-ui-stay   keep running after the capture instead of quitting\n"
            "  --open-sequence <a;b;...>  open these in turn, every --open-every <n> frames (60):\n"
            "                      lab:<key>, example:<menu name> or a path; logs process memory\n"
@@ -2273,6 +2275,24 @@ void Application::serviceEditCapture() {
         return;
     }
     for (const std::string& what : options_.captureUiOpen) {
+        if (what.starts_with("edit-tab:") && shellFrames_ % 20 == 0 && shellFrames_ > 60) {
+            const std::string want = what.substr(9); // a tab by name, with no demo drags first (a project with no nodes)
+            for (const auto t : {ui::workspace::EditTab::Timeline, ui::workspace::EditTab::Modulation, ui::workspace::EditTab::Audio,
+                                 ui::workspace::EditTab::History, ui::workspace::EditTab::Problems}) {
+                std::string name = ui::workspace::editTabName(t);
+                for (char& c : name) {
+                    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                }
+                if (name == want && edit_->tab() != t) {
+                    edit_->showTab(t);
+                }
+            }
+            continue;
+        }
+        if (what.starts_with("edit-timeline:") && shellFrames_ % 20 == 0 && shellFrames_ > 120) {
+            edit_->showTimelineList(what.substr(14)); // shots, markers or keys
+            continue;
+        }
         if (!what.starts_with("edit-demo:")) {
             continue;
         }

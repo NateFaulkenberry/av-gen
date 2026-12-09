@@ -29,6 +29,8 @@ public:
 
     void draw(Clock::time_point now, double pieceDuration);
     void reset();
+    // Brings one list to the front: "shots", "markers" or "keys" (a capture asks; the tab otherwise remembers its own).
+    void showList(const std::string& name) { wantedList_ = name == "markers" ? 1 : name == "keys" ? 2 : 0; }
 
     [[nodiscard]] const edit::TimelineView& view() const { return view_; }
 
@@ -52,6 +54,7 @@ private:
     edit::TimelineView view_;
     std::vector<std::string> owned_;
     bool refreshedOwned_ = false;
+    int wantedList_ = -1;
     double playhead_ = 0.0;
     double duration_ = 0.0;
 
