@@ -11,6 +11,7 @@
 //   - the Save / Discard card through a test-only flip of the lifecycle switch (the default stays off).
 
 #include "ui/workspace/create_decision_logic.hpp"
+#include "support/destructive_probe.hpp"
 #include "ui/workspace/create_logic.hpp"
 #include "ui/workspace/create_thread_logic.hpp"
 
@@ -126,6 +127,7 @@ struct Rig {
         api::SessionOptions o = ai::studioSessionOptions();
         o.permissions.readRoots = {dir};
         o.permissions.writeRoots = {dir};
+        o.extraTools.push_back(testsupport::destructiveProbeTool()); // ADR-2431: no catalogue tool is destructive and not undoable
         return o;
     }
     double param(const char* path) { return static_cast<double>(engine.params().find(path)->baseComponent(0)); }
@@ -301,9 +303,9 @@ TEST_CASE("Create end to end: a decision is raised, the card is in the thread, t
           "and a reopened project's thread shows the closed decision",
           "[ui][decisions][integration]") {
     Rig r("decide");
-    r.rig.script({fake::Turn{"Removing it.", {fake::Call{"c1", "audio.remove_stem", json{{"key", "drums"}}}}},
+    r.rig.script({fake::Turn{"Removing it.", {fake::Call{"c1", "test.discard_work", json::object()}}},
                   fake::Turn{"Dealt with."}});
-    REQUIRE(r.model.submit("remove the drums stem", r.now));
+    REQUIRE(r.model.submit("discard the work", r.now));
     const auto task = r.model.log().newest()->task;
     REQUIRE(r.until(task, ai::TaskState::Held));
 
@@ -359,7 +361,7 @@ TEST_CASE("Create end to end: a decision is raised, the card is in the thread, t
         CHECK(read->decisions[0].iteration == "s-c1/" + task->id());
         CHECK(read->decisions[0].answer == "no");
         CHECK(read->decisions[0].answeredBy == "person");
-        CHECK(read->decisions[0].tool == "audio.remove_stem");
+        CHECK(read->decisions[0].tool == "test.discard_work");
         CHECK(read->report.skipped() == 0);
     }
 
@@ -496,9 +498,9 @@ TEST_CASE("Create end to end: Stop from a hold keeps what was done, or undoes it
 
 TEST_CASE("Stop while a decision is open is recorded as stopped, and the thread says so", "[ui][decisions][integration]") {
     Rig r("stopdecision");
-    r.rig.script({fake::Turn{"Removing it.", {fake::Call{"c1", "audio.remove_stem", json{{"key", "drums"}}}}},
+    r.rig.script({fake::Turn{"Removing it.", {fake::Call{"c1", "test.discard_work", json::object()}}},
                   fake::Turn{"Dealt with."}});
-    REQUIRE(r.model.submit("remove the drums stem", r.now));
+    REQUIRE(r.model.submit("discard the work", r.now));
     const auto task = r.model.log().newest()->task;
     REQUIRE(r.until(task, ai::TaskState::Held));
     REQUIRE(r.plane.stopCurrentTask(true));
