@@ -420,7 +420,7 @@ TEST_CASE("E-14 effects: an effect added in Edit has the routes Advanced's Add g
         const ed::EffectPatch add = ed::addEffectPatch(ed::parseEffects(r.content()), owner, kind);
         REQUIRE(add.error.empty());
         REQUIRE(add.id == *id);
-        REQUIRE(r.patch(add.label, add.ops).ok);
+        REQUIRE(r.editor.patch(us::Gate::ok(), add.label, add.ops, {add.id}).ok); // what Edit's Add sends
         std::vector<std::pair<std::string, std::string>> edit;
         for (const params::ModRoute& m : r.engine.modulator().routes()) {
             if (m.target.starts_with("fx/" + add.id + "/")) {
@@ -438,6 +438,48 @@ TEST_CASE("E-14 effects: an effect added in Edit has the routes Advanced's Add g
         }
     }
     CHECK(withRoutes >= 1);
+}
+
+namespace {
+std::vector<std::string> routeList(app::Engine& e) {
+    std::vector<std::string> out;
+    for (const params::ModRoute& m : e.modulator().routes()) {
+        out.push_back(m.source + " -> " + m.target);
+    }
+    return out;
+}
+} // namespace
+
+TEST_CASE("E-14 effects: a patch that names no routes attaches none, and a remove undone and redone leaves the routes as they were", "[ui][edit][effects][adr2462]") {
+    Rig r("effects_noroutes");
+    const world::EffectOwner owner = world::EffectOwner::world();
+    world::EffectKind kind = world::effectKindsFor(world::EffectTarget::World).front();
+    for (const world::EffectKind k : world::effectKindsFor(world::EffectTarget::World)) {
+        if (k == world::EffectKind::Aurora) {
+            kind = k;
+        }
+    }
+    const auto routes0 = routeList(r.engine);
+    // no flag: the block is written and nothing else (the path a restore or an agent takes)
+    const ed::EffectPatch plain = ed::addEffectPatch(ed::parseEffects(r.content()), owner, kind);
+    REQUIRE(r.patch(plain.label, plain.ops).ok);
+    CHECK(routeList(r.engine) == routes0);
+    r.undo();
+    // with Edit's flag the routes come, in the same entry
+    const ed::EffectPatch add = ed::addEffectPatch(ed::parseEffects(r.content()), owner, kind);
+    REQUIRE(r.editor.patch(us::Gate::ok(), add.label, add.ops, {add.id}).ok);
+    const auto withRoutes = routeList(r.engine);
+    CHECK(withRoutes.size() > routes0.size());
+    // remove it, undo, redo: the route list is the same each way, with no duplicates
+    const ed::EffectPatch gone = ed::removeEffectPatch(ed::parseEffects(r.content()), add.id);
+    REQUIRE(r.patch(gone.label, gone.ops).ok);
+    const auto afterRemove = routeList(r.engine);
+    r.undo();
+    CHECK(routeList(r.engine) == withRoutes);
+    r.redo();
+    CHECK(routeList(r.engine) == afterRemove);
+    r.undo();
+    CHECK(routeList(r.engine) == withRoutes);
 }
 
 TEST_CASE("E-14 effects: a light's own stack is separate from the World's", "[ui][edit][effects][adr2462]") {

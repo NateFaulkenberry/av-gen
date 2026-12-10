@@ -562,6 +562,7 @@ Edit the scene by applying an RFC 6902 JSON Patch to its document (document.get 
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
+| `defaultRoutesFor` | array of string |  |  | project patches that add effects: the ids that also get the type's default audio routes, as the Effects panel's Add gives them, in this same call. Off unless named; an effect that already has routes is left alone |
 | `document` | string, one of `scene`, `project` | yes |  | scene (RFC 6902 against its document) or project (against the project document, patchable blocks only) |
 | `dryRun` | boolean |  |  | Check and predict, change nothing |
 | `patch` | array of object | yes |  | RFC 6902 operations, applied in order |

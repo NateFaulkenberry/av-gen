@@ -3722,23 +3722,7 @@ Result<void> Engine::applyProjectBlock(std::string_view key, const nlohmann::jso
             }
             list.push_back(std::move(*one));
         }
-        // ADR-2462: an effect this block adds comes with the type's default audio routes, exactly as the Effects panel's
-        // "+ Add Effect" gives it (`addDefaultEffectRoutes`, the one path), so an effect added from Edit is not dead to the
-        // music. An id the project already had keeps whatever routes it has (the call leaves an automated effect alone).
-        std::vector<std::string> fresh;
-        for (const world::EffectInstance& e : list) {
-            if (world::findEffect(effects_, e.id) == effects_.size()) {
-                fresh.push_back(e.id);
-            }
-        }
-        auto set = setEffects(std::move(list));
-        if (!set) {
-            return set;
-        }
-        for (const std::string& id : fresh) {
-            addDefaultEffectRoutes(id);
-        }
-        return set;
+        return setEffects(std::move(list));
     }
     if (key == "sources") {
         auto changed = setSourcesDocument(*this, value.is_null() ? nlohmann::json::array() : value);

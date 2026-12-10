@@ -42,10 +42,12 @@ listed only `camera/` parameter rows, so the jump landed on nothing.
 - **Every pointer routed to Edit or Render lands on a drawn row.** `landing_logic` is one table of the pointers each section
   draws rows for, kept beside the logic the drawing takes its rows from; a test sweeps one concrete pointer per rule of the
   table through it. A new rule whose section draws nothing for its pointer fails the build's tests.
-- **An added effect comes with its default audio routes.** Applying the `effects` block calls `Engine::addDefaultEffectRoutes`,
-  the same function the Effects panel's "+ Add Effect" calls, for every id the block adds (an effect already in the project
-  keeps the routes it has). The routes ride in the same patch, so the effect and its routes are one history entry and one
-  undo. This holds for any client's project patch, not only Edit's.
+- **An effect added in Edit comes with its default audio routes, when Edit asks.** `document.patch {project}` takes an
+  optional `defaultRoutesFor: [effect ids]`, off unless named. Edit's Add sends the new id; the call then runs
+  `Engine::addDefaultEffectRoutes`, the same function the Effects panel's "+ Add Effect" calls, inside the same
+  transaction, so the effect and its routes are one history entry and one undo. Applying the `effects` block itself attaches
+  nothing: a rollback, an undo or redo, a restore, or an agent that writes `effects` and `routes` together never gets
+  routes on top of the ones it brings (a test removes an effect, undoes and redoes it, and the route list is identical).
 - **Refusals.** Every write is gated by `transaction.begin` and `document.patch`, so during a show the controls are drawn
   disabled with the catalogue's reason.
 

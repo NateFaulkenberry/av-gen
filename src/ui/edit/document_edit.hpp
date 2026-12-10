@@ -23,6 +23,7 @@
 
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace avgen::ui::edit {
 
@@ -40,7 +41,10 @@ public:
     explicit DocumentEditor(session::SessionClient& client) : client_(&client) {}
 
     // `ops` is an RFC 6902 patch against `document.get {project}`. One entry labelled `label`.
-    EditOutcome patch(const session::Gate& gate, const std::string& label, nlohmann::json ops);
+    // `defaultRoutesFor`: effect ids a project patch adds that also get the type's default audio routes in the same call (an
+    // effect added from Edit); empty for every other patch.
+    EditOutcome patch(const session::Gate& gate, const std::string& label, nlohmann::json ops,
+                      const std::vector<std::string>& defaultRoutesFor = {});
     // One rebind tool, deferred. False (and `say` set) when the gate refuses; `onDone` runs on the UI thread.
     bool single(const session::Gate& gate, const std::string& label, const session::ToolId& tool, nlohmann::json args,
                 std::function<void(const EditOutcome&)> onDone);

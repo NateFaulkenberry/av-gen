@@ -30,7 +30,8 @@ EditOutcome DocumentEditor::failed(const std::string& label, const std::optional
     return out;
 }
 
-EditOutcome DocumentEditor::patch(const session::Gate& gate, const std::string& label, json ops) {
+EditOutcome DocumentEditor::patch(const session::Gate& gate, const std::string& label, json ops,
+                                  const std::vector<std::string>& defaultRoutesFor) {
     if (!gate.enabled()) {
         return refused(label, gate);
     }
@@ -41,8 +42,11 @@ EditOutcome DocumentEditor::patch(const session::Gate& gate, const std::string& 
     session::CallSpec spec;
     spec.route = session::Route::Inline;
     spec.transaction = g.transactionId();
-    const session::CallHandle h = client_->call(
-        tool::document_patch, json{{"document", "project"}, {"patch", std::move(ops)}}, std::move(spec));
+    json args{{"document", "project"}, {"patch", std::move(ops)}};
+    if (!defaultRoutesFor.empty()) {
+        args["defaultRoutesFor"] = defaultRoutesFor;
+    }
+    const session::CallHandle h = client_->call(tool::document_patch, std::move(args), std::move(spec));
     if (!h.result().success) {
         (void)g.cancel();
         return failed(label, h.result().error);

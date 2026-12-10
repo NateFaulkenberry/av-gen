@@ -1074,6 +1074,15 @@ ToolResult patchProject(const json& args, ai::ToolContext& ctx) {
         return invalidPatch(fmt::format("the engine refuses the patched project: {}", r.error().message), "", nullptr,
                             "the blocks this call touched were put back; nothing was changed");
     }
+    // ADR-2462: "+ Add Effect" from Edit. Only when the request names them, so the generic path (a restore, an agent that writes
+    // `effects` and `routes` together, a rollback) never gets routes on top of the ones it brings.
+    if (const auto it = args.find("defaultRoutesFor"); it != args.end() && it->is_array()) {
+        for (const json& id : *it) {
+            if (id.is_string()) {
+                engine.addDefaultEffectRoutes(id.get<std::string>());
+            }
+        }
+    }
     engine.bumpProjectRevision();
     for (const json& b : blocks) {
         ctx.changes().note("project/" + b.at("key").get<std::string>(), "replace");
@@ -1303,7 +1312,11 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
                                                                 {"value", anything("add/replace/test: the value")}},
                                                                {"op", "path"}, true),
                                                 "RFC 6902 operations, applied in order", 1, 256)},
-                        {"dryRun", schema::boolean("Check and predict, change nothing")}},
+                        {"dryRun", schema::boolean("Check and predict, change nothing")},
+                        {"defaultRoutesFor", schema::array(schema::string("effect id"),
+                                                           "project patches that add effects: the ids that also get the type's default "
+                                                           "audio routes, as the Effects panel's Add gives them, in this same call. "
+                                                           "Off unless named; an effect that already has routes is left alone")}},
                        {"document", "patch"}),
         patchAnnotations,
         schema::object({{"dryRun", schema::boolean("This was a dry run")},
