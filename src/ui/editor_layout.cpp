@@ -84,13 +84,8 @@ constexpr std::array<EditorPanel, 20> kPanels{{
      "Diagnostics and the isolation arms. Nothing in Studio shows where a frame's time goes."},
     {"Analysis", "Analysis", DockRegion::Bottom, true, "bands, spectrum, onsets and the waveform",
      "The Sonic section and the full spectrum and onset views. Edit shows only meters."},
-    // ADR-1025: live Sonic input -- the audio and MIDI pickers, receiving lights, enable, AA, sensitivity and
-    // smoothing. Closed by default: an editor that is not being played shows nothing new.
-    {"Live", "Live", DockRegion::Right, false,
-     "live Sonic input: pick the synth's audio input and the MIDI keyboard, and play",
-     "Live input, projection and the performer's controls, until Perform and Show setup pass Phase F acceptance."},
     // ADR-1704: MIDI performance mapping. Along the bottom beside Modulation, because its assignments are a wide table
-    // and what they drive is the modulation; closed by default, like Live.
+    // and what they drive is the modulation; closed by default.
     {"MIDI", "MIDI", DockRegion::Bottom, false,
      "MIDI Learn, the assignments (defaults, scene and project), a live monitor and the devices",
      "MIDI Learn and the assignment tables (defaults, scene and project). Perform shows only a monitor."},

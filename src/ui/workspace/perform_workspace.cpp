@@ -357,6 +357,9 @@ void PerformWorkspace::drawMonitor() {
     toned(v.osc.tone, v.osc.text);
     toned(v.audio.tone, v.audio.text);
     muted(v.latency, false);
+    if (!v.analysis.empty()) {
+        muted(v.analysis, false);
+    }
 }
 
 void PerformWorkspace::drawSetList() {
@@ -484,6 +487,12 @@ void PerformWorkspace::drawControls() {
         }
         ImGui::EndDisabled();
         ImGui::PopID();
+    }
+    if (ImGui::SmallButton("Reset all")) {
+        controls_.resetAll();
+    }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+        ImGui::SetTooltip("Every control above back to its default (gain 0 dB, smoothing 1x, the response at neutral).");
     }
     ImGui::Spacing();
     // F-10: one line about the assistant. No button: it resumes from Create, after Perform.

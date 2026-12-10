@@ -289,16 +289,17 @@ TEST_CASE("every surviving Advanced panel says why it stays", "[ui][layout][adva
 
 TEST_CASE("the panels the new workspaces made redundant are gone from the registry", "[ui][layout][advanced]") {
     // G-1: AI Assistant (Create), Assets (Inspect > Assets) and the docked Settings (the shell's Settings window).
-    for (const char* retired : {"AI", "Assets", "Settings"}) {
+    // G-5: Live (Perform and Show setup).
+    for (const char* retired : {"AI", "Assets", "Settings", "Live"}) {
         INFO(retired);
         CHECK(findEditorPanel(retired) == nullptr);
     }
     // And nothing else went: the owner's rule is that only the panels the overhaul made redundant are retired.
     for (const char* kept : {"World Builder", "Edit", "World", "Parameters", "Composition", "Sequence", "Render",
                              "Auto-director", "Cameras", "Environment", "Lights", "Control", "Performance", "Analysis",
-                             "Live", "MIDI", "Modulation", "Graph", "Help", "Director"}) {
+                             "MIDI", "Modulation", "Graph", "Help", "Director"}) {
         INFO(kept);
         CHECK(findEditorPanel(kept) != nullptr);
     }
-    CHECK(editorPanels().size() == 20);
+    CHECK(editorPanels().size() == 19);
 }

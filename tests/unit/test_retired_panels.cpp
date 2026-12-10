@@ -1,5 +1,5 @@
 // ADR-2398 (G-1, G-7): a retired panel leaves nothing behind. The symbols and files of the panels the overhaul made
-// redundant (AI Assistant, Assets, the docked Settings) are searched for in the source tree; a hit is a shim, a
+// redundant (AI Assistant, Assets, the docked Settings, Live) are searched for in the source tree; a hit is a shim, a
 // dead include or a caller that was missed. The needles are built from pieces so that this file does not find itself.
 
 #include <catch2/catch_test_macros.hpp>
@@ -22,7 +22,7 @@ std::string read(const std::filesystem::path& path) {
 TEST_CASE("The retired panels' files and symbols are gone from the tree", "[ui][layout][retired]") {
     const std::filesystem::path root = AVGEN_SOURCE_DIR;
     for (const char* gone : {"src/ui/ai_panel.cpp", "src/ui/ai_panel.hpp", "src/app/asset_browser.cpp",
-                             "src/app/asset_browser.hpp", "tests/unit/test_asset_browser.cpp"}) {
+                             "src/app/asset_browser.hpp", "tests/unit/test_asset_browser.cpp", "src/ui/live_panel.cpp"}) {
         INFO(gone);
         CHECK_FALSE(std::filesystem::exists(root / gone));
     }
@@ -33,6 +33,10 @@ TEST_CASE("The retired panels' files and symbols are gone from the tree", "[ui][
         std::string("panel_->") + "ai.",      std::string("slot(\"Set") + "tings\")",
         // ADR-2418 (F-12): the UI's interim show-tier table is gone; the catalogue's `liveShow` is the one source.
         std::string("live_") + "overlay",     std::string("kLiveTier") + "ByName", std::string("LiveTier") + "Row",
+        // ADR-2464 (G-5): the Live panel. Perform (performer controls, monitor, set list) and Show setup replace it.
+        std::string("draw") + "Live(",        std::string("live_") + "panel.cpp",   std::string("liveScene") + "Current",
+        std::string("onLive") + "Scene",      std::string("liveScene") + "Families", std::string("panel(\"") + "Live\"",
+        std::string("slot(\"") + "Live\")",
         std::string("gatedDuring") + "Show",  std::string("liveOverlay") + "(",     std::string("liveTier") + "Why(",
     };
     int files = 0;

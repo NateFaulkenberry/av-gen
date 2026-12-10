@@ -891,6 +891,11 @@ TEST_CASE("The monitor shows MIDI, OSC and audio-in activity and how long since"
     CHECK(v.audio.text == "audio in BlackHole 16ch, -18 dBFS");
     CHECK(v.audio.tone == st::Tone::Good);
     CHECK(v.latency == "latency 23 ms audio, 4 ms MIDI");
+    CHECK(v.analysis.empty()); // no analysed frames yet
+    in.live.timbreMicros = 118.4;
+    in.live.audioFrames = 5400;
+    m.update(in, 1.0);
+    CHECK(m.view().analysis == "analysis 118 us a frame, 5400 frames");
 
     // OSC arrives at t=2; read at t=2.2: "last 0.2 s", active tone. At t=5 it has gone quiet.
     in.live.oscMessages = 7;
@@ -971,6 +976,32 @@ TEST_CASE("The performer controls' ranges are the legacy Live panel's", "[ui][pe
     CHECK(std::string(st::kNotUndoneLabel) == "live input: not undone");
     for (std::size_t i = 0; i < st::kPerformerControls; ++i) {
         CHECK(static_cast<std::size_t>(st::performerControlAt(i)) == i);
+    }
+}
+
+TEST_CASE("The performer controls carry Transients, Sustain and a reset (the Live panel's Response block)",
+          "[ui][perform][g5][adr2464]") {
+    using C = st::PerformerControl;
+    CHECK(st::kPerformerControls == 7);
+    CHECK(std::string(st::performerSpec(C::Transients).path) == "sonic/response/transient");
+    CHECK(std::string(st::performerSpec(C::Sustain).path) == "sonic/response/sustain");
+    for (const C c : {C::Transients, C::Sustain}) {
+        CHECK(st::performerSpec(c).lo == 0.0);
+        CHECK(st::performerSpec(c).hi == 1.0);
+        CHECK(st::performerSpec(c).def == 0.5);
+    }
+    FakePort port;
+    for (std::size_t i = 0; i < st::kPerformerControls; ++i) {
+        port.values[st::performerControlAt(i)] = 0.9;
+    }
+    st::PerformerControls controls(port);
+    CHECK(controls.set(C::Transients, 0.2));
+    CHECK(controls.set(C::Sustain, 0.0));
+    CHECK(port.values[C::Transients] == Approx(0.2));
+    controls.resetAll(); // the panel's Reset all
+    CHECK(port.resets.size() == st::kPerformerControls); // all seven, one call each
+    for (const C c : {C::Transients, C::Sustain, C::Sensitivity, C::Gain}) {
+        CHECK(std::count(port.resets.begin(), port.resets.end(), c) == 1);
     }
 }
 
