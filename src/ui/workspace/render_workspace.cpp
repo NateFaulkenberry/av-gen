@@ -541,15 +541,6 @@ void RenderWorkspace::drawSettings() {
     ImGui::Dummy(ImVec2(0.0f, 4.0f));
     ImGui::Separator();
     drawProjectRows(f);
-    label("Path trace");
-    muted("Advanced > Render", false);
-    ImGui::SameLine();
-    if (ImGui::SmallButton("Open") && host.openAdvancedRender) {
-        host.openAdvancedRender();
-    }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("A pure path trace is not a job, so it is started from the Render panel in Advanced.");
-    }
 
     ImGui::Dummy(ImVec2(0.0f, 6.0f));
     const session::Gate gate = store_->availability.gate(session::tool::render_start);

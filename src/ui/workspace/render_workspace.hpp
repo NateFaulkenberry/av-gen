@@ -9,12 +9,11 @@
 //   │ Renderer [Raster|Hybrid]        ││ ✓ You: capture  done                   ││                                       │
 //   │ Camera · tier · pre-roll        ││ ✗ You: render failed: <message>        ││                                       │
 //   │ Codec · quality · supersample · AOVs│└──────────────────────────────────────┘└───────────────────────────────────────┘
-//   │ Path trace: Advanced > Render   │
 //   │ [Render] [Add to queue] [Run]   │
 //   └─────────────────────────────────┘
 //
 // It starts renders only through the operator session's `render.start` (Raster and Hybrid; a pure path trace is not a
-// job, so it stays in Advanced > Render, Q2), lists the one jobs list from the store, cancels the operator session's
+// job, and the owner accepted Hybrid in its place, Q2), lists the one jobs list from the store, cancels the operator session's
 // own jobs with `job.cancel`, and lists the project's outputs from `output.list`. The queue is the UI's until U-15:
 // an entry is submitted when nothing this session rendered is unfinished. Codec, quality, supersample and AOVs are the
 // project's: they are edited here, each one `document.patch {project}` and one history entry (ADR-2462).
@@ -53,7 +52,6 @@ struct RenderHost {
     std::function<ProjectRenderFacts()> facts;
     std::function<std::vector<std::string>()> cameraNames; // the authored cameras
     std::function<void(const std::filesystem::path& file)> reveal;
-    std::function<void()> openAdvancedRender; // Advanced > Render: the path trace (a pure path trace is not a job)
     // The video codecs this machine can produce for the project's backend (the encoder the render would use).
     std::function<std::vector<std::string>()> codecs;
     // Review: opens Create's compare viewer on the pair.

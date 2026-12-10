@@ -3,8 +3,8 @@
 // The Render workspace's decisions, without a window (ADR-2398; plan E-11, E.3).
 //
 //   - THE FORM. A `RenderForm` is what the person has set; `buildStartRequest` turns it into `render.start`'s arguments
-//     or says in a sentence what is wrong. Raster and Hybrid only: a pure path trace is not a job (Q2), so it stays in
-//     Advanced > Render and the form never produces one. Nothing the form leaves unset is sent: the width, height, fps
+//     or says in a sentence what is wrong. Raster and Hybrid only: Hybrid is the owner's replacement for the pure path
+//     trace (Q2), which the editor no longer starts (`avgen --pathtrace` still does). Nothing the form leaves unset is sent: the width, height, fps
 //     and tier a person did not change are the project's.
 //   - THE QUEUE. The engine has no held submit (U-15), so the UI sequences it: an entry is submitted when nothing this
 //     session rendered is still unfinished, in the order added. `queueDue` is that decision.

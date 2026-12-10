@@ -584,12 +584,8 @@ TEST_CASE("The viewport stops drawing the world during an offline render", "[ren
         CHECK(viewportPolicyFor(RenderActivity::Interactive, false).drawWorld);
     }
 
-    SECTION("a render suspends it, and a trace does too") {
-        // The trace is CPU-only, so it is tempting to leave the viewport alone during one. It is
-        // still wrong: the tracer takes every core it is given, and the world's per-frame CPU work
-        // is the largest thing competing with it.
+    SECTION("a render suspends it") {
         CHECK_FALSE(viewportPolicyFor(RenderActivity::OfflineRaster, true).drawWorld);
-        CHECK_FALSE(viewportPolicyFor(RenderActivity::OfflinePathTrace, true).drawWorld);
     }
 
     SECTION("THE CONTROL: with the setting off, a render changes nothing") {
@@ -597,14 +593,12 @@ TEST_CASE("The viewport stops drawing the world during an offline render", "[ren
         // proves it is still reachable. Without it, a policy that suspended unconditionally would
         // pass every assertion above.
         CHECK(viewportPolicyFor(RenderActivity::OfflineRaster, false).drawWorld);
-        CHECK(viewportPolicyFor(RenderActivity::OfflinePathTrace, false).drawWorld);
     }
 
     SECTION("the interface is drawn in every case there is") {
         // Progress and Cancel live in it. A render nobody can stop is a worse failure than a
         // viewport that costs too much.
-        for (const RenderActivity a : {RenderActivity::Interactive, RenderActivity::OfflineRaster,
-                                       RenderActivity::OfflinePathTrace}) {
+        for (const RenderActivity a : {RenderActivity::Interactive, RenderActivity::OfflineRaster}) {
             for (const bool suspend : {false, true}) {
                 INFO(avgen::app::renderActivityName(a) << ", suspend=" << suspend);
                 CHECK(viewportPolicyFor(a, suspend).drawUi);
@@ -615,6 +609,5 @@ TEST_CASE("The viewport stops drawing the world during an offline render", "[ren
     SECTION("the state names do not reuse the word ADR-351 spent") {
         CHECK(std::string_view(avgen::app::renderActivityName(RenderActivity::Interactive)) == "interactive");
         CHECK(std::string_view(avgen::app::renderActivityName(RenderActivity::OfflineRaster)) == "offline render");
-        CHECK(std::string_view(avgen::app::renderActivityName(RenderActivity::OfflinePathTrace)) == "path trace");
     }
 }

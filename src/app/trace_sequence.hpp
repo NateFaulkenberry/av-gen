@@ -57,7 +57,7 @@ struct TraceSequenceRequest {
 
 // The translation from what a person has set to what the job takes, as a pure function.
 //
-// It is a free function and not three lines inside `Application::startPathTraceFromUi` for the
+// It is a free function and not three lines inside a button's handler for the
 // reason ADR-350 keeps teaching: the decision a UI makes is the part that goes wrong, and a
 // decision only reachable by clicking is a decision no test can see. What it decides is which
 // output kind the path names -- a `.mov` is a movie, anything else is a folder of EXRs -- and that
