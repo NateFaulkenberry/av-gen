@@ -384,7 +384,8 @@ std::string usageText() {
            "                      tab-buried panel can be photographed; last named ends up on top\n"
            "  --capture-ui-open <a,b>  open Studio surfaces first: settings:<section> (general,\n"
            "                      rendering, claude, advanced), account-menu, sign-in:<label>,\n"
-           "                      edit-demo:<tab> (two real drags in Edit, then that bottom tab:\n"
+           "                      edit-demo:<tab>[:<n>] (n real drags in Edit, two if absent, with the\n"
+           "                      mouse-down time logged; then that bottom tab:\n"
            "                      timeline, modulation, audio, history, problems),\n"
            "                      edit-tab:<tab> (that bottom tab, no drags), edit-view:film (the\n"
            "                      film camera in the viewport),\n"
@@ -2354,10 +2355,16 @@ bool Application::stepEditGestures(int drags, std::string& say) {
             store_->select({ui::SelectionRef{ui::SelectionRef::Kind::Node, model.tree().node(i).name}});
             return true;
         }
-        if (edit_->firstRowPath(editDemoDrag_).empty()) {
+        // The rows the inspector drew, reused in turn when more drags are asked for than it has rows (the hitch run).
+        const int rowCount = static_cast<int>(edit_->rowsDrawn());
+        if (rowCount == 0) {
             return true;
         }
-        editDemoPath_ = edit_->firstRowPath(editDemoDrag_);
+        const int rowAt = editDemoDrag_ % rowCount;
+        editDemoPath_ = edit_->firstRowPath(rowAt);
+        if (editDemoPath_.empty()) {
+            return true;
+        }
         const ui::kit::RowFacts* facts = edit_->reader().facts(editDemoPath_);
         if (facts == nullptr || facts->base.empty()) {
             return true;
@@ -2365,7 +2372,10 @@ bool Application::stepEditGestures(int drags, std::string& say) {
         editDemoBase_ = facts->base;
         editDemoBefore_ = edits_.history().undoSize();
         const ui::session::Gate gate = ui::kit::rowEditGate(store_->availability);
-        if (!g.press(gate, "Set " + facts->label, editDemoPath_, editDemoBase_, now)) {
+        const bool pressed = g.press(gate, "Set " + facts->label, editDemoPath_, editDemoBase_, now);
+        // Mouse-down as the person feels it: the press through the row gesture and the session, on the UI thread.
+        editDemoPressMs_.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - now).count());
+        if (!pressed) {
             say = "the drag was refused: " + (g.notice(now) != nullptr ? *g.notice(now) : std::string("no reason given"));
             editDemoDrag_ = drags;
             return false;
@@ -2405,6 +2415,13 @@ bool Application::stepEditGestures(int drags, std::string& say) {
         ++editDemoDrag_;
         editDemoStage_ = 0;
         editDemoFrames_ = 0;
+        if (editDemoDrag_ >= drags && !editDemoPressMs_.empty()) {
+            std::vector<double> sorted = editDemoPressMs_;
+            std::sort(sorted.begin(), sorted.end());
+            const auto at = [&](double q) { return sorted[static_cast<std::size_t>(q * static_cast<double>(sorted.size() - 1) + 0.5)]; };
+            log::info("edit-demo: mouse-down over {} gestures: p50 {:.3f} ms, p95 {:.3f} ms, max {:.3f} ms", sorted.size(), at(0.5),
+                      at(0.95), sorted.back());
+        }
         return editDemoDrag_ < drags;
     }
     }
@@ -2487,9 +2504,15 @@ void Application::serviceEditCapture() {
         if (!what.starts_with("edit-demo:")) {
             continue;
         }
-        const std::string tab = what.substr(10);
+        // `edit-demo:<tab>[:<drags>]`: two drags unless a count is given (the mouse-down measurement asks for 25).
+        std::string tab = what.substr(10);
+        int drags = 2;
+        if (const std::size_t colon = tab.find(':'); colon != std::string::npos) {
+            drags = std::max(1, std::atoi(tab.c_str() + colon + 1));
+            tab.resize(colon);
+        }
         std::string say;
-        const bool more = stepEditGestures(2, say);
+        const bool more = stepEditGestures(drags, say);
         if (!say.empty()) {
             log::info("edit-demo: {}", say);
         }
