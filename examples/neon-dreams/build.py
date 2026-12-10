@@ -8,8 +8,9 @@
 assets/audio/stems/sabertooth), the first build of a fresh checkout writes the film's own -nd cast (it used to fall back
 to the stock clips silently) and stops if those files are missing, --project DIR writes a project that can live outside
 the repository (nd_project.py: a rebuild keeps its authored layer), and the named views and ranges (views.json) are
-checked against the baked camera and copied beside the project. art/population.json's `crowd` block (crowd_plan.py) is
-data for the crowd navigation system; nothing here reads it.
+checked against the baked camera and copied beside the project. The audience in front of the stage is navigated
+(nd_crowd.py: the crowd block, the stage's fence, arrivals timed from the Garden) and the air is a moonlit height
+layer (nd_air.py); --no-crowd and --no-haze build without them.
 
 Reads art/layout.json (instances of the kit in examples/neon-dreams/meshes, lights, inhabitants, beams, vehicles, the
 journey's waypoints) and art/cloud_design.json (lobe masses, far towers, the 16 glows, the sea, the moon), both in the
@@ -49,6 +50,8 @@ import nd_fireworks as NFW  # noqa: E402  (iteration 14, owner msg 206: firework
 import nd_band as NB  # noqa: E402  (iteration 12, owner msg 149: the band, its spots and beams)
 import nd_camera as NCAM  # noqa: E402  (iteration 13, owner msg 178: the journey camera baked C2-smooth)
 import nd_project as NP  # noqa: E402  (115 Stage B, D4: the generated and authored layers of a project)
+import nd_air as NA  # noqa: E402  (115 Stage D: the moonlit height-layer haze)
+import nd_crowd as NCR  # noqa: E402  (115 Stage D: the navigated audience)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))   # the repository
@@ -648,6 +651,9 @@ ENGINE_FLIGHTS = [
      "t0": 29.6, "td": 35.9, "alt": 9.0},
 ]
 SEQUENCE_ACTORS = []
+CROWD_REPORT = {}    # 115 Stage D: nd_crowd's report (written beside the scene as <name>.crowd_check.json)
+NO_HAZE = False
+NO_CROWD = False
 
 
 def spot_place(ref):
@@ -1570,10 +1576,10 @@ def scene_doc(state="uv", sky_map=None):
         "fogSkyBeyond": 40000.0,   # ADR-2108: the moon (a mesh 60 km out) is sky, not fogged
         # iteration 7 (art round 4, request 7): aerial perspective on the meshes -- the Condensery at 1.4 km, Highwater
         # at 2.2 km and the Long Arc at 22 km drew at full contrast beside cloud that fades with its hazeDistance. The
-        # scene's own air (ADR-705), thin, with no in-scatter of its own (the cloud pass owns the visible air)
+        # scene's own air (ADR-705), thin, with no in-scatter of its own (the cloud pass owns the visible air).
+        # 115 Stage D: nd_air replaces it with the moonlit height layer (its upper density is this one), below
         "volumeDensity": AIR["density"], "volumeScattering": AIR["scattering"],
     }
-    env.update(ENV_Q)
     if sky_map:
         env["map"] = sky_map
         env["rotation"] = 0.0
@@ -1582,6 +1588,9 @@ def scene_doc(state="uv", sky_map=None):
               {"name": "skyfill", "type": "directional", "role": "fill", "direction": [0.3, -0.6, 0.4],
                "color": [0.25, 0.15, 0.7], "intensity": 0.08, "castsShadow": False, "volumetric": 0.0}]
     lights += light_nodes(state) + flyer_lights
+    if not NO_HAZE:
+        NA.apply(env, lights)
+    env.update(ENV_Q)
     dense, keys, total, _ = journey()
     doc = {
         "format": "avgen-scene", "version": 1, "name": "neon-dreams",
@@ -1605,7 +1614,14 @@ def scene_doc(state="uv", sky_map=None):
         # iteration 5: the kick ring leaves the Great Lantern's bell (kick stem onsets, feeds.historyOnsets)
         "fields": [AU.kick_ring_field(BELL_POS), NL.isle_ring_field(BELL_POS)],
     }
-    return doc, camera().tracks() + fade_tracks() + alien_tracks + vehicle_tracks
+    tracks = camera().tracks() + fade_tracks() + alien_tracks + vehicle_tracks
+    CROWD_REPORT.clear()
+    if not NO_CROWD and not CROWD_TEST and os.path.exists(POP_PATH):
+        with open(POP_PATH) as f:
+            pop = json.load(f)
+        tracks, rep = NCR.apply(doc, tracks, SEQUENCE_ACTORS, pop, lambda t: camera().at(t))
+        CROWD_REPORT.update(rep)
+    return doc, tracks
 
 
 def reactivity():
@@ -2129,9 +2145,13 @@ def main():
     ap.add_argument("--city-off", action="store_true", help="A/B: iteration 11's city light envelopes off")
     ap.add_argument("--proto-flight", action="store_true", help="add the prototype flight (flyer00) to the cast")
     ap.add_argument("--crowd-test", type=int, default=0, help="capacity probe: N aliens (not the film)")
+    ap.add_argument("--no-haze", action="store_true", help="A/B: the old thin air, no moonlit haze (nd_air)")
+    ap.add_argument("--no-crowd", action="store_true", help="A/B: the audience on its clips, not navigated (nd_crowd)")
     a = ap.parse_args()
     global NO_WISPS, CROWD_TEST, PLUG_FADE, EDGE_AIR
     CROWD_TEST = a.crowd_test
+    globals()["NO_HAZE"] = a.no_haze
+    globals()["NO_CROWD"] = a.no_crowd
     global PROTO_FLIGHT, CITY_OFF
     CITY_OFF = a.city_off
     PROTO_FLIGHT = a.proto_flight
@@ -2222,6 +2242,11 @@ def main():
             json.dump(proj, f, indent=1)
 
     write_outputs(doc, tracks)
+    if CROWD_REPORT:   # 115 Stage D: who is navigated, the boxes' clearance, and how long the lens sees them
+        with open(os.path.join(a.out, a.name + ".crowd_check.json"), "w") as f:
+            json.dump(CROWD_REPORT, f, indent=1)
+        print("crowd:", json.dumps(CROWD_REPORT["members"]), "departures",
+              json.dumps({k: v["at"] for k, v in CROWD_REPORT["departures"].items()}))
     with open(os.path.join(a.out, a.name + ".fx_info.json"), "w") as f:   # it19: the shells' and fly-bys' placement
         json.dump(FW_INFO, f, indent=1, default=lambda o: o.item() if hasattr(o, "item") else str(o))
     views = write_views(a.out, a.name, tracks)
