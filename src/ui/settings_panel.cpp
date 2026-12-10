@@ -198,7 +198,7 @@ void SettingsPanel::drawRendering() {
             "then the fog's detail, motion blur, depth of field and shadow detail, in the order the project "
             "asks for -- and raises it again once the frame has fitted comfortably for a couple of seconds. "
             "It only acts on a frame the GPU, not the interface, is holding up, and it never changes a "
-            "render. Ultra .. Emergency hold one level. The Live panel shows the level in force.");
+            "render. Ultra .. Emergency hold one level. Perform shows the level in force.");
         const bool automatic = !settings->liveQualityPinned.has_value();
         propertyLabel("Target frame rate", "What Auto aims at");
         char target[16];

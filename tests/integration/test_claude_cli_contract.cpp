@@ -398,3 +398,75 @@ TEST_CASE("Contract: Claude Code subagents with inline per-agent MCP servers (C2
         CHECK(countEvents(r, "avgen-art", "call_start") == 0);
     }
 }
+
+// ADR-2452 (C2 Piece 7). Studio's skills plugin on the REAL Claude Code, against the local scripted Messages API: no account,
+// no request leaves the machine (the probe's `real` option is NOT used). Run it explicitly:
+//
+//   ./build/release/tests/avgen_tests "Contract: Studio's skills reach the engine and art agents (C2 Piece 7)"
+//
+// It passes --plugin-dir <the tracked resources/studio-plugin> and names both skills in the two agents' `skills`, exactly as
+// the generated agents.json does, then checks what Claude Code did: the plugin is loaded (init), each delegated agent's request
+// carries both skills' marker lines, and the main thread's own requests carry neither. A control run without the plugin shows
+// the markers appear only because of it.
+TEST_CASE("Contract: Studio's skills reach the engine and art agents (C2 Piece 7)", "[.claude-cli]") {
+    const char* path = std::getenv("PATH");
+    const char* home = std::getenv("HOME");
+    const fs::path claude =
+        app::claude::locateClaude("", path != nullptr ? path : "", home != nullptr ? fs::path(home) : fs::path{}).path;
+    if (claude.empty() || !fs::exists("/usr/bin/python3")) {
+        SKIP("Claude Code or python3 is not installed");
+    }
+    std::error_code ec;
+    const fs::path root = fs::weakly_canonical(fs::temp_directory_path(ec), ec) / ("avgen-claude-skills-" + std::to_string(::getpid()));
+    fs::remove_all(root, ec);
+    fs::create_directories(root, ec);
+    struct RemoveRoot {
+        fs::path path;
+        ~RemoveRoot() {
+            std::error_code e;
+            fs::remove_all(path, e);
+        }
+    } removeRoot{root};
+    const fs::path plugin = fs::path(AVGEN_SOURCE_DIR) / "resources" / "studio-plugin";
+    REQUIRE(fs::exists(plugin / ".claude-plugin" / "plugin.json"));
+
+    const auto markersOf = [](const ProbeRun& r, const std::string& role) {
+        std::set<std::string> out;
+        for (const json& q : r.requests) {
+            if (q.value("role", "") == role && q.contains("skills")) {
+                for (const json& m : q["skills"]) {
+                    out.insert(m.get<std::string>());
+                }
+            }
+        }
+        return out;
+    };
+    const std::set<std::string> both{"AVGEN-SKILL scene-authoring", "AVGEN-SKILL art-handoff"};
+
+    const ProbeRun with = runProbe(claude, root / "with", "parallel", json{{"branch", 1}, {"plugin_dir", plugin.string()}});
+    REQUIRE(with.ran);
+    CHECK(with.summary["exit"] == 0);
+    // The plugin loaded: the init message lists the plugin and the skills.
+    bool pluginListed = false;
+    bool skillsListed = false;
+    for (const json& e : with.summary["events"]) {
+        if (e.value("type", "") == "system" && e.value("sub", "") == "init") {
+            pluginListed = e.contains("plugins") && e["plugins"].dump().find("avgen-studio") != std::string::npos;
+            skillsListed = e.contains("skills") && e["skills"].dump().find("scene-authoring") != std::string::npos;
+        }
+    }
+    CHECK(pluginListed);
+    CHECK(skillsListed);
+    // Each agent's request carries both skills; the main thread's carries neither.
+    CHECK(markersOf(with, "ART") == both);
+    CHECK(markersOf(with, "ENGINE") == both);
+    CHECK(markersOf(with, "MAIN").empty());
+
+    const ProbeRun without = runProbe(claude, root / "without", "parallel", json{{"branch", 1}});
+    REQUIRE(without.ran);
+    CHECK(markersOf(without, "ART").empty());
+    CHECK(markersOf(without, "ENGINE").empty());
+    // A/B: the delegation itself is unchanged.
+    CHECK(countEvents(with, "avgen-art", "call_start") == countEvents(without, "avgen-art", "call_start"));
+    CHECK(countEvents(with, "avgen-engine", "call_start") == countEvents(without, "avgen-engine", "call_start"));
+}

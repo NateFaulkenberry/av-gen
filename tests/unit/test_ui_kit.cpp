@@ -70,7 +70,7 @@ TEST_CASE("No new literal colour bypasses the theme: the allowlist only shrinks"
     // colours become ImGui values, and kit/tokens.cpp is where they are defined.
     const std::map<std::string, int> allowed = {
         {"control_panel.cpp", 52}, {"graph_editor.cpp", 30},
-        {"help_panel.cpp", 1},      {"live_panel.cpp", 13},
+        {"help_panel.cpp", 1},      {"show_setup_sections.cpp", 13},
         {"sequence_panel.cpp", 18}, {"settings_panel.cpp", 4}, {"transport_bar.cpp", 2},
         {"viewport_overlay.cpp", 41}, {"world_builder_panel.cpp", 4}, {"world_edit_panel.cpp", 28},
         {"world_panel.cpp", 3},

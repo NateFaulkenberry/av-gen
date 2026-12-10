@@ -1,5 +1,5 @@
 // ADR-2398 (G-1, G-7): a retired panel leaves nothing behind. The symbols and files of the panels the overhaul made
-// redundant (AI Assistant, Assets, the docked Settings, Parameters, Environment, Lights, Control) are searched for in the source tree; a hit is a shim, a
+// redundant (AI Assistant, Assets, the docked Settings, Parameters, Environment, Lights, Control, Live) are searched for in the source tree; a hit is a shim, a
 // dead include or a caller that was missed. The needles are built from pieces so that this file does not find itself.
 
 #include <catch2/catch_test_macros.hpp>
@@ -26,7 +26,7 @@ TEST_CASE("The retired panels' files and symbols are gone from the tree", "[ui][
                              // ADR-2465 (G-3): Environment, Lights, and what only they used.
                              "src/ui/environment_panel.cpp", "src/ui/environment_panel.hpp", "src/ui/lights_panel.cpp",
                              "src/ui/lights_panel.hpp", "src/ui/lights_panel_logic.cpp", "src/ui/lights_panel_logic.hpp",
-                             "tests/unit/test_lights_panel.cpp"}) {
+                             "tests/unit/test_lights_panel.cpp", "src/ui/live_panel.cpp"}) {
         INFO(gone);
         CHECK_FALSE(std::filesystem::exists(root / gone));
     }
@@ -52,6 +52,10 @@ TEST_CASE("The retired panels' files and symbols are gone from the tree", "[ui][
         std::string("onStartPath") + "Trace",             std::string("onCancelPath") + "Trace",
         std::string("rendererChoice") + "_",              std::string("uiPath") + "Trace_",
         std::string("openAdvanced") + "Render",           std::string("OfflinePath") + "Trace",
+        // ADR-2464 (G-5): the Live panel. Perform (performer controls, monitor, set list) and Show setup replace it.
+        std::string("draw") + "Live(",        std::string("live_") + "panel.cpp",   std::string("liveScene") + "Current",
+        std::string("onLive") + "Scene",      std::string("liveScene") + "Families", std::string("panel(\"") + "Live\"",
+        std::string("slot(\"") + "Live\")",
         std::string("gatedDuring") + "Show",  std::string("liveOverlay") + "(",     std::string("liveTier") + "Why(",
     };
     int files = 0;

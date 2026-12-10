@@ -1,0 +1,36 @@
+#pragma once
+
+// Studio's own skills for its delegated agents (ADR-2452; the C2 plan, Piece 7).
+//
+// `resources/studio-plugin/` is a Claude Code plugin tracked in the repository: a scene-authoring reference and an
+// art-handoff convention sheet. The control plane passes it to the child as `--plugin-dir <resolved>` and names the two
+// skills in the engine and art agents' `skills` field, so Claude Code preloads them into those agents' context. The
+// orchestrator does not preload them.
+//
+// The folder is found at run time from where the app is installed, never from a path written into a tracked file.
+
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace avgen::ai {
+
+// The plugin's name; Claude Code namespaces its skills with it.
+inline constexpr const char* kStudioPluginName = "avgen-studio";
+
+// The skills the engine and art agents preload, as the agent definition names them: "avgen-studio:scene-authoring",
+// "avgen-studio:art-handoff".
+[[nodiscard]] const std::vector<std::string>& studioSkillNames();
+
+// The places the plugin folder can be, in order, for an app whose executable is `executable`: beside it
+// (`<exe dir>/studio-plugin`), in an app bundle (`<exe dir>/../Resources/studio-plugin`), in an install tree
+// (`<exe dir>/../share/avgen/studio-plugin`), and, in a development build only, the source tree's copy.
+[[nodiscard]] std::vector<std::filesystem::path> studioPluginCandidates(const std::filesystem::path& executable);
+
+// The first candidate that is a plugin (it holds `.claude-plugin/plugin.json` and every skill's SKILL.md), absolute and
+// normalised; empty when none is. Not finding it is not an error: the agents then run without the skills.
+[[nodiscard]] std::filesystem::path studioPluginDir(const std::filesystem::path& executable);
+// The same check for one folder.
+[[nodiscard]] bool isStudioPlugin(const std::filesystem::path& dir);
+
+} // namespace avgen::ai

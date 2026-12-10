@@ -86,6 +86,9 @@ struct ClaudeSessionConfig {
     // launch exactly. `maxConcurrentAgents` is CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS.
     std::vector<AgentRole> agents;
     int maxConcurrentAgents = 2;
+    // ADR-2452: Studio's skills plugin folder (absolute; studio_plugin.hpp), passed as `--plugin-dir` only with delegated
+    // roles. Empty: no plugin, and the roles carry no skills.
+    std::filesystem::path pluginDir;
     // Narrows what a role's connection is offered, beside the attach endpoint's own filter (api::AttachOptions::offered).
     std::function<bool(std::string_view role, std::string_view tool)> offered;
     // Fed by the stdout reader with every stream line (before it is queued); null: no delegation bookkeeping.

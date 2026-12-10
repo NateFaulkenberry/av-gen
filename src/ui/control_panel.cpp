@@ -626,10 +626,9 @@ void ControlPanel::drawPanels(app::Engine& engine, const FrameStats& stats) {
         sequence.edits = edits;
         sequence.draw(engine);
     });
-    // Measurement and performer panels: not project edits (Live and MIDI are the performer's controls, A5 O-A5-2).
+    // Measurement and performer panels: not project edits (MIDI is the performer's control, A5 O-A5-2).
     panel("Performance", ImVec2(560, 700), [&] { drawPerformanceDashboard(engine, stats); }, false);
     panel("Analysis", ImVec2(520, 620), [&] { drawAnalysis(engine); }, false);
-    panel("Live", ImVec2(420, 460), [&] { drawLive(engine); }, false);
     panel("MIDI", ImVec2(900, 520), [&] { midi.draw(engine); }, false); // ADR-1704
     panel("Modulation", ImVec2(560, 420), [&] { drawModulation(engine); });
     panel("Graph", ImVec2(900, 560), [&] { drawGraphWindow(engine); });

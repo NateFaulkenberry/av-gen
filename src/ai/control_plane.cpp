@@ -141,6 +141,11 @@ void ControlPlane::setRelay(fs::path executable, std::vector<std::string> argume
     relayArguments_ = std::move(arguments);
 }
 
+void ControlPlane::setStudioPluginDir(fs::path dir) {
+    const std::lock_guard lock(configMutex_);
+    pluginDir_ = std::move(dir);
+}
+
 void ControlPlane::setAgentMayChangeProject(bool allowed) {
     const std::lock_guard lock(configMutex_);
     agentMayChangeProject_ = allowed;
@@ -154,7 +159,7 @@ void ControlPlane::setAgents(AgentPlan plan) {
 
 std::vector<AgentRole> ControlPlane::agentRolesNow() const {
     const std::lock_guard lock(configMutex_);
-    return agentRoles(artLane_->status().available, agentPlan_); // ADR-2419: the art text names Blender only when on
+    return agentRoles(artLane_->status().available, agentPlan_, !pluginDir_.empty()); // ADR-2419: the art text names Blender only when on
 }
 
 void ControlPlane::setLimits(TaskLimits limits) {
@@ -284,7 +289,8 @@ Result<void> ControlPlane::ensureClaude() {
         cfg.relayArguments = relayArguments_;
         cfg.extraEnvironment = setup_.extraEnvironment;
         cfg.offerProjectLifecycle = agentMayChangeProject_;
-        cfg.agents = agentRoles(artLane_->status().available, agentPlan_); // ADR-2419: the art text names Blender only when on
+        cfg.agents = agentRoles(artLane_->status().available, agentPlan_, !pluginDir_.empty()); // ADR-2419: the art text names Blender only when on
+        cfg.pluginDir = pluginDir_;
         cfg.maxConcurrentAgents = agentPlan_.maxConcurrent;
         resume = resume_;
         scratch = scratch_;
@@ -319,7 +325,7 @@ Result<void> ControlPlane::ensureClaude() {
                           old.maxTurns == cfg.maxTurns && old.relayExecutable == cfg.relayExecutable &&
                           old.relayArguments == cfg.relayArguments && old.extraEnvironment == cfg.extraEnvironment &&
                           old.offerProjectLifecycle == cfg.offerProjectLifecycle && old.agents == cfg.agents &&
-                          old.maxConcurrentAgents == cfg.maxConcurrentAgents;
+                          old.maxConcurrentAgents == cfg.maxConcurrentAgents && old.pluginDir == cfg.pluginDir;
         if (same && (resume.empty() || resume == claude_->conversation())) {
             return {};
         }

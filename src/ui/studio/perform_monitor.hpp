@@ -71,6 +71,9 @@ struct MonitorLive {
     // Latency, averaged by the live session (ms); 0 = none measured
     double midiToFrameMs = 0.0;
     double snapshotToFrameMs = 0.0;
+    // The analysis thread's cost: microseconds a frame for the timbre pass, and frames analysed (0 = not live)
+    double timbreMicros = 0.0;
+    std::uint64_t audioFrames = 0;
 };
 
 struct MonitorInputs {
@@ -115,6 +118,7 @@ struct MonitorView {
     std::string droppedText;          // "dropped this show: 0"
     Tone droppedTone = Tone::Good;
     MonitorLine midi, osc, audio;
+    std::string analysis;             // "analysis 120 us a frame, 5400 frames" / "" when audio is closed
     std::string latency;              // "latency 23 ms" / "latency --"
 };
 

@@ -1,0 +1,59 @@
+---
+name: art-handoff
+description: The conventions for handing a 3D asset from the art agent to the engine: Y-up GLB, one root node, plain unique material names, emissive materials, small CPU previews. Read before making or importing a model.
+---
+
+# The art handoff
+
+Marker: AVGEN-SKILL art-handoff
+
+The art agent makes a model in headless Blender and hands it over as a GLB; the engine agent places it. The engine loads
+the file with no conversion, so the file must already be right. These conventions match what the importer does
+(`asset.import` loads the model before it succeeds and reports `import.warnings`; **an export is right when
+`warnings` is empty and the counts are what you made**).
+
+## The file
+
+- A `.glb` into `art/out/<name>.glb` (the Blender prelude defines `AVGEN_OUT`). Source `.blend` files go under
+  `art/src/`.
+- **Y-up, right-handed, metres, scale 1.0.** The loader applies no axis or unit conversion. Blender's glTF exporter does
+  this with its default `+Y Up`. A 2 m tall figure is 2 units tall.
+- **One root node per GLB.** The asset is placed as one scene node (`position`, `rotationDegrees`, uniform `scale`), so
+  parent every part under a single root and apply object transforms. Several unrelated models are several GLBs.
+- Triangles only, with normals pointing out and one UV set. A single-sided mesh wound inside out draws nothing: recalculate
+  normals outside, or make the material double sided. No Draco, no GPU instancing, no unlit extension (a file that requires
+  one does not load). PNG or JPEG textures only.
+- Skinned characters: one skin, at most 256 joints, at most four weights per vertex, animation on the armature only. Object
+  animation and shape keys are dropped.
+
+## Names are addresses
+
+The engine agent finds a part by name, so names must be stable.
+
+- **Node names** become entity names (`import.entityNames`). **Material names** are kept on every entity
+  (`import.materialNames`). Give every material a plain, unique name (`hull_metal`, `window_glass`). Renaming breaks the
+  references to it. Unnamed materials become `material<index>`: avoid that.
+- **Emissive parts.** The engine does not read a name to decide what glows. Emission comes from the material:
+  `emissiveFactor` must be **non-zero** (glTF's default is zero, and a zero factor emits nothing whatever the texture
+  holds; Blender writes (1, 1, 1) with an emission texture) and `KHR_materials_emissive_strength` carries values above 1.
+  By Studio's convention, name a glowing material for what it is with the suffix `_emit` (`lamp_emit`, `eyes_emit`), keep
+  one emitter per material so it can be tuned alone, and say which materials glow in your closing paragraph. The engine
+  agent can then find them in `import.materialNames` and tune them with `material.list` and the node's `emissiveBoost`.
+  Give all of one material's textures the same UV set and sampler.
+
+## Previews
+
+CPU only, small. Studio's prelude sets Cycles on the CPU, at most 32 samples and 512 pixels on the long side, and
+re-applies that after any file load. Write a preview PNG into `AVGEN_PREVIEW` (`art/preview/`). Never switch to the GPU,
+EEVEE or Workbench and never raise the size: the GPU belongs to the show. Keep each Blender run well under two minutes,
+and do not retry a run that was cut off by a show starting: say so.
+
+## The handoff
+
+1. Art agent: export the GLB to `art/out/`, render a preview, then `asset.import` it (the change the person sees and can
+   undo). Read `import.warnings`, `import.bounds`, the counts, `entityNames` and `materialNames`.
+2. Reply with: the file, the imported asset id, the bounds in metres, which materials glow, and any warning.
+3. Engine agent: `scene.create_node` with that asset id, check the reported `bounds`, then `render.capture` to look.
+4. A warning means fix the model in Blender and import again with `ifExists: "version"`; the engine never edits a GLB.
+
+Full contract: `docs/api/gltf-export.md` in the repository.

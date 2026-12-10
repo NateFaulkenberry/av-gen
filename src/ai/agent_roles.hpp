@@ -38,6 +38,8 @@ struct AgentRole {
     std::string model;       // an alias Claude Code resolves: "sonnet", "opus"
     std::string effort;
     int maxTurns = 30;
+    // ADR-2452: Claude Code skills preloaded into the agent (`skills` in its definition); empty: none.
+    std::vector<std::string> skills;
     [[nodiscard]] bool operator==(const AgentRole&) const = default;
     // The MCP server the agent's tools live on: "avgen-engine".
     [[nodiscard]] std::string server() const;
@@ -62,7 +64,8 @@ struct AgentPlan {
 [[nodiscard]] const std::vector<AgentRole>& defaultAgentRoles();
 // ADR-2419: the same, with the art agent's text for the art lane when `blender` (its Blender tools are offered).
 // ADR-2451: `plan` switches a role off (it is left out: no server, no ticket) and overrides its model and effort.
-[[nodiscard]] std::vector<AgentRole> agentRoles(bool blender, const AgentPlan& plan = {});
+// ADR-2452: `studioSkills` preloads Studio's two skills (studio_plugin.hpp) on the engine and art agents.
+[[nodiscard]] std::vector<AgentRole> agentRoles(bool blender, const AgentPlan& plan = {}, bool studioSkills = false);
 
 // May `role`'s connection call `tool`? The orchestrator and the engine agent: every tool (the attach endpoint's own
 // base filter still applies on top: never `transaction.*`, the project lifecycle or the performance mode). The art agent:
@@ -72,7 +75,7 @@ struct AgentPlan {
 
 // The `agents.json` text: `{ "<name>": { description, prompt, tools: ["mcp__avgen-<name>__*", "Read"],
 // mcpServers: [ { "avgen-<name>": {type, command, args, env: {AVGEN_ATTACH_TICKET}} } ], model, effort, maxTurns } }`.
-// `tools` is a JSON ARRAY (Claude Code 2.1.330 refuses a string, found by Piece 0). `tickets` has one entry per role.
+// `skills` (an array of names) only for a role that has some. `tools` is a JSON ARRAY (Claude Code 2.1.330 refuses a string, found by Piece 0). `tickets` has one entry per role.
 // Empty `roles`: "{}".
 [[nodiscard]] std::string agentsFileText(const std::vector<AgentRole>& roles, const std::filesystem::path& relayExecutable,
                                          const std::vector<std::string>& relayArguments, const std::filesystem::path& socket,

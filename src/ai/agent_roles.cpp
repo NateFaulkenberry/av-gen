@@ -1,6 +1,7 @@
 #include "ai/agent_roles.hpp"
 
 #include "ai/art_lane.hpp"
+#include "ai/studio_plugin.hpp"
 #include "api/attach_endpoint.hpp"
 
 #include <fmt/format.h>
@@ -72,9 +73,9 @@ const std::vector<AgentRole>& defaultAgentRoles() {
     return roles;
 }
 
-std::vector<AgentRole> agentRoles(bool blender, const AgentPlan& plan) {
+std::vector<AgentRole> agentRoles(bool blender, const AgentPlan& plan, bool studioSkills) {
     std::vector<AgentRole> out;
-    const auto add = [&out](AgentRole role, const AgentChoice& choice) {
+    const auto add = [&out, studioSkills](AgentRole role, const AgentChoice& choice) {
         if (!choice.enabled) {
             return;
         }
@@ -83,6 +84,9 @@ std::vector<AgentRole> agentRoles(bool blender, const AgentPlan& plan) {
         }
         if (!choice.effort.empty()) {
             role.effort = choice.effort;
+        }
+        if (studioSkills) {
+            role.skills = studioSkillNames();
         }
         out.push_back(std::move(role));
     };
@@ -134,6 +138,9 @@ std::string agentsFileText(const std::vector<AgentRole>& roles, const std::files
                            {"model", r.model},
                            {"effort", r.effort},
                            {"maxTurns", r.maxTurns}};
+        if (!r.skills.empty()) {
+            out[r.name]["skills"] = r.skills;
+        }
     }
     return out.dump(2) + "\n";
 }
