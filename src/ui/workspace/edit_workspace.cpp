@@ -684,13 +684,13 @@ void EditWorkspace::drawProblems() {
                     ImGui::SetTooltip("%s", list[row.problem].target.say.c_str());
                 }
             }
-            ImGui::Indent(kit::tok::kSpace);
+            ImGui::Indent(18.0f);
             muted(row.message, true);
             if (!row.detail.empty()) {
                 kit::MonoScope mono;
                 muted(row.detail, true);
             }
-            ImGui::Unindent(kit::tok::kSpace);
+            ImGui::Unindent(18.0f);
             ImGui::PopID();
         }
     }
