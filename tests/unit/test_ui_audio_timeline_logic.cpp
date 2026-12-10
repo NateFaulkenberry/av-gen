@@ -259,3 +259,28 @@ TEST_CASE("A field that ends where it began, or is cancelled, commits nothing", 
     REQUIRE(f.end("c", 1.0, t0).has_value());
     CHECK_THAT(f.shown("c", 1.0, t0 + std::chrono::seconds{2}), WithinAbs(1.0, 1e-12));
 }
+
+TEST_CASE("Ruler labels that would overprint each other are dropped", "[ui][timeline]") {
+    // a hundred markers of one name, 10 px apart, each label 30 px wide: about one in four fits with a gap
+    std::vector<float> xs, ws;
+    for (int i = 0; i < 100; ++i) {
+        xs.push_back(10.0f * static_cast<float>(i));
+        ws.push_back(30.0f);
+    }
+    const std::vector<bool> shown = rulerLabelsShown(xs, ws, 6.0f);
+    REQUIRE(shown.size() == 100);
+    CHECK(shown[0]);
+    int count = 0;
+    float lastEnd = -1.0f;
+    for (std::size_t i = 0; i < shown.size(); ++i) {
+        if (shown[i]) {
+            ++count;
+            CHECK(xs[i] >= lastEnd);
+            lastEnd = xs[i] + ws[i];
+        }
+    }
+    CHECK(count == 25);
+    // well-spaced labels all show, and an empty strip is empty
+    CHECK(rulerLabelsShown({0.0f, 100.0f, 200.0f}, {30.0f, 30.0f, 30.0f}, 6.0f) == std::vector<bool>{true, true, true});
+    CHECK(rulerLabelsShown({}, {}, 6.0f).empty());
+}
