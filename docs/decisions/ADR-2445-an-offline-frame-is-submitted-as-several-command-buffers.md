@@ -31,6 +31,20 @@ the render thread waiting about 2 s for the ring), and a buffer that long is the
 4. A buffer the OS aborts still misses the stamp, so the failure stays loud (ADR-2131). Splitting does not retry it; it
    makes each buffer a sixth of the length.
 
+## Measured (2026-12-10, `AVGEN_SEGMENT_TIMING=1`, ND 45:46.5 at 960x540, quiet and under 8 CPU burners)
+
+Per-buffer GPU time with the six splits: shadows 26-96 ms, background 14-28, scene 43-63, **clouds.march 121-124 ms in
+steady state and 210-514 ms on the first (pre-roll) frames**, resolve and composite under 2 ms each, environment rest
+2-7, volumetric 9-10, post layers under 2. The march was one band at the 2^30-unit budget, so it was the only buffer
+that was ever hundreds of milliseconds. The six-way split alone left 4 of 12 runs aborted.
+
+## Decision, continued
+
+5. `setSplitSubmissions(true)` also sets the cloud march's budget to `kCloudMarchUnitsPerSubmitOffline` (2^27, a
+   band of about 75 ms at the rate ADR-2131 measured), so the march is cut into several buffers (row bands, already
+   bit-identical). The 2^30 default guards only the unloaded 5 s limit and stays for live frames. The test forces the
+   march to 4 bands and compares it with a whole frame.
+
 ## Consequences
 
 - Six extra `Finish` and `Submit` calls per offline frame (microseconds of CPU).
