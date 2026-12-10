@@ -108,9 +108,9 @@ what your machine does with a known workload.
 
 **File ▸ Examples ▸ Live** lists the projects made to be played rather than rendered: Astral Forge Live, Digital
 Mosh Live, the Sonic Abstract and Sonic VFX scenes, and Sonic Live. Opening one turns live input on; pick the
-audio input and MIDI device in **View ▸ Live**. Each entry's description says what to play into it and which MIDI
-controls it maps. The Live panel's **Scene** dropdown lists every live scene, headed by family; its arrows, PageUp and
-PageDown step through the same list, and a MIDI program change n opens scene n. **Target** holds the live picture to
+audio input and MIDI device in Show setup (the Perform workspace's **Set up the show**, or **View ▸ Show setup**). Each entry's description says what to play into it and which MIDI
+controls it maps. Perform's set list lists the scenes you play; its Previous and Next buttons, PageUp and
+PageDown step through the same list, and a MIDI program change n opens scene n. Show setup's **Target** holds the live picture to
 30, 60, 90 or 120 fps.
 
 A live scene's audio and MIDI reactions run whether or not the transport plays, but its camera (and in some scenes

@@ -201,6 +201,9 @@ MonitorView PerformMonitor::view(FrameSeries series, double graphSeconds) const 
     } else {
         v.latency = "latency --";
     }
+    if (L.audioOpen && L.audioFrames > 0) {
+        v.analysis = fmt::format("analysis {:.0f} us a frame, {} frames", L.timbreMicros, L.audioFrames);
+    }
     return v;
 }
 
