@@ -11961,6 +11961,14 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "defaultRoutesFor": {
+            "description": "project patches that add effects: the ids that also get the type's default audio routes, as the Effects panel's Add gives them, in this same call. Off unless named; an effect that already has routes is left alone",
+            "items": {
+              "description": "effect id",
+              "type": "string"
+            },
+            "type": "array"
+          },
           "document": {
             "description": "scene (RFC 6902 against its document) or project (against the project document, patchable blocks only)",
             "enum": [

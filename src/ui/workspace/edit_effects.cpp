@@ -41,7 +41,7 @@ void EditWorkspace::applyEffectPatch(const edit::EffectPatch& patch) {
         return;
     }
     const session::Gate gate = edit::wrappedGate(store_->availability, tool::document_patch);
-    const edit::EditOutcome out = documentEditor_.patch(gate, patch.label, patch.ops);
+    const edit::EditOutcome out = documentEditor_.patch(gate, patch.label, patch.ops, patch.id.empty() ? std::vector<std::string>{} : std::vector<std::string>{patch.id});
     effectNote_.set(out.ok ? patch.label + ". Cmd+Z takes it back." : out.say, out.ok, now_);
 }
 
