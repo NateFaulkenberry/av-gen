@@ -24,13 +24,11 @@ namespace avgen::app {
 enum class RenderActivity : std::uint8_t {
     Interactive,       // an author at the editor; the viewport is the product
     OfflineRaster,     // app::RenderJob is stepping; the deliverable is the product
-    OfflinePathTrace,  // pathtrace::TraceJob is running; CPU-only, but the viewport still costs
 };
 
 [[nodiscard]] constexpr const char* renderActivityName(RenderActivity a) {
     switch (a) {
     case RenderActivity::OfflineRaster: return "offline render";
-    case RenderActivity::OfflinePathTrace: return "path trace";
     case RenderActivity::Interactive: break;
     }
     return "interactive";

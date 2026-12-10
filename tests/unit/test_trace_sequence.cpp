@@ -182,12 +182,11 @@ TEST_CASE("A trace sequence refuses what it cannot deliver", "[pathtrace][sequen
     }
 }
 
-TEST_CASE("The output path decides the kind, the same way for the button and the flag",
+TEST_CASE("The output path decides the kind",
           "[pathtrace][sequence]") {
-    // ADR-383. This is the decision `Application::startPathTraceFromUi` used to make inline, where
-    // no test could see it. It is the rule a person gets wrong first -- and both the Render panel
-    // and `--pathtrace` go through this one function, so a flag and a button cannot come to
-    // disagree about what a path means.
+    // ADR-383. This is the decision the editor's path-trace button used to make inline, where
+    // no test could see it. It is the rule a person gets wrong first -- and `--pathtrace` goes
+    // through this one function.
     app::PathTraceSettings trace;
     trace.seconds = 1.0;
     trace.endSeconds = 2.0;

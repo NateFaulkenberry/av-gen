@@ -47,6 +47,11 @@ TEST_CASE("The retired panels' files and symbols are gone from the tree", "[ui][
         std::string("onStopAudio") + "Input",             std::string("panel(\"Param") + "eters\"",
         std::string("panel(\"Env") + "ironment\"",        std::string("panel(\"Li") + "ghts\"",
         std::string("panel(\"Con") + "trol\"",
+        // ADR-2466 (G-4): the editor's pure path trace (Hybrid replaces it; `--pathtrace` stays).
+        std::string("startPathTrace") + "FromUi",         std::string("drawPath") + "Trace",
+        std::string("onStartPath") + "Trace",             std::string("onCancelPath") + "Trace",
+        std::string("rendererChoice") + "_",              std::string("uiPath") + "Trace_",
+        std::string("openAdvanced") + "Render",           std::string("OfflinePath") + "Trace",
         std::string("gatedDuring") + "Show",  std::string("liveOverlay") + "(",     std::string("liveTier") + "Why(",
     };
     int files = 0;

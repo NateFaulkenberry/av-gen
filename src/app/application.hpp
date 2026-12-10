@@ -25,8 +25,6 @@
 #include "app/offline_render.hpp"
 #include "api/engine_host.hpp"
 #include "app/render_source.hpp"
-#include "app/trace_sequence.hpp"
-#include "pathtrace/trace_job.hpp"
 #include "app/output_manager.hpp"
 #include "app/perform_preview.hpp"
 #include "app/live_scenes.hpp"
@@ -606,7 +604,6 @@ private:
     [[nodiscard]] Result<void> validateRendererOptions() const;
     // Writes the session to a fresh scratch copy for a render to load (never the person's file).
     [[nodiscard]] Result<RenderSource> writeRenderSource(std::string_view tag);
-    void startPathTraceFromUi();
     int runQueue(const std::filesystem::path& queueFile);
     void startRenderFromUi();
     bool renderInAppStarted_ = false; // `--render-in-app` fires once
@@ -714,25 +711,6 @@ private:
     std::string panelJobPhase_;        // its last phase, so a change is shown once
     std::deque<std::string> queueIds_; // held render-queue entries, in order
 
-    // ---- path tracing from the UI (ADR-351) -----------------------------------------------------
-    //
-    // The job owns every piece of the trace's state; these are the settings the panel edits and a
-    // handle to the running job. `lastPathTrace_` keeps the terminal progress after the job is
-    // destroyed so the panel can still say "done in 1:04" or why it failed -- a snapshot of what
-    // the job reported, never a second place the state is decided.
-    std::unique_ptr<pathtrace::TraceJob> ptJob_;
-    // The authored set, copied from the project at load and written back at save (ADR-366). This
-    // was five loose members with no reader and no writer; `pathtrace::TraceSettings` is now built
-    // from it in one place, `traceSettingsFrom`, so the persisted form and the renderer's argument
-    // cannot drift apart in three call sites.
-    PathTraceSettings uiPathTrace_;
-    pathtrace::TraceProgress lastPathTrace_;
-    // ADR-383: a path-traced SEQUENCE, on its own thread for the reason `TraceJob` has one -- it
-    // is minutes of CPU and the editor has to keep its frame.
-    std::unique_ptr<TraceSequence> ptSequence_;
-    std::thread ptSeqThread_;
-    std::atomic<bool> ptSeqDone_{true};
-    std::string ptSeqError_;
     RenderSettings uiRender_;                     // the Render window's settings
     // ADR-364: how many frames the viewport has NOT drawn the world in, over the life of
     // this process. Shown in the Render panel, because a count that stays at zero while a

@@ -21,9 +21,6 @@
 #include "app/directing_evaluate.hpp"
 #include "app/live_profile_hook.hpp"
 #include "app/directing_plan_file.hpp"
-#include "pathtrace/denoise.hpp"
-#include "app/trace_sequence.hpp"
-#include "pathtrace/trace_job.hpp"
 #include "labs/overlays.hpp"
 
 
@@ -1502,7 +1499,7 @@ Application::~Application() {
     step("worldBuilder_");
     jobs_.reset();
     step("jobs_");
-    // The two offline jobs, and they were missing from this list (ADR-364). A `RenderJob` owns a
+    // The offline job, and it was missing from this list (ADR-364). A `RenderJob` owns a
     // `gpu::ReadbackRing` whose destructor calls `Context::waitFor` on an outstanding map; a
     // `unique_ptr` member destroys in reverse declaration order, and `job_` is declared at :346
     // against `context_` at :394, so the context went FIRST and the ring then waited on a Dawn
@@ -1511,26 +1508,9 @@ Application::~Application() {
     // `ReadbackRing::~ReadbackRing -> Context::waitFor -> InstanceBase::APIWaitAny`, with the
     // report naming a pointer-authentication failure. It reproduces on a pristine `main` build at
     // 1cdfb84a, so it is not this branch's -- but this is the list whose comment claims to own
-    // destruction order, and the jobs were simply never added to it.
-    //
-    // `ptJob_` is here for the weaker but real version of the same reason: its coordinator thread
-    // is joined by its own destructor, and a thread still running while the engine underneath it
-    // is torn down is a race nobody would find twice.
+    // destruction order, and the job was simply never added to it.
     job_.reset();
     step("job_");
-    ptJob_.reset();
-    step("ptJob_");
-    // ADR-383, and ADR-364's lesson applied the moment it was earned: a job that is not on this
-    // list is a job whose thread outlives the engine it is reading. Cancel first, then join, then
-    // destroy -- `run()` is on that thread and holds a reference to the sequence's own engine.
-    if (ptSequence_) {
-        ptSequence_->cancel();
-    }
-    if (ptSeqThread_.joinable()) {
-        ptSeqThread_.join();
-    }
-    ptSequence_.reset();
-    step("ptSequence_");
     imgui_.reset();
     step("imgui_");
     edits_.attach(nullptr);
@@ -2196,7 +2176,6 @@ void Application::initRenderWorkspace() {
             (void)SDL_OpenURL(("file://" + file.parent_path().string()).c_str());
         }
     };
-    h.openAdvancedRender = [this] { panel_->revealPanel("Render"); };
     // What the project's backend can encode here: the same list Advanced offers (ADR-383), never a codec that cannot run.
     h.codecs = [this] {
         return ui::availableCodecs(assets::nativeCodecs(), !assets::findFfmpeg().empty(), engine_->renderSettings().backend);
@@ -4415,51 +4394,6 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         panel_->renderProgress = [this]() -> RenderProgress { return job_ ? job_->progress() : lastRender_; };
         liftViewportLimits_ = options.liftViewportLimits;
         panel_->liftViewportLimits = &liftViewportLimits_;
-        // ---- path tracing from the UI ----
-        // The samples and bounces used to be assigned here, which is why a project could not carry
-        // them: two of the eight settings were a hard-coded pair at the binding site and the other
-        // six were struct defaults (ADR-366). They come from the project now, like `render` does.
-        uiPathTrace_ = engine_->pathTraceSettings();
-        panel_->pathTraceSettings = &uiPathTrace_;
-        panel_->pathTraceDenoiseAvailable = pathtrace::denoiseAvailable();
-        panel_->pathTraceSequenceProgress = [this]() -> std::optional<SequenceProgress> {
-            if (!ptSequence_) {
-                return std::nullopt;
-            }
-            SequenceProgress p = ptSequence_->progress();
-            if (p.error.empty() && !ptSeqError_.empty()) {
-                p.error = ptSeqError_;
-            }
-            p.finished = p.finished || ptSeqDone_.load();
-            return p;
-        };
-        panel_->pathTraceSequenceSamples = [this]() -> std::pair<std::uint32_t, std::uint32_t> {
-            if (!ptSequence_) {
-                return {0, 0};
-            }
-            return {ptSequence_->frameSamplesDone(), ptSequence_->frameSamplesTotal()};
-        };
-        panel_->pathTraceProgress = [this]() -> pathtrace::TraceProgress {
-            // While a job exists it IS the answer; once it is gone, the last thing it said.
-            if (ptJob_) {
-                lastPathTrace_ = ptJob_->progress();
-                return lastPathTrace_;
-            }
-            return lastPathTrace_;
-        };
-        panel_->onStartPathTrace = [this] { startPathTraceFromUi(); };
-        panel_->onCancelPathTrace = [this] {
-            if (ptJob_) ptJob_->cancel();
-            if (ptSequence_) ptSequence_->cancel();
-        };
-        panel_->onChoosePathTraceOutput = [this] {
-            window_->saveFileDialog(platform::Window::SaveKind::Exr, [this](std::string path) {
-                if (path.empty()) {
-                    return;
-                }
-                uiPathTrace_.outputPath = std::filesystem::path(path).replace_extension(".exr");
-            });
-        };
         panel_->onStartRender = [this] { startRenderFromUi(); };
         panel_->onCancelRender = [this] {
             // ADR-2165: the panel's job, wherever it is -- rendering, or still waiting for the lock or the show.
@@ -4469,7 +4403,6 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         };
         panel_->onEnqueueRender = [this] {
             engine_->renderSettings() = uiRender_;
-            engine_->pathTraceSettings() = uiPathTrace_;
             // A scratch copy of the session as it is now, not a save over the person's project
             // (Director program 0.4). It used to require a saved project only because it saved it.
             auto source = writeRenderSource("queue");
@@ -5740,7 +5673,6 @@ void Application::startRenderFromUi() {
         return;
     }
     engine_->renderSettings() = uiRender_;
-    engine_->pathTraceSettings() = uiPathTrace_;
     // Renders load a project FILE, which is what makes them reproducible -- but never the person's
     // own. This used to `saveProject(projectPath())`: every unsaved edit went into their file and the
     // "unsaved changes" prompt that would have let them decline was cleared by the same save. A
@@ -5909,7 +5841,6 @@ void Application::rememberProject(const std::filesystem::path& path) {
     // Refreshed here, where a project has just *become* the current one -- the same hook the recent
     // list and the window title use. The panel's pointer is to `uiRender_` itself and stays valid.
     uiRender_ = engine_->renderSettings();
-    uiPathTrace_ = engine_->pathTraceSettings();   // ADR-366, and for the same reason
     if (context_ && shaders_) {
         applyOutputsFromProject();
         if (auto r = outputs_.open(*context_, *shaders_); !r) {
@@ -8151,8 +8082,7 @@ int Application::runLive() {
         // allowed to cost. Computed here -- before the jobs are stepped -- so that the frame in
         // which a render *starts* is already suspended, rather than one frame late.
         const RenderActivity activity = host_->jobInLoop() ? RenderActivity::OfflineRaster
-                                        : (ptJob_ && !ptJob_->done()) ? RenderActivity::OfflinePathTrace
-                                                                      : RenderActivity::Interactive;
+                                        : RenderActivity::Interactive;
         const ViewportPolicy viewportPolicy =
             viewportPolicyFor(activity, settings_.suspendViewportDuringRender);
         // Said once on each edge, not per frame. The log is where a scripted arm can see it --
@@ -9217,94 +9147,6 @@ api::ShowState Application::currentShowState() const {
     f.outputsOpen = outputs_.openCount();
     f.shareOpen = share_.isOpen();
     return api::showStateFor(f);
-}
-
-// The CPU path tracer (ADR-351). Unlike `--render` this needs no GPU at all: the tracer is CPU-only
-// and `EngineMode::Offline` evaluates a scene without a device, so a trace runs on a machine whose
-// GPU is busy with something else -- which, with several agents sharing one machine, it usually is.
-// Starting a trace from the Render panel. The job runs on its own coordinator thread, so this
-// returns immediately and the UI keeps its frame rate; the panel polls `progress()`.
-void Application::startPathTraceFromUi() {
-    if (ptJob_ && !ptJob_->done()) {
-        panel_->setStatus("a path trace is already running");
-        return;
-    }
-    if (ptSeqThread_.joinable() && !ptSeqDone_.load()) {
-        panel_->setStatus("a path-traced sequence is already running");
-        return;
-    }
-    // Same rule as a render: the job loads from the project FILE, not from live state, which is
-    // what makes the result reproducible. A session with no file is snapshotted to a temporary one.
-    std::filesystem::path projectFile = engine_->projectPath();
-    if (projectFile.empty()) {
-        projectFile = std::filesystem::temp_directory_path() / "avgen_pathtrace_session.json";
-        if (auto r = engine_->saveProject(projectFile); !r) {
-            panel_->setStatus(r.error().message);
-            return;
-        }
-    }
-
-    // The trace's OWN output path (ADR-366). It used to read the raster job's, which the Render
-    // panel returns before drawing while a trace is selected -- so the field was unreachable and an
-    // unset one went to $TMPDIR with only a status line to say so. Resolved against the project's
-    // folder, like a render's is, rather than against whatever the process's cwd happens to be.
-    std::filesystem::path out = uiPathTrace_.outputPath;
-    if (out.empty()) {
-        out = std::filesystem::temp_directory_path() / "avgen_pathtrace.exr";
-        panel_->setStatus("no output path set; tracing to " + out.string());
-    } else if (out.is_relative()) {
-        out = std::filesystem::absolute(projectFile).parent_path() / out;
-    }
-    out.replace_extension(".exr");   // the tracer writes scene-linear EXR and nothing else
-
-    pathtrace::TraceJobRequest request;
-    request.project = projectFile;
-    request.seconds = uiPathTrace_.seconds;
-    request.output = out;
-    request.settings = traceSettingsFrom(uiPathTrace_, uiRender_.width, uiRender_.height);
-    request.denoise = uiPathTrace_.denoise;
-    request.writeAovs = uiPathTrace_.writeAovs;
-
-    if (auto ok = request.validate(); !ok) {
-        panel_->setStatus(ok.error().message);
-        return;
-    }
-
-    // ADR-383: a range goes to `TraceSequence` instead. Same settings object, same output field,
-    // same button -- the only thing the person did differently is tick "range".
-    if (uiPathTrace_.isSequence()) {
-        // The decision itself is `traceSequenceRequestFrom`, which is a free function so a test can
-        // reach it. This branch is wiring and nothing else.
-        TraceSequenceRequest seqRequest = traceSequenceRequestFrom(
-            projectFile, uiPathTrace_, uiRender_.width, uiRender_.height, out, uiRender_);
-        if (auto ok = seqRequest.validate(); !ok) {
-            panel_->setStatus(ok.error().message);
-            return;
-        }
-        if (ptSeqThread_.joinable()) {
-            ptSeqThread_.join();
-        }
-        ptSequence_ = std::make_unique<TraceSequence>(std::move(seqRequest));
-        ptSeqDone_.store(false);
-        ptSeqError_.clear();
-        // Its own thread, for the reason `TraceJob` has one: the trace is minutes of CPU and the
-        // editor has to keep its frame. The panel polls `progress()`.
-        ptSeqThread_ = std::thread([this] {
-            if (auto r = ptSequence_->run(); !r) {
-                ptSeqError_ = r.error().message;
-            }
-            ptSeqDone_.store(true);
-        });
-        panel_->setStatus(fmt::format("path tracing {} frame(s) to {}",
-                                      ptSequence_->progress().framesTotal,
-                                      out.filename().string()));
-        return;
-    }
-
-    lastPathTrace_ = pathtrace::TraceProgress{};
-    ptJob_ = std::make_unique<pathtrace::TraceJob>(std::move(request));
-    ptJob_->start();
-    panel_->setStatus(fmt::format("path tracing to {}", out.filename().string()));
 }
 
 int Application::runQueue(const std::filesystem::path& queueFile) {
