@@ -40,8 +40,8 @@ that was ever hundreds of milliseconds. The six-way split alone left 4 of 12 run
 
 ## Decision, continued
 
-5. `setSplitSubmissions(true)` also sets the cloud march's budget to `kCloudMarchUnitsPerSubmitOffline` (2^27, a
-   band of about 75 ms at the rate ADR-2131 measured), so the march is cut into several buffers (row bands, already
+5. `setSplitSubmissions(true)` also sets the cloud march's budget to `kCloudMarchUnitsPerSubmitOffline` (2^26, a
+   band of about 37 ms at the rate ADR-2131 measured), so the march is cut into several buffers (row bands, already
    bit-identical). The 2^30 default guards only the unloaded 5 s limit and stays for live frames. The test forces the
    march to 4 bands and compares it with a whole frame.
 
