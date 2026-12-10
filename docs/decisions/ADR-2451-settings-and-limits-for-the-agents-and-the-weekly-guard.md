@@ -30,7 +30,7 @@
    off the launch is the one from before delegation. The status bar and Details > Usage show the models Settings gives.
 4. **Caps.** `TaskLimits::forAgents`: with an agent on, an iteration may make 120 tool calls instead of 64; while the art agent is
    on and its lane can run (Blender and blender-mcp found, the sandbox there) it may last 20 minutes instead of 300 seconds.
-   A person's higher setting is kept. Time held for a decision or a show is not counted, as before. `ControlPlane::limits()`
+   Only the defaults rise: a cap set to anything else, lower or higher (a person's, or a test's small budget), is kept as given. Time held for a decision or a show is not counted, as before. `ControlPlane::limits()`
    returns the effective caps, so the runner, the time check and the budget notes all use them. "While art is in use" is read
    as "while the art agent can run": the cap cannot wait for the first Blender call, because the first call may itself be late.
 5. **The weekly guard.** Before a message starts an iteration (Send, and Request revision), if the active account's stored weekly

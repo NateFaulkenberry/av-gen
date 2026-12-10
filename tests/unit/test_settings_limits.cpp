@@ -110,6 +110,13 @@ TEST_CASE("Iteration caps rise with agents on and with art able to run, and neve
     CHECK(generous.forAgents(true, true).maxToolCalls == 400);
     CHECK(generous.forAgents(true, true).maxSeconds == 3000.0);
     CHECK(generous.forAgents(false, false).maxToolCalls == 400);
+
+    // An explicit lower budget is kept with agents on (a person's or a test's), as is any other value.
+    ai::TaskLimits tight = base;
+    tight.maxToolCalls = 3;
+    tight.maxSeconds = 20.0;
+    CHECK(tight.forAgents(true, true).maxToolCalls == 3);
+    CHECK(tight.forAgents(true, true).maxSeconds == 20.0);
 }
 
 TEST_CASE("The control plane's limits follow its agent plan", "[ai][agents][limits][adr2451]") {
@@ -119,6 +126,11 @@ TEST_CASE("The control plane's limits follow its agent plan", "[ai][agents][limi
     plane.setLimits(ai::TaskLimits{});
     CHECK(plane.limits().maxToolCalls == 120); // agents are on by default
     CHECK(plane.limits().maxSeconds == 300.0); // no Blender here: the art agent cannot run
+    ai::TaskLimits small;
+    small.maxToolCalls = 3;
+    plane.setLimits(small);
+    CHECK(plane.limits().maxToolCalls == 3); // an explicit budget stands with agents on
+    plane.setLimits(ai::TaskLimits{});
 
     ai::AgentPlan plan;
     plan.engine.enabled = false;
