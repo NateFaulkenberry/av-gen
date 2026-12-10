@@ -655,44 +655,43 @@ void EditWorkspace::drawProblems() {
     }
     const Palette& p = palette();
     if (ImGui::BeginChild("##problems-list", ImVec2(0, 0), false)) {
-        // The route audit's verdicts are their own group, the rest keep the errors-first order.
-        for (const bool audit : {false, true}) {
-            bool header = false;
-            int id = audit ? 10000 : 0;
-            for (const edit::Problem& problem : list) {
-                if (edit::isRouteAudit(problem.code) != audit) {
-                    continue;
-                }
-                if (audit && !header) {
-                    header = true;
-                    ImGui::Spacing();
-                    muted("Route audit: routes that cannot reach the picture, or may not do what they say");
-                }
-                ImGui::PushID(id++);
-                const bool error = problem.severity == edit::Severity::Error;
-                const bool note = problem.severity == edit::Severity::Note;
-                ImGui::PushStyleColor(ImGuiCol_Text, error ? p.error : note ? p.textMuted : p.warning);
-                ImGui::TextUnformatted(error ? kit::icon::kError : note ? kit::icon::kInfo : kit::icon::kWarning);
-                ImGui::PopStyleColor();
-                ImGui::SameLine();
-                ImGui::PushStyleColor(ImGuiCol_Text, problem.stale ? p.textDisabled : p.text);
-                ImGui::TextUnformatted(edit::problemKind(problem.code).c_str());
-                ImGui::PopStyleColor();
-                ImGui::SameLine();
-                muted(problem.message);
-                ImGui::SameLine();
-                if (problem.target.known && ImGui::SmallButton("Go to")) {
-                    goTo(problem);
-                }
-                if (ImGui::IsItemHovered() && !problem.target.say.empty()) {
-                    ImGui::SetTooltip("%s", problem.target.say.c_str());
-                }
-                if (!problem.pointer.empty() || problem.stale) {
-                    kit::MonoScope mono;
-                    muted(fmt::format("    {} {}{}", problem.code, problem.pointer, problem.stale ? "  (older check)" : ""));
-                }
-                ImGui::PopID();
+        // One row per problem (problemRows): the kind and Go to on one line, the sentence and the detail each on their own
+        // wrapped line, so nothing runs on beside the next row or off the panel's edge. The route audit is its own group.
+        bool header = false;
+        int id = 0;
+        for (const edit::ProblemRow& row : edit::problemRows(list)) {
+            if (row.audit && !header) {
+                header = true;
+                ImGui::Spacing();
+                muted("Route audit: routes that cannot reach the picture, or may not do what they say", true);
             }
+            ImGui::PushID(id++);
+            const bool error = row.severity == edit::Severity::Error;
+            const bool note = row.severity == edit::Severity::Note;
+            ImGui::PushStyleColor(ImGuiCol_Text, error ? p.error : note ? p.textMuted : p.warning);
+            ImGui::TextUnformatted(error ? kit::icon::kError : note ? kit::icon::kInfo : kit::icon::kWarning);
+            ImGui::PopStyleColor();
+            ImGui::SameLine();
+            ImGui::PushStyleColor(ImGuiCol_Text, row.stale ? p.textDisabled : p.text);
+            ImGui::TextUnformatted(row.kind.c_str());
+            ImGui::PopStyleColor();
+            if (row.goTo) {
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Go to")) {
+                    goTo(list[row.problem]);
+                }
+                if (ImGui::IsItemHovered() && !list[row.problem].target.say.empty()) {
+                    ImGui::SetTooltip("%s", list[row.problem].target.say.c_str());
+                }
+            }
+            ImGui::Indent(kit::tok::kSpace);
+            muted(row.message, true);
+            if (!row.detail.empty()) {
+                kit::MonoScope mono;
+                muted(row.detail, true);
+            }
+            ImGui::Unindent(kit::tok::kSpace);
+            ImGui::PopID();
         }
     }
     ImGui::EndChild();

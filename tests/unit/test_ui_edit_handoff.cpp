@@ -238,3 +238,36 @@ TEST_CASE("Create's change rows reach their editor through the pointer table", "
     REQUIRE(r != nullptr);
     CHECK(ws::rowPointer(*g, *r, index).empty());
 }
+
+TEST_CASE("Every problem is its own row, however many there are or what kind", "[ui][edit][problems]") {
+    ed::ProblemsModel m;
+    m.setOpened({"route 3 does not reach the picture, so it changes nothing you can see or hear at all",
+                 "route 4 does not reach the picture", "audio clip 'a.wav' is missing from the project"});
+    const json result{{"findings",
+                       {{{"severity", "error"}, {"code", "asset.missing"}, {"pointer", "/nodes/0/asset"},
+                         {"message", "the file\nmodels/a/very/long/path/that/goes/on/and/on/heart.glb is missing"}, {"document", "scene"}},
+                        {{"severity", "warning"}, {"code", "route.dead"}, {"pointer", "/routes/1"}, {"message", "emits nothing"}, {"document", "project"}}}}};
+    REQUIRE(m.setValidate(result, {1, 1}));
+    const auto list = m.problems({1, 1});
+    const auto rows = ed::problemRows(list);
+    REQUIRE(rows.size() == list.size());
+    CHECK(rows.size() == 5);
+    std::set<std::size_t> seen;
+    for (const auto& r : rows) {
+        seen.insert(r.problem);
+        // One row's text never carries a line break: the next problem starts its own row, and the panel wraps the rest.
+        CHECK(r.message.find('\n') == std::string::npos);
+        CHECK(r.kind.find('\n') == std::string::npos);
+        CHECK_FALSE(r.kind.empty());
+    }
+    CHECK(seen.size() == rows.size());
+    // The route audit's verdicts follow the rest.
+    CHECK(rows.back().audit);
+    CHECK_FALSE(rows.front().audit);
+    // The warnings the project opened with share a kind and are still separate rows.
+    std::size_t warnings = 0;
+    for (const auto& r : rows) {
+        warnings += r.kind == "Project warning" ? 1 : 0;
+    }
+    CHECK(warnings == 3);
+}
