@@ -392,8 +392,7 @@ void RenderWorkspace::drawProjectRows(const ProjectRenderFacts& f) {
             }
         }
     }
-    label("");
-    fields_.drawNote(now);
+    fields_.drawNote(now, kLabelColumn); // no empty label here: it would leave the next row on this line
 }
 
 void RenderWorkspace::drawSettings() {

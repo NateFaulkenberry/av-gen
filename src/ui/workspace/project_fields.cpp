@@ -74,8 +74,11 @@ bool ProjectFields::checkbox(const std::string& id, const char* label, bool& val
     return clicked;
 }
 
-void ProjectFields::drawNote(Clock::time_point now) {
+void ProjectFields::drawNote(Clock::time_point now, float indent) {
     if (const std::string* say = note_.live(now)) {
+        if (indent > 0.0f) {
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + indent);
+        }
         ImGui::PushStyleColor(ImGuiCol_Text, note_.good ? palette().success : palette().warning);
         ImGui::PushTextWrapPos(0.0f);
         ImGui::TextUnformatted(say->c_str());
