@@ -20,6 +20,7 @@
 #include "ui/session/tool_ids.gen.hpp"
 #include "world/effects/effect_stack.hpp"
 
+#include <fstream>
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
@@ -563,4 +564,28 @@ TEST_CASE("E-14 landing: the three dead ends are closed, and a section with no r
     wrong.section = ed::Section::Audio;
     CHECK_FALSE(ed::landingFor(wrong, "project", "/autoDirector").drawn);
     CHECK_FALSE(ed::landingFor(ed::editorFor("project", "/nothing/here"), "project", "/nothing/here").drawn);
+}
+
+TEST_CASE("E-14 effects: an effect a scene file declares is in Edit's list, and an edit reaches the scene's own list", "[ui][edit][effects][adr2462]") {
+    Rig r("effects_scene");
+    // A scene document that declares a World effect itself (a project that names no effects of its own).
+    const fs::path dir = r.root / "scenefx";
+    fs::create_directories(dir);
+    {
+        std::ofstream(dir / "scene.json") << R"({"format":"avgen-scene","version":1,"name":"fx","nodes":[],"lights":[],
+          "effects":[{"id":"s-cone","type":"tornado","name":"Scene cone","owner":{"kind":"world"},"enabled":true,"order":0,"activation":"always","parameters":{}}]})";
+        std::ofstream(dir / "project.json") << R"({"format":"avgen-project","version":4,"app":{"name":"x"},
+          "assets":{"scene":{"kind":"composition","path":"scene.json"}}})";
+    }
+    REQUIRE(r.engine.loadProject(dir / "project.json").has_value());
+    INFO("composition " << (r.engine.composition() ? r.engine.composition()->effects().size() : 99) << " engine " << r.engine.effects().size());
+    const ed::EffectsParsed parsed = ed::parseEffects(r.content());
+    REQUIRE(ed::stackOf(parsed, world::EffectOwner::world()).size() == 1);
+    CHECK(ed::stackOf(parsed, world::EffectOwner::world()).front().id == "s-cone");
+    // An edit of it goes to the one engine list, which is the composition's own, so a save writes it to the scene.
+    const ed::EffectPatch rm = ed::removeEffectPatch(parsed, "s-cone");
+    REQUIRE(rm.error.empty());
+    REQUIRE(r.patch(rm.label, rm.ops).ok);
+    REQUIRE(r.engine.composition() != nullptr);
+    CHECK(r.engine.composition()->effects().empty());
 }

@@ -1184,6 +1184,12 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
                 const ScratchDir scratch;
                 const fs::path at = engine.projectPath().empty() ? scratch.path / "project.json" : engine.projectPath();
                 content = engine.projectDocument(at);
+                // The effects a patch applies to are the engine's whole list, every owner's. The save writes the key only
+                // when the list differs from the scene's own, so a read that took the saved document alone would hide an
+                // effect the scene file declares, and a whole-list patch built from it would drop that effect.
+                if (const json live = engine.projectBlock("effects"); live.is_array() && !live.empty()) {
+                    content["effects"] = live;
+                }
             }
             std::string hash = contentHash(content);
             const std::string summary = fmt::format("{} document, {}", which, hash.substr(0, 19));
