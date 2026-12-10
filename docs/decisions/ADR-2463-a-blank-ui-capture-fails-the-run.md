@@ -1,4 +1,4 @@
-# ADR-2462: a blank interface capture fails the run, and a capture splits its frame (E-15)
+# ADR-2463: a blank interface capture fails the run, and a capture splits its frame (E-15)
 
 - Status: Accepted (2026-12-10), ui/114-e15-acceptance
 - Builds on ADR-2445 (an offline frame is submitted as several command buffers), ADR-2421 (the black-frame guard).
