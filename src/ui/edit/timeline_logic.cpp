@@ -1,6 +1,7 @@
 #include "ui/edit/timeline_logic.hpp"
 
 #include "ui/edit/transport_logic.hpp"
+#include "ui/kit/property_row_logic.hpp"
 
 #include <fmt/format.h>
 
@@ -156,6 +157,11 @@ TimelineView mergeTimeline(TimelineView v, std::vector<TrackRow> tracks, double 
     }
     v.tracks = std::move(tracks);
     return v;
+}
+
+std::string trackName(const TrackRow& t) {
+    const std::string name = kit::readableLabel({}, t.target);
+    return t.component >= 0 ? fmt::format("{} [{}]", name, t.component) : name;
 }
 
 json keyAddress(const TrackRow& track, double time) {

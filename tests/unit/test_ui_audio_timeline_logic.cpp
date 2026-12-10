@@ -5,6 +5,7 @@
 #include "ui/edit/field_edit.hpp"
 #include "ui/edit/timeline_logic.hpp"
 
+#include <cctype>
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
@@ -121,7 +122,7 @@ TEST_CASE("Feed choices are the mix, each stem and each role", "[ui][edit][audio
     CHECK(choices[1].label == "Drum bus (stem)");
     CHECK(feedLabel("role.bass", stems) == "Any bass");
     CHECK(feedLabel("", stems) == "Mix");
-    CHECK(feedLabel("stem.gone", stems) == "stem.gone");
+    CHECK(feedLabel("stem.gone", stems) == "gone (stem)");
 }
 
 TEST_CASE("Stem and feed edits are patches that test what they replace", "[ui][edit][audio][adr2427]") {
@@ -258,4 +259,28 @@ TEST_CASE("A field that ends where it began, or is cancelled, commits nothing", 
     f.move("c", 4.0);
     REQUIRE(f.end("c", 1.0, t0).has_value());
     CHECK_THAT(f.shown("c", 1.0, t0 + std::chrono::seconds{2}), WithinAbs(1.0, 1e-12));
+}
+
+TEST_CASE("No label the Timeline or Audio tab shows for a key or a feed is a raw dotted or slashed name", "[ui][edit][timeline][audio][adr2434]") {
+    const TimelineView v = timeline();
+    REQUIRE(v.tracks.size() == 2);
+    CHECK(trackName(v.tracks[0]) == "Fog");
+    CHECK(trackName(v.tracks[1]) == "Field of view [0]"); // the humaniser's own spelling, with the component
+    for (const TrackRow& t : v.tracks) {
+        const std::string name = trackName(t);
+        INFO(name);
+        CHECK(name.find('/') == std::string::npos);
+        CHECK(name.find('.') == std::string::npos);
+        CHECK(std::isupper(static_cast<unsigned char>(name[0])) != 0);
+    }
+    const auto stems = parseStems(stemsAnswer());
+    for (const char* feed : {"stem.drums", "stem.gone", "role.bass", "role.nobody", "audio", ""}) {
+        const std::string label = feedLabel(feed, stems);
+        INFO(feed << " -> " << label);
+        CHECK(label.find("stem.") == std::string::npos);
+        CHECK(label.find("role.") == std::string::npos);
+    }
+    for (const FeedChoice& c : feedChoices(stems)) {
+        CHECK(c.label.find('.') == std::string::npos);
+    }
 }
