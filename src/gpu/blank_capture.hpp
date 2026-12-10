@@ -3,7 +3,7 @@
 // True when a read-back 8-bit RGBA picture cannot be a rendered one: every pixel is identical (including fully
 // transparent black), or the alpha is 0 everywhere. A pass that wrote nothing, or a command buffer the OS aborted, raises
 // no GPU error and reads back exactly this, so a capture checks it rather than writing the file and saying it captured
-// (ADR-2462). No GPU types here, so a unit test can reach it.
+// (ADR-2463). No GPU types here, so a unit test can reach it.
 
 #include <cstddef>
 #include <cstdint>
