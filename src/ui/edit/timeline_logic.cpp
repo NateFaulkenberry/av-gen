@@ -232,6 +232,18 @@ std::string defaultMarkerName(const TimelineView& view, bool cue) {
 }
 std::string defaultShotName(const TimelineView& view) { return fmt::format("Shot {}", view.shots.size() + 1); }
 
+std::vector<bool> rulerLabelsShown(const std::vector<float>& xs, const std::vector<float>& widths, float gap) {
+    std::vector<bool> shown(xs.size(), false);
+    float end = -1.0e30f;
+    for (std::size_t i = 0; i < xs.size(); ++i) {
+        if (xs[i] >= end) {
+            shown[i] = true;
+            end = xs[i] + (i < widths.size() ? widths[i] : 0.0f) + gap;
+        }
+    }
+    return shown;
+}
+
 double rulerX(double seconds, double duration, double width) {
     return duration > 0.0 ? std::clamp(seconds / duration, 0.0, 1.0) * width : 0.0;
 }
