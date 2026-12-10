@@ -385,8 +385,9 @@ std::string usageText() {
            "                      tab-buried panel can be photographed; last named ends up on top\n"
            "  --capture-ui-open <a,b>  open Studio surfaces first: settings:<section> (general,\n"
            "                      rendering, claude, advanced), account-menu, sign-in:<label>,\n"
-           "                      edit-demo:<tab>[:<n>] (n real drags in Edit, two if absent, with the\n"
-           "                      mouse-down time logged; then that bottom tab:\n"
+           "                      edit-demo:<tab>[:<n>[:<word>]] (n real drags in Edit, two if absent,\n"
+           "                      the mouse-down time logged; <word> drags the Environment row\n"
+           "                      whose path holds it, e.g. fog, instead of a node's first row; then that bottom tab:\n"
            "                      timeline, modulation, audio, history, problems),\n"
            "                      edit-tab:<tab> (that bottom tab, no drags), edit-view:film (the\n"
            "                      film camera in the viewport),\n"
@@ -2350,7 +2351,12 @@ bool Application::stepEditGestures(int drags, std::string& say) {
         if (!model.summaryKnown() || model.tree().size() == 0) {
             return true;
         }
-        if (store_->workspace.project.selection.empty() || (edit_->rowsDrawn() == 0 && ++editDemoFrames_ > 40)) {
+        if (!editDemoLook_.empty()) {
+            // A look, not a node: the Environment is selected and the first of its rows whose path holds the word is dragged.
+            if (edit_->rowsDrawn() == 0 || (editDemoFrames_++ % 30) == 0) {
+                ui::selectWorld(*store_, ui::WorldSelection{ui::WorldSelection::Kind::Environment, ""});
+            }
+        } else if (store_->workspace.project.selection.empty() || (edit_->rowsDrawn() == 0 && ++editDemoFrames_ > 40)) {
             editDemoFrames_ = 0;
             const std::size_t i = std::min(editDemoNode_++, model.tree().size() - 1);
             store_->select({ui::SelectionRef{ui::SelectionRef::Kind::Node, model.tree().node(i).name}});
@@ -2361,7 +2367,19 @@ bool Application::stepEditGestures(int drags, std::string& say) {
         if (rowCount == 0) {
             return true;
         }
-        const int rowAt = editDemoDrag_ % rowCount;
+        int rowAt = editDemoDrag_ % rowCount;
+        if (!editDemoLook_.empty()) {
+            rowAt = -1;
+            for (int i = 0; i < rowCount; ++i) {
+                if (edit_->firstRowPath(i).find(editDemoLook_) != std::string::npos) {
+                    rowAt = i;
+                    break;
+                }
+            }
+            if (rowAt < 0) {
+                return true; // the Environment's rows are not drawn yet
+            }
+        }
         editDemoPath_ = edit_->firstRowPath(rowAt);
         if (editDemoPath_.empty()) {
             return true;
@@ -2509,8 +2527,13 @@ void Application::serviceEditCapture() {
         std::string tab = what.substr(10);
         int drags = 2;
         if (const std::size_t colon = tab.find(':'); colon != std::string::npos) {
-            drags = std::max(1, std::atoi(tab.c_str() + colon + 1));
+            std::string rest = tab.substr(colon + 1);
             tab.resize(colon);
+            if (const std::size_t second = rest.find(':'); second != std::string::npos) {
+                editDemoLook_ = rest.substr(second + 1); // `edit-demo:<tab>:<n>:<word>`: drag the Environment row holding <word>
+                rest.resize(second);
+            }
+            drags = std::max(1, std::atoi(rest.c_str()));
         }
         std::string say;
         const bool more = stepEditGestures(drags, say);
@@ -3423,7 +3446,7 @@ Result<void> Application::initLiveRenderer() {
     // per scrub click and is the measured cause of the app's scrub lag, and this would be a second
     // re-simulation stacked on it.
     renderer_->setParticleWarmUpFrames(options_.particleWarmUpFrames);
-    // ADR-2462: a --capture-ui run on a heavy scene (Neon Dreams at Ultra, before the governor steps down) must not put a
+    // ADR-2463: a --capture-ui run on a heavy scene (Neon Dreams at Ultra, before the governor steps down) must not put a
     // whole frame in one command buffer: macOS aborts one that runs past its watchdog and drops the process's later
     // submissions, and the capture then reads back transparent black with no GPU error (ADR-2445's mechanism).
     renderer_->setSplitSubmissions(options_.captureUi.has_value());
