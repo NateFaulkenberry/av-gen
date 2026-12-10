@@ -1609,7 +1609,7 @@ void MidiPanel::drawDevices(app::Engine& engine) {
     }
     if (devices.empty()) {
         ImGui::TextDisabled("No MIDI device has connected. Plug one in (with all inputs selected it connects on arrival), "
-                            "or check the Live panel's MIDI input.");
+                            "or check the MIDI input in Show setup.");
     }
 }
 

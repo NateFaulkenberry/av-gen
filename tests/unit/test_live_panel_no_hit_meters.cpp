@@ -1,7 +1,7 @@
-// ADR-1530: the Live panel shows no hit meters.
+// ADR-1530: the live controls show no hit meters.
 //
-// The Live panel is one immediate-mode ImGui function with no headless harness, so the first case reads its
-// source: it must not read hit envelopes. The other pins what stays: the response hit signals on the bus (none
+// The live input sections are immediate-mode ImGui with no headless harness, so the first case reads their
+// sources: they must not read hit envelopes. The other pins what stays: the response hit signals on the bus (none
 // naming an instrument) and the five response parameters carried across a live switch.
 
 #include "app/live_scenes.hpp"
@@ -18,12 +18,15 @@
 
 using namespace avgen;
 
-TEST_CASE("The Live panel shows no kick, snare or hat meters", "[ui][live][adr1530]") {
-    const std::filesystem::path path = std::filesystem::path(AVGEN_SOURCE_DIR) / "src/ui/live_panel.cpp";
-    std::ifstream in(path);
-    REQUIRE(in.good());
-    const std::string source((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    REQUIRE(source.find("sonic/response/transient") != std::string::npos); // the right file, and Transients stays
+TEST_CASE("The live controls show no kick, snare or hat meters", "[ui][live][adr1530]") {
+    std::string source;
+    for (const char* file : {"src/ui/show_setup_sections.cpp", "src/ui/studio/performer_controls.cpp",
+                             "src/ui/workspace/perform_workspace.cpp"}) {
+        std::ifstream in(std::filesystem::path(AVGEN_SOURCE_DIR) / file);
+        REQUIRE(in.good());
+        source.append(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    REQUIRE(source.find("sonic/response/transient") != std::string::npos); // the right files, and Transients stays
     for (const std::string_view gone : {"response.kickEnv", "response.snareEnv", "response.hatEnv", "response.noteEnv",
                                         "kicks, snares, hats", "hit detector"}) {
         INFO(gone);

@@ -2,7 +2,8 @@
 
 // The performer controls, as logic (ADR-2407; Studio UI overhaul plan Phase F, piece F-7). ImGui-free.
 //
-// Five knobs the performer rides during a show: gain, sensitivity, attack, release and smoothing. They are the same
+// Seven knobs the performer rides during a show: gain, sensitivity, attack, release, smoothing, transients and sustain
+// (G-5: the last two came from the retired Live panel's Response block). They are the same
 // parameters the legacy Live panel writes (`audio/inputGain`, `sonic/response/sensitivity`, `.../attack`,
 // `.../release`, and the live Sonic smoothing), and they are written the same way: DIRECTLY, never through the edit
 // history. Plan decision O10: "performer controls are direct and not undone". A ride is a performance, not an edit; an
@@ -30,8 +31,8 @@ namespace avgen::ui::studio {
 
 inline constexpr const char* kNotUndoneLabel = "live input: not undone";
 
-enum class PerformerControl : std::uint8_t { Gain, Sensitivity, Attack, Release, Smoothing };
-inline constexpr std::size_t kPerformerControls = 5;
+enum class PerformerControl : std::uint8_t { Gain, Sensitivity, Attack, Release, Smoothing, Transients, Sustain };
+inline constexpr std::size_t kPerformerControls = 7;
 
 enum class PerformerScale : std::uint8_t {
     Linear,

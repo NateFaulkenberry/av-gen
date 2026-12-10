@@ -185,13 +185,6 @@ public:
     std::function<void(std::vector<std::uint32_t>)> onLiveInputMain; // the main mix's channels; empty = all
     std::function<void(const std::string&)> onLiveMidiInput;
     std::function<void(float)> onLiveSmoothing;
-    // ADR-1063/1341: the live scene switcher. The names the Scene dropdown lists (every live example), each one's
-    // family (shown as a heading above its run of scenes), which of them is open (-1 none), and the request to open
-    // one (by index into the list).
-    std::vector<std::string> liveScenes;
-    std::vector<std::string> liveSceneFamilies;
-    int liveSceneCurrent = -1;
-    std::function<void(int)> onLiveScene;
     // ADR-1026: the Live panel's projection. The host owns the state machine and the output; the panel shows what
     // the host says and asks. The display, fullscreen, size and scaling choices are written straight into
     // `settings.settings->projection` and announced with onProjectionSettingsChanged (saved, and a running
@@ -525,7 +518,6 @@ public:
 private:
     void drawAnalysis(app::Engine& engine);
     void drawSonic(app::Engine& engine); // ADR-1020: the Sonic Garden diagnostic view
-    void drawLive(app::Engine& engine);  // ADR-1025: live Sonic input (devices, status, enable, AA, feel)
     void drawPerformanceDetail(app::Engine& engine, const FrameStats& stats);
     // §13. The dashboard: where the frame's time goes, what it contains, and the arms that take a
     // subsystem away. Separate from `drawPerformance`, which is Control's compact summary line.

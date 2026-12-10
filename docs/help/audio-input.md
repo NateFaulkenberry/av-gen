@@ -73,7 +73,7 @@ can follow the bass alone while the picture still plays the whole song. See the 
 
 ## Several sources from one interface
 
-On an interface with more than two inputs, the **Live** panel lists every input channel under **Audio input** with a
+On an interface with more than two inputs, Show setup lists every input channel under **Audio input** with a
 meter. Tick a channel to analyse it on its own as `stem.<key>.*`, beside the main mix; label it (Drum bus, Bass DI);
 tick **Pair** to treat it and the next channel as one stereo source; set its **Role** (drums on the drum bus: the role is what
 `role.drums.*` reads; no source names an instrument, so there is no kick, snare or hat signal). The map is remembered for that interface on this machine.

@@ -174,6 +174,9 @@ std::vector<std::string> claudeArguments(const ClaudeSessionConfig& config, cons
     }
     if (agentsFile && !config.agents.empty()) {
         a.insert(a.end(), {"--agents", agentsFile->string()});
+        if (!config.pluginDir.empty()) {
+            a.insert(a.end(), {"--plugin-dir", config.pluginDir.string()});
+        }
     }
     if (resume) {
         a.insert(a.end(), {"--resume", resume->string()});

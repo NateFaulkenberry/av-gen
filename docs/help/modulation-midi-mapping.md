@@ -26,7 +26,7 @@ It lands in the same frame it arrives in. The engine reads MIDI before it evalua
 
 ## Connect and inspect a device
 
-1. Plug the device in. With **All MIDI inputs** chosen (the default, here or in the Live panel), it connects as soon
+1. Plug the device in. With **All MIDI inputs** chosen (the default, here or in Show setup), it connects as soon
    as it appears.
 2. Open the **Devices** tab. Every input the session has seen is listed with:
    - **Connection**: whether it is plugged in.
@@ -35,7 +35,7 @@ It lands in the same frame it arrives in. The engine reads MIDI before it evalua
    - Its message and clock counts.
 3. Untick a device to switch it off on this computer. Its messages are still listed in the monitor, marked
    *switched off*, and nothing else uses them. The choice is saved in the app settings, not in the project.
-4. **Rescan** reopens MIDI input. **Listen to all inputs** clears a device filter that a project or the Live panel
+4. **Rescan** reopens MIDI input. **Listen to all inputs** clears a device filter that a project or Show setup
    set.
 
 ## MIDI Learn

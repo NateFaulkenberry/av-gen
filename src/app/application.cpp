@@ -3,6 +3,7 @@
 #include "ui/studio/perform_preview.hpp"
 #include "audio/synthetic_capture.hpp"
 #include "app/application.hpp"
+#include "ai/studio_plugin.hpp"
 #include "app/offline_render.hpp"
 #include "api/version.hpp"
 #include "ui/kit/image_cache_gpu.hpp"
@@ -202,8 +203,9 @@ std::string usageText() {
            "  --queue <file>      run a render queue (JSON list of projects and render settings), headless\n"
            "  --input [name]      analyze a live capture device (substring of its name; default device)\n"
            "  --live              turn live Sonic input on: MIDI notes and the audio input drive the Sonic\n"
-           "                      Character and musical context (ADR-1025; a project with sonic.live does it)\n"
-           "  --start-projection  press the Live panel's Start projection once the editor is up (ADR-1026)\n"
+           "                      Character and musical context (ADR-1025; a project with sonic.live does it).\n"
+           "                      Perform shows what arrives; Show setup picks the audio and MIDI devices\n"
+           "  --start-projection  press Start projection in Show setup once the editor is up (ADR-1026)\n"
            "  --midi <filter>     MIDI sources to listen to for this run: a name substring, or * for all.\n"
            "                      The editor opens MIDI input itself; any other run only with this flag\n"
            "  --sonic-live-log <f>  with live Sonic input: one CSV row per frame (host times, sonic.*,\n"
@@ -320,9 +322,10 @@ std::string usageText() {
            "  --adaptive-scale <on|off>  on: the live quality ladder holds the target frame rate;\n"
            "                      off: Ultra, always. Overrides the settings file for this run; never\n"
            "                      applies to a render, where the Offline tier is pinned (ADR-1083)\n"
-           "  --live-quality <auto|ultra|high|medium|low|emergency>  the same, naming the level to pin\n"
+           "  --live-quality <auto|ultra|high|medium|low|emergency>  the same, naming the level to pin (the\n"
+           "                      rung in Perform's monitor, and in Show setup > Quality)\n"
            "  --live-target <fps>  the live frame-rate target; the GPU budget is derived from it with\n"
-           "                      12% headroom (default: the setting, 60) (ADR-1080)\n"
+           "                      12% headroom (default: the setting, 60) (ADR-1080; Show setup > Quality)\n"
            "  --live-frame-cap <on|off>  pace the live editor's frames at the target (a whole number of\n"
            "                      vsyncs) (default: the setting, on) (ADR-1107)\n"
            "  --live-vsync-align <on|off>  with the cap, slew its phase so a frame's GPU ends just before a\n"
@@ -382,7 +385,7 @@ std::string usageText() {
            "  --capture-ui-panel <a,b>  open and raise these panels first, so a closed or\n"
            "                      tab-buried panel can be photographed; last named ends up on top\n"
            "  --capture-ui-open <a,b>  open Studio surfaces first: settings:<section> (general,\n"
-           "                      rendering, claude, claude-agents, advanced), account-menu, sign-in:<label>,\n"
+           "                      rendering, claude, claude-agents, advanced), account-menu, view-menu, sign-in:<label>,\n"
            "                      edit-demo:<tab>[:<n>[:<word>]] (n real drags in Edit, two if absent,\n"
            "                      the mouse-down time logged; <word> drags the Environment row\n"
            "                      whose path holds it, e.g. fog, instead of a node's first row; then that bottom tab:\n"
@@ -1562,6 +1565,8 @@ void Application::initControlPlane(api::SessionOptions session) {
         // Absolute: Claude Code starts the relay from the project folder, not from here.
         std::error_code ec;
         ai_->setRelay(std::filesystem::absolute(executablePath_, ec).lexically_normal(), {"mcp", "--attach"});
+        // ADR-2452: Studio's skills, found beside the app (never a path baked into a tracked file).
+        ai_->setStudioPluginDir(ai::studioPluginDir(executablePath_));
     }
     applyClaudeSettings();
     if (!ai_->configured()) {
@@ -2136,6 +2141,8 @@ ui::studio::MonitorInputs Application::performMonitorInputs() {
     in.live.audioDropped = live.audioDropped;
     in.live.midiToFrameMs = live.midiToFrameMs;
     in.live.snapshotToFrameMs = live.snapshotToFrameMs;
+    in.live.timbreMicros = live.timbreMicros;
+    in.live.audioFrames = live.audioFrames;
     return in;
 }
 
@@ -3577,6 +3584,8 @@ void Application::serviceClaudeAccounts() {
             }
         } else if (what == "status-agent-tip") { // ADR-2450: the status bar's agent tooltip, shown without a pointer
             shell_.showAgentTip();
+        } else if (what == "view-menu" && shellFrames_ == menuFrame) {
+            shell_.openViewMenu();
         } else if (what == "account-menu" && shellFrames_ == menuFrame) {
             shell_.openAccountMenu();
         } else if (what.starts_with("create-") && shellFrames_ == 1 && create_ != nullptr) {
@@ -4516,7 +4525,6 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         }
         exeStamp_ = fileStamp(executablePath_);
         setListChanged();
-        panel_->onLiveScene = [this](int index) { (void)cue(CueRequest{CueSource::Button, index}); };
         panel_->onStartProjection = [this] { startProjection(); };
         panel_->onStopProjection = [this] { stopProjection(); };
         panel_->onLiveQualityChanged = [this] { saveSettings(); }; // ADR-1087: serviceLiveQuality applies it
@@ -4977,13 +4985,6 @@ bool Application::cue(const CueRequest& request) {
 
 void Application::setListChanged() {
     settings_.live.setList = setList_.toPaths();
-    if (panel_ != nullptr) {
-        panel_->liveScenes.clear();
-        panel_->liveSceneFamilies.clear();
-        for (const SetListEntry& e : setList_.entries()) {
-            panel_->liveScenes.push_back(e.name);
-        }
-    }
     saveSettings();
 }
 
@@ -5013,9 +5014,6 @@ ui::studio::SetListView Application::setListView() const {
 void Application::serviceLiveScenes() {
     if (engine_ == nullptr) {
         return;
-    }
-    if (panel_ != nullptr) {
-        panel_->liveSceneCurrent = setList_.indexOf(engine_->projectPath());
     }
     // ADR-1342: the scene a switch asked to keep playing has loaded (its load parked the transport): play it.
     if (resumePlayAfterSwitch_ && !pendingOpen_) {
@@ -10328,10 +10326,6 @@ void Application::serviceLiveSonic() {
             hub.applyIo();
         }
         engine_->setLiveSonicSmoothing(settings_.live.smoothing);
-        // The panel that says whether anything is arriving, where the person will look for it.
-        if (bool* open = panel_->layout().slot("Live"); open != nullptr) {
-            *open = true;
-        }
         // A live world keeps moving: with no audio file there is nothing to wait for, so the transport runs
         // (with no duration it runs unbounded). A project with audio keeps its own transport.
         if (!engine_->hasAudio() && !engine_->isPlaying()) {

@@ -1,5 +1,6 @@
-// ADR-1025: the Live panel -- the smallest useful surface for playing AV Gen with a MIDI keyboard and a synth
-// (brief 01-brief-live.md PART 13). Debug-level on purpose: pickers, two receiving lights, enable, the live
+// ADR-1025: the live input sections -- the smallest useful surface for playing AV Gen with a MIDI keyboard and a synth
+// (brief 01-brief-live.md PART 13). They were the Live panel; Show setup hosts them since G-5.
+// Debug-level on purpose: pickers, two receiving lights, enable, the live
 // antialiasing setting (ADR-1024's, the same one Settings shows), sensitivity and smoothing, and the measured
 // latencies. Everything it changes is either this machine's (devices, smoothing, AA: the settings file) or the
 // project's existing `audio/inputGain` parameter.
@@ -298,8 +299,8 @@ void ControlPanel::refreshLiveDevices() {
     }
 }
 
-// ADR-2426 (F-8): the Live panel's sections, one by one, so Show setup hosts them in place. `drawLive` is these in order,
-// with the scenes, the response and the cost lines between them.
+// ADR-2426 (F-8): the sections Show setup hosts in place. The scene stepper, the response sliders and the cost lines
+// moved to Perform (G-5).
 
 void ControlPanel::drawLiveProjection(app::Engine& engine) {
     [[maybe_unused]] app::AppSettings* machine = settings.settings;
@@ -805,136 +806,6 @@ void ControlPanel::drawLiveFeel(app::Engine& engine) {
                         "Rendering. Settings also has \"Lowest scale\", which keeps thin geometry intact.");
             }
         }
-    }
-}
-
-void ControlPanel::drawLive(app::Engine& engine) {
-    if (engine.mode() != app::EngineMode::Live) {
-        ImGui::TextDisabled("Live input is for the live editor.");
-        return;
-    }
-    refreshLiveDevices();
-    [[maybe_unused]] app::AppSettings* machine = settings.settings;
-    const bool on = engine.liveSonic();
-    const auto st = engine.liveSonicStatus();
-
-    // ---- projection (ADR-1026): first, because it is the one thing done in front of an audience ----
-    drawLiveProjection(engine);
-    ImGui::Separator();
-
-    // ---- live quality (ADR-1087): what the frame is doing to hold the target, and the two choices ----
-    drawLiveQuality(engine);
-    ImGui::Separator();
-
-    // ---- ADR-1063: the scenes, stepped through while playing ----
-    if (!liveScenes.empty() && onLiveScene) {
-        ImGui::TextUnformatted("Scene");
-        if (ImGui::ArrowButton("##scene-prev", ImGuiDir_Left)) {
-            onLiveScene(liveSceneCurrent < 0 ? static_cast<int>(liveScenes.size()) - 1
-                                             : (liveSceneCurrent + static_cast<int>(liveScenes.size()) - 1) %
-                                                   static_cast<int>(liveScenes.size()));
-        }
-        ImGui::SameLine();
-        std::vector<const char*> names;
-        for (const std::string& n : liveScenes) {
-            names.push_back(n.c_str());
-        }
-        int current = liveSceneCurrent;
-        ImGui::SetNextItemWidth(-ImGui::GetFrameHeight() - ImGui::GetStyle().ItemSpacing.x);
-        const char* preview = current >= 0 ? names[static_cast<std::size_t>(current)] : "(not a live scene)";
-        if (ImGui::BeginCombo("##scene", preview, ImGuiComboFlags_HeightLargest)) {
-            // ADR-1341: every live scene, under its family's heading (Sonic Garden, Astral Forge, Sonic VFX, ...).
-            const std::string* family = nullptr;
-            for (int i = 0; i < static_cast<int>(names.size()); ++i) {
-                const auto at = static_cast<std::size_t>(i);
-                if (at < liveSceneFamilies.size() && (family == nullptr || *family != liveSceneFamilies[at])) {
-                    family = &liveSceneFamilies[at];
-                    ImGui::SeparatorText(family->c_str());
-                }
-                ImGui::PushID(i);
-                if (ImGui::Selectable(names[at], i == current)) {
-                    onLiveScene(i);
-                }
-                if (i == current && ImGui::IsWindowAppearing()) {
-                    ImGui::SetScrollHereY();
-                }
-                ImGui::PopID();
-            }
-            ImGui::EndCombo();
-        }
-        ImGui::SameLine();
-        if (ImGui::ArrowButton("##scene-next", ImGuiDir_Right)) {
-            onLiveScene(liveSceneCurrent < 0 ? 0 : (liveSceneCurrent + 1) % static_cast<int>(liveScenes.size()));
-        }
-        ImGui::TextDisabled("PageUp / PageDown, or a MIDI program change (program n = scene n)");
-        ImGui::Separator();
-    }
-
-    // ---- audio ----
-    drawLiveAudio(engine);
-    ImGui::Separator();
-
-    // ---- ADR-1062: the response (how the world answers), not an audio-engineering panel ----
-    if (engine.params().find("sonic/response/sensitivity") != nullptr) {
-        ImGui::TextUnformatted("Response");
-        const auto slider = [&](const char* path, const char* label, float lo, float hi, const char* format,
-                                ImGuiSliderFlags flags, const char* help) {
-            auto* p = engine.params().find(path);
-            if (p == nullptr) {
-                return;
-            }
-            float v = p->baseComponent(0);
-            ImGui::SetNextItemWidth(widthBesideLabel(label));
-            if (ImGui::SliderFloat(label, &v, lo, hi, format, flags)) {
-                engine.setAuthoredBaseWithoutUndo(*p, 0, std::clamp(v, lo, hi));
-            }
-            if (ImGui::IsItemHovered()) {
-                tooltip("%s", help);
-            }
-        };
-        slider("sonic/response/sensitivity", "Sensitivity", 0.0f, 1.0f, "%.2f", 0,
-               "How readily the world answers: lowers the floor quiet sounds must clear and lifts small values, "
-               "without pushing loud ones past full. The levels are read against the music's own recent loudness, "
-               "so at 0.5 the body of a track sits mid-range and a breakdown reads low. Moves both Transients and "
-               "Sustain.");
-        slider("sonic/response/transient", "Transients", 0.0f, 1.0f, "%.2f", 0,
-               "How strongly attacks move the world: the hit signals and MIDI notes. 0 turns every hit off.");
-        slider("sonic/response/sustain", "Sustain", 0.0f, 1.0f, "%.2f", 0,
-               "How strongly held sound moves the world: bass, level, sustained energy. 0 turns them off.");
-        slider("sonic/response/attack", "Attack", 0.25f, 4.0f, "%.2fx", ImGuiSliderFlags_Logarithmic,
-               "How quickly a response appears (a multiplier on every attack time).");
-        slider("sonic/response/release", "Release", 0.25f, 4.0f, "%.2fx", ImGuiSliderFlags_Logarithmic,
-               "How long a response lingers: the feel. A multiplier on every release and decay time.");
-        // ADR-1530: no hit meters here. A drum source's kick / snare / hat are its own signals: which input is the drums is
-        // the Inputs table's per-source Role (ADR-1630).
-        if (ImGui::Button("Reset response")) {
-            for (const char* path : {"sonic/response/sensitivity", "sonic/response/transient", "sonic/response/sustain",
-                                     "sonic/response/attack", "sonic/response/release"}) {
-                if (auto* p = engine.params().find(path)) {
-                    engine.resetAuthoredToDefaultWithoutUndo(*p);
-                }
-            }
-        }
-        ImGui::Separator();
-    }
-
-    // ---- MIDI ----
-    drawLiveMidi(engine);
-    ImGui::Separator();
-
-    // ---- feel and picture ----
-    drawLiveFeel(engine);
-    ImGui::Separator();
-
-    // ---- what it costs and how late it is ----
-    if (on) {
-        ImGui::TextDisabled("MIDI -> frame %.1f ms   audio analysis -> frame %.1f ms", st.midiToFrameMs,
-                            st.snapshotToFrameMs);
-        ImGui::TextDisabled("timbre %.0f us/frame on the analysis thread   %llu frames   %llu dropped",
-                            st.timbreMicros, static_cast<unsigned long long>(st.audioFrames),
-                            static_cast<unsigned long long>(st.audioDropped));
-    } else {
-        ImGui::TextDisabled("Enable to play. The Analysis panel's Sonic section shows the character live.");
     }
 }
 

@@ -1,0 +1,62 @@
+#include "ai/studio_plugin.hpp"
+
+#include <fmt/format.h>
+
+namespace avgen::ai {
+
+namespace fs = std::filesystem;
+
+namespace {
+constexpr const char* kSkillFolders[] = {"scene-authoring", "art-handoff"};
+}
+
+const std::vector<std::string>& studioSkillNames() {
+    static const std::vector<std::string> names = [] {
+        std::vector<std::string> n;
+        for (const char* folder : kSkillFolders) {
+            n.push_back(fmt::format("{}:{}", kStudioPluginName, folder));
+        }
+        return n;
+    }();
+    return names;
+}
+
+std::vector<fs::path> studioPluginCandidates(const fs::path& executable) {
+    std::vector<fs::path> out;
+    if (!executable.empty()) {
+        const fs::path dir = executable.parent_path();
+        out.push_back(dir / "studio-plugin");
+        out.push_back(dir / ".." / "Resources" / "studio-plugin");
+        out.push_back(dir / ".." / "share" / "avgen" / "studio-plugin");
+    }
+#ifdef AVGEN_SOURCE_DIR
+    out.push_back(fs::path(AVGEN_SOURCE_DIR) / "resources" / "studio-plugin");
+#endif
+    return out;
+}
+
+bool isStudioPlugin(const fs::path& dir) {
+    std::error_code ec;
+    if (!fs::is_regular_file(dir / ".claude-plugin" / "plugin.json", ec)) {
+        return false;
+    }
+    for (const char* folder : kSkillFolders) {
+        if (!fs::is_regular_file(dir / "skills" / folder / "SKILL.md", ec)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fs::path studioPluginDir(const fs::path& executable) {
+    for (const fs::path& candidate : studioPluginCandidates(executable)) {
+        if (isStudioPlugin(candidate)) {
+            std::error_code ec;
+            fs::path abs = fs::weakly_canonical(candidate, ec);
+            return ec ? fs::absolute(candidate).lexically_normal() : abs;
+        }
+    }
+    return {};
+}
+
+} // namespace avgen::ai

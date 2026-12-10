@@ -11,8 +11,8 @@
 namespace avgen::ui::studio {
 
 namespace {
-// The ranges and wording are the legacy Live panel's (live_panel.cpp): gain -24..+18 dB, sensitivity 0..1, attack,
-// release and smoothing 0.25..4x on a log slider.
+// The ranges and wording are the retired Live panel's: gain -24..+18 dB, sensitivity 0..1, attack,
+// release and smoothing 0.25..4x on a log slider, transients and sustain 0..1.
 constexpr PerformerSpec kSpecs[kPerformerControls] = {
     {PerformerControl::Gain, "Gain", "audio/inputGain", "dB", -24.0, 18.0, 0.0, PerformerScale::Linear,
      "The input gain before analysis. Aim for the meter to peak around -12 dBFS when you play hard."},
@@ -24,6 +24,10 @@ constexpr PerformerSpec kSpecs[kPerformerControls] = {
      "How long a response lingers: the feel. A multiplier on every release and decay time."},
     {PerformerControl::Smoothing, "Smoothing", "", "x", 0.25, 4.0, 1.0, PerformerScale::Log,
      "How fast the Sonic Character follows the sound: below 1 snappier, above 1 calmer."},
+    {PerformerControl::Transients, "Transients", "sonic/response/transient", "", 0.0, 1.0, 0.5, PerformerScale::Linear,
+     "How strongly attacks move the world: the hit signals and MIDI notes. 0 turns every hit off."},
+    {PerformerControl::Sustain, "Sustain", "sonic/response/sustain", "", 0.0, 1.0, 0.5, PerformerScale::Linear,
+     "How strongly held sound moves the world: bass, level, sustained energy. 0 turns them off."},
 };
 } // namespace
 
