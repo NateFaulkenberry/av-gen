@@ -14,6 +14,7 @@
 #include "ui/edit/landing_logic.hpp"
 #include "ui/edit/pointer_editor.hpp"
 #include "ui/edit/render_edit_logic.hpp"
+#include "ui/effects_panel_logic.hpp"
 #include "ui/session/operator_session.hpp"
 #include "ui/session/tool_id.hpp"
 #include "ui/session/tool_ids.gen.hpp"
@@ -388,6 +389,55 @@ TEST_CASE("E-14 effects: add, reorder and remove are one entry each, undo, and a
     CHECK(r.engine.effects().empty());
     r.redo();
     CHECK(r.engine.effects().size() == 1);
+}
+
+TEST_CASE("E-14 effects: an effect added in Edit has the routes Advanced's Add gives it, in one undo entry", "[ui][edit][effects][adr2462]") {
+    Rig r("effects_routes");
+    const world::EffectOwner owner = world::EffectOwner::world();
+    // Every World kind whose defaults carry audio routes, compared with the Effects panel's own add on a second engine.
+    int withRoutes = 0;
+    for (const world::EffectKind kind : world::effectKindsFor(world::EffectTarget::World)) {
+        app::Engine other{app::EngineMode::Offline};
+        REQUIRE(other.loadFile(fs::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json").has_value());
+        // an empty world on both sides: the same list, so the same id
+        std::vector<world::EffectInstance> none;
+        REQUIRE(other.setEffects(none).has_value());
+        other.modulator().routes().clear();
+        const auto id = ui::addEffectTo(other, nullptr, owner, kind);
+        REQUIRE(id.has_value());
+        std::vector<std::pair<std::string, std::string>> advanced;
+        for (const params::ModRoute& m : other.modulator().routes()) {
+            if (m.target.starts_with("fx/" + *id + "/")) {
+                advanced.emplace_back(m.source, m.target);
+            }
+        }
+        if (advanced.empty()) {
+            continue;
+        }
+        ++withRoutes;
+        const std::size_t before = r.entries();
+        const std::size_t routesBefore = r.engine.modulator().routes().size();
+        const ed::EffectPatch add = ed::addEffectPatch(ed::parseEffects(r.content()), owner, kind);
+        REQUIRE(add.error.empty());
+        REQUIRE(add.id == *id);
+        REQUIRE(r.patch(add.label, add.ops).ok);
+        std::vector<std::pair<std::string, std::string>> edit;
+        for (const params::ModRoute& m : r.engine.modulator().routes()) {
+            if (m.target.starts_with("fx/" + add.id + "/")) {
+                edit.emplace_back(m.source, m.target);
+            }
+        }
+        INFO(add.label);
+        CHECK(edit == advanced);
+        CHECK(r.entries() == before + 1); // the effect and its routes are one entry
+        r.undo();
+        CHECK(r.engine.effects().empty());
+        CHECK(r.engine.modulator().routes().size() == routesBefore); // no route left aimed at a parameter that is gone
+        if (withRoutes >= 3) {
+            break;
+        }
+    }
+    CHECK(withRoutes >= 1);
 }
 
 TEST_CASE("E-14 effects: a light's own stack is separate from the World's", "[ui][edit][effects][adr2462]") {
