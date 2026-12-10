@@ -89,6 +89,32 @@ inline constexpr std::string_view kIntermediatePrefixes[] = {
     return detail::pathStartsWith(path, "nodes/");
 }
 
+// The one name each layer goes by, wherever a person picks it (the World panel's selector and Edit's).
+[[nodiscard]] inline const char* layerLabel(AuthoringLayer layer) {
+    switch (layer) {
+    case AuthoringLayer::Beginner: return "Beginner";
+    case AuthoringLayer::Intermediate: return "Intermediate";
+    case AuthoringLayer::Advanced: return "Advanced";
+    }
+    return "Advanced";
+}
+
+// A layer from the integer a combo hands back, clamped to the three that exist.
+[[nodiscard]] inline AuthoringLayer layerFromIndex(int index) {
+    return static_cast<AuthoringLayer>(index < 0 ? 0 : (index > 2 ? 2 : index));
+}
+
+// The paths of `paths` the layer shows, in their order. The one filter both panels use (`layerShowsPath`).
+[[nodiscard]] inline std::vector<std::string> pathsShownBy(AuthoringLayer layer, const std::vector<std::string>& paths) {
+    std::vector<std::string> out;
+    out.reserve(paths.size());
+    for (const std::string& path : paths) {
+        if (layerShowsPath(layer, path)) {
+            out.push_back(path);
+        }
+    }
+    return out;
+}
 
 // The section a parameter belongs to inside its group: everything between the group and the leaf.
 //

@@ -27,6 +27,7 @@
 #include "ui/session/job_feed.hpp"
 #include "ui/session/views.hpp"
 #include "ui/shell/workspaces.hpp"
+#include "ui/ui_logic.hpp"
 #include "ui/world_edit.hpp"
 
 #include <chrono>
@@ -231,6 +232,9 @@ public:
     WorkspaceSlice workspace;
     AgentsSlice agents;
     PrefsSlice prefs;
+    // Which parameters the World panel's Inspector and Edit's Exposed parameters list show. One choice, so the two
+    // never disagree; Advanced shows every parameter.
+    ui::AuthoringLayer authoringLayer = ui::AuthoringLayer::Advanced;
 
     // A new session.info (the poller's). Updates session, show and availability; moves the generation when another
     // project is open, which resets the per-project workspace state. Returns true when the generation moved.

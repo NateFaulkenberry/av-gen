@@ -471,11 +471,29 @@ void EditWorkspace::drawNodeSections(const std::string& node, kit::PropertyRowEn
     for (const edit::ParamHit& h : search_.hits()) {
         hits.push_back(h.path);
     }
+    // The layer filters this list the way the World panel's Inspector does (one choice, the store's).
+    {
+        int current = static_cast<int>(store_->authoringLayer);
+        const char* items[] = {ui::layerLabel(ui::AuthoringLayer::Beginner), ui::layerLabel(ui::AuthoringLayer::Intermediate),
+                               ui::layerLabel(ui::AuthoringLayer::Advanced)};
+        ImGui::SetNextItemWidth(160.0f);
+        if (ImGui::Combo("Layer", &current, items, 3)) {
+            store_->authoringLayer = ui::layerFromIndex(current);
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Beginner: world macros, atmosphere, camera.\nIntermediate: also generators, fields, materials, deformers.\nAdvanced: every parameter.\nThe World panel's Layer is the same choice.");
+        }
+    }
+    const std::size_t allHits = hits.size();
+    hits = ui::pathsShownBy(store_->authoringLayer, hits);
     const edit::InspectorSection params = edit::parametersSection(node, hits, skip);
-    if (search_.pending() && hits.empty()) {
+    if (search_.pending() && allHits == 0) {
         muted("Looking for values...");
     } else {
         drawSection(params, env, params.rowCount() <= 24);
+    }
+    if (hits.size() < allHits) {
+        muted(std::to_string(allHits - hits.size()) + " more values are hidden by the Layer. Choose Advanced to see every value.");
     }
     if (search_.more() && ImGui::SmallButton("Show more")) {
         search_.loadMore();
