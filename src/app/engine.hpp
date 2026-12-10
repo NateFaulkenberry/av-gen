@@ -1122,7 +1122,7 @@ public:
     // absent, which is the default and what a load of a document without it gives.
     //
     // Keys: live, feeds, assets.stems, assets.audio (`assets.audio` or `assets.audioClips`, an object holding either),
-    // transport, render, pathtrace, sequence, cameraShotSpans, effects, sources.
+    // transport, render, pathtrace, sequence, cameraShotSpans, autoDirector, effects, sources.
     [[nodiscard]] static std::span<const std::string_view> patchableProjectBlocks();
     // The directory a block's file references are relative to: the project's own, as `projectDocument` writes them.
     [[nodiscard]] std::filesystem::path projectBlockDir() const;

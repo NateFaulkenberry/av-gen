@@ -122,7 +122,11 @@ TEST_CASE("Go to plans what each target opens", "[ui][edit][handoff]") {
     plan = ed::planGoTo(ed::editorFor("project", "/render/codec", ctx));
     CHECK(plan.kind == Kind::OpenWorkspace);
     CHECK(plan.workspace == ed::Workspace::Render);
+    // The effects are Edit's now (ADR-2462): the World's stack opens under the Environment.
     plan = ed::planGoTo(ed::editorFor("scene", "/effects/0", ctx));
+    CHECK(plan.kind == Kind::SelectEnvironment);
+    // The world panel is still Advanced's.
+    plan = ed::planGoTo(ed::editorFor("scene", "/world", ctx));
     CHECK(plan.workspace == ed::Workspace::Advanced);
     // A pointer no editor owns opens nothing and points at Advanced.
     plan = ed::planGoTo(ed::editorFor("project", "/nothing/here", ctx));

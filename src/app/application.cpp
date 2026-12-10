@@ -2194,6 +2194,10 @@ void Application::initRenderWorkspace() {
         }
     };
     h.openAdvancedRender = [this] { panel_->revealPanel("Render"); };
+    // What the project's backend can encode here: the same list Advanced offers (ADR-383), never a codec that cannot run.
+    h.codecs = [this] {
+        return ui::availableCodecs(assets::nativeCodecs(), !assets::findFfmpeg().empty(), engine_->renderSettings().backend);
+    };
     h.copy = [](const std::string& text) { ImGui::SetClipboardText(text.c_str()); };
     // Review: Create's compare viewer, with the output as A and the nearest other still as B.
     h.review = [this](const ui::workspace::ReviewPair& pair) {
