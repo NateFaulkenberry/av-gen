@@ -692,6 +692,7 @@ private:
     // Set once `--capture-ui` has written its file, so the loop leaves after the frame it captured
     // has been presented rather than in the middle of it.
     bool uiCaptureDone_ = false;
+    bool uiCaptureFailed_ = false; // --capture-ui read nothing or a blank picture: exit 9
 
     AppOptions options_;
     RecentFiles recent_{{}};
