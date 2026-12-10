@@ -50,6 +50,7 @@
 #include "core/interaction_latency.hpp"
 #include "core/phase2_probe.hpp" // TEMPORARY: ui-responsiveness phase 2
 #include "gpu/context.hpp"
+#include "gpu/blank_capture.hpp"
 #include "gpu/readback.hpp"
 #include "gpu/surface.hpp"
 #include "gpu/shader_library.hpp"
@@ -3662,6 +3663,10 @@ Result<void> Application::initLiveRenderer() {
     // per scrub click and is the measured cause of the app's scrub lag, and this would be a second
     // re-simulation stacked on it.
     renderer_->setParticleWarmUpFrames(options_.particleWarmUpFrames);
+    // ADR-2462: a --capture-ui run on a heavy scene (Neon Dreams at Ultra, before the governor steps down) must not put a
+    // whole frame in one command buffer: macOS aborts one that runs past its watchdog and drops the process's later
+    // submissions, and the capture then reads back transparent black with no GPU error (ADR-2445's mechanism).
+    renderer_->setSplitSubmissions(options_.captureUi.has_value());
     renderer_->simulation().setCheckpointBudget(options_.simCheckpointMb * 1024ull * 1024ull); // ADR-1119
     // The 2D composition (ADR-083): installed as the renderer's overlay, so it draws over the
     // tone-mapped frame in every path the renderer already has -- window, offline render,
@@ -8367,13 +8372,22 @@ int Application::runLive() {
             const wgpu::Texture texture = surface != nullptr ? surface->currentTexture() : nullptr;
             if (texture == nullptr) {
                 log::error("--capture-ui: no swapchain texture to read");
+                uiCaptureFailed_ = true;
             } else if (auto image = gpu::readTexture8(
                            *context_, texture, window_->pixelWidth(), window_->pixelHeight(),
                            surface->format() == wgpu::TextureFormat::BGRA8Unorm);
                        !image) {
                 log::error("--capture-ui: {}", image.error().message);
+                uiCaptureFailed_ = true;
+            } else if (gpu::isBlankCapture(image->width, image->height, image->rgba)) {
+                // Nothing was drawn, and the GPU said nothing: a command buffer the OS aborted (a frame past the
+                // watchdog) reads back as this. No file is written, so a blank picture is never mistaken for a result.
+                log::error("--capture-ui: the interface at frame {} is blank (every pixel identical or fully transparent); "
+                           "the GPU did not run this frame's commands. Not written: {}", framesRendered, path.string());
+                uiCaptureFailed_ = true;
             } else if (auto r = writeCapture(*image, path); !r) {
                 log::error("--capture-ui: {}", r.error().message);
+                uiCaptureFailed_ = true;
             } else {
                 log::info("captured the interface ({}x{}) at frame {} to {}", image->width,
                           image->height, framesRendered, path.string());
@@ -8915,6 +8929,9 @@ int Application::runLive() {
     if (uiScript_.failedChecks() > 0) {
         log::error("ui script: {} check(s) failed", uiScript_.failedChecks());
         return 8;
+    }
+    if (uiCaptureFailed_) {
+        return 9; // --capture-ui could not produce a picture: say so in the exit code, not only in the log
     }
     return context_->errorCount() == 0 ? 0 : 5;
 }
