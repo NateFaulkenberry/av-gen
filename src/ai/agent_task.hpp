@@ -25,6 +25,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -196,6 +197,18 @@ struct TaskLimits {
     int maxIterations = 25;   // model turns: Claude Code's --max-turns
     int maxToolCalls = 64;
     double maxSeconds = 300.0;
+
+    // ADR-2451 (the C2 plan, section 6.5): with agents on, an iteration may make `kAgentToolCalls` tool calls rather than
+    // 64, and while the art agent can run, last `kArtSeconds` rather than 300 s (Blender runs are long). Time held for a
+    // decision or a show is not counted, as before. A person's higher setting is kept; these only raise.
+    static constexpr int kAgentToolCalls = 120;
+    static constexpr double kArtSeconds = 1200.0;
+    [[nodiscard]] TaskLimits forAgents(bool agentsOn, bool artOn) const {
+        TaskLimits out = *this;
+        if (agentsOn) out.maxToolCalls = std::max(out.maxToolCalls, kAgentToolCalls);
+        if (agentsOn && artOn) out.maxSeconds = std::max(out.maxSeconds, kArtSeconds);
+        return out;
+    }
 };
 
 struct TaskOutcome {

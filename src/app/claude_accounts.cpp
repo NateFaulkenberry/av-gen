@@ -192,6 +192,45 @@ const AccountRecord* ClaudeSettings::find(std::string_view id) const {
     return nullptr;
 }
 
+bool validModelName(std::string_view model) {
+    if (model.empty() || model.size() > 64 || model.front() == '-') return false; // never a flag
+    return std::all_of(model.begin(), model.end(), [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '.' || c == '_' || c == ':' || c == '-' ||
+               c == '[' || c == ']';
+    });
+}
+
+bool validEffort(std::string_view effort) {
+    return std::find(kAgentEfforts.begin(), kAgentEfforts.end(), effort) != kAgentEfforts.end();
+}
+
+namespace {
+
+json choiceJson(const AgentChoice& c) { return json{{"enabled", c.enabled}, {"model", c.model}, {"effort", c.effort}}; }
+
+// A row that is missing or unusable keeps `into`'s default; a model or effort that is not usable is dropped, not passed on.
+void readChoice(const json& agents, const char* key, AgentChoice& into) {
+    const auto row = agents.find(key);
+    if (row == agents.end() || !row->is_object()) return;
+    if (const auto v = row->find("enabled"); v != row->end() && v->is_boolean()) into.enabled = v->get<bool>();
+    if (const auto v = row->find("model"); v != row->end() && v->is_string()) {
+        if (validModelName(v->get<std::string>())) {
+            into.model = v->get<std::string>();
+        } else {
+            log::warn("settings: the {} agent's model name is not usable and was dropped", key);
+        }
+    }
+    if (const auto v = row->find("effort"); v != row->end() && v->is_string()) {
+        if (validEffort(v->get<std::string>())) {
+            into.effort = v->get<std::string>();
+        } else {
+            log::warn("settings: the {} agent's effort is not one of the levels and was dropped", key);
+        }
+    }
+}
+
+} // namespace
+
 json ClaudeSettings::toJson() const {
     json list = json::array();
     for (const AccountRecord& a : accounts) {
@@ -205,7 +244,11 @@ json ClaudeSettings::toJson() const {
                 {"limits", json{{"maxIterations", limits.maxIterations},
                                 {"maxToolCalls", limits.maxToolCalls},
                                 {"maxSeconds", limits.maxSeconds}}},
-                {"agents", json{{"blender", agents.blender}, {"blenderMcp", agents.blenderMcp}}}};
+                {"agents", json{{"engine", choiceJson(agents.engine)},
+                                {"art", choiceJson(agents.art)},
+                                {"atOnce", agents.atOnce},
+                                {"blender", agents.blender},
+                                {"blenderMcp", agents.blenderMcp}}}};
 }
 
 Result<ClaudeSettings> ClaudeSettings::fromJson(const json& doc) {
@@ -232,8 +275,14 @@ Result<ClaudeSettings> ClaudeSettings::fromJson(const json& doc) {
     // U-20: the assistant's model, effort and caps (clamped, as the old assistant settings were).
     if (const auto it = doc.find("model"); it != doc.end() && it->is_string()) out.model = it->get<std::string>();
     if (const auto it = doc.find("effort"); it != doc.end() && it->is_string()) out.effort = it->get<std::string>();
-    // ADR-2419: the art agent's Blender paths (absolute, or empty for "find it").
+    // ADR-2419 and ADR-2451: the agents' switches, models and effort, how many run at once, and the art agent's Blender
+    // paths (absolute, or empty for "find it").
     if (const auto it = doc.find("agents"); it != doc.end() && it->is_object()) {
+        readChoice(*it, "engine", out.agents.engine);
+        readChoice(*it, "art", out.agents.art);
+        if (const auto n = it->find("atOnce"); n != it->end() && n->is_number_integer()) {
+            out.agents.atOnce = std::clamp(n->get<int>(), kAgentsAtOnceMin, kAgentsAtOnceMax);
+        }
         for (auto [key, field] : {std::pair{"blender", &out.agents.blender}, std::pair{"blenderMcp", &out.agents.blenderMcp}}) {
             if (const auto v = it->find(key); v != it->end() && v->is_string()) {
                 const std::string path = v->get<std::string>();

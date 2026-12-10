@@ -61,15 +61,20 @@ public:
     std::function<void()> onChooseProjectsFolder;
     std::function<void(bool)> onManualOnlyChanged;
     std::string defaultProjectsFolder; // shown when the setting is empty
+    // ADR-2451: why the art agent has no Blender tools ("" when it has them); read each frame the Agents section shows.
+    std::function<std::string()> artLaneNote;
 
     void draw(app::Engine& engine);
     // Opens the panel on a section. Create's "Open Settings" button and the account menu call this.
     void show(Section section) { section_ = section; }
+    // `--capture-ui-open settings:claude-agents`: Settings > Claude, scrolled to its Agents section (once).
+    bool scrollToAgents = false;
 
 private:
     void drawGeneral();
     void drawRendering();
     void drawClaude();
+    void drawClaudeAgents(); // ADR-2451: Settings > Claude > Agents
     void drawAdvanced();
 
     Section section_ = Section::General;
@@ -77,6 +82,9 @@ private:
     std::string claudeAddLabel_;
     std::string claudePath_;
     bool claudePathSeeded_ = false;
+    std::string blenderPath_, blenderMcpPath_; // the Agents section's two path fields
+    bool blenderPathsSeeded_ = false;
+    std::string agentsError_;
     std::string claudeRenameId_;
     std::string claudeRenameLabel_;
     std::string claudeRemoveId_;

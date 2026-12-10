@@ -11,6 +11,7 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cctype>
 
 namespace avgen::ui::workspace {
@@ -512,6 +513,16 @@ std::string currentStep(const ai::AgentTask& task) {
     return {};
 }
 
+std::map<std::string, std::string> agentModelsOf(const ai::ControlPlane* plane) {
+    std::map<std::string, std::string> out;
+    if (plane != nullptr) {
+        for (const ai::AgentRole& r : plane->agentRolesNow()) {
+            out[r.name] = r.model;
+        }
+    }
+    return out;
+}
+
 std::optional<double> weeklyUtilisation(const ai::ControlPlane* plane) {
     if (plane == nullptr) {
         return std::nullopt;
@@ -523,13 +534,20 @@ std::optional<double> weeklyUtilisation(const ai::ControlPlane* plane) {
     return u->utilization;
 }
 
+std::string weeklyGuardText(std::optional<double> weekly) {
+    if (!weekly || !(*weekly >= kWeeklyGuardAt - 1e-9)) {
+        return {};
+    }
+    return fmt::format("This account is at {}% of its weekly limit.", static_cast<int>(std::lround(*weekly * 100.0)));
+}
+
 std::vector<studio::AgentLine> agentLines(const Iteration& it, const LiveAgents& live, double elapsed) {
     std::vector<studio::AgentLine> out;
     const std::vector<DelegationView> views = delegationViews(it);
     if (views.empty()) {
         return out;
     }
-    const std::vector<AgentUsage> usage = agentUsage(live.byAgent, live.orchestratorModel);
+    const std::vector<AgentUsage> usage = agentUsage(live.byAgent, live.orchestratorModel, live.agentModels);
     const auto usageOf = [&](const std::string& role) {
         for (const AgentUsage& u : usage) {
             if (u.role == role) {
@@ -1047,6 +1065,7 @@ void CreateModel::update(std::chrono::system_clock::time_point now) {
         if (const Iteration* n = log_.newest(); n != nullptr && n->task && !n->task->finished()) {
             live.byAgent = plane->liveByAgent(n->task->elapsedSeconds());
             live.orchestratorModel = plane->claude().model;
+            live.agentModels = agentModelsOf(plane);
         }
     }
     store->setAgentTasks(agentsProjection(log_, &live));
