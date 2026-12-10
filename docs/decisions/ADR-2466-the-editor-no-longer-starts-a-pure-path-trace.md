@@ -16,7 +16,7 @@ and output callbacks, the viewport's "path trace" activity, and the Render works
 
 What stays, because something else uses it: `pathtrace::TraceJob`, `app::TraceSequence`, `traceSequenceRequestFrom` and
 `traceSettingsFrom` (`avgen --pathtrace`, and Hybrid's reference), the project's `pathtrace` block and its patch
-(`document.patch`, the API's render settings), `pathtrace::denoiseAvailable` (Hybrid's denoise box).
+(`document.patch`, the API's render settings), `pathtrace::denoiseAvailable` (the offline render's own check).
 
 ## Not done: the Render panel stays
 
