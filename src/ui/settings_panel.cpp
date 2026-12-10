@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cfloat>
 #include <cstdio>
 
 namespace avgen::ui {
@@ -664,12 +665,19 @@ void SettingsPanel::drawClaudeAgents() {
     resizableBuffer(blenderPath_, 1024);
     resizableBuffer(blenderMcpPath_, 1024);
     ImGui::Spacing();
-    propertyLabel("Blender", "Empty: look where it is usually installed");
-    ImGui::SetNextItemWidth(-1.0f);
+    // Each path has its label above it and the field below, across the whole width: beside a long label the field was
+    // squeezed and its hint cut off.
+    ImGui::TextUnformatted("Blender");
+    ImGui::SameLine();
+    ImGui::TextDisabled("Empty: look where it is usually installed");
+    ImGui::SetNextItemWidth(-FLT_MIN);
     ImGui::InputTextWithHint("##blender-path", "found automatically", blenderPath_.data(), blenderPath_.size());
     bool pathsDone = ImGui::IsItemDeactivatedAfterEdit();
-    propertyLabel("blender-mcp", "The launcher inside its Python environment");
-    ImGui::SetNextItemWidth(-1.0f);
+    ImGui::Spacing();
+    ImGui::TextUnformatted("blender-mcp");
+    ImGui::SameLine();
+    ImGui::TextDisabled("The launcher inside its Python environment");
+    ImGui::SetNextItemWidth(-FLT_MIN);
     ImGui::InputTextWithHint("##blender-mcp-path", "found automatically", blenderMcpPath_.data(), blenderMcpPath_.size());
     pathsDone |= ImGui::IsItemDeactivatedAfterEdit();
     if (pathsDone) {
@@ -702,6 +710,7 @@ void SettingsPanel::drawClaudeAgents() {
             ImGui::TextDisabled("The art agent can run Blender (headless, in a sandbox, on the CPU).");
         }
     }
+    ImGui::Dummy(ImVec2(0.0f, ImGui::GetTextLineHeight())); // room under the last line, so a wrapped note is not cut at the edge
     if (changed && onChanged) {
         onChanged();
     }
