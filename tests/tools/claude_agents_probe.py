@@ -6,7 +6,7 @@ stream, the stub's request log and the fake servers' connection log.
 Usage: python3 -I claude_agents_probe.py <out-dir> <claude> <scenario> [options-json]
 Options (all optional): real (true: no stub, no throwaway config: ONE tiny real run), prompt, branch (1 inline servers | 2 session servers), bg_off (bool, default true), depth, concurrent,
   models {art, engine}, sigint_after (seconds after the first tool call starts), main_tools, timeout, agents_as
-  ("file" | "json"), max_turns.
+  ("file" | "json"), max_turns, plugin_dir (a plugin folder: passed as --plugin-dir, and both agents name Studio's two skills).
 """
 import json
 import os
@@ -56,6 +56,8 @@ for kind, role in (("art", "ART"), ("engine", "ENGINE")):
          "tools": ["mcp__avgen-%s__*" % kind, "Read"] + (["Agent"] if OPT.get("agent_tool") and kind == "art" else []), "model": models[kind], "maxTurns": 6}
     if branch == 1:
         a["mcpServers"] = [{"avgen-%s" % kind: server("avgen-%s" % kind)}]
+    if OPT.get("plugin_dir"):  # Piece 7: preload Studio's skills on both agents, as Studio's agents.json does
+        a["skills"] = ["avgen-studio:scene-authoring", "avgen-studio:art-handoff"]
     agents[kind] = a
 servers = {"avgen": server("avgen")}
 if branch == 2:
@@ -77,6 +79,8 @@ argv = [CLAUDE, "-p", "--input-format", "stream-json", "--output-format", "strea
         "--allowedTools", allowed, "--permission-mode", "dontAsk", "--permission-prompts", "none",
         "--append-system-prompt", "ROLE=MAIN", "--add-dir", project, "--max-turns", str(OPT.get("max_turns", 8)),
         "--agents", agents_file if OPT.get("agents_as", "file") == "file" else json.dumps(agents)] + denied
+if OPT.get("plugin_dir"):
+    argv += ["--plugin-dir", OPT["plugin_dir"]]
 env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "TMPDIR", "USER", "LANG", "SHELL")}
 if not OPT.get("real"):  # real: the CLI authenticates itself from the Mac's own login; this script never reads it
     env.update({"CLAUDE_CONFIG_DIR": config, "ANTHROPIC_BASE_URL": "http://127.0.0.1:" + port})
@@ -166,7 +170,7 @@ def short(m):
         d["content"] = [(b.get("type"), b.get("name") or (b.get("text") or "")[:40], b.get("id")) for b in msg.get("content", []) if isinstance(b, dict)] if isinstance(msg.get("content"), list) else str(msg.get("content"))[:40]
     if m.get("type") == "system":
         d["keys"] = sorted(k for k in m.keys() if k not in ("type", "subtype", "_t"))
-        for k in ("tools", "mcp_servers", "agents", "model", "task_id", "description", "status", "tool_use_id", "task_type"):
+        for k in ("tools", "mcp_servers", "agents", "skills", "plugins", "model", "task_id", "description", "status", "tool_use_id", "task_type"):
             if k in m:
                 d[k] = m[k]
     if m.get("type") == "result":

@@ -210,6 +210,9 @@ struct Relay {
 
 bool startRelayFrom(const json& server, const std::string& label, Relay& relay, const std::string& mcpPrefix);
 
+// ADR-2452: the skills of the plugin folder --plugin-dir named, as `<plugin>:<name>`.
+std::set<std::string> loadedSkills;
+
 // One delegation (ADR-2413), on its own thread: the agent's inline MCP server is started afresh, its calls carry the
 // tool_use id in `_meta`, and everything it says is stamped with `parent_tool_use_id` = the Agent block's id.
 // Returns the Agent tool's result: {"isError": bool, "text": "..."}.
@@ -263,6 +266,18 @@ json runDelegation(const json& g, const json& agents, const std::string& session
             logLine(json{{"event", "agent-relay"}, {"agent", agentName}, {"delegation", id}, {"server", name}, {"up", up},
                          {"pid", relay.pid}});
         }
+    }
+    // ADR-2452: the skills this agent starts with: the ones its definition names that the loaded plugin holds, in order.
+    {
+        json preloaded = json::array();
+        if (def.contains("skills")) {
+            for (const json& s : def["skills"]) {
+                if (loadedSkills.contains(s.get<std::string>())) {
+                    preloaded.push_back(s);
+                }
+            }
+        }
+        logLine(json{{"event", "agent-skills"}, {"agent", agentName}, {"delegation", id}, {"preloaded", preloaded}});
     }
     const std::string prefix = "mcp__avgen-" + agentName + "__";
     long calls = 0;
@@ -446,7 +461,7 @@ int main(int argc, char** argv) {
     const std::set<std::string> valued{"--input-format", "--output-format", "--model",          "--effort",
                                        "--mcp-config",   "--setting-sources", "--tools",        "--allowedTools",
                                        "--permission-mode", "--permission-prompts", "--append-system-prompt",
-                                       "--add-dir",      "--max-turns",     "--session-id",     "--resume", "--agents"};
+                                       "--add-dir",      "--max-turns",     "--session-id",     "--resume", "--agents", "--plugin-dir"};
     const std::set<std::string> bare{"-p", "--verbose", "--strict-mcp-config"};
     for (int i = 0; i < argc; ++i) {
         o.argv.emplace_back(argv[i]);
@@ -522,6 +537,43 @@ int main(int argc, char** argv) {
             }
         }
     }
+    // ADR-2452: --plugin-dir <folder>, as Claude Code reads a plugin: `.claude-plugin/plugin.json` names it, and each
+    // `skills/<folder>/SKILL.md` is a skill, addressed `<plugin>:<name>` (the name in its front matter). The fake loads them
+    // so an agent's `skills` can be checked: a name that is not loaded is a refused definition here (Claude Code would
+    // warn and go on without it; the contract test asks the real one).
+    json plugins = json::array();
+    if (o.values.contains("--plugin-dir")) {
+        const fs::path dir = value("--plugin-dir");
+        std::ifstream manifest(dir / ".claude-plugin" / "plugin.json");
+        const json m = json::parse(manifest, nullptr, false);
+        if (!dir.is_absolute() || !m.is_object() || !m.contains("name")) {
+            return usage("--plugin-dir: not a plugin folder (needs an absolute path and .claude-plugin/plugin.json)");
+        }
+        const std::string pluginName = m["name"].get<std::string>();
+        std::error_code skillEc;
+        for (const auto& entry : fs::directory_iterator(dir / "skills", skillEc)) {
+            std::ifstream in(entry.path() / "SKILL.md");
+            std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            const auto at = text.find("\nname: ");
+            if (at == std::string::npos) {
+                continue;
+            }
+            const auto end = text.find('\n', at + 1 + 6);
+            const std::string name = pluginName + ":" + text.substr(at + 7, end - (at + 7));
+            loadedSkills.insert(name);
+        }
+        plugins.push_back(json{{"name", pluginName}, {"path", dir.string()}});
+    }
+    for (const auto& [name, def] : agents.items()) {
+        if (def.contains("skills") && !loadedSkills.empty()) {
+            for (const json& s : def["skills"]) {
+                if (!loadedSkills.contains(s.get<std::string>())) {
+                    return usage("--agents: " + name + ".skills: unknown skill " + s.get<std::string>());
+                }
+            }
+        }
+    }
+    logLine(json{{"event", "plugins"}, {"loaded", plugins}, {"skills", json(loadedSkills)}});
     logLine(json{{"event", "agents"}, {"names", [&] { json n = json::array(); for (const auto& [k, v] : agents.items()) { n.push_back(k); } return n; }()},
                  {"definitions", agents},
                  {"spawnDepth", envOr("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH")},
@@ -661,6 +713,8 @@ int main(int argc, char** argv) {
                   {"tools", tools},
                   {"permissionMode", value("--permission-mode")},
                   {"mcp_servers", json::array({json{{"name", "avgen"}, {"status", mcpUp ? "connected" : "failed"}}})},
+                  {"skills", json(loadedSkills)},
+                  {"plugins", plugins},
                   {"agents", [&] {
                        json names = json::array({"Explore", "general-purpose", "Plan"});
                        for (const auto& [k, v] : agents.items()) {
