@@ -16,6 +16,8 @@ asks for the press measured as the UI makes it, over at least 20 gestures, as a 
   `RowGesture::press` including the session's `transaction.begin`, on the UI thread.
 - `edit-demo:<tab>:<n>` runs n drags instead of two, reusing the inspector's rows in turn when n exceeds their number. When
   the last drag is released the run logs one line: p50, p95 and max over the gestures.
+- `edit-demo:<tab>:<n>:<word>` selects the Environment and drags the first of its rows whose path holds the word (fog), so a
+  look change through the real UI is a script, not a node's first row.
 - No behaviour of a gesture changes. The measurement is a clock read either side of the call.
 
 ## Consequences

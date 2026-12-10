@@ -891,6 +891,7 @@ private:
     std::string editDemoPath_;
     std::vector<float> editDemoBase_;
     int editDemoFrames_ = 0;
+    std::string editDemoLook_; // edit-demo:<tab>:<n>:<word>: a path word picking an Environment row, empty for a node
     std::vector<double> editDemoPressMs_; // mouse-down cost of each demo drag, milliseconds
     bool editDemoUndone_ = false;
     // ADR-2365: Inspect never writes to the project; while it is the current workspace the world editor is read-only
