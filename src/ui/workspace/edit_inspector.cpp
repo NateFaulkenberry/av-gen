@@ -11,6 +11,8 @@
 
 #include "ui/workspace/edit_workspace.hpp"
 
+#include "ui/workspace/edit_direction.hpp"
+
 #include "scene/scene_types.hpp"
 #include "ui/inspect/selection_logic.hpp"
 #include "ui/kit/fonts.hpp"
@@ -148,6 +150,9 @@ void EditWorkspace::drawInspector() {
         opened.groups.back().rows.push_back({.path = focusPath_});
         drawSection(opened, env);
     }
+    // The owner's effect stack comes first, closed when it is empty, so the long value lists below never push it off the
+    // panel (and a jump from Problems or Create to `/effects` lands on it).
+    drawEffectsSection(subject, env);
     switch (subject.kind) {
     case edit::OwnerKind::Node: drawNodeSections(subject.name, env); break;
     case edit::OwnerKind::Light: drawLightSections(subject.name, env); break;
@@ -510,6 +515,10 @@ void EditWorkspace::drawCameraSection(kit::PropertyRowEnv& env) {
                   true);
         }
     }
+    // The film's direction and its shot spans, ahead of the camera's own values: the pointer table's `/autoDirector` and
+    // `/cameraShotSpans` land here, and the long value list below must not push them out of view.
+    ensureTabs();
+    direction_->draw(now_);
     if (hits.empty() && search_.pending()) {
         muted("Looking for values...");
     } else {

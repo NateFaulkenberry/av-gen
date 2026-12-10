@@ -61,7 +61,7 @@ private:
 };
 
 // A one-line message that fades after a few seconds.
-struct Note {
+struct LineNote {
     std::string text;
     bool good = false;
     std::chrono::steady_clock::time_point at{};
