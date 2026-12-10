@@ -41,6 +41,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include "support/scratch_world.hpp"
 #include <span>
 #include <string>
 #include <system_error>
@@ -140,6 +141,9 @@ std::map<std::string, Track> playFilm(double seconds, std::uint32_t seedShift, d
     fs::path scene = filmScene();
     fs::path tmpScene;
     fs::path tmpProject;
+    // The scratch scene goes in a private shadow of examples/world (tests/support/scratch_world.hpp), never into
+    // examples/ itself: other processes enumerate that folder (the D5 sweep) and a scratch file there is visible to them.
+    avgen::testsupport::ScratchWorld shadow(AVGEN_SOURCE_DIR);
     struct Remove {
         std::vector<fs::path> paths;
         ~Remove() {
@@ -160,7 +164,7 @@ std::map<std::string, Track> playFilm(double seconds, std::uint32_t seedShift, d
                 e["seed"] = e.at("seed").get<std::uint64_t>() + seedShift;
             }
         }
-        tmpScene = worldDir() / fmt::format("_defect-{}-{}.scene.json", seedShift,
+        tmpScene = shadow.worldDir() / fmt::format("_defect-{}-{}.scene.json", seedShift,
                                             projectOverrides ? "p" : "s");
         {
             std::ofstream out(tmpScene);
@@ -189,7 +193,7 @@ std::map<std::string, Track> playFilm(double seconds, std::uint32_t seedShift, d
             }
             projectDoc["parameters"] = std::move(kept);
         }
-        tmpProject = worldDir() / fmt::format("_defect-{}-{}.json", seedShift,
+        tmpProject = shadow.worldDir() / fmt::format("_defect-{}-{}.json", seedShift,
                                               projectOverrides ? "p" : "s");
         {
             std::ofstream out(tmpProject);
