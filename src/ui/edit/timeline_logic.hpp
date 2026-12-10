@@ -104,6 +104,10 @@ struct TimelineView {
 
 // Where along a ruler of `width` a time falls (0..width), and back; zero with no length.
 [[nodiscard]] double rulerX(double seconds, double duration, double width);
+// Which ruler labels are drawn: a label is dropped when it would start before the last drawn one has ended (plus `gap`),
+// so a hundred markers of one name read as lines with a few labels, not one band of overprinted text. `xs` are the label
+// start positions in the order they are drawn (time order); `widths` their text widths.
+[[nodiscard]] std::vector<bool> rulerLabelsShown(const std::vector<float>& xs, const std::vector<float>& widths, float gap);
 [[nodiscard]] double rulerSeconds(double x, double duration, double width);
 
 // "0:42.10" for seconds; "12.5 beats" for a beat-based key.

@@ -185,10 +185,20 @@ void TimelineTab::drawRuler(Clock::time_point) {
         }
     }
     // markers: lines with names
+    std::vector<float> labelX;
+    std::vector<float> labelW;
     for (const edit::MarkerRow& m : view_.markers) {
-        const float x = at.x + static_cast<float>(edit::rulerX(m.time, dur, width));
+        labelX.push_back(at.x + static_cast<float>(edit::rulerX(m.time, dur, width)) + 3.0f);
+        labelW.push_back(ImGui::CalcTextSize(m.name.c_str()).x);
+    }
+    const std::vector<bool> labelShown = edit::rulerLabelsShown(labelX, labelW, 6.0f); // overlapping labels drop out
+    for (std::size_t i = 0; i < view_.markers.size(); ++i) {
+        const edit::MarkerRow& m = view_.markers[i];
+        const float x = labelX[i] - 3.0f;
         list->AddLine(ImVec2(x, at.y + 2.0f), ImVec2(x, at.y + height - 2.0f), m.kind == "cue" ? p.warning : p.accent, 1.5f);
-        list->AddText(ImVec2(x + 3.0f, at.y + 1.0f), p.text, m.name.c_str());
+        if (labelShown[i]) {
+            list->AddText(ImVec2(x + 3.0f, at.y + 1.0f), p.text, m.name.c_str());
+        }
     }
     // the playhead
     const float px = at.x + static_cast<float>(edit::rulerX(playhead_, dur, width));
