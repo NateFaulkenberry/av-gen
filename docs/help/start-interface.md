@@ -104,8 +104,9 @@ When the window is narrow, the least important fields drop first.
 
 ## The authoring layer
 
-The World panel carries a **Beginner / Intermediate / Advanced** selector. It filters which
-parameter groups the World panel's Inspector lists (Edit's inspector and search always list every exposed value):
+The World panel and Edit's inspector each carry a **Beginner / Intermediate / Advanced** Layer selector, and it is one
+choice: change it in either and the other follows. It filters which parameter groups the World panel's Inspector and
+Edit's Exposed parameters list (Edit's search lists every exposed value). It starts on Advanced, so the World panel now opens showing every parameter too (it used to open on Intermediate):
 
 - **Beginner**: `macros/`, `scene/`, `env/`, `post/`, `camera/`, `root/`, `shader/`
 - **Intermediate**: the above plus `procedural/`, `field/`, `spline/`, `sdf/`, `material/`,

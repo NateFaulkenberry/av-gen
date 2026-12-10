@@ -113,6 +113,10 @@ WorldSelection WorldPanel::selection() const {
     return worldSelectionOf(store_->workspace.project);
 }
 
+AuthoringLayer WorldPanel::layer() const { return store_->authoringLayer; }
+
+void WorldPanel::setLayer(AuthoringLayer choice) { store_->authoringLayer = choice; }
+
 void WorldPanel::select(const WorldSelection& choice) {
     selectWorld(*store_, choice);
 }
@@ -356,11 +360,12 @@ std::vector<Influence> influencesOf(app::Engine& engine, const std::string& path
 }
 
 void WorldPanel::drawLayerSelector() {
-    int current = static_cast<int>(layer);
-    const char* items[] = {"Beginner", "Intermediate", "Advanced"};
+    int current = static_cast<int>(layer());
+    const char* items[] = {layerLabel(AuthoringLayer::Beginner), layerLabel(AuthoringLayer::Intermediate),
+                           layerLabel(AuthoringLayer::Advanced)};
     ImGui::SetNextItemWidth(160.0f);
     if (ImGui::Combo("Layer", &current, items, 3)) {
-        layer = static_cast<AuthoringLayer>(std::clamp(current, 0, 2));
+        setLayer(layerFromIndex(current));
     }
     if (ImGui::IsItemHovered()) {
         tooltip("Beginner: world macros, atmosphere, camera.\n"

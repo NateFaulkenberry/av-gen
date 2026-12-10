@@ -326,7 +326,7 @@ void UiScript::step(Engine& engine, ui::ControlPanel* panel, platform::Window& w
         if ((frame % 11) == 0) {
             core::interactions().beginWithoutInput(core::Interaction::TabSwitch);
             core::interactions().markCommand();
-            panel->world.layer = static_cast<ui::AuthoringLayer>(static_cast<int>((frame / 11) % 3));
+            panel->world.setLayer(static_cast<ui::AuthoringLayer>(static_cast<int>((frame / 11) % 3)));
             core::interactions().markModel();
         }
     }

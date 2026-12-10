@@ -90,7 +90,8 @@ are; the project file can still hold 12.
 
 ## Why a parameter might not be visible
 
-The World panel's Inspector filters by **authoring layer**, selected in the World panel (Edit's inspector and search list every exposed value):
+The World panel's Inspector and Edit's Exposed parameters filter by **authoring layer**, selected in either one (it is a single
+choice; Edit's search lists every exposed value):
 
 - **Beginner** shows `macros/`, `scene/`, `env/`, `post/`, `camera/`, `root/`, `shader/`
 - **Intermediate** adds `procedural/`, `field/`, `spline/`, `sdf/`, `material/`, `particles/`,

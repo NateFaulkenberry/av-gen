@@ -66,7 +66,9 @@ public:
     [[nodiscard]] WorldSelection selection() const;
     void select(const WorldSelection& choice);
 
-    AuthoringLayer layer = AuthoringLayer::Intermediate;
+    // The layer is the Studio store's (shared with Edit's Exposed parameters), not the panel's.
+    [[nodiscard]] AuthoringLayer layer() const;
+    void setLayer(AuthoringLayer choice);
     rendering::DebugViewOptions debug;
     bool showDebugOptions = false;
 
@@ -133,7 +135,7 @@ public:
     void drawScenarios(app::Engine& engine);
     // The layer selector plus the filtered parameter list (used by the Parameters window).
     void drawLayerSelector();
-    [[nodiscard]] bool shows(const std::string& path) const { return layerShowsPath(layer, path); }
+    [[nodiscard]] bool shows(const std::string& path) const { return layerShowsPath(layer(), path); }
 
 private:
     void drawNavigationOptions(WorldEditor* editor);

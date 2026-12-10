@@ -1,5 +1,7 @@
 // Regression: the route-amount slider range must not feed back on the value it edits.
 #include <set>
+#include <string>
+#include <vector>
 #include "ui/ui_logic.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -902,4 +904,28 @@ TEST_CASE("The codec list is what this machine can actually produce", "[ui][vide
         // And pinning ffmpeg on a machine without one is also empty, not the native four.
         CHECK(avgen::ui::availableCodecs(native, false, "ffmpeg").empty());
     }
+}
+
+TEST_CASE("one layer filter serves the World panel and Edit's Exposed parameters", "[ui][layer]") {
+    using avgen::ui::AuthoringLayer;
+    using avgen::ui::layerFromIndex;
+    using avgen::ui::layerLabel;
+    using avgen::ui::pathsShownBy;
+    const std::vector<std::string> paths{"post/bloom/intensity", "procedural/trees/depth", "nodes/oak/wind/lag", "zzz/other"};
+    // Advanced shows every parameter (the default, so Edit looks as it did).
+    CHECK(pathsShownBy(AuthoringLayer::Advanced, paths) == paths);
+    CHECK(pathsShownBy(AuthoringLayer::Intermediate, paths) ==
+          std::vector<std::string>{"post/bloom/intensity", "procedural/trees/depth", "nodes/oak/wind/lag"});
+    CHECK(pathsShownBy(AuthoringLayer::Beginner, paths) == std::vector<std::string>{"post/bloom/intensity"});
+    // Same answer as the per-path rule the World panel asks.
+    for (const AuthoringLayer layer : {AuthoringLayer::Beginner, AuthoringLayer::Intermediate, AuthoringLayer::Advanced}) {
+        for (const std::string& p : paths) {
+            const auto shown = pathsShownBy(layer, {p});
+            CHECK((shown.size() == 1) == avgen::ui::layerShowsPath(layer, p));
+        }
+    }
+    CHECK(std::string(layerLabel(AuthoringLayer::Beginner)) == "Beginner");
+    CHECK(layerFromIndex(-4) == AuthoringLayer::Beginner);
+    CHECK(layerFromIndex(1) == AuthoringLayer::Intermediate);
+    CHECK(layerFromIndex(9) == AuthoringLayer::Advanced);
 }
