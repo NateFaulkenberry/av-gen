@@ -36,7 +36,7 @@ public:
     // A checkbox; true when it was clicked (the new state in `value`).
     bool checkbox(const std::string& id, const char* label, bool& value, const session::Gate& gate);
     // The last outcome, faded after a few seconds; draws nothing when there is none.
-    void drawNote(Clock::time_point now);
+    void drawNote(Clock::time_point now, float indent = 0.0f); // indent applies only when a note is drawn
 
     void reset();
 
