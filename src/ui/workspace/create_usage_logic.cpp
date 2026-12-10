@@ -37,9 +37,13 @@ std::uint64_t u64(const nlohmann::json& j, const char* key) {
 
 int rank(const std::string& role) { return isOrchestratorRole(role) ? 0 : role == "art" ? 1 : role == "engine" ? 2 : 3; }
 
-std::string modelOf(const std::string& role, std::string_view orchestratorModel) {
+std::string modelOf(const std::string& role, std::string_view orchestratorModel,
+                    const std::map<std::string, std::string>& agentModels) {
     if (isOrchestratorRole(role)) {
         return std::string(orchestratorModel);
+    }
+    if (const auto m = agentModels.find(role); m != agentModels.end() && !m->second.empty()) {
+        return m->second;
     }
     for (const ai::AgentRole& r : ai::defaultAgentRoles()) {
         if (r.name == role) {
@@ -51,7 +55,8 @@ std::string modelOf(const std::string& role, std::string_view orchestratorModel)
 
 } // namespace
 
-std::vector<AgentUsage> agentUsage(const nlohmann::json& byAgent, std::string_view orchestratorModel) {
+std::vector<AgentUsage> agentUsage(const nlohmann::json& byAgent, std::string_view orchestratorModel,
+                                   const std::map<std::string, std::string>& agentModels) {
     std::vector<AgentUsage> out;
     if (!byAgent.is_object()) {
         return out;
@@ -63,7 +68,7 @@ std::vector<AgentUsage> agentUsage(const nlohmann::json& byAgent, std::string_vi
         AgentUsage u;
         u.role = role;
         u.label = agentLabel(role);
-        u.model = modelOf(role, orchestratorModel);
+        u.model = modelOf(role, orchestratorModel, agentModels);
         if (const auto t = v.find("tokens"); t != v.end() && t->is_object()) {
             u.in = u64(*t, "in");
             u.out = u64(*t, "out");
@@ -98,7 +103,8 @@ std::string weeklyShareText(const WeeklyReading& weekly) {
 }
 
 UsageSummary usageSummary(int iteration, const nlohmann::json& byAgent, double seconds, std::string_view account,
-                          const WeeklyReading& weekly, std::string_view orchestratorModel) {
+                          const WeeklyReading& weekly, std::string_view orchestratorModel,
+                          const std::map<std::string, std::string>& agentModels) {
     UsageSummary s;
     s.heading = fmt::format("Usage  #{}", iteration);
     if (seconds >= 0.0) {
@@ -108,7 +114,7 @@ UsageSummary usageSummary(int iteration, const nlohmann::json& byAgent, double s
     if (!account.empty()) {
         s.heading += fmt::format("  Account: {}", account);
     }
-    for (const AgentUsage& u : agentUsage(byAgent, orchestratorModel)) {
+    for (const AgentUsage& u : agentUsage(byAgent, orchestratorModel, agentModels)) {
         UsageRowText r;
         r.agent = u.label;
         r.model = u.model;

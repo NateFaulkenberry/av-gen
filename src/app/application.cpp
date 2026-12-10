@@ -383,7 +383,7 @@ std::string usageText() {
            "  --capture-ui-panel <a,b>  open and raise these panels first, so a closed or\n"
            "                      tab-buried panel can be photographed; last named ends up on top\n"
            "  --capture-ui-open <a,b>  open Studio surfaces first: settings:<section> (general,\n"
-           "                      rendering, claude, advanced), account-menu, sign-in:<label>,\n"
+           "                      rendering, claude, claude-agents, advanced), account-menu, sign-in:<label>,\n"
            "                      edit-demo:<tab> (two real drags in Edit, then that bottom tab:\n"
            "                      timeline, modulation, audio, history, problems),\n"
            "                      edit-tab:<tab> (that bottom tab, no drags), edit-view:film (the\n"
@@ -1632,6 +1632,10 @@ void Application::applyClaudeSettings() {
             log::info("ai: the art agent has no Blender tools: {}", lane.reason);
         }
     }
+    // ADR-2451: Settings > Claude > Agents: each delegated agent's switch, model and effort, and how many run at once.
+    ai_->setAgents(ai::AgentPlan{{c.agents.engine.enabled, c.agents.engine.model, c.agents.engine.effort},
+                                 {c.agents.art.enabled, c.agents.art.model, c.agents.art.effort},
+                                 c.agents.atOnce});
     if (const ai::ClaudeSetup now = ai_->claude(); now.executable.filename() == "avgen_fake_claude") {
         return; // an --ai-script run keeps its stand-in
     }
@@ -3298,7 +3302,11 @@ void Application::serviceClaudeAccounts() {
         static_cast<std::uint64_t>(std::max(2, options_.captureUiFrame - 12));
     for (const std::string& what : options_.captureUiOpen) {
         if (what.starts_with("settings:") && shellFrames_ == 1) {
-            const std::string section = what.substr(9);
+            std::string section = what.substr(9);
+            if (section == "claude-agents") { // ADR-2451: the Claude section, scrolled to Agents
+                section = "claude";
+                panel_->settings.scrollToAgents = true;
+            }
             static const std::pair<const char*, ui::SettingsPanel::Section> kSections[] = {
                 {"general", ui::SettingsPanel::Section::General}, {"rendering", ui::SettingsPanel::Section::Rendering},
                 {"claude", ui::SettingsPanel::Section::Claude},
@@ -3895,6 +3903,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         panel_->settings.canvasRenderScale = &panel_->canvasRenderScale;
         panel_->settings.settingsFile = settingsPath_.generic_string();
         panel_->settings.onChanged = [this] { saveSettings(); };
+        panel_->settings.artLaneNote = [this] { return ai_ != nullptr ? ai_->artLaneStatus().reason : std::string{}; };
         panel_->setLayoutStore(prefs.empty() ? std::filesystem::path{} : prefs / "editor-layout.json",
                                imgui_->hadSavedLayout());
         panel_->jobs = jobs_.get();

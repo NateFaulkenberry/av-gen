@@ -43,10 +43,26 @@ struct AgentRole {
     [[nodiscard]] std::string server() const;
 };
 
+// ADR-2451: what Settings > Claude > Agents says about the two delegated roles. An empty model or effort keeps the role's
+// own. `maxConcurrent` is CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS.
+struct AgentChoice {
+    bool enabled = true;
+    std::string model;
+    std::string effort;
+    [[nodiscard]] bool operator==(const AgentChoice&) const = default;
+};
+struct AgentPlan {
+    AgentChoice engine;
+    AgentChoice art;
+    int maxConcurrent = 2;
+    [[nodiscard]] bool operator==(const AgentPlan&) const = default;
+};
+
 // The delegated roles, in order. Not the orchestrator. The art agent without Blender (the art lane off).
 [[nodiscard]] const std::vector<AgentRole>& defaultAgentRoles();
 // ADR-2419: the same, with the art agent's text for the art lane when `blender` (its Blender tools are offered).
-[[nodiscard]] std::vector<AgentRole> agentRoles(bool blender);
+// ADR-2451: `plan` switches a role off (it is left out: no server, no ticket) and overrides its model and effort.
+[[nodiscard]] std::vector<AgentRole> agentRoles(bool blender, const AgentPlan& plan = {});
 
 // May `role`'s connection call `tool`? The orchestrator and the engine agent: every tool (the attach endpoint's own
 // base filter still applies on top: never `transaction.*`, the project lifecycle or the performance mode). The art agent:

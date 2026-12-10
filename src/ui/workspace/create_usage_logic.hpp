@@ -14,6 +14,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -37,8 +38,9 @@ struct AgentUsage {
     [[nodiscard]] std::uint64_t tokens() const { return in + out; }
 };
 // The roles in `byAgent` in the plan's order (the orchestrator, then Art, Engine, then any other); empty for a null or
-// malformed block. `orchestratorModel` is Settings' model ("" when it names none); a delegated role's is the role table's.
-[[nodiscard]] std::vector<AgentUsage> agentUsage(const nlohmann::json& byAgent, std::string_view orchestratorModel = {});
+// malformed block. `orchestratorModel` is Settings' model ("" when it names none); a delegated role's is `agentModels` (ADR-2451: what Settings says now), else the role table's.
+[[nodiscard]] std::vector<AgentUsage> agentUsage(const nlohmann::json& byAgent, std::string_view orchestratorModel = {},
+                                                 const std::map<std::string, std::string>& agentModels = {});
 
 // How much of the week an iteration spent: both are Claude Code's weekly utilisation, 0..1. "60.4% -> 61.9%".
 struct WeeklyReading {
@@ -65,6 +67,7 @@ struct UsageSummary {
 };
 // `seconds` is the iteration's length (< 0: unknown); `account` is the account's label ("" omits it).
 [[nodiscard]] UsageSummary usageSummary(int iteration, const nlohmann::json& byAgent, double seconds, std::string_view account,
-                                        const WeeklyReading& weekly, std::string_view orchestratorModel = {});
+                                        const WeeklyReading& weekly, std::string_view orchestratorModel = {},
+                                        const std::map<std::string, std::string>& agentModels = {});
 
 } // namespace avgen::ui::workspace
