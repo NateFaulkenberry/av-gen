@@ -1,0 +1,161 @@
+// ADR-2452 (C2 Piece 7): Studio's skills plugin. The folder is tracked (resources/studio-plugin), found at run time from the
+// app's location, passed to Claude Code as --plugin-dir only when delegation is on, and named in the engine and art agents'
+// `skills` and nowhere else.
+
+#include "ai/agent_roles.hpp"
+#include "ai/claude_session.hpp"
+#include "ai/studio_plugin.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <regex>
+#include <sstream>
+
+using namespace avgen;
+using nlohmann::json;
+namespace fs = std::filesystem;
+
+namespace {
+
+fs::path sourcePlugin() { return fs::path(AVGEN_SOURCE_DIR) / "resources" / "studio-plugin"; }
+
+std::string slurp(const fs::path& p) {
+    std::ifstream in(p);
+    std::stringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
+}
+
+ai::ClaudeSessionConfig baseConfig() {
+    ai::ClaudeSessionConfig c;
+    c.executable = "/usr/local/bin/claude";
+    c.configDir = "/acc";
+    c.projectDir = "/p";
+    c.projectKey = "p-1";
+    c.relayExecutable = "/app/avgen";
+    c.runParentDir = "/tmp";
+    c.roleText = "role";
+    return c;
+}
+
+} // namespace
+
+TEST_CASE("The tracked plugin is a plugin, and its skills are the ones the agents name", "[ai][skills][adr2452]") {
+    const fs::path dir = sourcePlugin();
+    REQUIRE(ai::isStudioPlugin(dir));
+    const json manifest = json::parse(slurp(dir / ".claude-plugin" / "plugin.json"));
+    CHECK(manifest.at("name") == ai::kStudioPluginName);
+    // Every skill the agents preload exists, under `<plugin>:<front-matter name>`.
+    std::vector<std::string> found;
+    for (const auto& entry : fs::directory_iterator(dir / "skills")) {
+        const std::string text = slurp(entry.path() / "SKILL.md");
+        std::smatch m;
+        REQUIRE(std::regex_search(text, m, std::regex("\nname: ([a-z-]+)\n")));
+        CHECK(m[1].str() == entry.path().filename().string());
+        CHECK(text.rfind("---\n", 0) == 0);
+        CHECK(text.find("\ndescription: ") != std::string::npos);
+        found.push_back(std::string(ai::kStudioPluginName) + ":" + m[1].str());
+    }
+    std::vector<std::string> named = ai::studioSkillNames();
+    std::sort(found.begin(), found.end());
+    std::sort(named.begin(), named.end());
+    CHECK(found == named);
+}
+
+TEST_CASE("The plugin's tracked files name no user, machine or ADR", "[ai][skills][adr2452][security]") {
+    for (const auto& entry : fs::recursive_directory_iterator(sourcePlugin())) {
+        if (!entry.is_regular_file()) {
+            continue;
+        }
+        const std::string text = slurp(entry.path());
+        INFO(entry.path().string());
+        CHECK(text.find("/Users/") == std::string::npos);
+        CHECK(text.find("/home/") == std::string::npos);
+        CHECK(text.find("@") == std::string::npos);
+        CHECK(text.find("~/.claude") == std::string::npos);
+        CHECK_FALSE(std::regex_search(text, std::regex("ADR-[0-9]")));
+    }
+}
+
+TEST_CASE("The plugin folder is found from the app's location, and a folder that is not a plugin is not taken",
+          "[ai][skills][adr2452]") {
+    const fs::path root = fs::temp_directory_path() / "avgen_studio_plugin_find";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(root / "Contents" / "MacOS", ec);
+    const fs::path exe = root / "Contents" / "MacOS" / "avgen";
+    // A bundle with a half-made plugin is not a plugin.
+    fs::create_directories(root / "Contents" / "Resources" / "studio-plugin" / ".claude-plugin", ec);
+    std::ofstream(root / "Contents" / "Resources" / "studio-plugin" / ".claude-plugin" / "plugin.json") << "{}";
+    CHECK_FALSE(ai::isStudioPlugin(root / "Contents" / "Resources" / "studio-plugin"));
+    const auto candidates = ai::studioPluginCandidates(exe);
+    REQUIRE(candidates.size() >= 3);
+    CHECK(candidates[0] == exe.parent_path() / "studio-plugin");
+    CHECK(candidates[1] == exe.parent_path() / ".." / "Resources" / "studio-plugin");
+    // A whole plugin copied beside the executable is found, absolute.
+    fs::copy(sourcePlugin(), exe.parent_path() / "studio-plugin", fs::copy_options::recursive, ec);
+    const fs::path found = ai::studioPluginDir(exe);
+    CHECK(found.is_absolute());
+    CHECK(found.filename() == "studio-plugin");
+    CHECK(fs::equivalent(found, exe.parent_path() / "studio-plugin"));
+    fs::remove_all(root, ec);
+    // An app with none of them beside it finds none, or (a development build only) the source tree's copy.
+    const fs::path elsewhere = ai::studioPluginDir(fs::path("/nonexistent/app/avgen"));
+    CHECK((elsewhere.empty() || fs::equivalent(elsewhere, sourcePlugin())));
+}
+
+TEST_CASE("agents.json lists the skills for the engine and art agents only", "[ai][skills][adr2452]") {
+    const std::map<std::string, std::string> tickets{{"engine", "a"}, {"art", "b"}};
+    const auto withSkills = ai::agentRoles(false, {}, true);
+    REQUIRE(withSkills.size() == 2);
+    const json file = json::parse(ai::agentsFileText(withSkills, "/app/avgen", {"mcp", "--attach"}, "/run/s", tickets));
+    for (const char* role : {"engine", "art"}) {
+        CHECK(file.at(role).at("skills") == json(ai::studioSkillNames()));
+    }
+    CHECK(file.size() == 2); // no orchestrator entry: it is the main thread, and preloads nothing
+    // Without the plugin the definitions carry no `skills` key at all.
+    const json bare = json::parse(ai::agentsFileText(ai::agentRoles(false), "/app/avgen", {"mcp", "--attach"}, "/run/s", tickets));
+    for (const char* role : {"engine", "art"}) {
+        CHECK_FALSE(bare.at(role).contains("skills"));
+    }
+    // The art lane's text carries them too.
+    CHECK(ai::agentRoles(true, {}, true).back().skills == ai::studioSkillNames());
+    // Switching a role off (Settings) leaves the other with its skills.
+    ai::AgentPlan plan;
+    plan.engine.enabled = false;
+    const auto onlyArt = ai::agentRoles(false, plan, true);
+    REQUIRE(onlyArt.size() == 1);
+    CHECK(onlyArt[0].skills == ai::studioSkillNames());
+}
+
+TEST_CASE("The launch carries --plugin-dir only with delegation, and with agents off it is unchanged", "[ai][skills][adr2452]") {
+    const std::string session = "11111111-1111-4111-8111-111111111111";
+    ai::ClaudeSessionConfig c = baseConfig();
+    const auto before = ai::claudeArguments(c, "/run/mcp.json", session, std::nullopt);
+    // A plugin folder but no agents (the person switched both off): the launch is exactly today's.
+    c.pluginDir = "/app/studio-plugin";
+    CHECK(ai::claudeArguments(c, "/run/mcp.json", session, std::nullopt) == before);
+    CHECK(std::find(before.begin(), before.end(), "--plugin-dir") == before.end());
+    // Agents on, the plugin folder resolved: --plugin-dir <that folder>, once.
+    c.agents = ai::agentRoles(false, {}, true);
+    const auto on = ai::claudeArguments(c, "/run/mcp.json", session, std::nullopt, fs::path("/run/agents.json"));
+    REQUIRE(std::count(on.begin(), on.end(), "--plugin-dir") == 1);
+    CHECK(*(std::find(on.begin(), on.end(), "--plugin-dir") + 1) == "/app/studio-plugin");
+    // Agents on but no plugin found: nothing is passed.
+    c.pluginDir.clear();
+    c.agents = ai::agentRoles(false);
+    const auto none = ai::claudeArguments(c, "/run/mcp.json", session, std::nullopt, fs::path("/run/agents.json"));
+    CHECK(std::find(none.begin(), none.end(), "--plugin-dir") == none.end());
+    // The isolation flags are untouched either way.
+    for (const auto* args : {&on, &none}) {
+        CHECK(std::find(args->begin(), args->end(), "--strict-mcp-config") != args->end());
+        const auto src = std::find(args->begin(), args->end(), "--setting-sources");
+        REQUIRE(src != args->end());
+        CHECK(*(src + 1) == "user");
+    }
+}

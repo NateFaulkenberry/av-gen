@@ -3,6 +3,7 @@
 #include "ui/studio/perform_preview.hpp"
 #include "audio/synthetic_capture.hpp"
 #include "app/application.hpp"
+#include "ai/studio_plugin.hpp"
 #include "app/offline_render.hpp"
 #include "api/version.hpp"
 #include "ui/kit/image_cache_gpu.hpp"
@@ -1579,6 +1580,8 @@ void Application::initControlPlane(api::SessionOptions session) {
         // Absolute: Claude Code starts the relay from the project folder, not from here.
         std::error_code ec;
         ai_->setRelay(std::filesystem::absolute(executablePath_, ec).lexically_normal(), {"mcp", "--attach"});
+        // ADR-2452: Studio's skills, found beside the app (never a path baked into a tracked file).
+        ai_->setStudioPluginDir(ai::studioPluginDir(executablePath_));
     }
     applyClaudeSettings();
     if (!ai_->configured()) {

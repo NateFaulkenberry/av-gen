@@ -1,0 +1,12 @@
+# Studio plugin
+
+Studio's own skills for its assistant, loaded with `claude --plugin-dir`. Studio resolves this folder at run time from
+where the app is installed (see `src/ai/studio_plugin.hpp`); nothing here names a user or a machine.
+
+| Skill | For | Source of truth |
+|---|---|---|
+| `scene-authoring` | the engine and art agents | `docs/api/tools.md` (generated), `docs/authoring.md`, `docs/api/README.md` |
+| `art-handoff` | the engine and art agents | `docs/api/gltf-export.md`, `src/ai/art_lane.cpp`, `src/ai/agent_roles.cpp` |
+
+The skills condense those pages and point at the tools by name. They never restate a parameter range or a schema: the
+tools answer those (`parameter.get`, `tools/list`). When a source page changes, change the skill with it.

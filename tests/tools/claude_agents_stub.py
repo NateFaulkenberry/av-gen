@@ -74,6 +74,7 @@ class H(BaseHTTPRequestHandler):
         tools = [t.get("name") for t in body.get("tools") or [] if isinstance(t, dict)]
         self._log(kind="request", role=role, model=body.get("model"), tools=tools, messages=len(msgs),
                   markers=found, path=self.path,
+                  skills=[n for n in ("AVGEN-SKILL scene-authoring", "AVGEN-SKILL art-handoff") if n in raw.decode("utf-8", "replace")],
                   mentions=[n for n in ("mcp__avgen__ping", "mcp__avgen-art__ping", "mcp__avgen-engine__ping") if n in raw.decode("utf-8", "replace")])
         if role == "OTHER":
             self._answer(body, [{"type": "text", "text": "ok"}], "end_turn", (5, 2))

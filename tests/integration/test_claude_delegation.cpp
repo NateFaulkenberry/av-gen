@@ -12,6 +12,7 @@
 //   - a usage limit inside a subagent is a pause, and the concurrency cap refuses an agent over it.
 
 #include "ai/control_plane.hpp"
+#include "ai/studio_plugin.hpp"
 #include "support/destructive_probe.hpp"
 #include "api/session.hpp"
 #include "app/ai_edit_sink.hpp"
@@ -26,6 +27,7 @@
 #include <chrono>
 #include <filesystem>
 #include <functional>
+#include <regex>
 #include <set>
 #include <thread>
 
@@ -410,4 +412,109 @@ TEST_CASE("The concurrency cap refuses an agent over it, and the refused delegat
     CHECK(delegations[1].state == ai::Delegation::State::Failed); // "Concurrent subagent limit reached"
     CHECK(Rig::startsOf(task, "scene.create_node").size() == 1);
     CHECK(Rig::startsOf(task, "parameter.get").empty());
+}
+
+// ADR-2452 (C2 Piece 7). The A/B: the same script, once without the skills plugin and once with it. The fake loads the
+// plugin as Claude Code does, so the init message lists the skills, each delegation logs what its agent preloaded, and an
+// agent naming a skill the plugin lacks is refused.
+TEST_CASE("Skills: with the plugin the engine and art agents preload them and nothing else changes",
+          "[integration][ai][claude][adr2452]") {
+    const auto script = [] {
+        return std::vector<fake::Turn>{
+            fake::Turn{"Handing over.",
+                       {},
+                       "",
+                       json{{"delegations",
+                             json::array({delegation("toolu_E", "engine",
+                                                     json::array({call("toolu_e1", "scene.create_node",
+                                                                       json{{"name", "boulder"}, {"kind", "group"}})})),
+                                          delegation("toolu_A", "art",
+                                                     json::array({call("toolu_a1", "parameter.get",
+                                                                       json{{"paths", json::array({"scene/volumeDensity"})}})}))})}}},
+            fake::Turn{"Both done."},
+        };
+    };
+    struct Result {
+        bool completed = false;
+        std::string summary;
+        std::size_t toolCalls = 0;
+        std::vector<std::string> argv;
+        json initSkills;
+        std::vector<json> perAgent;
+        json definitions;
+    };
+    const auto run = [&](const std::string& name, bool withPlugin) {
+        Rig r(name);
+        if (withPlugin) {
+            const fs::path plugin = ai::studioPluginDir(fs::path(AVGEN_SOURCE_DIR) / "build" / "avgen");
+            REQUIRE_FALSE(plugin.empty());
+            r.plane.setStudioPluginDir(plugin);
+        }
+        r.rig.script(script());
+        auto task = r.plane.submit("add a boulder and check the density");
+        Result out;
+        out.completed = r.runUntil(task, ai::TaskState::Completed);
+        out.summary = task->outcome().summary;
+        out.toolCalls = task->outcome().toolCalls;
+        out.argv = r.rig.argv();
+        const auto plugins = r.rig.records("plugins");
+        out.initSkills = plugins.empty() ? json() : plugins.at(0).at("skills");
+        out.perAgent = r.rig.records("agent-skills");
+        out.definitions = r.rig.records("agents").at(0).at("definitions");
+        return out;
+    };
+    const Result a = run("skills_a", false);
+    const Result b = run("skills_b", true);
+    // No regression: the same outcome and the same calls.
+    REQUIRE(a.completed);
+    REQUIRE(b.completed);
+    CHECK(a.summary == b.summary);
+    CHECK(a.toolCalls == b.toolCalls);
+    // A: no plugin, no skills anywhere.
+    CHECK(std::find(a.argv.begin(), a.argv.end(), "--plugin-dir") == a.argv.end());
+    CHECK(a.initSkills.empty());
+    for (const char* role : {"engine", "art"}) {
+        CHECK_FALSE(a.definitions.at(role).contains("skills"));
+    }
+    for (const json& e : a.perAgent) {
+        CHECK(e.at("preloaded").empty());
+    }
+    // B: --plugin-dir the resolved folder; both agents preload both skills; the orchestrator's launch is otherwise the same.
+    const std::string dir = fake::Rig::flag(b.argv, "--plugin-dir");
+    CHECK(fs::path(dir).is_absolute());
+    CHECK(ai::isStudioPlugin(dir));
+    // (the fake lists the loaded skills sorted)
+    auto sortedNames = ai::studioSkillNames();
+    std::sort(sortedNames.begin(), sortedNames.end());
+    CHECK(b.initSkills == json(sortedNames));
+    REQUIRE(b.perAgent.size() == 2);
+    for (const json& e : b.perAgent) {
+        CHECK(e.at("preloaded") == json(ai::studioSkillNames()));
+    }
+    std::vector<std::string> withoutPlugin = b.argv;
+    const auto it = std::find(withoutPlugin.begin(), withoutPlugin.end(), "--plugin-dir");
+    REQUIRE(it != withoutPlugin.end());
+    withoutPlugin.erase(it, it + 2);
+    // Only the per-launch values (the run folder in --mcp-config and --agents, the session id) differ.
+    REQUIRE(withoutPlugin.size() == a.argv.size());
+    // (each run's project is a fresh scratch folder, so its number is masked too)
+    const auto mask = [](std::string v) { return std::regex_replace(v, std::regex("avgen-assistant-[0-9]+-[0-9]+"), "scratch"); };
+    for (std::size_t i = 0; i < a.argv.size(); ++i) {
+        if (a.argv[i].find("/mcp.json") == std::string::npos && a.argv[i].find("/agents.json") == std::string::npos &&
+            a.argv[i] != fake::Rig::flag(a.argv, "--session-id")) {
+            CHECK(mask(withoutPlugin[i]) == mask(a.argv[i]));
+        }
+    }
+}
+
+TEST_CASE("Skills: with agents off the launch has no plugin even when one was found", "[integration][ai][claude][adr2452]") {
+    Rig r("skills_off");
+    r.plane.setStudioPluginDir(ai::studioPluginDir(fs::path(AVGEN_SOURCE_DIR) / "build" / "avgen"));
+    r.plane.setAgents(ai::AgentPlan{{false, "", ""}, {false, "", ""}, 2});
+    r.rig.script({fake::Turn{"Plain."}});
+    auto task = r.plane.submit("hello");
+    REQUIRE(r.runUntil(task, ai::TaskState::Completed));
+    const auto argv = r.rig.argv();
+    CHECK(std::find(argv.begin(), argv.end(), "--plugin-dir") == argv.end());
+    CHECK(std::find(argv.begin(), argv.end(), "--agents") == argv.end());
 }

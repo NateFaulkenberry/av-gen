@@ -103,6 +103,8 @@ public:
     [[nodiscard]] ClaudeSetup claude() const;
     // The relay Claude Code starts as its MCP server: Studio's own executable, `mcp --attach`.
     void setRelay(std::filesystem::path executable, std::vector<std::string> arguments = {"mcp", "--attach"});
+    // ADR-2452: Studio's skills plugin folder (studio_plugin.hpp), resolved by the app; empty: no skills.
+    void setStudioPluginDir(std::filesystem::path dir);
     void setLimits(TaskLimits limits);
     // What the next iteration is held to: the configured caps, raised while agents are on (`TaskLimits::forAgents`).
     [[nodiscard]] TaskLimits limits() const;
@@ -239,6 +241,7 @@ private:
     mutable std::mutex configMutex_; // setup_, relay_, limits_, project_, resume_
     ClaudeSetup setup_;
     std::filesystem::path relay_;
+    std::filesystem::path pluginDir_; // ADR-2452
     std::vector<std::string> relayArguments_{"mcp", "--attach"};
     TaskLimits limits_;
     std::filesystem::path project_;
