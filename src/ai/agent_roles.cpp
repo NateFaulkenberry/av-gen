@@ -72,7 +72,24 @@ const std::vector<AgentRole>& defaultAgentRoles() {
     return roles;
 }
 
-std::vector<AgentRole> agentRoles(bool blender) { return {engineRole(), artRole(blender)}; }
+std::vector<AgentRole> agentRoles(bool blender, const AgentPlan& plan) {
+    std::vector<AgentRole> out;
+    const auto add = [&out](AgentRole role, const AgentChoice& choice) {
+        if (!choice.enabled) {
+            return;
+        }
+        if (!choice.model.empty()) {
+            role.model = choice.model;
+        }
+        if (!choice.effort.empty()) {
+            role.effort = choice.effort;
+        }
+        out.push_back(std::move(role));
+    };
+    add(engineRole(), plan.engine);
+    add(artRole(blender), plan.art);
+    return out;
+}
 
 bool roleMayCall(std::string_view role, std::string_view tool, const ToolRegistry& tools) {
     // ADR-2419: the Blender tools are the art agent's alone; the orchestrator and the engine agent never see them.

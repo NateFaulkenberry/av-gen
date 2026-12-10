@@ -146,10 +146,15 @@ void ControlPlane::setAgentMayChangeProject(bool allowed) {
     agentMayChangeProject_ = allowed;
 }
 
-void ControlPlane::setAgents(bool enabled, int maxConcurrent) {
+void ControlPlane::setAgents(AgentPlan plan) {
     const std::lock_guard lock(configMutex_);
-    agentsEnabled_ = enabled;
-    maxConcurrentAgents_ = std::clamp(maxConcurrent, 1, 8);
+    plan.maxConcurrent = std::clamp(plan.maxConcurrent, 1, 8);
+    agentPlan_ = std::move(plan);
+}
+
+std::vector<AgentRole> ControlPlane::agentRolesNow() const {
+    const std::lock_guard lock(configMutex_);
+    return agentRoles(artLane_->status().available, agentPlan_); // ADR-2419: the art text names Blender only when on
 }
 
 void ControlPlane::setLimits(TaskLimits limits) {
@@ -159,7 +164,8 @@ void ControlPlane::setLimits(TaskLimits limits) {
 
 TaskLimits ControlPlane::limits() const {
     const std::lock_guard lock(configMutex_);
-    return limits_;
+    const bool artOn = agentPlan_.art.enabled && artLane_->status().available;
+    return limits_.forAgents(agentPlan_.engine.enabled || agentPlan_.art.enabled, artOn);
 }
 
 bool ControlPlane::configured() const { return unconfiguredReason().empty(); }
@@ -278,10 +284,8 @@ Result<void> ControlPlane::ensureClaude() {
         cfg.relayArguments = relayArguments_;
         cfg.extraEnvironment = setup_.extraEnvironment;
         cfg.offerProjectLifecycle = agentMayChangeProject_;
-        if (agentsEnabled_) {
-            cfg.agents = agentRoles(artLane_->status().available); // ADR-2419: the art text names Blender only when on
-            cfg.maxConcurrentAgents = maxConcurrentAgents_;
-        }
+        cfg.agents = agentRoles(artLane_->status().available, agentPlan_); // ADR-2419: the art text names Blender only when on
+        cfg.maxConcurrentAgents = agentPlan_.maxConcurrent;
         resume = resume_;
         scratch = scratch_;
     }
@@ -1258,7 +1262,7 @@ json ControlPlane::assistantInfo() const {
                     {"since", running != nullptr ? json(running->startedAt) : json(nullptr)}};
     };
     json agents = json::array({roleEntry(kOrchestratorRole)});
-    for (const AgentRole& role : defaultAgentRoles()) {
+    for (const AgentRole& role : agentRolesNow()) {
         agents.push_back(roleEntry(role.name));
     }
     return json{{"task", {{"id", task->id()}, {"state", taskStateName(task->state())}, {"prompt", task->prompt()}}},

@@ -142,6 +142,11 @@ enum class UiScriptArm : std::uint32_t {
     // history entry, and a drag that leaves none or two fails the run. Needs a project open in the Edit workspace
     // (`--workspace edit`). Not in "all": it writes the project.
     Gesture = 1u << 23,
+    // ADR-2446 (Phase F, F-11): the live sweep. Starts a show (performance mode and the Perform workspace), then asks every
+    // registered command to run and every catalogue tool for its gate while it is on, and checks that each command was
+    // refused with a reason or was show-safe and left the project, the history and the job tables alone. Exits non-zero
+    // through `failedChecks` on any miss. Needs a project open (`--project`). Not in "all": it starts a show and calls tools.
+    GoLive = 1u << 24,
 };
 
 [[nodiscard]] constexpr UiScriptArm operator|(UiScriptArm a, UiScriptArm b) {
@@ -178,8 +183,9 @@ public:
     // The Gesture arm is the host's: the row gesture lives in the Edit workspace, which the script cannot see. The host
     // gives the arm its step and reads the checks back through `report`.
     void setGestureStep(std::function<void()> step) { gestureStep_ = std::move(step); }
-    void report(bool ok, const std::string& what) {
-        editLog_.push_back(std::string("gesture: ") + (ok ? "PASS " : "FAIL ") + what);
+    void setGoLiveStep(std::function<void()> step) { goLiveStep_ = std::move(step); }
+    void report(bool ok, const std::string& what, const char* arm = "gesture") {
+        editLog_.push_back(std::string(arm) + ": " + (ok ? "PASS " : "FAIL ") + what);
         failedChecks_ += ok ? 0 : 1;
     }
 
@@ -235,6 +241,7 @@ private:
     std::string midiLearnParam_;
 
     std::function<void()> gestureStep_;
+    std::function<void()> goLiveStep_;
     std::vector<std::string> editLog_;
     std::size_t sliceShotsBefore_ = 0;
     std::size_t editNodesBefore_ = 0;

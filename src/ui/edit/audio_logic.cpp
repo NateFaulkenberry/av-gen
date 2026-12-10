@@ -201,6 +201,13 @@ std::string feedLabel(const std::string& value, const std::vector<StemRow>& stem
             return c.label;
         }
     }
+    // A value that names nothing known: "stem.gone" reads "gone (stem)", "role.bass" "Any bass", never the dotted name.
+    if (value.rfind("stem.", 0) == 0) {
+        return value.substr(5) + " (stem)";
+    }
+    if (value.rfind("role.", 0) == 0) {
+        return "Any " + value.substr(5);
+    }
     return value;
 }
 

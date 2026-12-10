@@ -49,7 +49,7 @@ private:
     TabEnv env_;
     edit::DocumentEditor editor_;
     edit::FieldEdit fields_;
-    Note note_;
+    LineNote note_;
     Parsed<edit::TimelineView> parsed_;               // shots and markers (the document)
     Parsed<std::vector<edit::TrackRow>> tracksParsed_; // key times (`sequencer.get_state {keys}`)
     edit::TimelineView sequence_;

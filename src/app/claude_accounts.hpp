@@ -26,6 +26,7 @@
 
 #include <sys/types.h>
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -63,10 +64,34 @@ struct AssistantLimits {
     friend bool operator==(const AssistantLimits&, const AssistantLimits&) = default;
 };
 
-// ADR-2419 (C2 Piece 3): Settings > Claude > Agents. The art agent's Blender and blender-mcp, "" = found where they
-// usually are. Studio never installs either; without both the art agent has no Blender tools and Settings says why.
-// (Piece 6 adds the per-agent switches, models and the agents-at-once cap here.)
+// ADR-2451 (C2 Piece 6): one delegated agent's switch, model and effort (Settings > Claude > Agents). `model` is an alias
+// Claude Code resolves ("opus", "sonnet", "haiku") or a full model name; `effort` is one of `kAgentEfforts`.
+struct AgentChoice {
+    bool enabled = true;
+    std::string model;
+    std::string effort;
+    friend bool operator==(const AgentChoice&, const AgentChoice&) = default;
+};
+
+// The aliases and effort levels Settings offers, in order. A model Settings does not list (a full name typed into the
+// settings file) is kept as it is.
+inline constexpr std::array<std::string_view, 3> kAgentModels{"opus", "sonnet", "haiku"};
+inline constexpr std::array<std::string_view, 5> kAgentEfforts{"low", "medium", "high", "xhigh", "max"};
+// Agents at once: Claude Code's CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS (plan section 6.5).
+inline constexpr int kAgentsAtOnceMin = 1;
+inline constexpr int kAgentsAtOnceMax = 3;
+inline constexpr int kAgentsAtOnceDefault = 2;
+// A model name Studio will pass to `claude --model`: 1..64 of [A-Za-z0-9._:[]-], not starting with "-".
+[[nodiscard]] bool validModelName(std::string_view model);
+[[nodiscard]] bool validEffort(std::string_view effort);
+
+// ADR-2419 (C2 Piece 3) and ADR-2451: Settings > Claude > Agents. The engine and art agents' switches, models and effort;
+// how many run at once; and the art agent's Blender and blender-mcp ("" = found where they usually are). Studio never
+// installs either Blender; without both the art agent has no Blender tools and Settings says why.
 struct AgentSettings {
+    AgentChoice engine{true, "sonnet", "medium"};
+    AgentChoice art{true, "opus", "high"};
+    int atOnce = kAgentsAtOnceDefault;
     std::string blender;    // the Blender executable or its .app bundle
     std::string blenderMcp; // the blender-mcp launcher (inside its virtual environment)
     friend bool operator==(const AgentSettings&, const AgentSettings&) = default;

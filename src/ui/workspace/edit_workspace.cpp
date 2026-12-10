@@ -3,6 +3,7 @@
 #include "core/log.hpp"
 #include "ui/inspect/selection_logic.hpp"
 #include "ui/workspace/edit_audio_tab.hpp"
+#include "ui/workspace/edit_direction.hpp"
 #include "ui/workspace/edit_timeline_tab.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
@@ -124,7 +125,7 @@ const char* editTabName(EditTab tab) {
 EditWorkspace::EditWorkspace(session::SessionClient& client, studio::StudioStore& store, inspect::InspectWorkspace& inspect)
     : client_(&client), store_(&store), inspect_(&inspect), reader_(client), gesture_(client),
       search_(inspect.model().cache(), 100), typed_(inspect.model().cache()),
-      modulation_(client, store, inspect.model().cache()) {}
+      modulation_(client, store, inspect.model().cache()), documentEditor_(client) {}
 
 EditWorkspace::~EditWorkspace() = default;
 
@@ -156,6 +157,7 @@ void EditWorkspace::ensureTabs() {
     env.focusedRow = [this] { return drawnRows_.empty() ? std::string{} : drawnRows_.front(); };
     audio_ = std::make_unique<AudioTab>(env);
     timeline_ = std::make_unique<TimelineTab>(env);
+    direction_ = std::make_unique<DirectionSection>(env);
 }
 
 // ---- per frame -----------------------------------------------------------------------------------------------------
@@ -186,9 +188,13 @@ void EditWorkspace::update(std::chrono::steady_clock::time_point now) {
         goToNote_.clear();
         rowNote_.clear();
         transportNote_.clear();
+        effectsParsed_.reset();
+        effects_ = {};
+        effectNote_ = {};
         if (audio_ != nullptr) {
             audio_->reset();
             timeline_->reset();
+            direction_->reset();
         }
     }
 }

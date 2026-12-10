@@ -104,14 +104,18 @@ public:
     // The relay Claude Code starts as its MCP server: Studio's own executable, `mcp --attach`.
     void setRelay(std::filesystem::path executable, std::vector<std::string> arguments = {"mcp", "--attach"});
     void setLimits(TaskLimits limits);
+    // What the next iteration is held to: the configured caps, raised while agents are on (`TaskLimits::forAgents`).
     [[nodiscard]] TaskLimits limits() const;
     // U-4 (ADR-2391): whether the assistant may call the project lifecycle tools. Off by default (plan J7): the person
     // opens, closes and saves. On, the engine's refusal to discard unsaved work or write over a file is a decision the
     // person answers, never a default. Applies to the next message.
     void setAgentMayChangeProject(bool allowed);
-    // ADR-2413: the delegated roles (the `engine` and `art` Claude Code subagents) and how many may run at once. On by
-    // default; off, the child launches exactly as it did before delegation. Applies to the next message.
-    void setAgents(bool enabled, int maxConcurrent = 2);
+    // ADR-2413 and ADR-2451: the delegated roles (the `engine` and `art` Claude Code subagents): each one's switch, model and
+    // effort, and how many may run at once. On by default; with both off the child launches exactly as it did before
+    // delegation. Applies to the next message. `limits()` follows it: more tool calls with agents on, more time with art.
+    void setAgents(AgentPlan plan);
+    // The delegated roles as the next launch will define them (empty: no delegation), and each one's model by role name.
+    [[nodiscard]] std::vector<AgentRole> agentRolesNow() const;
     // ADR-2419: where Blender and blender-mcp are, for the art agent's lane. Applies to the next art call (a running
     // server is ended). Without both, or without the macOS sandbox, the art lane is off and `artLaneStatus` says why.
     void setArtLane(ArtLaneConfig config);
@@ -243,8 +247,7 @@ private:
     std::chrono::milliseconds idleClose_{std::chrono::minutes{10}};
     std::function<std::string()> primer_;
     bool agentMayChangeProject_ = false;
-    bool agentsEnabled_ = true;
-    int maxConcurrentAgents_ = 2;
+    AgentPlan agentPlan_;
 
     std::mutex claudeMutex_; // claude_: the worker drives it, the main thread may end it between tasks
     std::unique_ptr<ClaudeSession> claude_;

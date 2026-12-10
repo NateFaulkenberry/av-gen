@@ -172,7 +172,7 @@ TEST_CASE("Delegation is on by default: the child gets --agents, the three subag
 
 TEST_CASE("Delegation off launches the child as before", "[integration][ai][claude][adr2413]") {
     Rig r("off");
-    r.plane.setAgents(false);
+    r.plane.setAgents(ai::AgentPlan{{false, "", ""}, {false, "", ""}, 2});
     r.rig.script({fake::Turn{"Plain."}});
     auto task = r.plane.submit("hello");
     REQUIRE(r.runUntil(task, ai::TaskState::Completed));
@@ -392,7 +392,7 @@ TEST_CASE("A usage limit inside a subagent is a pause, not a failure", "[integra
 TEST_CASE("The concurrency cap refuses an agent over it, and the refused delegation is a failed one",
           "[integration][ai][claude][adr2413]") {
     Rig r("cap");
-    r.plane.setAgents(true, 1);
+    r.plane.setAgents(ai::AgentPlan{{}, {}, 1});
     r.rig.script({
         delegate("Two at once.",
                  json::array({delegation("toolu_E", "engine",

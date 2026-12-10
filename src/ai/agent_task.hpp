@@ -25,6 +25,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -194,8 +195,22 @@ struct TaskHold {
 
 struct TaskLimits {
     int maxIterations = 25;   // model turns: Claude Code's --max-turns
-    int maxToolCalls = 64;
-    double maxSeconds = 300.0;
+    int maxToolCalls = kDefaultToolCalls;
+    double maxSeconds = kDefaultSeconds;
+
+    // ADR-2451 (the C2 plan, section 6.5): the DEFAULT caps rise with agents on: 64 tool calls become 120, and, while the art
+    // agent can run, 300 s become 20 minutes (Blender runs are long). A cap set to anything else, lower or higher, by a person
+    // or a test, is kept as given. Time held for a decision or a show is not counted, as before.
+    static constexpr int kDefaultToolCalls = 64;
+    static constexpr double kDefaultSeconds = 300.0;
+    static constexpr int kAgentToolCalls = 120;
+    static constexpr double kArtSeconds = 1200.0;
+    [[nodiscard]] TaskLimits forAgents(bool agentsOn, bool artOn) const {
+        TaskLimits out = *this;
+        if (agentsOn && out.maxToolCalls == kDefaultToolCalls) out.maxToolCalls = kAgentToolCalls;
+        if (agentsOn && artOn && out.maxSeconds == kDefaultSeconds) out.maxSeconds = kArtSeconds;
+        return out;
+    }
 };
 
 struct TaskOutcome {

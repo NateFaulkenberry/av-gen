@@ -32,6 +32,12 @@ GoToPlan planGoTo(const EditorTarget& t) {
         }
         break;
     case Section::Environment: plan.kind = GoToPlan::Kind::SelectEnvironment; break;
+    case Section::Effects:
+        // A stack is shown under what owns it: the World's is under the Environment. Which owner a bare pointer means is
+        // not known, so the note says where the others are.
+        plan.kind = GoToPlan::Kind::SelectEnvironment;
+        plan.note = "The World's effects are shown. An object's, a light's and the camera's are under each.";
+        break;
     case Section::Camera: plan.kind = GoToPlan::Kind::SelectCamera; break;
     case Section::Parameters:
         plan.kind = GoToPlan::Kind::FocusParameter;

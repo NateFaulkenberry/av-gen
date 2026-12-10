@@ -8,7 +8,7 @@
 //   │ Output [PNG|EXR|Video]  path    ││ ⏸ Assistant: held: show active         ││   [Review in Create]                  │
 //   │ Renderer [Raster|Hybrid]        ││ ✓ You: capture  done                   ││                                       │
 //   │ Camera · tier · pre-roll        ││ ✗ You: render failed: <message>        ││                                       │
-//   │ Codec etc: read-only            │└──────────────────────────────────────┘└───────────────────────────────────────┘
+//   │ Codec · quality · supersample · AOVs│└──────────────────────────────────────┘└───────────────────────────────────────┘
 //   │ Path trace: Advanced > Render   │
 //   │ [Render] [Add to queue] [Run]   │
 //   └─────────────────────────────────┘
@@ -17,12 +17,13 @@
 // job, so it stays in Advanced > Render, Q2), lists the one jobs list from the store, cancels the operator session's
 // own jobs with `job.cancel`, and lists the project's outputs from `output.list`. The queue is the UI's until U-15:
 // an entry is submitted when nothing this session rendered is unfinished. Codec, quality, supersample and AOVs are the
-// project's, shown read-only until E1 can write them; "Edit in Advanced" opens the panel that can.
+// project's: they are edited here, each one `document.patch {project}` and one history entry (ADR-2462).
 //
 // `update` runs every frame, whichever workspace shows (the queue must go on while the person is elsewhere).
 
 #include "ui/session/session_client.hpp"
 #include "ui/studio/store.hpp"
+#include "ui/workspace/project_fields.hpp"
 #include "ui/workspace/render_logic.hpp"
 
 #include <imgui.h>
@@ -52,7 +53,9 @@ struct RenderHost {
     std::function<ProjectRenderFacts()> facts;
     std::function<std::vector<std::string>()> cameraNames; // the authored cameras
     std::function<void(const std::filesystem::path& file)> reveal;
-    std::function<void()> openAdvancedRender; // Advanced > Render: the path trace, and the settings E1 will move
+    std::function<void()> openAdvancedRender; // Advanced > Render: the path trace (a pure path trace is not a job)
+    // The video codecs this machine can produce for the project's backend (the encoder the render would use).
+    std::function<std::vector<std::string>()> codecs;
     // Review: opens Create's compare viewer on the pair.
     std::function<void(const ReviewPair& pair)> review;
     std::function<void(const std::string& text)> copy;
@@ -60,7 +63,8 @@ struct RenderHost {
 
 class RenderWorkspace {
 public:
-    RenderWorkspace(session::SessionClient& client, studio::StudioStore& store) : client_(&client), store_(&store) {}
+    RenderWorkspace(session::SessionClient& client, studio::StudioStore& store)
+        : client_(&client), store_(&store), fields_(client, store.availability) {}
     RenderHost host;
 
     // Every frame, whichever workspace shows.
@@ -84,6 +88,7 @@ public:
 private:
     void buildLayout(ImGuiID dockspace);
     void drawSettings();
+    void drawProjectRows(const ProjectRenderFacts& f);
     void drawJobs();
     void drawOutputs();
     void drawCard(const ResultCard& card);
@@ -94,6 +99,7 @@ private:
 
     session::SessionClient* client_;
     studio::StudioStore* store_;
+    ProjectFields fields_; // codec, quality, supersample and AOVs: one project patch, one history entry each
     RenderForm form_;
     RenderQueue queue_;
     HybridInfo hybrid_;

@@ -2,6 +2,7 @@
 
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
+#include "ui/edit/render_edit_logic.hpp"
 #include "ui/kit/widgets.hpp"
 #include "ui/session/tool_ids.gen.hpp"
 #include "ui/theme.hpp"
@@ -307,6 +308,93 @@ void RenderWorkspace::draw(ImGuiID dockspace, bool rebuildLayout) {
 
 // ---- Settings ------------------------------------------------------------------------------------------------------
 
+// The project's own rendering: the four values the project holds under `render` that every render of it uses.
+void RenderWorkspace::drawProjectRows(const ProjectRenderFacts& f) {
+    const studio::Clock::time_point now = studio::Clock::now();
+    const session::Gate gate = fields_.gate();
+    label("Project");
+    muted("Used by every render of this project.", false);
+
+    label("Codec");
+    {
+        std::vector<std::string> codecs = host.codecs ? host.codecs() : std::vector<std::string>{};
+        const std::string current = f.codec.empty() ? std::string("h264") : f.codec;
+        const bool unavailable = std::find(codecs.begin(), codecs.end(), current) == codecs.end();
+        ImGui::BeginDisabled(!gate.enabled());
+        ImGui::SetNextItemWidth(160.0f);
+        if (ImGui::BeginCombo("##codec", current.c_str())) {
+            for (const std::string& c : codecs) {
+                if (ImGui::Selectable(c.c_str(), c == current) && c != current) {
+                    fields_.patch(edit::renderCodecLabel(c), edit::renderFieldPatch("codec", current, c), now);
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::EndDisabled();
+        if (!gate.enabled() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            kit::gateTooltip(gate);
+        }
+        if (codecs.empty()) {
+            ImGui::SameLine();
+            muted("no video encoder on this machine", false);
+        } else if (unavailable) {
+            ImGui::SameLine();
+            muted("not available here", false);
+        }
+    }
+
+    double due = 0.0;
+    label("Quality");
+    if (fields_.number("render.quality", "%.0f", f.quality, 0.5, edit::kMinQuality, edit::kMaxQuality, 160.0f, gate, now, due)) {
+        const int quality = edit::clampQuality(due);
+        fields_.patch(edit::renderQualityLabel(quality), edit::renderFieldPatch("quality", f.quality, quality), now);
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("How many bits the video encoder spends. Not the render tier, which is how much work the renderer does per frame.");
+    }
+
+    // The pair the engine refuses (supersampling and AOVs): the control that would make it is drawn disabled, with why.
+    const std::string conflict = edit::aovSupersampleConflict(f.aovs, 2.0);
+    const std::string aovConflict = edit::aovSupersampleConflict("normal", f.supersample);
+    label("Supersample");
+    {
+        const session::Gate supersampleGate = !gate.enabled() ? gate
+                                              : !conflict.empty() ? session::Gate{session::GateState::Disabled, "Turn the auxiliary passes off to supersample. " + conflict, {}}
+                                                                  : gate;
+        if (fields_.number("render.supersample", "%.2fx", f.supersample, 0.01, edit::kMinSupersample, edit::kMaxSupersample, 160.0f, supersampleGate, now, due)) {
+            const double supersample = edit::clampSupersample(due);
+            fields_.patch(edit::renderSupersampleLabel(supersample), edit::renderFieldPatch("supersample", f.supersample, supersample), now);
+        }
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Render at this multiple of the output size and resolve back down. 1.00x is off; it costs the square of what it says.");
+    }
+
+    label("AOVs");
+    {
+        const std::vector<std::string> on = edit::aovsSelected(f.aovs);
+        bool first = true;
+        for (const std::string& name : edit::aovChoices()) {
+            bool value = std::find(on.begin(), on.end(), name) != on.end();
+            if (!first && ImGui::GetContentRegionAvail().x > 90.0f) {
+                ImGui::SameLine();
+            } else if (!first) {
+                label("");
+            }
+            first = false;
+            // Switching one on is refused while supersampling is above 1 (switching one off never is).
+            const session::Gate aovGate = !gate.enabled() ? gate
+                                          : (!value && !aovConflict.empty())
+                                              ? session::Gate{session::GateState::Disabled, "Set supersampling to 1.00x first. " + aovConflict, {}}
+                                              : gate;
+            if (fields_.checkbox("aov." + name, name.c_str(), value, aovGate)) {
+                fields_.patch(edit::renderAovLabel(name, value), edit::renderFieldPatch("aovs", f.aovs, edit::aovsWith(f.aovs, name, value)), now);
+            }
+        }
+    }
+    fields_.drawNote(now, kLabelColumn); // no empty label here: it would leave the next row on this line
+}
+
 void RenderWorkspace::drawSettings() {
     const ProjectRenderFacts f = facts();
     const bool hasSong = f.songSeconds > 0.0;
@@ -452,17 +540,7 @@ void RenderWorkspace::drawSettings() {
 
     ImGui::Dummy(ImVec2(0.0f, 4.0f));
     ImGui::Separator();
-    label("Project");
-    muted(fmt::format("{} - quality {} - supersample {:.2f}x - AOVs: {}", f.codec.empty() ? std::string("h264") : f.codec,
-                      f.quality, f.supersample, f.aovs.empty() ? std::string("none") : f.aovs));
-    label("");
-    if (ImGui::SmallButton("Edit in Advanced") && host.openAdvancedRender) {
-        host.openAdvancedRender();
-    }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Codec, quality, supersample and AOVs can be edited from here once the project patch lands.\n"
-                          "Until then the Render panel in Advanced edits them.");
-    }
+    drawProjectRows(f);
     label("Path trace");
     muted("Advanced > Render", false);
     ImGui::SameLine();

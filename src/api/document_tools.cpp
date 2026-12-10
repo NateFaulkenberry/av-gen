@@ -852,7 +852,7 @@ ToolResult patchScene(const json& args, ai::ToolContext& ctx) {
 
 // What a patch against `document.get {project}` may touch, as the document's keys.
 const char* const kBlockKeys[] = {"live", "feeds", "assets.stems", "assets.audio", "transport", "render", "pathtrace",
-                                  "cameraShotSpans", "effects", "sources", "sequence"};
+                                  "cameraShotSpans", "autoDirector", "effects", "sources", "sequence"};
 
 // Where a block lives in the document. `assets.audio` is two keys, `audio` and `audioClips`, never both.
 json& blockSlot(json& doc, const std::string& key) {
@@ -1074,6 +1074,15 @@ ToolResult patchProject(const json& args, ai::ToolContext& ctx) {
         return invalidPatch(fmt::format("the engine refuses the patched project: {}", r.error().message), "", nullptr,
                             "the blocks this call touched were put back; nothing was changed");
     }
+    // ADR-2462: "+ Add Effect" from Edit. Only when the request names them, so the generic path (a restore, an agent that writes
+    // `effects` and `routes` together, a rollback) never gets routes on top of the ones it brings.
+    if (const auto it = args.find("defaultRoutesFor"); it != args.end() && it->is_array()) {
+        for (const json& id : *it) {
+            if (id.is_string()) {
+                engine.addDefaultEffectRoutes(id.get<std::string>());
+            }
+        }
+    }
     engine.bumpProjectRevision();
     for (const json& b : blocks) {
         ctx.changes().note("project/" + b.at("key").get<std::string>(), "replace");
@@ -1175,6 +1184,12 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
                 const ScratchDir scratch;
                 const fs::path at = engine.projectPath().empty() ? scratch.path / "project.json" : engine.projectPath();
                 content = engine.projectDocument(at);
+                // The effects a patch applies to are the engine's whole list, every owner's. The save writes the key only
+                // when the list differs from the scene's own, so a read that took the saved document alone would hide an
+                // effect the scene file declares, and a whole-list patch built from it would drop that effect.
+                if (const json live = engine.projectBlock("effects"); live.is_array() && !live.empty()) {
+                    content["effects"] = live;
+                }
             }
             std::string hash = contentHash(content);
             const std::string summary = fmt::format("{} document, {}", which, hash.substr(0, 19));
@@ -1284,7 +1299,7 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
         "(<project name>.scene.json) so the edit persists. "
         "`document: project` patches the project document the same way, block by block (ADR-2397): `live`, `feeds`, "
         "`assets.stems`, `assets.audioClips` / `assets.audio`, `transport` (loop, tempo override, beat anchor), "
-        "`render`, `pathtrace`, `cameraShotSpans`, `effects`, `sources` (the source rack) and `sequence`. Pointers are "
+        "`render`, `pathtrace`, `cameraShotSpans`, `autoDirector`, `effects`, `sources` (the source rack) and `sequence`. Pointers are "
         "those of document.get {document: project}, where a block the project does not have yet is present and empty "
         "(add into it). Each changed block is read by the reader the project load uses, and a value the load would "
         "merely warn about is refused here; a patch that touches any other key (`parameters`, `routes`, `timeline`, "
@@ -1303,7 +1318,11 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
                                                                 {"value", anything("add/replace/test: the value")}},
                                                                {"op", "path"}, true),
                                                 "RFC 6902 operations, applied in order", 1, 256)},
-                        {"dryRun", schema::boolean("Check and predict, change nothing")}},
+                        {"dryRun", schema::boolean("Check and predict, change nothing")},
+                        {"defaultRoutesFor", schema::array(schema::string("effect id"),
+                                                           "project patches that add effects: the ids that also get the type's default "
+                                                           "audio routes, as the Effects panel's Add gives them, in this same call. "
+                                                           "Off unless named; an effect that already has routes is left alone")}},
                        {"document", "patch"}),
         patchAnnotations,
         schema::object({{"dryRun", schema::boolean("This was a dry run")},

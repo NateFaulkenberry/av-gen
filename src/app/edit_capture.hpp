@@ -21,7 +21,7 @@
 //   lights           ADR-2422: the authored lights as structure (which exist, of what kind), so a light added, removed,
 //                    renamed or duplicated by `document.patch` is one undo entry (the Lights panel records its own)
 //   blocks           ADR-2397 (U-14): the project blocks no record above holds -- live, feeds, stems, audio, transport,
-//                    render, pathtrace, cameraShotSpans. `capturedProjectBlocks()` lists them; a test sweeps the engine's
+//                    render, pathtrace, cameraShotSpans, autoDirector. `capturedProjectBlocks()` lists them; a test sweeps the engine's
 //                    whole block table against it, so a block added to `document.patch {project}` without a record
 //                    here fails the build's tests instead of silently not being undoable
 //

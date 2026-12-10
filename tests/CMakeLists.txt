@@ -172,6 +172,7 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/app/live_mode.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/frame_graph.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/studio/go_live_gate.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/studio/live_sweep.cpp" # ADR-2446 (F-11): the live sweep's judgement
     "${CMAKE_SOURCE_DIR}/src/ui/studio/perform_monitor.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/studio/perform_preview.cpp" # ADR-2424 (F-4)
     "${CMAKE_SOURCE_DIR}/src/ui/studio/performer_controls.cpp"
