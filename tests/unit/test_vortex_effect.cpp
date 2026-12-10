@@ -258,7 +258,7 @@ TEST_CASE("every parameter the Effects panel asks a vortex for exists",
     CHECK(params.find(prefix + "rainbowSpeed") == nullptr);
 }
 
-TEST_CASE("the Tree panel is gone and the Environment panel is generic", "[ui][panels][vortex]") {
+TEST_CASE("the Tree panel is gone", "[ui][panels][vortex]") {
     const auto panels = ui::editorPanels();
     const auto named = [&](const char* id) {
         return std::any_of(panels.begin(), panels.end(),
@@ -267,15 +267,7 @@ TEST_CASE("the Tree panel is gone and the Environment panel is generic", "[ui][p
     CHECK_FALSE(named("Tree"));
     // THE CONTROL: the predicate finds the panels that are there, so the line above is a fact about
     // the registry rather than about a typo in the predicate.
-    CHECK(named("Environment"));
-    CHECK(named("Parameters"));
-
-    // The Environment panel's blurb no longer names one scene's furniture.
-    const ui::EditorPanel* env = ui::findEditorPanel("Environment");
-    REQUIRE(env != nullptr);
-    const std::string blurb(env->hint);
-    CHECK(blurb.find("island") == std::string::npos);
-    CHECK(blurb.find("vortex") == std::string::npos);
+    CHECK(named("World"));
 }
 
 // ADR-387 §19, the half that nearly shipped broken: the PATHS.

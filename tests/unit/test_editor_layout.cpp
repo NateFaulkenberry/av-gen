@@ -155,14 +155,14 @@ TEST_CASE("a layout file from another build does not break this one", "[ui][layo
     {
         std::ofstream out(unknownPanel);
         out << R"({"format":"avgen-editor-layout","version":1,)"
-               R"("panels":{"Sequencer":true,"Parameters":false}})";
+               R"("panels":{"Sequencer":true,"World":false}})";
     }
     EditorLayout layout;
     const std::size_t panelCount = layout.size();
     REQUIRE(layout.load(unknownPanel));
     REQUIRE(layout.size() == panelCount); // a name we do not know does not become a panel
     REQUIRE_FALSE(layout.visible("Sequencer"));
-    REQUIRE_FALSE(layout.visible("Parameters"));
+    REQUIRE_FALSE(layout.visible("World"));
 
     // A missing file is a first run, not a failure.
     EditorLayout absent;
@@ -174,7 +174,7 @@ TEST_CASE("a corrupt layout file is refused and changes nothing", "[ui][layout]"
     const std::filesystem::path dir = scratchDir("corrupt");
 
     EditorLayout layout;
-    layout.setVisible("Parameters", false);
+    layout.setVisible("World", false);
     const std::uint64_t before = layout.signature();
 
     const std::filesystem::path truncated = dir / "truncated.json";
@@ -283,22 +283,24 @@ TEST_CASE("every surviving Advanced panel says why it stays", "[ui][layout][adva
         CHECK(panel.whyItStays.back() == '.');
         reasons.insert(panel.whyItStays);
     }
-    // Twenty panels, twenty reasons: a copied sentence is not a reason.
+    // One reason per panel: a copied sentence is not a reason.
     CHECK(reasons.size() == editorPanels().size());
 }
 
 TEST_CASE("the panels the new workspaces made redundant are gone from the registry", "[ui][layout][advanced]") {
     // G-1: AI Assistant (Create), Assets (Inspect > Assets) and the docked Settings (the shell's Settings window).
-    for (const char* retired : {"AI", "Assets", "Settings"}) {
+    // G-3: Parameters (Edit's inspector and search), Environment, Lights (Edit's sections), Control (the transport strip,
+    // Modulation and the status bar).
+    for (const char* retired : {"AI", "Assets", "Settings", "Parameters", "Environment", "Lights", "Control"}) {
         INFO(retired);
         CHECK(findEditorPanel(retired) == nullptr);
     }
     // And nothing else went: the owner's rule is that only the panels the overhaul made redundant are retired.
-    for (const char* kept : {"World Builder", "Edit", "World", "Parameters", "Composition", "Sequence", "Render",
-                             "Auto-director", "Cameras", "Environment", "Lights", "Control", "Performance", "Analysis",
+    for (const char* kept : {"World Builder", "Edit", "World", "Composition", "Sequence", "Render",
+                             "Auto-director", "Cameras", "Performance", "Analysis",
                              "Live", "MIDI", "Modulation", "Graph", "Help", "Director"}) {
         INFO(kept);
         CHECK(findEditorPanel(kept) != nullptr);
     }
-    CHECK(editorPanels().size() == 20);
+    CHECK(editorPanels().size() == 16);
 }

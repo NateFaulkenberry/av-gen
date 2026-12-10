@@ -204,8 +204,6 @@ public:
     std::function<void()> onEnqueueRender;
     std::function<void()> onRunQueue;
     std::function<void()> onChooseRenderOutput;
-    std::function<void(const std::string&)> onUseAudioInput; // "" = default device
-    std::function<void()> onStopAudioInput;
     // ADR-1025: the Live panel. Audio input by name ("" = none), MIDI source filter ("*" = every source), smoothing.
     std::function<void(const std::string&)> onLiveAudioInput;
     // ADR-1521: the Live panel's channel map for the open input.
@@ -551,13 +549,10 @@ public:
     LoadIndicator loading;
 
 private:
-    void drawTransport(app::Engine& engine);
-    void drawResponse(app::Engine& engine);
-    void drawParameters(app::Engine& engine);
     void drawAnalysis(app::Engine& engine);
     void drawSonic(app::Engine& engine); // ADR-1020: the Sonic Garden diagnostic view
     void drawLive(app::Engine& engine);  // ADR-1025: live Sonic input (devices, status, enable, AA, feel)
-    void drawPerformance(app::Engine& engine, const FrameStats& stats);
+    void drawPerformanceDetail(app::Engine& engine, const FrameStats& stats);
     // §13. The dashboard: where the frame's time goes, what it contains, and the arms that take a
     // subsystem away. Separate from `drawPerformance`, which is Control's compact summary line.
     void drawPerformanceDashboard(app::Engine& engine, const FrameStats& stats);
@@ -712,7 +707,6 @@ private:
     char learnSignal_[64] = "fader1";
     int learnTarget_ = 0;
     bool learnAsEvent_ = false;
-    int inputDevice_ = 0;
     // ADR-1025: the Live panel's device lists, rescanned every few seconds.
     std::vector<audio::AudioDeviceInfo> liveAudioDevices_;
     // ADR-1980: the audio rescan runs off the frame (it initialises a CoreAudio context: 3-9 ms on the UI thread every

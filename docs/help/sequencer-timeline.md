@@ -53,7 +53,7 @@ track loops.
 
 Three ways:
 
-1. Right-click a parameter in the **Parameters** panel and choose **Key at current time**. This
+1. Right-click a value in **Edit** and choose **Add key**. This
    keys the current *base* value, creating the track if needed, with `linear` interpolation on a
    `seconds` time base.
 2. The key dots beside each animatable property in the **Composition** panel. A lit dot means the

@@ -104,11 +104,12 @@ frame minus the median of every phase.
 
 The last two together are how "changing a property costs 14 ms" becomes the name of the property.
 
-## What the Control panel reports
+## What the Performance panel reports
 
-Beneath the transport: frame rate and times, canvas size, draws and triangles, analysis
-microseconds per hop, modulation microseconds, and then one line each for procedural geometry,
-fields, culling and LOD, SDF and particles — each with its own GPU pass time. Every one of those
+The status bar's frame-rate button shows frame, CPU and GPU time, canvas size, and draws and
+triangles. The Performance panel's **Counts and memory** block adds analysis microseconds per hop,
+modulation microseconds, and then one line each for procedural geometry, fields, culling and LOD,
+SDF and particles — each with its own GPU pass time. Every one of those
 pass times is a real timestamp.
 
 > [!WARNING]

@@ -24,6 +24,7 @@
 #include "ui/session/tool_ids.gen.hpp"
 #include "ui/style.hpp"
 #include "ui/theme.hpp"
+#include "ui/ui_logic.hpp"
 #include "ui/world_edit.hpp"
 
 #include <fmt/format.h>
@@ -307,17 +308,37 @@ void EditWorkspace::drawSearchResults(kit::PropertyRowEnv& env) {
         ImGui::PopID();
         edit::RowSpec spec;
         spec.path = hit.path;
+        // A camera value the camera's mode or lens does not use says so here too, with the fix, as it does in the
+        // Camera section.
+        if (hit.path.rfind("camera/", 0) == 0) {
+            extraPolls_.push_back("camera/mode");
+            extraPolls_.push_back("camera/lens/useExplicitFov");
+            const kit::RowFacts* mode = reader_.facts("camera/mode");
+            const kit::RowFacts* fov = reader_.facts("camera/lens/useExplicitFov");
+            const int modeValue = mode != nullptr && !mode->base.empty() ? static_cast<int>(std::lround(mode->base[0])) : 1;
+            const bool explicitFov = fov == nullptr || fov->base.empty() || fov->base[0] >= 0.5f;
+            const ParameterInertness inert = parameterInertness(hit.path, modeValue, explicitFov);
+            if (inert.inert) {
+                spec.ignored = true;
+                spec.ignoredWhy = std::string(inert.because) + ", and this belongs to " + std::string(inert.belongsTo);
+                spec.fix = edit::RowFix{std::string(inert.fixPath), inert.fixValue, std::string(inert.fixLabel)};
+            }
+        }
         drawRowSpec(spec, env);
     }
     if (typed_.more() && ImGui::SmallButton("Show more")) {
         typed_.loadMore();
     }
     if (typed_.matched() > kMaxRows) {
-        muted(fmt::format("Showing the first {} of {}. Narrow the search, or find every value in Advanced.", kMaxRows,
+        muted(fmt::format("Showing the first {} of {}. Narrow the search to see the rest.", kMaxRows,
                           typed_.matched()));
     }
-    if (ImGui::SmallButton("Show all parameters in Advanced") && host.openAdvanced) {
-        host.openAdvanced();
+    // Every value is reachable here: the group list of an empty inspector names each group and how many it holds.
+    if (ImGui::SmallButton("Browse every value by group")) {
+        searchBuf_[0] = 0;
+        browseGroup_.clear();
+        store_->clearSelection();
+        store_->inspect(studio::InspectedSubject{});
     }
 }
 

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <fmt/format.h>
 #include <filesystem>
 
 namespace avgen::ui::edit {
@@ -126,7 +127,23 @@ Meters parseMeters(const json& r) {
     m.tempoBpm = number(r, "tempoBpm");
     m.beatPhase = number(r, "beatPhase");
     m.timeSeconds = number(r, "timeSeconds");
+    if (const auto mu = r.find("musical"); mu != r.end() && mu->is_object()) {
+        m.beatsPerBar = static_cast<int>(number(*mu, "beatsPerBar"));
+        m.phraseBars = static_cast<int>(number(*mu, "phraseBars"));
+        m.downbeatBeat = static_cast<int>(number(*mu, "downbeatBeat"));
+        m.downbeatDetected = mu->value("downbeatDetected", false);
+        m.phraseDetected = mu->value("phraseDetected", false);
+    }
     return m;
+}
+
+std::string meterText(const Meters& m) {
+    if (m.beatsPerBar <= 0) {
+        return {};
+    }
+    return fmt::format("meter {} beats a bar, {}-bar phrases ({}), downbeat on beat {} ({})", m.beatsPerBar, m.phraseBars,
+                       m.phraseDetected ? "detected" : "not detected", m.downbeatBeat,
+                       m.downbeatDetected ? "detected" : "not detected");
 }
 
 float meterStep(float shown, float target, double dtSeconds, float fallPerSecond) {

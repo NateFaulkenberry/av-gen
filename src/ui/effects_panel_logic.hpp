@@ -9,8 +9,7 @@
 // questions with exact answers are asked here, without a window, and checked in
 // tests/unit/test_effects_panel.cpp; `effects_panel.cpp` draws the answers.
 //
-// The same split as `lights_panel_logic.hpp`, for the same reason: a panel that asks the registry a
-// question inside an ImGui call is a panel whose answer no test can reach.
+// A panel that asks the registry a question inside an ImGui call is a panel whose answer no test can reach.
 
 #include "core/error.hpp"
 #include "world/effects/effect_instance.hpp"

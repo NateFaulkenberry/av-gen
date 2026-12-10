@@ -4512,14 +4512,6 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             }
             storeOutputsToProject();
         };
-        panel_->onUseAudioInput = [this](const std::string& name) {
-            if (auto r = openAudioInput(name); !r) {
-                panel_->setStatus(r.error().message);
-            } else {
-                panel_->setStatus("live input: " + engine_->audioInput()->deviceName());
-            }
-        };
-        panel_->onStopAudioInput = [this] { engine_->stopAudioInput(); };
         // ADR-1025: the Live panel. Device choices are this machine's, so they go to the settings file.
         panel_->onLiveAudioInput = [this](const std::string& name) {
             if (name.empty()) {

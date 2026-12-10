@@ -7,7 +7,7 @@ order: 12
 tags: interface, panels, layout, docking, status bar, menus
 keywords: where is everything; how do i open a panel; what are the panels; i closed a panel by accident; the world fills the whole window
 related: reference/panels, start/projects, troubleshooting/projects-and-assets
-features: panel.world, panel.control, panel.parameters, panel.analysis
+features: panel.world, panel.analysis
 ---
 
 # The Interface
@@ -105,7 +105,7 @@ When the window is narrow, the least important fields drop first.
 ## The authoring layer
 
 The World panel carries a **Beginner / Intermediate / Advanced** selector. It filters which
-parameter groups the Parameters panel shows:
+parameter groups the World panel's Inspector lists (Edit's inspector and search always list every exposed value):
 
 - **Beginner**: `macros/`, `scene/`, `env/`, `post/`, `camera/`, `root/`, `shader/`
 - **Intermediate**: the above plus `procedural/`, `field/`, `spline/`, `sdf/`, `material/`,

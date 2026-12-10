@@ -512,6 +512,27 @@ void WorldPanel::drawInspector(app::Engine& engine, EditHistory* history) {
             }
         }
     }
+    // ADR-375: creating a wind body, not just tuning one. Without this, `windAuthored` could only be set by
+    // hand-editing the scene file. Offered for the selected group only: how hard one object answers the air is a
+    // property of that object, and the group's own "wind" rows appear below once it has a body. A new body starts at
+    // strength 1, not 0 -- somebody who presses this means it to do something.
+    if (selection.kind == WorldSelection::Kind::Node) {
+        if (scene::Composition* comp = engine.composition(); comp != nullptr) {
+            for (const auto& node : comp->nodes()) {
+                if (node->name != selection.name || node->kind != scene::NodeKind::Group || node->windAuthored) {
+                    continue;
+                }
+                if (ImGui::Button("Give this group a wind body")) {
+                    // Structural: the parameters change shape, so the modulator and the timeline have to re-resolve
+                    // or every route pointing into this node is left dangling.
+                    if (comp->setNodeWindBody(node->name, true)) {
+                        engine.rebind();
+                    }
+                }
+                break;
+            }
+        }
+    }
     // ADR-387: the selected object's own controls, editable, grouped by the sub-prefix the
     // registration already gives them -- `nodes/<n>/wind/strength` sits under "wind", and every
     // node that declares a wind body gets that group for free. Nothing here knows the name of any

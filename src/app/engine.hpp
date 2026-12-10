@@ -1020,8 +1020,8 @@ public:
     static constexpr const char* kSectionPhrasesPath = "music/meter/sectionPhrases";
     [[nodiscard]] analysis::Meter meter() const;
     // Where `meter()`'s downbeat and phrase length came from: the analysis's estimate, or a pinned
-    // value or the default. What the Parameters panel prints beside a setting left on "detect"
-    // (`ui::meterDetectNote`), so an artist can see what the analysis decided before pinning.
+    // value or the default. What `audio.get_analysis` reports beside a setting left on "detect", so an artist can see
+    // what the analysis decided before pinning.
     struct MeterSource {
         bool downbeatDetected = false;
         bool phraseDetected = false;

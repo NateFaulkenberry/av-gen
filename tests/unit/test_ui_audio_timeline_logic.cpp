@@ -100,6 +100,14 @@ TEST_CASE("Meters read the analysis and fall slowly", "[ui][edit][audio][adr2427
     CHECK_FALSE(parseMeters(json::object()).hasAudio);
 }
 
+TEST_CASE("The Audio tab's meter line says what the music/meter settings resolved to, and where it came from", "[ui][edit][audio]") {
+    const Meters m = parseMeters(json::parse(
+        R"({"hasAudio":true,"musical":{"beatsPerBar":4,"phraseBars":8,"downbeatBeat":1,"downbeatDetected":true,"phraseDetected":false}})"));
+    CHECK(meterText(m) == "meter 4 beats a bar, 8-bar phrases (not detected), downbeat on beat 1 (detected)");
+    // Control: an analysis with no musical block says nothing rather than "0 beats a bar".
+    CHECK(meterText(parseMeters(json::object())).empty());
+}
+
 TEST_CASE("audio.get_feeds gives the feeds, the tempo override and the anchor", "[ui][edit][audio][adr2427]") {
     const AudioDocument d = parseAudioFeeds(feedsAnswer());
     REQUIRE(d.feeds.size() == 2);

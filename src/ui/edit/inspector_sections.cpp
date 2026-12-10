@@ -289,6 +289,9 @@ InspectorSection lightSection(const std::string& id, const std::string& type, co
     if (type == "directional" || type == "spot") {
         where = "Where the light comes FROM, in world space.";
     }
+    if (type == "directional") {
+        where += " A directional light's position does not shade; it is where the gizmo sits.";
+    }
     add("Placement", {row("position"), row("azimuth", "Azimuth (deg)"), row("elevation", "Elevation (deg)")}, where);
     std::string shape;
     if (type == "spot") {
@@ -387,6 +390,7 @@ struct EnvRow {
 // The legacy Environment panel's "Sky and fog" rows, in its order, with its words.
 constexpr EnvRow kSkyAndFog[] = {
     {"scene/volumeDensity", "Fog density", "", false},
+    {"scene/fogColor", "Fog colour", "The colour of the air. Fog takes sky overrides it with the sky's colour in the far distance.", false},
     {"scene/fogSky", "Fog takes sky",
      "At 1 the far distance fades into the sky behind it, aurora included, instead of into the fog colour.", false},
     {"scene/fogSkyDistance", "Sky from (m)", "Where the fog has become the sky: nearer air keeps the fog colour. 0 is automatic.", false},

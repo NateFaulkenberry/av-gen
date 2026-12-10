@@ -8,7 +8,7 @@ audience: everyone
 tags: transport, play, pause, stop, loop, playhead, scrub, timecode, frame, seek, playback
 keywords: how do i play; how do i pause; nothing happens when i press play; how do i loop a section; how do i step one frame; what does stop do; why is there no sound when i speed it up; how do i see timecode
 related: sequencer/overview, sequencer/timeline-automation, audio/input, reference/keyboard-shortcuts
-features: panel.sequence, panel.control
+features: panel.sequence
 shortcuts: transport.play, transport.step-back, transport.step-forward, transport.return-to-start, transport.go-to-end, transport.toggle-loop
 ---
 

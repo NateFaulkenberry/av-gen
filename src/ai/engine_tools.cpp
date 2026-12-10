@@ -4756,11 +4756,17 @@ void registerAudioTools(ToolRegistry& registry) {
             out["beatPhase"] = f.beatPhase;
             // ADR-896: where the playhead is in musical time -- the meter every bar is counted by.
             const analysis::Meter meter = engine.meter();
+            // `downbeatDetected` and `phraseDetected` say where those two came from: the analysis (true), or a pinned
+            // value or the default (false), so a setting left on "detect" can show what the analysis decided.
+            const app::Engine::MeterSource meterFrom = engine.meterSource();
             out["musical"] = json{{"beats", engine.musicalBeats()},
                                   {"barPhase", engine.barPhase()},
                                   {"beatsPerBar", meter.beatsPerBar},
                                   {"phraseBars", meter.phraseBars},
-                                  {"downbeatBeat", meter.downbeat}};
+                                  {"downbeatBeat", meter.downbeat},
+                                  {"downbeatDetected", meterFrom.downbeatDetected},
+                                  {"phraseDetected", meterFrom.phraseDetected},
+                                  {"downbeatConfidence", meterFrom.downbeatConfidence}};
             // ADR-897: the level-free measures; ADR-1604: the latest onset's register.
             json levels = json::array();
             for (std::uint32_t i = 0; i < f.bandCount && i < analysis::kMaxBands; ++i) {

@@ -42,7 +42,7 @@ bool registered(const params::ParameterSet& s, const std::string& path) {
 
 } // namespace
 
-TEST_CASE("Every path the Environment panel asks for exists", "[ui][panels][parameters]") {
+TEST_CASE("Every path Edit's Environment section asks for exists", "[ui][panels][parameters]") {
     assets::AssetRegistry registry;
     params::ParameterSet params;
     params::Modulator modulator;
@@ -50,6 +50,8 @@ TEST_CASE("Every path the Environment panel asks for exists", "[ui][panels][para
     comp.attach(params, modulator);
 
     for (const char* path : {"scene/volumeDensity",
+                             // ADR-2465: the fog's colour, the row the legacy panel never had.
+                             "scene/fogColor",
                              // ADR-918: the fog's colour from the sky, drawn under the density.
                              "scene/fogSky", "scene/fogSkyDistance",
                              "scene/fogHeight", "scene/fogHeightFalloff",
@@ -82,7 +84,7 @@ TEST_CASE("Every path the Environment panel asks for exists", "[ui][panels][para
     CHECK_FALSE(registered(params, "scene/fogDensity"));
 }
 
-TEST_CASE("Every path the Environment panel's wind section asks for exists",
+TEST_CASE("Every path Edit's Environment wind group asks for exists",
           "[ui][panels][parameters][wind]") {
     assets::AssetRegistry registry;
     params::ParameterSet params;
@@ -191,7 +193,7 @@ TEST_CASE("A particle system's controls are reachable under its own prefix",
     CHECK_FALSE(registered(params, base + "nonesuch"));
 }
 
-TEST_CASE("A wind body can be created and removed from the application", "[ui][panels][wind][parameters]") {
+TEST_CASE("A wind body can be created and removed from the application (the World panel's button)", "[ui][panels][wind][parameters]") {
     assets::AssetRegistry registry;
     params::ParameterSet params;
     params::Modulator modulator;

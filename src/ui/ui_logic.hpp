@@ -134,38 +134,6 @@ inline constexpr std::string_view kIntermediatePrefixes[] = {
     return out;
 }
 
-// ADR-896: what a meter setting left on "detect" resolved to, for the Parameters panel to print beside
-// it. `music/meter/bar1Beat` at -1 and `music/meter/phraseBars` at 0 mean "let the analysis decide";
-// a slider reading -1 says nothing about what it decided, and whether to pin a value depends on
-// exactly that. Empty for any other path and for a pinned value (the slider already says it).
-//
-//   `resolved`  the value the engine is using (`Engine::meter()`'s downbeat or phraseBars)
-//   `detected`  whether that value came from the analysis (false: no track, a MIDI clock, or an
-//               estimate that found nothing clear -- the engine's default is then in use)
-//   `confidence` the downbeat estimate's confidence, 0..1 (ignored for the phrase length)
-[[nodiscard]] inline std::string meterDetectNote(std::string_view path, int base, int resolved, bool detected,
-                                                 float confidence = 0.0f) {
-    char buffer[96];
-    if (path == "music/meter/bar1Beat" && base < 0) {
-        if (detected) {
-            std::snprintf(buffer, sizeof(buffer), "detected: beat %d (confidence %.2f)", resolved,
-                          static_cast<double>(confidence));
-        } else {
-            std::snprintf(buffer, sizeof(buffer), "nothing detected: beat %d", resolved);
-        }
-        return buffer;
-    }
-    if (path == "music/meter/phraseBars" && base <= 0) {
-        if (detected) {
-            std::snprintf(buffer, sizeof(buffer), "detected: %d bars", resolved);
-        } else {
-            std::snprintf(buffer, sizeof(buffer), "not clear from the audio: %d bars", resolved);
-        }
-        return buffer;
-    }
-    return {};
-}
-
 // The last path segment: the switch a section is gated on is found by its leaf being "enabled",
 // rather than by a list of subsystem names that goes stale the moment somebody adds an effect.
 [[nodiscard]] inline std::string_view parameterLeaf(std::string_view path) {

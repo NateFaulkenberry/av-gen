@@ -113,4 +113,4 @@ Top to bottom:
    because there is no decoded buffer to draw.
 
 The panel does not show BPM, beat phase or tempo confidence. Analysis cost is reported in the
-Control panel's performance line as microseconds per hop.
+Performance panel's **Counts and memory** block as microseconds per hop.

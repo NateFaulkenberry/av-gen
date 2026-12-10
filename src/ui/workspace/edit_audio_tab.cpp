@@ -224,6 +224,9 @@ void AudioTab::drawMeters(Clock::time_point) {
     meterBar("peak", shown_.peak, width, shown_.peak > 0.97f ? p.error : p.success);
     ImGui::AlignTextToFramePadding();
     muted(fmt::format("tempo {:.1f} BPM   beat {:.0f}%   at {}", target_.tempoBpm, target_.beatPhase * 100.0, edit::clockText(target_.timeSeconds)));
+    if (const std::string meter = edit::meterText(target_); !meter.empty()) {
+        muted(meter);
+    }
     ImGui::EndGroup();
 }
 

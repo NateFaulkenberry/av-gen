@@ -32,7 +32,7 @@ Aspect ratio matters as much as pixel count: the 3.36 Mpx canvas above is *slowe
 Mpx one, because it is much wider and its frustum holds more of the world — a million triangles
 against seven hundred thousand.
 
-The **Canvas scale** slider at the bottom of the Control panel renders the world at a fraction of
+The **Render scale** slider in **Settings ▸ Rendering** renders the world at a fraction of
 the canvas's pixels and shows it stretched. It changes nothing about a render. A setting of 0.9
 buys about 12% for a difference that is hard to see on a still frame.
 

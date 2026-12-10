@@ -26,12 +26,6 @@
    "document": "reference/panels"
   },
   {
-   "id": "panel.parameters",
-   "kind": "panel",
-   "category": "Modulation",
-   "document": "modulation/parameters"
-  },
-  {
    "id": "panel.composition",
    "kind": "panel",
    "category": "Sequencer",
@@ -48,12 +42,6 @@
    "kind": "panel",
    "category": "Rendering",
    "document": "rendering/offline-render"
-  },
-  {
-   "id": "panel.control",
-   "kind": "panel",
-   "category": "Reference",
-   "document": "reference/panels"
   },
   {
    "id": "panel.midi",
