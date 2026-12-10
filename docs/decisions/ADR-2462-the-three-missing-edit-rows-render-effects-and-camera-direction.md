@@ -42,12 +42,15 @@ listed only `camera/` parameter rows, so the jump landed on nothing.
 - **Every pointer routed to Edit or Render lands on a drawn row.** `landing_logic` is one table of the pointers each section
   draws rows for, kept beside the logic the drawing takes its rows from; a test sweeps one concrete pointer per rule of the
   table through it. A new rule whose section draws nothing for its pointer fails the build's tests.
+- **An added effect comes with its default audio routes.** Applying the `effects` block calls `Engine::addDefaultEffectRoutes`,
+  the same function the Effects panel's "+ Add Effect" calls, for every id the block adds (an effect already in the project
+  keeps the routes it has). The routes ride in the same patch, so the effect and its routes are one history entry and one
+  undo. This holds for any client's project patch, not only Edit's.
 - **Refusals.** Every write is gated by `transaction.begin` and `document.patch`, so during a show the controls are drawn
   disabled with the catalogue's reason.
 
 ## Not done
 
-A new effect does not get the type's default audio routes (Advanced's "+ Add Effect" attaches them as a gesture); routes
-are the Modulation tab's. Effect rows are the Main page and the timing rows: the Advanced page, the endpoint pickers and
+Effect rows are the Main page and the timing rows: the Advanced page, the endpoint pickers and
 presets stay in Advanced. A span's subject is shown, not edited. A bare `/effects/<n>` shows the World's stack, not the
 owner of effect n.
