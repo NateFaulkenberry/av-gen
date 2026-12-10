@@ -2334,6 +2334,11 @@ void Application::stepGoLiveSweep() {
     };
     const auto finish = [&] {
         g.stage = 6;
+        // Close the policy session while the host it was made on is alive: left to ~Application it outlived the host.
+        if (g.policy != nullptr) {
+            g.policy->close();
+            g.policy.reset();
+        }
         const std::string summary = g.report.summary();
         log::info("ui-script golive: {}", summary);
         for (const std::string& f : g.report.failures) {
