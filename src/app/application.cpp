@@ -1,4 +1,5 @@
 #include "app/live_audio_policy.hpp"
+#include "ui/session/tool_ids.gen.hpp"
 #include "ui/studio/perform_preview.hpp"
 #include "audio/synthetic_capture.hpp"
 #include "app/application.hpp"
@@ -2263,6 +2264,218 @@ void Application::bindGestureArm() {
     });
 }
 
+// ---- the live sweep (ADR-2446; plan Phase F, F-11) ---------------------------------------------------------------------
+
+ui::studio::SweepFingerprint Application::sweepFingerprint() {
+    ui::studio::SweepFingerprint f;
+    f.projectRevision = store_->session.revisions.project;
+    f.sceneRevision = store_->session.revisions.scene;
+    f.dirty = store_->session.revisions.dirty;
+    f.historyState = edits_.history().stateId();
+    f.undoSize = edits_.history().undoSize();
+    f.jobRecords = studioJobs_->list().size();
+    f.jobsListed = store_->jobs.jobs.size();
+    return f;
+}
+
+void Application::serviceFrameTimeProbe(double frameIntervalMs) {
+    static const char* spec = std::getenv("AVGEN_FRAME_TIME_PROBE");
+    if (spec == nullptr || probeLogged_ || store_ == nullptr || performController_ == nullptr) {
+        return;
+    }
+    if (std::getenv("AVGEN_FRAME_TIME_GOLIVE") != nullptr && !probeWentLive_ && shellFrames_ >= 90 &&
+        store_->session.projectOpen()) {
+        probeWentLive_ = true;
+        performController_->enter();
+        (void)store_->setWorkspace(ui::shell::WorkspaceId::Perform);
+    }
+    constexpr std::uint64_t kSettleFrames = 600; // shaders, caches and the first show frames are not the steady loop
+    if (shellFrames_ < kSettleFrames) {
+        return;
+    }
+    probeFrames_.push_back(frameIntervalMs);
+    std::string label = spec;
+    std::size_t want = 1200;
+    if (const std::size_t colon = label.find(':'); colon != std::string::npos) {
+        want = static_cast<std::size_t>(std::max(10, std::atoi(label.c_str() + colon + 1)));
+        label.resize(colon);
+    }
+    if (probeFrames_.size() < want) {
+        return;
+    }
+    probeLogged_ = true;
+    const ui::studio::CostSummary s = ui::studio::summarise(probeFrames_);
+    const double budget = panel_ != nullptr && panel_->liveQuality.targetFrameMs > 0.0 ? panel_->liveQuality.targetFrameMs : 16.67;
+    std::size_t missed = 0;
+    for (const double ms : probeFrames_) {
+        missed += ms > budget * 1.5 ? 1 : 0; // a frame that took one and a half vsyncs or more was a visible miss
+    }
+    log::info("frame-time {}: {} frames, p50 {:.3f} ms, p99 {:.3f} ms, max {:.3f} ms, missed {} (> {:.2f} ms), show {}, workspace {}",
+              label, s.samples, s.median, s.p99, s.max, missed, budget * 1.5, store_->show.active ? "active" : "off",
+              ui::shell::workspace(store_->workspace.current).key);
+}
+
+void Application::bindGoLiveArm() {
+    goLive_ = GoLiveSweep{};
+    uiScript_.setGoLiveStep([this] { stepGoLiveSweep(); });
+}
+
+// A show starts, then every registered command is asked to run, one at a time with two frames between so the session's
+// revisions have been re-read, then every catalogue tool's gate is read and every held tool is called through a session
+// the engine's policy covers. The judgement is `ui::studio::judgeCommand` / `judgeToolGate` / `judgeToolCall`.
+void Application::stepGoLiveSweep() {
+    GoLiveSweep& g = goLive_;
+    if (g.stage >= 6 || store_ == nullptr || performController_ == nullptr || perform_ == nullptr) {
+        return;
+    }
+    ++g.tick;
+    const auto fail = [&](const std::string& what) {
+        g.report.failures.push_back(what);
+    };
+    const auto finish = [&] {
+        g.stage = 6;
+        const std::string summary = g.report.summary();
+        log::info("ui-script golive: {}", summary);
+        for (const std::string& f : g.report.failures) {
+            log::error("ui-script golive: FAIL {}", f);
+            uiScript_.report(false, f, "golive");
+        }
+        uiScript_.report(g.report.ok(), summary, "golive");
+    };
+    switch (g.stage) {
+    case 0: // wait for a project and a settled shell
+        if (shellFrames_ < 90) {
+            return;
+        }
+        if (!store_->session.projectOpen() && !store_->workspace.scratch) {
+            if (g.tick > 1800) {
+                fail("no project opened: run with --project");
+                finish();
+            }
+            return;
+        }
+        g.baseline = sweepFingerprint();
+        // The same two steps the Go-live sheet ends with, minus the sheet's questions: performance mode, then Perform.
+        performController_->enter();
+        (void)store_->setWorkspace(ui::shell::WorkspaceId::Perform);
+        g.stage = 1;
+        g.stageAt = g.tick;
+        return;
+    case 1: // the show is active in the store, and the availability cache has seen it
+        if (!store_->show.active || !store_->show.performanceMode) {
+            if (g.tick - g.stageAt > 600) {
+                fail("the show never became active");
+                finish();
+            }
+            return;
+        }
+        if (g.tick - g.stageAt < 5) {
+            return;
+        }
+        g.commands.clear();
+        for (const ui::shell::Command* c : commands_.all()) {
+            g.commands.push_back(c->id);
+        }
+        g.index = 0;
+        g.stage = 2;
+        g.stageAt = g.tick;
+        return;
+    case 2: { // one command per three frames: ask, wait, judge
+        if (!g.pending.empty()) {
+            if (g.tick - g.stageAt < 3) {
+                return;
+            }
+            if (const ui::shell::Command* c = commands_.find(g.pending)) {
+                const ui::studio::SweepJudgement j = ui::studio::judgeCommand(*c, g.gate, g.ran, g.before, sweepFingerprint());
+                g.report.add(j, false);
+            }
+            g.pending.clear();
+            ++g.index;
+        }
+        if (g.index >= g.commands.size()) {
+            g.stage = 3;
+            g.stageAt = g.tick;
+            return;
+        }
+        const std::string& id = g.commands[g.index];
+        const ui::shell::Command* c = commands_.find(id);
+        if (c == nullptr) {
+            ++g.index;
+            return;
+        }
+        if (!store_->show.active) {
+            fail("the show stopped during the sweep, at " + id);
+            finish();
+            return;
+        }
+        const ui::shell::GateContext ctx = shellHost().gates;
+        g.before = sweepFingerprint();
+        g.gate = commands_.invoke(id, ctx);
+        g.ran = g.gate.enabled();
+        g.pending = id;
+        g.stageAt = g.tick;
+        return;
+    }
+    case 3: { // every tool's gate, and a values gesture stays reachable
+        for (const ui::session::ToolId& t : ui::session::tool::kAll) {
+            g.report.add(ui::studio::judgeToolGate(t, store_->availability.gate(t)), true);
+        }
+        if (!store_->availability.gate(ui::session::tool::transaction_begin, "values").enabled()) {
+            fail("tool transaction.begin scope=values is refused during a show; a values gesture must stay reachable");
+        }
+        api::SessionOptions o;
+        o.client = api::ClientInfo{api::ClientKind::StudioAgent, "golive-sweep", "1"};
+        o.policy = api::HostPolicy::Live;
+        if (auto made = api::Session::create(std::move(o), *host_)) {
+            g.policy = std::move(*made);
+        } else {
+            fail("could not open a policy-covered session: " + made.error().message);
+        }
+        g.index = 0;
+        g.stage = 4;
+        g.stageAt = g.tick;
+        return;
+    }
+    case 4: { // each held tool, called with no arguments through the covered session, a few per frame
+        if (g.policy == nullptr) {
+            g.stage = 5;
+            return;
+        }
+        const auto& all = ui::session::tool::kAll;
+        for (int n = 0; n < 8 && g.index < all.size(); ++n, ++g.index) {
+            const ui::session::ToolId& t = all[g.index];
+            if (t.tierFor() == ui::session::LiveTier::Safe) {
+                continue;
+            }
+            const api::CallResult r = g.policy->call(std::string(t.name), nlohmann::json::object());
+            const bool busy = !r.success && r.error && r.error->code == ai::ToolErrorCode::Busy &&
+                              r.error->details.is_object() && r.error->details.contains("liveShow");
+            g.report.addCall(ui::studio::judgeToolCall(t, r.success, busy), busy, r.success);
+        }
+        if (g.index >= all.size()) {
+            g.stage = 5;
+            g.stageAt = g.tick;
+        }
+        return;
+    }
+    case 5: { // the whole sweep left the show as it found it
+        if (g.tick - g.stageAt < 4) {
+            return;
+        }
+        const std::string moved = ui::studio::describeChange(g.baseline, sweepFingerprint());
+        if (!moved.empty()) {
+            fail("the sweep as a whole changed the show: " + moved);
+        }
+        if (!store_->show.active) {
+            fail("the show was not active at the end");
+        }
+        finish();
+        return;
+    }
+    default: return;
+    }
+}
+
 bool Application::viewportKeepsFilm() const {
     return store_ != nullptr && (store_->workspace.current == ui::shell::WorkspaceId::Inspect ||
                                  store_->workspace.current == ui::shell::WorkspaceId::Edit);
@@ -2758,6 +2971,7 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     }
     ui::shell::ShellHost host = shellHost();
     performFrameMs_ = stats.frameIntervalMs;
+    serviceFrameTimeProbe(stats.frameIntervalMs);
     performGpuMs_ = stats.gpuFrameMs;
     performCpuMs_ = stats.cpuFrameMs;
     if (perform_ != nullptr) {
@@ -7223,6 +7437,7 @@ int Application::runLive() {
     if (auto arms = parseUiScript(options_.uiScript)) {
         uiScript_ = UiScript(*arms);
         bindGestureArm();
+        bindGoLiveArm();
     }
     if (uiScript_.active()) {
         log::info("ui-script: '{}' driving the editor", options_.uiScript);
@@ -7345,6 +7560,7 @@ int Application::runLive() {
                 if (auto parsed = parseUiScript(spec.script)) {
                     uiScript_ = UiScript(*parsed);
                     bindGestureArm();
+        bindGoLiveArm();
                 }
                 if (auto* comp = engine_->composition()) {
                     comp->setLegacyProceduralGeneration(spec.legacyProcGen);
