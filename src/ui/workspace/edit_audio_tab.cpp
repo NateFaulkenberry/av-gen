@@ -152,7 +152,7 @@ void AudioTab::importStem(const std::string& path, Clock::time_point now) {
     (void)editor_.single(gate, label, tool::audio_import_stem, json{{"file", path}, {"key", key}}, [this, path](const edit::EditOutcome& out) {
         const std::string landed = out.ok && out.result.is_object() && out.result.value("key", std::string{}).size() > 0
                                        ? out.result.value("key", std::string{}) : std::string{};
-        note_.set(out.ok ? fmt::format("Imported {} as stem.{}. Cmd+Z takes it back.", edit::fileName(path), landed) : out.say, out.ok, Clock::now());
+        note_.set(out.ok ? fmt::format("Imported {} as the stem \"{}\". Cmd+Z takes it back.", edit::fileName(path), landed) : out.say, out.ok, Clock::now());
     });
 }
 
@@ -266,7 +266,7 @@ void AudioTab::drawStems(Clock::time_point now) {
         if ((typed || left) && std::string(buf) != s.label && buf[0] != '\0') {
             patch("Rename stem " + s.key, edit::stemFieldPatch(s.index, s.key, "label", std::string(buf)), now);
         }
-        muted(fmt::format("stem.{}  {}", s.key, s.file));
+        muted(fmt::format("{}  {}", s.key, s.file));
 
         ImGui::TableNextColumn();
         ImGui::BeginDisabled(!canEdit);
@@ -317,7 +317,7 @@ void AudioTab::drawStems(Clock::time_point now) {
             // No confirmation (ADR-2434): the removal is one undoable edit, and Cmd+Z brings the stem back.
             const std::string key = s.key;
             (void)editor_.single(removeGate, "Remove stem " + key, tool::audio_remove_stem, json{{"key", key}}, [this, key](const edit::EditOutcome& out) {
-                note_.set(out.ok ? fmt::format("Removed stem.{}. Its routes now read 0. Cmd+Z takes it back.", key) : out.say, out.ok, Clock::now());
+                note_.set(out.ok ? fmt::format("Removed the stem \"{}\". Its routes now read 0. Cmd+Z takes it back.", key) : out.say, out.ok, Clock::now());
             });
         }
         ImGui::PopID();

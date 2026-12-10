@@ -326,10 +326,14 @@ void TimelineTab::drawKeys(Clock::time_point now) {
             continue;
         }
         any = true;
-        const std::string title = fmt::format("{}{}  ({} keys, {}){}", t.target, t.component >= 0 ? fmt::format(" [{}]", t.component) : "",
+        const std::string title = fmt::format("{}  ({} keys, {}){}", edit::trackName(t),
                                               t.keys.size(), t.timeBase, t.ownedBySequence ? "  from the sequence" : "");
         ImGui::PushID(static_cast<int>(t.index));
-        if (ImGui::TreeNode(title.c_str())) {
+        const bool open = ImGui::TreeNode(title.c_str());
+        if (ImGui::IsItemHovered()) {
+            tooltipUnformatted(t.target.c_str());
+        }
+        if (open) {
             if (t.ownedBySequence) {
                 muted("The installed sequence owns this track and replaces its keys when it is installed again. Edit the shots instead.");
             }
@@ -353,7 +357,7 @@ void TimelineTab::drawKeys(Clock::time_point now) {
                         if (const std::string refusal = edit::moveRefusal(t, key.time, to); !refusal.empty()) {
                             note_.set(refusal, false, now);
                         } else {
-                            single(fmt::format("Move key on {} to {}", t.target, edit::keyTimeText(to, t.timeBase)), tool::sequencer_move_key,
+                            single(fmt::format("Move key on {} to {}", edit::trackName(t), edit::keyTimeText(to, t.timeBase)), tool::sequencer_move_key,
                                    edit::moveKeyArgs(t, key.time, to), now);
                         }
                     }
@@ -372,7 +376,7 @@ void TimelineTab::drawKeys(Clock::time_point now) {
                                                   : !cannot.empty() ? session::Gate{session::GateState::Disabled, cannot, {}}
                                                                     : deleteGate;
                     if (kit::gatedButton("Delete", delGate)) {
-                        single(fmt::format("Delete key on {} at {}", t.target, edit::keyTimeText(key.time, t.timeBase)), tool::sequencer_delete_key,
+                        single(fmt::format("Delete key on {} at {}", edit::trackName(t), edit::keyTimeText(key.time, t.timeBase)), tool::sequencer_delete_key,
                                edit::deleteKeyArgs(t, key.time), now);
                     }
                     ImGui::PopID();
