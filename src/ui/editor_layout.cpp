@@ -38,7 +38,7 @@ constexpr std::array<EditorPanel, 15> kPanels{{
      "the piece in time: shots, scene cuts, character cues, lyrics and markers",
      "The full strip: shots, actors, lyrics, clips and treatments. The Timeline in Edit is not a replacement."},
     {"Render", "Render", DockRegion::Right, false, "offline render settings, progress and the queue",
-     "A pure path trace is not a job, so only this panel starts one (the owner's decision, Q2). Codec, quality, supersample and AOVs are editable here until the project patch (E1) lands."},
+     "The Render workspace starts and tracks renders. This panel keeps what it has no rows for: showing the frames as they are written, the viewport matching the render with its draw distance, the video backend, mux audio, encoders, the frame pattern and Choose... for the output path."},
     {"Auto-director", "Auto-director", DockRegion::Right, false,
      "shot mode, timings, lenses and the seed for the camera that cuts to the music",
      "Edit's Camera section carries the settings, but not the Discard Director's Cut action, the Song freedom per section with what the last cut made of each, the summary of what the cut actually does, or the re-cut when a setting changes while the director steers."},
