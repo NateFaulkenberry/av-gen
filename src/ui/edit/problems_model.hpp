@@ -96,6 +96,21 @@ private:
     std::vector<Raw> patch_;
 };
 
+// One problem as the list draws it: always its own row of three lines (the kind with its Go to, the engine's sentence,
+// then the code and pointer), the sentence and detail wrapped inside the panel and never run on beside another row.
+struct ProblemRow {
+    Severity severity = Severity::Error;
+    std::string kind;    // "Missing file"
+    std::string message; // the engine's sentence, on its own line, wrapped
+    std::string detail;  // "asset.missing /nodes/0/asset  (older check)"; empty when there is nothing to add
+    bool goTo = false;   // a Go to button follows the kind
+    bool stale = false;
+    bool audit = false;  // drawn in the route audit's group
+    std::size_t problem = 0; // index into the list it came from
+};
+// One row per problem, none dropped or merged: the plain list first, then the route audit's verdicts.
+[[nodiscard]] std::vector<ProblemRow> problemRows(const std::vector<Problem>& list);
+
 // What a finding's code means to a person, as the row's kind: "Missing file", "Dead route", "Route may not work".
 [[nodiscard]] std::string problemKind(const std::string& code);
 // True for the route audit's verdicts (`route.dead`, `route.hazard`): the tab groups them under "Route audit".

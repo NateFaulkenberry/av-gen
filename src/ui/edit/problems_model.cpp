@@ -137,6 +137,36 @@ ProblemCounts ProblemsModel::counts(CheckedAt now) const {
     return c;
 }
 
+std::vector<ProblemRow> problemRows(const std::vector<Problem>& list) {
+    std::vector<ProblemRow> rows;
+    for (const bool audit : {false, true}) {
+        for (std::size_t i = 0; i < list.size(); ++i) {
+            const Problem& p = list[i];
+            if (isRouteAudit(p.code) != audit) {
+                continue;
+            }
+            ProblemRow r;
+            r.severity = p.severity;
+            r.kind = problemKind(p.code);
+            r.message = p.message;
+            for (char& c : r.message) {
+                if (c == '\n' || c == '\r') {
+                    c = ' '; // a sentence is one paragraph; the panel wraps it
+                }
+            }
+            if (!p.pointer.empty() || p.stale) {
+                r.detail = fmt::format("{} {}{}", p.code, p.pointer, p.stale ? "  (older check)" : "");
+            }
+            r.goTo = p.target.known;
+            r.stale = p.stale;
+            r.audit = audit;
+            r.problem = i;
+            rows.push_back(std::move(r));
+        }
+    }
+    return rows;
+}
+
 bool isRouteAudit(const std::string& code) { return code == "route.dead" || code == "route.hazard"; }
 
 std::string problemKind(const std::string& code) {
