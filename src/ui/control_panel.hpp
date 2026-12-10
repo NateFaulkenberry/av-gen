@@ -21,7 +21,6 @@
 #include "app/projection.hpp"
 #include "app/render_settings.hpp"
 #include "app/frame_range.hpp"
-#include "pathtrace/trace_job.hpp"
 #include "rendering/scene_renderer.hpp"
 #include "rendering/sdf_renderer.hpp"
 #include "ui/frame_graph.hpp"
