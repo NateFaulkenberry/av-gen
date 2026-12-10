@@ -1146,7 +1146,11 @@ void CreateWorkspace::drawThreadRegion() {
     const ComposerFacts facts = composerFacts();
     const float composerH = ImGui::GetTextLineHeight() * 3.0f + ImGui::GetStyle().FramePadding.y * 2.0f +
                             ImGui::GetTextLineHeightWithSpacing() * 2.0f + ImGui::GetStyle().ItemSpacing.y * 4.0f +
-                            (facts.waiting > 0 ? ImGui::GetTextLineHeightWithSpacing() : 0.0f);
+                            (facts.waiting > 0 ? ImGui::GetTextLineHeightWithSpacing() : 0.0f) +
+                            // ADR-2451: the weekly guard's two lines (the sentence, then its buttons) sit above the box
+                            (!weeklyPrompt_.empty() && !facts.taskRunning
+                                 ? ImGui::GetTextLineHeightWithSpacing() + ImGui::GetFrameHeightWithSpacing()
+                                 : 0.0f);
     const float threadH = std::max(60.0f, ImGui::GetContentRegionAvail().y - composerH);
     const bool empty = model_.log().iterations().empty() && model_.waiting().empty();
     if (!facts.configured && empty) {
