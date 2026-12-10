@@ -708,8 +708,13 @@ TEST_CASE("A frame split across command buffers is the frame a single buffer dra
     rendering::SceneRenderer split(*ctx, shaders);
     REQUIRE(split.init().has_value());
     split.setSplitSubmissions(true);
+    // the offline budget is finer than the default (the march is the longest buffer); force it fine enough that this
+    // small march is several bands, so the split frame is proved against the whole one with the march itself cut
+    const std::uint64_t marchUnits = std::uint64_t{W} * H * 96 * 7;
+    split.clouds().setMarchUnitsPerSubmit(marchUnits / 4 + 1);
     auto b = split.renderToImage(s, t, W, H);
     REQUIRE(b.has_value());
+    CHECK(split.clouds().lastMarchBands() == 4);
     CHECK(split.frameSubmissions() == 6); // the six split points before the last buffer
     CHECK(gpu::hashImage(*b) == gpu::hashImage(*a));
     // and again: the history the split frame leaves is the one a whole frame leaves
@@ -721,4 +726,12 @@ TEST_CASE("A frame split across command buffers is the frame a single buffer dra
     REQUIRE(b2.has_value());
     CHECK(gpu::hashImage(*b2) == gpu::hashImage(*a2));
     CHECK(ctx->errorCount() == 0);
+}
+
+TEST_CASE("an offline march is cut finer than a live one (ADR-2445)", "[renderer][clouds][adr2445]") {
+    using rendering::cloudMarchBands;
+    // Neon Dreams offline at 960x540 (128 steps, 6 taps): one band at the default budget, several at the offline
+    // one, each about 75 ms at the measured rate
+    CHECK(cloudMarchBands(960, 540, 128, 6) == 1);
+    CHECK(cloudMarchBands(960, 540, 128, 6, rendering::kCloudMarchUnitsPerSubmitOffline) == 4);
 }

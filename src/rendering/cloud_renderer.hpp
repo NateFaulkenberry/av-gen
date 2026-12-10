@@ -65,6 +65,9 @@ inline constexpr std::uint32_t kBinCountMask = 0xFFu;
 // in Neon Dreams' heaviest measured view (Apple M-series, 192 steps, 8 taps, 3 erosion octaves), so a band has about
 // 8x headroom. A live march (half resolution, ~96 steps) is one band, as before.
 inline constexpr std::uint64_t kCloudMarchUnitsPerSubmit = 1ull << 30;
+// ADR-2445: an offline frame's march is cut eight times finer, ~75 ms a band at the same measured rate, because a loaded
+// GPU stretched a one-band 120-510 ms march into the OS watchdog (the 2^30 budget only guards the ~5 s unloaded limit).
+inline constexpr std::uint64_t kCloudMarchUnitsPerSubmitOffline = 1ull << 27;
 [[nodiscard]] std::uint32_t cloudMarchBands(std::uint32_t marchWidth, std::uint32_t marchHeight, int steps,
                                             int lightSteps, std::uint64_t unitsPerSubmit = kCloudMarchUnitsPerSubmit);
 
