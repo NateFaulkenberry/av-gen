@@ -149,5 +149,5 @@ render and a 120 fps editor session agree about where the drop is.
 
 ## Choosing a tempo source
 
-The Control panel's `tempo source` combo selects `analysis` or `MIDI clock`. With MIDI clock
+The `tempo source` combo on **Modulation ▸ Control** selects `analysis` or `MIDI clock`. With MIDI clock
 selected, an incoming 24-ppqn clock owns the tempo outright and the analyzer's estimate is ignored.

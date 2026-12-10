@@ -1,5 +1,8 @@
 # Parity checklists: the legacy Environment, Lights and Parameters panels against Edit's inspector
 
+> **Outcome (ADR-2465, G-3):** the three panels are retired. The MISSING rows below were built, moved or accepted there; the
+> source files named under them are gone. Kept as the record of what each panel had.
+
 ADR-2422 (Studio UI overhaul, Phase E, E-3), for Phase G (G-3): a legacy panel retires only when every control on its list
 lives somewhere else or is recorded here as given up on purpose. **MISSING** blocks the retirement of that panel until it is
 built or the owner accepts the loss. Source of each list: `src/ui/environment_panel.cpp`, `src/ui/lights_panel.cpp`,

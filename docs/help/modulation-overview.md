@@ -21,8 +21,7 @@ signal -> route -> parameter -> engine property
 A **route** names a source signal and a target parameter, and describes what to do to the value on
 the way: shape it, scale it, and combine it with whatever is already there.
 
-Routes live in the **Modulation** panel, on the **Routes** tab. The **Control** panel carries a
-compact version of the same list — one amount slider per route, under a **Master gain** that
+Routes live in the **Modulation** panel, on the **Routes** tab. The **Routes** tab's **Master gain**
 multiplies every route's output at once.
 
 ## The path of a value

@@ -397,53 +397,33 @@ TEST_CASE("The meter's settings are exposed parameters, saved as parameters; det
     std::filesystem::remove_all(dir);
 }
 
-TEST_CASE("A meter setting left on detect says what the analysis decided", "[integration][meter][ui]") {
+TEST_CASE("A meter setting left on detect reports what the analysis decided", "[integration][meter][ui]") {
     const Fixture& f = pickupGroove();
-    const auto noteFor = [](app::Engine& engine, const char* path) {
-        const analysis::Meter meter = engine.meter();
-        const app::Engine::MeterSource source = engine.meterSource();
-        const bool downbeat = std::string_view(path) == app::Engine::kBar1BeatPath;
-        const int base = engine.params().findAs<int>(path)->base();
-        return ui::meterDetectNote(path, base, downbeat ? meter.downbeat : meter.phraseBars,
-                                   downbeat ? source.downbeatDetected : source.phraseDetected,
-                                   source.downbeatConfidence);
-    };
 
     app::Engine engine(app::EngineMode::Offline);
-    // No audio: nothing was detected, and the note says which default is in use.
+    // No audio: nothing was detected, and the default is in use.
     CHECK_FALSE(engine.meterSource().downbeatDetected);
-    CHECK(noteFor(engine, app::Engine::kBar1BeatPath) == "nothing detected: beat 0");
-    CHECK(noteFor(engine, app::Engine::kPhraseBarsPath) == "not clear from the audio: 4 bars");
+    CHECK_FALSE(engine.meterSource().phraseDetected);
 
     REQUIRE(engine.loadAudio(f.wav).has_value());
     const app::Engine::MeterSource source = engine.meterSource();
     CHECK(source.downbeatDetected);
     CHECK(source.downbeatConfidence > 0.5f);
     // The groove's bar 1 is the tracked beat after its one-beat pickup.
-    const std::string downbeat = noteFor(engine, app::Engine::kBar1BeatPath);
-    CHECK(downbeat.starts_with("detected: beat 1 (confidence "));
-    // The phrase note agrees with the estimate, whichever way it went.
+    CHECK(engine.meter().downbeat == 1);
+    // The phrase flag agrees with the estimate, whichever way it went.
     const analysis::MeterEstimate& estimate = engine.track()->meterEstimate();
     CHECK(source.phraseDetected == (estimate.phraseBars > 0));
-    CHECK(noteFor(engine, app::Engine::kPhraseBarsPath) ==
-          (estimate.phraseBars > 0 ? "detected: " + std::to_string(estimate.phraseBars) + " bars"
-                                   : std::string("not clear from the audio: 4 bars")));
-    // Other parameters carry no note.
-    CHECK(ui::meterDetectNote(app::Engine::kSectionPhrasesPath, 4, 4, false).empty());
-    CHECK(ui::meterDetectNote("post/bloom/intensity", -1, 0, true).empty());
 
-    // Control: pinned values are the person's word -- not detected, and the slider says them already.
+    // Control: pinned values are the person's word -- not detected.
     engine.setBarOffsetBeats(2);
     engine.setPhraseBars(8);
     CHECK_FALSE(engine.meterSource().downbeatDetected);
     CHECK_FALSE(engine.meterSource().phraseDetected);
-    CHECK(noteFor(engine, app::Engine::kBar1BeatPath).empty());
-    CHECK(noteFor(engine, app::Engine::kPhraseBarsPath).empty());
-    // Back to detect, and the note returns.
+    // Back to detect, and the flags return.
     engine.setBarOffsetBeats(std::nullopt);
     engine.clearPhraseBars();
     CHECK(engine.meterSource().downbeatDetected);
-    CHECK(noteFor(engine, app::Engine::kBar1BeatPath) == downbeat);
 }
 
 TEST_CASE("A project's old control.phraseBars is refused by name, not read", "[integration][meter]") {

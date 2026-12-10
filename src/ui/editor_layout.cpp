@@ -18,7 +18,7 @@ constexpr int kFormatVersion = 1;
 // The panels, grouped the way the View menu reads them: what you build with on the left, what you
 // inspect and tune on the right, what runs underneath along the bottom. Nothing is assigned to the
 // centre -- see DockRegion.
-constexpr std::array<EditorPanel, 20> kPanels{{
+constexpr std::array<EditorPanel, 16> kPanels{{
     {"World Builder", "World Builder", DockRegion::Left, true,
      "recipe, Generate World and the job monitor",
      "Recipe editing and Generate, which replaces the open scene. No Studio surface or tool replaces an open project's scene."},
@@ -31,8 +31,6 @@ constexpr std::array<EditorPanel, 20> kPanels{{
     {"World", "World", DockRegion::Right, true,
      "layers, inspector, scene states, direction, macros and debug draw",
      "States, Direction, Scenarios, Macros and Debug have no replacement. Its Overview and Inspector tabs duplicate Inspect and Edit, and stay by the owner's decision (Q1)."},
-    {"Parameters", "Parameters", DockRegion::Right, true, "every exposed parameter, by group",
-     "Until Phase E is accepted, it is the one list of every parameter, with the key dot and MIDI Learn. Edit's inspector and search will replace it."},
     {"Composition", "Composition", DockRegion::Right, true,
      "the 2D layers over the frame: text, shapes, timing and keys",
      "The 2D text and shape layers and their keys have no new surface, and writing them waits for the project patch (E1)."},
@@ -43,38 +41,12 @@ constexpr std::array<EditorPanel, 20> kPanels{{
      "A pure path trace is not a job, so only this panel starts one (the owner's decision, Q2). Codec, quality, supersample and AOVs are editable here until the project patch (E1) lands."},
     {"Auto-director", "Auto-director", DockRegion::Right, false,
      "shot mode, timings, lenses and the seed for the camera that cuts to the music",
-     "Its settings are the project's autoDirector block. Edit's Camera section replaces it only once the project patch (E1) lands."},
+     "Edit's Camera section carries the settings, but not the Discard Director's Cut action, the Song freedom per section with what the last cut made of each, the summary of what the cut actually does, or the re-cut when a setting changes while the director steers."},
     // ADR-245. Beside the Auto-director, because the Auto-director is now one of the cameras in
     // this list rather than the only camera there is.
     {"Cameras", "Cameras", DockRegion::Right, false,
      "the camera library: what exists, which one is live, and when each is used",
-     "The camera library and its shot spans. Edit's Camera section replaces it only once the project patch (E1) lands."},
-    // ADR-702 removed the standalone effects panel that sat here. Effects are instances attached to an
-    // owner, so their controls are where the owner is edited: the World panel's Inspector (the
-    // Environment selection for the World's stack, a node for an entity's, Camera for the camera's)
-    // and the Lights panel for a light's. A saved layout that still names the old panel is harmless
-    // -- `EditorLayout::slot` returns null for an id the registry does not have.
-    //
-    // ADR-375. The Environment panel, because the question "why does the sky look like that" was
-    // answered until then by scrolling the flat Parameters list.
-    //
-    // ADR-387 removed the "Tree" panel that used to sit on the next line. It was a scene-specific
-    // wrapper: five sections that found their subjects by sniffing parameter names for "leaf",
-    // "mote" and "/wind/strength", and a second global wind beside the authoritative one. A saved
-    // layout that still names it is harmless -- `EditorLayout::slot` returns null for an id the
-    // registry does not have, and the restore skips it.
-    {"Environment", "Environment", DockRegion::Right, false,
-     "the sky, the fog and the wind field over this world",
-     "Edit's Environment section replaces it only after Phase E is accepted and a parity check over every control passes."},
-    // The scene's authored local lights. Beside Cameras, because "what is looking at this" and
-    // "what is lighting it" are the same kind of question about the same scene. Sky, fog and
-    // environment intensity are deliberately NOT here; they are the Environment panel's, which is
-    // the boundary the brief's §21 asks for and which that panel already provides.
-    {"Lights", "Lights", DockRegion::Right, false,
-     "the scene's lights: add, shape, aim and animate them",
-     "A light's effect stack is editable here until Edit's Light section gains it (E-14, needs the project patch E1)."},
-    {"Control", "Control", DockRegion::Bottom, true, "transport, audio response and performance",
-     "Transport, audio response and the performance summary, until Edit's transport strip passes Phase E acceptance."},
+     "The camera library: add, delete, look through, place at the viewport, lens and follow rigs, which cameras the Auto-director may use, and cutting to one at the playhead. Edit's Camera section covers only the film's own camera and its shot spans."},
     // §13. The data has been machine-readable since ADR-148 and had no surface: the answer to "why
     // is this frame expensive" lived in `--bench-json` and in the log. Closed by its own panel
     // rather than by another section of Control, because the question is asked while looking at a

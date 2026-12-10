@@ -78,4 +78,4 @@ to be doing.
 
 > [!TIP]
 > If a slider seems to do nothing, the parameter is probably being written by a route or by the
-> timeline. The Parameters panel marks an automated parameter with an orange **[A]**.
+> timeline. Edit marks an automated parameter with a filled key dot.

@@ -67,7 +67,15 @@ struct Meters {
     double tempoBpm = 0.0;
     double beatPhase = 0.0;
     double timeSeconds = 0.0;
+    // Where the playhead is in musical time (the analysis's `musical` block): what "detect" resolved the meter to.
+    int beatsPerBar = 0;
+    int phraseBars = 0;
+    int downbeatBeat = 0;
+    bool downbeatDetected = false; // from the analysis, rather than pinned or the default
+    bool phraseDetected = false;
 };
+// "meter 4 beats a bar, 8-bar phrases (detected), downbeat on beat 1 (not detected)"; empty when the analysis has no meter yet.
+[[nodiscard]] std::string meterText(const Meters& m);
 [[nodiscard]] Meters parseMeters(const nlohmann::json& analysisResult);
 
 // A meter bar: rises at once, falls at `fallPerSecond` (a bar that follows a 10 Hz poll without flicker).

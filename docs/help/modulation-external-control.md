@@ -8,12 +8,12 @@ audience: expert
 tags: midi, osc, control, learn, cc, binding, clock
 keywords: how do i use a midi controller; midi learn; osc address; can i control it from touchosc; midi clock sync; no midi devices
 related: modulation/midi-mapping, modulation/routes, audio/beats, troubleshooting/audio-and-control
-features: panel.control, subsystem.control
+features: subsystem.control
 ---
 
 # MIDI and OSC
 
-Both live in the **Control** panel's Control tab. Both can either publish a signal (a
+Both live on the **Modulation** panel's Control tab. Both can either publish a signal (a
 `control.<channel>` that routes then use) or write a parameter's base value directly.
 
 ## MIDI

@@ -7,7 +7,7 @@ order: 30
 tags: parameters, base, final, range, group, path
 keywords: what is a parameter; why does my slider do nothing; what does the A badge mean; parameter path; soft range hard range
 related: modulation/overview, modulation/routes, start/how-it-works, sequencer/timeline-automation
-features: panel.parameters, subsystem.modulation
+features: subsystem.modulation
 parameters: audio/inputGain, post/bloom/intensity, scene/brightness
 ---
 
@@ -23,7 +23,7 @@ components.
 ## The path
 
 A path is slash-separated, like `post/bloom/intensity`. By convention the first segment is the
-**group** the Parameters panel files it under, and the last is the **label** it shows.
+**group** Edit's **Browse every value by group** files it under, and the last is the **label** it shows.
 
 Real paths, to show the shape of the space:
 
@@ -72,9 +72,9 @@ project saves what you set rather than whatever the music happened to be doing a
 pressed save.
 
 > [!TIP]
-> If a slider appears to do nothing, something is overwriting its final. The Parameters panel marks
-> an automated parameter with an orange **[A]** and the tooltip *"automated by the timeline; the
-> slider is the base value"*. A modulation route in `replace` mode has the same effect without a
+> If a slider appears to do nothing, something is overwriting its final. Edit marks
+> an automated parameter with a filled key dot, and the value beside the row is the modulated one;
+> the slider is the base value. A modulation route in `replace` mode has the same effect without a
 > badge — check the Modulation panel's Routes tab.
 
 ## Ranges
@@ -90,7 +90,7 @@ are; the project file can still hold 12.
 
 ## Why a parameter might not be visible
 
-The Parameters panel filters by **authoring layer**, selected in the World panel:
+The World panel's Inspector filters by **authoring layer**, selected in the World panel (Edit's inspector and search list every exposed value):
 
 - **Beginner** shows `macros/`, `scene/`, `env/`, `post/`, `camera/`, `root/`, `shader/`
 - **Intermediate** adds `procedural/`, `field/`, `spline/`, `sdf/`, `material/`, `particles/`,

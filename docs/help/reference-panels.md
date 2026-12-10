@@ -6,9 +6,9 @@ summary: What each panel holds, and which topic explains it.
 order: 93
 audience: expert
 tags: panels, reference, interface
-keywords: what does this panel do; panel list; where is the parameter panel; world builder; graph editor; where are the effects; add effect; world effects
+keywords: what does this panel do; panel list; where is the parameter list; world builder; graph editor; where are the effects; add effect; world effects
 related: start/interface, modulation/parameters, sequencer/overview, rendering/offline-render
-features: panel.world-builder, panel.world, panel.parameters, panel.composition, panel.sequence, panel.render, panel.control, panel.analysis, panel.modulation, panel.graph
+features: panel.world-builder, panel.world, panel.composition, panel.sequence, panel.render, panel.analysis, panel.modulation, panel.graph
 ---
 
 # Panel Reference
@@ -23,7 +23,7 @@ worker thread and is installed on the main thread when it finishes.
 ## World — right
 
 Layers, the inspector, scene states, direction, macros and debug draw. It also carries the
-**authoring layer** selector that decides which parameter groups the Parameters panel shows.
+**authoring layer** selector that decides which parameter groups the World panel's Inspector lists.
 
 The world-editing half of this panel is being rewritten and is not documented yet. See
 [The world editor](help://gaps/world-editor).
@@ -44,7 +44,7 @@ walks, turns, pauses and chooses where to go, headed by what owns it.
   just was**, and under each of its considerers the **slowest and fastest pace** of its walks, how
   long it **stays at its post**, and how much it **hurries** toward or away from an event.
 
-The same controls are in the **Parameters** panel under **entity**, one heading per character and
+The same controls are in **Edit** (search for the character, or Browse every value by group) under **entity**, one heading per character and
 behaviour, on the Intermediate and Advanced authoring layers.
 
 ### Effects
@@ -56,7 +56,7 @@ hero is an object), the camera or a light — and its controls are wherever that
   a comet, a fog bank, a travel beam).
 - **World → Inspector**, with an object selected: that object's effects (a Ground Pulse on a hero).
 - **World → Inspector**, with **Camera & lighting → camera** selected: the camera's effects.
-- **Lights**, with a light selected: that light's effects.
+- **Edit**, with a light selected: that light's effects.
 
 Every one of those shows the same **Effects** section. **+ Add Effect** lists the effect types that
 can be attached to that kind of thing, grouped by category; hover an entry for what it does. When no
@@ -91,7 +91,7 @@ planes from Medium (ADR-1651). **Source** and
 the rest, including **Follows** (the spatial field the effect's motion answers to) and **Anchored
 to** for sky effects. **Timing** holds the activation and the delay, fades, lifetime and repeat.
 
-Every control is an ordinary parameter under `fx/<effect id>/`, so the Parameters panel shows the
+Every control is an ordinary parameter under `fx/<effect id>/`, so Edit shows the
 same numbers, the timeline can key them, a preset can recall them and a route can drive them.
 Right-click a row for **Reset to default** and **Key at current time**. Structural edits — add,
 remove, move, duplicate, preset, reset, activation, source — are one undo step each, and so is each
@@ -108,12 +108,6 @@ pass that reaches back over previous frames so a moving object leaves a trail. I
 the scene's image, not an effect attached to anything. It describes opaque surfaces only, and the
 line under **Enabled** says whether its frame history is still settling after a seek.
 
-## Parameters — right
-
-Every exposed parameter, grouped. Right-click for **Reset to default** and **Key at current time**.
-An orange **[A]** means the timeline is writing the parameter and the slider is only its base.
-See [Parameters](help://modulation/parameters).
-
 ## Composition — right
 
 The 2D layers over the frame: text, shapes, timing and keys. Drag to reorder; right-click a layer
@@ -129,17 +123,6 @@ The piece in time: shots, scene cuts, character cues, lyrics and markers. See
 
 Offline render settings, progress and the queue. See
 [Offline rendering](help://rendering/offline-render).
-
-## Control — bottom
-
-Transport, audio response and performance, plus the Shaders and Control tabs.
-
-- Transport: play, stop, seek, volume, and the live input selector.
-- Audio response: **Master gain** and one amount slider per modulation route.
-- Shaders: every user shader layer, with its compile errors.
-- Control: MIDI and OSC settings, OSC learn and the OSC binding list, the MIDI tempo source. MIDI mappings are in
-  the MIDI panel.
-- Performance: frame times, per-subsystem GPU pass times, and **Canvas scale**.
 
 ## MIDI — bottom
 
@@ -160,7 +143,10 @@ Bands, spectrum, onsets and the waveform. See [Audio analysis](help://audio/anal
 ## Modulation — bottom
 
 Routes, sources, presets, shaders, scene, timeline, control and outputs. This is where routes are
-created and where the keyframe timeline lives. See [Modulation](help://modulation/overview).
+created and where the keyframe timeline lives. The Routes tab carries the **Master gain** that multiplies every
+route; Shaders lists every user shader layer with its compile errors; Control holds the MIDI and OSC settings, OSC
+learn, the OSC binding list and the tempo source. MIDI mappings are in the MIDI panel. See
+[Modulation](help://modulation/overview).
 
 ## Graph — bottom
 

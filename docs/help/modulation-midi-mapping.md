@@ -45,10 +45,10 @@ The Learn bar at the top of the panel is always visible.
 1. Choose a **Destination**. The button opens a searchable list:
    - the control channels;
    - the **App actions** (see below);
-   - every parameter you can modulate, grouped as the Parameters panel groups them, with its current value and range.
+   - every parameter you can modulate, grouped the way Edit's **Browse every value by group** groups them, with its current value and range.
      While you are choosing for the rig, a parameter that only this scene has is marked *this scene*.
 
-   You can also right-click a slider in the **Parameters** panel and choose **MIDI Learn…**. That picks the
+   You can also right-click a value in **Edit** and choose **MIDI Learn…**. That picks the
    destination and starts listening in one step.
 2. Choose **Scene**, **Project** or **Rig** (see below).
 3. Press **Learn**. An amber **LISTENING** bar appears.

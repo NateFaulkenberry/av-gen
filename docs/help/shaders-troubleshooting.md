@@ -58,7 +58,7 @@ after it, and the offset is taken care of.
 
 ## Things that are not shader errors
 
-**A parameter you declared is missing from the Parameters panel** — shader inputs appear under the
+**A parameter you declared is missing from Edit's parameter groups** — shader inputs appear under the
 `shader` group, and the panel's authoring layer shows that group at every level, so check the
 layer's name rather than the layer filter.
 

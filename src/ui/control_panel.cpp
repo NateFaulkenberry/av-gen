@@ -4,8 +4,6 @@
 #include "rendering/render_quality.hpp"
 
 #include "ui/param_widget.hpp"
-#include "ui/environment_panel.hpp"
-#include "ui/lights_panel.hpp"
 
 #include <cstring>
 
@@ -613,14 +611,10 @@ void ControlPanel::drawPanels(app::Engine& engine, const FrameStats& stats) {
     panel("World Builder", ImVec2(400, 620), [&] { drawWorldBuilderWindow(engine); });
     panel("Edit", ImVec2(400, 640), [&] { drawEditWindow(engine); });
     panel("World", ImVec2(460, 520), [&] { drawWorldWindow(engine); });
-    panel("Parameters", ImVec2(420, 360), [&] { drawParameters(engine); });
     panel("Composition", ImVec2(460, 640), [&] { composition.draw(engine); });
     panel("Render", ImVec2(460, 420), [&] { drawRender(engine); });
     panel("Auto-director", ImVec2(440, 560), [&] { drawAutoDirector(engine); });
     panel("Cameras", ImVec2(420, 560), [&] { drawCameras(engine); });
-    panel("Environment", ImVec2(460, 620), [&] { ui::drawEnvironmentPanel(engine); });
-    panel("Lights", ImVec2(460, 700),
-          [&] { ui::drawLightsPanel(engine, editor.selection, editor.history()); });
     panel("Sequence", ImVec2(900, 420), [&] {
         // The transport across the top of the timeline, where the timeline is. Drawn here rather
         // than inside SequencePanel so that one TransportBar serves both places and the time format
@@ -631,13 +625,6 @@ void ControlPanel::drawPanels(app::Engine& engine, const FrameStats& stats) {
         // on `SequencePanel::edits`.
         sequence.edits = edits;
         sequence.draw(engine);
-    });
-    panel("Control", ImVec2(420, 300), [&] {
-        live([&] { drawTransport(engine); });
-        ImGui::Separator();
-        drawResponse(engine);
-        ImGui::Separator();
-        live([&] { drawPerformance(engine, stats); });
     });
     // Measurement and performer panels: not project edits (Live and MIDI are the performer's controls, A5 O-A5-2).
     panel("Performance", ImVec2(560, 700), [&] { drawPerformanceDashboard(engine, stats); }, false);
@@ -1441,6 +1428,12 @@ void ControlPanel::drawRoutesTab(app::Engine& engine) {
     auto& paramSet = engine.params();
     auto& modulator = engine.modulator();
 
+    // Every route's amount is multiplied by this (it was the Control panel's Response block; the routes themselves
+    // are Edit's Modulation tab). A session-wide scale, not saved with the project.
+    ImGui::SetNextItemWidth(itemWidthForLabel("Master gain"));
+    ImGui::SliderFloat("Master gain", &modulator.masterGain, 0.0f, 3.0f);
+    ImGui::Separator();
+
     // ---- add route ----
     // The picker shows each signal's name with what it is beside it (`ui::routeSourceItem`: "kick",
     // "density", "section change"...); the route stores the name.
@@ -1855,327 +1848,6 @@ void ControlPanel::drawPresetsTab(app::Engine& engine) {
         if (ImGui::SliderFloat("##morph", &morphT_, 0.0f, 1.0f, "A %.2f B")) {
             engine.morphPresets(names[static_cast<std::size_t>(morphA_)], names[static_cast<std::size_t>(morphB_)], morphT_);
         }
-    }
-}
-
-void ControlPanel::drawTransport(app::Engine& engine) {
-    if (engine.mode() == app::EngineMode::Live) {
-        static std::vector<audio::AudioDeviceInfo> devices;
-        static double lastScan = -1.0;
-        const double now = ImGui::GetTime();
-        if (now - lastScan > 5.0) {
-            devices = audio::listCaptureDevices();
-            lastScan = now;
-        }
-        std::vector<const char*> names;
-        names.push_back("(audio file)");
-        for (const auto& d : devices) {
-            names.push_back(d.name.c_str());
-        }
-        inputDevice_ = std::clamp(inputDevice_, 0, static_cast<int>(names.size()) - 1);
-        ImGui::SetNextItemWidth(220);
-        if (ImGui::Combo("input", &inputDevice_, names.data(), static_cast<int>(names.size()))) {
-            if (inputDevice_ == 0) {
-                if (onStopAudioInput) onStopAudioInput();
-            } else if (onUseAudioInput) {
-                onUseAudioInput(devices[static_cast<std::size_t>(inputDevice_ - 1)].name);
-            }
-        }
-        if (auto* input = engine.audioInput()) {
-            ImGui::SameLine();
-            ImGui::ProgressBar(std::clamp(input->lastPeak(), 0.0f, 1.0f), ImVec2(80, 0), "peak");
-            ImGui::SameLine();
-            ImGui::TextDisabled("%s %u Hz", input->deviceName().c_str(), input->sampleRate());
-        }
-    }
-    if (!engine.projectPath().empty()) {
-        ImGui::TextDisabled("project: %s", engine.projectPath().filename().string().c_str());
-        if (!engine.projectWarnings().empty()) {
-            ImGui::SameLine();
-            ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "(%zu warning(s))", engine.projectWarnings().size());
-            if (ImGui::IsItemHovered()) {
-                std::string all;
-                for (const auto& w : engine.projectWarnings()) {
-                    all += w + "\n";
-                }
-                tooltip("%s", all.c_str());
-            }
-        }
-    }
-    // The import button and the compact transport used to be here, and both are gone (ADR-216):
-    // audio belongs to the Sequencer, which is where the waveform, the sections and the timeline
-    // are. Three things remain, and each is here because it is *not* a duplicate of anything the
-    // Sequencer has: which file is loaded, where the playhead is as a draggable value, and how loud
-    // it is.
-    //
-    // What must not come back with the button is the assumption that went with it. The old Control
-    // transport was disabled whenever no audio was loaded, and ADR-102 removed exactly that: a
-    // project without audio has a transport like any other. Nothing below is gated on `hasAudio`
-    // except the volume, which genuinely has nothing to be the volume of.
-    if (engine.hasAudio()) {
-        ImGui::TextUnformatted(engine.audioPath().filename().string().c_str());
-    } else {
-        ImGui::TextDisabled("no audio loaded (Sequencer > Import Audio..., the File menu, O, or "
-                            "drop a file on the window)");
-    }
-    if (!status_.empty()) {
-        ImGui::TextColored(statusColour(), "%s", status_.c_str());
-    }
-
-    float position = static_cast<float>(engine.positionSeconds());
-    const float duration = static_cast<float>(std::max(engine.durationSeconds(), 0.001));
-    ImGui::SetNextItemWidth(-1);
-    if (ImGui::SliderFloat("##seek", &position, 0.0f, duration, "%.2f s")) {
-        engine.seekSeconds(static_cast<double>(position));
-    }
-    ImGui::BeginDisabled(!engine.hasAudio());
-    float volume = engine.volume();
-    // Not `-1`. ImGui draws a widget's label *after* the widget, so "fill to the right edge" puts
-    // the label past the edge, where it is clipped: this slider was drawn as an unlabelled bar with
-    // a stray "V" against the border.
-    ImGui::SetNextItemWidth(itemWidthForLabel("Volume"));
-    if (ImGui::SliderFloat("Volume", &volume, 0.0f, 1.0f)) {
-        engine.setVolume(volume);
-    }
-    ImGui::EndDisabled();
-}
-
-void ControlPanel::drawResponse(app::Engine& engine) {
-    ImGui::Text("Scene: %s", engine.controller().name().c_str());
-    if (!engine.environmentPath().empty()) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("env: %s", engine.environmentPath().filename().string().c_str());
-    }
-    ImGui::TextUnformatted("Audio response (modulation routes)");
-    auto& modulator = engine.modulator();
-    ImGui::SetNextItemWidth(itemWidthForLabel("Master gain"));
-    ImGui::SliderFloat("Master gain", &modulator.masterGain, 0.0f, 3.0f);
-    int id = 0;
-    for (auto& route : modulator.routes()) {
-        ImGui::PushID(id++);
-        ImGui::Checkbox("##on", &route.enabled);
-        ImGui::SameLine();
-        const std::string label = route.source + " -> " + route.target;
-        route.amount = sanitiseFinite(route.amount);
-        const auto [lo, hi] = routeAmountBounds(route);
-        // A route's label is a source and a target path joined by an arrow --
-        // "audio.bass -> particles/emission" -- and the 90 points this used to reserve held none of
-        // it. Every slider in the list was drawn with its label outside the window, so the panel
-        // was a column of identical bars with nothing to say which route each one was. Measured
-        // rather than guessed, with room kept for the live readout that follows on the same line.
-        const float readout = ImGui::CalcTextSize("-0.00").x + ImGui::GetStyle().ItemSpacing.x;
-        ImGui::SetNextItemWidth(itemWidthForLabel(label.c_str(), readout));
-        // Ctrl+click still allows typing values beyond the slider range.
-        ImGui::SliderFloat(label.c_str(), &route.amount, lo, hi);
-        ImGui::SameLine();
-        ImGui::Text("%+.2f", static_cast<double>(route.lastOutput));
-        ImGui::PopID();
-    }
-}
-
-void ControlPanel::drawParameters(app::Engine& engine) {
-    helpHeader("modulation/parameters");
-
-    using namespace params;
-    // Gathered by group before anything is drawn, rather than emitting a header whenever the group
-    // changes from one parameter to the next.
-    //
-    // Parameter order is registration order, and a group's members are not contiguous in it: every
-    // node registers its own handful under "nodes", interleaved with whatever registered between
-    // them. Comparing against only the *previous* group therefore emitted the "nodes" header once
-    // per node -- eight times on Glowmere -- each an ImGui tree node with the same id, which is
-    // what ImGui was reporting as two visible items with conflicting IDs. It was also simply wrong
-    // as a list: one group, shown eight times, each holding a fraction of its parameters.
-    //
-    // Groups keep first-appearance order so the panel does not reshuffle itself when a node is
-    // added.
-    std::vector<std::string> order;
-    std::unordered_map<std::string, std::vector<IParameter*>> grouped;
-    for (IParameter* param : engine.params().ordered()) {
-        if (!param->flags().exposed) {
-            continue;
-        }
-        if (!world.shows(param->path())) {
-            continue; // hidden by the authoring layer (World window)
-        }
-        auto [it, inserted] = grouped.try_emplace(param->group());
-        if (inserted) {
-            order.push_back(param->group());
-        }
-        it->second.push_back(param);
-    }
-
-    // What the camera is doing right now, so a parameter belonging to one of the other two ways of
-    // placing it can say that it is not being read (`parameterInertness`).
-    const auto readInt = [&](const char* path, int fallback) {
-        const params::IParameter* p = engine.params().find(path);
-        return p != nullptr ? static_cast<int>(std::lround(p->finalComponent(0))) : fallback;
-    };
-    const int cameraMode = readInt("camera/mode", 1);
-    const bool explicitFov = readInt("camera/lens/useExplicitFov", 1) != 0;
-
-    for (const std::string& group : order) {
-      // Closed by default. This panel lists every exposed parameter in the project -- Glowmere
-      // Valley 2 registers over three thousand -- and opening all of them at once gives somebody a
-      // wall to scroll rather than a set of groups to choose between. ImGui remembers each node's
-      // state per window, so a group somebody opens stays open across sessions; this only decides
-      // what an untouched group does the first time the panel is seen.
-      const bool groupOpen = ImGui::TreeNodeEx(group.c_str());
-      if (!groupOpen) {
-          continue;
-      }
-      // One row. Extracted so the sub-group pass below can draw rows in two places -- the group's
-      // own direct members and each sub-group's -- without a second copy of the annotations.
-      const auto drawRow = [&](IParameter* param) {
-        ImGui::PushID(param->path().c_str());
-        const std::size_t n = param->componentCount();
-        // ADR-387: the one implementation, shared with the World panel's Inspector.
-        drawParameterValue(engine, *param);
-        // Show the modulated (final) value next to the slider when it differs.
-        if (n == 1 && std::abs(param->finalComponent(0) - param->baseComponent(0)) > 1e-5f) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("= %.3f", static_cast<double>(param->finalComponent(0)));
-        }
-        if (engine.timeline().isAutomated(param->path())) {
-            ImGui::SameLine();
-            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "[A]");
-            if (ImGui::IsItemHovered()) {
-                tooltip("automated by the timeline; the slider is the base value");
-            }
-        }
-        // ADR-896: a meter setting left on "detect" says what the analysis decided, so pinning it is
-        // a decision about a number you can see rather than a guess.
-        if (param->group() == "music") {
-            const analysis::Meter meter = engine.meter();
-            const app::Engine::MeterSource source = engine.meterSource();
-            const bool downbeat = param->path() == app::Engine::kBar1BeatPath;
-            const std::string note = ui::meterDetectNote(
-                param->path(), static_cast<int>(std::lround(param->baseComponent(0))),
-                downbeat ? meter.downbeat : meter.phraseBars,
-                downbeat ? source.downbeatDetected : source.phraseDetected, source.downbeatConfidence);
-            if (!note.empty()) {
-                ImGui::SameLine();
-                ImGui::TextDisabled("%s", note.c_str());
-            }
-        }
-        // Not reaching the picture in the state the scene is in. Said next to the slider, in the
-        // same place and the same way as "[A]", because the two are the same kind of fact: the
-        // number is real and something else is deciding what you see.
-        const ParameterInertness inert = parameterInertness(param->path(), cameraMode, explicitFov);
-        if (inert.inert) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("[ignored]");
-            if (ImGui::IsItemHovered()) {
-                tooltip("%.*s, and this belongs to %.*s. The value is kept and saved; "
-                                  "right-click to switch.",
-                                  static_cast<int>(inert.because.size()), inert.because.data(),
-                                  static_cast<int>(inert.belongsTo.size()), inert.belongsTo.data());
-            }
-        }
-        if (ImGui::BeginPopupContextItem("reset")) {
-            if (inert.inert) {
-                // The explanation, as an action. Knowing *why* a slider does nothing is only half
-                // an answer if acting on it means going to find another parameter by name.
-                const std::string label(inert.fixLabel);
-                if (ImGui::MenuItem(label.c_str())) {
-                    if (params::IParameter* fix = engine.params().find(std::string(inert.fixPath))) {
-                        engine.setAuthoredBaseWithoutUndo(*fix, 0, inert.fixValue);
-                    }
-                }
-                ImGui::Separator();
-            }
-            if (ImGui::MenuItem("Reset to default")) {
-                engine.resetAuthoredToDefaultWithoutUndo(*param);
-            }
-            if (ImGui::MenuItem("Key at current time")) {
-                engine.recordKey(param->path());
-            }
-            // ADR-1704: this parameter is the destination; Learn listens for the control that should drive it.
-            if (param->flags().modulatable && ImGui::MenuItem("MIDI Learn...")) {
-                midi.learnFor(engine, param->path());
-                if (bool* open = layout_.slot("MIDI"); open != nullptr) {
-                    *open = true;
-                    ImGui::SetWindowFocus("MIDI");
-                }
-            }
-            ImGui::EndPopup();
-        }
-        ImGui::PopID();
-      };
-
-      // ---- sub-groups, because "enabled" is not the name of anything ----------------------------
-      //
-      // `group()` is the FIRST path segment and `label()` is the LAST, so everything between them
-      // was being thrown away. Under `post` that put `post/bloom/enabled`, `post/halation/enabled`
-      // and `post/anamorphic/enabled` in one flat list as three checkboxes all labelled "enabled",
-      // above three sliders all labelled "intensity". The owner reported it exactly: "I have no
-      // idea what I'm enabling when I click a checkbox."
-      //
-      // So the middle of the path becomes a heading. Nothing here knows the name of any subsystem
-      // -- the structure is read off the paths, the same way the World panel's Inspector groups a
-      // node's properties (ADR-387), which is what keeps this from becoming a table of special
-      // cases that goes stale the moment somebody registers a new effect.
-      std::vector<IParameter*> direct;
-      std::vector<std::string> subOrder;
-      std::unordered_map<std::string, std::vector<IParameter*>> subs;
-      for (IParameter* param : grouped[group]) {
-          const std::string sub = ui::parameterSubGroup(param->path(), group);
-          if (sub.empty()) {
-              direct.push_back(param);
-              continue;
-          }
-          auto [it, inserted] = subs.try_emplace(sub);
-          if (inserted) {
-              subOrder.push_back(sub);
-          }
-          it->second.push_back(param);
-      }
-      for (IParameter* param : direct) {
-          drawRow(param);
-      }
-      // Open by default only where that is not itself a wall. `post` has a handful of sub-groups and
-      // wants them all visible; `nodes` has one per node -- eighty on Glowmere Valley 2 -- and
-      // opening those would undo the reason the outer groups are closed in the first place.
-      const bool subsOpenByDefault = subOrder.size() <= 8;
-      for (const std::string& sub : subOrder) {
-          std::vector<IParameter*>& members = subs[sub];
-          // The section's own switch, found by its leaf rather than by a list of known names.
-          IParameter* gate = nullptr;
-          for (IParameter* param : members) {
-              if (ui::parameterLeaf(param->path()) == "enabled") {
-                  gate = param;
-              }
-          }
-          const bool on = gate == nullptr || gate->baseComponent(0) >= 0.5f;
-          ImGui::PushID(sub.c_str());
-          const bool subOpen = ImGui::TreeNodeEx(
-              sub.c_str(), subsOpenByDefault ? ImGuiTreeNodeFlags_DefaultOpen : 0);
-          if (gate != nullptr && !on) {
-              // Said on the header, so a collapsed section still tells the truth about itself.
-              ImGui::SameLine();
-              ImGui::TextDisabled("(off)");
-          }
-          if (subOpen) {
-              // The switch first and always live, then everything it gates. Greying the rest is the
-              // owner's second request and it is also an answer to a real ambiguity: a slider that
-              // reads 0.5 in a section that is off looks exactly like a slider that is doing
-              // something. The values are kept and saved either way -- this changes what the panel
-              // says, not what the project holds.
-              if (gate != nullptr) {
-                  drawRow(gate);
-              }
-              ImGui::BeginDisabled(!on);
-              for (IParameter* param : members) {
-                  if (param != gate) {
-                      drawRow(param);
-                  }
-              }
-              ImGui::EndDisabled();
-              ImGui::TreePop();
-          }
-          ImGui::PopID();
-      }
-      ImGui::TreePop();
     }
 }
 
@@ -2623,19 +2295,22 @@ void ControlPanel::drawPerformanceDashboard(app::Engine& engine, const FrameStat
     }
     ImGui::TextDisabled("%s / %s", stats.adapter.c_str(), stats.backend.c_str());
 
+    ImGui::SeparatorText("Counts and memory");
+    drawPerformanceDetail(engine, stats);
+
     // ---- the arms -------------------------------------------------------------------------------
     //
     // In this panel because the next question after "the scene pass is most of it" is "of what",
-    // and the answer is one tick away. The same function draws them in Control, so the two surfaces
-    // cannot come to offer different arms.
+    // and the answer is one tick away.
     ImGui::SeparatorText("Take a subsystem away");
     drawForensicArms();
     static_cast<void>(engine);
 }
 
-void ControlPanel::drawPerformance(app::Engine& engine, const FrameStats& stats) {
-    helpHeader("performance/diagnosis");
-
+// The counts the dashboard's own lines leave out: what the GPU procedural systems hold, the analysis and modulation cost,
+// the procedural, culling, SDF and particle detail, and one selected object's renderer diagnostic. They were the Control
+// panel's performance summary; they live here so no number was lost with it.
+void ControlPanel::drawPerformanceDetail(app::Engine& engine, const FrameStats& stats) {
     // ADR-1116..1120: the GPU procedural systems, which hold memory Dawn counts but does not name.
     if (stats.procedural.generatorObjects > 0) {
         const auto& pr = stats.procedural;
@@ -2657,8 +2332,6 @@ void ControlPanel::drawPerformance(app::Engine& engine, const FrameStats& stats)
                     sim.restores > 0 ? "  (seek restored a checkpoint)" : "");
     }
 
-    ImGui::Text("%.1f fps (%.1f ms)  cpu work %.2f ms  gpu %s", stats.fps, stats.frameIntervalMs, stats.cpuFrameMs,
-                stats.gpuFrameMs >= 0.0 ? (std::to_string(stats.gpuFrameMs).substr(0, 5) + " ms").c_str() : "n/a");
     ImGui::Text("%ux%u  %u draws  %u tris  analysis %.0f us/hop (%llu frames)  modulation %.0f us", stats.width,
                 stats.height, stats.drawCalls, stats.triangles, engine.stats().analysisHopMicros,
                 static_cast<unsigned long long>(engine.stats().analysisFrames), engine.stats().modulationMicros);
@@ -2699,21 +2372,6 @@ void ControlPanel::drawPerformance(app::Engine& engine, const FrameStats& stats)
         ImGui::Text("particles: %u systems  %u capacity  %u emitted  simulate %.3f ms", stats.particles.systems,
                     stats.particles.capacity, stats.particles.emittedThisFrame, stats.particles.simulateMs);
     }
-    // ---- Renderer Forensics (the plan's Phase 4) ------------------------------------------------
-    //
-    // The isolation arms, where a person can reach them. These are the same switches `--disable`
-    // drives headlessly, so a symptom cornered in the editor and a symptom cornered in a script are
-    // cornered with the same instrument.
-    //
-    // Every control here removes a real subsystem and is proved to by
-    // `[gpu][composition][forensics][isolation]`. Nothing is offered that does nothing: "disable
-    // terrain" and "disable LOD" are absent because the renderer cannot honestly implement them
-    // today, and an inert checkbox is worse than a missing one -- somebody switches it off, the
-    // symptom stays, and a subsystem is wrongly cleared.
-    if (ImGui::TreeNode("Renderer forensics")) {
-        drawForensicArms();
-        ImGui::TreePop();
-    }
     if (renderer != nullptr && !world.debug.selectedEntity.empty()) {
         if (const auto* object = renderer->diagnosticObject(world.debug.selectedEntity); object != nullptr) {
             const auto& frame = renderer->diagnosticFrame();
@@ -2753,19 +2411,6 @@ void ControlPanel::drawPerformance(app::Engine& engine, const FrameStats& stats)
             }
         }
     }
-    ImGui::Separator();
-    // The one lever in the editor that moves the GPU's share of the frame, and the reason it is
-    // here rather than buried: on a Retina display the canvas is several times the pixel count of
-    // the sizes the renderer is benchmarked at, and nothing in the interface said so.
-    ImGui::SliderFloat("Canvas scale", &canvasRenderScale, 0.25f, 1.0f, "%.2f");
-    if (ImGui::IsItemHovered()) {
-        tooltip("Render the world at a fraction of the canvas's pixels and show it "
-                          "stretched. 1.00 is every pixel. Lower is softer and much faster; it "
-                          "changes nothing about the picture itself, and nothing about a render.");
-    }
-    ImGui::SameLine();
-    ImGui::TextDisabled("%.2f Mpx", static_cast<double>(stats.width) * stats.height / 1.0e6);
-    ImGui::TextDisabled("%s (%s)", stats.adapter.c_str(), stats.backend.c_str());
 }
 
 
