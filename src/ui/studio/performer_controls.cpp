@@ -11,7 +11,7 @@
 namespace avgen::ui::studio {
 
 namespace {
-// The ranges and wording are the legacy Live panel's (live_panel.cpp): gain -24..+18 dB, sensitivity 0..1, attack,
+// The ranges and wording are the retired Live panel's: gain -24..+18 dB, sensitivity 0..1, attack,
 // release and smoothing 0.25..4x on a log slider, transients and sustain 0..1.
 constexpr PerformerSpec kSpecs[kPerformerControls] = {
     {PerformerControl::Gain, "Gain", "audio/inputGain", "dB", -24.0, 18.0, 0.0, PerformerScale::Linear,
