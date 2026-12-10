@@ -220,10 +220,19 @@ private:
 struct LiveAgents {
     nlohmann::json byAgent;
     std::string orchestratorModel;
+    std::map<std::string, std::string> agentModels; // ADR-2451: each delegated role's model as Settings has it now
 };
+// ADR-2451: the models the next launch gives the delegated roles, by role name.
+[[nodiscard]] std::map<std::string, std::string> agentModelsOf(const ai::ControlPlane* plane);
 // ADR-2450: the active account's weekly utilisation (0..1) as Claude Code last reported it; nothing when it reported a
 // different window or none.
 [[nodiscard]] std::optional<double> weeklyUtilisation(const ai::ControlPlane* plane);
+// ADR-2451: the weekly guard. Before a message starts an iteration, an account at or above this share of its weekly limit
+// (Claude Code's own utilisation, 0..1) is asked about first.
+inline constexpr double kWeeklyGuardAt = 0.90;
+// "This account is at 91% of its weekly limit." when `weekly` is at or above the guard; "" when it is below it or unknown
+// (no reading: nothing to warn about). The percentage is rounded to a whole number.
+[[nodiscard]] std::string weeklyGuardText(std::optional<double> weekly);
 // ADR-2450: the lines of the status bar's tooltip for one iteration, orchestrator first, then each delegated agent in the
 // plan's order. Empty when no agent was delegated to. `elapsed` is the task's seconds so far (a delegation's `startedAt` is
 // on the same clock).

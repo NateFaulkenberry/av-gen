@@ -17,6 +17,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace avgen::ui::edit {
 
@@ -38,7 +39,7 @@ enum class Section : std::uint8_t {
     Audio,        // Edit bottom tab
     Assets,       // Inspect
     RenderSettings, // Render workspace
-    Effects,      // Advanced: the effects stack (writes need the project patch)
+    Effects,      // Edit inspector: the selected owner's effect stack
     World,        // Advanced: the world panel
     Project,      // the project document as a whole; nothing edits it directly
 };
@@ -68,6 +69,13 @@ struct PointerContext {
 
 // Where `pointer` of `document` ("scene" or "project") is edited. `known` is false when no rule matches.
 [[nodiscard]] EditorTarget editorFor(std::string_view document, std::string_view pointer, const PointerContext& context = {});
+
+// One concrete pointer per rule of the table (an index `#` is 0, a key `*` is "x"), so a test can sweep every rule.
+struct PointerExample {
+    std::string document;
+    std::string pointer;
+};
+[[nodiscard]] std::vector<PointerExample> pointerExamples();
 
 // "~1" to "/", "~0" to "~" (RFC 6901).
 [[nodiscard]] std::string unescapePointerToken(std::string_view token);

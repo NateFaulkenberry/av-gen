@@ -475,3 +475,73 @@ TEST_CASE("engine host: a hybrid job reports its trace stages and samples, holds
     CHECK(done.at("result").at("trace").at("interruptions") == 1);
     WARN("hybrid trace stages seen: " << nlohmann::json(stages).dump() << "; cancelled in " << seconds << " s");
 }
+
+// ---- ADR-2446 (F-11): a render held by Perform resumes with the same hashes --------------------------------------------
+
+TEST_CASE("engine host: performance mode holds a running render and a queued one, and both come out as the render without it",
+          "[gpu][api][jobs][show][perform][f11][adr2446]") {
+    GpuRig rig("perform-held");
+    // The show here is Perform's own: `LocalHost::setPerformanceMode`, what the Perform controller turns on (F-1); no
+    // output window, no predicate.
+    const json args{{"range", "0:20"}, {"fps", 24}, {"width", 160}, {"height", 90}, {"output", "png"}};
+    json ref = args;
+    ref["path"] = "ref";
+    const json reference = rig.run("render.start", ref);
+    REQUIRE(reference.at("state") == "succeeded");
+
+    const auto framesDone = [&](const std::string& id) {
+        return rig.session->call("job.status", json{{"id", id}}).result.value("framesDone", std::uint64_t{0});
+    };
+
+    // 1. A render that is running when the show starts pauses between frames.
+    json run = args;
+    run["path"] = "running";
+    const api::CallResult started = rig.require("render.start", run);
+    REQUIRE(started.job.has_value());
+    std::uint64_t before = 0;
+    for (int i = 0; i < 200 && before < 3; ++i) {
+        (void)rig.host->stepJobs();
+        before = framesDone(*started.job);
+    }
+    REQUIRE(before >= 3);
+    REQUIRE(before < 480);
+    rig.host->local().setPerformanceMode(true);
+    rig.host->updateShow();
+    CHECK(rig.host->local().showState().active);
+    for (int i = 0; i < 30; ++i) {
+        (void)rig.host->stepJobs();
+    }
+    const json paused = rig.session->call("job.status", json{{"id", *started.job}}).result;
+    CHECK(paused.at("framesDone").get<std::uint64_t>() == before);
+    CHECK(paused.at("phase").get<std::string>().rfind("paused: show active", 0) == 0);
+
+    // 2. A render submitted during the show stays queued, and renders nothing.
+    json later = args;
+    later["path"] = "queued";
+    const api::CallResult refused = rig.session->call("render.start", later);
+    // The API refuses a new submission during a show (ADR-2167); the operator's own queue holds one. Either way: no frame.
+    if (refused.success && refused.job) {
+        for (int i = 0; i < 30; ++i) {
+            (void)rig.host->stepJobs();
+        }
+        CHECK(framesDone(*refused.job) == 0);
+    } else {
+        REQUIRE_FALSE(refused.success);
+        CHECK(refused.error->code == ai::ToolErrorCode::Busy);
+        CHECK(refused.error->details.at("field") == "show");
+    }
+
+    // Leaving Perform: the held render resumes and finishes with the reference's hashes.
+    rig.host->local().setPerformanceMode(false);
+    rig.host->updateShow();
+    const api::CallResult w = rig.session->call("job.wait", json{{"id", *started.job}, {"timeoutMs", 600'000}});
+    REQUIRE(w.success);
+    REQUIRE(w.result.at("state") == "succeeded");
+    CHECK(w.result.at("result").at("sequenceHash") == reference.at("result").at("sequenceHash"));
+    CHECK(w.result.at("result").at("frameHashes") == reference.at("result").at("frameHashes"));
+    if (refused.success && refused.job) {
+        const api::CallResult w2 = rig.session->call("job.wait", json{{"id", *refused.job}, {"timeoutMs", 600'000}});
+        REQUIRE(w2.success);
+        CHECK(w2.result.at("result").at("frameHashes") == reference.at("result").at("frameHashes"));
+    }
+}

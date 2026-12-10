@@ -157,6 +157,9 @@ private:
     void drawDelegationRow(const ThreadRow& row, float width); // ADR-2420
     void nameIterationEdits();
     void drawComposer();
+    // ADR-2451: the weekly guard. True when the message may go now; false when the prompt is up instead.
+    [[nodiscard]] bool weeklyGuardAllows(bool revision);
+    void drawWeeklyGuard();
     void drawResults();
     void drawCard(const ResultCard& card, float width);
     [[nodiscard]] std::vector<ResultGroup> resultGroups(ResultFilter filter) const;
@@ -175,6 +178,12 @@ private:
     bool focusComposer_ = false;
     bool detailsOpen_ = false;
     std::string status_;
+    // ADR-2451: the weekly guard's prompt ("" = none), what it holds back, and Send anyway's one-shot pass.
+    std::string weeklyPrompt_;
+    bool weeklyPromptRevision_ = false;
+    bool weeklyPass_ = false;
+    std::optional<double> captureWeekly_; // `--capture-ui-open create-weekly:<0..1>`: a reading in place of Claude Code's
+    bool scriptGuard_ = false;            // ... and the message that meets it
     // Iterations whose edit in the history has been named "Iteration N: ..." (the Undo menu says which).
     std::set<std::string> labelled_;
     ThreadNotices notices_;

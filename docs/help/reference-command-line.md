@@ -98,7 +98,7 @@ render one frame: `--render out/ --range t:t+1/fps`, or `render.capture` through
 | `--canvas-scale <f>` | render at this fraction of the canvas's pixels, 0.25 to 1 |
 | `--canvas-size <w>x<h>` | pin the editor canvas's render target to exactly this many pixels, whatever the window and the panels; the picture is letterboxed into the canvas, and the window opens on the main display. For measurement: the run's last log line, `phase2: final canvas`, reports the render target, whether it was pinned, the window's pixels and the display (ADR-2363) |
 | `--stress <seed>` | apply random slider-like actions every frame |
-| `--ui-script <arms>` | drive the editor repeatably: `hover`, `sliders`, `panels`, `select`, `scrub`, `camera`, `tabs`, `viewpoint` (take the editor viewpoint, drag, play and seek; fails if anything but the drag moves the frame), or `idle` or `all` |
+| `--ui-script <arms>` | drive the editor repeatably: `hover`, `sliders`, `panels`, `select`, `scrub`, `camera`, `tabs`, `viewpoint` (take the editor viewpoint, drag, play and seek; fails if anything but the drag moves the frame), `golive` (start a show, run every command and ask every tool; fails if any edits the show; not in `all`), or `idle` or `all` |
 | `--frames <n>` | exit after n frames. Headless, `--frames 0` draws none (ADR-2166; before, 0 meant the default 120) |
 | `--log <level>` | `trace`, `debug`, `info`, `warn`, `error` |
 
@@ -189,6 +189,8 @@ not be created.
 | `AVGEN_HELP_DIR` | where this Help system looks for its content first |
 | `AVGEN_PERFORM_PREVIEW_TIMING` | measurement only: time the Perform output preview's pass on the GPU and, after 600 frames in Perform, log its CPU, GPU and total cost and the frame interval. The budget never latches in this mode (ADR-2424) |
 | `AVGEN_PERFORM_PREVIEW_OFF` | measurement only: Perform does not refresh its output preview, so the same run gives the frame interval without it (ADR-2424) |
+| `AVGEN_FRAME_TIME_PROBE` | measurement only: `<label>[:<frames>]` (default 1200). After 600 settling frames, log the frame interval's p50, p99, max and the frames longer than one and a half vsyncs, once (ADR-2446) |
+| `AVGEN_FRAME_TIME_GOLIVE` | measurement only: with the probe, turn performance mode on and enter Perform first, so the run is measured with a show running (ADR-2446) |
 | `AVGEN_TIMELINE_RAW` | dump raw GPU timestamps to standard error |
 | `AVGEN_VOLUMETRIC_REPEAT` | diagnostic only: encode volumetric lighting's inject and integrate passes n times a frame (1..64, identical pixels) to measure their cost by amplification; ignored, with a warning, at the Offline tier (ADR-2210) |
 | `AVGEN_FRAME_COUNTERS` | log the submission split every thirtieth frame |

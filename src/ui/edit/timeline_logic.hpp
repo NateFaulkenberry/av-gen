@@ -77,6 +77,9 @@ struct TimelineView {
 [[nodiscard]] TimelineView mergeTimeline(TimelineView sequence, std::vector<TrackRow> tracks, double minimumDuration = 0.0);
 
 // The key's own address, for `sequencer.move_key` and `sequencer.delete_key`.
+// What the track is called on screen: the parameter's readable label ("Fog density" for "scene/fogDensity") and its
+// component when only one is driven ("Position [1]"). The raw path is what the calls carry, never what the tab shows.
+[[nodiscard]] std::string trackName(const TrackRow& track);
 [[nodiscard]] nlohmann::json keyAddress(const TrackRow& track, double time);
 [[nodiscard]] nlohmann::json moveKeyArgs(const TrackRow& track, double time, double newTime);
 [[nodiscard]] nlohmann::json deleteKeyArgs(const TrackRow& track, double time);

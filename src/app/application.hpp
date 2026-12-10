@@ -54,6 +54,7 @@
 #include "ui/session/job_feed.hpp"
 #include "ui/session/operator_session.hpp"
 #include "ui/session/session_client.hpp"
+#include "ui/studio/live_sweep.hpp"
 #include "ui/studio/project_controller.hpp"
 #include "ui/studio/project_surfaces.hpp"
 #include "ui/studio/set_list_view.hpp"
@@ -848,6 +849,32 @@ private:
     void initEditWorkspace();
     void openInEdit(const ui::edit::EditorTarget& target);
     void bindGestureArm(); // `--ui-script gesture`
+    // ADR-2446 (F-11): `--ui-script golive`, the live sweep. One call per frame; the state is below.
+    void bindGoLiveArm();
+    void stepGoLiveSweep();
+    [[nodiscard]] ui::studio::SweepFingerprint sweepFingerprint();
+    struct GoLiveSweep {
+        int stage = 0;
+        std::uint64_t tick = 0;     // frames since the arm began
+        std::uint64_t stageAt = 0;  // the tick the stage began
+        std::vector<std::string> commands;
+        std::size_t index = 0;
+        std::string pending;        // the command asked, waiting to be judged
+        ui::session::Gate gate;
+        bool ran = false;
+        ui::studio::SweepFingerprint before;
+        ui::studio::SweepFingerprint baseline;
+        ui::studio::SweepReport report;
+        std::unique_ptr<api::Session> policy; // a session the engine's show policy covers
+    };
+    GoLiveSweep goLive_;
+    // ADR-2446: the frame-time probe. `AVGEN_FRAME_TIME_PROBE=<label>[:<samples>]` records the host's frame interval after a
+    // settling period and logs p50, p99 and missed frames once; `AVGEN_FRAME_TIME_GOLIVE=1` first turns the show on, so the
+    // same project is measured with Perform showing and a show running. Never set outside a measurement.
+    void serviceFrameTimeProbe(double frameIntervalMs);
+    std::vector<double> probeFrames_;
+    bool probeLogged_ = false;
+    bool probeWentLive_ = false;
     // The viewport only looks around, never moving the film's camera: Inspect, and Edit (the camera is set from its
     // inspector, not by dragging the canvas).
     [[nodiscard]] bool viewportKeepsFilm() const;

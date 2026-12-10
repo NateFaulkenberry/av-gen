@@ -57,7 +57,7 @@ private:
     TabEnv env_;
     edit::DocumentEditor editor_;
     edit::FieldEdit fields_;
-    Note note_;
+    LineNote note_;
 
     Parsed<std::vector<edit::StemRow>> stemsParsed_;
     Parsed<edit::MainTrack> mainParsed_;

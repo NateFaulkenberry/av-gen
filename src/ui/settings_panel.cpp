@@ -14,6 +14,8 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <cctype>
+#include <cfloat>
 #include <cstdio>
 
 namespace avgen::ui {
@@ -552,6 +554,166 @@ void SettingsPanel::drawClaude() {
     }
     ImGui::TextDisabled("Signing in happens in your browser, with Anthropic. Studio never sees or keeps your password "
                         "or a token: Claude Code keeps each account's sign-in in that account's own folder.");
+    drawClaudeAgents();
+}
+
+namespace {
+
+// "opus" -> "Opus"; a full model name is shown as it is.
+std::string modelLabel(std::string_view model) {
+    std::string out(model);
+    if (!out.empty() && std::find(app::claude::kAgentModels.begin(), app::claude::kAgentModels.end(), model) !=
+                            app::claude::kAgentModels.end()) {
+        out[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(out[0])));
+    }
+    return out;
+}
+
+std::string effortLabel(std::string_view effort) {
+    if (effort == "xhigh") return "Extra high";
+    std::string out(effort);
+    if (!out.empty()) out[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(out[0])));
+    return out;
+}
+
+// A combo over `options` (plus the current value when it is not one of them). True when the person picked another.
+bool choiceCombo(const char* id, std::string& value, const auto& options, std::string (*label)(std::string_view)) {
+    bool changed = false;
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::BeginCombo(id, label(value).c_str())) {
+        const auto row = [&](std::string_view option) {
+            const bool selected = value == option;
+            if (ImGui::Selectable(label(option).c_str(), selected) && !selected) {
+                value = std::string(option);
+                changed = true;
+            }
+            if (selected) ImGui::SetItemDefaultFocus();
+        };
+        if (!value.empty() && std::find(options.begin(), options.end(), value) == options.end()) {
+            row(value);
+        }
+        for (std::string_view option : options) row(option);
+        ImGui::EndCombo();
+    }
+    return changed;
+}
+
+} // namespace
+
+void SettingsPanel::drawClaudeAgents() {
+    namespace cl = app::claude;
+    if (settings == nullptr) {
+        return;
+    }
+    const Palette& p = palette();
+    cl::ClaudeSettings& cs = settings->claude;
+    bool changed = false;
+
+    sectionHeading("Agents", "The orchestrator can hand work to these");
+    if (scrollToAgents) {
+        ImGui::SetScrollHereY(0.0f);
+        scrollToAgents = false;
+    }
+    ImGui::TextWrapped("The orchestrator is the one you talk to in Create. It may start the agents below for larger "
+                       "pieces of work: the engine agent builds and rewires the scene; the art agent makes 3D assets "
+                       "in Blender. A change here applies to your next message.");
+    ImGui::Spacing();
+    if (ImGui::BeginTable("##claude-agents", 4,
+                          ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_NoSavedSettings)) {
+        ImGui::TableSetupColumn("Agent", ImGuiTableColumnFlags_WidthStretch, 1.4f);
+        ImGui::TableSetupColumn("On", ImGuiTableColumnFlags_WidthStretch, 0.5f);
+        ImGui::TableSetupColumn("Model", ImGuiTableColumnFlags_WidthStretch, 1.2f);
+        ImGui::TableSetupColumn("Effort", ImGuiTableColumnFlags_WidthStretch, 1.2f);
+        ImGui::TableHeadersRow();
+        const auto row = [&](const char* id, const char* name, bool* on, std::string& model, std::string& effort) {
+            ImGui::PushID(id);
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(name);
+            ImGui::TableNextColumn();
+            if (on != nullptr) {
+                changed |= ImGui::Checkbox("##on", on);
+            } else {
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextDisabled("always");
+            }
+            ImGui::TableNextColumn();
+            changed |= choiceCombo("##model", model, cl::kAgentModels, modelLabel);
+            ImGui::TableNextColumn();
+            changed |= choiceCombo("##effort", effort, cl::kAgentEfforts, effortLabel);
+            ImGui::PopID();
+        };
+        row("orchestrator", "Orchestrator", nullptr, cs.model, cs.effort);
+        row("engine", "Engine agent", &cs.agents.engine.enabled, cs.agents.engine.model, cs.agents.engine.effort);
+        row("art", "Art agent", &cs.agents.art.enabled, cs.agents.art.model, cs.agents.art.effort);
+        ImGui::EndTable();
+    }
+
+    ImGui::Spacing();
+    propertyLabel("Agents at once", "Each agent uses your weekly limit");
+    ImGui::SetNextItemWidth(120.0f);
+    changed |= ImGui::SliderInt("##agents-at-once", &cs.agents.atOnce, cl::kAgentsAtOnceMin, cl::kAgentsAtOnceMax);
+    cs.agents.atOnce = std::clamp(cs.agents.atOnce, cl::kAgentsAtOnceMin, cl::kAgentsAtOnceMax);
+
+    // ---- Blender, for the art agent ----
+    if (!blenderPathsSeeded_) {
+        blenderPath_ = cs.agents.blender;
+        blenderMcpPath_ = cs.agents.blenderMcp;
+        blenderPathsSeeded_ = true;
+    }
+    resizableBuffer(blenderPath_, 1024);
+    resizableBuffer(blenderMcpPath_, 1024);
+    ImGui::Spacing();
+    // Each path has its label above it and the field below, across the whole width: beside a long label the field was
+    // squeezed and its hint cut off.
+    ImGui::TextUnformatted("Blender");
+    ImGui::SameLine();
+    ImGui::TextDisabled("Empty: look where it is usually installed");
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::InputTextWithHint("##blender-path", "found automatically", blenderPath_.data(), blenderPath_.size());
+    bool pathsDone = ImGui::IsItemDeactivatedAfterEdit();
+    ImGui::Spacing();
+    ImGui::TextUnformatted("blender-mcp");
+    ImGui::SameLine();
+    ImGui::TextDisabled("The launcher inside its Python environment");
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::InputTextWithHint("##blender-mcp-path", "found automatically", blenderMcpPath_.data(), blenderMcpPath_.size());
+    pathsDone |= ImGui::IsItemDeactivatedAfterEdit();
+    if (pathsDone) {
+        // An absolute path or nothing (the settings reader drops anything else); trim stray spaces from a paste.
+        const auto trimmed = [](const std::string& text) {
+            const std::string t(text.c_str());
+            const auto a = t.find_first_not_of(" \t\r\n");
+            const auto b = t.find_last_not_of(" \t\r\n");
+            return a == std::string::npos ? std::string{} : t.substr(a, b - a + 1);
+        };
+        const std::string blender = trimmed(blenderPath_);
+        const std::string mcp = trimmed(blenderMcpPath_);
+        const bool ok = (blender.empty() || blender.front() == '/') && (mcp.empty() || mcp.front() == '/');
+        if (ok) {
+            cs.agents.blender = blender;
+            cs.agents.blenderMcp = mcp;
+            changed = true;
+            agentsError_.clear();
+        } else {
+            agentsError_ = "A Blender path must start with / (the full path), or be empty.";
+        }
+    }
+    if (!agentsError_.empty()) {
+        colouredText(p.error, agentsError_);
+    }
+    if (artLaneNote) {
+        if (const std::string note = artLaneNote(); !note.empty()) {
+            colouredText(p.warning, std::string(kit::icon::kWarning) + "  The art agent has no Blender tools: " + note);
+        } else if (cs.agents.art.enabled) {
+            ImGui::TextDisabled("The art agent can run Blender (headless, in a sandbox, on the CPU).");
+        }
+    }
+    ImGui::Dummy(ImVec2(0.0f, ImGui::GetTextLineHeight())); // room under the last line, so a wrapped note is not cut at the edge
+    if (changed && onChanged) {
+        onChanged();
+    }
 }
 
 void SettingsPanel::drawAdvanced() {

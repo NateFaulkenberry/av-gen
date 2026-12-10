@@ -3385,8 +3385,8 @@ Result<void> Engine::saveProjectAsCopy(const std::filesystem::path& path) {
 namespace {
 
 constexpr std::string_view kPatchableBlocks[] = {"live",      "feeds",   "assets.stems", "assets.audio", "transport",
-                                                 "render",    "pathtrace", "cameraShotSpans", "effects", "sources",
-                                                 "sequence"};
+                                                 "render",    "pathtrace", "cameraShotSpans", "autoDirector", "effects",
+                                                 "sources",   "sequence"};
 
 // The file an `assets.*` entry names, resolved against the project's folder. Empty when it names none.
 std::filesystem::path blockFile(const nlohmann::json& item, const std::filesystem::path& dir) {
@@ -3514,6 +3514,9 @@ nlohmann::json Engine::projectBlock(std::string_view key) const {
     if (key == "cameraShotSpans") {
         return shotSpansJson();
     }
+    if (key == "autoDirector") {
+        return autoDirector_.toJson(); // always the whole block: a default is the settings a person sees
+    }
     if (key == "effects") {
         nlohmann::json out = nlohmann::json::array();
         for (const world::EffectInstance& e : effects()) {
@@ -3606,6 +3609,10 @@ Result<void> Engine::checkProjectBlock(std::string_view key, const nlohmann::jso
         }
         return {};
     }
+    if (key == "autoDirector") {
+        auto r = AutoDirectorSettings::fromJson(value.is_null() ? nlohmann::json::object() : value);
+        return r ? Result<void>{} : std::unexpected(r.error());
+    }
     if (key == "effects") {
         if (!value.is_array()) {
             return fail("'effects' must be an array");
@@ -3696,6 +3703,14 @@ Result<void> Engine::applyProjectBlock(std::string_view key, const nlohmann::jso
     }
     if (key == "cameraShotSpans") {
         setShotSpans(value.is_null() ? std::vector<world::ShotSpan>{} : shotSpansFromJson(value, quiet));
+        return {};
+    }
+    if (key == "autoDirector") {
+        auto r = AutoDirectorSettings::fromJson(value.is_null() ? nlohmann::json::object() : value);
+        if (!r) {
+            return std::unexpected(r.error());
+        }
+        autoDirector_ = *r;
         return {};
     }
     if (key == "effects") {

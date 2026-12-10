@@ -474,12 +474,76 @@ void CreateWorkspace::send() {
         status_.clear();
         return;
     }
+    if (!weeklyGuardAllows(false)) {
+        return;
+    }
     if (model_.sendWithWaiting(std::move(text), std::chrono::system_clock::now())) {
         std::fill(draft_.begin(), draft_.end(), '\0');
         selectedId_.clear();
         status_.clear();
     } else {
         status_ = "The orchestrator could not start: an iteration is already running";
+    }
+}
+
+bool CreateWorkspace::weeklyGuardAllows(bool revision) {
+    if (weeklyPass_) {
+        weeklyPass_ = false; // Send anyway: this one message goes, and the next is asked about again
+        weeklyPrompt_.clear();
+        return true;
+    }
+    const std::string text = weeklyGuardText(captureWeekly_ ? captureWeekly_ : weeklyUtilisation(model_.plane));
+    if (text.empty()) {
+        weeklyPrompt_.clear();
+        return true;
+    }
+    weeklyPrompt_ = text;
+    weeklyPromptRevision_ = revision;
+    status_.clear();
+    return false;
+}
+
+void CreateWorkspace::drawWeeklyGuard() {
+    const Palette& p = palette();
+    ImGui::PushStyleColor(ImGuiCol_Text, p.warning);
+    ImGui::TextUnformatted(kit::icon::kWarning);
+    ImGui::PopStyleColor();
+    ImGui::SameLine();
+    ImGui::TextWrapped("%s", weeklyPrompt_.c_str());
+    ImGui::PushStyleColor(ImGuiCol_Button, p.accentMuted);
+    const bool anyway = ImGui::Button("Send anyway");
+    ImGui::PopStyleColor();
+    ImGui::SameLine();
+    const bool switchAccount = ImGui::Button("Switch account");
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    muted("Your message is kept in the box below.");
+    if (anyway) {
+        weeklyPass_ = true;
+        if (weeklyPromptRevision_) {
+            requestRevision();
+        } else {
+            send();
+        }
+        weeklyPass_ = false;
+        weeklyPrompt_.clear();
+    } else if (switchAccount) {
+        // One other signed-in account: switch to it, and the next send is asked about against that one. Otherwise the
+        // accounts are in Settings.
+        std::vector<AccountChoice> others;
+        if (accounts) {
+            for (const AccountChoice& a : accounts()) {
+                if (a.signedIn && !a.active) {
+                    others.push_back(a);
+                }
+            }
+        }
+        weeklyPrompt_.clear();
+        if (others.size() == 1 && chooseAccount && chooseAccount(others.front().id)) {
+            status_ = "Switched to " + others.front().label + ". Send again when you are ready.";
+        } else if (openSettings) {
+            openSettings();
+        }
     }
 }
 
@@ -490,6 +554,9 @@ void CreateWorkspace::requestRevision() {
     std::string text(draft_.c_str());
     while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back())) != 0) {
         text.pop_back();
+    }
+    if (!weeklyGuardAllows(true)) {
+        return;
     }
     BriefingFacts facts;
     facts.nodeExists = [this](const std::string& node) { return !nodeExists || nodeExists(node); };
@@ -609,6 +676,15 @@ bool CreateWorkspace::captureOpen(const std::string& what) {
         detailsOpen_ = true;
         return true;
     }
+    if (what.starts_with("create-weekly:")) { // ADR-2451: a weekly reading, and a message that meets the guard
+        try {
+            captureWeekly_ = std::stod(what.substr(14));
+        } catch (const std::exception&) {
+            return false;
+        }
+        scriptGuard_ = true;
+        return true;
+    }
     if (what == "create-expand") { // ADR-2420: every delegation row open
         expandAll_ = true;
         return true;
@@ -708,6 +784,16 @@ void CreateWorkspace::update() {
             if (model_.submit(scriptedSends_.front(), now)) {
                 scriptedSends_.pop_front();
             }
+        }
+    }
+    if (scriptGuard_) { // a capture: the message that meets the weekly guard, once Create can send
+        const ComposerFacts f = model_.composerFacts(true);
+        if (f.hasPlane && f.configured && f.projectOpen && !f.taskRunning && !f.showActive) {
+            const std::string text = "Add the obelisk and let the bass move the fog";
+            std::fill(draft_.begin(), draft_.end(), '\0');
+            text.copy(draft_.data(), std::min(text.size(), draft_.size() - 1));
+            scriptGuard_ = false;
+            send();
         }
     }
     nameIterationEdits();
@@ -1060,7 +1146,11 @@ void CreateWorkspace::drawThreadRegion() {
     const ComposerFacts facts = composerFacts();
     const float composerH = ImGui::GetTextLineHeight() * 3.0f + ImGui::GetStyle().FramePadding.y * 2.0f +
                             ImGui::GetTextLineHeightWithSpacing() * 2.0f + ImGui::GetStyle().ItemSpacing.y * 4.0f +
-                            (facts.waiting > 0 ? ImGui::GetTextLineHeightWithSpacing() : 0.0f);
+                            (facts.waiting > 0 ? ImGui::GetTextLineHeightWithSpacing() : 0.0f) +
+                            // ADR-2451: the weekly guard's two lines (the sentence, then its buttons) sit above the box
+                            (!weeklyPrompt_.empty() && !facts.taskRunning
+                                 ? ImGui::GetTextLineHeightWithSpacing() + ImGui::GetFrameHeightWithSpacing()
+                                 : 0.0f);
     const float threadH = std::max(60.0f, ImGui::GetContentRegionAvail().y - composerH);
     const bool empty = model_.log().iterations().empty() && model_.waiting().empty();
     if (!facts.configured && empty) {
@@ -1634,6 +1724,12 @@ void CreateWorkspace::drawComposer() {
                                            facts.waiting == 1 ? "" : "s")
                                    .c_str());
         ImGui::PopStyleColor();
+    }
+    if (facts.taskRunning) {
+        weeklyPrompt_.clear(); // an iteration is running: whatever was held back no longer matters
+    }
+    if (!weeklyPrompt_.empty()) {
+        drawWeeklyGuard();
     }
     const shell::GateContext ctx = gates ? gates() : shell::GateContext{};
     const float sendW = std::max(ImGui::CalcTextSize("Send").x, ImGui::CalcTextSize("Stop").x) + style.FramePadding.x * 2.0f;
@@ -2209,7 +2305,7 @@ void CreateWorkspace::drawUsage(const Iteration& it) {
     if (!it.account.empty()) {
         account = accountLabel(it.account);
     }
-    const UsageSummary u = usageSummary(it.n, by, seconds, account, weekly, orchestratorModel);
+    const UsageSummary u = usageSummary(it.n, by, seconds, account, weekly, orchestratorModel, agentModelsOf(model_.plane));
     muted(u.heading);
     if (!u.note.empty()) {
         muted(u.note, true);

@@ -90,12 +90,12 @@ inline constexpr std::array kRules = std::to_array<Rule>({
      "Open the scene file in Inspect's Assets"},
     {"project", "/assets", Workspace::Inspect, Section::Assets, SubjectKind::None, false, "Open Inspect's Assets"},
     {"project", "/cameras", Workspace::Edit, Section::Camera, SubjectKind::Camera, false, "Open the camera in Edit"},
-    {"project", "/autoDirector", Workspace::Edit, Section::Camera, SubjectKind::None, false, "Open the camera direction"},
-    {"project", "/effects", Workspace::Advanced, Section::Effects, SubjectKind::None, false,
-     "Open the effects in Advanced"},
-    {"project", "/render", Workspace::Render, Section::RenderSettings, SubjectKind::None, false,
+    {"project", "/autoDirector", Workspace::Edit, Section::Camera, SubjectKind::None, true, "Open the camera direction"},
+    {"project", "/cameraShotSpans", Workspace::Edit, Section::Camera, SubjectKind::None, true, "Open the camera's shot spans"},
+    {"project", "/effects", Workspace::Edit, Section::Effects, SubjectKind::None, true, "Open the effects in Edit"},
+    {"project", "/render", Workspace::Render, Section::RenderSettings, SubjectKind::None, true,
      "Open the render settings"},
-    {"project", "/output", Workspace::Render, Section::RenderSettings, SubjectKind::None, false,
+    {"project", "/output", Workspace::Render, Section::RenderSettings, SubjectKind::None, true,
      "Open the render settings"},
     // ---- the scene document ----
     {"scene", "/nodes/#/asset", Workspace::Inspect, Section::Assets, SubjectKind::Node, false,
@@ -110,8 +110,7 @@ inline constexpr std::array kRules = std::to_array<Rule>({
     {"scene", "/materials", Workspace::Edit, Section::Material, SubjectKind::None, true, "Open the materials in Edit"},
     {"scene", "/camera", Workspace::Edit, Section::Camera, SubjectKind::Camera, true, "Open the camera in Edit"},
     {"scene", "/cameras", Workspace::Edit, Section::Camera, SubjectKind::Camera, true, "Open the camera in Edit"},
-    {"scene", "/effects", Workspace::Advanced, Section::Effects, SubjectKind::None, false,
-     "Open the effects in Advanced"},
+    {"scene", "/effects", Workspace::Edit, Section::Effects, SubjectKind::None, true, "Open the effects in Edit"},
     {"scene", "/world", Workspace::Advanced, Section::World, SubjectKind::None, false, "Open the world in Advanced"},
 });
 
@@ -171,6 +170,19 @@ int match(const Rule& rule, const std::vector<std::string_view>& toks, std::opti
 }
 
 } // namespace
+
+std::vector<PointerExample> pointerExamples() {
+    std::vector<PointerExample> out;
+    for (const Rule& r : kRules) {
+        std::string pointer;
+        for (const std::string_view token : tokens(r.pattern)) {
+            pointer += '/';
+            pointer += token == "#" ? std::string_view("0") : token == "*" ? std::string_view("x") : token;
+        }
+        out.push_back({std::string(r.document), std::move(pointer)});
+    }
+    return out;
+}
 
 EditorTarget editorFor(std::string_view document, std::string_view pointer, const PointerContext& context) {
     const std::vector<std::string_view> toks = tokens(pointer);

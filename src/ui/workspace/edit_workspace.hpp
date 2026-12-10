@@ -23,6 +23,8 @@
 // through `EditHost`, which is Studio's own transport (play, pause, stop, loop, rate, volume).
 
 #include "app/edit_system.hpp"
+#include "ui/edit/document_edit.hpp"
+#include "ui/edit/effects_logic.hpp"
 #include "ui/edit/handoff_logic.hpp"
 #include "ui/edit/history_model.hpp"
 #include "ui/edit/inspector_sections.hpp"
@@ -35,6 +37,7 @@
 #include "ui/kit/row_session.hpp"
 #include "ui/session/session_client.hpp"
 #include "ui/studio/store.hpp"
+#include "ui/workspace/edit_tab_env.hpp"
 #include "ui/workspace/modulation_tab.hpp"
 
 #include <imgui.h>
@@ -52,6 +55,7 @@ namespace avgen::ui::workspace {
 
 class AudioTab;    // edit_audio_tab.hpp (E-7)
 class TimelineTab; // edit_timeline_tab.hpp (E-8)
+class DirectionSection; // edit_direction.hpp (E-14)
 
 enum class EditTab : std::uint8_t { Timeline, Modulation, Audio, History, Problems };
 [[nodiscard]] const char* editTabName(EditTab tab);
@@ -136,6 +140,9 @@ private:
     void drawLightSections(const std::string& name, kit::PropertyRowEnv& env);
     void drawCameraSection(kit::PropertyRowEnv& env);
     void drawEnvironmentSection(kit::PropertyRowEnv& env);
+    // The selected owner's effect stack (edit_effects.cpp; ADR-2462, E-14).
+    void drawEffectsSection(const edit::Owner& subject, kit::PropertyRowEnv& env);
+    void applyEffectPatch(const edit::EffectPatch& patch);
     void drawLightActions(const edit::Owner& subject);
     void serviceLightOp();
     void startLightOp(int kind, const std::string& name, const std::string& arg);
@@ -218,6 +225,13 @@ private:
     // the Audio and Timeline tabs (ADR-2427), made on first use
     std::unique_ptr<AudioTab> audio_;
     std::unique_ptr<TimelineTab> timeline_;
+    std::unique_ptr<DirectionSection> direction_; // the camera's direction and spans (E-14)
+
+    // the Effects section (E-14)
+    edit::DocumentEditor documentEditor_;
+    Parsed<edit::EffectsParsed> effectsParsed_;
+    edit::EffectsParsed effects_;
+    LineNote effectNote_;
 
     std::chrono::steady_clock::time_point now_{};
 };
