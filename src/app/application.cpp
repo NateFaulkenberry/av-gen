@@ -7932,8 +7932,15 @@ int Application::runLive() {
         // render settings the panel copied once at start-up.
         // ADR-2500: carry the live ladder's draw-distance lever (the renderer holds the GPU half; the CPU half
         // lives only in these limits, which this line used to reset to 1 on the frame after a rung change).
-        engine_->setDetailLimits(viewportDetailLimits(
-            liftViewportLimits_, renderer_ ? renderer_->qualitySettings().drawDistanceScale : 1.0f));
+        scene::DetailLimits viewportLimits = viewportDetailLimits(
+            liftViewportLimits_, renderer_ ? renderer_->qualitySettings().drawDistanceScale : 1.0f);
+        // ADR-2470: Draft's crowd treatment, only while the view is Draft with the crowd Reduced and the limits are not lifted
+        // (AVGEN_DRAFT_CROWD_OFF=1 turns it off: the A/B arm for Draft without the treatment, ADR-2470)
+        static const bool draftCrowdOff = std::getenv("AVGEN_DRAFT_CROWD_OFF") != nullptr;
+        viewportLimits.draftCrowd.on = !draftCrowdOff && !liftViewportLimits_ && renderer_ != nullptr &&
+                                       renderer_->viewMode() == rendering::ViewMode::Draft &&
+                                       renderer_->draftTreatment("crowd") == rendering::DraftTreatment::Reduced;
+        engine_->setDetailLimits(viewportLimits);
 
         // ADR-364: what the application is doing this frame, and therefore what the viewport is
         // allowed to cost. Computed here -- before the jobs are stepped -- so that the frame in

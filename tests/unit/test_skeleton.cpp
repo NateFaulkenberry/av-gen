@@ -960,3 +960,117 @@ TEST_CASE("the draw-distance lever culls a far rig sooner, never a hero's", "[sc
     time.renderTime = 3.0;
     CHECK(scene::updateRigs(s, time).culled == 0);
 }
+
+// ADR-2470: Draft's crowd treatment narrows a non-hero rig's authored rates and never touches Full.
+namespace {
+scene::Scene crowdScene(float distance, scene::Importance importance = scene::Importance::Normal) {
+    scene::Scene s;
+    s.camera.position = glm::vec3(0.0f, 0.0f, 0.0f);
+    s.rigs.push_back(twoStateRig());
+    s.rigs[0].nearDistance = 40.0f; // Neon Dreams' crowd: near 40, farHz 0 (no far rate), cull 600
+    s.rigs[0].farHz = 0.0f;
+    s.rigs[0].cullDistance = 600.0f;
+    const scene::MeshId mesh = s.addMesh([] {
+        scene::MeshData m;
+        m.vertices = {{{0, 0, 0}, {0, 0, 1}, {0, 0}}, {{1, 0, 0}, {0, 0, 1}, {1, 0}}, {{0, 1, 0}, {0, 0, 1}, {0, 1}}};
+        m.indices = {0, 1, 2};
+        return m;
+    }());
+    scene::Entity& e = s.addEntity("alien", mesh);
+    e.rig = 0;
+    e.importance = importance;
+    e.transform.position = glm::vec3(0.0f, 0.0f, -distance);
+    return s;
+}
+} // namespace
+
+TEST_CASE("Draft's crowd treatment poses a far rig at the Draft rate and leaves Full alone", "[scene][animation][adr2470]") {
+    FrameTime time;
+    // Full (the default limits): the authored farHz 0 poses every frame, at 100 m and at 30 m alike
+    {
+        scene::Scene s = crowdScene(100.0f);
+        time.renderTime = 1.0;
+        CHECK(scene::updateRigs(s, time).posed == 1);
+        time.renderTime = 1.0 + 1.0 / 60.0;
+        CHECK(scene::updateRigs(s, time).posed == 1);
+    }
+    // Draft: beyond 25 m a rig is posed on the 15 Hz grid, so two frames 1/60 s apart share a cell
+    {
+        scene::Scene s = crowdScene(100.0f);
+        s.detailLimits.draftCrowd.on = true;
+        time.renderTime = 1.0;
+        CHECK(scene::updateRigs(s, time).posed == 1);
+        time.renderTime = 1.0 + 1.0 / 60.0;
+        const auto stats = scene::updateRigs(s, time);
+        CHECK(stats.posed == 0);
+        CHECK(stats.rateLimited == 1);
+        time.renderTime = 1.0 + 1.0 / 15.0 + 1e-6; // the next cell
+        CHECK(scene::updateRigs(s, time).posed == 1);
+    }
+    // Draft, nearer than the Draft near distance: the authored rate (every frame)
+    {
+        scene::Scene s = crowdScene(10.0f);
+        s.detailLimits.draftCrowd.on = true;
+        time.renderTime = 1.0;
+        CHECK(scene::updateRigs(s, time).posed == 1);
+        time.renderTime = 1.0 + 1.0 / 60.0;
+        CHECK(scene::updateRigs(s, time).posed == 1);
+    }
+    // a hero is exempt
+    {
+        scene::Scene s = crowdScene(100.0f, scene::Importance::Hero);
+        s.detailLimits.draftCrowd.on = true;
+        time.renderTime = 1.0;
+        CHECK(scene::updateRigs(s, time).posed == 1);
+        time.renderTime = 1.0 + 1.0 / 60.0;
+        CHECK(scene::updateRigs(s, time).posed == 1);
+    }
+    // limits lifted (a render): Draft's treatment is not applied even if set
+    {
+        scene::Scene s = crowdScene(100.0f);
+        s.detailLimits = scene::DetailLimits::unlimited();
+        s.detailLimits.draftCrowd.on = true;
+        time.renderTime = 1.0;
+        CHECK(scene::updateRigs(s, time).posed == 1);
+        time.renderTime = 1.0 + 1.0 / 60.0;
+        CHECK(scene::updateRigs(s, time).posed == 1);
+    }
+}
+
+TEST_CASE("a Draft-held crowd rig is posed once when the timeline jumps, never left on another time's pose",
+          "[scene][animation][adr2470]") {
+    scene::Scene s = crowdScene(400.0f); // past Draft's 300 m cull, inside the authored 600
+    s.detailLimits.draftCrowd.on = true;
+    FrameTime time;
+    time.renderTime = 1.0;
+    auto stats = scene::updateRigs(s, time);
+    CHECK(stats.posed == 1); // the first call poses it once (it has no palette yet)
+    for (int i = 1; i <= 5; ++i) {
+        time.renderTime = 1.0 + i / 60.0;
+        stats = scene::updateRigs(s, time);
+        CHECK(stats.posed == 0);
+        CHECK(stats.culled == 1);
+    }
+    const double posedAt = s.rigs[0].paletteTime;
+    // a seek or a scrub: the timeline lands 4 s away
+    time.renderTime = 5.0;
+    stats = scene::updateRigs(s, time);
+    CHECK(stats.posed == 1);
+    CHECK(s.rigs[0].paletteTime > posedAt + 3.0);
+    CHECK(s.rigs[0].paletteTime <= 5.0);
+    // and it holds again
+    time.renderTime = 5.0 + 1.0 / 60.0;
+    stats = scene::updateRigs(s, time);
+    CHECK(stats.posed == 0);
+    CHECK(stats.culled == 1);
+    // a seek backwards re-poses too
+    time.renderTime = 0.5;
+    CHECK(scene::updateRigs(s, time).posed == 1);
+    CHECK(s.rigs[0].paletteTime <= 0.5);
+    // Full holds nothing here: the authored cull is 600 m, so the rig is simply posed every frame
+    scene::Scene full = crowdScene(400.0f);
+    time.renderTime = 1.0;
+    CHECK(scene::updateRigs(full, time).posed == 1);
+    time.renderTime = 1.0 + 1.0 / 60.0;
+    CHECK(scene::updateRigs(full, time).posed == 1);
+}

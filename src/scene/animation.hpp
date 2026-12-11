@@ -342,6 +342,7 @@ struct SkinnedRig {
     Pose pose;                              // the local pose the player produced, then layered
     std::vector<glm::mat4> palette;         // paletteSize() joint matrices; what the GPU reads
     std::vector<glm::mat4> previousPalette; // the palette this rig was drawn with last frame
+    double draftHeldAt = -1.0e30;           // ADR-2470: the timeline second a Draft-held rig was last held at
     double paletteTime = -1.0;              // the timeline second `palette` was evaluated at
     std::uint64_t paletteVersion = 0;       // bumped whenever `palette` changes
     // Set by a transport discontinuity, consumed by the next `evaluate`.

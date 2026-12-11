@@ -2452,7 +2452,7 @@ std::vector<DraftFeatureState> SceneRenderer::draftState(const scene::Scene& sce
     row(ShadowRenderer::draftDeclaration(), "1 cascade, 1024, plain filtering");
     row(PostProcessor::motionBlurDofDraftDeclaration(), "");
     if (!scene.rigs.empty()) {
-        row(SkinningRenderer::draftDeclaration(), "the crowd casts no shadow");
+        row(SkinningRenderer::draftDeclaration(), "the crowd casts no shadow, is posed less often and is hidden far away");
     }
     if (!scene.procedurals.empty()) {
         row(ProceduralRenderer::draftDeclaration(), "simplified by distance, nothing drawn out of view");
@@ -4517,6 +4517,8 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
     // ADR-2201: in Draft with the crowd Reduced, a non-hero skinned entity is not offered to the shadow views either. It
     // still draws, is posed exactly as in Full and receives shadow; only its own shadow goes.
     const bool crowdCastsNoShadow = draftTreatment("crowd") == DraftTreatment::Reduced;
+    const float crowdSkipDistance =
+        crowdCastsNoShadow && scene.detailLimits.draftCrowd.on ? scene.detailLimits.draftCrowd.cullDistance : 0.0f;
     const auto belowCasterFloor = [&](const scene::Entity& entity) {
         if (crowdCastsNoShadow && entity.rig != scene::kInvalidRig &&
             scene::importanceLeverWeight(entity.importance) > 0.0f) {
@@ -4551,6 +4553,14 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         // set of objects chosen for somewhere else.
         const bool trustCull = toggles_.culling && toggles_.cameraMotion;
         if (!drawable(entity) || (entity.cameraCulled && trustCull)) {
+            continue;
+        }
+        // ADR-2470: in Draft with the crowd Reduced a non-hero skinned entity beyond the crowd's cull distance is not
+        // drawn (its rig is held there, and it casts no shadow in Draft). `draftCrowd.on` is set by the live editor
+        // only, so a render never takes this.
+        if (crowdSkipDistance > 0.0f && entity.rig != scene::kInvalidRig &&
+            scene::importanceLeverWeight(entity.importance) > 0.0f &&
+            glm::distance(lodView.cameraPosition, entity.transform.position) > crowdSkipDistance) {
             continue;
         }
         const auto item = makeItem(entity, thisEntity);
