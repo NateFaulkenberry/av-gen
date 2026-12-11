@@ -597,6 +597,11 @@ struct PunctualLight {
     float flickerRate = 6.0f;
     float shadowBias = 0.0015f;    // normal-offset scale in world units
     float softness = 1.0f;         // multiplies the penumbra width of a soft-shadowed light
+    // ADR-2491: a directional light's angular radius, radians (the file says degrees): the size of the sun or moon as
+    // the path tracer sees it, so its shadows soften with the blocker's distance as a real disc's do. 0 is a perfect
+    // direction (hard shadows), the default, which leaves every traced pixel as it was. The raster ignores it (its
+    // penumbra is `softness`'s).
+    float angularRadius = 0.0f;
     // In-scattering into the volumetric atmosphere (ADR-032 volume pass), read by the march
     // through GpuLight/LightUniform. 1 = this light lights the air as much as it lights
     // surfaces, 0 = it does not touch the fog. The default is 1 so a hand-authored light

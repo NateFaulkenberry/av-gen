@@ -283,8 +283,11 @@ flatten. Found by measurement: `instanceMatrix` put twelve cubes spanning 22 m i
 
 ## Phase 4 in particular
 
-Denoising through Open Image Denoise, **off by default**. Configure with
-`-DAVGEN_PATHTRACE_DENOISE=ON` to fetch the SHA256-pinned prebuilt macOS arm64 archive. Without it,
+Denoising through Open Image Denoise. `AVGEN_PATHTRACE_DENOISE` is AUTO by default (ADR-2490): the build
+uses a copy of the SHA256-pinned prebuilt macOS arm64 archive already on the machine, and is without the
+denoiser otherwise; `-DAVGEN_PATHTRACE_DENOISE=ON` fetches the archive. With it, a hybrid render denoises
+unless the project's `pathtrace.denoise` or `--no-pt-denoise` says not to; the pure trace still denoises
+only when asked. Without it,
 `denoiseAvailable()` is false and `denoise()` fails with a message naming the option -- it never
 returns the input unchanged, because a denoise that silently did nothing is worse to debug than a
 refusal.
@@ -405,3 +408,20 @@ told anyone.
   cost half of Phase 3: 200 of 200 shadow rays to an area emitter were blocked by that emitter.
 * A new ADR fails `test_repo_hygiene` until it is listed in `docs/decisions/README.md`. The suite
   reads that directory from disk, so it fails in a binary compiled before the ADR existed.
+
+## A whole film in hybrid
+
+`avgen --hybrid` renders any range, the whole film included; the Render workspace's Hybrid choice does the same as one
+job. For a long render use the command line and a PNG sequence, so a stop costs nothing (ADR-2492):
+
+```
+avgen --project film.json --hybrid renders/film-hybrid --format png --range 0:70.2 --size 1920x1080 --fps 30 --pt-samples 16
+avgen --project film.json --hybrid renders/film-hybrid --format png --range 0:70.2 --size 1920x1080 --fps 30 --pt-samples 16 --resume
+tools/encode_sequence.py --project film.json --frames renders/film-hybrid --fps 30 --start 0 --out renders/film-hybrid.mp4
+```
+
+The first line denoises by default in a build with the denoiser (ADR-2490; `--no-pt-denoise` for raw frames) and logs
+each frame's number, the seconds a frame and the time left. After any stop, the second line (the same command plus
+`--resume`) starts at the first frame not in the folder and numbers its files as the whole range does. The third adds the
+project's audio from the range's start; it refuses a folder with a gap. The run holds the GPU lock throughout.
+

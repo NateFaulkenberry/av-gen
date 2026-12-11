@@ -298,6 +298,46 @@ TEST_CASE("the range cull skips only lights sampleLight rejects", "[unit][pathtr
     CHECK_FALSE(pathtrace::lightOutOfRange(sun, glm::vec3(1000.0f)));
 }
 
+TEST_CASE("a directional light with an angular radius is sampled over its cone, with the same illuminance",
+          "[unit][pathtrace][lights][adr2491]") {
+    scene::PunctualLight moon;
+    moon.type = scene::PunctualLight::Type::Directional;
+    moon.direction = glm::normalize(glm::vec3(-0.93f, -0.208f, -0.302f));
+    moon.intensity = 0.35f;
+    const glm::vec3 emit = pathtrace::lightEmission(moon);
+    const glm::vec3 axis = -moon.direction;
+    std::mt19937 rng(11);
+    std::uniform_real_distribution<float> u01(0.0f, 1.0f);
+
+    // 0 (every existing scene): the exact direction for any random numbers -- bit for bit what it was.
+    for (int i = 0; i < 1000; ++i) {
+        const auto ls = pathtrace::sampleLight(moon, emit, glm::vec3(0.0f), glm::vec2(u01(rng), u01(rng)));
+        REQUIRE(ls.valid);
+        REQUIRE(ls.direction == axis);
+    }
+
+    // 2 degrees: every sample inside the cone, the cone filled (not only its rim or centre), the mean on the axis, and
+    // each sample carries the whole illuminance as a delta light (weight 1; no BSDF ray can find it).
+    moon.angularRadius = glm::radians(2.0f);
+    const float cosMax = std::cos(moon.angularRadius);
+    glm::vec3 mean{0.0f};
+    int inner = 0;
+    const int n = 20000;
+    for (int i = 0; i < n; ++i) {
+        const auto ls = pathtrace::sampleLight(moon, emit, glm::vec3(0.0f), glm::vec2(u01(rng), u01(rng)));
+        REQUIRE(ls.valid);
+        REQUIRE(ls.delta);
+        REQUIRE(ls.pdf == 0.0f);
+        REQUIRE(ls.radiance == emit);
+        const float c = glm::dot(ls.direction, axis);
+        REQUIRE(c >= cosMax - 1e-6f);
+        if (c >= std::cos(moon.angularRadius * 0.7071f)) ++inner; // half the cone's solid angle
+        mean += ls.direction;
+    }
+    CHECK(glm::dot(glm::normalize(mean), axis) > std::cos(glm::radians(0.05f)));
+    CHECK(static_cast<double>(inner) / n == Approx(0.5).margin(0.02)); // uniform over the solid angle
+}
+
 TEST_CASE("the effect-light pool is traced as the raster appends it", "[unit][pathtrace][lights][adr2248]") {
     static_assert(rendering::kMaxSceneLights == 256, "snapshot.cpp mirrors this cap; change both together");
     scene::Scene s;

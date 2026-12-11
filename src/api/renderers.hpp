@@ -23,8 +23,9 @@ namespace avgen::api {
 // The JSON Schema of the `pathtrace` settings object (samples, bounces, seed, threads, denoise), with ranges.
 [[nodiscard]] nlohmann::json traceSettingsSchema();
 
-// The settings object a project's "pathtrace" block (ADR-366) gives, in the schema's keys.
-[[nodiscard]] nlohmann::json traceSettingsJson(const app::PathTraceSettings& settings);
+// The settings object a project's "pathtrace" block (ADR-366) gives, in the schema's keys, with `denoise` the value the
+// renderer in question uses (the hybrid's resolves an unwritten one, ADR-2490).
+[[nodiscard]] nlohmann::json traceSettingsJson(const app::PathTraceSettings& settings, bool denoise);
 
 // render.renderers: each renderer with its settings schema and this project's defaults.
 [[nodiscard]] nlohmann::json rendererSettings(const app::PathTraceSettings& projectDefaults);

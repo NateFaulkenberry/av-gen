@@ -54,16 +54,18 @@ json traceSettingsSchema() {
                                      "build with the denoiser (capability.list renderers[].denoise)")}});
 }
 
-json traceSettingsJson(const app::PathTraceSettings& s) {
+// `denoise` is the value the renderer will use: the pure trace's authored one, the hybrid's resolved one (ADR-2490).
+json traceSettingsJson(const app::PathTraceSettings& s, bool denoise) {
     return json{{"samples", s.samplesPerPixel},
                 {"bounces", s.maxDepth},
                 {"seed", s.seed},
                 {"threads", s.threads},
-                {"denoise", s.denoise}};
+                {"denoise", denoise}};
 }
 
 json rendererSettings(const app::PathTraceSettings& projectDefaults) {
-    const json trace = traceSettingsJson(projectDefaults);
+    const json trace = traceSettingsJson(projectDefaults, projectDefaults.denoise);
+    const json hybridTrace = traceSettingsJson(projectDefaults, projectDefaults.hybridDenoise());
     return json::array({
         json{{"id", "raster"},
              {"jobs", true},
@@ -80,14 +82,15 @@ json rendererSettings(const app::PathTraceSettings& projectDefaults) {
              {"jobs", true},
              {"argument", "pathtrace"},
              {"settings", traceSettingsSchema()},
-             {"defaults", trace},
+             {"defaults", hybridTrace},
              {"denoise", denoiseJson()},
              {"layers", json{{"traced", json::array({"the opaque surfaces the tracer represents (render.coverage lists what "
                                                           "it drops: the raster does not draw those either)"})},
                              {"raster", json::array({"sky", "fog and volumes", "blended surfaces", "water", "grid",
                                                      "refraction", "particles", "post-processing"})}}},
              {"note", "the defaults are this project's \"pathtrace\" block; a request's `pathtrace` object goes on "
-                      "top; supersampling is off (the trace anti-aliases)"}},
+                      "top; denoise defaults on when this build has the denoiser and the block does not say; "
+                      "supersampling is off (the trace anti-aliases)"}},
     });
 }
 

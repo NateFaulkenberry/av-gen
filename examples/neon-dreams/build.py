@@ -1584,7 +1584,10 @@ def scene_doc(state="uv", sky_map=None):
         env["map"] = sky_map
         env["rotation"] = 0.0
     lights = [{"name": "moon", "type": "directional", "role": "key", "direction": r3([-v for v in LIGHT_DIR]),
-               "color": pal("moon_light", state), "intensity": 0.35, "castsShadow": KEY_Q["shadow"], "volumetric": 0.0},
+               "color": pal("moon_light", state), "intensity": 0.35, "castsShadow": KEY_Q["shadow"], "volumetric": 0.0,
+               # 115 (ADR-2491): the moon's size as the path tracer sees it, so the hybrid's long moon shadows have a
+               # penumbra (about 0.7 m at a lamp post's 14 m shadow) like the raster's softened ones; the raster ignores it
+               "angularRadius": 1.5},
               {"name": "skyfill", "type": "directional", "role": "fill", "direction": [0.3, -0.6, 0.4],
                "color": [0.25, 0.15, 0.7], "intensity": 0.08, "castsShadow": False, "volumetric": 0.0}]
     lights += light_nodes(state) + flyer_lights

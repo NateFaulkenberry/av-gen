@@ -186,7 +186,13 @@ std::string usageText() {
            "  --pt-seed <n>       sampler seed; the image is a pure function of it\n"
            "  --pt-threads <n>    worker threads (0 = hardware concurrency)\n"
            "  --pt-aovs           write one multi-layer EXR with albedo, normal, emission, depth, id\n"
-           "  --pt-denoise        denoise with OIDN (needs -DAVGEN_PATHTRACE_DENOISE=ON)\n"
+           "  --pt-denoise        denoise with OIDN (needs a build with the denoiser; --hybrid does by\n"
+           "                      default when the build has it and the project's pathtrace block\n"
+           "                      does not say)\n"
+           "  --no-pt-denoise     do not denoise (a raw --hybrid in a build with the denoiser)\n"
+           "  --resume            --hybrid to a png/exr sequence: skip the frames already in the folder and\n"
+           "                      start at the first missing one, numbered as in the whole range (a\n"
+           "                      stopped long render goes on where it stopped)\n"
            "  --pt-probe          report directional albedo above 1 (ADR-352); does not alter the image\n"
            "  --pt-rebuild-bvh    rebuild the whole BVH every frame of a traced range instead of only\n"
            "                      what changed (ADR-583's control arm); does not alter the image\n"
@@ -780,6 +786,10 @@ Result<AppOptions> parseArgsImpl(int argc, char** argv) {
             ++i;
         } else if (arg == "--pt-denoise") {
             options.ptDenoise = true;
+        } else if (arg == "--resume") {
+            options.resume = true;
+        } else if (arg == "--no-pt-denoise") {
+            options.ptDenoise = false; // ADR-2490: a raw hybrid in a build that would denoise by default
         } else if (arg == "--pt-aovs") {
             options.ptAovs = true;
         } else if (arg == "--pt-probe") {

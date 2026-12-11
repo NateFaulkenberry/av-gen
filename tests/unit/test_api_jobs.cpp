@@ -1806,7 +1806,7 @@ TEST_CASE("hybrid jobs: renderer and pathtrace arguments -- the project's block,
     CHECK(rig.call("job.list").result.at("jobs").empty()); // a refusal leaves no record
 
     // The defaults are the project's "pathtrace" block (ADR-366); the request's keys go on top of it.
-    const json defaults = api::traceSettingsJson(app::PathTraceSettings{});
+    const json defaults = api::traceSettingsJson(app::PathTraceSettings{}, false);
     r = rig.call("render.start", json{{"range", "0:0.25"}, {"fps", 4}, {"output", "png"}, {"path", "b"},
                                       {"renderer", "hybrid"}, {"pathtrace", {{"samples", 6}, {"threads", 2}}}});
     INFO(r.toWire().dump());
@@ -1817,7 +1817,15 @@ TEST_CASE("hybrid jobs: renderer and pathtrace arguments -- the project's block,
     CHECK(trace.at("threads") == 2);
     CHECK(trace.at("bounces") == defaults.at("bounces"));
     CHECK(trace.at("seed") == defaults.at("seed"));
-    CHECK(trace.at("denoise") == false);
+    // ADR-2490: a block that does not name denoise gives a hybrid that denoises when the build can.
+    CHECK(trace.at("denoise") == pathtrace::denoiseAvailable());
+    // A request's written `denoise: false` keeps the hybrid raw.
+    r = rig.call("render.start", json{{"range", "0:0.25"}, {"fps", 4}, {"output", "png"}, {"path", "b2"},
+                                      {"renderer", "hybrid"},
+                                      {"pathtrace", {{"samples", 2}, {"threads", 2}, {"denoise", false}}}});
+    INFO(r.toWire().dump());
+    REQUIRE(r.success);
+    CHECK(r.result.at("pathtrace").at("denoise") == false);
     // A raster job says so, with no trace settings.
     r = rig.call("render.start", json{{"range", "0:0.25"}, {"fps", 4}, {"output", "png"}, {"path", "c"}});
     REQUIRE(r.success);
@@ -1848,7 +1856,9 @@ TEST_CASE("hybrid jobs: capability.list and render.renderers publish one rendere
     const json hybrid = renderers.at(2);
     CHECK(hybrid.at("id") == "hybrid");
     CHECK(hybrid.at("argument") == "pathtrace");
-    CHECK(hybrid.at("defaults") == api::traceSettingsJson(app::PathTraceSettings{}));
+    // ADR-2490: the hybrid's defaults give the denoise it will use; the pure trace's stay the authored (off) one.
+    CHECK(hybrid.at("defaults") == api::traceSettingsJson(app::PathTraceSettings{}, pathtrace::denoiseAvailable()));
+    CHECK(renderers.at(1).at("defaults").at("denoise") == false);
     const json samples = hybrid.at("settings").at("properties").at("samples");
     CHECK(samples.at("minimum") == 1);
     CHECK(samples.at("maximum") == 65536);

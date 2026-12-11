@@ -282,18 +282,28 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
     snap.lightEmission.reserve(snap.lights.size());
     for (const auto& l : snap.lights) snap.lightEmission.push_back(lightEmission(l));
     int directional = 0;
+    int directionalSized = 0; // ADR-2491
     int punctual = 0;
     int area = 0;
     for (const auto& l : scene.lights) {
         if (!l.enabled) continue;
         switch (l.type) {
-        case scene::PunctualLight::Type::Directional: ++directional; break;
+        case scene::PunctualLight::Type::Directional:
+            ++directional;
+            if (l.angularRadius > 0.0f) ++directionalSized;
+            break;
         case scene::PunctualLight::Type::Point:
         case scene::PunctualLight::Type::Spot: ++punctual; break;
         default: ++area; break;
         }
     }
-    if (directional > 0) snap.capabilities.note("directional light", Support::Full, "sampled as a delta direction", directional);
+    if (directional > directionalSized) {
+        snap.capabilities.note("directional light", Support::Full, "sampled as a delta direction", directional - directionalSized);
+    }
+    if (directionalSized > 0) {
+        snap.capabilities.note("directional light with an angular radius", Support::Full,
+                               "sampled over its cone, so its shadows soften with distance (ADR-2491)", directionalSized);
+    }
     if (area > 0) snap.capabilities.note("area light", Support::Full, "sampled over the emitter", area);
     if (punctual > 0) {
         snap.capabilities.note("point / spot light", Support::Degraded,

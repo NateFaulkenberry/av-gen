@@ -4,6 +4,7 @@
 #include "app/frame_range.hpp"
 #include "app/render_state.hpp"
 
+#include "pathtrace/denoise.hpp"
 #include "pathtrace/path_tracer.hpp"
 #include "rendering/render_quality.hpp"
 #include "scene/scene.hpp"
@@ -466,6 +467,39 @@ TEST_CASE("Every path-trace setting survives a JSON round trip, twice", "[render
     CHECK(second->writeAovs == authored.writeAovs);
     CHECK(second->albedoProbe == authored.albedoProbe);
     CHECK(second->outputPath == authored.outputPath);
+}
+
+TEST_CASE("ADR-2490: the hybrid denoises by default when the build can, and a written denoise decides", "[adr2490]") {
+    // A block that never names denoise: the pure trace's stays off, the hybrid's follows the build, and a save does not
+    // write it, so the default survives the round trip.
+    const auto unwritten = PathTraceSettings::fromJson(nlohmann::json{{"samples", 16}});
+    REQUIRE(unwritten.has_value());
+    CHECK_FALSE(unwritten->denoiseAuthored);
+    CHECK_FALSE(unwritten->denoise);
+    CHECK(unwritten->hybridDenoise() == avgen::pathtrace::denoiseAvailable());
+    CHECK_FALSE(unwritten->toJson().contains("denoise"));
+    const auto resaved = PathTraceSettings::fromJson(unwritten->toJson());
+    REQUIRE(resaved.has_value());
+    CHECK_FALSE(resaved->denoiseAuthored);
+
+    // A written false keeps a raw hybrid, and is written back.
+    const auto off = PathTraceSettings::fromJson(nlohmann::json{{"denoise", false}});
+    REQUIRE(off.has_value());
+    CHECK(off->denoiseAuthored);
+    CHECK_FALSE(off->hybridDenoise());
+    CHECK(off->toJson().at("denoise") == false);
+
+    // A written true asks for it (a build without the denoiser refuses at the job, not here).
+    const auto on = PathTraceSettings::fromJson(nlohmann::json{{"denoise", true}});
+    REQUIRE(on.has_value());
+    CHECK(on->hybridDenoise());
+    CHECK(on->toJson().at("denoise") == true);
+
+    // Set on in code (the panel, a test) without the flag: still on.
+    PathTraceSettings coded;
+    coded.denoise = true;
+    CHECK(coded.hybridDenoise());
+    CHECK(coded.toJson().at("denoise") == true);
 }
 
 TEST_CASE("A project with no pathtrace block reads the defaults, not the last one open",

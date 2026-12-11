@@ -263,6 +263,9 @@ void lightEntries(std::vector<TypingEntry>& e) {
     }
     light("innerCone", number("Degrees."));
     light("outerCone", number("Degrees."));
+    light("angularRadius", number("Degrees, 0-45: a directional light's angular radius (the sun's or the moon's size) as "
+                                  "the path tracer sees it, so its shadows soften with distance; 0 (the default) is a "
+                                  "perfect direction. The raster ignores it."));
     for (const char* key : {"castsShadow", "contactShadow", "diffuseOnly", "specularOnly", "enabled",
                             "volumetricShadow"}) {
         light(key, boolean());

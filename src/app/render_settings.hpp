@@ -102,6 +102,10 @@ struct RenderSettings {
     RenderOutput output = RenderOutput::PngSequence;
     std::filesystem::path outputPath;  // directory (sequence) or file (video); relative to the project
     std::string pattern = "frame_{:06d}.png"; // fmt pattern with the frame index (sequence)
+    // ADR-2492: the number the range's first frame is written under (frameFile / aovFile add it to the index). 0 for
+    // every render but a resumed one, which starts part-way into its range and keeps the range's numbering. Not
+    // persisted: it describes one run, not the project.
+    std::uint64_t firstFrameNumber = 0;
     std::string codec = "h264";        // video codec id (see assets/video_writer.hpp)
     std::string backend = "auto";      // "auto" | "native" | "ffmpeg"
     int quality = 80;                  // 0..100
@@ -297,6 +301,10 @@ struct PathTraceSettings {
     std::uint64_t seed = 0x853c49e6748fea9bULL;
     unsigned threads = 0;             // 0 = hardware concurrency
     bool denoise = false;             // needs AVGEN_PATHTRACE_DENOISE; the UI greys it otherwise
+    // ADR-2490: whether `denoise` was written (a project's block, a request), as against left at its default. The hybrid
+    // denoises by default when the build can (`hybridDenoise`); a written `denoise: false` keeps a raw hybrid. The pure
+    // path tracer's default stays off (its output is the unbiased reference).
+    bool denoiseAuthored = false;
     bool writeAovs = true;            // one multi-layer EXR instead of beauty-only
     bool albedoProbe = false;         // ADR-352's diagnostic; cannot change a pixel
     // Where the EXR goes, relative to the project. Its own field rather than the raster job's,
@@ -312,7 +320,13 @@ struct PathTraceSettings {
     // The range this traces, or a single frame's worth when it is not a sequence.
     [[nodiscard]] FrameRange frameRange() const;
 
+    // ADR-2490: the hybrid's denoise -- `denoise` when it was written or set on, else whether this build has the
+    // denoiser.
+    [[nodiscard]] bool hybridDenoise() const;
+
     [[nodiscard]] Result<void> validate() const;
+    // `denoise` is written when it is on or was authored, so a block that never named it keeps the hybrid's default
+    // through a save (ADR-2490).
     [[nodiscard]] nlohmann::json toJson() const;
     static Result<PathTraceSettings> fromJson(const nlohmann::json& j); // missing fields keep defaults
 };

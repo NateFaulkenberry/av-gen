@@ -184,11 +184,65 @@ endif()
 # weights, which are the 49 MB in `libOpenImageDenoise_core`. On Apple silicon OIDN runs its network
 # through BNNS (Accelerate), so no oneDNN is involved.
 #
-# OFF by default: it is a 51 MB download for a feature the renderer works without, and a build that
-# has not opted in must not pay for it. `AVGEN_PATHTRACE_DENOISE` gates the code as well as the
-# fetch, and the tracer reports denoising as unavailable rather than failing (spec section 54).
-option(AVGEN_PATHTRACE_DENOISE "Fetch Open Image Denoise and enable path-tracer denoising" OFF)
-if(AVGEN_PATHTRACE_DENOISE)
+# AUTO by default (ADR-2490): ON when this machine already holds the prebuilt archive's contents -- in the CPM source
+# cache (`<cache>/oidn_prebuilt/<dir>/`) or at a CPM_oidn_prebuilt_SOURCE the configure names -- and OFF otherwise. So a
+# development build on a machine that has fetched it denoises with no flag, and AUTO never downloads: a 51 MB fetch for
+# a feature the renderer works without still needs an explicit ON. A package build (AVGEN_DEV_SOURCE_PATHS=OFF) resolves
+# AUTO to OFF: a package cannot carry the dylibs yet (cmake/Install.cmake). OFF and ON are as before. `AVGEN_PATHTRACE_DENOISE`
+# gates the code as well as the fetch, and the tracer reports denoising as unavailable rather than failing (spec
+# section 54).
+set(AVGEN_PATHTRACE_DENOISE AUTO CACHE STRING "Open Image Denoise for the path tracer: AUTO (use a prebuilt already on this machine), ON (fetch it if missing), OFF")
+set_property(CACHE AVGEN_PATHTRACE_DENOISE PROPERTY STRINGS AUTO ON OFF)
+# A build directory configured before ADR-2490 holds the old BOOL option's OFF, which was only ever the default (an ON
+# was asked for and is kept): it becomes AUTO once, so an existing build gains the denoiser at its next configure.
+get_property(_avgen_denoise_type CACHE AVGEN_PATHTRACE_DENOISE PROPERTY TYPE)
+if(_avgen_denoise_type STREQUAL "BOOL")
+    if(AVGEN_PATHTRACE_DENOISE)
+        set(AVGEN_PATHTRACE_DENOISE ON CACHE STRING "" FORCE)
+    else()
+        set(AVGEN_PATHTRACE_DENOISE AUTO CACHE STRING "" FORCE)
+    endif()
+    set_property(CACHE AVGEN_PATHTRACE_DENOISE PROPERTY TYPE STRING)
+endif()
+string(TOUPPER "${AVGEN_PATHTRACE_DENOISE}" _avgen_denoise)
+if(NOT _avgen_denoise MATCHES "^(AUTO|ON|OFF)$")
+    message(FATAL_ERROR "avgen: AVGEN_PATHTRACE_DENOISE is '${AVGEN_PATHTRACE_DENOISE}'; expected AUTO, ON or OFF")
+endif()
+# Both AUTO and ON look for the pinned 2.3.3 on this machine first (by its own version header; a different version in the
+# cache is not ours to link) and hand it to CPM as CPM_oidn_prebuilt_SOURCE, so neither downloads what is already here.
+set(_avgen_oidn_local "")
+if(_avgen_denoise MATCHES "^(AUTO|ON)$" AND APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64")
+    set(_avgen_oidn_candidates "")
+    if(CPM_oidn_prebuilt_SOURCE)
+        list(APPEND _avgen_oidn_candidates "${CPM_oidn_prebuilt_SOURCE}")
+    endif()
+    file(GLOB _avgen_oidn_cached LIST_DIRECTORIES true "${CPM_SOURCE_CACHE}/oidn_prebuilt/*")
+    list(APPEND _avgen_oidn_candidates ${_avgen_oidn_cached})
+    foreach(_dir IN LISTS _avgen_oidn_candidates)
+        set(_config "${_dir}/include/OpenImageDenoise/config.h")
+        if(EXISTS "${_config}" AND EXISTS "${_dir}/lib/libOpenImageDenoise.dylib")
+            file(STRINGS "${_config}" _version REGEX "#define OIDN_VERSION_STRING \"2\\.3\\.3\"")
+            if(_version)
+                set(_avgen_oidn_local "${_dir}")
+                break()
+            endif()
+        endif()
+    endforeach()
+endif()
+if(_avgen_oidn_local)
+    set(CPM_oidn_prebuilt_SOURCE "${_avgen_oidn_local}")
+endif()
+if(_avgen_denoise STREQUAL "AUTO")
+    if(_avgen_oidn_local AND AVGEN_DEV_SOURCE_PATHS)
+        set(_avgen_denoise ON)
+        message(STATUS "avgen: AVGEN_PATHTRACE_DENOISE=AUTO found Open Image Denoise 2.3.3 at ${_avgen_oidn_local}")
+    else()
+        set(_avgen_denoise OFF)
+        message(STATUS "avgen: AVGEN_PATHTRACE_DENOISE=AUTO: no prebuilt Open Image Denoise 2.3.3 on this machine (or a "
+                       "package build); denoising is off. -DAVGEN_PATHTRACE_DENOISE=ON fetches it (51 MB)")
+    endif()
+endif()
+if(_avgen_denoise)
     if(APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64")
         CPMAddPackage(
             NAME oidn_prebuilt
