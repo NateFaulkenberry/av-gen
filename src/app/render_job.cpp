@@ -7,7 +7,9 @@
 #include "assets/exr.hpp"
 #include "assets/image.hpp"
 #include "core/log.hpp"
+#include "gpu/blank_frame.hpp"
 #include "gpu/context.hpp"
+#include "gpu/frame_timeline.hpp"
 #include "gpu/readback.hpp"
 #include "rendering/debug_visualizer.hpp"
 #include "params/modulation.hpp"
@@ -1309,6 +1311,17 @@ Result<bool> RenderJob::renderOne() {
     if (rendered_ == 0) {
         discardedAtRangeStart_ = discardedInFlight_.size();
     }
+    if (!gpuBaselined_ && renderer_ && renderer_->timeline().available()) {
+        // ADR-2343: the warm-up, pre-roll and history frames' timestamps are read and set aside before the range's
+        // first frame, so the per-frame GPU time counts the range's frames only.
+        gpuBaselined_ = true;
+        context_.waitForQueue();
+        for (int i = 0; i < 25; ++i) {
+            renderer_->timeline().collect();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        gpuFramesSeen_ = renderer_->timeline().completedFrames();
+    }
     FrameTime time;
     if (heldFrame_) {
         time = *heldFrame_; // ADR-2341: the frame a Pending hook held; the engine is still at it
@@ -1415,13 +1428,32 @@ Result<bool> RenderJob::renderOne() {
     }
     log::trace("render frame {} t={:.4f} submitted ({} in flight)", rendered_, time.renderTime, ring_->inFlight());
     ++rendered_;
+    sampleGpuTime();  // ADR-2343: the completion log's GPU time
+    sampleGpuTimes(); // ADR-2445: the black-frame watch
     if (auto r = drain(false); !r) {
         return std::unexpected(r.error());
     }
     return true;
 }
 
+// ADR-2445: pair each GPU-time reading the timeline lands with the next frame in submission order (the ring is
+// non-stalling and may drop one, which can only shift a reading by a frame; the watch needs several frames' history and a
+// collapse to half, so a shift errs towards no evidence, never towards failing a render).
+void RenderJob::sampleGpuTimes() {
+    if (!renderer_) {
+        return;
+    }
+    gpu::FrameTimeline& timeline = renderer_->timeline();
+    timeline.collect();
+    const std::uint64_t done = timeline.completedFrames();
+    if (done > timingsSeen_) {
+        timingsSeen_ = done;
+        gpuWatch_.record(timingsPaired_++, timeline.frameMs());
+    }
+}
+
 void RenderJob::handleFrame(gpu::ReadbackRing::Frame frame) {
+    sampleGpuTimes();
     // The resolve comes BEFORE the hash, because the hash is the deliverable's proof and it has to
     // describe the frame that is written rather than an intermediate nobody receives.
     resolveToOutput(frame.imageF);
@@ -1444,11 +1476,41 @@ void RenderJob::handleFrame(gpu::ReadbackRing::Frame frame) {
             for (std::size_t i = 0; i + 3 < d.size(); i += 4 * 61) take(static_cast<float>(std::max({d[i], d[i + 1], d[i + 2]})) / 255.0f);
         }
         const float mean = n > 0 ? sum / static_cast<float>(n) : 0.0f;
-        if (n > 0 && peak <= 0.0f && lastMeanSample_ > 0.02f) {
-            log::error("render frame {}: the frame is entirely black after a lit one (previous mean {:.3f}); a pass wrote nothing and no GPU error was raised",
-                       frame.index, static_cast<double>(lastMeanSample_));
+        // the coarse sample says black: confirm over every pixel before a render is failed on it
+        const bool black = n > 0 && peak <= 0.0f &&
+                           (frame.format == gpu::ReadbackRing::Format::Rgba16Float
+                                ? gpu::isBlackFrame(frame.imageF.width, frame.imageF.height, frame.imageF.rgba)
+                                : gpu::isBlackFrame(frame.image.width, frame.image.height, frame.image.rgba));
+        if (black) {
+            ++blackFrames_;
+            if (lastMeanSample_ > 0.02f) {
+                // A cut to black is the scene's to make (a blackout on a beat, an end card), so a black frame after a lit
+                // one fails only with evidence the GPU did not do the work: its GPU time collapsed against the last lit
+                // frames' (a frame the GPU only partly ran: 180-210 ms against about 480, Neon Dreams hybrid 2026-12-10),
+                // or the device reported an error since the frame before. Otherwise it is said and the render goes on.
+                const bool timeCollapsed = gpuWatch_.collapsed(frame.index);
+                const bool deviceError = context_.errorCount() > errorsSeen_;
+                if (timeCollapsed || deviceError) {
+                    log::error("render frame {}: the frame is entirely black after a lit one (previous mean {:.3f}); {}",
+                               frame.index, static_cast<double>(lastMeanSample_),
+                               timeCollapsed ? "its GPU time collapsed" : "the GPU reported an error");
+                    fail(fmt::format("frame {} is entirely black straight after a lit one and {}: the GPU did not draw it",
+                                     frame.index,
+                                     timeCollapsed ? fmt::format("its GPU time was {:.0f} ms against a median of {:.0f} ms",
+                                                                 gpuWatch_.timeOf(frame.index), gpuWatch_.medianBaseline())
+                                                   : std::string("the GPU reported an error")));
+                } else {
+                    log::warn("render frame {}: the frame is entirely black after a lit one (previous mean {:.3f}); no sign "
+                              "the GPU failed (its GPU time {:.0f} ms, baseline {:.0f} ms), so it is taken for a cut to black",
+                              frame.index, static_cast<double>(lastMeanSample_), gpuWatch_.timeOf(frame.index),
+                              gpuWatch_.medianBaseline());
+                }
+            }
+        } else {
+            gpuWatch_.noteLit(frame.index);
         }
         lastMeanSample_ = mean;
+        errorsSeen_ = context_.errorCount();
     }
     frameHashes_.push_back(lastHash_);
     ++readBack_;
@@ -1624,11 +1686,37 @@ Result<void> RenderJob::drain(bool all) {
     return {};
 }
 
+// ADR-2343: the GPU's own time per frame, from the renderer's timestamp timeline (gpu::FrameTimeline), counted once
+// per landed frame. A diagnostic for the render's log; it reads, and never changes, what is drawn.
+void RenderJob::sampleGpuTime() {
+    if (!renderer_) {
+        return;
+    }
+    const gpu::FrameTimeline& tl = renderer_->timeline();
+    if (tl.completedFrames() == gpuFramesSeen_ || tl.frameMs() < 0.0) {
+        return;
+    }
+    gpuFramesSeen_ = tl.completedFrames();
+    ++gpuFramesTimed_;
+    gpuMsSum_ += tl.frameMs();
+    gpuMsMax_ = std::max(gpuMsMax_, tl.frameMs());
+}
+
 Result<void> RenderJob::finish() {
     if (ring_) {
         if (auto r = drain(true); !r) {
             fail(r.error().message);
         }
+    }
+    // ADR-2343: the last frames' timestamps land after the queue is idle; give them a moment (bounded) to be read.
+    if (renderer_ && renderer_->timeline().available() && rendered_ > 0) {
+        context_.waitForQueue();
+        for (int i = 0; i < 100 && gpuFramesTimed_ < rendered_; ++i) {
+            renderer_->timeline().collect();
+            sampleGpuTime();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        sampleGpuTime();
     }
     {
         std::lock_guard lock(mutex_);
@@ -1686,6 +1774,10 @@ Result<void> RenderJob::finish() {
             fail("video: " + r.error().message);
         }
     }
+    // ADR-2445: every frame black is a render the GPU did not do (the first frames of a run that the watchdog ended)
+    if (readBack_ > 0 && blackFrames_ == readBack_) {
+        fail(fmt::format("every one of the {} frame(s) is entirely black: the GPU did not draw them", readBack_));
+    }
     done_ = true;
     std::string error;
     {
@@ -1710,6 +1802,14 @@ Result<void> RenderJob::finish() {
               (rigRateLimitedMax_ > 0 || rigCulledMax_ > 0)
                   ? "  <-- the rig ladder reached the deliverable; distant characters slid or glided"
                   : "  (every rig posed at its authored rate at every distance)");
+        if (gpuFramesTimed_ > 0) {
+            log::info("render: GPU time per frame (timestamps): {} frame(s) timed, mean {:.2f} ms, max {:.2f} ms",
+                      gpuFramesTimed_, gpuMsSum_ / static_cast<double>(gpuFramesTimed_), gpuMsMax_);
+        } else {
+            log::info("render: GPU time per frame: not measured ({})",
+                      renderer_ && renderer_->timeline().available() ? "no frame's timestamps landed"
+                                                                     : "this device has no timestamp queries");
+        }
         log::info("render: the render thread waited {:.2f}s for the GPU (readback ring full) and {:.2f}s for the "
                   "encoders (queue full)",
                   ring_ ? ring_->blockedSeconds() : 0.0, encoderWaitSeconds_);

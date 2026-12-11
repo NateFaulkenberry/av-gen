@@ -12,7 +12,10 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -950,6 +953,21 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
     }
     amortizeCached_ = amortize;
 
+    // AVGEN_SEGMENT_TIMING=1: submit and drain after each cloud pass and say how long it took (diagnostic; the
+    // image is unchanged, a pass does not depend on which buffer it is in)
+    static const bool timing = std::getenv("AVGEN_SEGMENT_TIMING") != nullptr;
+    const auto cut = [&](const char* label) {
+        if (!timing) {
+            return;
+        }
+        const auto mark = std::chrono::steady_clock::now();
+        wgpu::CommandBuffer done = f.encoder->Finish();
+        context_->queue().Submit(1, &done);
+        context_->waitForQueue();
+        std::fprintf(stderr, "[segment]   %s %.1f ms\n", label,
+                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - mark).count());
+        *f.encoder = device.CreateCommandEncoder();
+    };
     // 1. the march -- ADR-2131: in bands of rows when one pass would run long, each band but the first submitted after
     // the work before it has finished, so no command buffer holds more than a band of march. The first band clears
     // both targets; the rest load them. A pixel's result does not depend on the band it is drawn in.
@@ -978,6 +996,10 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
         }
     }
 
+    if (timing) {
+        std::fprintf(stderr, "[segment]   clouds.march bands=%u (march %ux%u)\n", bands, mw, mh);
+    }
+    cut("clouds.march");
     // 2. the temporal resolve (into the history slot not written last frame)
     wgpu::TextureView result = marchColorView_;
     if (temporal) {
@@ -996,12 +1018,14 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
     }
     lastViewProj_ = f.viewProj;
     lastTime_ = now;
+    cut("clouds.resolve");
 
     // 3. the upsample, composited into HDR
     pass("clouds.composite", {f.hdr}, true, composite_,
          group("clouds-composite", compositeLayout_,
                {bufferEntry(0, frameBuf), bufferEntry(1, uniforms_), viewEntry(2, result),
                 viewEntry(3, marchDepthView_), viewEntry(4, f.linearDepth)}));
+    cut("clouds.composite");
 }
 
 } // namespace avgen::rendering

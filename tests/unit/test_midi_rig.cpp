@@ -293,7 +293,9 @@ TEST_CASE("the rig file round-trips, keeps what it cannot read, and a project re
     // A project's control block never carries the rig, and a "rig" record found in one is set aside.
     map.midiRig = rig.mappings;
     const json control = map.toJson();
-    CHECK_FALSE(control["midi"].contains("mappings"));
+    // `control` is const: operator[] on a missing key is undefined behaviour there (an assert in a debug build, a read of
+    // the end iterator in release, which crashed one run in a few). An all-default map writes no "midi" key at all.
+    CHECK_FALSE((control.contains("midi") && control.at("midi").contains("mappings")));
     CHECK(control.dump().find("rig") == std::string::npos);
     json project = json::parse(R"({"midi": {"mappings": [{"id": "m-x", "scope": "rig", "kind": "cc", "number": 1,
                                                           "signal": "x"}]}})");
