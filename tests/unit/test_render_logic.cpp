@@ -263,3 +263,14 @@ TEST_CASE("render.renderers' hybrid entry gives the trace defaults and ranges", 
     CHECK(info.bouncesMax == 64); // unchanged: not in the schema
     CHECK_FALSE(parseHybridInfo(json::object()).known);
 }
+
+TEST_CASE("Choose...: a path inside the project folder is kept relative to it", "[ui][render][adr2467]") {
+    CHECK(pathForForm("/p/film/renders/take1", "/p/film") == "renders/take1");
+    CHECK(pathForForm("/p/film/out.mov", "/p/film") == "out.mov");
+    CHECK(pathForForm("/elsewhere/take1", "/p/film") == "/elsewhere/take1");
+    CHECK(pathForForm("/p/film-two/take1", "/p/film") == "/p/film-two/take1"); // a sibling with the same prefix
+    CHECK(pathForForm("/p/film/../other/x", "/p/film") == "/p/film/../other/x"); // outside it: as chosen
+    CHECK(pathForForm("/p/film", "/p/film") == "/p/film"); // the folder itself is not a relative path
+    CHECK(pathForForm("/a/b", "").empty() == false);
+    CHECK(pathForForm("", "/p/film").empty());
+}

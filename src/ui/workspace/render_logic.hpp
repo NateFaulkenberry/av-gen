@@ -67,6 +67,10 @@ struct BuiltRequest {
 // `songSeconds` is the project's audio length (0: unknown). `stamp` names an unnamed output ("20261207-101530").
 [[nodiscard]] BuiltRequest buildStartRequest(const RenderForm& form, double songSeconds, const std::string& stamp);
 
+// A path the Choose... dialog returned, as the form holds it: relative to the project folder when it is inside it (so the
+// render goes with the project), otherwise as chosen. `folder` empty: unchanged.
+[[nodiscard]] std::string pathForForm(const std::string& chosen, const std::string& folder);
+
 // "m:ss" for a time in seconds.
 [[nodiscard]] std::string clockLabel(double seconds);
 

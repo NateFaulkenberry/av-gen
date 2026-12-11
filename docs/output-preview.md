@@ -161,7 +161,7 @@ deliverable is finer than the preview, always.
 ([ADR-186](decisions/ADR-186-an-offline-render-lifts-the-limits-playback-needs.md)). A wide shot genuinely has
 more in it in the deliverable: real geometry in the far field instead of billboards, distant
 characters posed every frame, nothing frozen past 120 m. To put the viewport on the render's terms,
-use **Render → "viewport matches the render"** (or `--viewport-matches-render`). It costs frame rate;
+use the Render workspace's **Preview → "Viewport matches render"** (or `--viewport-matches-render`). It costs frame rate;
 that is the trade.
 
 Measured on Glowmere Valley 2 against its own 1280x720 deliverable, over six frames, as mean

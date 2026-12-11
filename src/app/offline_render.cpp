@@ -51,6 +51,8 @@ public:
     Result<void> start(const api::CompileWaitFn& onCompileWait) override;
     // ADR-2341: a hybrid job traces each frame on its tracer's thread. Before start.
     void setHybrid(std::unique_ptr<HybridFrameTracer> tracer) { tracer_ = std::move(tracer); }
+    // Before start.
+    void setOnStarted(std::function<void(std::shared_ptr<RenderJob>)> hook) { onStarted_ = std::move(hook); }
 
     bool step(double budgetSeconds) override {
         if (!job_) {
@@ -303,6 +305,11 @@ Result<std::unique_ptr<api::GpuRenderJob>> GpuRenderBackend::create(const api::R
     auto job = std::make_unique<GpuJob>(*this, std::move(*engine), std::move(s), q.outputDir, history,
                                         rendering::DebugViewOptions{}, 1 << 20,
                                         std::function<void(std::shared_ptr<RenderJob>)>{});
+    if (options_.onRenderStarted) {
+        job->setOnStarted([hook = options_.onRenderStarted, id = q.jobId](std::shared_ptr<RenderJob> started) {
+            hook(id, std::move(started));
+        });
+    }
     if (tracer) {
         job->setHybrid(std::move(tracer));
     }

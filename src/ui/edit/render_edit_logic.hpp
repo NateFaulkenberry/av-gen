@@ -2,7 +2,8 @@
 
 // The Render workspace's project settings, the logic half, ImGui-free (ADR-2462; plan Phase E, E-14).
 //
-// Codec, quality, supersample and the AOV set are the project's `render` block. They are written with
+// Codec, quality, supersample, the AOV set, the draw distance, the video backend, mux audio and the encoder threads are the
+// project's `render` block. They are written with
 // `document.patch {document: "project"}` (ADR-2397), as the Audio and Timeline tabs write theirs: one patch of the
 // block, one history entry named for what changed. Built here as RFC 6902 operations that open with a `test` of the
 // value being replaced, so an edit made from a stale read is refused whole instead of landing on another value.
@@ -24,7 +25,8 @@ inline constexpr double kMaxSupersample = 2.0;
 // Rounded to 0.05, so a drag does not store 1.4999999.
 [[nodiscard]] double clampSupersample(double value);
 
-// `replace /render/<key>` guarded by a `test` of `was`. Keys: "codec", "quality", "supersample", "aovs".
+// `replace /render/<key>` guarded by a `test` of `was`. Keys: "codec", "quality", "supersample", "aovs", "limits",
+// "backend", "muxAudio", "encoderThreads".
 [[nodiscard]] nlohmann::json renderFieldPatch(std::string_view key, const nlohmann::json& was, const nlohmann::json& value);
 
 // What the project's `aovs` comma list names, in the order `RenderSettings::aovNames()` lists them; a name this build
@@ -40,11 +42,24 @@ inline constexpr double kMaxSupersample = 2.0;
 // that would make the pair and says this beside it, so the refusal is never the first a person hears of it.
 [[nodiscard]] std::string aovSupersampleConflict(const std::string& aovs, double supersample);
 
+// The words the `render.limits` setting takes (what the engine's `RenderSettings::validate` accepts), in the order the
+// control lists them, and the words a person reads for each.
+[[nodiscard]] std::vector<std::string> drawDistanceChoices(); // "tier", "live", "unlimited"
+[[nodiscard]] std::string drawDistanceName(const std::string& limits);
+// The words the `render.backend` setting takes: "auto", "native", "ffmpeg".
+[[nodiscard]] std::vector<std::string> videoBackendChoices();
+inline constexpr int kMaxEncoderThreads = 16; // RenderSettings::encoderThreads' range is 0..16
+[[nodiscard]] int clampEncoderThreads(double value);
+
 // The history labels: what a person reads in the History tab.
 [[nodiscard]] std::string renderCodecLabel(const std::string& codec);
 [[nodiscard]] std::string renderQualityLabel(int quality);
 [[nodiscard]] std::string renderSupersampleLabel(double supersample);
 [[nodiscard]] std::string renderAovLabel(const std::string& name, bool on);
+[[nodiscard]] std::string renderDrawDistanceLabel(const std::string& limits);
+[[nodiscard]] std::string renderBackendLabel(const std::string& backend);
+[[nodiscard]] std::string renderMuxAudioLabel(bool on);
+[[nodiscard]] std::string renderEncoderThreadsLabel(int threads);
 
 // The `render` block's own keys the four rows write, for the landing table.
 [[nodiscard]] std::vector<std::string> renderRowPointers();

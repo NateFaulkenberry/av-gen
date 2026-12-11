@@ -179,6 +179,50 @@ TEST_CASE("E-14 render: codec, quality, supersample and AOVs are one entry each 
     CHECK(r.engine.renderSettings().codec == "hevc");
 }
 
+TEST_CASE("G-4b render: draw distance, video backend, mux audio and encoder threads are one entry each and each undoes",
+          "[ui][edit][render][adr2467]") {
+    Rig r("render_g4b");
+    const app::RenderSettings was = r.engine.renderSettings();
+    const std::size_t base = r.entries();
+    CHECK(ed::clampEncoderThreads(-3) == 0);
+    CHECK(ed::clampEncoderThreads(99) == ed::kMaxEncoderThreads);
+    CHECK(ed::clampEncoderThreads(3.4) == 3);
+    // Every word the control offers is one the engine accepts (the render block validates on load).
+    for (const std::string& limits : ed::drawDistanceChoices()) {
+        CHECK_FALSE(ed::drawDistanceName(limits).empty());
+    }
+    CHECK(ed::videoBackendChoices() == std::vector<std::string>{"auto", "native", "ffmpeg"});
+
+    REQUIRE(r.patch(ed::renderDrawDistanceLabel("unlimited"), ed::renderFieldPatch("limits", was.limits, "unlimited")).ok);
+    REQUIRE(r.patch(ed::renderBackendLabel("ffmpeg"), ed::renderFieldPatch("backend", was.backend, "ffmpeg")).ok);
+    REQUIRE(r.patch(ed::renderMuxAudioLabel(!was.muxAudio), ed::renderFieldPatch("muxAudio", was.muxAudio, !was.muxAudio)).ok);
+    REQUIRE(r.patch(ed::renderEncoderThreadsLabel(3), ed::renderFieldPatch("encoderThreads", was.encoderThreads, 3)).ok);
+    CHECK(r.entries() == base + 4);
+    CHECK(r.engine.renderSettings().limits == "unlimited");
+    CHECK(r.engine.renderSettings().backend == "ffmpeg");
+    CHECK(r.engine.renderSettings().muxAudio == !was.muxAudio);
+    CHECK(r.engine.renderSettings().encoderThreads == 3);
+    CHECK(r.content().at("render").at("limits") == "unlimited");
+    CHECK(r.edits.history().undoLabel() == ed::renderEncoderThreadsLabel(3));
+    CHECK_FALSE(rawName(ed::renderEncoderThreadsLabel(3)));
+    CHECK_FALSE(rawName(ed::renderMuxAudioLabel(true)));
+
+    // A word the engine does not know is refused whole, and nothing is recorded.
+    const std::size_t after = r.entries();
+    CHECK_FALSE(r.patch("Render draw distance: far", ed::renderFieldPatch("limits", "unlimited", "far")).ok);
+    CHECK_FALSE(r.patch("Render video backend: x", ed::renderFieldPatch("backend", "ffmpeg", 7)).ok);
+    CHECK(r.entries() == after);
+
+    r.undo();
+    CHECK(r.engine.renderSettings().encoderThreads == was.encoderThreads);
+    r.undo();
+    CHECK(r.engine.renderSettings().muxAudio == was.muxAudio);
+    r.undo();
+    CHECK(r.engine.renderSettings().backend == was.backend);
+    r.undo();
+    CHECK(r.engine.renderSettings().limits == was.limits);
+}
+
 TEST_CASE("E-14 render: a stale value, a value the engine refuses and a show change nothing", "[ui][edit][render][live][adr2462]") {
     Rig r("render_refused");
     const std::size_t base = r.entries();
@@ -553,7 +597,8 @@ TEST_CASE("E-14 landing: the three dead ends are closed, and a section with no r
         CHECK(ed::landingFor(t, doc, "/effects/0").drawn);
         CHECK(ed::planGoTo(t).kind == ed::GoToPlan::Kind::SelectEnvironment);
     }
-    for (const char* pointer : {"/render/codec", "/render/quality", "/render/supersample", "/render/aovs"}) {
+    for (const char* pointer : {"/render/codec", "/render/quality", "/render/supersample", "/render/aovs", "/render/limits",
+                                "/render/backend", "/render/muxAudio", "/render/encoderThreads"}) {
         const ed::EditorTarget t = ed::editorFor("project", pointer);
         CHECK(t.workspace == ed::Workspace::Render);
         CHECK(t.editsNow);

@@ -624,6 +624,7 @@ private:
     // toggle is off -- which is the default, and which is why a render with the panel closed is
     // the same render it always was.
     void serviceRenderPreview();
+    void servicePreviewFrame();
     // ADR-764: the Director panel's preview stills, rendered from a scratch copy between frames.
     void serviceDirectorStills();
     // ADR-1025: keeps live Sonic input matched to this machine's settings (the remembered audio input and MIDI
@@ -697,6 +698,9 @@ private:
     // ADR-2165: the Render panel's RenderJob once Studio's host has started it (shared: the panel reads its last
     // progress and preview frame after the host is done with it). The job itself is the host's.
     std::shared_ptr<RenderJob> job_;
+    // An API render's RenderJob (render.start: the Render workspace's, the assistant's), held for its frame view only and
+    // dropped once the host has let the job go. Reset beside `job_` in the destructor.
+    std::shared_ptr<RenderJob> apiJob_;
     // ADR-2165: Studio's host -- over `engine_` -- with the GPU device and shaders the live renderer is built from,
     // the render jobs (panel, queue, --render, --queue, the assistant's render.*), and the show's GPU lock.
     StudioViewHost viewHost_{*this}; // ADR-2204; declared before host_, which points at it, so it outlives it
