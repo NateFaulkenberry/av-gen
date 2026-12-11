@@ -1214,3 +1214,19 @@ TEST_CASE("glossy SSR is a lever of the live ladder, kept at Ultra and High", "[
     CHECK(rendering::QualitySettings::forTier(rendering::QualityTier::High).glossySsr);
     CHECK_FALSE(rendering::QualitySettings::forTier(rendering::QualityTier::Preview).glossySsr);
 }
+
+TEST_CASE("the viewport's detail limits carry the live ladder's draw-distance lever every frame", "[interactive-resolution]") {
+    // ADR-2500: the application rebuilt the limits from the default each frame, so the CPU half of the lever held the
+    // ladder's value for one frame and 1.0 afterwards.
+    for (const bool lift : {false, true}) {
+        INFO("lift " << lift);
+        CHECK(app::viewportDetailLimits(lift, 0.75f).distanceScale == 0.75f);
+        CHECK(app::viewportDetailLimits(lift, 1.0f).distanceScale == 1.0f);
+    }
+    const scene::DetailLimits kept = app::viewportDetailLimits(false, 0.8f);
+    CHECK(kept.entityDistanceCull);
+    CHECK(kept.rigDistanceRate);
+    const scene::DetailLimits lifted = app::viewportDetailLimits(true, 0.8f);
+    CHECK_FALSE(lifted.entityDistanceCull);
+    CHECK_FALSE(lifted.rigDistanceRate);
+}

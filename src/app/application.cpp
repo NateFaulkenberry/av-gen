@@ -7930,8 +7930,10 @@ int Application::runLive() {
         // loading a project rebuilds the composition, and a policy applied once at the click would
         // be lost by the next scene the editor opened -- which is the same shape of defect as the
         // render settings the panel copied once at start-up.
-        engine_->setDetailLimits(liftViewportLimits_ ? scene::DetailLimits::unlimited()
-                                                      : scene::DetailLimits{});
+        // ADR-2500: carry the live ladder's draw-distance lever (the renderer holds the GPU half; the CPU half
+        // lives only in these limits, which this line used to reset to 1 on the frame after a rung change).
+        engine_->setDetailLimits(viewportDetailLimits(
+            liftViewportLimits_, renderer_ ? renderer_->qualitySettings().drawDistanceScale : 1.0f));
 
         // ADR-364: what the application is doing this frame, and therefore what the viewport is
         // allowed to cost. Computed here -- before the jobs are stepped -- so that the frame in

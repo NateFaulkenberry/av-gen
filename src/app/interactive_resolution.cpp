@@ -8,6 +8,12 @@
 
 namespace avgen::app {
 
+scene::DetailLimits viewportDetailLimits(bool liftLimits, float liveDrawDistanceScale) {
+    scene::DetailLimits limits = liftLimits ? scene::DetailLimits::unlimited() : scene::DetailLimits{};
+    limits.distanceScale = liveDrawDistanceScale;
+    return limits;
+}
+
 double liveFrameCapPeriodMs(bool enabled, double targetFps, double refreshHz) {
     if (!enabled || !(targetFps > 0.0)) {
         return 0.0;
