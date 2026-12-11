@@ -53,14 +53,6 @@ std::string_view cameraSubject(const CameraRig& rig) {
     return rig.followNode;
 }
 
-std::string_view shotSubject(const CameraDirection& direction, const CameraShot& shot) {
-    if (!shot.subject.empty()) {
-        return shot.subject;
-    }
-    const CameraRig* rig = direction.find(shot.camera);
-    return rig != nullptr ? cameraSubject(*rig) : std::string_view{};
-}
-
 std::vector<world::ShotSpan> authoredShotSpans(const CameraDirection& direction, const SubjectLocator& locate) {
     std::vector<world::ShotSpan> spans;
     if (direction.shots.empty()) {
@@ -97,9 +89,7 @@ std::vector<world::ShotSpan> authoredShotSpans(const CameraDirection& direction,
         s.end = b;
         s.shot = shot;
         s.camera = shot != nullptr ? shot->camera : fallback;
-        if (shot != nullptr) {
-            s.subject = std::string(shotSubject(direction, *shot));
-        } else if (const CameraRig* rig = direction.find(fallback)) {
+        if (const CameraRig* rig = direction.find(s.camera)) {
             s.subject = std::string(cameraSubject(*rig));
         }
         segments.push_back(std::move(s));

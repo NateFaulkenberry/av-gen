@@ -136,11 +136,6 @@ public:
     // "go to camera" lands wherever navigation lands and cannot become a second way to write the
     // film's camera by accident.
     std::function<void(glm::vec3 /*eye*/, glm::vec3 /*target*/)> onMoveViewport;
-    // The camera lock (viewport brief §7). Read and written by the Cameras panel; owned by the
-    // application, because what it guards is the application's `releaseDirectedCamera`.
-    bool* cameraLocked = nullptr;
-    // Whether this project's camera is baked at all -- there is nothing to lock when it is not.
-    bool cameraDirected = false;
     std::function<void()> onOpenAudio;
     std::function<void()> onOpenScene;
     std::function<void()> onOpenEnvironment;

@@ -168,9 +168,8 @@ per frame, so a seeked second is still a function of the second (ADR-091). See A
 - **Expressive** — ...and the director also reads the section's own energy and density, so a loud
   section gets more coverage than a quiet one carrying the same intent.
 
-The panel's *Director freedom* is a **ceiling**, not a setting: the effective autonomy of a section
-is the lesser of it and the section's own. Lowering it can always be trusted to make the film more
-faithful to what was authored.
+*Song freedom* (Edit > Camera > Direction) is the one freedom control, for the whole film. A section
+of a song plan carries no freedom of its own.
 
 **It uses the multi-camera system; it does not replace it.** Song Mode *authors*
 `scene::CameraShot`s on the composition's existing shot track, exactly as a person does in the

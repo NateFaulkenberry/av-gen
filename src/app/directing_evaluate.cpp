@@ -157,10 +157,11 @@ json shotsDocument(const scene::CameraDirection& direction) {
                  {"start", s.startSeconds},
                  {"end", s.endSeconds},
                  {"label", s.label.empty() && rig != nullptr ? rig->name : s.label}};
-        // ADR-947: the one rule for who a shot is about -- its own "Focuses on", else the camera's
-        // aim node, else its follow node -- shared with the effects that gate on the cut.
-        if (const std::string_view subject = scene::shotSubject(direction, s); !subject.empty()) {
-            one["subject"] = std::string(subject);
+        // Who a shot is about: its camera's aim node, else its follow node -- the rule the effects that gate on the cut use.
+        if (rig != nullptr) {
+            if (const std::string_view subject = scene::cameraSubject(*rig); !subject.empty()) {
+                one["subject"] = std::string(subject);
+            }
         }
         shots.push_back(std::move(one));
     }

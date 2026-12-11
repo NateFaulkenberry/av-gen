@@ -4296,7 +4296,6 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             pose.target = target;
             setViewportPose(pose);
         };
-        panel_->cameraLocked = &cameraLocked_;
         panel_->onOpenAudio = dialog(platform::Window::DialogKind::Audio);
         panel_->sequence.onOpenAudio = panel_->onOpenAudio;
         panel_->onOpenScene = dialog(platform::Window::DialogKind::Scene);
@@ -5998,13 +5997,13 @@ void Application::ensureFreeCamera(bool deliberate) {
     // decides whether the refusal is worth making at all. On the Tree of Life -- 0 camera tracks, 0
     // aim-follow entries, 0 shot spans -- there is nothing to defend and the answer is yes either way.
     if (cameraDirection_.directed &&
-        !ui::viewportMayReleaseDirector(true, cameraLocked_, deliberate,
+        !ui::viewportMayReleaseDirector(true, deliberate,
                                         directedCameraBakeSize(*engine_) > 0)) {
         if (panel_ != nullptr) {
             panel_->setStatus("this frame is the film's and its cut is baked. Switch the canvas to "
-                              "the editor viewpoint to fly without touching it, or unlock in the "
-                              "Cameras panel to take the camera (the cut is kept; Resume Director "
-                              "puts it back).");
+                              "the editor viewpoint to fly without touching it, or choose "
+                              "Camera > Disable Auto-director to take the camera (the cut is kept; "
+                              "Resume Director puts it back).");
         }
         if (!cameraLockAnnounced_) {
             cameraLockAnnounced_ = true;
@@ -7786,10 +7785,6 @@ int Application::runLive() {
                         }
                     }
                 }
-                // Whether there is a baked cut to protect, refreshed each frame: the Auto-director can
-                // be enabled or stood down while the panel is open, and a lock offered for a cut that
-                // no longer exists is a control that guards nothing.
-                panel_->cameraDirected = cameraDirection_.directed;
                 // ADR-440. Before the panels rather than after, so the title and the menus agree with
                 // the modal about whether there is anything to lose, and so the widget-activity signal
                 // it reads is the previous frame's -- the window it is asking about.

@@ -289,35 +289,10 @@ TEST_CASE("The film-wide Expressive ceiling reaches a plan derived from the sect
     timeline.durationSeconds = 60.0;
     timeline.renumber();
 
-    // A cue-derived section states no autonomy of its own, so it must not impose one: the effective
-    // autonomy is `min(section, film)` and a section with no opinion has to sit at the top of the
-    // range or the film-wide control can never reach it. This used to be `Guided` by default and
-    // the assertion below failed -- silently, since a clamped ceiling looks exactly like a director
-    // that read the measurements and was unimpressed.
-    CHECK(planFor(timeline).sections.front().autonomy == app::Autonomy::Expressive);
-
     const auto guided = direct(timeline, app::Autonomy::Guided);
     const auto expressive = direct(timeline, app::Autonomy::Expressive);
     CHECK(expressive.sequence.shots.size() > guided.sequence.shots.size());
 
     // And the ceiling still only ever reduces: Locked is one shot whatever the section measured.
     CHECK(direct(timeline, app::Autonomy::Locked).sequence.shots.size() == 1);
-}
-
-TEST_CASE("A measurement-derived plan also lets the Expressive ceiling through",
-          "[song][director][sections][adr225]") {
-    // `songPlanFromMeasurements` is the other derivation, for a project with a detection and no
-    // film. It hard-coded `Guided` for the same reason and with the same effect.
-    analysis::SongStructure structure;
-    analysis::SongSection s;
-    s.startSeconds = 0.0;
-    s.endSeconds = 60.0;
-    s.energy = 1.0f;
-    s.density = 1.0f;
-    structure.sections.push_back(s);
-    structure.durationSeconds = 60.0;
-
-    const app::SongPlan plan = app::songPlanFromMeasurements(structure);
-    REQUIRE(plan.sections.size() == 1);
-    CHECK(plan.sections.front().autonomy == app::Autonomy::Expressive);
 }

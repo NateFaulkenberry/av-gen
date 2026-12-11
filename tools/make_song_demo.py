@@ -127,10 +127,6 @@ def song_plan():
             "energy": energy,
             "density": density,
             "transition": transition,
-            # Guided by default, which is what a first-pass music video wants: the intent is
-            # respected and the execution is the director's. The film-wide ceiling in
-            # `autoDirector.autonomy` is what lets a person turn the whole thing down to Locked.
-            "autonomy": "guided",
             "occurrence": occurrence,
         })
     return {"name": "glowmere-song", "sections": sections}
@@ -168,9 +164,9 @@ def main() -> None:
     project["songPlan"] = song_plan()
     project["autoDirector"] = {
         "mode": "song",
-        # The most freedom any section gets. Every section here asks for `guided`, so this is the
-        # control a person would reach for to make the film more faithful, not less.
-        "autonomy": "expressive",
+        # How much freedom the director has, for the whole film. Guided is what a first-pass music video wants:
+        # the intent is respected and the execution is the director's.
+        "autonomy": "guided",
         "minShot": 1.6,
         "minBuildShot": 1.0,
         "maxShot": 5.0,

@@ -19568,7 +19568,6 @@
   "songPlan": {
     "sections": [
       {
-        "autonomy": "expressive",
         "density": 0.0,
         "end": 30.496,
         "energy": 0.0803583562374115,
@@ -19587,7 +19586,6 @@
         "transition": 0.0
       },
       {
-        "autonomy": "guided",
         "density": 0.0,
         "end": 45.25866666666667,
         "energy": 0.06133938208222389,
@@ -19606,7 +19604,6 @@
         "transition": 0.019018974155187607
       },
       {
-        "autonomy": "guided",
         "density": 0.0,
         "end": 60.032,
         "energy": 0.18382732570171356,
@@ -19625,7 +19622,6 @@
         "transition": 0.12248794734477997
       },
       {
-        "autonomy": "guided",
         "density": 0.0,
         "end": 89.568,
         "energy": 0.1102084144949913,
@@ -19644,7 +19640,6 @@
         "transition": 0.07361891120672226
       },
       {
-        "autonomy": "guided",
         "density": 0.0,
         "end": 132.49066666666667,
         "energy": 0.11635852605104446,
@@ -19663,7 +19658,6 @@
         "transition": 0.006150111556053162
       },
       {
-        "autonomy": "guided",
         "density": 0.0,
         "end": 151.41333333333333,
         "energy": 0.10446064919233322,
@@ -19682,7 +19676,6 @@
         "transition": 0.011897876858711243
       },
       {
-        "autonomy": "guided",
         "density": 0.0,
         "end": 163.41333333333333,
         "energy": 0.0,
@@ -19701,7 +19694,6 @@
         "transition": 0.10446064919233322
       },
       {
-        "autonomy": "guided",
         "density": 0.0,
         "end": 175.88266666666667,
         "energy": 1.0,
@@ -19720,7 +19712,6 @@
         "transition": 1.0
       },
       {
-        "autonomy": "guided",
         "density": 0.0,
         "end": 207.25333333333333,
         "energy": 0.3096872866153717,
@@ -19739,7 +19730,6 @@
         "transition": 0.6903127431869507
       },
       {
-        "autonomy": "guided",
         "density": 0.0,
         "end": 226.29333333333332,
         "energy": 0.31981945037841797,

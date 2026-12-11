@@ -3152,32 +3152,6 @@ void ControlPanel::drawCameras(app::Engine& engine) {
         ImGui::Text("-- blending %.0f%%", static_cast<double>(active.blend) * 100.0);
     }
 
-    // The lock (viewport brief §7). It was written as a guard on data loss: dragging the viewport
-    // used to stand the director down and discard the whole baked cut, and the next Save wrote the
-    // loss. Since ADR-582 standing the director down parks the cut instead, so nothing is lost
-    // either way; what the lock still prevents is an incidental drag taking the film's camera away
-    // from the director at all.
-    //
-    // Shown only when there is something to protect, so an undirected project is not asked to think
-    // about a lock that guards nothing.
-    if (cameraDirected && cameraLocked != nullptr) {
-        ImGui::Separator();
-        bool locked = *cameraLocked;
-        if (ImGui::Checkbox("Lock camera (this project's cut is baked)", &locked)) {
-            *cameraLocked = locked;
-        }
-        if (locked) {
-            ImGui::TextColored(ImVec4(0.62f, 0.66f, 0.72f, 1.0f),
-                               "  The film's camera cannot be moved by hand. Navigating the canvas\n"
-                               "  never could change the cut anyway -- the editor's viewpoint is\n"
-                               "  not the film's camera (ADR-391).");
-        } else {
-            ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.4f, 1.0f),
-                               "  Unlocked: moving the viewport camera takes the camera from the\n"
-                               "  director. Its cut is kept -- world effects still follow it -- and\n"
-                               "  Resume Director (Auto-director panel) puts it back.");
-        }
-    }
     ImGui::Separator();
 
     if (ImGui::Button("+ Camera")) {
@@ -3421,40 +3395,6 @@ void ControlPanel::drawCameras(app::Engine& engine) {
                                   "shot's start -- the two lists are different things.",
                                   shot.startSeconds);
             }
-            // "Focuses on": the shot's own subject, or the camera's (aim, else follow) in brackets.
-            {
-                const scene::CameraRig* rig = direction.find(shot.camera);
-                const std::string cameraSubject = rig != nullptr ? std::string(scene::cameraSubject(*rig)) : std::string();
-                const std::string preview =
-                    !shot.subject.empty() ? "focuses on " + shot.subject
-                    : !cameraSubject.empty() ? "focuses on " + cameraSubject + " (camera)"
-                                             : std::string("focuses on nothing");
-                ImGui::Indent();
-                ImGui::SetNextItemWidth(220.0f);
-                if (ImGui::BeginCombo("##focus", preview.c_str())) {
-                    const std::string follow = cameraSubject.empty() ? std::string("the camera's subject (none)")
-                                                                     : "the camera's subject (" + cameraSubject + ")";
-                    if (ImGui::Selectable(follow.c_str(), shot.subject.empty())) {
-                        direction.shots[i].subject.clear();
-                        changed = true;
-                        editLabel = "Focus shot on its camera's subject";
-                    }
-                    for (const std::string& name : focusNames) {
-                        if (ImGui::Selectable(name.c_str(), shot.subject == name)) {
-                            direction.shots[i].subject = name;
-                            changed = true;
-                            editLabel = "Focus shot on " + name;
-                        }
-                    }
-                    ImGui::EndCombo();
-                }
-                if (ImGui::IsItemHovered()) {
-                    tooltip("Which hero this shot is about. A Hero Pulse on that hero fires while the shot\n"
-                            "is live, and a Travel Beam sweeps toward it at the cut. Left on 'the camera's\n"
-                            "subject', it is what the camera aims at, else what it follows.");
-                }
-                ImGui::Unindent();
-            }
             ImGui::SameLine();
             if (ImGui::SmallButton("x")) {
                 // **The sequencer shot goes too.** A camera shot says which camera is live over a
@@ -3687,35 +3627,6 @@ void ControlPanel::drawSongDirector(app::Engine& engine, app::AutoDirectorSettin
         for (std::size_t i = 0; i < plan->sections.size(); ++i) {
             const app::SongPlanSection& section = plan->sections[i];
             ImGui::PushID(static_cast<int>(i));
-            // The combo first and the description after it, rather than the description with the
-            // combo pushed to the right margin. The second reads better on paper and does not
-            // survive a long intent name: `SameLine(avail - 96)` draws the combo *over* text that
-            // is still running, and "Slow Environmental Exploration" put four characters of itself
-            // on the far side of the dropdown. Seen in a `--capture-ui` screenshot, which is the
-            // only way this kind of defect is ever seen.
-            ImGui::SetNextItemWidth(92.0f);
-            int rowAutonomy = static_cast<int>(section.autonomy);
-            const char* names[] = {app::autonomyName(app::Autonomy::Locked),
-                                   app::autonomyName(app::Autonomy::Guided),
-                                   app::autonomyName(app::Autonomy::Expressive)};
-            // **Disabled when the film is the source, because there is nowhere to put the answer.**
-            //
-            // This combo writes to `engine.songPlan()`, and a project with a section timeline is no
-            // longer cut from `engine.songPlan()` at all -- so every click landed on an object the
-            // director does not read. `song::Section` carries a type and a treatment and no
-            // autonomy: per-section freedom is not a thing the film can currently hold, and a
-            // control that cannot be kept is not a control (ADR-225). Shown rather than removed so
-            // that the film-wide radio above it still reads as the thing that governs.
-            ImGui::BeginDisabled(fromFilm);
-            const bool retyped = ImGui::Combo("##autonomy", &rowAutonomy, names, IM_ARRAYSIZE(names));
-            ImGui::EndDisabled();
-            if (fromFilm && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                tooltip(
-                    "These sections come from the Sequencer, and a section there does not carry a\n"
-                    "freedom of its own -- only a type and a treatment. Use Director freedom above,\n"
-                    "which applies to the whole film.");
-            }
-            ImGui::SameLine();
             // ADR-921: what the last cut made of this section, beside it -- "6 shots, 1.8-3.7 s,
             // rising" -- so the pacing a person sees in the film has a row it belongs to.
             const std::string lastCut = i < songCut.size() ? "  [" + songCut[i] + "]" : std::string();
@@ -3742,24 +3653,6 @@ void ControlPanel::drawSongDirector(app::Engine& engine, app::AutoDirectorSettin
                                   static_cast<double>(section.energy) * 100.0,
                                   static_cast<double>(section.density) * 100.0,
                                   section.occurrence + 1);
-            }
-            if (retyped) {
-                // The first edit to a derived plan makes it this project's own. Anything else would
-                // be a control whose value is thrown away on the next frame, which ADR-225 calls a
-                // setting nobody keeps.
-                if (engine.songPlan().empty()) {
-                    engine.songPlan() = *plan;
-                }
-                if (i < engine.songPlan().sections.size()) {
-                    engine.songPlan().sections[i].autonomy =
-                        static_cast<app::Autonomy>(rowAutonomy);
-                    // Only while the director steers: a parked cut is replaced by an explicit
-                    // Enable, never by editing a control (ADR-582).
-                    if (onDirectCamera && engine.timeline().isAutomated("camera/position") &&
-                        !engine.directorParked()) {
-                        onDirectCamera();
-                    }
-                }
             }
             ImGui::PopID();
         }
