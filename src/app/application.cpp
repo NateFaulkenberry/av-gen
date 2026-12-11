@@ -47,7 +47,7 @@
 #include "core/interaction_latency.hpp"
 #include "core/phase2_probe.hpp" // TEMPORARY: ui-responsiveness phase 2
 #include "gpu/context.hpp"
-#include "gpu/blank_capture.hpp"
+#include "gpu/blank_frame.hpp"
 #include "gpu/readback.hpp"
 #include "gpu/surface.hpp"
 #include "gpu/shader_library.hpp"

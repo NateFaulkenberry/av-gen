@@ -1,5 +1,5 @@
 // A capture that read back nothing must be called blank (ADR-2463).
-#include "gpu/blank_capture.hpp"
+#include "gpu/blank_frame.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
