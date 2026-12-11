@@ -92,6 +92,7 @@ Result<std::shared_ptr<const rendering::TracedFrame>> HybridFrameTracer::trace(c
     samplesDone_.store(0, std::memory_order_relaxed);
     setStage(stageName(pathtrace::TraceJobState::BuildingScene));
     const pathtrace::Snapshot snapshot = pathtrace::buildSnapshot(engine.scene(), nullptr, seconds, snapshotOptions_);
+    const double snapshotSeconds = secondsSince(t0);
     bool first = false;
     {
         std::lock_guard lock(mutex_);
@@ -137,9 +138,17 @@ Result<std::shared_ptr<const rendering::TracedFrame>> HybridFrameTracer::trace(c
         traceSeconds_ += traced;
         denoiseSeconds_ += denoiseSeconds;
     }
-    log::info("hybrid: t={:.4f}s traced in {:.2f}s (bvh {:.0f} ms, render {:.0f} ms, denoise {:.0f} ms)", seconds,
-              traced, tracer_.stats().buildSeconds * 1000.0, tracer_.stats().renderSeconds * 1000.0,
+    const pathtrace::TraceStats& st = tracer_.stats();
+    log::info("hybrid: t={:.4f}s traced in {:.2f}s (snapshot {:.0f} ms, bvh {:.0f} ms, render {:.0f} ms, denoise {:.0f} ms)",
+              seconds, traced, snapshotSeconds * 1000.0, st.buildSeconds * 1000.0, st.renderSeconds * 1000.0,
               denoiseSeconds * 1000.0);
+    // ADR-2343: what the frame cost in rays and what the acceleration update rebuilt, for the evaluation's tables.
+    log::info("hybrid: rays primary {}, shadow {}; bvh objects {} (built {}), triangles built {} reused {}, "
+              "instances {} (moved {}), top level {}; embree memory held {:.1f} MB, peak {:.1f} MB",
+              st.primaryRays, st.shadowRays, st.bvh.objects, st.bvh.objectsBuilt, st.bvh.trianglesBuilt,
+              st.bvh.trianglesReused, st.bvh.topLevelInstances, st.bvh.transformsChanged,
+              st.bvh.topLevelBuilt ? "rebuilt" : "kept", static_cast<double>(st.bvh.heldBytes) / 1.0e6,
+              static_cast<double>(st.bvh.peakBytes) / 1.0e6);
     return frame;
 }
 

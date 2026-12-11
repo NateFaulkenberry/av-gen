@@ -233,7 +233,10 @@ TEST_CASE("a running job does not block the thread that started it", "[unit][pat
     int turns = 0;
     volatile double busy = 0.0;
     bool sawRendering = false;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    // The deadline only stops a hung job. It is generous because the job's PREPARING phase (scene load, BVH build)
+    // is slow on a loaded machine, and a 20 s limit was spent entirely there in a sharded run: the loop then left
+    // without ever seeing Rendering. The proof is the state and the turn count, never the wall clock.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(180);
     while (!job.done() && std::chrono::steady_clock::now() < deadline) {
         const auto p = job.progress();   // must never block
         if (p.state == pathtrace::TraceJobState::Rendering) sawRendering = true;
