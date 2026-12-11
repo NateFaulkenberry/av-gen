@@ -260,6 +260,9 @@ TEST_CASE("multichannel: through the engine, live sources publish stem.<key>.*; 
     auto backend = std::make_unique<SyntheticCapture>(cfg);
     SyntheticCapture* device = backend.get();
     REQUIRE(engine.useAudioInputBackend(std::move(backend)).has_value());
+    audio::AudioInput* device_input = engine.audioInput();
+    REQUIRE(device_input != nullptr);
+    REQUIRE(engine.channelAnalysis() != nullptr);
     const auto active = *engine.signals().find("stem.drums.active");
     const auto level = *engine.signals().find("stem.drums.level");
     const auto ghost = *engine.signals().find("stem.ghost.active");
@@ -276,6 +279,27 @@ TEST_CASE("multichannel: through the engine, live sources publish stem.<key>.*; 
         sawActive |= engine.signals().value(active) == 1.0f;
         REQUIRE(engine.signals().value(ghost) == 0.0f); // channel 12 does not exist on an 8-channel device
     }
+    // Everything pumped is analysed before the device goes quiet. The analysis runs on its own thread: on a loaded
+    // machine it can still be working through the last blocks after the loop, and a hop it publishes during the stall
+    // below is a fresh frame, which keeps the source active. Wait on the work, not on the clock.
+    const auto drained = [&] {
+        for (std::size_t c = 0; c < 2; ++c) {
+            if (device_input->sourceStream(c) == nullptr || device_input->sourceStream(c)->available() != 0) {
+                return false;
+            }
+        }
+        return true;
+    };
+    std::uint64_t lastHops = ~std::uint64_t{0};
+    int stable = 0;
+    for (int spin = 0; spin < 20000 && stable < 5; ++spin) { // up to ~20 s; settled = streams empty, hops unchanged
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        const std::uint64_t hops = engine.channelAnalysis()->hopsProduced();
+        stable = (drained() && hops == lastHops) ? stable + 1 : 0;
+        lastHops = hops;
+    }
+    REQUIRE(stable >= 5);
+    frame(); // acquires the last published hop, so the stale window below starts from it
     CHECK(sawActive);
     CHECK(engine.signals().value(level) > 0.0f);
     CHECK(engine.inputSourceActive(0));
@@ -286,7 +310,9 @@ TEST_CASE("multichannel: through the engine, live sources publish stem.<key>.*; 
     CHECK(engine.signals().value(active) == 0.0f);
     CHECK(engine.signals().value(level) == 0.0f);
     // Delivering again brings it back; a disconnect takes it away at once.
-    for (int i = 0; i < 10; ++i) {
+    // The analysis thread decides when the first new hop lands, so pump and step frames until it has (bounded), not for a
+    // fixed ten frames.
+    for (int i = 0; i < 5000 && engine.signals().value(active) != 1.0f; ++i) {
         device->pump(6);
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
         frame();
