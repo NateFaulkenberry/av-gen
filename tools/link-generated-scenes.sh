@@ -31,7 +31,10 @@ set -euo pipefail
 
 # The primary checkout is git's first worktree, not this script's folder: the script is run from a worktree as often
 # as from the primary (it was first run that way, and called the worktree primary).
-primary="$(git -C "$(dirname "${BASH_SOURCE[0]}")" worktree list --porcelain | awk '/^worktree /{print $2; exit}')"
+# awk must read ALL of git's output: an early `exit` closes the pipe, git gets SIGPIPE on a long worktree list, and
+# pipefail then ends the whole script silently with status 141 (it did, mid-run, leaving scenes unlinked).
+primary="$(git -C "$(dirname "${BASH_SOURCE[0]}")" worktree list --porcelain | awk '/^worktree / && !done {print $2; done = 1}')"
+[[ -n "$primary" && -d "$primary" ]] || { echo "link-generated-scenes: cannot find the primary checkout (git worktree list gave '$primary')" >&2; exit 1; }
 cache="${AVGEN_GENERATED_CACHE:-$HOME/Library/Caches/avgen/generated-scenes}"
 ALLOWED_EXT="json txt csv md"
 PROTECTED="assets/aliens musicians _thirdparty treeisle imported"

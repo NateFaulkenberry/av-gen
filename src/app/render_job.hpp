@@ -1,5 +1,7 @@
 #pragma once
 
+#include "app/gpu_time_watch.hpp"
+
 // An offline render (milestone 1.0, ADR-020): a dedicated Offline engine (fixed-step clock,
 // precomputed analysis) drives a SceneRenderer into an offscreen target; every frame is read
 // back through a gpu::ReadbackRing (the copy rides in the frame's command buffer and the render
@@ -270,7 +272,14 @@ private:
     // True when the frame was encoded; false when the frame hook said Pending (the frame is held for the next step).
     [[nodiscard]] Result<bool> renderOne();
     FrameHook frameHook_;
-    std::optional<FrameTime> heldFrame_; // ADR-2341: the frame a Pending hook holds, re-offered on the next step
+    std::optional<FrameTime> heldFrame_;
+    // ADR-2343: the GPU's per-frame time from the renderer's timestamp timeline, for the completion log.
+    void sampleGpuTime();
+    bool gpuBaselined_ = false;
+    std::uint64_t gpuFramesSeen_ = 0;
+    std::uint64_t gpuFramesTimed_ = 0;
+    double gpuMsSum_ = 0.0;
+    double gpuMsMax_ = 0.0; // ADR-2341: the frame a Pending hook holds, re-offered on the next step
     // ADR-1932: the temporal history's pre-roll -- the frames before the range that the ring reads, rendered on the
     // real renderer and discarded, so a render of a range draws its first frame with the history a play-through had.
     [[nodiscard]] Result<std::uint32_t> temporalPreRoll();
@@ -374,6 +383,12 @@ private:
     double encoderWaitSeconds_ = 0.0; // render thread blocked on a full encoder queue
     std::uint64_t sequenceHash_ = 14695981039346656037ull;
     std::uint64_t lastHash_ = 0;
+    GpuTimeWatch gpuWatch_;           // ADR-2445: each frame's GPU time, to tell a GPU failure from a cut to black
+    std::uint64_t timingsSeen_ = 0;   // the timeline's completed-frame count at the last reading
+    std::uint64_t timingsPaired_ = 0; // readings given to frames so far, in submission order
+    std::uint64_t errorsSeen_ = 0;    // the device's error count after the last frame
+    void sampleGpuTimes();
+    std::uint64_t blackFrames_ = 0; // ADR-2445: frames read back entirely black (a failure when all of them are, or after a lit one)
     float lastMeanSample_ = 0.0f; // ADR-2421: a coarse mean of the last frame written, to catch a silent black frame
     std::vector<std::uint64_t> frameHashes_;
     // ADR-320. `previewScratch_` is where the copy is built, outside the lock and reusing last

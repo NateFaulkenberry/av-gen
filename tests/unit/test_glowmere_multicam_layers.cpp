@@ -49,6 +49,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include "support/scratch_world.hpp"
 #include <set>
 #include <string>
 #include <system_error>
@@ -132,7 +133,10 @@ std::map<std::string, LayerTrack> playLayers(double seconds, const json& patch =
             }
         }
     }
-    const fs::path scratch = worldDir() / fmt::format("_probe-layers-{}.scene.json", tag);
+    // The scratch scene goes in a private shadow of examples/world (tests/support/scratch_world.hpp), never into
+    // examples/ itself: other processes enumerate that folder (the D5 sweep) and a scratch file there is visible to them.
+    avgen::testsupport::ScratchWorld shadow(AVGEN_SOURCE_DIR);
+    const fs::path scratch = shadow.worldDir() / fmt::format("_probe-layers-{}.scene.json", tag);
     {
         std::ofstream out(scratch);
         REQUIRE(out.good());
@@ -146,7 +150,7 @@ std::map<std::string, LayerTrack> playLayers(double seconds, const json& patch =
         }
     } remove{scratch};
 
-    assets::AssetRegistry registry(worldDir());
+    assets::AssetRegistry registry(shadow.worldDir());
     params::ParameterSet params;
     params::Modulator modulator;
     signals::SignalBus bus;

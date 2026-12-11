@@ -9,10 +9,8 @@
 // traced frame to the job's renderer (ADR-2254), which then draws everything else around it and writes the frame
 // through the existing writers (PNG, EXR, video). So the trace and the raster see one instant of one scene.
 //
-// The machine's GPU lock (tools/gpu-lock.sh's protocol, api::GpuLock) is held only while the GPU works: the device,
-// the pipelines and the warm-up, then each frame's raster. Before each trace the job's GPU work is settled and the
-// lock released; the minutes of tracing hold nothing. Run under tools/gpu-lock.sh the lock is the wrapper's, and is
-// held throughout.
+// The machine's GPU lock (tools/gpu-lock.sh's protocol, api::GpuLock) is held for the whole run, the CPU traces
+// included (ADR-2342, as an API hybrid job holds it, ADR-2341). Run under tools/gpu-lock.sh the lock is the wrapper's.
 //
 // Runs before the Application, like --pathtrace: no window, one project load.
 

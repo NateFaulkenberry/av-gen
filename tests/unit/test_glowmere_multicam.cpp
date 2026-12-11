@@ -53,6 +53,7 @@
 #include <map>
 #include <set>
 #include <memory>
+#include "support/scratch_world.hpp"
 #include <string>
 #include <utility>
 #include <vector>
@@ -464,8 +465,11 @@ std::map<std::string, Track> play(double seconds, std::uint32_t seedShift, doubl
     // Through a file, and in the film's own directory, because the scene names two entity
     // profiles and an environment by relative path and `fromJson` has no base to resolve them
     // against -- the first cut of this used it and died on `../entities/craft-lights.profile.json`.
+    // The scratch scene goes in a private shadow of examples/world (tests/support/scratch_world.hpp), never into
+    // examples/ itself: other processes enumerate that folder (the D5 sweep) and a scratch file there is visible to them.
+    avgen::testsupport::ScratchWorld shadow(AVGEN_SOURCE_DIR);
     const fs::path scratch =
-        worldDir() / fmt::format("_probe-cast-{}.scene.json", seedShift);
+        shadow.worldDir() / fmt::format("_probe-cast-{}.scene.json", seedShift);
     {
         std::ofstream out(scratch);
         REQUIRE(out.good());
@@ -476,7 +480,7 @@ std::map<std::string, Track> play(double seconds, std::uint32_t seedShift, doubl
         ~Remove() { std::error_code ec; fs::remove(p, ec); }
     } remove{scratch};
 
-    assets::AssetRegistry registry(worldDir());
+    assets::AssetRegistry registry(shadow.worldDir());
     params::ParameterSet params;
     params::Modulator modulator;
     signals::SignalBus bus;
