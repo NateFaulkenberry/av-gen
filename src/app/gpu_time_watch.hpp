@@ -18,6 +18,10 @@ class GpuTimeWatch {
 public:
     static constexpr std::size_t kWindow = 5;
     static constexpr double kCollapseFraction = 0.5;
+    // A cheap frame's time is noise (a 96x54 test frame costs under a millisecond and varies by multiples between
+    // frames), so a collapse is evidence only against a baseline that is itself heavy: the failures this guards are
+    // frames of hundreds of milliseconds (Neon Dreams: about 480 ms) that came back at 180-210.
+    static constexpr double kMinBaselineMs = 100.0;
 
     // a frame's GPU time, in ms; negative = unavailable (ignored)
     void record(std::uint64_t frame, double ms) {
@@ -37,8 +41,8 @@ public:
             }
         }
     }
-    // true only when `frame`'s time is known, a baseline of at least 3 lit frames exists, and the time is under half its
-    // median; with no time or too little history there is no evidence, and the answer is false
+    // true only when `frame`'s time is known, a baseline of at least 3 lit frames exists with a median of at least
+    // kMinBaselineMs, and the time is under half that median; with no time or too little history there is no evidence, and the answer is false
     [[nodiscard]] bool collapsed(std::uint64_t frame) const {
         const auto it = times_.find(frame);
         if (it == times_.end() || baseline_.size() < 3) {
@@ -47,7 +51,7 @@ public:
         std::vector<double> sorted(baseline_.begin(), baseline_.end());
         std::sort(sorted.begin(), sorted.end());
         const double median = sorted[sorted.size() / 2];
-        return it->second < kCollapseFraction * median;
+        return median >= kMinBaselineMs && it->second < kCollapseFraction * median;
     }
     [[nodiscard]] double medianBaseline() const {
         if (baseline_.empty()) {

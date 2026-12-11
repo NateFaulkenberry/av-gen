@@ -48,3 +48,13 @@ TEST_CASE("a GPU time collapse is evidence only against a baseline of lit frames
     w.record(8, -1.0);            // unavailable timestamps are ignored
     CHECK_FALSE(w.collapsed(8));
 }
+
+TEST_CASE("a collapse in cheap frames is noise, not evidence", "[blank-frame][adr2445]") {
+    app::GpuTimeWatch w;
+    for (std::uint64_t f = 1; f <= 5; ++f) {
+        w.record(f, 5.0); // a toy-sized frame: milliseconds
+        w.noteLit(f);
+    }
+    w.record(6, 1.0); // a fifth of the median, but a cut to black on a cheap frame looks exactly like this
+    CHECK_FALSE(w.collapsed(6));
+}
