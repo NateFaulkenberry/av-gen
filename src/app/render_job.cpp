@@ -7,6 +7,7 @@
 #include "assets/exr.hpp"
 #include "assets/image.hpp"
 #include "core/log.hpp"
+#include "gpu/blank_frame.hpp"
 #include "gpu/context.hpp"
 #include "gpu/readback.hpp"
 #include "rendering/debug_visualizer.hpp"
@@ -1456,9 +1457,21 @@ void RenderJob::handleFrame(gpu::ReadbackRing::Frame frame) {
             for (std::size_t i = 0; i + 3 < d.size(); i += 4 * 61) take(static_cast<float>(std::max({d[i], d[i + 1], d[i + 2]})) / 255.0f);
         }
         const float mean = n > 0 ? sum / static_cast<float>(n) : 0.0f;
-        if (n > 0 && peak <= 0.0f && lastMeanSample_ > 0.02f) {
-            log::error("render frame {}: the frame is entirely black after a lit one (previous mean {:.3f}); a pass wrote nothing and no GPU error was raised",
-                       frame.index, static_cast<double>(lastMeanSample_));
+        // the coarse sample says black: confirm over every pixel before a render is failed on it
+        const bool black = n > 0 && peak <= 0.0f &&
+                           (frame.format == gpu::ReadbackRing::Format::Rgba16Float
+                                ? gpu::isBlackFrame(frame.imageF.width, frame.imageF.height, frame.imageF.rgba)
+                                : gpu::isBlackFrame(frame.image.width, frame.image.height, frame.image.rgba));
+        if (black) {
+            ++blackFrames_;
+            if (lastMeanSample_ > 0.02f) {
+                log::error("render frame {}: the frame is entirely black after a lit one (previous mean {:.3f}); a pass wrote nothing and no GPU error was raised",
+                           frame.index, static_cast<double>(lastMeanSample_));
+                // ADR-2445: a frame the GPU only partly ran reads back black with exit 0 (Neon Dreams, 2026-12-10); the
+                // render fails and names the frame rather than hand over a sequence with a hole in it
+                fail(fmt::format("frame {} is entirely black straight after a lit one: the GPU did not draw it "
+                                 "(a pass wrote nothing and no GPU error was raised)", frame.index));
+            }
         }
         lastMeanSample_ = mean;
     }
@@ -1723,6 +1736,10 @@ Result<void> RenderJob::finish() {
         if (auto r = video_->finish(); !r) {
             fail("video: " + r.error().message);
         }
+    }
+    // ADR-2445: every frame black is a render the GPU did not do (the first frames of a run that the watchdog ended)
+    if (readBack_ > 0 && blackFrames_ == readBack_) {
+        fail(fmt::format("every one of the {} frame(s) is entirely black: the GPU did not draw them", readBack_));
     }
     done_ = true;
     std::string error;

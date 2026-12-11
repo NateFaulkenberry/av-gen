@@ -1,6 +1,8 @@
 // ADR-2200: the Draft view on a live renderer. Every heavy feature declares a treatment (A7b), Full is exactly the
 // renderer that never heard of Draft (A6a), and Draft's ceilings only ever lower what was asked for.
 
+#include "app/engine.hpp"
+#include "app/render_job.hpp"
 #include "core/log.hpp"
 #include "gpu/context.hpp"
 #include "gpu/pipeline_compile.hpp"
@@ -738,4 +740,39 @@ TEST_CASE("an offline march is cut finer than a live one (ADR-2445)", "[renderer
     // 37 ms at the rate ADR-2131 measured)
     CHECK(cloudMarchBands(960, 540, 128, 6) == 1);
     CHECK(cloudMarchBands(960, 540, 128, 6, rendering::kCloudMarchUnitsPerSubmitOffline) == 7);
+}
+
+TEST_CASE("a render whose frames come back black fails and names the frame (ADR-2445)",
+          "[gpu][renderer][submission][adr2445]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    const auto dir = fs::temp_directory_path() / "avgen_adr2445_black";
+    fs::remove_all(dir);
+    const auto black = [&](float compensationEv, const char* name) {
+        auto engine = std::make_unique<app::Engine>(app::EngineMode::Offline);
+        auto& text = engine->addTextLayer("OFFLINE", 0.0, 0.0); // a lit frame at 0 EV (test_composition_gpu)
+        text.size = 0.3f;
+        text.color = glm::vec4(1.0f, 1.0f, 1.0f, 1.0f);
+        text.pushAuthored();
+        engine->post().exposure.compensation = compensationEv; // -40 EV: an exposed frame of 8-bit zero
+        app::RenderSettings settings = engine->renderSettings();
+        settings.width = 96;
+        settings.height = 54;
+        settings.fps = 12.0;
+        settings.startSeconds = 0.0;
+        settings.endSeconds = 0.25;
+        settings.output = app::RenderOutput::PngSequence;
+        settings.outputPath = (dir / name).string();
+        app::RenderJob job(*ctx, shaders, std::move(engine), settings, fs::path("."));
+        REQUIRE(job.start().has_value());
+        const auto ran = job.run();
+        return std::pair{ran.has_value(), job.progress().error};
+    };
+    const auto [okBlack, errBlack] = black(-40.0f, "black");
+    CHECK_FALSE(okBlack);
+    CHECK(errBlack.find("entirely black") != std::string::npos);
+    const auto [okLit, errLit] = black(0.0f, "lit");
+    CHECK(okLit);
+    CHECK(errLit.empty());
+    fs::remove_all(dir);
 }
