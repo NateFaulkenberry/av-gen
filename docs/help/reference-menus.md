@@ -36,7 +36,7 @@ cannot run now is greyed with the reason in its tooltip. Go to Anything (`Cmd+K`
 | Add Post Shader... | | a user shader as a post effect |
 | Built-in Orb Scene | | the default scene, with its routes already wired |
 | Save Scene As... | | write the current scene |
-| Auto-director settings... | | the Auto-director panel, when the scene has one |
+| Auto-director settings... | | open Edit on the camera's Direction rows: shot mode, timing, limits, song freedom, seed |
 | Settings... | `Cmd+,` | appearance, rendering, and the Claude account the assistant runs on, in any workspace |
 
 ## Edit
@@ -51,6 +51,9 @@ objects"), and take back edits made by an agent as well as yours: there is one h
 |---|---|---|
 | Enable Auto-director | fold the track into sections and cut the camera between the world's heroes | there is no analyzed audio |
 | Disable Auto-director | remove the camera's automation | the camera is not automated |
+| Resume Director | give the camera back to the director, with the cut it had | the director has not been set aside |
+| Add camera at the viewpoint | a new camera where the viewport looks (also in the outline's Cameras menu) | no project with a scene is open |
+| Discard Director's Cut... | delete the cut, after asking; Resume Director cannot bring it back | there is no cut |
 
 Both are explained in [Directing the camera](help://sequencer/camera-direction). Each shows its
 reason in a tooltip while disabled, rather than being hidden — a menu item that is absent looks like

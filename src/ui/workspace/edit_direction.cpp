@@ -150,6 +150,51 @@ void DirectionSection::drawDirection(Clock::time_point now) {
         ImGui::PopTextWrapPos();
         ImGui::PopStyleColor();
     }
+    drawLastCut(now);
+}
+
+// G-9: what the cut this session made actually does, per section, and a Re-cut when the settings moved since. A setting
+// changed while the director steers only edits the saved setting; the film changes when someone asks.
+void DirectionSection::drawLastCut(Clock::time_point) {
+    const session::ReadCache::Read cam = env_.cache->read(tool::camera_get, json::object(), session::Refetch::OnProject);
+    if (cam.value == nullptr) {
+        return;
+    }
+    const auto it = cam.value->find("director");
+    if (it == cam.value->end() || !it->is_object()) {
+        return;
+    }
+    const json& d = *it;
+    const std::string summary = d.value("summary", std::string{});
+    const json sections = d.contains("sections") && d["sections"].is_array() ? d["sections"] : json::array();
+    const bool stale = d.value("stale", false) && d.value("steering", false);
+    if (summary.empty() && sections.empty() && !stale) {
+        return;
+    }
+    ImGui::Spacing();
+    muted("Last cut (this session)");
+    if (!summary.empty()) {
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextUnformatted(summary.c_str());
+        ImGui::PopTextWrapPos();
+    }
+    for (const json& s : sections) {
+        const std::string label = s.value("label", std::string{});
+        const std::string cut = s.value("lastCut", std::string{});
+        ImGui::Text("%5.1f  %s  %s%s", s.value("startSeconds", 0.0), label.empty() ? "(unnamed)" : label.c_str(),
+                    s.value("intent", std::string{}).c_str(), cut.empty() ? "" : ("  [" + cut + "]").c_str());
+    }
+    if (stale) {
+        ImGui::PushStyleColor(ImGuiCol_Text, palette().warning);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Settings changed since this cut.");
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        const session::Gate gate = env_.recutGate ? env_.recutGate() : session::Gate{session::GateState::Disabled, "Not available", {}};
+        if (kit::gatedButton("Re-cut", gate) && env_.recut) {
+            env_.recut();
+        }
+    }
 }
 
 void DirectionSection::drawSpans(Clock::time_point now) {

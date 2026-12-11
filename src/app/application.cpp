@@ -1,4 +1,5 @@
 #include "app/live_audio_policy.hpp"
+#include "ui/edit/pointer_editor.hpp"
 #include "ui/session/tool_ids.gen.hpp"
 #include "ui/studio/perform_preview.hpp"
 #include "audio/synthetic_capture.hpp"
@@ -1696,6 +1697,36 @@ void Application::initStudioShell() {
         operatorClient_->setWriteGate([store = store_.get()] { return ui::studio::writerRefusal(store->agents); });
     }
     panel_->contributeCommands(commands_, *engine_);
+    // G-9: the Camera menu's two survivors of the Cameras and Auto-director panels, and File > Auto-director settings,
+    // which now opens Edit on the camera's Direction rows.
+    commands_.rebind(
+        "camera.add_camera",
+        [this] {
+            if (inspect_ != nullptr) {
+                inspect_->addCameraAtViewpoint();
+            }
+        },
+        [this] {
+            if (engine_ == nullptr || engine_->composition() == nullptr || store_ == nullptr || !store_->session.projectOpen()) {
+                return ui::session::Gate{ui::session::GateState::Disabled, "Open a project with a scene first", {}};
+            }
+            return store_->availability.gate(ui::session::tool::camera_add);
+        });
+    commands_.rebind(
+        "camera.discard_cut", [this] { askDiscardCut_ = true; },
+        [this] {
+            const bool haveCut = engine_ != nullptr && (engine_->directorParked() || engine_->timeline().isAutomated("camera/position") ||
+                                                       !engine_->shotSpans().empty());
+            return haveCut && panel_->onDiscardDirectorsCut
+                       ? ui::session::Gate::ok()
+                       : ui::session::Gate{ui::session::GateState::Disabled, "There is no director's cut to discard", {}};
+        });
+    commands_.rebind(
+        "file.auto_director_settings", [this] { openInEdit(ui::edit::editorFor("project", "/autoDirector")); },
+        [this] {
+            return edit_ != nullptr ? ui::session::Gate::ok()
+                                    : ui::session::Gate{ui::session::GateState::Hidden, "no editor", {}};
+        });
     // A legacy panel, the Help panel or the Advanced layout was asked for: show Advanced (scratch when no project).
     panel_->onRevealAdvanced = [this] {
         if (!store_->setWorkspace(ui::shell::WorkspaceId::Advanced) && !store_->session.projectOpen()) {
@@ -1856,6 +1887,15 @@ void Application::initInspectWorkspace() {
             rigs = comp->cameraDirection().cameras;
         }
         return rigs;
+    };
+    h.viewpoint = [this]() -> std::optional<std::pair<std::array<float, 3>, std::array<float, 3>>> {
+        const scene::Composition* comp = engine_->composition();
+        if (comp == nullptr) {
+            return std::nullopt;
+        }
+        const scene::Camera& live = comp->scene().camera;
+        return std::make_pair(std::array<float, 3>{live.position.x, live.position.y, live.position.z},
+                              std::array<float, 3>{live.target.x, live.target.y, live.target.z});
     };
     h.setView = [this](scene::ViewportView view) {
         if (panel_->onViewportView) {
@@ -2502,6 +2542,30 @@ bool Application::viewportKeepsFilm() const {
                                  store_->workspace.current == ui::shell::WorkspaceId::Edit);
 }
 
+// G-9: deleting a cut is the one camera action Resume cannot undo, so it asks first (it did in the Auto-director panel).
+void Application::drawCameraModals() {
+    if (askDiscardCut_) {
+        ImGui::OpenPopup("Discard the director's cut?");
+        askDiscardCut_ = false;
+    }
+    if (ImGui::BeginPopupModal("Discard the director's cut?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted("This deletes the cut: the camera moves, and the timing that world\n"
+                               "effects such as the hero pulse follow. Enable Auto-director makes a\n"
+                               "new cut, but not the same one.");
+        if (ImGui::Button("Discard")) {
+            if (panel_ != nullptr && panel_->onDiscardDirectorsCut) {
+                panel_->onDiscardDirectorsCut();
+            }
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Keep it")) {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+}
+
 void Application::initEditWorkspace() {
     if (operatorClient_ == nullptr || store_ == nullptr || panel_ == nullptr || inspect_ == nullptr) {
         return;
@@ -2541,6 +2605,16 @@ void Application::initEditWorkspace() {
     h.midiAvailable = [] { return true; };
     h.jumpTo = [this](std::size_t depth) { return edits_.jumpTo(depth, *engine_); };
     h.openAdvanced = [this] { (void)store_->setWorkspace(ui::shell::WorkspaceId::Advanced); };
+    // G-9: Re-cut is Camera > Enable Auto-director, with the same gate.
+    h.recutDirector = [this] {
+        if (panel_->onDirectCamera) {
+            panel_->onDirectCamera();
+        }
+    };
+    h.recutGate = [this] {
+        const ui::shell::Command* c = commands_.find("camera.enable_director");
+        return c != nullptr && c->gate ? c->gate() : ui::session::Gate{ui::session::GateState::Disabled, "Not available", {}};
+    };
     h.pickAudioFile = [this](std::function<void(std::string)> done) {
         window_->openFileDialog(platform::Window::DialogKind::Audio, std::move(done));
     };
@@ -2715,7 +2789,11 @@ void Application::serviceEditCapture() {
             if (kind == "environment") {
                 ui::selectWorld(*store_, ui::WorldSelection{ui::WorldSelection::Kind::Environment, ""});
             } else if (kind == "camera") {
-                ui::selectWorld(*store_, ui::WorldSelection{ui::WorldSelection::Kind::Camera, ""});
+                if (name.empty()) {
+                    ui::selectWorld(*store_, ui::WorldSelection{ui::WorldSelection::Kind::Camera, ""});
+                } else {
+                    store_->select({ui::SelectionRef{ui::SelectionRef::Kind::Camera, name}}); // a rig, by name (G-9)
+                }
             } else if (kind == "light") {
                 for (const auto& l : model.lights()) {
                     if (!l.derived && (name.empty() || l.name == name)) {
@@ -7790,6 +7868,7 @@ int Application::runLive() {
                 // it reads is the previous frame's -- the window it is asking about.
                 sampleProjectDirtyIfIdle();
                 drawStudioShell(stats);
+                drawCameraModals();
                 // After the panels, so the modal is submitted last and is on top of everything it is
                 // blocking (ADR-440). Inside the ImGui frame, because that is the only place a popup
                 // exists.

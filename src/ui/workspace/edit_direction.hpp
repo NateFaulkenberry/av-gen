@@ -29,6 +29,7 @@ public:
 private:
     void drawDirection(Clock::time_point now);
     void drawSpans(Clock::time_point now);
+    void drawLastCut(Clock::time_point now);
     void set(const edit::DirectionRow& row, const nlohmann::json& value, Clock::time_point now);
 
     TabEnv env_;

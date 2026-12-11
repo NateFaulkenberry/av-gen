@@ -72,10 +72,13 @@ std::vector<Command> studioCommands() {
     add({"edit.select_all", "Select All", "Edit", 2, {"Cmd+A"}, false, ""});
     add({"edit.select_none", "Select None", "Edit", 2, {"Cmd+Shift+A"}, false, ""});
 
-    // ---- Camera (legacy, kept as it was) ----
+    // ---- Camera ----
     add({"camera.enable_director", "Enable Auto-director", "Camera", 0, {}, false, ""});
     add({"camera.disable_director", "Disable Auto-director", "Camera", 0, {}, false, ""});
     add({"camera.resume_director", "Resume Director", "Camera", 0, {}, false, ""});
+    add({"camera.add_camera", "Add camera at the viewpoint", "Camera", 1, {}, false, "a new camera where the viewport looks"});
+    add({"camera.discard_cut", "Discard Director's Cut...", "Camera", 1, {}, false,
+         "delete the director's cut; Resume Director cannot bring it back"});
 
     // ---- View: the workspaces, Go to Anything, Perform, notifications ----
     for (const WorkspaceDef& w : workspaces()) {

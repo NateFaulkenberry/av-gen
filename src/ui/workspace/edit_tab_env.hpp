@@ -25,6 +25,9 @@ struct TabEnv {
     std::function<void(std::function<void(std::string)>)> pickAudioFile;        // the native file dialog
     std::function<void()> openAdvanced;
     std::function<std::string()> focusedRow;                                     // the inspector's first parameter row
+    // G-9: cut the film again with the director's saved settings (Camera > Enable Auto-director), and whether it can.
+    std::function<void()> recut;
+    std::function<session::Gate()> recutGate;
 };
 
 // A read parsed once per answer: the cache hands back the same address when it refetches in place, so the parse is

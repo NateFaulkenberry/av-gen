@@ -1033,6 +1033,9 @@ private:
     void ensureFreeCamera(bool deliberate = false);
     // G-9: the film's camera is always protected from an incidental gesture (there is no toggle); only a deliberate
     // request -- Camera > Disable Auto-director -- stands the director down.
+    // G-9: Camera > Discard Director's Cut... asked; the confirmation is drawn until it is answered.
+    bool askDiscardCut_ = false;
+    void drawCameraModals();
     bool cameraLockAnnounced_ = false; // the log line is once a session, not once a frame
     // One raw SDL event on its way to ImGui, the viewport and the shortcut table.
     void handleInputEvent(const SDL_Event& event);

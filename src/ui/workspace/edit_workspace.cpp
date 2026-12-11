@@ -155,6 +155,14 @@ void EditWorkspace::ensureTabs() {
         }
     };
     env.focusedRow = [this] { return drawnRows_.empty() ? std::string{} : drawnRows_.front(); };
+    env.recut = [this] {
+        if (host.recutDirector) {
+            host.recutDirector();
+        }
+    };
+    env.recutGate = [this] {
+        return host.recutGate ? host.recutGate() : session::Gate{session::GateState::Disabled, "Not available in this session", {}};
+    };
     audio_ = std::make_unique<AudioTab>(env);
     timeline_ = std::make_unique<TimelineTab>(env);
     direction_ = std::make_unique<DirectionSection>(env);
