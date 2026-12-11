@@ -1514,6 +1514,8 @@ Application::~Application() {
     // destruction order, and the job was simply never added to it.
     job_.reset();
     step("job_");
+    apiJob_.reset(); // the same readback ring, the same order
+    step("apiJob_");
     imgui_.reset();
     step("imgui_");
     edits_.attach(nullptr);
@@ -2166,6 +2168,10 @@ void Application::initRenderWorkspace() {
         f.quality = s.quality;
         f.supersample = s.supersample;
         f.aovs = s.aovs;
+        f.limits = s.limits;
+        f.backend = s.backend;
+        f.muxAudio = s.muxAudio;
+        f.encoderThreads = s.encoderThreads;
         return f;
     };
     h.cameraNames = [this] {
@@ -2188,6 +2194,28 @@ void Application::initRenderWorkspace() {
         return ui::availableCodecs(assets::nativeCodecs(), !assets::findFfmpeg().empty(), engine_->renderSettings().backend);
     };
     h.copy = [](const std::string& text) { ImGui::SetClipboardText(text.c_str()); };
+    // Choose...: a video is a file and a sequence is a folder full of them, so two different dialogs.
+    h.chooseOutput = [this](bool video, std::function<void(std::string)> done) {
+        if (window_ == nullptr) {
+            return;
+        }
+        if (video) {
+            window_->saveFileDialog(platform::Window::SaveKind::Video, [done = std::move(done)](std::string path) {
+                if (!path.empty()) {
+                    done(RenderSettings::withVideoExtension(path).string());
+                }
+            });
+        } else {
+            window_->chooseFolderDialog(std::move(done));
+        }
+    };
+    h.viewportMatchesRender = [this] { return liftViewportLimits_; };
+    h.setViewportMatchesRender = [this](bool on) { liftViewportLimits_ = on; };
+    h.viewportSuspension = [this] {
+        return ui::workspace::ViewportSuspension{panel_->viewportSuspended, panel_->viewportFramesSuspended};
+    };
+    h.framePreview = [this]() -> ui::RenderFramePreview* { return &panel_->renderPreview; };
+    h.videoBackends = [text = assets::describeVideoBackends()] { return text; }; // asked once, not every frame
     // Review: Create's compare viewer, with the output as A and the nearest other still as B.
     h.review = [this](const ui::workspace::ReviewPair& pair) {
         if (create_ == nullptr) {
@@ -2200,13 +2228,17 @@ void Application::initRenderWorkspace() {
     };
 }
 
-// `--capture-ui-open render-start:<start>:<end>` starts that range as the person would, once the project is open, so a
+// `--capture-ui-open render-form:video` sets the output to Video; `render-start:<start>:<end>` starts that range as the person would, once the project is open, so a
 // capture photographs a job and its outputs.
 void Application::serviceRenderCapture() {
     if (!options_.captureUi || render_ == nullptr || !store_->session.projectOpen() || shellFrames_ != 40) {
         return;
     }
     for (const std::string& what : options_.captureUiOpen) {
+        if (what == "render-form:video") {
+            render_->form().output = ui::workspace::RenderOutputKind::Video; // a capture of the Video rows
+            continue;
+        }
         if (!what.starts_with("render-start:")) {
             continue;
         }
@@ -3860,6 +3892,10 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         gpuOptions.pipelineCache = true;
         gpuOptions.label = gpu::ContextDesc{}.label; // the device Studio has always made ("avgen")
         gpuOptions.surfaceLayer = [this]() -> void* { return window_ ? window_->metalLayer() : nullptr; };
+        // The Render workspace's frame view: an API render's RenderJob, for serviceRenderPreview.
+        gpuOptions.onRenderStarted = [this](const std::string&, std::shared_ptr<RenderJob> started) {
+            apiJob_ = std::move(started);
+        };
         hostOptions.renderBackend = gpuRenderBackendFactory(std::move(gpuOptions));
         // A render job used to step four frames or 10 ms per UI frame (`job_->step(4, 0.010)`); a headless one ran
         // a frame at a time. The slice is the host's; the frame cap is the job's (submitRenderJob).
@@ -5477,6 +5513,15 @@ Result<void> Application::ensureFinalTexture(std::uint32_t width, std::uint32_t 
 }
 
 void Application::serviceRenderPreview() {
+    servicePreviewFrame();
+    // The host has dropped an API render (it finished, failed or was cancelled) once only this copy is left, and the
+    // frame it wrote last was collected just above: let the job, its engine and its readback ring go.
+    if (apiJob_ != nullptr && apiJob_.use_count() == 1) {
+        apiJob_.reset();
+    }
+}
+
+void Application::servicePreviewFrame() {
     if (panel_ == nullptr) {
         return;
     }
@@ -5489,10 +5534,12 @@ void Application::serviceRenderPreview() {
     // the same UI frame the last one finished, inside the `if (complete)` branch and *after* this
     // function has already recorded the old job -- so the address can be reused and the comparison
     // below would say "same job" about a different render.
-    const std::uint64_t id = job_ != nullptr ? job_->id() : 0;
+    // The panel's own job, else the API render the Render workspace started.
+    RenderJob* const job = job_ != nullptr ? job_.get() : apiJob_.get();
+    const std::uint64_t id = job != nullptr ? job->id() : 0;
     if (id != renderPreviewJobId_) {
         renderPreviewJobId_ = id;
-        if (job_ != nullptr) {
+        if (job != nullptr) {
             view.width = 0;
             view.height = 0;
             view.index = 0;
@@ -5500,15 +5547,15 @@ void Application::serviceRenderPreview() {
             view.dropped = 0;
         }
     }
-    view.live = job_ != nullptr;
-    if (job_ == nullptr) {
+    view.live = job != nullptr;
+    if (job == nullptr) {
         return;
     }
     // The toggle is pushed every frame rather than on its edge: the panel writes the bool straight
     // through (there is no hook to set a dirty bit in), and a render started while it was off has
     // to pick it up when it is turned on mid-render.
-    job_->setPreviewEnabled(view.enabled);
-    if (!view.enabled || !job_->takePreview(renderPreviewFrame_)) {
+    job->setPreviewEnabled(view.enabled);
+    if (!view.enabled || !job->takePreview(renderPreviewFrame_)) {
         return;
     }
     const RenderJob::FramePreview& f = renderPreviewFrame_;
@@ -5549,7 +5596,7 @@ void Application::serviceRenderPreview() {
     view.index = f.index;
     view.hash = f.hash;
     view.linearSource = f.linearSource;
-    view.dropped = job_->previewDropped();
+    view.dropped = job->previewDropped();
 }
 
 void Application::serviceDirectorStills() {

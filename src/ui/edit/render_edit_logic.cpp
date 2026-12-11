@@ -91,6 +91,27 @@ std::string renderAovLabel(const std::string& name, bool on) {
     return fmt::format("Render pass {}: {}", name, on ? "on" : "off");
 }
 
-std::vector<std::string> renderRowPointers() { return {"/render/codec", "/render/quality", "/render/supersample", "/render/aovs"}; }
+std::vector<std::string> drawDistanceChoices() { return {"tier", "live", "unlimited"}; }
+std::string drawDistanceName(const std::string& limits) {
+    if (limits == "live") {
+        return "live (kept)";
+    }
+    if (limits == "unlimited") {
+        return "unlimited (lifted)";
+    }
+    return "tier's own";
+}
+std::vector<std::string> videoBackendChoices() { return {"auto", "native", "ffmpeg"}; }
+int clampEncoderThreads(double value) { return std::clamp(static_cast<int>(std::lround(value)), 0, kMaxEncoderThreads); }
+
+std::string renderDrawDistanceLabel(const std::string& limits) { return "Render draw distance: " + limits; }
+std::string renderBackendLabel(const std::string& backend) { return "Render video backend: " + backend; }
+std::string renderMuxAudioLabel(bool on) { return std::string("Render mux audio: ") + (on ? "on" : "off"); }
+std::string renderEncoderThreadsLabel(int threads) { return fmt::format("Render encoder threads: {}", threads); }
+
+std::vector<std::string> renderRowPointers() {
+    return {"/render/codec",  "/render/quality", "/render/supersample", "/render/aovs",
+            "/render/limits", "/render/backend", "/render/muxAudio",    "/render/encoderThreads"};
+}
 
 } // namespace avgen::ui::edit

@@ -117,7 +117,7 @@ An offline render lifts them -- all except the LOD ladder, which it keeps (ADR-1
 keyed to projected screen size and is this renderer's only prefilter for geometry smaller than the
 sampling grid, so removing it does not sharpen the far field, it aliases it). `RenderSettings::limits`
 takes `tier` (the default), `live` or `unlimited` (which does lift the ladder too);
-`avgen --render-limits <m>` and the Render panel's **draw distance** combo set it. Frustum culling and the camera's far plane are not affected
+`avgen --render-limits <m>` and the Render workspace's **Draw dist.** row (a project value, one undo step) set it. Frustum culling and the camera's far plane are not affected
 at any setting: what is off screen is off screen, and how far the camera sees is composition.
 
 `--render-limits live` restores exactly what a render did before this existed.

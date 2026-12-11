@@ -50,6 +50,10 @@ struct GpuBackendOptions {
     // created (empty, or null: a headless device). And the device's label (Studio's keeps ContextDesc's, "avgen").
     std::function<void*()> surfaceLayer;
     std::string label = "avgen-engine-host";
+    // Called on the host thread when an API render (`render.start`, the assistant's, the Render workspace's) has
+    // started: the job's id and its RenderJob, which the caller may read the written frames from. The caller drops it
+    // when the job is over (a copy of it keeps the render's engine alive).
+    std::function<void(const std::string& jobId, std::shared_ptr<RenderJob> job)> onRenderStarted;
 };
 
 // One of the operator's jobs, over its full settings (ADR-2165).

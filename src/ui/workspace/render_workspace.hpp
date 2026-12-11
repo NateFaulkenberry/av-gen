@@ -9,6 +9,8 @@
 //   │ Renderer [Raster|Hybrid]        ││ ✓ You: capture  done                   ││                                       │
 //   │ Camera · tier · pre-roll        ││ ✗ You: render failed: <message>        ││                                       │
 //   │ Codec · quality · supersample · AOVs│└──────────────────────────────────────┘└───────────────────────────────────────┘
+//   │ Draw distance · backend · audio · encoders (project)                                                              │
+//   │ Preview: viewport matches render · output frames                                                                  │
 //   │ [Render] [Add to queue] [Run]   │
 //   └─────────────────────────────────┘
 //
@@ -16,10 +18,14 @@
 // job, and the owner accepted Hybrid in its place, Q2), lists the one jobs list from the store, cancels the operator session's
 // own jobs with `job.cancel`, and lists the project's outputs from `output.list`. The queue is the UI's until U-15:
 // an entry is submitted when nothing this session rendered is unfinished. Codec, quality, supersample and AOVs are the
-// project's: they are edited here, each one `document.patch {project}` and one history entry (ADR-2462).
+// project's: they are edited here, each one `document.patch {project}` and one history entry (ADR-2462), as are the draw
+// distance and, for a video, the backend, mux audio and the encoder threads. "Viewport matches render" and "Show output
+// frames" are not the project's: they are how this window looks at a render, so they are the Preview rows and are not
+// undoable.
 //
 // `update` runs every frame, whichever workspace shows (the queue must go on while the person is elsewhere).
 
+#include "ui/render_frame_preview.hpp"
 #include "ui/session/session_client.hpp"
 #include "ui/studio/store.hpp"
 #include "ui/workspace/project_fields.hpp"
@@ -46,6 +52,17 @@ struct ProjectRenderFacts {
     int quality = 0;
     double supersample = 1.0;
     std::string aovs; // comma list, empty: none
+    std::string limits = "tier";   // "tier", "live" or "unlimited": the draw distance
+    std::string backend = "auto";  // the video backend: "auto", "native" or "ffmpeg"
+    bool muxAudio = true;
+    int encoderThreads = 0;        // 0: the job chooses
+};
+
+// ADR-364: the viewport does not draw the world while a render runs (a setting), and the count of frames it did not draw
+// is the evidence that is happening.
+struct ViewportSuspension {
+    bool suspended = false;
+    std::uint64_t framesNotDrawn = 0;
 };
 
 struct RenderHost {
@@ -57,6 +74,17 @@ struct RenderHost {
     // Review: opens Create's compare viewer on the pair.
     std::function<void(const ReviewPair& pair)> review;
     std::function<void(const std::string& text)> copy;
+    // Choose...: the app's file dialog (a folder for a sequence, a save file for a video); `done` gets the path, or is
+    // not called when the dialog is cancelled.
+    std::function<void(bool video, std::function<void(std::string)> done)> chooseOutput;
+    // ADR-186's limits lifted in the viewport too ("Viewport matches render"): the editor's own, not the project's.
+    std::function<bool()> viewportMatchesRender;
+    std::function<void(bool)> setViewportMatchesRender;
+    // The frames the running render is writing; its `enabled` is the "Show output frames" switch (the editor's own).
+    std::function<RenderFramePreview*()> framePreview;
+    std::function<ViewportSuspension()> viewportSuspension;
+    // The video backends this build has, in words ("native: ..., ffmpeg: ...").
+    std::function<std::string()> videoBackends;
 };
 
 class RenderWorkspace {
@@ -87,6 +115,7 @@ private:
     void buildLayout(ImGuiID dockspace);
     void drawSettings();
     void drawProjectRows(const ProjectRenderFacts& f);
+    void drawPreviewRows();
     void drawJobs();
     void drawOutputs();
     void drawCard(const ResultCard& card);

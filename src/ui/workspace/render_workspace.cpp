@@ -392,7 +392,129 @@ void RenderWorkspace::drawProjectRows(const ProjectRenderFacts& f) {
             }
         }
     }
+    // ADR-186: the distance reductions the live path applies. Next to the tier in the engine's own list, a project value
+    // here because the render reads it from the project.
+    label("Draw dist.");
+    {
+        const std::vector<std::string> choices = edit::drawDistanceChoices();
+        const std::string current = f.limits.empty() ? std::string("tier") : f.limits;
+        ImGui::BeginDisabled(!gate.enabled());
+        ImGui::SetNextItemWidth(160.0f);
+        if (ImGui::BeginCombo("##limits", edit::drawDistanceName(current).c_str())) {
+            for (const std::string& c : choices) {
+                if (ImGui::Selectable(edit::drawDistanceName(c).c_str(), c == current) && c != current) {
+                    fields_.patch(edit::renderDrawDistanceLabel(c), edit::renderFieldPatch("limits", current, c), now);
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::EndDisabled();
+        if (!gate.enabled() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            kit::gateTooltip(gate);
+        } else if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Distance limits the live path applies so a frame fits in a frame.\n\n"
+                              "tier's own  the render tier decides: offline lifts them, anything else keeps them.\n"
+                              "live        keep them: a fast proof that matches the viewport.\n"
+                              "unlimited   lift them at any tier: scatter draws its real mesh however distant, every\n"
+                              "            character is posed every frame. Slower, sometimes much slower.");
+        }
+    }
+
+    // The rest are a video's: the encoder, the audio and the machine's cores.
+    if (form_.output == RenderOutputKind::Video) {
+        label("Backend");
+        {
+            const std::vector<std::string> choices = edit::videoBackendChoices();
+            const std::string current = f.backend.empty() ? std::string("auto") : f.backend;
+            ImGui::BeginDisabled(!gate.enabled());
+            ImGui::SetNextItemWidth(160.0f);
+            if (ImGui::BeginCombo("##backend", current.c_str())) {
+                for (const std::string& c : choices) {
+                    if (ImGui::Selectable(c.c_str(), c == current) && c != current) {
+                        fields_.patch(edit::renderBackendLabel(c), edit::renderFieldPatch("backend", current, c), now);
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::EndDisabled();
+            if (!gate.enabled() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                kit::gateTooltip(gate);
+            } else if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Which encoder writes the video: this build's own (native), ffmpeg, or whichever\n"
+                                  "can make the codec (auto). The codec list follows it.");
+            }
+            if (host.videoBackends) {
+                const std::string text = host.videoBackends();
+                if (!text.empty()) {
+                    label("");
+                    muted(text);
+                }
+            }
+        }
+        label("Audio");
+        {
+            bool mux = f.muxAudio;
+            if (fields_.checkbox("render.muxAudio", "mux audio", mux, gate)) {
+                fields_.patch(edit::renderMuxAudioLabel(mux), edit::renderFieldPatch("muxAudio", f.muxAudio, mux), now);
+            }
+        }
+        label("Encoders");
+        if (fields_.number("render.encoderThreads", "%.0f", f.encoderThreads, 0.1, 0.0, edit::kMaxEncoderThreads, 160.0f, gate,
+                           now, due)) {
+            const int threads = edit::clampEncoderThreads(due);
+            fields_.patch(edit::renderEncoderThreadsLabel(threads), edit::renderFieldPatch("encoderThreads", f.encoderThreads, threads), now);
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Threads compressing frames. 0 lets the job choose: one per core less one, capped at sixteen,\n"
+                              "and always 1 for a video because the muxer is sequential. Lower it when you want the\n"
+                              "machine back while a render goes.");
+        }
+    }
     fields_.drawNote(now, kLabelColumn); // no empty label here: it would leave the next row on this line
+}
+
+// How this window looks at a render: the editor's, not the project's (no document patch, no history entry).
+void RenderWorkspace::drawPreviewRows() {
+    label("Preview");
+    if (host.viewportMatchesRender && host.setViewportMatchesRender) {
+        bool match = host.viewportMatchesRender();
+        if (ImGui::Checkbox("Viewport matches render", &match)) {
+            host.setViewportMatchesRender(match);
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Lift the distance limits in the viewport, so it shows what a render will.\n\n"
+                              "A render already lifts them: distant characters keep simulating and stay posed. Live\n"
+                              "playback does not, so past the scene's thresholds a far body is simulated in steps and\n"
+                              "posed at a lower rate, which reads as gliding. That is the editor, not the deliverable.\n\n"
+                              "Costs real time on a wide shot, which is why live playback does not do it by default.\n"
+                              "This is the editor's setting and is not saved in the project.");
+        }
+    }
+    if (const ViewportSuspension susp = host.viewportSuspension ? host.viewportSuspension() : ViewportSuspension{}; susp.suspended) {
+        label("");
+        ImGui::PushStyleColor(ImGuiCol_Text, palette().processing);
+        ImGui::Text("viewport suspended -- %llu frames not drawn", static_cast<unsigned long long>(susp.framesNotDrawn));
+        ImGui::PopStyleColor();
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("The world is not being drawn into the canvas while a render runs, so the render gets the\n"
+                              "machine. What you are looking at is the last frame before it started, not a live view.\n\n"
+                              "The count is here so you can tell a suspension that is working from one that is only\n"
+                              "switched on. Turn it off in Settings to keep working while a render goes.");
+        }
+    }
+    if (RenderFramePreview* view = host.framePreview ? host.framePreview() : nullptr) {
+        label("");
+        ImGui::Checkbox("Show output frames", &view->enabled);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", kRenderFramePreviewHelp);
+        }
+        if (view->enabled) {
+            label("");
+            ImGui::BeginGroup();
+            drawRenderFramePreview(*view);
+            ImGui::EndGroup();
+        }
+    }
 }
 
 void RenderWorkspace::drawSettings() {
@@ -451,10 +573,27 @@ void RenderWorkspace::drawSettings() {
         }
     }
     label("Path");
-    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::SetNextItemWidth(-90.0f);
     const char* hint = form_.output == RenderOutputKind::Video ? "renders/render-<time>.mp4" : "renders/render-<time>/";
     if (ImGui::InputTextWithHint("##path", hint, pathBuffer_, sizeof(pathBuffer_))) {
         form_.path = pathBuffer_;
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!host.chooseOutput);
+    if (ImGui::Button("Choose...") && host.chooseOutput) {
+        // A video is a file and a sequence is a folder full of them: two different questions.
+        host.chooseOutput(form_.output == RenderOutputKind::Video, [this](std::string chosen) {
+            if (chosen.empty()) {
+                return;
+            }
+            form_.path = pathForForm(chosen, store_->session.project.folder);
+            std::snprintf(pathBuffer_, sizeof(pathBuffer_), "%s", form_.path.c_str());
+        });
+    }
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("Pick where the render goes. A folder for PNG or EXR frames, a file for a video. Inside the\n"
+                          "project folder it is kept relative to it.");
     }
 
     label("Renderer");
@@ -541,6 +680,8 @@ void RenderWorkspace::drawSettings() {
     ImGui::Dummy(ImVec2(0.0f, 4.0f));
     ImGui::Separator();
     drawProjectRows(f);
+    ImGui::Dummy(ImVec2(0.0f, 2.0f));
+    drawPreviewRows();
 
     ImGui::Dummy(ImVec2(0.0f, 6.0f));
     const session::Gate gate = store_->availability.gate(session::tool::render_start);

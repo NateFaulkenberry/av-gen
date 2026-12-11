@@ -12,8 +12,9 @@ features: panel.render, subsystem.rendering
 
 # Offline Rendering
 
-The **Render** panel holds the settings, the progress and the queue. From the command line,
-`--render <out>` does the same thing headless.
+The **Render** workspace holds the settings, the jobs and the queue, and lists what a project has rendered.
+(The Advanced layout's Render panel still has the frame **pattern** and nothing else the workspace lacks.) From the
+command line, `--render <out>` does the same thing headless.
 
 An offline render **loads the saved project** and runs on its own; the live view keeps playing.
 
@@ -35,7 +36,10 @@ An offline render **loads the saved project** and runs on its own; the live view
 The codec combo offers `prores4444`, `prores422`, `h264`, `hevc`, `libx264`, `libx265`,
 `prores_ks`, `libvpx-vp9`. The first four are native on macOS; the rest need ffmpeg.
 
-The panel validates live and shows any problem in red before you can start.
+In the workspace, the project's own values (codec, quality, supersample, the auxiliary passes, **draw distance**, and
+for a video the **backend**, **mux audio** and **encoders**) are edited in place and are one undo step each; **Choose...**
+beside the path opens the file dialog (a folder for frames, a file for a video). A render says in red what to change
+before it starts.
 
 ## The three output kinds
 
@@ -49,8 +53,8 @@ both, rather than letting you discover it in a grade.
 
 ## Watching the frames go out
 
-**Show output frames**, under the progress bar, puts the frame the render just wrote into the
-panel. It is not a second render of the same moment: it is the encoder's own pixels, read where the
+**Show output frames**, in the Render workspace's Preview rows, puts the frame the render just wrote under
+them (a render started by the assistant shows there too). It is not a second render of the same moment: it is the encoder's own pixels, read where the
 render hashes them, and the caption under it gives the frame number and that frame's hash so a
 picture can be tied to a specific frame of the deliverable.
 

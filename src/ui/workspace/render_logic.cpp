@@ -33,6 +33,19 @@ const char* tierChoiceName(RenderTierChoice t) {
     return "";
 }
 
+std::string pathForForm(const std::string& chosen, const std::string& folder) {
+    if (chosen.empty() || folder.empty()) {
+        return chosen;
+    }
+    const std::filesystem::path c = std::filesystem::path(chosen).lexically_normal();
+    const std::filesystem::path f = std::filesystem::path(folder).lexically_normal();
+    const std::filesystem::path rel = c.lexically_relative(f);
+    if (rel.empty() || rel == "." || *rel.begin() == "..") {
+        return chosen;
+    }
+    return rel.generic_string();
+}
+
 std::string clockLabel(double seconds) {
     const long total = static_cast<long>(std::lround(std::max(0.0, seconds)));
     return fmt::format("{}:{:02d}", total / 60, total % 60);
