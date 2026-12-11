@@ -27,6 +27,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -457,6 +458,10 @@ TEST_CASE("Create end to end: a show holds the task, the end of the show does no
 
     REQUIRE(r.plane.resumeCurrentTask());
     REQUIRE(r.until(task, ai::TaskState::Completed));
+    // The resumed turn's write reaches the engine through the plane's pump on this thread, and the task's state comes from
+    // the child's own stream: they are two channels, so the state can be seen a pump before the value. Wait for the value
+    // (pumping, bounded) instead of reading it the instant the state flips; the check itself is unchanged.
+    r.waitFor([&] { return std::abs(r.param("scene/brightness") - 1.9) < 1e-5; }, 10.0);
     CHECK_THAT(r.param("scene/brightness"), WithinAbs(1.9, 1e-5));
     CHECK(r.find(r.thread(), ThreadRowKind::Held) == nullptr);
     // No decision was asked, so none is recorded.
