@@ -12,6 +12,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <optional>
 #include <array>
 #include <set>
 #include <string>
@@ -273,6 +274,7 @@ std::size_t discardDirectorsCut(Engine& engine, DirectorState& state) {
     // The focus schedule goes too: this is the one action that is allowed to say "there is no cut".
     removed += engine.shotSpans().size();
     engine.setShotSpans({});
+    clearCutSettings();
     endClaim(state);
     log::info("auto-director: the director's cut was discarded ({} item(s))", removed);
     return removed;
@@ -410,6 +412,28 @@ void setDirectionSummary(std::string s) { gLastSummary = std::move(s); }
 } // namespace
 
 std::string lastDirectionSummary() { return gLastSummary; }
+
+namespace {
+// The settings the last cut in this session was made with, and which scene it was cut in. Not saved: a cut that came
+// from a file has no record, so it is never called stale.
+struct LastCut {
+    AutoDirectorSettings settings;
+    const Engine* engine = nullptr;
+    std::uint64_t sceneGeneration = 0;
+};
+std::optional<LastCut> gLastCut;
+} // namespace
+
+void noteCutSettings(const Engine& engine, const AutoDirectorSettings& settings) {
+    gLastCut = LastCut{settings, &engine, engine.sceneGeneration()};
+}
+
+void clearCutSettings() { gLastCut.reset(); }
+
+bool cutSettingsStale(const Engine& engine) {
+    return gLastCut.has_value() && gLastCut->engine == &engine && gLastCut->sceneGeneration == engine.sceneGeneration() &&
+           !(gLastCut->settings == engine.autoDirector());
+}
 
 Result<Sequence> directHeroes(std::span<const world::HeroPoint> heroes,
                               const signals::MusicalStructure& structure,
@@ -1274,6 +1298,7 @@ Result<std::size_t> installSequence(Engine& engine, const Sequence& sequence,
     }
     log::info("auto-director: {} shot(s), {} track(s) installed, {} replaced",
               sequence.shots.size(), added, removed);
+    noteCutSettings(engine, settings);
     return added;
 }
 

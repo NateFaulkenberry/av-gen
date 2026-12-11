@@ -14,6 +14,7 @@
 #include "ai/tool_context.hpp"
 #include "ai/transaction.hpp"
 #include "api/path_policy.hpp"
+#include "app/camera_director.hpp"
 #include "app/engine.hpp"
 #include "scene/composition.hpp"
 #include "support/synth.hpp"
@@ -466,6 +467,126 @@ TEST_CASE("The camera tools work on a real composition", "[ai][tools]") {
         const auto result = f.call("camera.frame_node", json{{"name", "no-such-node"}});
         REQUIRE_FALSE(result.success);
         CHECK(result.error->recovery.find("scene.find_nodes") != std::string::npos);
+    }
+}
+
+// ---- the camera collection and the director (G-9) -------------------------------------------------
+
+TEST_CASE("camera.add, camera.set_rig and camera.remove edit the scene's camera collection", "[ai][tools][camera]") {
+    Fixture f;
+    REQUIRE(f.engine.loadComposition(helixScene()).has_value());
+    const auto count = [&] { return f.call("camera.get").value.at("cameras").size(); };
+    const std::size_t before = count();
+
+    SECTION("camera.get lists the main camera first, live, with the director's state") {
+        const auto got = f.call("camera.get");
+        REQUIRE(got.success);
+        const json& cams = got.value.at("cameras");
+        REQUIRE(cams.size() >= 1);
+        CHECK(cams.at(0).at("main") == true);
+        CHECK(cams.at(0).at("live") == true);
+        const json& director = got.value.at("director");
+        for (const char* key : {"mode", "steering", "parked", "hasCut", "stale", "summary", "sections"}) {
+            CHECK(director.contains(key));
+        }
+        CHECK(director.at("steering") == false);
+        CHECK(director.at("stale") == false);
+    }
+    SECTION("an added camera stands where the camera looks, takes the lens and the director flag, and is listed") {
+        const auto added = f.call("camera.add", json{{"name", "Wide"},
+                                                      {"position", json::array({10.0, 5.0, 20.0})},
+                                                      {"target", json::array({0.0, 1.0, 0.0})},
+                                                      {"lensMm", 28.0},
+                                                      {"autoDirector", true}});
+        REQUIRE(added.success);
+        CHECK(added.value.at("name") == "Wide");
+        REQUIRE(count() == before + 1);
+        const json cams = f.call("camera.get").value.at("cameras");
+        const json& wide = cams.at(cams.size() - 1);
+        CHECK(wide.at("name") == "Wide");
+        CHECK(wide.at("main") == false);
+        CHECK(wide.at("live") == false);
+        CHECK_THAT(wide.at("lensMm").get<double>(), WithinAbs(28.0, 1e-4));
+        CHECK(wide.at("autoDirector") == true);
+        CHECK_THAT(wide.at("position").at(2).get<double>(), WithinAbs(20.0, 1e-4));
+    }
+    SECTION("a camera added with no arguments is named and placed at the current view") {
+        const auto added = f.call("camera.add");
+        REQUIRE(added.success);
+        CHECK(added.value.at("name").get<std::string>().rfind("Camera ", 0) == 0);
+    }
+    SECTION("a second camera with a name already taken is refused") {
+        REQUIRE(f.call("camera.add", json{{"name", "Wide"}}).success);
+        const auto again = f.call("camera.add", json{{"name", "Wide"}});
+        REQUIRE_FALSE(again.success);
+        CHECK(again.error->code == ai::ToolErrorCode::InvalidArguments);
+        CHECK(count() == before + 1);
+    }
+    SECTION("set_rig moves the camera's own base values and keeps every other camera where it is") {
+        REQUIRE(f.call("camera.add", json{{"name", "A"}, {"position", json::array({1.0, 2.0, 3.0})}}).success);
+        REQUIRE(f.call("camera.add", json{{"name", "B"}, {"position", json::array({4.0, 5.0, 6.0})}}).success);
+        const auto set = f.call("camera.set_rig", json{{"name", "A"},
+                                                        {"position", json::array({9.0, 9.0, 9.0})},
+                                                        {"lensMm", 50.0},
+                                                        {"autoDirector", true}});
+        REQUIRE(set.success);
+        const json cams = f.call("camera.get").value.at("cameras");
+        const auto find = [&](const char* name) {
+            for (const json& c : cams) {
+                if (c.at("name") == name) {
+                    return c;
+                }
+            }
+            return json();
+        };
+        CHECK_THAT(find("A").at("position").at(0).get<double>(), WithinAbs(9.0, 1e-4));
+        CHECK_THAT(find("A").at("lensMm").get<double>(), WithinAbs(50.0, 1e-4));
+        CHECK(find("A").at("autoDirector") == true);
+        CHECK_THAT(find("B").at("position").at(0).get<double>(), WithinAbs(4.0, 1e-4));
+        CHECK(find("B").at("autoDirector") == false);
+    }
+    SECTION("set_rig refuses the main camera and an unknown camera, and says what it wants") {
+        const auto main = f.call("camera.set_rig", json{{"name", "Main"}, {"lensMm", 30.0}});
+        REQUIRE_FALSE(main.success);
+        CHECK(main.error->recovery.find("camera.set") != std::string::npos);
+        const auto none = f.call("camera.set_rig", json{{"name", "Nobody"}, {"lensMm", 30.0}});
+        REQUIRE_FALSE(none.success);
+        CHECK(none.error->code == ai::ToolErrorCode::NotFound);
+        REQUIRE(f.call("camera.add", json{{"name", "A"}}).success);
+        CHECK_FALSE(f.call("camera.set_rig", json{{"name", "A"}}).success);
+    }
+    SECTION("remove takes the camera, its shots and its channels; the main camera stays") {
+        REQUIRE(f.call("camera.add", json{{"name", "A"}}).success);
+        scene::CameraDirection direction = f.engine.composition()->cameraDirection();
+        const scene::CameraRig* a = direction.findByName("A");
+        REQUIRE(a != nullptr);
+        scene::CameraShot shot;
+        shot.camera = a->id;
+        shot.startSeconds = 1.0;
+        shot.endSeconds = 3.0;
+        direction.shots.push_back(shot);
+        REQUIRE(f.engine.setCameraDirection(direction).has_value());
+        const std::string channel = a->channelPrefix() + "position";
+        REQUIRE(f.engine.params().find(channel) != nullptr);
+
+        const auto removed = f.call("camera.remove", json{{"name", "A"}});
+        REQUIRE(removed.success);
+        CHECK(removed.value.at("shotsRemoved") == 1);
+        CHECK(count() == before);
+        CHECK(f.engine.params().find(channel) == nullptr);
+        CHECK(f.engine.composition()->cameraDirection().shots.empty());
+
+        const auto main = f.call("camera.remove", json{{"name", "Main"}});
+        REQUIRE_FALSE(main.success);
+        CHECK(count() == before);
+    }
+    SECTION("the director says its cut is stale once the saved settings move off the settings it was cut with") {
+        app::noteCutSettings(f.engine, f.engine.autoDirector());
+        CHECK(f.call("camera.get").value.at("director").at("stale") == false);
+        f.engine.autoDirector().seed += 1;
+        CHECK(f.call("camera.get").value.at("director").at("stale") == true);
+        app::clearCutSettings();
+        CHECK(f.call("camera.get").value.at("director").at("stale") == false);
     }
 }
 

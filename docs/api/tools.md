@@ -12,7 +12,7 @@ Every call through a session returns the same envelope: `{success, result, summa
 
 - [asset](#asset) (8)
 - [audio](#audio) (5)
-- [camera](#camera) (3)
+- [camera](#camera) (6)
 - [capability](#capability) (2)
 - [crowd](#crowd) (7)
 - [director](#director) (12)
@@ -219,7 +219,7 @@ The camera's pose, mode, field of view, and the lens, exposure and focus setting
 
 Input: none.
 
-Output schema: `{"additionalProperties":true,"properties":{"effective":{"additionalProperties":true,"properties":{"fovDegrees":{"description":"Vertical","type":"number"},"position":{"description":"x, y, z","items":{"description":"metres","type":"number"},"maxItems":3,"minItems":3,"type":"array"},"target":{"description":"x, y, z","items":{"description":"metres","type":"number"},"maxItems":3,"minItems":3,"type":"array"}},"required":["position","target"],"type":"object"},"exposure":{"description":"{mode, aperture, shutterSeconds, iso, compensationEv}"},"focusDistance":{"description":"The tracked focus distance","type":"number"},"fovDegrees":{"description":"A number, a boolean, or an array of numbers (one per component)"},"lens":{"description":"{focalLengthMm, sensorHeightMm, aperture, focusDistance, shutterAngle, useExplicitFov}"},"mode":{"description":"A number, a boolean, or an array of numbers (one per component)"},"position":{"description":"A number, a boolean, or an array of numbers (one per component)"},"target":{"description":"A number, a boolean, or an array of numbers (one per component)"}},"required":["effective","lens","exposure"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"cameras":{"description":"Every camera the scene has, the main camera first","items":{"description":"{id, name, main, live, reason?, eventName?, position, target, fovDegrees, lensMm, autoDirector, follows, eventScenario, animated}"},"type":"array"},"director":{"description":"{mode, steering, parked, hasCut, stale, summary, sections[]: {startSeconds, label, intent, lastCut?}}"},"effective":{"additionalProperties":true,"properties":{"fovDegrees":{"description":"Vertical","type":"number"},"position":{"description":"x, y, z","items":{"description":"metres","type":"number"},"maxItems":3,"minItems":3,"type":"array"},"target":{"description":"x, y, z","items":{"description":"metres","type":"number"},"maxItems":3,"minItems":3,"type":"array"}},"required":["position","target"],"type":"object"},"exposure":{"description":"{mode, aperture, shutterSeconds, iso, compensationEv}"},"focusDistance":{"description":"The tracked focus distance","type":"number"},"fovDegrees":{"description":"A number, a boolean, or an array of numbers (one per component)"},"lens":{"description":"{focalLengthMm, sensorHeightMm, aperture, focusDistance, shutterAngle, useExplicitFov}"},"mode":{"description":"A number, a boolean, or an array of numbers (one per component)"},"position":{"description":"A number, a boolean, or an array of numbers (one per component)"},"target":{"description":"A number, a boolean, or an array of numbers (one per component)"}},"required":["effective","lens","exposure"],"type":"object"}`
 
 ### `camera.set`: Move the camera
 
@@ -235,6 +235,50 @@ Place the camera. Position and target are world-space metres; fovDegrees is the 
 | `target` | array of number |  |  | Look-at point |
 
 Output schema: `{"additionalProperties":true,"properties":{"fovDegrees":{"additionalProperties":true,"properties":{"clamped":{"description":"The value was clamped to the hard range","type":"boolean"},"overridden":{"description":"Routes or tracks that overwrite it every frame"},"path":{"description":"Canonical parameter path","type":"string"},"previous":{"description":"A number, a boolean, or an array of numbers (one per component)"},"value":{"description":"A number, a boolean, or an array of numbers (one per component)"}},"required":["path","previous","value"],"type":"object"},"mode":{"description":"The mode it was set to","type":"string"},"modeChangedTo":{"description":"free, when the camera was switched there","type":"string"},"position":{"additionalProperties":true,"properties":{"clamped":{"description":"The value was clamped to the hard range","type":"boolean"},"overridden":{"description":"Routes or tracks that overwrite it every frame"},"path":{"description":"Canonical parameter path","type":"string"},"previous":{"description":"A number, a boolean, or an array of numbers (one per component)"},"value":{"description":"A number, a boolean, or an array of numbers (one per component)"}},"required":["path","previous","value"],"type":"object"},"target":{"additionalProperties":true,"properties":{"clamped":{"description":"The value was clamped to the hard range","type":"boolean"},"overridden":{"description":"Routes or tracks that overwrite it every frame"},"path":{"description":"Canonical parameter path","type":"string"},"previous":{"description":"A number, a boolean, or an array of numbers (one per component)"},"value":{"description":"A number, a boolean, or an array of numbers (one per component)"}},"required":["path","previous","value"],"type":"object"}},"type":"object"}`
+
+### `camera.add`: Add a camera
+
+MCP name `camera_add`. Class `rebind`. Permissions: none. Requires: nothing. Since API 1. Flags: mutatesProject, idempotent, undoable.
+
+Add a camera to the scene's collection, at the position and target given or, by default, where the camera looks now. The film is unchanged until the camera is used: by the Auto-director (set autoDirector), by an event, or by looking through it. Undoable. The camera looks where it travels: there is no 'aim at a node' here, a camera that watches a subject is authored in the scene file.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `autoDirector` | boolean |  |  | Let the Auto-director's Song mode cut to it |
+| `lensMm` | number |  | >= 0.0, <= 200.0 | Focal length in mm; 0 uses the field of view |
+| `name` | string |  |  | Its name (default 'Camera N'); must not be taken |
+| `position` | array of number |  |  | Eye position |
+| `target` | array of number |  |  | Look-at point |
+
+Output schema: `{"additionalProperties":true,"properties":{"channels":{"description":"The parameter prefix its pose lives under","type":"string"},"id":{"description":"Its id, stable for the life of the scene","type":"integer"},"name":{"description":"Its name","type":"string"}},"required":["id","name"],"type":"object"}`
+
+### `camera.remove`: Remove a camera
+
+MCP name `camera_remove`. Class `rebind`. Permissions: none. Requires: nothing. Since API 1. Flags: mutatesProject, idempotent, undoable.
+
+Remove a camera from the scene's collection, with the camera-track shots that name it and its automation. The main camera cannot be removed. Undoable.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `name` | string | yes |  | The camera's name from camera.get |
+
+Output schema: `{"additionalProperties":true,"properties":{"removed":{"description":"The camera that went","type":"string"},"shotsRemoved":{"description":"Camera-track shots that named it, removed with it","type":"integer"}},"required":["removed"],"type":"object"}`
+
+### `camera.set_rig`: Edit a camera in the collection
+
+MCP name `camera_set_rig`. Class `rebind`. Permissions: none. Requires: nothing. Since API 1. Flags: mutatesProject, idempotent, undoable.
+
+Change one camera of the scene's collection: where it stands and looks, its lens, whether the Auto-director may cut to it. Position and target are written to the camera's own base values, as Place at the viewpoint does. For the film's main camera use camera.set. Undoable.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `autoDirector` | boolean |  |  | Let the Auto-director's Song mode cut to it |
+| `lensMm` | number |  | >= 0.0, <= 200.0 | Focal length in mm; 0 uses the field of view |
+| `name` | string | yes |  | The camera's name from camera.get |
+| `position` | array of number |  |  | Eye position |
+| `target` | array of number |  |  | Look-at point |
+
+Output schema: `{"additionalProperties":true,"properties":{"autoDirector":{"description":"Whether the Auto-director may cut to it now","type":"boolean"},"lensMm":{"additionalProperties":true,"properties":{"clamped":{"description":"The value was clamped to the hard range","type":"boolean"},"overridden":{"description":"Routes or tracks that overwrite it every frame"},"path":{"description":"Canonical parameter path","type":"string"},"previous":{"description":"A number, a boolean, or an array of numbers (one per component)"},"value":{"description":"A number, a boolean, or an array of numbers (one per component)"}},"required":["path","previous","value"],"type":"object"},"name":{"description":"The camera","type":"string"},"position":{"additionalProperties":true,"properties":{"clamped":{"description":"The value was clamped to the hard range","type":"boolean"},"overridden":{"description":"Routes or tracks that overwrite it every frame"},"path":{"description":"Canonical parameter path","type":"string"},"previous":{"description":"A number, a boolean, or an array of numbers (one per component)"},"value":{"description":"A number, a boolean, or an array of numbers (one per component)"}},"required":["path","previous","value"],"type":"object"},"target":{"additionalProperties":true,"properties":{"clamped":{"description":"The value was clamped to the hard range","type":"boolean"},"overridden":{"description":"Routes or tracks that overwrite it every frame"},"path":{"description":"Canonical parameter path","type":"string"},"previous":{"description":"A number, a boolean, or an array of numbers (one per component)"},"value":{"description":"A number, a boolean, or an array of numbers (one per component)"}},"required":["path","previous","value"],"type":"object"}},"required":["name"],"type":"object"}`
 
 ### `camera.frame_node`: Frame a node
 

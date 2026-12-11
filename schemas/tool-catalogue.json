@@ -3295,6 +3295,16 @@
       "outputSchema": {
         "additionalProperties": true,
         "properties": {
+          "cameras": {
+            "description": "Every camera the scene has, the main camera first",
+            "items": {
+              "description": "{id, name, main, live, reason?, eventName?, position, target, fovDegrees, lensMm, autoDirector, follows, eventScenario, animated}"
+            },
+            "type": "array"
+          },
+          "director": {
+            "description": "{mode, steering, parked, hasCut, stale, summary, sections[]: {startSeconds, label, intent, lastCut?}}"
+          },
           "effective": {
             "additionalProperties": true,
             "properties": {
@@ -3529,6 +3539,329 @@
       },
       "since": 1,
       "title": "Move the camera"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "paused",
+        "liveShowWhy": "each edit costs a whole-document snapshot, which stalls the live frame",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Add a camera to the scene's collection, at the position and target given or, by default, where the camera looks now. The film is unchanged until the camera is used: by the Auto-director (set autoDirector), by an event, or by looking through it. Undoable. The camera looks where it travels: there is no 'aim at a node' here, a camera that watches a subject is authored in the scene file.",
+      "domain": "camera",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "autoDirector": {
+            "description": "Let the Auto-director's Song mode cut to it",
+            "type": "boolean"
+          },
+          "lensMm": {
+            "description": "Focal length in mm; 0 uses the field of view",
+            "maximum": 200.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "name": {
+            "description": "Its name (default 'Camera N'); must not be taken",
+            "type": "string"
+          },
+          "position": {
+            "description": "Eye position",
+            "items": {
+              "description": "metres",
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "target": {
+            "description": "Look-at point",
+            "items": {
+              "description": "metres",
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "camera_add",
+      "name": "camera.add",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "channels": {
+            "description": "The parameter prefix its pose lives under",
+            "type": "string"
+          },
+          "id": {
+            "description": "Its id, stable for the life of the scene",
+            "type": "integer"
+          },
+          "name": {
+            "description": "Its name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "since": 1,
+      "title": "Add a camera"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "paused",
+        "liveShowWhy": "each edit costs a whole-document snapshot, which stalls the live frame",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Remove a camera from the scene's collection, with the camera-track shots that name it and its automation. The main camera cannot be removed. Undoable.",
+      "domain": "camera",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "The camera's name from camera.get",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "mcpName": "camera_remove",
+      "name": "camera.remove",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "removed": {
+            "description": "The camera that went",
+            "type": "string"
+          },
+          "shotsRemoved": {
+            "description": "Camera-track shots that named it, removed with it",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "removed"
+        ],
+        "type": "object"
+      },
+      "since": 1,
+      "title": "Remove a camera"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "paused",
+        "liveShowWhy": "each edit costs a whole-document snapshot, which stalls the live frame",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Change one camera of the scene's collection: where it stands and looks, its lens, whether the Auto-director may cut to it. Position and target are written to the camera's own base values, as Place at the viewpoint does. For the film's main camera use camera.set. Undoable.",
+      "domain": "camera",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "autoDirector": {
+            "description": "Let the Auto-director's Song mode cut to it",
+            "type": "boolean"
+          },
+          "lensMm": {
+            "description": "Focal length in mm; 0 uses the field of view",
+            "maximum": 200.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "name": {
+            "description": "The camera's name from camera.get",
+            "type": "string"
+          },
+          "position": {
+            "description": "Eye position",
+            "items": {
+              "description": "metres",
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "target": {
+            "description": "Look-at point",
+            "items": {
+              "description": "metres",
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "mcpName": "camera_set_rig",
+      "name": "camera.set_rig",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "autoDirector": {
+            "description": "Whether the Auto-director may cut to it now",
+            "type": "boolean"
+          },
+          "lensMm": {
+            "additionalProperties": true,
+            "properties": {
+              "clamped": {
+                "description": "The value was clamped to the hard range",
+                "type": "boolean"
+              },
+              "overridden": {
+                "description": "Routes or tracks that overwrite it every frame"
+              },
+              "path": {
+                "description": "Canonical parameter path",
+                "type": "string"
+              },
+              "previous": {
+                "description": "A number, a boolean, or an array of numbers (one per component)"
+              },
+              "value": {
+                "description": "A number, a boolean, or an array of numbers (one per component)"
+              }
+            },
+            "required": [
+              "path",
+              "previous",
+              "value"
+            ],
+            "type": "object"
+          },
+          "name": {
+            "description": "The camera",
+            "type": "string"
+          },
+          "position": {
+            "additionalProperties": true,
+            "properties": {
+              "clamped": {
+                "description": "The value was clamped to the hard range",
+                "type": "boolean"
+              },
+              "overridden": {
+                "description": "Routes or tracks that overwrite it every frame"
+              },
+              "path": {
+                "description": "Canonical parameter path",
+                "type": "string"
+              },
+              "previous": {
+                "description": "A number, a boolean, or an array of numbers (one per component)"
+              },
+              "value": {
+                "description": "A number, a boolean, or an array of numbers (one per component)"
+              }
+            },
+            "required": [
+              "path",
+              "previous",
+              "value"
+            ],
+            "type": "object"
+          },
+          "target": {
+            "additionalProperties": true,
+            "properties": {
+              "clamped": {
+                "description": "The value was clamped to the hard range",
+                "type": "boolean"
+              },
+              "overridden": {
+                "description": "Routes or tracks that overwrite it every frame"
+              },
+              "path": {
+                "description": "Canonical parameter path",
+                "type": "string"
+              },
+              "previous": {
+                "description": "A number, a boolean, or an array of numbers (one per component)"
+              },
+              "value": {
+                "description": "A number, a boolean, or an array of numbers (one per component)"
+              }
+            },
+            "required": [
+              "path",
+              "previous",
+              "value"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "since": 1,
+      "title": "Edit a camera in the collection"
     },
     {
       "annotations": {
