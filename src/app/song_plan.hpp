@@ -166,8 +166,6 @@ struct SongPlanSection {
     // the section's own (authored or detected); this is what the track says.
     analysis::SpanProfile audio;
 
-    Autonomy autonomy = Autonomy::Guided;
-
     // Which time round this material is. 0 the first time, 1 the second, and so on -- carried from
     // the analysis's repetition grouping, or from the plan's own count of identical intents when
     // there is no grouping.

@@ -1031,9 +1031,8 @@ private:
     // ADR-391: **no longer on the path of an ordinary drag.** It returns at once unless the frame
     // on screen is the film's, which is the only case where moving the view is an edit to it.
     void ensureFreeCamera(bool deliberate = false);
-    // Locked by default, because the destructive direction is the one worth defending. Nothing
-    // reads this but `ensureFreeCamera`; the Camera panel toggles it.
-    bool cameraLocked_ = true;
+    // G-9: the film's camera is always protected from an incidental gesture (there is no toggle); only a deliberate
+    // request -- Camera > Disable Auto-director -- stands the director down.
     bool cameraLockAnnounced_ = false; // the log line is once a session, not once a frame
     // One raw SDL event on its way to ImGui, the viewport and the shortcut table.
     void handleInputEvent(const SDL_Event& event);

@@ -1291,9 +1291,8 @@ Result<SongDirection> directSong(const SongPlan& plan, const DirectionBrief& bri
         const double a = spans[si].start;
         const double b = spans[si].end;
         const double span = b - a;
-        // The ceiling, not the setting. A section may ask for less freedom than the film allows; it
-        // may not ask for more.
-        const Autonomy autonomy = std::min(section.autonomy, options.autonomy);
+        // G-9: the film-wide freedom alone. A section carries no freedom of its own.
+        const Autonomy autonomy = options.autonomy;
         const std::uint32_t shape = intentShape(intent);
         const bool mayChoose = autonomy >= Autonomy::Guided;
         const bool expressive = autonomy == Autonomy::Expressive;

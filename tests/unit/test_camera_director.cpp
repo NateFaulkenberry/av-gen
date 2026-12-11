@@ -1470,28 +1470,17 @@ TEST_CASE("A pace cap slows the cut instead of destroying it", "[director][camer
 TEST_CASE("the camera lock decides who may stand the director down", "[camera][director][lock]") {
     // The rule, on its own, because it is the whole of the guard and it should be checkable without
     // an engine. Navigating the view is not modifying the camera: an incidental gesture may not
-    // discard a cut, a deliberate request may.
+    // discard a cut, a deliberate request (Camera > Disable Auto-director) may. G-9: the lock has no toggle.
     //
-    // Locked and directed: a drag is refused. This is the arm that protects the bake.
-    CHECK_FALSE(ui::viewportMayReleaseDirector(/*directed=*/true, /*locked=*/true, /*deliberate=*/false,
-                                               /*hasBake=*/true));
-    // Asked for in words -- the menu item, the panel's unlock -- and it goes through even locked.
-    CHECK(ui::viewportMayReleaseDirector(true, true, true, true));
-    // Unlocked: the user has said this project's cut is theirs to break.
-    CHECK(ui::viewportMayReleaseDirector(true, false, false, true));
-    // THE CONTROL: with nothing baked there is nothing to stand down, whatever the lock says. A
-    // predicate that returned true here would make every undirected project announce a refusal.
-    CHECK_FALSE(ui::viewportMayReleaseDirector(false, true, false, true));
-    CHECK_FALSE(ui::viewportMayReleaseDirector(false, false, true, true));
-
-    // Directed, locked, incidental -- and NOTHING baked. The guard is on data loss, so with no data
-    // it must not fire. Shipped the other way this refused Option-drag on the Tree of Life, which
-    // carries 0 camera tracks, 0 aim-follow entries and 0 shot spans: a refusal that protected
-    // nothing and cost the user the gesture.
-    CHECK(ui::viewportMayReleaseDirector(true, true, false, /*hasBake=*/false));
-    // And the pair that proves the new argument is load-bearing rather than decorative: the SAME
-    // three flags decide opposite ways on the bake alone.
-    CHECK_FALSE(ui::viewportMayReleaseDirector(true, true, false, true));
+    // Directed and baked: a drag is refused. This is the arm that protects the bake.
+    CHECK_FALSE(ui::viewportMayReleaseDirector(/*directed=*/true, /*deliberate=*/false, /*hasBake=*/true));
+    // Asked for in words, and it goes through.
+    CHECK(ui::viewportMayReleaseDirector(true, true, true));
+    // THE CONTROL: with nothing directed there is nothing to stand down, whatever was asked.
+    CHECK_FALSE(ui::viewportMayReleaseDirector(false, false, true));
+    CHECK_FALSE(ui::viewportMayReleaseDirector(false, true, true));
+    // Directed and incidental, with NOTHING baked: the guard is on data loss, so with no data it must not fire.
+    CHECK(ui::viewportMayReleaseDirector(true, false, /*hasBake=*/false));
 }
 
 TEST_CASE("a locked camera keeps its bake through a drag and a save", "[camera][director][lock]") {
@@ -1533,7 +1522,7 @@ TEST_CASE("a locked camera keeps its bake through a drag and a save", "[camera][
     // counter that returned 0 here would silently unlock the one case the lock exists for.
     REQUIRE(app::directedCameraBakeSize(engine) > 0);
     const bool mayRelease =
-        ui::viewportMayReleaseDirector(state.directed, /*locked=*/true, /*deliberate=*/false,
+        ui::viewportMayReleaseDirector(state.directed, /*deliberate=*/false,
                                        app::directedCameraBakeSize(engine) > 0);
     REQUIRE_FALSE(mayRelease);
     if (mayRelease) {
@@ -1565,11 +1554,11 @@ TEST_CASE("a locked camera keeps its bake through a drag and a save", "[camera][
         }
     }
 
-    // THE CONTROL, and it is what makes every assertion above mean something: unlocked, the same
+    // THE CONTROL, and it is what makes every assertion above mean something: asked for deliberately, the
     // gesture does take the camera from the director. Without this arm the test passes against a
     // `releaseDirectedCamera` that had quietly stopped doing anything at all. Since ADR-582 what it
     // does is PARK the cut: the steering half moves to `parkedCut()`, and the spans stay live.
-    REQUIRE(ui::viewportMayReleaseDirector(state.directed, /*locked=*/false, /*deliberate=*/false,
+    REQUIRE(ui::viewportMayReleaseDirector(state.directed, /*deliberate=*/true,
                                            app::directedCameraBakeSize(engine) > 0));
     static_cast<void>(app::releaseDirectedCamera(engine, state));
     CHECK_FALSE(engine.timeline().isAutomated("camera/position"));

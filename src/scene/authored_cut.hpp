@@ -48,9 +48,6 @@ inline constexpr double kCutTravelSeconds = 2.5;
 // Who a camera is about: its aim node, else its follow node, else nobody (and never the main camera).
 [[nodiscard]] std::string_view cameraSubject(const CameraRig& rig);
 
-// Who a shot is about: the shot's own `subject` when it names one, else its camera's subject.
-[[nodiscard]] std::string_view shotSubject(const CameraDirection& direction, const CameraShot& shot);
-
 // Where a subject stands and how big it is, for the span's fallback position (a `FocusHero` endpoint
 // uses the live hero or node first). False leaves the position at the origin.
 using SubjectLocator = std::function<bool(std::string_view name, glm::vec3& position, float& radius)>;

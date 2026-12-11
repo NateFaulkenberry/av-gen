@@ -162,21 +162,8 @@ TEST_CASE("a shot's subject is its own 'Focuses on', else its camera's aim node,
     main.aimNode = "a"; // the main camera is the legacy `camera/*` block, never about a hero
     CHECK(scene::cameraSubject(main).empty());
 
-    scene::CameraShot s = shot(4, 0.0, 1.0);
-    CHECK(scene::shotSubject(d, s).empty());
-    s.subject = "spire";
-    CHECK(scene::shotSubject(d, s) == "spire"); // a still camera framing a mushroom can say so
-    s.camera = 2;
-    CHECK(scene::shotSubject(d, s) == "spire"); // and the shot's word beats the camera's
-
-    SECTION("'Focuses on' is saved with the shot, and only when set") {
-        const nlohmann::json j = s.toJson();
-        CHECK(j.value("subject", std::string()) == "spire");
-        auto back = scene::CameraShot::fromJson(j);
-        REQUIRE(back.has_value());
-        CHECK(back->subject == "spire");
-        CHECK_FALSE(shot(2, 0.0, 1.0).toJson().contains("subject")); // untouched files stay byte-identical
-    }
+    // G-9: a shot is about its camera's subject and nothing else; the shot carries no subject of its own.
+    CHECK_FALSE(shot(2, 0.0, 1.0).toJson().contains("subject"));
 }
 
 TEST_CASE("the authored cut reads as holds and travels", "[authoredcut][adr947]") {
@@ -332,7 +319,7 @@ TEST_CASE("an authored cut fires each hero's pulse only in its own shot, and the
 
     SECTION("an edit to the camera track is read on the next frame") {
         scene::CameraDirection d = engine.composition()->cameraDirection();
-        d.shots[0].subject = "beta"; // "Focuses on: beta" on the first shot
+        d.shots[0].camera = d.shots[1].camera; // the first shot now cuts to beta's camera
         REQUIRE(engine.setCameraDirection(d).has_value());
         seekTo(engine, 1.0);
         CHECK(drawn(engine, beta));
@@ -503,7 +490,7 @@ TEST_CASE("probe: which shots of a project fire which Hero Pulses", "[.probe][ad
             list += (list.empty() ? "" : ", ") + n;
         }
         std::printf("shot %2zu %7.2f-%7.2f subject=%-12s fired=[%s]  %s\n", k + 1, s.startSeconds, s.endSeconds,
-                    std::string(scene::shotSubject(direction, s)).c_str(), list.c_str(), s.label.c_str());
+                    (direction.find(s.camera) != nullptr ? std::string(scene::cameraSubject(*direction.find(s.camera))) : std::string()).c_str(), list.c_str(), s.label.c_str());
     }
     for (std::size_t i = 0; i < effects.size(); ++i) {
         if (effects[i].kind == world::EffectKind::GroundPulse || effects[i].kind == world::EffectKind::TravelBeam) {

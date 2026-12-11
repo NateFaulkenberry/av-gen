@@ -375,8 +375,7 @@ enum class ViewportIntent : std::uint8_t {
 //
 // The distinction is the one every DCC makes and the viewport brief's §7 asks for by name:
 // **navigating the view is not modifying the camera.** An incidental gesture -- a drag, a framing,
-// a dolly -- may not discard a cut. A deliberate one -- the menu's "take the camera back", the
-// Camera panel's unlock -- may, because the user said so in words rather than by moving a mouse.
+// a dolly -- may not discard a cut. A deliberate one -- the Camera menu's Disable Auto-director -- may, because the user said so in words rather than by moving a mouse.
 // `hasBake` is whether standing the director down would actually take anything off the camera --
 // `app::directedCameraBakeSize`, which counts the same three things `releaseDirectedCamera` parks.
 // A guard on data loss with no data to lose is only a cost, and shipped as one: locked
@@ -384,15 +383,14 @@ enum class ViewportIntent : std::uint8_t {
 // camera tracks, 0 aim-follow entries, 0 shot spans -- Option-drag became a no-op and a status line
 // in order to protect nothing, which is how the owner found it. The multicam film carries 42 spans
 // and 37 follow entries, was the case the lock was written for, and still locks.
-[[nodiscard]] inline bool viewportMayReleaseDirector(bool directed, bool locked, bool deliberate,
-                                                     bool hasBake) {
+[[nodiscard]] inline bool viewportMayReleaseDirector(bool directed, bool deliberate, bool hasBake) {
     if (!directed) {
         return false; // nothing to stand down
     }
     if (!hasBake) {
         return true; // nothing to lose, so nothing to defend
     }
-    return deliberate || !locked;
+    return deliberate;
 }
 
 // ---- what the canvas is for, this frame (ADR-391) ----------------------------------------------

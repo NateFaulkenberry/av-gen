@@ -121,11 +121,8 @@ struct SongDirectorOptions {
     MusicalGrid grid;
     // Same seed, same heroes, same plan, same world, same film (ADR-249).
     std::uint32_t seed = 1;
-    // **A ceiling on freedom, not a setting of it.** The effective autonomy of a section is the
-    // lesser of this and the section's own, so a person who sets the whole film to Locked gets a
-    // locked film whatever the plan says, and a section may still ask for less freedom than the
-    // film allows. One control that can always be trusted to reduce, which is what an override
-    // should be.
+    // How much freedom the director has, for the whole film. A section carries no freedom of its own (G-9), so this
+    // is the one control and it governs every section.
     Autonomy autonomy = Autonomy::Expressive;
     // The lens the framing bake is committed with, in millimetres; seeded from the camera the bake
     // is for. Here for the same reason `DirectionBrief::focalLength` is: a lens belongs to a camera

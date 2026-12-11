@@ -613,7 +613,7 @@ TEST_CASE("A directed camera track is a function of the second, not of how the p
 TEST_CASE("Locked is one shot on one camera; freedom buys coverage", "[song][director][autonomy]") {
     const auto cameras = threeCameras();
     const auto brief = threeHeroBrief();
-    const auto direct = [&](app::Autonomy sectionAutonomy, app::Autonomy ceiling) {
+    const auto direct = [&](app::Autonomy freedom) {
         app::SongPlan plan;
         app::SongPlanSection s;
         s.label = "Chorus";
@@ -622,39 +622,35 @@ TEST_CASE("Locked is one shot on one camera; freedom buys coverage", "[song][dir
         s.intent = intent("Dynamic Hero Coverage", 0.85f, 0.55f, 0.8f, 0.8f, 0.8f, 3);
         s.energy = 0.95f;
         s.density = 0.85f;
-        s.autonomy = sectionAutonomy;
         plan.sections.push_back(s);
         app::SongDirectorOptions o = guided();
-        o.autonomy = ceiling;
+        o.autonomy = freedom;
         auto d = app::directSong(plan, brief, cameras, o);
         REQUIRE(d.has_value());
         return *d;
     };
 
-    const auto locked = direct(app::Autonomy::Locked, app::Autonomy::Expressive);
+    const auto locked = direct(app::Autonomy::Locked);
     CHECK(locked.sequence.shots.size() == 1);
     CHECK(locked.camerasUsed() == 1);
     CHECK(locked.shots.size() == 1);
     // A locked section is an authored moment, so its shot is protected from an event camera.
     CHECK(locked.shots.front().locked);
 
-    const auto guidedRun = direct(app::Autonomy::Guided, app::Autonomy::Expressive);
+    const auto guidedRun = direct(app::Autonomy::Guided);
     CHECK(guidedRun.sequence.shots.size() > 1);
     CHECK(guidedRun.camerasUsed() > 1);
     CHECK_FALSE(guidedRun.shots.front().locked);
 
     // Expressive reads the section's own energy, so a loud section cuts at least as often as the
     // same section directed without that reading.
-    const auto expressive = direct(app::Autonomy::Expressive, app::Autonomy::Expressive);
+    const auto expressive = direct(app::Autonomy::Expressive);
     CHECK(expressive.sequence.shots.size() >= guidedRun.sequence.shots.size());
 }
 
-TEST_CASE("The film-wide autonomy is a ceiling, so it can always be trusted to reduce",
+TEST_CASE("The film-wide freedom governs every section on its own (G-9)",
           "[song][director][autonomy]") {
-    app::SongPlan plan = demoPlan();
-    for (app::SongPlanSection& s : plan.sections) {
-        s.autonomy = app::Autonomy::Expressive; // every section asks for the most freedom there is
-    }
+    const app::SongPlan plan = demoPlan();
     app::SongDirectorOptions o = guided();
     o.autonomy = app::Autonomy::Locked;
 
@@ -693,11 +689,6 @@ TEST_CASE("A song plan refuses what it cannot mean", "[song][plan]") {
     SECTION("overlapping sections") {
         nlohmann::json doc = demoPlan().toJson();
         doc["sections"][1]["start"] = 0.0;
-        CHECK_FALSE(app::songPlanFromJson(doc).has_value());
-    }
-    SECTION("an autonomy nobody has heard of") {
-        nlohmann::json doc = demoPlan().toJson();
-        doc["sections"][0]["autonomy"] = "improvisational";
         CHECK_FALSE(app::songPlanFromJson(doc).has_value());
     }
     SECTION("a request for four hundred cameras") {
@@ -1029,7 +1020,6 @@ app::SongPlanSection sectionOf(const char* label, double start, double end, app:
     s.intent = std::move(i);
     s.energy = energy;
     s.density = density;
-    s.autonomy = app::Autonomy::Expressive;
     return s;
 }
 

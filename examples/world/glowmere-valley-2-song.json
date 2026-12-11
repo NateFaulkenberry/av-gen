@@ -19,7 +19,7 @@
              }
   },
   "autoDirector": {
-    "autonomy": "expressive",
+    "autonomy": "guided",
     "dwell": 1,
     "maxShot": 5.0,
     "maxSpeed": 8.0,
@@ -13665,7 +13665,6 @@
     "name": "glowmere-song",
     "sections": [
       {
-        "autonomy": "guided",
         "density": 0.15000000596046448,
         "end": 4.0,
         "energy": 0.18000000715255737,
@@ -13684,7 +13683,6 @@
         "transition": 0.0
       },
       {
-        "autonomy": "guided",
         "density": 0.3799999952316284,
         "end": 11.0,
         "energy": 0.44999998807907104,
@@ -13703,7 +13701,6 @@
         "transition": 0.20000000298023224
       },
       {
-        "autonomy": "guided",
         "density": 0.699999988079071,
         "end": 14.0,
         "energy": 0.6499999761581421,
@@ -13722,7 +13719,6 @@
         "transition": 0.1599999964237213
       },
       {
-        "autonomy": "guided",
         "density": 0.8799999952316284,
         "end": 19.5,
         "energy": 0.949999988079071,
@@ -13741,7 +13737,6 @@
         "transition": 0.3400000035762787
       },
       {
-        "autonomy": "guided",
         "density": 0.18000000715255737,
         "end": 23.0,
         "energy": 0.2199999988079071,
@@ -13760,7 +13755,6 @@
         "transition": 0.30000001192092896
       },
       {
-        "autonomy": "guided",
         "density": 0.3799999952316284,
         "end": 30.0,
         "energy": 0.44999998807907104,
@@ -13779,7 +13773,6 @@
         "transition": 0.2199999988079071
       },
       {
-        "autonomy": "guided",
         "density": 0.9200000166893005,
         "end": 34.0,
         "energy": 0.9900000095367432,
@@ -13798,7 +13791,6 @@
         "transition": 0.4000000059604645
       },
       {
-        "autonomy": "guided",
         "density": 0.10000000149011612,
         "end": 36.0,
         "energy": 0.14000000059604645,
