@@ -208,3 +208,5 @@ __pycache__/
 /examples/musical-geography/__pycache__/
 /examples/neon-dreams/scene/
 /examples/neon-dreams/meshes/_thirdparty/
+/examples/world/_probe-*
+/examples/world/_defect-*
