@@ -100,6 +100,7 @@
 // promise (`QualityPolicy::assertOfflineIsUncompromised`) includes the two effect gates this adds.
 
 #include "rendering/render_quality.hpp"
+#include "scene/detail_limits.hpp"
 
 #include <array>
 #include <cstdint>
@@ -339,6 +340,12 @@ inline constexpr std::array<float, 6> kLiveScaleFloorChoices{1.0f, 0.85f, 0.71f,
 [[nodiscard]] rendering::QualitySettings applyLiveRung(const rendering::QualitySettings& current,
                                                        const rendering::QualitySettings& base,
                                                        const LiveQualityRung& rung, float scaleFloor);
+
+// The detail limits the viewport sets each frame (ADR-186: the checkbox's policy, rebuilt every frame so a project
+// load cannot lose it), with the live ladder's CPU-side draw-distance lever (ADR-1094) carried in. The ladder writes
+// `distanceScale` only on the frame a rung changes, so a limits value rebuilt from the default every frame held the
+// ladder's distance for that one frame and 1.0 for every frame after (ADR-2500). Pure; the tests and the application share it.
+[[nodiscard]] scene::DetailLimits viewportDetailLimits(bool liftLimits, float liveDrawDistanceScale);
 
 // The rung as the frame will see it: the scale after the floor.
 [[nodiscard]] float effectiveRenderScale(const LiveQualityRung& rung, float scaleFloor);
