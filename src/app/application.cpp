@@ -372,11 +372,8 @@ std::string usageText() {
            "                      harness detects it (ADR-182). Its records are excluded from\n"
            "                      every distribution.\n"
            "  --capture <file>    write the last frame as a PPM image\n"
-           "  --render-preview    show the frames a render is writing in the Render panel, whatever\n"
+           "  --render-preview    show the frames a render is writing in the Render workspace, whatever\n"
            "                      the settings file remembers (ADR-320)\n"
-           "  --render-in-app <p> start the project's render in the window, as the Render button\n"
-           "                      does, instead of headlessly. The only way to reach the Render\n"
-           "                      panel's mid-render state from a script or a capture\n"
            "  --capture-ui <f>    write the editor, ImGui and all, as a PNG\n"
            "  --capture-ui-frame <n>  which frame to grab (default 90)\n"
            "  --workspace <name>        land in this workspace: overview, create, inspect, edit,\n"
@@ -934,11 +931,6 @@ Result<AppOptions> parseArgsImpl(int argc, char** argv) {
             ++i;
         } else if (arg == "--render-preview") {
             options.renderPreview = true;
-        } else if (arg == "--render-in-app") {
-            auto v = need(i, "--render-in-app");
-            if (!v) return std::unexpected(v.error());
-            options.renderInApp = *v;
-            ++i;
         } else if (arg == "--capture-ui") {
             auto v = need(i, "--capture-ui");
             if (!v) return std::unexpected(v.error());
@@ -1506,7 +1498,7 @@ Application::~Application() {
     // `gpu::ReadbackRing` whose destructor calls `Context::waitFor` on an outstanding map; a
     // `unique_ptr` member destroys in reverse declaration order, and `job_` is declared at :346
     // against `context_` at :394, so the context went FIRST and the ring then waited on a Dawn
-    // instance that no longer existed. Measured: `--render-in-app` plus `--frames n` with n small
+    // instance that no longer existed. Measured: an in-window render plus `--frames n` with n small
     // enough that the render is still in flight segfaults in
     // `ReadbackRing::~ReadbackRing -> Context::waitFor -> InstanceBase::APIWaitAny`, with the
     // report naming a pointer-authentication failure. It reproduces on a pristine `main` build at
@@ -1661,7 +1653,6 @@ void Application::initOperatorSession(const std::vector<std::filesystem::path>& 
     if (ai_ != nullptr) {
         jobFeed_.add(ui::session::sessionJobSource(ui::session::JobOrigin::Assistant, "Assistant", ai_->session()));
     }
-    jobFeed_.add(ui::session::legacyJobSource(studioJobs_));
     apiLevel_ = ui::session::checkApiLevel(api::kApiLevel);
     if (!apiLevel_.accepted) {
         log::error("studio: {}", apiLevel_.message);
@@ -2212,9 +2203,9 @@ void Application::initRenderWorkspace() {
     h.viewportMatchesRender = [this] { return liftViewportLimits_; };
     h.setViewportMatchesRender = [this](bool on) { liftViewportLimits_ = on; };
     h.viewportSuspension = [this] {
-        return ui::workspace::ViewportSuspension{panel_->viewportSuspended, panel_->viewportFramesSuspended};
+        return ui::workspace::ViewportSuspension{viewportSuspended_, viewportFramesSuspended_};
     };
-    h.framePreview = [this]() -> ui::RenderFramePreview* { return &panel_->renderPreview; };
+    h.framePreview = [this]() -> ui::RenderFramePreview* { return &renderPreview_; };
     h.videoBackends = [text = assets::describeVideoBackends()] { return text; }; // asked once, not every frame
     // Review: Create's compare viewer, with the output as A and the nearest other still as B.
     h.review = [this](const ui::workspace::ReviewPair& pair) {
@@ -3649,7 +3640,7 @@ void Application::saveSettings() {
         // remembered state different from how it found it is a measurement that changes its own
         // conditions, and the next person's editor opens with an instrument they did not ask for.
         if (!options_.renderPreview) {
-            settings_.renderFramePreview = panel_->renderPreview.enabled;
+            settings_.renderFramePreview = renderPreview_.enabled;
         }
     }
     if (auto r = settings_.save(settingsPath_); !r) {
@@ -4147,7 +4138,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
                       liveQualityStrategyLabel(rs.strategy));
         }
         panel_->preview = settings_.preview;
-        panel_->renderPreview.enabled = settings_.renderFramePreview || options_.renderPreview; // ADR-320
+        renderPreview_.enabled = settings_.renderFramePreview || options_.renderPreview; // ADR-320
         // The flag outranks the remembered state, and only when it was given: a benchmark arm has
         // to be able to say which mode it is measuring without depending on how this machine's
         // settings file happens to be left.
@@ -4431,56 +4422,10 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
                 engine_->setLooks(std::move(looks));
             }
         }
-        // ---- offline rendering from the UI ----
-        uiRender_ = engine_->renderSettings();
-        panel_->renderSettings = &uiRender_;
+        // ---- the project's render settings (the preview toolbar's output size); renders are the Render workspace's ----
+        panel_->renderSettings = &engine_->renderSettings();
         panel_->renderer = renderer_.get();
-        panel_->videoBackends = assets::describeVideoBackends();
-        panel_->renderProgress = [this]() -> RenderProgress { return job_ ? job_->progress() : lastRender_; };
         liftViewportLimits_ = options.liftViewportLimits;
-        panel_->liftViewportLimits = &liftViewportLimits_;
-        panel_->onStartRender = [this] { startRenderFromUi(); };
-        panel_->onCancelRender = [this] {
-            // ADR-2165: the panel's job, wherever it is -- rendering, or still waiting for the lock or the show.
-            if (!panelJobId_.empty()) {
-                host_->cancelJob(*studioJobs_, panelJobId_);
-            }
-        };
-        panel_->onEnqueueRender = [this] {
-            engine_->renderSettings() = uiRender_;
-            // A scratch copy of the session as it is now, not a save over the person's project
-            // (Director program 0.4). It used to require a saved project only because it saved it.
-            auto source = writeRenderSource("queue");
-            if (!source) {
-                panel_->setStatus(source.error().message);
-                return;
-            }
-            // ADR-2165: the entry is a held job on Studio's host; Run queue releases them one at a time.
-            auto id = submitRenderJob(source->scratch, uiRender_, source->outputBase, /*scratch=*/true, /*held=*/true,
-                                      4);
-            if (!id) {
-                std::error_code ec;
-                std::filesystem::remove(source->scratch, ec);
-                panel_->setStatus(id.error().message);
-                return;
-            }
-            queueIds_.push_back(*id);
-            panel_->queuedRenders = queueIds_.size();
-            panel_->setStatus("queued " + (engine_->projectPath().empty()
-                                               ? std::string("this session")
-                                               : engine_->projectPath().filename().string()));
-        };
-        panel_->onRunQueue = [this] {
-            if (panelJobBusy() || queueIds_.empty()) return;
-            const std::string id = queueIds_.front();
-            queueIds_.pop_front();
-            panel_->queuedRenders = queueIds_.size();
-            // ADR-2165: the entry starts at the host's next step; it loads its scratch copy then and removes it.
-            if (host_->releaseJob(*studioJobs_, id)) {
-                panelJobId_ = id;
-                panelJobPhase_.clear();
-            }
-        };
         panel_->outputs = &outputs_;
         panel_->shareStatus = share::TextureShare::describe();
         panel_->onShare = [this](const std::string& kind, const std::string& name) { applyShare(kind, name); };
@@ -4577,30 +4522,6 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             settings_.live.smoothing = std::clamp(smoothing, 0.25f, 4.0f);
             engine_->setLiveSonicSmoothing(settings_.live.smoothing);
             saveSettings();
-        };
-        panel_->onChooseRenderOutput = [this] {
-            // Two different questions, because a video is a file and a sequence is a directory full
-            // of them. Asking for a file name when the answer is a folder is how the output path of
-            // a PNG render ended up being a file that was never written.
-            const RenderOutput kind = uiRender_.output;
-            auto chosen = [this, kind](std::string path) {
-                if (path.empty()) {
-                    return;
-                }
-                uiRender_.outputPath = path;
-                // The extension can *confirm* a kind but never silently contradicts the one that is
-                // selected: the dialog was opened for that kind, and a person who has just picked
-                // Video did not mean to pick a PNG sequence by typing a name without a dot in it.
-                uiRender_.output = RenderSettings::outputForPath(path, kind);
-                if (uiRender_.output == RenderOutput::Video) {
-                    uiRender_.outputPath = RenderSettings::withVideoExtension(uiRender_.outputPath);
-                }
-            };
-            if (isSequence(kind)) {
-                window_->chooseFolderDialog(std::move(chosen));
-            } else {
-                window_->saveFileDialog(platform::Window::SaveKind::Video, std::move(chosen));
-            }
         };
     }
 
@@ -5525,7 +5446,7 @@ void Application::servicePreviewFrame() {
     if (panel_ == nullptr) {
         return;
     }
-    ui::ControlPanel::RenderFramePreview& view = panel_->renderPreview;
+    ui::RenderFramePreview& view = renderPreview_;
     // A new job -- or the same panel after the last one was released -- starts from nothing. The
     // alternative is the previous render's last frame sitting under a running progress bar as
     // though it were this render's first, which is the exact failure a preview exists to not have.
@@ -5534,8 +5455,8 @@ void Application::servicePreviewFrame() {
     // the same UI frame the last one finished, inside the `if (complete)` branch and *after* this
     // function has already recorded the old job -- so the address can be reused and the comparison
     // below would say "same job" about a different render.
-    // The panel's own job, else the API render the Render workspace started.
-    RenderJob* const job = job_ != nullptr ? job_.get() : apiJob_.get();
+    // The API render the Render workspace (or the assistant) started.
+    RenderJob* const job = apiJob_.get();
     const std::uint64_t id = job != nullptr ? job->id() : 0;
     if (id != renderPreviewJobId_) {
         renderPreviewJobId_ = id;
@@ -5571,7 +5492,7 @@ void Application::servicePreviewFrame() {
         desc.format = wgpu::TextureFormat::RGBA8Unorm;
         renderPreviewTexture_ = context_->device().CreateTexture(&desc);
         if (!renderPreviewTexture_) {
-            log::warn("render preview: cannot create the {0}x{0} preview texture; the Render panel "
+            log::warn("render preview: cannot create the {0}x{0} preview texture; the Render workspace "
                       "will not show frames", kRenderPreviewAtlas);
             view.enabled = false;
             return;
@@ -5713,39 +5634,7 @@ void Application::storeOutputsToProject() {
     syncDirectorSettings();
 }
 
-void Application::startRenderFromUi() {
-    if (panelJobBusy()) {
-        return;
-    }
-    engine_->renderSettings() = uiRender_;
-    // Renders load a project FILE, which is what makes them reproducible -- but never the person's
-    // own. This used to `saveProject(projectPath())`: every unsaved edit went into their file and the
-    // "unsaved changes" prompt that would have let them decline was cleared by the same save. A
-    // scratch copy renders exactly what is on screen and leaves their file alone (Director 0.4).
-    auto source = writeRenderSource("render");
-    if (!source) {
-        panel_->setStatus(source.error().message);
-        return;
-    }
-    // ADR-2165: a job on Studio's host. It loads the copy (and removes it) when it starts, at the host's next step:
-    // the frame after this one, as the panel's job always stepped there. A show holds it until the show stops.
-    auto id = submitRenderJob(source->scratch, uiRender_, source->outputBase, /*scratch=*/true, /*held=*/false, 4);
-    if (!id) {
-        std::error_code removeError;
-        std::filesystem::remove(source->scratch, removeError);
-        panel_->setStatus(id.error().message);
-        return;
-    }
-    panelJobId_ = *id;
-    panelJobPhase_.clear();
-    const api::ShowState show = host_->showState();
-    panel_->setStatus(show.active ? "render held: a show is running (" + show.reasonsText() +
-                                        "); it starts when the show stops"
-                                  : std::string("rendering..."));
-}
-
 Result<std::string> Application::submitRenderJob(const std::filesystem::path& project, RenderSettings settings,
-                                                 const std::filesystem::path& outputBase, bool scratch, bool held,
                                                  int maxFramesPerStep) {
     if (host_ == nullptr) {
         return fail("no render host");
@@ -5759,25 +5648,12 @@ Result<std::string> Application::submitRenderJob(const std::filesystem::path& pr
     LocalRenderJob job;
     job.project = project;
     job.settings = std::move(settings);
-    job.outputBase = outputBase;
     job.debug = debugOptions();
     job.maxFramesPerStep = maxFramesPerStep;
-    job.onStarted = [this, id](std::shared_ptr<RenderJob> started) {
-        if (id == panelJobId_ || panelJobId_.empty()) {
-            job_ = std::move(started);
-        }
-    };
-    if (scratch) {
-        job.onLoaded = [project] {
-            std::error_code ec;
-            std::filesystem::remove(project, ec); // loaded; the copy has done its job
-        };
-    }
+    job.onStarted = [this](std::shared_ptr<RenderJob> started) { job_ = std::move(started); }; // runRenderToEnd's progress
     api::LocalJobSubmission submission;
     submission.table = studioJobs_;
     submission.jobId = id;
-    submission.held = held;
-    submission.heldPhase = "queued: Run queue starts it";
     submission.prepare = [this, job = std::move(job)]() mutable -> Result<std::unique_ptr<api::GpuRenderJob>> {
         if (gpu_ == nullptr) {
             gpu_ = dynamic_cast<GpuRenderBackend*>(host_->backend());
@@ -5792,62 +5668,6 @@ Result<std::string> Application::submitRenderJob(const std::filesystem::path& pr
         return fail("{}", refused->message);
     }
     return id;
-}
-
-bool Application::panelJobBusy() const {
-    if (panelJobId_.empty()) {
-        return false;
-    }
-    const auto record = studioJobs_->get(panelJobId_);
-    return record && !api::jobFinished(record->state);
-}
-
-void Application::servicePanelJob() {
-    if (panelJobId_.empty() || panel_ == nullptr) {
-        return;
-    }
-    const auto record = studioJobs_->get(panelJobId_);
-    if (!record) {
-        panelJobId_.clear();
-        return;
-    }
-    if (!api::jobFinished(record->state)) {
-        // Waiting for the machine's GPU lock or for a show to stop: the panel says which, once per change.
-        if (record->phase != panelJobPhase_) {
-            panelJobPhase_ = record->phase;
-            if (record->phase.rfind("waiting for the GPU lock", 0) == 0 || record->phase.rfind("held", 0) == 0 ||
-                record->phase.rfind("paused", 0) == 0) {
-                panel_->setStatus("render " + record->phase);
-            } else if (record->state == api::JobState::Running && record->phase == "rendering") {
-                panel_->setStatus("rendering...");
-            }
-        }
-        return;
-    }
-    // Finished. The panel keeps the job's last progress, as it kept the RenderJob's (ADR-320).
-    std::string error;
-    if (job_) {
-        const auto p = job_->progress();
-        lastRender_ = p;
-        error = p.error;
-        panel_->setStatus(p.error.empty() ? fmt::format("render done: {} frames, hash {:016x}", p.framesRendered,
-                                                        p.sequenceHash)
-                                          : "render failed: " + p.error);
-    } else {
-        // It never started (its project did not load, the device or the start failed, or it was cancelled first).
-        error = record->error ? record->error->message : std::string();
-        panel_->setStatus(record->state == api::JobState::Cancelled ? std::string("render cancelled")
-                                                                     : error);
-        if (record->state != api::JobState::Cancelled && error.empty()) {
-            error = "failed";
-        }
-    }
-    job_.reset();
-    panelJobId_.clear();
-    panelJobPhase_.clear();
-    if (!queueIds_.empty() && error.empty() && panel_->onRunQueue) {
-        panel_->onRunQueue();
-    }
 }
 
 // The one way a project reaches the disk from the editor. Cmd-S, Save As and the unsaved-changes
@@ -5876,16 +5696,6 @@ void Application::saveProjectTo(const std::filesystem::path& path) {
 }
 
 void Application::rememberProject(const std::filesystem::path& path) {
-    // The Render panel edits `uiRender_`, and `uiRender_` was copied from the engine exactly once,
-    // in `init()` -- which runs *before* a `--project` on the command line is even loaded. So the
-    // panel has never shown a loaded project's render settings: it shows the start-up defaults, and
-    // because saving writes the panel's copy back over the project, every save replaced whatever
-    // the project had with those defaults. A `supersample` set in the file was silently lost twice
-    // in one afternoon that way, which is how this was found.
-    //
-    // Refreshed here, where a project has just *become* the current one -- the same hook the recent
-    // list and the window title use. The panel's pointer is to `uiRender_` itself and stays valid.
-    uiRender_ = engine_->renderSettings();
     if (context_ && shaders_) {
         applyOutputsFromProject();
         if (auto r = outputs_.open(*context_, *shaders_); !r) {
@@ -7799,7 +7609,7 @@ int Application::runLive() {
         if (panel_ != nullptr && !settingsPath_.empty()) {
             const bool moved = !(panel_->preview == settings_.preview) ||
                                (!options_.renderPreview &&
-                                panel_->renderPreview.enabled != settings_.renderFramePreview);
+                                renderPreview_.enabled != settings_.renderFramePreview);
             const double now = ImGui::GetTime();
             if (moved && now - lastPreviewSave_ > 2.0) {
                 lastPreviewSave_ = now;
@@ -8131,8 +7941,7 @@ int Application::runLive() {
         const ViewportPolicy viewportPolicy =
             viewportPolicyFor(activity, settings_.suspendViewportDuringRender);
         // Said once on each edge, not per frame. The log is where a scripted arm can see it --
-        // `--render-in-app` is the only way to reach a mid-render state without a person at the
-        // machine, and a feature whose only evidence is a tooltip is a feature no run can check.
+        // A feature whose only evidence is a tooltip is a feature no run can check.
         if (!viewportPolicy.drawWorld != viewportWasSuspended_) {
             viewportWasSuspended_ = !viewportPolicy.drawWorld;
             if (viewportWasSuspended_) {
@@ -8143,40 +7952,24 @@ int Application::runLive() {
                 viewportSuspendedAtStart_ = viewportFramesSuspended_;
             }
         }
-        if (panel_) {
-            // The panel says which of the two it is doing, and how many frames it has not drawn.
-            // That count is the evidence the feature fired: a suspension that is on and reports
-            // zero skipped frames is a suspension that is not happening, and a person can see it
-            // (ADR-182 -- the arm has to be able to come out the other way, in the product and not
-            // only in a test).
-            panel_->viewportSuspended = !viewportPolicy.drawWorld;
-            panel_->viewportFramesSuspended = viewportFramesSuspended_;
-        }
+        // The Render workspace says whether it is suspended, and how many frames it has not drawn.
+        // That count is the evidence the feature fired: a suspension that is on and reports
+        // zero skipped frames is a suspension that is not happening, and a person can see it
+        // (ADR-182 -- the arm has to be able to come out the other way, in the product and not
+        // only in a test).
+        viewportSuspended_ = !viewportPolicy.drawWorld;
 
-        // `--render-in-app`: the Render button, pressed once, on the first frame that has a
-        // window, a project and a panel. Here rather than in `init()` because the job renders
-        // between UI frames and there is no frame loop to render between until this one.
-        if (options_.renderInApp && !renderInAppStarted_) {
-            renderInAppStarted_ = true;
-            uiRender_.outputPath = *options_.renderInApp;
-            uiRender_.normalisePattern();
-            startRenderFromUi();
-        }
         // ADR-2167: the show's GPU lock, on its edges only (tryAcquire, never a wait; a contended show retries
         // once a second). Then the GPU jobs, which do not start or step while a show runs.
         host_->updateShow();
         enforceViewForShow(); // ADR-2204: an audience sees the final picture
-        // Background render (ADR-2165: Studio's host): a slice per UI frame -- the panel's job four frames or
-        // 10 ms, as before -- then the panel's next queued job.
+        // Background render (ADR-2165: Studio's host): a slice per UI frame.
         if (host_->hasJobs()) {
             core::PhaseProfiler::Scope scope(prof, kPhJob);
             (void)host_->stepJobs();
             // Collected before the job is released, so the final frame of a render is the one left
-            // on the panel rather than whatever the last UI poll happened to catch (ADR-320).
+            // in the view rather than whatever the last UI poll happened to catch (ADR-320).
             serviceRenderPreview();
-            servicePanelJob();
-        } else if (!panelJobId_.empty()) {
-            servicePanelJob();
         }
         // Again, and outside the branch: the call above cannot run on a frame where there is no
         // job, so without this the panel would still be saying "live" about the last frame of a
@@ -9010,18 +8803,9 @@ Result<void> Application::generateWorldFromRecipe(const std::filesystem::path& p
     return {};
 }
 
-Result<RenderSource> Application::writeRenderSource(std::string_view tag) {
-    RenderSource source = renderSourceFor(engine_->projectPath(), std::filesystem::temp_directory_path(), tag,
-                                          ++renderSerial_, static_cast<long long>(::getpid()));
-    if (auto r = engine_->writeProjectCopy(source.scratch); !r) {
-        return std::unexpected(r.error());
-    }
-    return source;
-}
-
 int Application::runRenderToEnd(const std::filesystem::path& project, RenderSettings settings,
                                 const std::string& label) {
-    auto id = submitRenderJob(project, std::move(settings), {}, /*scratch=*/false, /*held=*/false, 1);
+    auto id = submitRenderJob(project, std::move(settings), 1);
     if (!id) {
         log::error("{}: {}", label, id.error().message);
         return 2;

@@ -318,9 +318,6 @@ Result<std::unique_ptr<api::GpuRenderJob>> GpuRenderBackend::create(const api::R
 
 Result<std::unique_ptr<api::GpuRenderJob>> GpuRenderBackend::createLocal(LocalRenderJob job) {
     auto engine = makeOfflineRenderEngine(job.project);
-    if (job.onLoaded) {
-        job.onLoaded();
-    }
     if (!engine) {
         return std::unexpected(engine.error());
     }

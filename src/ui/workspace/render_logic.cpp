@@ -254,10 +254,8 @@ JobRow describeJob(const session::JobEntry& entry) {
             if (j.cancelRequested) {
                 row.status += " (cancelling)";
             }
-        } else if (entry.origin == session::JobOrigin::Assistant) {
-            row.cancelHint = "Stop it in Create";
         } else {
-            row.cancelHint = "Cancel it in Advanced > Render";
+            row.cancelHint = "Stop it in Create";
         }
     }
     return row;

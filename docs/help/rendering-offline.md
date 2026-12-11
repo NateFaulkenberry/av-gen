@@ -7,14 +7,13 @@ order: 57
 tags: render, export, video, png, exr, codec, queue, offline
 keywords: how do i export a video; render to file; png sequence; what codec; render queue; my render is missing the captions
 related: rendering/overview, sequencer/overlays, start/projects, performance/diagnosis
-features: panel.render, subsystem.rendering
+features: subsystem.rendering
 ---
 
 # Offline Rendering
 
 The **Render** workspace holds the settings, the jobs and the queue, and lists what a project has rendered.
-(The Advanced layout's Render panel still has the frame **pattern** and nothing else the workspace lacks.) From the
-command line, `--render <out>` does the same thing headless.
+From the command line, `--render <out>` does the same thing headless.
 
 An offline render **loads the saved project** and runs on its own; the live view keeps playing.
 
@@ -27,7 +26,7 @@ An offline render **loads the saved project** and runs on its own; the live view
 | range | 0 to −1 | an end below zero means the audio's duration, then the timeline's, then 10 s |
 | output | PNG sequence | or EXR sequence, or video |
 | path | | a directory for a sequence, a file for video, relative to the project |
-| pattern | `frame_{:06d}.png` | sequences only; must contain `{}` |
+| pattern | `frame_{:06d}.png` | sequences only; must contain `{}`. Only `--render` and `--queue` read it: a render started in Studio or through `render.start` always names its frames `frame_NNNNNN.png` (or `.exr`) |
 | codec | `h264` | video only |
 | backend | `auto` | `auto`, `native` or `ffmpeg` |
 | quality | 80 | 0 – 100, video encoder quality |
@@ -59,9 +58,7 @@ render hashes them, and the caption under it gives the frame number and that fra
 picture can be tied to a specific frame of the deliverable.
 
 It is off by default and it is remembered between sessions. From the command line,
-`--render-preview` forces it on for one session whatever the settings file says, and
-`--render-in-app <path>` starts a render *in the window* rather than headless, which is the only way
-to reach this state from a script or a capture.
+`--render-preview` forces it on for one session whatever the settings file says.
 
 What it costs: the frame is point-sampled down to at most 480 px on its long axis, which at
 1920 × 1080 reads 1 pixel in 16 and copies 518 KB instead of 8.3 MB. Measured over 24 frames at

@@ -982,7 +982,7 @@ nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bo
     // The effects belong to the `Composition`, and a project whose scene came from a file saves that
     // scene **by reference**: `assets.scene.path` plus a hash of the bytes already on disk. Nothing
     // writes the scene file. So an aurora added through the (since removed) World Effects panel lived in the composition the window was drawing and in no document any render
-    // reads -- and a render builds its own `Engine` and loads the project (`startRenderFromUi` saves
+    // reads -- and a render builds its own `Engine` and loads the project (the old in-app Render button saves
     // the project for you and then renders *that file*). That is the whole of "the sky effects are in
     // the app and not in the video".
     //

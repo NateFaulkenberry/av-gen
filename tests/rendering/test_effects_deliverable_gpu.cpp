@@ -4,7 +4,7 @@
 // The reported defect was "world effects, skybox effects in particular are not rendered as part of
 // the output video - despite being visible in the app during playback". Not a renderer fault: an
 // offline render builds a **second** `Engine` and loads a project *document*
-// (`Application::makeRenderJob`), and `startRenderFromUi` saves that document for you first. So the
+// (`Application::makeRenderJob`), and the old in-app Render button saves that document for you first. So the
 // question is never "does the atmosphere pass run offline" -- it is "did the session's sky survive
 // the save the render loads through". It did not, because ADR-230's effects belong to the
 // `Composition` and a project saves its scene by reference.

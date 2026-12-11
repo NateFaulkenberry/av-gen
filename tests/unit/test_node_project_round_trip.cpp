@@ -128,7 +128,7 @@ struct Fixture {
 };
 
 // The offline render's own path: a fresh `Engine` that loads the *project document*. This is what
-// makes the defect matter -- `startRenderFromUi` saves the project for you and renders that file,
+// makes the defect matter -- the old in-app Render button saves the project for you and renders that file,
 // so anything the save dropped was invisible to every frame anybody exported.
 struct Reloaded {
     app::Engine engine{app::EngineMode::Offline};

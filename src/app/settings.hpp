@@ -93,7 +93,7 @@ struct AppSettings {
     // or off (the scene's own `post/output/antialias` only). A render never sees it.
     bool liveAntialias = true;
     AppearanceTheme appearance = AppearanceTheme::System;
-    // ADR-320/ADR-225: the Render panel shows the frames a render is writing. Off by default --
+    // ADR-320/ADR-225: the Render workspace shows the frames a render is writing. Off by default --
     // it is an instrument, and an instrument is never the reason a deliverable costs more -- but a
     // person who turns it on has turned it on, and a toggle the application forgets between
     // sessions is not a setting. Here rather than in the project for the same reason

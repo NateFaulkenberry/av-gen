@@ -99,7 +99,7 @@ struct ResultGroup {
     std::vector<ResultCard> cards; // newest first
 };
 
-// `sources` maps a job id to who started it ("Assistant", "You", "Render panel"), from the job feed; an iteration's
+// `sources` maps a job id to who started it ("Assistant", "You"), from the job feed; an iteration's
 // cards say "Orchestrator". Groups with no cards after the filter are left out. ThisIteration keeps only the newest
 // iteration's group. `attached` (job id to attachment) puts a review render in the iteration that asked for it, whenever
 // it finished, and orders those by their moment's time after the iteration's other results. `agentCards` (ADR-2420) join

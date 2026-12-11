@@ -1,6 +1,6 @@
 // A preview or a render must never save the person's project (Director program 0.4, spec §8).
 //
-// `Application::startRenderFromUi` and the render queue used to get the file a render loads by
+// the old in-app Render button and the render queue used to get the file a render loads by
 // calling `saveProject(projectPath())`: every unsaved edit went into the person's own file, and the
 // "unsaved changes" prompt that would have let them decline was cleared by the same save. The
 // Director's preview is built the same way a render is -- a scratch session loaded from a file -- so

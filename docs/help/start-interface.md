@@ -87,7 +87,7 @@ One line across the foot of the window. Everything on it is a fact the engine re
 | `Saved · rev N` / `Unsaved · rev N` | whether the project has changes since it was saved, and its revision |
 | `SHOW · output` | a show is running (an output window, a share, live input or the transport), with its reasons |
 | `GPU lock: ...` | during a show: whether Studio holds the machine's GPU lock, or which process it is waiting for |
-| `Jobs N · ...` | renders in progress or waiting, from you, the assistant and the Render panel; held and paused are states, not failures |
+| `Jobs N · ...` | renders in progress or waiting, from you, the assistant and the Render workspace; held and paused are states, not failures |
 | `Agent: ...` | what an agent is doing |
 | the playhead | in the transport bar's format |
 | the bell | notifications, with the unread count |

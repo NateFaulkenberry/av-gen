@@ -170,10 +170,6 @@ TEST_CASE("Job rows: held and waiting are states, Cancel only for the operator's
     CHECK(lock.tone == JobTone::Waiting);
     CHECK(lock.canCancel);
 
-    const JobRow legacy = describeJob(entry(us::JobOrigin::Legacy, "render.start", api::JobState::Running, "rendering", 0.5));
-    CHECK_FALSE(legacy.canCancel);
-    CHECK(legacy.cancelHint.find("Advanced") != std::string::npos);
-
     us::JobEntry failed = entry(us::JobOrigin::Operator, "render.start", api::JobState::Failed);
     failed.job.errorMessage = "no GPU";
     const JobRow f = describeJob(failed);

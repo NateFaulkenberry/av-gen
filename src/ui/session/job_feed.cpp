@@ -8,7 +8,6 @@ const char* jobOriginName(JobOrigin origin) {
     switch (origin) {
     case JobOrigin::Operator: return "operator";
     case JobOrigin::Assistant: return "assistant";
-    case JobOrigin::Legacy: return "legacy";
     }
     return "operator";
 }
@@ -40,10 +39,6 @@ bool JobTableSource::takeChanged() {
 
 std::unique_ptr<JobSource> sessionJobSource(JobOrigin origin, std::string label, api::Session& session) {
     return std::make_unique<JobTableSource>(origin, std::move(label), session.jobTable());
-}
-
-std::unique_ptr<JobSource> legacyJobSource(std::shared_ptr<api::JobTable> table) {
-    return std::make_unique<JobTableSource>(JobOrigin::Legacy, "Render panel", std::move(table));
 }
 
 void JobFeed::add(std::unique_ptr<JobSource> source) { sources_.push_back(Slot{std::move(source), {}}); }

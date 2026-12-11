@@ -479,29 +479,27 @@ TEST_CASE("The availability cache rebuilds on what can change its answers, never
 
 // ---- jobs ------------------------------------------------------------------------------------------------------------
 
-TEST_CASE("The job feed merges the three tables and re-lists only the one that changed", "[ui][session][jobs]") {
+TEST_CASE("The job feed merges the two tables and re-lists only the one that changed", "[ui][session][jobs]") {
     auto operatorTable = std::make_shared<api::JobTable>();
     auto assistantTable = std::make_shared<api::JobTable>();
-    auto legacyTable = std::make_shared<api::JobTable>();
     us::JobFeed feed;
     feed.add(std::make_unique<us::JobTableSource>(us::JobOrigin::Operator, "You", operatorTable));
     feed.add(std::make_unique<us::JobTableSource>(us::JobOrigin::Assistant, "Assistant", assistantTable));
-    feed.add(us::legacyJobSource(legacyTable));
     CHECK_FALSE(feed.refresh()); // all empty
     CHECK(feed.jobs().empty());
 
     // A table records a new job without an event, so creations are caught by the forced re-list at the poll's cadence.
     const std::string a = operatorTable->create("render.capture", "capture", json::object(), "");
-    const std::string b = legacyTable->create("studio.render", "sequence", json::object(), "");
+    const std::string b = assistantTable->create("render.start", "sequence", json::object(), "");
     CHECK_FALSE(feed.refresh());
     CHECK(feed.refresh(/*relistAll=*/true));
     REQUIRE(feed.jobs().size() == 2);
     CHECK(feed.jobs()[0].origin == us::JobOrigin::Operator);
-    CHECK(feed.jobs()[1].origin == us::JobOrigin::Legacy);
+    CHECK(feed.jobs()[1].origin == us::JobOrigin::Assistant);
     CHECK(feed.unfinished() == 2);
     CHECK_FALSE(feed.refresh()); // no event: nothing re-listed
 
-    legacyTable->update(b, [](api::JobRecord& r) {
+    assistantTable->update(b, [](api::JobRecord& r) {
         r.state = api::JobState::Running;
         r.phase = "rendering";
         r.progress = 0.4;

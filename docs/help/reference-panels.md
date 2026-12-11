@@ -8,7 +8,7 @@ audience: expert
 tags: panels, reference, interface
 keywords: what does this panel do; panel list; where is the parameter list; world builder; graph editor; where are the effects; add effect; world effects
 related: start/interface, modulation/parameters, sequencer/overview, rendering/offline-render
-features: panel.world-builder, panel.world, panel.composition, panel.sequence, panel.render, panel.analysis, panel.modulation, panel.graph
+features: panel.world-builder, panel.world, panel.composition, panel.sequence, panel.analysis, panel.modulation, panel.graph
 ---
 
 # Panel Reference
@@ -118,11 +118,6 @@ for **Duplicate** and **Delete**. Each animatable property has a key dot beside 
 
 The piece in time: shots, scene cuts, character cues, lyrics and markers. See
 [The sequencer](help://sequencer/overview).
-
-## Render — right
-
-Offline render settings, progress and the queue. See
-[Offline rendering](help://rendering/offline-render).
 
 ## MIDI — bottom
 

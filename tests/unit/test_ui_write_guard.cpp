@@ -219,14 +219,14 @@ TEST_CASE("The jobs item lists the running jobs with progress, finished ones lef
     CHECK(sh::jobsTip(jobs).empty());
     jobs.jobs.push_back(job(us::JobOrigin::Assistant, "Assistant", "render.start", api::JobState::Running,
                             "rendering", 0.34));
-    jobs.jobs.push_back(job(us::JobOrigin::Legacy, "Render panel", "render.start", api::JobState::Queued, "", 0.0));
+    jobs.jobs.push_back(job(us::JobOrigin::Operator, "You", "render.start", api::JobState::Queued, "", 0.0));
     jobs.jobs.push_back(job(us::JobOrigin::Operator, "You", "render.start", api::JobState::Succeeded, "", 1.0));
     jobs.jobs.push_back(job(us::JobOrigin::Operator, "You", "render.start", api::JobState::Running,
                             "held: show active", 0.0));
     jobs.unfinished = 3;
     const std::string tip = sh::jobsTip(jobs);
     CHECK(tip.find("Assistant: render.start rendering 34%") != std::string::npos);
-    CHECK(tip.find("Render panel: render.start queued") != std::string::npos);
+    CHECK(tip.find("You: render.start queued") != std::string::npos);
     CHECK(tip.find("You: render.start held: show active") != std::string::npos); // a state, never a failure
     CHECK(tip.find("100%") == std::string::npos);                                 // the finished job is not listed
     CHECK(tip.find("more") == std::string::npos);
@@ -240,7 +240,7 @@ TEST_CASE("A click opens the agent in Create and a job where its output lands", 
     const sh::StatusTarget assistant =
         sh::jobTarget(job(us::JobOrigin::Assistant, "Assistant", "render.start", api::JobState::Running, "", 0.1));
     CHECK(assistant.workspace == sh::WorkspaceId::Create);
-    for (const us::JobOrigin origin : {us::JobOrigin::Operator, us::JobOrigin::Legacy}) {
+    for (const us::JobOrigin origin : {us::JobOrigin::Operator}) {
         const sh::StatusTarget t = sh::jobTarget(job(origin, "You", "render.start", api::JobState::Running, "", 0.1));
         CHECK(t.workspace == sh::WorkspaceId::Render);
         CHECK(t.panel.empty());
@@ -249,16 +249,16 @@ TEST_CASE("A click opens the agent in Create and a job where its output lands", 
 
 TEST_CASE("Engine jobs flow from the tables through the feed and the store to the status text", "[ui][feed]") {
     auto assistantTable = std::make_shared<api::JobTable>();
-    auto legacyTable = std::make_shared<api::JobTable>();
+    auto operatorTable = std::make_shared<api::JobTable>();
     us::JobFeed feed;
     feed.add(std::make_unique<us::JobTableSource>(us::JobOrigin::Assistant, "Assistant", assistantTable));
-    feed.add(us::legacyJobSource(legacyTable));
+    feed.add(std::make_unique<us::JobTableSource>(us::JobOrigin::Operator, "You", operatorTable));
     st::StudioStore store;
     store.applyJobs(feed);
     CHECK(sh::jobsText(store.jobs).empty());
 
     const std::string a = assistantTable->create("render.start", "sequence", json::object(), "");
-    const std::string b = legacyTable->create("studio.render", "sequence", json::object(), "");
+    const std::string b = operatorTable->create("studio.render", "sequence", json::object(), "");
     REQUIRE(feed.refresh(/*relistAll=*/true));
     store.applyJobs(feed);
     CHECK(store.jobs.unfinished == 2);

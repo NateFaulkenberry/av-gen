@@ -5,7 +5,7 @@
 //
 // A render builds its own offline `Engine` and loads a project FILE, which is what makes it
 // reproducible. It used to get that file by saving the person's own project over itself
-// (`startRenderFromUi`, the render queue): every unsaved edit went into their file, and the
+// (the old in-app Render button, the render queue): every unsaved edit went into their file, and the
 // "unsaved changes" prompt that would have let them decline was cleared by the same save. So a render
 // -- and anything built like one, such as a Director preview -- now reads a scratch copy written by
 // `Engine::writeProjectCopy`, and the person's file is never touched.
