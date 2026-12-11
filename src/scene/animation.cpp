@@ -8,8 +8,6 @@
 #include <unordered_map>
 #include <bit>
 #include <chrono>
-#include <cstdio>
-#include <cstdlib>
 #include <cmath>
 #include <limits>
 
@@ -826,30 +824,6 @@ RigStats updateRigs(Scene& scene, const FrameTime& time) {
         }
     }
     stats.cpuMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
-    // S0 DIAGNOSTIC (draft-crowd-lod; reverted before the gate): AVGEN_CROWD_STATS=1 prints every 120th call the pose
-    // counts, the pose ms and the rigs' nearest-entity distance in bands.
-    static const bool crowdStats = std::getenv("AVGEN_CROWD_STATS") != nullptr;
-    static std::uint64_t crowdStatsCalls = 0;
-    if (crowdStats && (++crowdStatsCalls % 120) == 1) {
-        static constexpr float edges[] = {25.0f, 40.0f, 100.0f, 200.0f, 300.0f, 600.0f};
-        std::uint32_t bands[7] = {};
-        for (const float d : nearest) {
-            if (d == std::numeric_limits<float>::max()) {
-                continue;
-            }
-            std::size_t b = 0;
-            while (b < 6 && d > edges[b]) {
-                ++b;
-            }
-            ++bands[b];
-        }
-        std::fprintf(stderr,
-                     "[crowd-stats] call %llu rigs %u posed %u shared %u rateLimited %u culled %u joints %u poseMs %.2f "
-                     "bands(<=25,40,100,200,300,600,>600) %u %u %u %u %u %u %u\n",
-                     static_cast<unsigned long long>(crowdStatsCalls), stats.rigs, stats.posed, stats.shared,
-                     stats.rateLimited, stats.culled, stats.joints, stats.cpuMs, bands[0], bands[1], bands[2], bands[3],
-                     bands[4], bands[5], bands[6]);
-    }
     return stats;
 }
 
