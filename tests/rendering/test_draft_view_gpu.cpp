@@ -739,10 +739,12 @@ TEST_CASE("A frame split across command buffers is the frame a single buffer dra
 
 TEST_CASE("an offline march is cut finer than a live one (ADR-2445)", "[renderer][clouds][adr2445]") {
     using rendering::cloudMarchBands;
-    // a 960x540 march of 128 steps and 6 taps: one band at the default budget, seven at the offline one (each about
-    // 37 ms at the rate ADR-2131 measured)
+    // a 960x540 march of 128 steps and 6 taps (a cold or pre-roll frame): one band at the default budget, four at the
+    // offline one (each about 75 ms at the rate ADR-2131 measured). ADR-2472: a steady frame's 480x270 march is ONE band
+    // there (two at the 2^26 budget of ADR-2445, which cost a Neon Dreams bench frame about 50 ms of GPU time).
     CHECK(cloudMarchBands(960, 540, 128, 6) == 1);
-    CHECK(cloudMarchBands(960, 540, 128, 6, rendering::kCloudMarchUnitsPerSubmitOffline) == 7);
+    CHECK(cloudMarchBands(960, 540, 128, 6, rendering::kCloudMarchUnitsPerSubmitOffline) == 4);
+    CHECK(cloudMarchBands(480, 270, 128, 6, rendering::kCloudMarchUnitsPerSubmitOffline) == 1);
 }
 
 namespace {
