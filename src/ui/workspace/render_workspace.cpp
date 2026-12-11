@@ -722,7 +722,7 @@ void RenderWorkspace::drawJobs() {
     const Palette& p = palette();
     const std::vector<JobRow> rows = jobRows(store_->jobs.jobs);
     if (rows.empty() && queue_.empty()) {
-        muted("No renders yet. Render starts one; the assistant's renders and the Render panel's show here too.");
+        muted("No renders yet. Render starts one; the assistant's renders show here too.");
         return;
     }
     for (const QueuedRender& q : queue_.entries()) {

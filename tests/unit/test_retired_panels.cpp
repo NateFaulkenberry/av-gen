@@ -1,5 +1,5 @@
 // ADR-2398 (G-1, G-7): a retired panel leaves nothing behind. The symbols and files of the panels the overhaul made
-// redundant (AI Assistant, Assets, the docked Settings, Parameters, Environment, Lights, Control, Live) are searched for in the source tree; a hit is a shim, a
+// redundant (AI Assistant, Assets, the docked Settings, Parameters, Environment, Lights, Control, Live, Render) are searched for in the source tree; a hit is a shim, a
 // dead include or a caller that was missed. The needles are built from pieces so that this file does not find itself.
 
 #include <catch2/catch_test_macros.hpp>
@@ -56,6 +56,14 @@ TEST_CASE("The retired panels' files and symbols are gone from the tree", "[ui][
         std::string("draw") + "Live(",        std::string("live_") + "panel.cpp",   std::string("liveScene") + "Current",
         std::string("onLive") + "Scene",      std::string("liveScene") + "Families", std::string("panel(\"") + "Live\"",
         std::string("slot(\"") + "Live\")",
+        // ADR-2468 (G-4b): the Render panel and the scratch-copy render path. The Render workspace starts every render.
+        std::string("startRender") + "FromUi",            std::string("drawRender") + "(",
+        std::string("panel(\"Ren") + "der\"",             std::string("render-in") + "-app",
+        std::string("renderIn") + "App",                  std::string("onEnqueue") + "Render",
+        std::string("onRun") + "Queue",                   std::string("panelJob") + "Id_",
+        std::string("servicePanel") + "Job",              std::string("writeRender") + "Source",
+        std::string("legacyJob") + "Source",              std::string("uiRen") + "der_",
+        std::string("onChooseRender") + "Output",         std::string("drawViewport") + "Suspension",
         std::string("gatedDuring") + "Show",  std::string("liveOverlay") + "(",     std::string("liveTier") + "Why(",
     };
     int files = 0;

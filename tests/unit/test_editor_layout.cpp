@@ -292,16 +292,17 @@ TEST_CASE("the panels the new workspaces made redundant are gone from the regist
     // G-3: Parameters (Edit's inspector and search), Environment, Lights (Edit's sections), Control (the transport strip,
     // Modulation and the status bar).
     // G-5: Live (Perform and Show setup).
-    for (const char* retired : {"AI", "Assets", "Settings", "Parameters", "Environment", "Lights", "Control", "Live"}) {
+    // G-4b: Render (the Render workspace carries every control; render.start names a sequence's frames itself).
+    for (const char* retired : {"AI", "Assets", "Settings", "Parameters", "Environment", "Lights", "Control", "Live", "Render"}) {
         INFO(retired);
         CHECK(findEditorPanel(retired) == nullptr);
     }
     // And nothing else went: the owner's rule is that only the panels the overhaul made redundant are retired.
-    for (const char* kept : {"World Builder", "Edit", "World", "Composition", "Sequence", "Render",
+    for (const char* kept : {"World Builder", "Edit", "World", "Composition", "Sequence",
                              "Auto-director", "Cameras", "Performance", "Analysis",
                              "MIDI", "Modulation", "Graph", "Help", "Director"}) {
         INFO(kept);
         CHECK(findEditorPanel(kept) != nullptr);
     }
-    CHECK(editorPanels().size() == 15);
+    CHECK(editorPanels().size() == 14);
 }

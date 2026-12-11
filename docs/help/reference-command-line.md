@@ -48,10 +48,10 @@ This page covers the flags most work needs; it is not complete. `avgen --help` p
 | `--camera <name>` | look through this authored camera (display name or slug) for the whole run: `--render`, `--headless`, `--lab-case`, `--live-profile`. It holds the frame whatever the director does; an unknown name fails and lists the cameras (ADR-2231) |
 | `--camera-pose <ex,ey,ez,ax,ay,az[,fov]>` | look from a fixed eye at a fixed aim instead; without the seventh number the film's field of view is kept (ADR-2231) |
 
-**A render waits its turn on the GPU** (ADR-2165). `--render`, `--queue` and the Render panel run on the engine
+**A render waits its turn on the GPU** (ADR-2165). `--render`, `--queue` and the Render workspace run on the engine
 host's job queue and take the machine's GPU lock -- `tools/gpu-lock.sh`'s -- for as long as each job renders. Run
 under `tools/gpu-lock.sh` the lock is already yours. Otherwise, while another process holds it, the run logs
-`waiting for the GPU lock (held by ...)` (the Render panel shows it) and waits up to `AVGEN_GPU_LOCK_TIMEOUT`.
+`waiting for the GPU lock (held by ...)` (the Jobs list shows it) and waits up to `AVGEN_GPU_LOCK_TIMEOUT`.
 
 **`--capture` is the headless loop's last frame, not a render's** (ADR-2168). It is drawn by the editor's own
 renderer (the live path, no warm-up, no pre-roll), which is what lets it show a `--debug-target` view; a render
@@ -181,8 +181,8 @@ not be created.
 |---|---|
 | `AVGEN_SHADER_DIR` | prepended to the shader search path |
 | `AVGEN_PREFS_DIR` | Studio's preferences folder instead of the per-user one (made if missing): the Recent list, the layout, the window's dock tree, the settings, the MIDI rig and the assistant's `projects/` folder. Every scripted, captured or test run of the app sets it, so it never changes your own. A folder that cannot be made means no preferences at all, never your own |
-| `AVGEN_AGENT` | `serve`, `call`, `--render`, `--queue` and Studio's Render panel: the name a render job writes into the machine GPU lock's `holder` file (else `avgen-<pid>`), as `tools/gpu-lock.sh` does |
-| `AVGEN_GPU_LOCK_TIMEOUT` | `serve`, `call`, `--render`, `--queue` and Studio's Render panel: seconds a render job waits for the machine GPU lock before it fails `BUSY` (default 3600, as `tools/gpu-lock.sh`) |
+| `AVGEN_AGENT` | `serve`, `call`, `--render`, `--queue` and Studio's Render workspace: the name a render job writes into the machine GPU lock's `holder` file (else `avgen-<pid>`), as `tools/gpu-lock.sh` does |
+| `AVGEN_GPU_LOCK_TIMEOUT` | `serve`, `call`, `--render`, `--queue` and Studio's Render workspace: seconds a render job waits for the machine GPU lock before it fails `BUSY` (default 3600, as `tools/gpu-lock.sh`) |
 | `AVGEN_EXAMPLES_DIR` | prepended to the examples search path |
 | `AVGEN_NAV_CACHE` | where built navigation meshes are cached, keyed by a hash of the geometry and the settings (ADR-2221; default `~/Library/Caches/avgen/navmesh`). Deleting the directory only costs the next build |
 | `AVGEN_FAKE_CLAUDE` | `--ai-script` only: the test build's stand-in for Claude Code that plays the script (default: `tests/avgen_fake_claude` in the build folder). It needs no account and sends nothing anywhere |

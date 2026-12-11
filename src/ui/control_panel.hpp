@@ -33,7 +33,6 @@
 #include "ui/transport_bar.hpp"
 #include "ui/editor_layout.hpp"
 #include "ui/output_preview.hpp"
-#include "ui/render_frame_preview.hpp"
 #include "ui/theme.hpp"
 #include "ui/route_row_logic.hpp"
 #include "ui/ui_logic.hpp"
@@ -165,20 +164,9 @@ public:
     // File > Engineering Labs (ADR-261). The host opens the lab's fixture and applies its overlay
     // profile; the menu itself holds no lab knowledge beyond the registry it prints.
     std::function<void(const labs::LabDescriptor&)> onOpenLab;
-    // Offline rendering (1.0): the host owns the settings, the job and the queue.
+    // The project's render settings, which the preview toolbar's output-size control edits. The Render workspace starts
+    // and tracks the renders.
     app::RenderSettings* renderSettings = nullptr;
-    // ADR-186 lifts the distance limits for a render and not for the viewport, which leaves the
-    // editor showing a herd that stutters and freezes while the deliverable shows one that does
-    // not. Verified rather than assumed: a wide shot at 420 m renders `coarse 0, skipped 0` where
-    // the same shot with the limits kept reports `skipped 21`. This lets the viewport be put on
-    // the render's terms so a wide shot can be judged against what will actually ship.
-    bool* liftViewportLimits = nullptr;
-    std::function<void()> onStartRender;
-    std::function<void()> onCancelRender;
-
-    std::function<void()> onEnqueueRender;
-    std::function<void()> onRunQueue;
-    std::function<void()> onChooseRenderOutput;
     // ADR-1025: the Live panel. Audio input by name ("" = none), MIDI source filter ("*" = every source), smoothing.
     std::function<void(const std::string&)> onLiveAudioInput;
     // ADR-1521: the Live panel's channel map for the open input.
@@ -284,25 +272,6 @@ public:
     void drawLiveOsc(app::Engine& engine);       // the OSC receiver: on, port, what it is listening on
     void drawOutputs(app::Engine& engine) { drawOutputsTab(engine); } // output windows and the Syphon / NDI share
     std::function<void(const std::string&, const std::string&)> onShare; // kind ("syphon"/"ndi"/"off"), name
-    std::function<app::RenderProgress()> renderProgress; // empty when no job is running
-    // ADR-364: the viewport's state during a render, and the evidence that it is real. A
-    // suspension that is switched on and has skipped zero frames is not happening, and the count
-    // is in the panel so a person can see that rather than having to trust it.
-    bool viewportSuspended = false;
-    std::uint64_t viewportFramesSuspended = 0;
-
-    // ---- watching the deliverable's own frames (ADR-320) ---------------------------------------
-    //
-    // Not a second render of the same moment: these are the pixels `RenderJob` hashed and handed to
-    // the encoder, downscaled and uploaded by the host into one fixed 512x512 texture that is
-    // created once and written into in place -- recreating it per frame would make ImGui cache a
-    // new bind group per frame, and the only way to clear that cache in this backend is to
-    // invalidate the whole device object set.
-    using RenderFramePreview = ui::RenderFramePreview;
-    RenderFramePreview renderPreview;
-    std::size_t queuedRenders = 0;
-    std::string videoBackends; // describeVideoBackends()
-
     // The frame to show in the canvas, as the ImGui texture id for the render target the host just
     // drew into (a WGPUTextureView, in this backend). Zero before the first frame exists.
     std::uint64_t canvasTexture = 0;
@@ -346,7 +315,7 @@ public:
     void contributeCommands(shell::CommandRegistry& registry, app::Engine& engine);
     // The File menu's lists (Open Recent, Examples, Engineering Labs), drawn by the shell inside File.
     void drawMenuExtension(std::string_view menu, int section);
-    // Shows a legacy panel by its window id ("Render") and the Advanced workspace it lives in (a status item's click).
+    // Shows a legacy panel by its window id ("Edit") and the Advanced workspace it lives in (a status item's click).
     void revealPanel(std::string_view panelId);
     // Opens the Help panel on a topic (and the Advanced workspace, where it lives).
     void openHelpTopic(const std::string& topic);
@@ -518,8 +487,6 @@ private:
     void drawShadersTab(app::Engine& engine);
     void drawSceneTab(app::Engine& engine);
     void drawTimelineTab(app::Engine& engine);
-    void drawRender(app::Engine& engine);
-    void drawViewportSuspension();
     void drawAutoDirector(app::Engine& engine);
     // ADR-249: Song Mode's half of that panel. Separate because it is a different question --
     // how faithfully to execute an authored song -- and because the other half is long enough.

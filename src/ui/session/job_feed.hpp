@@ -3,11 +3,10 @@
 // `JobFeed` and its `JobSources`: one jobs list for the whole of Studio (ADR-2267; plan sections 7.2 and 8 rule 8,
 // A4 section 5.5).
 //
-// Studio has three job tables today, and the person should see one list:
+// Studio has two job tables, and the person should see one list:
 //
-//   Origin::Operator   the operator session's own table (renders the new workspaces start, O7)
+//   Origin::Operator   the operator session's own table (renders the Render workspace starts, O7)
 //   Origin::Assistant  the assistant's session's table (its render.* calls)
-//   Origin::Legacy     `Application::studioJobs_`: the Render panel, the render queue and the command line
 //
 // Each table is a `JobSource`. A source watches its table through `JobTable::setListener` (the table's one listener
 // slot -- the same event the JSON-RPC server turns into `notifications/progress`), which only sets a flag; the feed
@@ -30,12 +29,12 @@ class Session;
 
 namespace avgen::ui::session {
 
-enum class JobOrigin : std::uint8_t { Operator, Assistant, Legacy };
+enum class JobOrigin : std::uint8_t { Operator, Assistant };
 [[nodiscard]] const char* jobOriginName(JobOrigin origin);
 
 struct JobEntry {
     JobOrigin origin = JobOrigin::Operator;
-    std::string source; // who started it, in words: "You", "Assistant", "Render panel"
+    std::string source; // who started it, in words: "You", "Assistant"
     JobView job;
 };
 
@@ -73,7 +72,6 @@ private:
 
 // The adapters Studio installs: a session's own table, and the legacy operator table.
 [[nodiscard]] std::unique_ptr<JobSource> sessionJobSource(JobOrigin origin, std::string label, api::Session& session);
-[[nodiscard]] std::unique_ptr<JobSource> legacyJobSource(std::shared_ptr<api::JobTable> table);
 
 class JobFeed {
 public:

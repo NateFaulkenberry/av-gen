@@ -89,7 +89,7 @@ struct ShellHost {
     std::function<void(char prefix, const std::string& text)> find;
     std::function<PaletteFound()> found;
     std::function<void(const PaletteItem&)> choose;
-    // C1: a status item's click opens a legacy panel by id ("Render") in the Advanced workspace the shell just entered.
+    // C1: a status item's click opens a legacy panel by id ("Edit") in the Advanced workspace the shell just entered.
     std::function<void(std::string_view panel)> revealPanel;
     AssetRootFacts assets; // unknown until the engine reports them
     // The banners to show this frame, in order (empty: no strip, and the workspace takes the space).

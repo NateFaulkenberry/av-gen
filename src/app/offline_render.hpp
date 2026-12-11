@@ -11,9 +11,9 @@
 // start-up (its live renderer, compositor and outputs are built from them) -- and makes each job a RenderJob over a
 // fresh Offline engine:
 //   - `create`: an API request (render.capture, render.start);
-//   - `createLocal`: the operator's full RenderSettings (the Render panel, the render queue, headless --render and
+//   - `createLocal`: the operator's full RenderSettings (headless --render and
 //     --queue), with the debug overlays and a frame cap per slice, and a hook that hands the RenderJob to the caller
-//     when it starts (the Render panel's progress and frame preview read it).
+//     when it starts (--render's progress log reads it).
 // It is the only GPU code an API host has.
 
 #include "api/jobs.hpp"
@@ -62,11 +62,9 @@ struct LocalRenderJob {
     RenderSettings settings;
     std::filesystem::path outputBase; // a relative output resolves here; empty: the project file's folder
     rendering::DebugViewOptions debug{};
-    int maxFramesPerStep = 1;         // the Render panel's 4 per UI frame; --render's 1
+    int maxFramesPerStep = 1;         // --render's 1
     // Called on the host thread when the RenderJob has started (pipelines compiled, warmed up).
     std::function<void(std::shared_ptr<RenderJob>)> onStarted;
-    // Called once the project has loaded, before anything else: the scratch copy has done its job.
-    std::function<void()> onLoaded;
 };
 
 class GpuRenderBackend final : public api::RenderBackend {

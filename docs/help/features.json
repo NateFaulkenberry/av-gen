@@ -38,12 +38,6 @@
    "document": "sequencer/overview"
   },
   {
-   "id": "panel.render",
-   "kind": "panel",
-   "category": "Rendering",
-   "document": "rendering/offline-render"
-  },
-  {
    "id": "panel.midi",
    "kind": "panel",
    "category": "Modulation",

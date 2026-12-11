@@ -61,7 +61,7 @@ steps together. The default is `realtime`.
 | offline | 4096 | 4 | on | full resolution |
 
 > [!WARNING]
-> An offline render does **not** raise the tier on its own. A render started from the Render panel
+> An offline render does **not** raise the tier on its own. A render started from the Render workspace
 > or with `--render` uses whatever tier the run was started with, which is `realtime` unless you
 > passed `--tier offline`.
 

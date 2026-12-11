@@ -1,5 +1,5 @@
 // The deliverable is rendered from a project *document* (ADR-264: a scene file is not the state
-// that runs). `Application::startRenderFromUi` saves the session to a project and hands that file
+// that runs). the old in-app Render button saves the session to a project and hands that file
 // to a second, offline `Engine` -- so anything the session holds and the document does not is
 // absent from every frame anybody exports, and present in the window the whole time.
 //

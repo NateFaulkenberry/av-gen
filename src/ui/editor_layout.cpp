@@ -18,7 +18,7 @@ constexpr int kFormatVersion = 1;
 // The panels, grouped the way the View menu reads them: what you build with on the left, what you
 // inspect and tune on the right, what runs underneath along the bottom. Nothing is assigned to the
 // centre -- see DockRegion.
-constexpr std::array<EditorPanel, 15> kPanels{{
+constexpr std::array<EditorPanel, 14> kPanels{{
     {"World Builder", "World Builder", DockRegion::Left, true,
      "recipe, Generate World and the job monitor",
      "Recipe editing and Generate, which replaces the open scene. No Studio surface or tool replaces an open project's scene."},
@@ -37,8 +37,6 @@ constexpr std::array<EditorPanel, 15> kPanels{{
     {"Sequence", "Sequence", DockRegion::Bottom, true,
      "the piece in time: shots, scene cuts, character cues, lyrics and markers",
      "The full strip: shots, actors, lyrics, clips and treatments. The Timeline in Edit is not a replacement."},
-    {"Render", "Render", DockRegion::Right, false, "offline render settings, progress and the queue",
-     "The Render workspace starts and tracks renders. This panel keeps what it has no rows for: showing the frames as they are written, the viewport matching the render with its draw distance, the video backend, mux audio, encoders, the frame pattern and Choose... for the output path."},
     {"Auto-director", "Auto-director", DockRegion::Right, false,
      "shot mode, timings, lenses and the seed for the camera that cuts to the music",
      "Edit's Camera section carries the settings, but not the Discard Director's Cut action, the Song freedom per section with what the last cut made of each, the summary of what the cut actually does, or the re-cut when a setting changes while the director steers."},

@@ -352,13 +352,6 @@ struct AppOptions {
     std::optional<double> rangeStart, rangeEnd;
     std::optional<std::string> codec;
     std::optional<RenderOutput> renderOutput; // --output png|exr|video
-    // `--render-in-app <dir|file>`: start the project's render as an in-app job, in the window,
-    // the way the Render button does -- rather than as the headless job `--render` runs. The whole
-    // mid-render state of the Render panel (the progress rows, the estimate, Cancel, and ADR-320's
-    // frame preview) was reachable only by clicking that button, which means it could not be
-    // photographed, profiled or captured by anything. ADR-262's shape exactly: the one state
-    // everybody diagnoses from was the one state no tool could reach.
-    std::optional<std::filesystem::path> renderInApp;
     // `--render-preview`: force ADR-320's frame preview on for this session, whatever the settings
     // file remembers. Same reason `--preview-mode` exists and is written the same way -- a capture
     // or a benchmark has to be able to say which state it is photographing rather than depending
@@ -569,20 +562,15 @@ private:
     // generated rather than loaded and so cannot go through `Engine::loadFile`.
     [[nodiscard]] Result<void> openAny(const std::filesystem::path& path);
 
-    // ADR-2165: one of the operator's render jobs, on Studio's EngineHost. `project` is loaded when the job reaches
-    // the front of the host's queue (and removed then when `scratch`); `outputBase` resolves a relative output path,
-    // empty meaning the project file's own folder. `held`: a render-queue entry, waiting for Run queue. Returns the
-    // job's id in `studioJobs_`, or the refusal.
+    // ADR-2165: one of the command line's render jobs (--render, --queue), on Studio's EngineHost. `project` is loaded
+    // when the job reaches the front of the host's queue; a relative output resolves against the project file's own
+    // folder. Returns the job's id in `studioJobs_`, or the refusal. The Render workspace's renders are `render.start`.
     [[nodiscard]] Result<std::string> submitRenderJob(const std::filesystem::path& project, RenderSettings settings,
-                                                      const std::filesystem::path& outputBase, bool scratch,
-                                                      bool held, int maxFramesPerStep);
+                                                      int maxFramesPerStep);
     // ADR-2165: headless --render and each --queue entry: submits, steps the host to the end, logs progress as
     // RenderJob::run did, and returns today's exit codes (2: did not start; 7: failed; 5: failed with GPU errors).
     [[nodiscard]] int runRenderToEnd(const std::filesystem::path& project, RenderSettings settings,
                                      const std::string& label);
-    // The Render panel's job (ADR-2165): its record, the status line, the queue's next entry.
-    void servicePanelJob();
-    [[nodiscard]] bool panelJobBusy() const;
     // ADR-2167: the show's facts, read from the frame's own state.
     [[nodiscard]] api::ShowState currentShowState() const;
     // ADR-2204: Studio's viewport as the API sees it (view.get_state, view.set_mode, render camera "viewport").
@@ -602,11 +590,7 @@ private:
     void enforceViewForShow();
     [[nodiscard]] Result<void> initLiveRenderer();
     [[nodiscard]] Result<void> validateRendererOptions() const;
-    // Writes the session to a fresh scratch copy for a render to load (never the person's file).
-    [[nodiscard]] Result<RenderSource> writeRenderSource(std::string_view tag);
     int runQueue(const std::filesystem::path& queueFile);
-    void startRenderFromUi();
-    bool renderInAppStarted_ = false; // `--render-in-app` fires once
     // Outputs (1.2): keeps the offscreen final texture sized to the main window, (re)opens the
     // output windows from the engine's project block, and stores them back before saves.
     // `--debug-draw`'s list onto the World panel's own switches, which is where the overlays live
@@ -695,29 +679,25 @@ private:
 
     AppOptions options_;
     RecentFiles recent_{{}};
-    // ADR-2165: the Render panel's RenderJob once Studio's host has started it (shared: the panel reads its last
-    // progress and preview frame after the host is done with it). The job itself is the host's.
+    // ADR-2165: the RenderJob of a command-line render once Studio's host has started it (runRenderToEnd logs its
+    // progress). The job itself is the host's.
     std::shared_ptr<RenderJob> job_;
     // An API render's RenderJob (render.start: the Render workspace's, the assistant's), held for its frame view only and
     // dropped once the host has let the job go. Reset beside `job_` in the destructor.
     std::shared_ptr<RenderJob> apiJob_;
     // ADR-2165: Studio's host -- over `engine_` -- with the GPU device and shaders the live renderer is built from,
-    // the render jobs (panel, queue, --render, --queue, the assistant's render.*), and the show's GPU lock.
+    // the render jobs (--render, --queue, the Render workspace's and the assistant's render.*), and the show's GPU lock.
     StudioViewHost viewHost_{*this}; // ADR-2204; declared before host_, which points at it, so it outlives it
     std::unique_ptr<api::EngineHost> host_;
     api::ViewReason viewReason_ = api::ViewReason::None;     // why the view is what it is
     api::ViewClock draftClock_ = api::ViewClock::Frozen;     // the parked clock asked for in Draft
     std::optional<TimePolicy> policyBeforeDraft_;            // restored on leaving Draft
     GpuRenderBackend* gpu_ = nullptr; // host_'s backend
-    // The operator's job records (the panel's, the queue's, the command line's); the assistant's are its session's.
+    // The command line's job records; the operator's and the assistant's are their sessions'.
     std::shared_ptr<api::JobTable> studioJobs_ = std::make_shared<api::JobTable>();
-    std::string panelJobId_;           // the panel's current job (queued, starting or running)
-    std::string panelJobPhase_;        // its last phase, so a change is shown once
-    std::deque<std::string> queueIds_; // held render-queue entries, in order
 
-    RenderSettings uiRender_;                     // the Render window's settings
     // ADR-364: how many frames the viewport has NOT drawn the world in, over the life of
-    // this process. Shown in the Render panel, because a count that stays at zero while a
+    // this process. Shown in the Render workspace, because a count that stays at zero while a
     // render runs is how a person finds out the suspension is not working.
     std::uint64_t viewportFramesSuspended_ = 0;
     bool viewportWasSuspended_ = false;
@@ -727,14 +707,16 @@ private:
     // playback has them -- but the editor showing a different world from the deliverable is a
     // worse trap than a slower editor, so it is one checkbox away.
     bool liftViewportLimits_ = false;
-    std::uint64_t renderSerial_ = 0;
-    RenderProgress lastRender_;
+    bool viewportSuspended_ = false; // this frame's policy, for the Render workspace's line
+    // ADR-320: the frames the running render writes, the Render workspace's "Show output frames" (its `enabled` is the
+    // switch, remembered in the settings file).
+    ui::RenderFramePreview renderPreview_;
     // ADR-320's upload target: ONE 512x512 RGBA8 texture, created on the first frame that needs it
     // and then written into in place for the life of the process. Not resized per render and not
     // recreated per frame: ImGui's WGPU backend caches a bind group per texture id, and the only
     // way to release those is `ImGui_ImplWGPU_InvalidateDeviceObjects`, which throws away the
     // pipeline and the font atlas too. A preview caps at 480 px on its long axis, so every frame
-    // any output shape can produce fits in one corner of this and the panel is given the uv.
+    // any output shape can produce fits in one corner of this and the view is given the uv.
     wgpu::Texture renderPreviewTexture_;
     wgpu::TextureView renderPreviewView_;
     std::optional<std::pair<std::string, directing::Compilation>> pendingStills_;

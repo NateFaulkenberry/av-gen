@@ -31,7 +31,7 @@ for its frame view only and drops it once the host has let the job go (when only
 collected). The assistant's renders are watched the same way. The frame view itself (`RenderFramePreview`,
 `drawRenderFramePreview`) moved out of the panel so both surfaces draw one thing.
 
-## Not done: the Render panel and `startRenderFromUi` stay
+## Not done at the time: the Render panel and `startRenderFromUi` stay (settled by ADR-2468: the owner accepted the fixed name and the panel is retired)
 
 One control has no equivalent and needs engine work, so the panel is not retired:
 

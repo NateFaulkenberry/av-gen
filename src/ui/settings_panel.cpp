@@ -156,7 +156,7 @@ void SettingsPanel::drawRendering() {
         return;
     }
     sectionHeading("Viewport", "Editor rendering");
-    ImGui::TextDisabled("Offline render settings remain per-project in the Render panel.");
+    ImGui::TextDisabled("Offline render settings remain per-project in the Render workspace.");
     propertyLabel("Render scale", "Performance / sharpness");
     float scale = *canvasRenderScale;
     if (ImGui::SliderFloat("##canvas-render-scale", &scale, 0.25f, 1.0f, "%.2f")) {
