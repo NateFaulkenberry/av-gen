@@ -389,6 +389,7 @@ private:
     std::uint64_t errorsSeen_ = 0;    // the device's error count after the last frame
     void sampleGpuTimes();
     std::uint64_t blackFrames_ = 0; // ADR-2445: frames read back entirely black (a failure when all of them are, or after a lit one)
+    std::vector<std::uint8_t> noiseCeilings_; // ADR-2471: per submitted frame, the most its grain and dither alone can write
     float lastMeanSample_ = 0.0f; // ADR-2421: a coarse mean of the last frame written, to catch a silent black frame
     std::vector<std::uint64_t> frameHashes_;
     // ADR-320. `previewScratch_` is where the copy is built, outside the lock and reusing last
