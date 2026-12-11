@@ -1426,6 +1426,10 @@ Result<bool> RenderJob::renderOne() {
         rigRateLimitedMax_ = std::max(rigRateLimitedMax_, rig.rateLimited);
         rigCulledMax_ = std::max(rigCulledMax_, rig.culled);
     }
+    {
+        const scene::PostSettings& post = engine_->scene().post;
+        noiseCeilings_.push_back(exr ? std::uint8_t(0) : gpu::noiseCeiling8(post.grain, post.dither)); // ADR-2471
+    }
     log::trace("render frame {} t={:.4f} submitted ({} in flight)", rendered_, time.renderTime, ring_->inFlight());
     ++rendered_;
     sampleGpuTime();  // ADR-2343: the completion log's GPU time
@@ -1477,10 +1481,13 @@ void RenderJob::handleFrame(gpu::ReadbackRing::Frame frame) {
         }
         const float mean = n > 0 ? sum / static_cast<float>(n) : 0.0f;
         // the coarse sample says black: confirm over every pixel before a render is failed on it
-        const bool black = n > 0 && peak <= 0.0f &&
+        // ADR-2471: the 8-bit frame carries the output stage's grain and dither, so "black" is "nothing above what that noise
+        // alone reaches" (this frame's own ceiling, recorded at submission); a float (EXR) frame has neither, so exact zero.
+        const std::uint8_t ceiling = frame.index < noiseCeilings_.size() ? noiseCeilings_[frame.index] : std::uint8_t(0);
+        const bool black = n > 0 && peak <= static_cast<float>(ceiling) / 255.0f &&
                            (frame.format == gpu::ReadbackRing::Format::Rgba16Float
                                 ? gpu::isBlackFrame(frame.imageF.width, frame.imageF.height, frame.imageF.rgba)
-                                : gpu::isBlackFrame(frame.image.width, frame.image.height, frame.image.rgba));
+                                : gpu::isBlackFrame(frame.image.width, frame.image.height, frame.image.rgba, ceiling));
         if (black) {
             ++blackFrames_;
             if (lastMeanSample_ > 0.02f) {

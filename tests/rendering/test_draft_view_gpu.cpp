@@ -751,7 +751,8 @@ namespace {
 // whatever the scene holds (an empty scene here is a lit sky), which is what a cut to black ends on.
 // A track binds to its parameter when a project loads, so the keyed engine is saved and loaded back before it is used.
 std::unique_ptr<app::Engine> engineWithGain(const fs::path& dir, const char* name,
-                                            std::initializer_list<std::pair<double, float>> keys) {
+                                            std::initializer_list<std::pair<double, float>> keys, float grain = 0.0f,
+                                            float dither = 0.0f) {
     fs::create_directories(dir);
     const fs::path file = dir / (std::string(name) + ".json");
     {
@@ -762,6 +763,18 @@ std::unique_ptr<app::Engine> engineWithGain(const fs::path& dir, const char* nam
             track.addKey(params::Key{time, {gain, gain, gain, 0.0f}});
         }
         authored.timeline().addTrack(track);
+        const auto constant = [&](const char* target, float value) {
+            params::Track t; // ADR-2471: the output stage's noise, held for the whole run
+            t.target = target;
+            t.addKey(params::Key{0.0, {value, value, value, 0.0f}});
+            authored.timeline().addTrack(t);
+        };
+        if (grain > 0.0f) {
+            constant("post/output/grain", grain);
+        }
+        if (dither > 0.0f) {
+            constant("post/output/dither", dither);
+        }
         REQUIRE(authored.saveProject(file).has_value());
     }
     auto engine = std::make_unique<app::Engine>(app::EngineMode::Offline);
@@ -842,5 +855,44 @@ TEST_CASE("a scripted cut to black renders successfully (ADR-2445)", "[gpu][rend
     INFO("peak channel after the cut: " << maxChannel(*lastFrame) << ", before: " << maxChannel(*firstFrame));
     CHECK(gpu::isBlackFrame(lastFrame->width, lastFrame->height, lastFrame->data));
     CHECK_FALSE(gpu::isBlackFrame(firstFrame->width, firstFrame->height, firstFrame->data));
+    fs::remove_all(dir);
+}
+
+TEST_CASE("grain and dither over frames the scene never drew still fail the render (ADR-2471)",
+          "[gpu][renderer][submission][adr2445][adr2471]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    const auto dir = fs::temp_directory_path() / "avgen_adr2471_grain";
+    fs::remove_all(dir);
+    // gain 0 all run, grain on top (the ray tracing evaluation's three silent black frames): not exactly zero, still black
+    auto engine = engineWithGain(dir, "grain", {{0.0, 0.0f}}, 0.1f, 1.0f);
+    app::RenderSettings settings = blackTestSettings(*engine, dir / "grain", 0.25);
+    app::RenderJob job(*ctx, shaders, std::move(engine), settings, fs::path("."));
+    REQUIRE(job.start().has_value());
+    const auto ran = job.run();
+    CHECK((!ran.has_value() || !job.progress().error.empty()));
+    CHECK(job.progress().error.find("entirely black") != std::string::npos);
+    const auto f = assets::loadImage((dir / "grain" / "frame_000000.png").string(), false);
+    REQUIRE(f.has_value());
+    INFO("peak channel of the grain-over-black frame: " << maxChannel(*f));
+    CHECK(maxChannel(*f) > 0); // the premise
+    CHECK_FALSE(gpu::isBlackFrame(f->width, f->height, f->data)); // the exact-zero test missed it
+    CHECK(gpu::isBlackFrame(f->width, f->height, f->data, gpu::noiseCeiling8(0.1f, 1.0f)));
+    fs::remove_all(dir);
+}
+
+TEST_CASE("a fade in from black under grain renders successfully (ADR-2471)", "[gpu][renderer][submission][adr2445][adr2471]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    const auto dir = fs::temp_directory_path() / "avgen_adr2471_fade";
+    fs::remove_all(dir);
+    // Neon Dreams' shape: grade gain 0 at t=0 rising to 1, grain on top; a black start is not a failure
+    auto engine = engineWithGain(dir, "fade", {{0.0, 0.0f}, {0.25, 1.0f}}, 0.1f, 1.0f);
+    app::RenderSettings settings = blackTestSettings(*engine, dir / "frames", 0.5);
+    app::RenderJob job(*ctx, shaders, std::move(engine), settings, fs::path("."));
+    REQUIRE(job.start().has_value());
+    const auto ran = job.run();
+    CHECK(ran.has_value());
+    CHECK(job.progress().error.empty());
     fs::remove_all(dir);
 }
