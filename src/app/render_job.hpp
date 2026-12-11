@@ -1,5 +1,7 @@
 #pragma once
 
+#include "app/gpu_time_watch.hpp"
+
 // An offline render (milestone 1.0, ADR-020): a dedicated Offline engine (fixed-step clock,
 // precomputed analysis) drives a SceneRenderer into an offscreen target; every frame is read
 // back through a gpu::ReadbackRing (the copy rides in the frame's command buffer and the render
@@ -381,6 +383,11 @@ private:
     double encoderWaitSeconds_ = 0.0; // render thread blocked on a full encoder queue
     std::uint64_t sequenceHash_ = 14695981039346656037ull;
     std::uint64_t lastHash_ = 0;
+    GpuTimeWatch gpuWatch_;           // ADR-2445: each frame's GPU time, to tell a GPU failure from a cut to black
+    std::uint64_t timingsSeen_ = 0;   // the timeline's completed-frame count at the last reading
+    std::uint64_t timingsPaired_ = 0; // readings given to frames so far, in submission order
+    std::uint64_t errorsSeen_ = 0;    // the device's error count after the last frame
+    void sampleGpuTimes();
     std::uint64_t blackFrames_ = 0; // ADR-2445: frames read back entirely black (a failure when all of them are, or after a lit one)
     float lastMeanSample_ = 0.0f; // ADR-2421: a coarse mean of the last frame written, to catch a silent black frame
     std::vector<std::uint64_t> frameHashes_;

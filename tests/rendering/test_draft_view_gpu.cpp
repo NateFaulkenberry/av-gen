@@ -4,6 +4,8 @@
 #include "app/engine.hpp"
 #include "app/render_job.hpp"
 #include "core/log.hpp"
+#include "assets/image.hpp"
+#include "gpu/blank_frame.hpp"
 #include "gpu/context.hpp"
 #include "gpu/pipeline_compile.hpp"
 #include "gpu/readback.hpp"
@@ -774,5 +776,41 @@ TEST_CASE("a render whose frames come back black fails and names the frame (ADR-
     const auto [okLit, errLit] = black(0.0f, "lit");
     CHECK(okLit);
     CHECK(errLit.empty());
+    fs::remove_all(dir);
+}
+
+TEST_CASE("a scripted cut to black renders successfully (ADR-2445)", "[gpu][renderer][submission][adr2445]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    const auto dir = fs::temp_directory_path() / "avgen_adr2445_cut";
+    fs::remove_all(dir);
+    auto engine = std::make_unique<app::Engine>(app::EngineMode::Offline);
+    // a lit title for the first 0.1 s, then nothing: a hard cut to black on the third frame
+    auto& text = engine->addTextLayer("OFFLINE", 0.0, 0.1);
+    text.size = 0.3f;
+    text.color = glm::vec4(1.0f, 1.0f, 1.0f, 1.0f);
+    text.pushAuthored();
+    app::RenderSettings settings = engine->renderSettings();
+    settings.width = 96;
+    settings.height = 54;
+    settings.fps = 12.0;
+    settings.startSeconds = 0.0;
+    settings.endSeconds = 0.5; // frames 0-1 lit, the rest black
+    settings.output = app::RenderOutput::PngSequence;
+    settings.outputPath = (dir / "frames").string();
+    app::RenderJob job(*ctx, shaders, std::move(engine), settings, fs::path("."));
+    REQUIRE(job.start().has_value());
+    const auto ran = job.run();
+    CHECK(ran.has_value());
+    CHECK(job.progress().error.empty());
+    CHECK(job.progress().framesWritten == job.progress().framesReadBack);
+    CHECK(job.progress().framesWritten >= 5);
+    // the premise: the frames after the cut really are black, and the first is not
+    const auto lastFrame = assets::loadImage((dir / "frames" / "frame_000005.png").string(), false);
+    const auto firstFrame = assets::loadImage((dir / "frames" / "frame_000000.png").string(), false);
+    REQUIRE(lastFrame.has_value());
+    REQUIRE(firstFrame.has_value());
+    CHECK(gpu::isBlackFrame(lastFrame->width, lastFrame->height, lastFrame->data));
+    CHECK_FALSE(gpu::isBlackFrame(firstFrame->width, firstFrame->height, firstFrame->data));
     fs::remove_all(dir);
 }

@@ -9,6 +9,7 @@
 #include "core/log.hpp"
 #include "gpu/blank_frame.hpp"
 #include "gpu/context.hpp"
+#include "gpu/frame_timeline.hpp"
 #include "gpu/readback.hpp"
 #include "rendering/debug_visualizer.hpp"
 #include "params/modulation.hpp"
@@ -1427,14 +1428,32 @@ Result<bool> RenderJob::renderOne() {
     }
     log::trace("render frame {} t={:.4f} submitted ({} in flight)", rendered_, time.renderTime, ring_->inFlight());
     ++rendered_;
-    sampleGpuTime();
+    sampleGpuTime();  // ADR-2343: the completion log's GPU time
+    sampleGpuTimes(); // ADR-2445: the black-frame watch
     if (auto r = drain(false); !r) {
         return std::unexpected(r.error());
     }
     return true;
 }
 
+// ADR-2445: pair each GPU-time reading the timeline lands with the next frame in submission order (the ring is
+// non-stalling and may drop one, which can only shift a reading by a frame; the watch needs several frames' history and a
+// collapse to half, so a shift errs towards no evidence, never towards failing a render).
+void RenderJob::sampleGpuTimes() {
+    if (!renderer_) {
+        return;
+    }
+    gpu::FrameTimeline& timeline = renderer_->timeline();
+    timeline.collect();
+    const std::uint64_t done = timeline.completedFrames();
+    if (done > timingsSeen_) {
+        timingsSeen_ = done;
+        gpuWatch_.record(timingsPaired_++, timeline.frameMs());
+    }
+}
+
 void RenderJob::handleFrame(gpu::ReadbackRing::Frame frame) {
+    sampleGpuTimes();
     // The resolve comes BEFORE the hash, because the hash is the deliverable's proof and it has to
     // describe the frame that is written rather than an intermediate nobody receives.
     resolveToOutput(frame.imageF);
@@ -1465,15 +1484,33 @@ void RenderJob::handleFrame(gpu::ReadbackRing::Frame frame) {
         if (black) {
             ++blackFrames_;
             if (lastMeanSample_ > 0.02f) {
-                log::error("render frame {}: the frame is entirely black after a lit one (previous mean {:.3f}); a pass wrote nothing and no GPU error was raised",
-                           frame.index, static_cast<double>(lastMeanSample_));
-                // ADR-2445: a frame the GPU only partly ran reads back black with exit 0 (Neon Dreams, 2026-12-10); the
-                // render fails and names the frame rather than hand over a sequence with a hole in it
-                fail(fmt::format("frame {} is entirely black straight after a lit one: the GPU did not draw it "
-                                 "(a pass wrote nothing and no GPU error was raised)", frame.index));
+                // A cut to black is the scene's to make (a blackout on a beat, an end card), so a black frame after a lit
+                // one fails only with evidence the GPU did not do the work: its GPU time collapsed against the last lit
+                // frames' (a frame the GPU only partly ran: 180-210 ms against about 480, Neon Dreams hybrid 2026-12-10),
+                // or the device reported an error since the frame before. Otherwise it is said and the render goes on.
+                const bool timeCollapsed = gpuWatch_.collapsed(frame.index);
+                const bool deviceError = context_.errorCount() > errorsSeen_;
+                if (timeCollapsed || deviceError) {
+                    log::error("render frame {}: the frame is entirely black after a lit one (previous mean {:.3f}); {}",
+                               frame.index, static_cast<double>(lastMeanSample_),
+                               timeCollapsed ? "its GPU time collapsed" : "the GPU reported an error");
+                    fail(fmt::format("frame {} is entirely black straight after a lit one and {}: the GPU did not draw it",
+                                     frame.index,
+                                     timeCollapsed ? fmt::format("its GPU time was {:.0f} ms against a median of {:.0f} ms",
+                                                                 gpuWatch_.timeOf(frame.index), gpuWatch_.medianBaseline())
+                                                   : std::string("the GPU reported an error")));
+                } else {
+                    log::warn("render frame {}: the frame is entirely black after a lit one (previous mean {:.3f}); no sign "
+                              "the GPU failed (its GPU time {:.0f} ms, baseline {:.0f} ms), so it is taken for a cut to black",
+                              frame.index, static_cast<double>(lastMeanSample_), gpuWatch_.timeOf(frame.index),
+                              gpuWatch_.medianBaseline());
+                }
             }
+        } else {
+            gpuWatch_.noteLit(frame.index);
         }
         lastMeanSample_ = mean;
+        errorsSeen_ = context_.errorCount();
     }
     frameHashes_.push_back(lastHash_);
     ++readBack_;
