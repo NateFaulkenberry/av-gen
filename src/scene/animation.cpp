@@ -755,7 +755,34 @@ RigStats updateRigs(Scene& scene, const FrameTime& time) {
         // decides a rate stays in one place -- at zero distance it is the near band by definition.
         // ADR-1094: the live distance scale measures the rig as if it were further away (1 = as authored).
         const float distanceScale = heroRig[i] != 0 ? 1.0f : std::clamp(scene.detailLimits.distanceScale, 0.05f, 1.0f);
-        const float hz = scene.detailLimits.rigDistanceRate ? rig.rateFor(nearest[i] / distanceScale) : rig.rateFor(0.0f);
+        float hz = scene.detailLimits.rigDistanceRate ? rig.rateFor(nearest[i] / distanceScale) : rig.rateFor(0.0f);
+        // ADR-2470: Draft's crowd treatment narrows the authored rates for a non-hero rig: nearer than `nearDistance` it
+        // keeps its own rate, beyond it at most `farHz`, beyond `cullDistance` it is held. A held rig is posed once more
+        // when the timeline jumps (a seek or a scrub lands more than half a second from where it was last held), so a
+        // pose from another time is never what it shows afterwards.
+        const DraftCrowd& draftCrowd = scene.detailLimits.draftCrowd;
+        const double heldNow = time.renderTime - rig.clockLag;
+        if (draftCrowd.on && scene.detailLimits.rigDistanceRate && heroRig[i] == 0 && hz >= 0.0f) {
+            const float distance = nearest[i] / distanceScale;
+            const float cull = rig.cullDistance > 0.0f ? std::min(rig.cullDistance, draftCrowd.cullDistance)
+                                                        : draftCrowd.cullDistance;
+            if (distance > cull) {
+                hz = -1.0f;
+            } else if (distance > std::min(rig.nearDistance, draftCrowd.nearDistance)) {
+                hz = rig.updateHz > 0.0f ? std::min(rig.updateHz, draftCrowd.farHz) : draftCrowd.farHz;
+            }
+            if (hz < 0.0f) {
+                const bool jumped = std::abs(heldNow - rig.draftHeldAt) > 0.5 || rig.palette.empty();
+                rig.draftHeldAt = heldNow;
+                if (jumped) {
+                    hz = draftCrowd.farHz; // the one pose on landing, then it holds again
+                }
+            } else {
+                rig.draftHeldAt = -1.0e30;
+            }
+        } else {
+            rig.draftHeldAt = -1.0e30;
+        }
         if (hz < 0.0f) {
             rig.hold();
             ++stats.culled;

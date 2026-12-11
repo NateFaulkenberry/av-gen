@@ -30,6 +30,19 @@
 
 namespace avgen::scene {
 
+// ADR-2470: what Draft's crowd treatment (Reduced) asks of the rigs and their draws, set by the live editor only and only
+// while the view is Draft with the crowd Reduced. Never serialised and never set by a render: an offline job builds its
+// limits from `unlimited()`/`offlineDefault()` or the tier, where it is off. Hero rigs are exempt. It narrows the rates the
+// scene authored (never widens them) and does not touch what is simulated: only how often a rig's pose is sampled and
+// whether a far entity is drawn.
+struct DraftCrowd {
+    bool on = false;
+    float nearDistance = 25.0f;   // metres: nearer than this a rig keeps its authored rate
+    float farHz = 15.0f;          // beyond it a rig is posed at most at this rate (on the timeline's fixed grid)
+    float cullDistance = 300.0f;  // beyond it a rig is not posed and its entities are not drawn
+    [[nodiscard]] bool operator==(const DraftCrowd&) const = default;
+};
+
 struct DetailLimits {
     // Honour `LodSettings::maxDistance` and `minScreenRadius`. False keeps frustum culling -- which
     // removes only what is off screen -- and draws everything inside it however far away it is.
@@ -54,6 +67,7 @@ struct DetailLimits {
     // 1/distanceScale further away. 1 = as authored; only the live editor and a live profile move it, and an offline
     // render's limits (`offlineDefault`, `unlimited`) leave it at 1. Like the bands it scales, it moves the simulation.
     float distanceScale = 1.0f;
+    DraftCrowd draftCrowd; // ADR-2470: Draft's crowd treatment, live editor only
 
     // Everything lifted. What `--render-limits unlimited` means, and not what the offline tier
     // takes -- see `offlineDefault` for why.

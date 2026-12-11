@@ -244,6 +244,7 @@ a run that had any.
 | `AVGEN_THROW_LANDSCAPE` | a crest throw read on the landscape alone, not the drawn tile (ADR-2001, before ADR-2002) |
 | `AVGEN_PREROLL_ALL_FULL` | an offline range's pre-roll draws every frame in full (set to any value), not only the last frames, with the earlier ones simulate-only for the particles (ADR-2235). A measurement arm: it costs more and is for comparing the two |
 | `AVGEN_SPAWN_BASE_FULL` | an offline range counts the spawns before its start with the whole `Engine::update` per frame (set to any value), not the drivers-only pass (ADR-2393). A measurement arm: the counts are the same, the pass is ~20x slower |
+| `AVGEN_DRAFT_CROWD_OFF` | the editor's Draft view does not narrow the crowd (set to any value): its non-hero rigs keep their authored pose rates and are drawn at any distance (ADR-2470). A measurement arm for Draft without the treatment |
 | `AVGEN_SEGMENT_TIMING` | an offline render waits for each split command buffer and each cloud pass and prints `[segment] name ms` to stderr (set to any value; ADR-2445). A diagnostic: it adds a wait per segment |
 
 ## Exit codes
