@@ -24,6 +24,7 @@
 #include <chrono>
 #include <thread>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -3355,12 +3356,21 @@ void SceneRenderer::rebuildObjectBindGroups() {
 // passes, where nothing is open; the caller's own encoder variable is the one replaced, so the frame's last commands
 // (the readback copy and the execution stamp) land in the final buffer, and a buffer the OS aborted makes that stamp
 // miss, as it does for a single buffer.
-void SceneRenderer::splitSubmission(wgpu::CommandEncoder& encoder) {
+void SceneRenderer::splitSubmission(wgpu::CommandEncoder& encoder, const char* endedSegment) {
     if (!splitSubmissions_) {
         return;
     }
     wgpu::CommandBuffer commands = encoder.Finish();
+    // AVGEN_SEGMENT_TIMING=1: wait for each buffer and say how long the GPU took over it (the queue is empty at
+    // submit, so submit-to-drain is that buffer's own time). Diagnostic only; it adds a wait per split.
+    static const bool timing = std::getenv("AVGEN_SEGMENT_TIMING") != nullptr;
+    const auto mark = std::chrono::steady_clock::now();
     context_.queue().Submit(1, &commands);
+    if (timing) {
+        context_.waitForQueue();
+        std::fprintf(stderr, "[segment] %s %.1f ms\n", endedSegment,
+                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - mark).count());
+    }
     encoder = context_.device().CreateCommandEncoder();
     ++frameSubmissions_;
 }
@@ -5115,7 +5125,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
     }
     stage(cpu.shadowEncodeMs);
 
-    splitSubmission(encoder); // ADR-2445
+    splitSubmission(encoder, "shadows"); // ADR-2445
     // ---- background pass: the HDR clear and the background user-shader layers ----
     // These are fullscreen quads with a single colour output, so they get their own pass; the
     // geometry pass that follows loads the colour and clears the auxiliary targets.
@@ -5324,7 +5334,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         stats_.state.bindGroupBinds += 4;
     }
 
-    splitSubmission(encoder); // ADR-2445
+    splitSubmission(encoder, "background"); // ADR-2445
     // ---- pass 1: scene -> HDR + the auxiliary targets (ADR-035) ----
     {
         std::array<wgpu::RenderPassColorAttachment, kSceneTargetCount> attachments{};
@@ -5771,7 +5781,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
     }
     stage(cpu.sceneEncodeMs);
 
-    splitSubmission(encoder); // ADR-2445
+    splitSubmission(encoder, "scene"); // ADR-2445
     // ---- ADR-1200: the Environment seam -- specialised renderers, over the lit scene and under the medium ----
     if (needsDepthPrepass) {
         EnvironmentFrame envFrame;
@@ -5830,7 +5840,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         rp.End();
     }
 
-    splitSubmission(encoder); // ADR-2445
+    splitSubmission(encoder, "environment"); // ADR-2445
     // ---- volumetric atmosphere (ADR-032): raymarch + depth-aware composite ----
     // ADR-139: at `QualitySettings::volumeResolutionScale` of the scene's resolution, not a
     // hard-coded half. ADR-140: the two passes are timed separately as `volume.march` and
@@ -5906,7 +5916,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
     }
     stage(cpu.volumeEncodeMs);
 
-    splitSubmission(encoder); // ADR-2445
+    splitSubmission(encoder, "volumetric"); // ADR-2445
     // ---- post layers: HDR -> ping-pong HDR ----
     wgpu::TextureView finalHdr = hdr_.colorView();
     hdrOutput_ = hdr_.colorTexture();
@@ -6028,7 +6038,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
     }
 
 
-    splitSubmission(encoder); // ADR-2445
+    splitSubmission(encoder, "postLayers"); // ADR-2445
     // ---- built-in post chain: DoF, motion blur, bloom, grading ----
     {
         PostFrameInputs postIn;
@@ -6467,6 +6477,9 @@ Result<wgpu::Texture> SceneRenderer::renderSubmitted(const scene::Scene& scene, 
     mark = std::chrono::steady_clock::now();
     context_.waitForQueue();
     stats_.cpu.queueWaitMs = elapsed(mark);
+    if (splitSubmissions_ && std::getenv("AVGEN_SEGMENT_TIMING") != nullptr) {
+        std::fprintf(stderr, "[segment] postChain+readback %.1f ms\n", stats_.cpu.submitMs + stats_.cpu.queueWaitMs);
+    }
     stats_.cpu.totalMs += stats_.cpu.finishMs + stats_.cpu.submitMs + stats_.cpu.queueWaitMs;
     // Again after the queue drained: a frame submitted two or three frames ago has landed in the
     // readback ring by now, so the numbers reported alongside this frame are only that stale.

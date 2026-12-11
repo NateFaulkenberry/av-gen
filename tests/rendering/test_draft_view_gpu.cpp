@@ -1,7 +1,12 @@
 // ADR-2200: the Draft view on a live renderer. Every heavy feature declares a treatment (A7b), Full is exactly the
 // renderer that never heard of Draft (A6a), and Draft's ceilings only ever lower what was asked for.
 
+#include "app/engine.hpp"
+#include "app/render_job.hpp"
 #include "core/log.hpp"
+#include "assets/image.hpp"
+#include "params/timeline.hpp"
+#include "gpu/blank_frame.hpp"
 #include "gpu/context.hpp"
 #include "gpu/pipeline_compile.hpp"
 #include "gpu/readback.hpp"
@@ -708,8 +713,17 @@ TEST_CASE("A frame split across command buffers is the frame a single buffer dra
     rendering::SceneRenderer split(*ctx, shaders);
     REQUIRE(split.init().has_value());
     split.setSplitSubmissions(true);
+    // the wiring: the call reaches the budget the march reads, and a whole frame's stays the default
+    CHECK(split.clouds().marchUnitsPerSubmit() == rendering::kCloudMarchUnitsPerSubmitOffline);
+    CHECK(whole.clouds().marchUnitsPerSubmit() == rendering::kCloudMarchUnitsPerSubmit);
+    // the offline budget is finer than the default (the march is the longest buffer); force it fine enough that this
+    // small march is several bands, so the split frame is proved against the whole one with the march itself cut
+    // (this scene marches at half resolution, 64 steps, 4 light taps: 96 x 54 pixels x 64 x 5 units)
+    const std::uint64_t marchUnits = std::uint64_t{W / 2} * (H / 2) * 64 * 5;
+    split.clouds().setMarchUnitsPerSubmit(marchUnits / 4 + 1);
     auto b = split.renderToImage(s, t, W, H);
     REQUIRE(b.has_value());
+    CHECK(split.clouds().lastMarchBands() == 4);
     CHECK(split.frameSubmissions() == 6); // the six split points before the last buffer
     CHECK(gpu::hashImage(*b) == gpu::hashImage(*a));
     // and again: the history the split frame leaves is the one a whole frame leaves
@@ -721,4 +735,112 @@ TEST_CASE("A frame split across command buffers is the frame a single buffer dra
     REQUIRE(b2.has_value());
     CHECK(gpu::hashImage(*b2) == gpu::hashImage(*a2));
     CHECK(ctx->errorCount() == 0);
+}
+
+TEST_CASE("an offline march is cut finer than a live one (ADR-2445)", "[renderer][clouds][adr2445]") {
+    using rendering::cloudMarchBands;
+    // a 960x540 march of 128 steps and 6 taps: one band at the default budget, seven at the offline one (each about
+    // 37 ms at the rate ADR-2131 measured)
+    CHECK(cloudMarchBands(960, 540, 128, 6) == 1);
+    CHECK(cloudMarchBands(960, 540, 128, 6, rendering::kCloudMarchUnitsPerSubmitOffline) == 7);
+}
+
+namespace {
+
+// The grade's gain keyed in time: each pair is (seconds, gain on all three channels). Gain 0 is a frame of colour zero
+// whatever the scene holds (an empty scene here is a lit sky), which is what a cut to black ends on.
+// A track binds to its parameter when a project loads, so the keyed engine is saved and loaded back before it is used.
+std::unique_ptr<app::Engine> engineWithGain(const fs::path& dir, const char* name,
+                                            std::initializer_list<std::pair<double, float>> keys) {
+    fs::create_directories(dir);
+    const fs::path file = dir / (std::string(name) + ".json");
+    {
+        app::Engine authored(app::EngineMode::Offline);
+        params::Track track;
+        track.target = "post/grade/gain";
+        for (const auto& [time, gain] : keys) {
+            track.addKey(params::Key{time, {gain, gain, gain, 0.0f}});
+        }
+        authored.timeline().addTrack(track);
+        REQUIRE(authored.saveProject(file).has_value());
+    }
+    auto engine = std::make_unique<app::Engine>(app::EngineMode::Offline);
+    REQUIRE(engine->loadProject(file).has_value());
+    return engine;
+}
+
+app::RenderSettings blackTestSettings(app::Engine& engine, const fs::path& out, double endSeconds) {
+    app::RenderSettings settings = engine.renderSettings();
+    settings.width = 96;
+    settings.height = 54;
+    settings.fps = 12.0;
+    settings.startSeconds = 0.0;
+    settings.endSeconds = endSeconds;
+    settings.output = app::RenderOutput::PngSequence;
+    settings.outputPath = out.string();
+    return settings;
+}
+
+std::uint32_t maxChannel(const scene::TextureData& image) {
+    std::uint32_t peak = 0;
+    for (std::size_t i = 0; i + 3 < image.data.size(); i += 4) {
+        peak = std::max<std::uint32_t>(peak, std::max({image.data[i], image.data[i + 1], image.data[i + 2]}));
+    }
+    return peak;
+}
+
+} // namespace
+
+TEST_CASE("a render whose frames all come back black fails and names it (ADR-2445)",
+          "[gpu][renderer][submission][adr2445]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    const auto dir = fs::temp_directory_path() / "avgen_adr2445_black";
+    fs::remove_all(dir);
+    const auto run = [&](bool dark, const char* name) {
+        auto engine = engineWithGain(dir, name, {{0.0, dark ? 0.0f : 1.0f}});
+        app::RenderSettings settings = blackTestSettings(*engine, dir / name, 0.25);
+        app::RenderJob job(*ctx, shaders, std::move(engine), settings, fs::path("."));
+        REQUIRE(job.start().has_value());
+        const auto ran = job.run();
+        return std::pair{ran.has_value() && job.progress().error.empty(), job.progress().error};
+    };
+    // the control first: with no gain key the empty scene is a lit sky and the render succeeds
+    const auto [okLit, errLit] = run(false, "lit");
+    CHECK(okLit);
+    CHECK(errLit.empty());
+    const auto litFrame = assets::loadImage((dir / "lit" / "frame_000000.png").string(), false);
+    REQUIRE(litFrame.has_value());
+    INFO("the lit control's peak channel: " << maxChannel(*litFrame));
+    CHECK(maxChannel(*litFrame) > 8);
+    const auto [okBlack, errBlack] = run(true, "black");
+    CHECK_FALSE(okBlack);
+    CHECK(errBlack.find("entirely black") != std::string::npos);
+    fs::remove_all(dir);
+}
+
+TEST_CASE("a scripted cut to black renders successfully (ADR-2445)", "[gpu][renderer][submission][adr2445]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    const auto dir = fs::temp_directory_path() / "avgen_adr2445_cut";
+    fs::remove_all(dir);
+    // lit for the first 0.17 s, then a hard cut: frames 0-2 lit, frames 3-5 black
+    auto engine = engineWithGain(dir, "cut", {{0.0, 1.0f}, {0.17, 1.0f}, {0.171, 0.0f}});
+    app::RenderSettings settings = blackTestSettings(*engine, dir / "frames", 0.5);
+    app::RenderJob job(*ctx, shaders, std::move(engine), settings, fs::path("."));
+    REQUIRE(job.start().has_value());
+    const auto ran = job.run();
+    CHECK(ran.has_value());
+    CHECK(job.progress().error.empty());
+    CHECK(job.progress().framesWritten == job.progress().framesReadBack);
+    CHECK(job.progress().framesWritten >= 5);
+    // the premise: the frames after the cut really are black (peak channel 0), and the first is not
+    const auto lastFrame = assets::loadImage((dir / "frames" / "frame_000005.png").string(), false);
+    const auto firstFrame = assets::loadImage((dir / "frames" / "frame_000000.png").string(), false);
+    REQUIRE(lastFrame.has_value());
+    REQUIRE(firstFrame.has_value());
+    INFO("peak channel after the cut: " << maxChannel(*lastFrame) << ", before: " << maxChannel(*firstFrame));
+    CHECK(gpu::isBlackFrame(lastFrame->width, lastFrame->height, lastFrame->data));
+    CHECK_FALSE(gpu::isBlackFrame(firstFrame->width, firstFrame->height, firstFrame->data));
+    fs::remove_all(dir);
 }

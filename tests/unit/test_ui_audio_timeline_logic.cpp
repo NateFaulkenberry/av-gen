@@ -269,6 +269,30 @@ TEST_CASE("A field that ends where it began, or is cancelled, commits nothing", 
     CHECK_THAT(f.shown("c", 1.0, t0 + std::chrono::seconds{2}), WithinAbs(1.0, 1e-12));
 }
 
+TEST_CASE("No label the Timeline or Audio tab shows for a key or a feed is a raw dotted or slashed name", "[ui][edit][timeline][audio][adr2434]") {
+    const TimelineView v = timeline();
+    REQUIRE(v.tracks.size() == 2);
+    CHECK(trackName(v.tracks[0]) == "Fog");
+    CHECK(trackName(v.tracks[1]) == "Field of view [0]"); // the humaniser's own spelling, with the component
+    for (const TrackRow& t : v.tracks) {
+        const std::string name = trackName(t);
+        INFO(name);
+        CHECK(name.find('/') == std::string::npos);
+        CHECK(name.find('.') == std::string::npos);
+        CHECK(std::isupper(static_cast<unsigned char>(name[0])) != 0);
+    }
+    const auto stems = parseStems(stemsAnswer());
+    for (const char* feed : {"stem.drums", "stem.gone", "role.bass", "role.nobody", "audio", ""}) {
+        const std::string label = feedLabel(feed, stems);
+        INFO(feed << " -> " << label);
+        CHECK(label.find("stem.") == std::string::npos);
+        CHECK(label.find("role.") == std::string::npos);
+    }
+    for (const FeedChoice& c : feedChoices(stems)) {
+        CHECK(c.label.find('.') == std::string::npos);
+    }
+}
+
 TEST_CASE("Ruler labels that would overprint each other are dropped", "[ui][timeline]") {
     // a hundred markers of one name, 10 px apart, each label 30 px wide: about one in four fits with a gap
     std::vector<float> xs, ws;
@@ -292,28 +316,4 @@ TEST_CASE("Ruler labels that would overprint each other are dropped", "[ui][time
     // well-spaced labels all show, and an empty strip is empty
     CHECK(rulerLabelsShown({0.0f, 100.0f, 200.0f}, {30.0f, 30.0f, 30.0f}, 6.0f) == std::vector<bool>{true, true, true});
     CHECK(rulerLabelsShown({}, {}, 6.0f).empty());
-}
-
-TEST_CASE("No label the Timeline or Audio tab shows for a key or a feed is a raw dotted or slashed name", "[ui][edit][timeline][audio][adr2434]") {
-    const TimelineView v = timeline();
-    REQUIRE(v.tracks.size() == 2);
-    CHECK(trackName(v.tracks[0]) == "Fog");
-    CHECK(trackName(v.tracks[1]) == "Field of view [0]"); // the humaniser's own spelling, with the component
-    for (const TrackRow& t : v.tracks) {
-        const std::string name = trackName(t);
-        INFO(name);
-        CHECK(name.find('/') == std::string::npos);
-        CHECK(name.find('.') == std::string::npos);
-        CHECK(std::isupper(static_cast<unsigned char>(name[0])) != 0);
-    }
-    const auto stems = parseStems(stemsAnswer());
-    for (const char* feed : {"stem.drums", "stem.gone", "role.bass", "role.nobody", "audio", ""}) {
-        const std::string label = feedLabel(feed, stems);
-        INFO(feed << " -> " << label);
-        CHECK(label.find("stem.") == std::string::npos);
-        CHECK(label.find("role.") == std::string::npos);
-    }
-    for (const FeedChoice& c : feedChoices(stems)) {
-        CHECK(c.label.find('.') == std::string::npos);
-    }
 }
