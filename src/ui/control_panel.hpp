@@ -98,15 +98,6 @@ public:
     // second is the only camera action that deletes anything, so the panel asks first.
     std::function<void()> onResumeDirector;
     std::function<void()> onDiscardDirectorsCut;
-    // The Auto-director's settings (section 9). Held here rather than inside the panel so the host
-    // owns them and a re-cut uses what the user last chose; the panel edits them in place and calls
-    // `onDirectCamera` when one changes while the camera is already directed.
-    app::AutoDirectorSettings* autoDirector = nullptr;
-    // What the last cut actually does, set by the host after each direct (ADR-203). A cap is a
-    // request the geometry can refuse -- the camera still has to cross the ground between subjects
-    // in the time the music gave the shot -- and a slider whose limit is invisible reads as a
-    // slider that does not work, which is how this one was reported.
-    std::string directorSummary;
     // The application's edit system (ADR-101). The menu is a consumer of it, never an owner: an
     // item asks `canExecute` to decide whether to grey itself and calls `execute` to act, so the
     // menu and the keyboard cannot come to disagree about what is available or what it does.
@@ -132,10 +123,6 @@ public:
     bool viewportViewForced = false;
     std::string viewportViewNote;
     std::function<void(scene::ViewportView)> onViewportView;
-    // Move the viewport to a pose, through the host's one seam (`Application::setViewportPose`), so
-    // "go to camera" lands wherever navigation lands and cannot become a second way to write the
-    // film's camera by accident.
-    std::function<void(glm::vec3 /*eye*/, glm::vec3 /*target*/)> onMoveViewport;
     std::function<void()> onOpenAudio;
     std::function<void()> onOpenScene;
     std::function<void()> onOpenEnvironment;
@@ -482,41 +469,6 @@ private:
     void drawShadersTab(app::Engine& engine);
     void drawSceneTab(app::Engine& engine);
     void drawTimelineTab(app::Engine& engine);
-    void drawAutoDirector(app::Engine& engine);
-    // ADR-249: Song Mode's half of that panel. Separate because it is a different question --
-    // how faithfully to execute an authored song -- and because the other half is long enough.
-    void drawSongDirector(app::Engine& engine, app::AutoDirectorSettings& settings);
-    // The camera library (ADR-245). Deliberately the smallest surface that lets a novice do the six
-    // things the multi-camera brief asks for -- make a camera, put it where the viewport is looking,
-    // see which one is live, give it to the Auto-director, put it on the timeline, delete it -- with
-    // everything past that reachable through the ordinary Parameters and Sequence panels, because a
-    // camera's channels are ordinary parameters and its shots are ordinary spans. The one exception
-    // is how a follow camera moves (ADR-911), which is rig settings rather than parameters and so
-    // has no other home: drawn from `scene::followControls()` under the selected camera's lens.
-    void drawCameras(app::Engine& engine);
-    // The selected rig's follow rows. Edits `rig` (the section's working copy), sets `changed` and
-    // an undo label, and opens `rigSliderDrag_` on a slider press, exactly as the lens slider does;
-    // `drawCameras` installs the result.
-    void drawFollowControls(scene::CameraRig& rig, bool haveTerrain, app::Engine& engine, bool& changed,
-                            std::string& editLabel);
-    // The camera the library has selected, by id. Not the *active* camera, which is the engine's
-    // (`Engine::activeCamera`) and is never decided here: an editor selection and a director's
-    // choice are different questions and conflating them is the mistake this whole ADR is about.
-    std::uint32_t selectedCamera_ = 0;
-
-public:
-    // Canvas -> panel. Before this, `selectedCamera_` was a private id with **no observer
-    // anywhere**: choosing a camera here changed nothing in the viewport and nothing in the
-    // viewport could choose one. The panel -> Canvas direction is `drawCameras`, which writes the
-    // editor's `Selection` when a row is clicked.
-    void selectCamera(std::uint32_t id) { selectedCamera_ = id; }
-    [[nodiscard]] std::uint32_t selectedCamera() const { return selectedCamera_; }
-
-private:
-    std::string cameraProblem_;
-    // A rig slider's drag -- the lens, or a follow setting -- measured from press to release so a
-    // drag is one undo step rather than sixty (ADR-752). Open only while a slider is held.
-    app::EditCapture rigSliderDrag_;
     void drawControlTab(app::Engine& engine);
     void drawOutputsTab(app::Engine& engine);
     void drawWorldWindow(app::Engine& engine);

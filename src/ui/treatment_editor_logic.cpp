@@ -30,7 +30,7 @@ constexpr TreatmentDial kDials[] = {
      TreatmentDialKind::Amount, &song::ShotIntent::variation},
     {"cutFrequency", "cut rate",
      "How often it cuts. 0: one shot for the whole section. 1: as fast as the beat allows.\n"
-     "The Auto-director panel's shortest and longest shot set the range this moves in.",
+     "The Direction rows in Edit's Camera section (shortest and longest shot) set the range this moves in.",
      TreatmentDialKind::Amount, &song::ShotIntent::cutFrequency},
     {"visualDensity", "how full the frame is",
      "How much is in frame. 0: one thing. 1: a full frame.", TreatmentDialKind::Amount,

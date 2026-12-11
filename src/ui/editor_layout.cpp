@@ -18,7 +18,7 @@ constexpr int kFormatVersion = 1;
 // The panels, grouped the way the View menu reads them: what you build with on the left, what you
 // inspect and tune on the right, what runs underneath along the bottom. Nothing is assigned to the
 // centre -- see DockRegion.
-constexpr std::array<EditorPanel, 14> kPanels{{
+constexpr std::array<EditorPanel, 12> kPanels{{
     {"World Builder", "World Builder", DockRegion::Left, true,
      "recipe, Generate World and the job monitor",
      "Recipe editing and Generate, which replaces the open scene. No Studio surface or tool replaces an open project's scene."},
@@ -37,14 +37,6 @@ constexpr std::array<EditorPanel, 14> kPanels{{
     {"Sequence", "Sequence", DockRegion::Bottom, true,
      "the piece in time: shots, scene cuts, character cues, lyrics and markers",
      "The full strip: shots, actors, lyrics, clips and treatments. The Timeline in Edit is not a replacement."},
-    {"Auto-director", "Auto-director", DockRegion::Right, false,
-     "shot mode, timings, lenses and the seed for the camera that cuts to the music",
-     "Edit's Camera section carries the settings, but not the Discard Director's Cut action, the Song freedom per section with what the last cut made of each, the summary of what the cut actually does, or the re-cut when a setting changes while the director steers."},
-    // ADR-245. Beside the Auto-director, because the Auto-director is now one of the cameras in
-    // this list rather than the only camera there is.
-    {"Cameras", "Cameras", DockRegion::Right, false,
-     "the camera library: what exists, which one is live, and when each is used",
-     "The camera library: add, delete, look through, place at the viewport, lens and follow rigs, which cameras the Auto-director may use, and cutting to one at the playhead. Edit's Camera section covers only the film's own camera and its shot spans."},
     // §13. The data has been machine-readable since ADR-148 and had no surface: the answer to "why
     // is this frame expensive" lived in `--bench-json` and in the log. Closed by its own panel
     // rather than by another section of Control, because the question is asked while looking at a

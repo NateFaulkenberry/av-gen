@@ -81,7 +81,7 @@ EffectSchema buildSchema() {
     s.addLabel = "Ground Pulse";
     s.addTip = "A ring spreading through the ground from where its owner stands.\n"
                "On an entity: fires while the cut holds that entity -- the Auto-director's, or a camera-track\n"
-               "shot that aims at, follows or 'focuses on' it (Cameras panel).";
+               "shot whose camera aims at or follows it.";
     s.targets = targetBit(EffectTarget::Entity) | targetBit(EffectTarget::World);
     s.styles = kStyles;
     s.routes = kRoutes;
