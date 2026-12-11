@@ -45,14 +45,15 @@ that was ever hundreds of milliseconds. The six-way split alone left 4 of 12 run
    bit-identical). The 2^30 default guards only the unloaded 5 s limit and stays for live frames. The test forces the
    march to 4 bands and compares it with a whole frame.
 
-6. A frame that reads back entirely black no longer passes silently (Neon Dreams hybrid runs, 2026-12-10: three
-   renders came out black with exit 0 and 180-210 ms of GPU time against about 480 ms for a healthy frame, minutes
-   after a watchdog stop). `RenderJob::handleFrame` confirms a black coarse sample over every pixel
-   (`gpu::isBlackFrame`, `src/gpu/blank_frame.hpp`) and fails the job, naming the frame, when it follows a lit one;
-   `finish` fails it when every frame read back was black. `--render`, the API's render jobs and `--hybrid` (which runs
-   the same `RenderJob`) all take this path, so each exits non-zero or reports the job failure. A deliberate fade to black
-   passes through dim frames first; a render of a scene that is black from its first frame to its last is the one case
-   this refuses.
+6. A frame the GPU only partly ran reads back black with exit 0 (Neon Dreams hybrid runs, 2026-12-10: three renders,
+   180-210 ms of GPU time against about 480 ms for a healthy frame). `RenderJob::handleFrame` confirms a black coarse
+   sample over every pixel (`gpu::isBlackFrame`, `src/gpu/blank_frame.hpp`). A black frame after a lit one is a cut to
+   black the scene may make on purpose (a blackout on a beat, an end card), so it fails the job, naming the frame, only
+   with evidence the GPU failed: its GPU time is under half the median of the last lit frames' (`app::GpuTimeWatch`, at
+   least 3 lit frames of history), or the device's error count rose since the frame before. Otherwise a warning is
+   logged and the render goes on. `finish` fails the job when every frame read back was black. `--render`, the API's
+   render jobs and `--hybrid` all run the same `RenderJob`. The timeline's readings are paired to frames in submission
+   order; a dropped reading can shift one by a frame, which can only remove evidence, never invent it.
 
 ## Consequences
 
