@@ -45,6 +45,15 @@ that was ever hundreds of milliseconds. The six-way split alone left 4 of 12 run
    bit-identical). The 2^30 default guards only the unloaded 5 s limit and stays for live frames. The test forces the
    march to 4 bands and compares it with a whole frame.
 
+6. A frame that reads back entirely black no longer passes silently (Neon Dreams hybrid runs, 2026-12-10: three
+   renders came out black with exit 0 and 180-210 ms of GPU time against about 480 ms for a healthy frame, minutes
+   after a watchdog stop). `RenderJob::handleFrame` confirms a black coarse sample over every pixel
+   (`gpu::isBlackFrame`, `src/gpu/blank_frame.hpp`) and fails the job, naming the frame, when it follows a lit one;
+   `finish` fails it when every frame read back was black. `--render`, the API's render jobs and `--hybrid` (which runs
+   the same `RenderJob`) all take this path, so each exits non-zero or reports the job failure. A deliberate fade to black
+   passes through dim frames first; a render of a scene that is black from its first frame to its last is the one case
+   this refuses.
+
 ## Consequences
 
 - Six extra `Finish` and `Submit` calls per offline frame (microseconds of CPU).
