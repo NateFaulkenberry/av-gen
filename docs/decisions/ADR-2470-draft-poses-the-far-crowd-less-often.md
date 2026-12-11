@@ -17,6 +17,8 @@ When the view is Draft and the crowd's treatment is Reduced, and the limits are 
 Hero rigs are exempt. Full view and every offline render are unchanged (their hashes match main). A held rig re-poses once on landing after a seek or scrub, so scrubbing never shows a pose from another time.
 `AVGEN_DRAFT_CROWD_OFF` turns it off for A/B timing.
 
+The treatment is set by the live editor only (`runLive`): `avgen --headless --render --view draft` builds its limits from the offline tier and does not take it, so a Draft render is byte-identical with and without this change by design. Check it live (`--view draft`, with and without `AVGEN_DRAFT_CROWD_OFF`), not with a render. Separately, an offline Full render of Neon Dreams is not run-to-run deterministic on main itself (measured 2026-12-11: single frames differ between runs of the same binary, on main and on this branch alike), so a one-run md5 comparison of that scene can differ without a code change.
+
 ## Measured against the target
 
 The plan's target was -3 ms GPU and -6 ms CPU on Neon Dreams' band view. It is missed on CPU and the frame time does not move:
