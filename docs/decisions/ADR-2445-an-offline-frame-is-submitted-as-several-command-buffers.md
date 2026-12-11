@@ -50,7 +50,8 @@ that was ever hundreds of milliseconds. The six-way split alone left 4 of 12 run
    sample over every pixel (`gpu::isBlackFrame`, `src/gpu/blank_frame.hpp`). A black frame after a lit one is a cut to
    black the scene may make on purpose (a blackout on a beat, an end card), so it fails the job, naming the frame, only
    with evidence the GPU failed: its GPU time is under half the median of the last lit frames' (`app::GpuTimeWatch`, at
-   least 3 lit frames of history), or the device's error count rose since the frame before. Otherwise a warning is
+   least 3 lit frames of history, and a median of at least 100 ms: a cheap frame's time is noise, and a cut to black on a
+   96x54 test frame failed the render until that floor was added), or the device's error count rose since the frame before. Otherwise a warning is
    logged and the render goes on. `finish` fails the job when every frame read back was black. `--render`, the API's
    render jobs and `--hybrid` all run the same `RenderJob`. The timeline's readings are paired to frames in submission
    order; a dropped reading can shift one by a frame, which can only remove evidence, never invent it.
