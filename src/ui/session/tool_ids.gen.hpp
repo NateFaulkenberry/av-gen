@@ -54,6 +54,9 @@ inline constexpr ToolId scene_set_node_transform{.name = "scene.set_node_transfo
 inline constexpr ToolId scene_set_node_visible{.name = "scene.set_node_visible", .domain = "scene", .execClass = ExecClass::Instant, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 1, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
 inline constexpr ToolId camera_get{.name = "camera.get", .domain = "camera", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 3};
 inline constexpr ToolId camera_set{.name = "camera.set", .domain = "camera", .execClass = ExecClass::Instant, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 1, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
+inline constexpr ToolId camera_add{.name = "camera.add", .domain = "camera", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 1, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
+inline constexpr ToolId camera_remove{.name = "camera.remove", .domain = "camera", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 1, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
+inline constexpr ToolId camera_set_rig{.name = "camera.set_rig", .domain = "camera", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 1, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
 inline constexpr ToolId camera_frame_node{.name = "camera.frame_node", .domain = "camera", .execClass = ExecClass::Instant, .mutatesProject = true, .undoable = true, .since = 1, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
 inline constexpr ToolId environment_get{.name = "environment.get", .domain = "environment", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 1};
 inline constexpr ToolId environment_set{.name = "environment.set", .domain = "environment", .execClass = ExecClass::Instant, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 1, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
@@ -141,7 +144,7 @@ inline constexpr ToolId project_validate{.name = "project.validate", .domain = "
 inline constexpr ToolId project_validate_start{.name = "project.validate_start", .domain = "project", .execClass = ExecClass::Job, .readOnly = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 2, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
 
 // Every tool, in catalogue order.
-inline constexpr std::array<ToolId, 127> kAll{
+inline constexpr std::array<ToolId, 130> kAll{
     capability_list,
     capability_list_tools,
     project_get_state,
@@ -184,6 +187,9 @@ inline constexpr std::array<ToolId, 127> kAll{
     scene_set_node_visible,
     camera_get,
     camera_set,
+    camera_add,
+    camera_remove,
+    camera_set_rig,
     camera_frame_node,
     environment_get,
     environment_set,

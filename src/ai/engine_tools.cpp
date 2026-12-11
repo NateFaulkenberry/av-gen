@@ -13,6 +13,7 @@
 #include "ai/tool_context.hpp"
 #include "ai/transaction.hpp"
 #include "api/session.hpp"
+#include "app/camera_director.hpp"
 #include "app/engine.hpp"
 #include "app/world_builder.hpp"
 #include "analysis/analysis_track.hpp"
@@ -586,7 +587,12 @@ json outputSchemaFor(std::string_view name) {
                     {"lens", any("{focalLengthMm, sensorHeightMm, aperture, focusDistance, shutterAngle, "
                                  "useExplicitFov}")},
                     {"exposure", any("{mode, aperture, shutterSeconds, iso, compensationEv}")},
-                    {"focusDistance", schema::number("The tracked focus distance")}},
+                    {"focusDistance", schema::number("The tracked focus distance")},
+                    {"cameras", schema::array(any("{id, name, main, live, reason?, eventName?, position, target, fovDegrees, "
+                                                  "lensMm, autoDirector, follows, eventScenario, animated}"),
+                                              "Every camera the scene has, the main camera first")},
+                    {"director", any("{mode, steering, parked, hasCut, stale, summary, sections[]: {startSeconds, label, "
+                                     "intent, lastCut?}}")}},
                    {"effective", "lens", "exposure"});
     }
     if (name == "camera.set") {
@@ -596,6 +602,25 @@ json outputSchemaFor(std::string_view name) {
                     {"mode", schema::string("The mode it was set to")},
                     {"modeChangedTo", schema::string("free, when the camera was switched there")}},
                    {});
+    }
+    if (name == "camera.add") {
+        return obj({{"id", schema::integer("Its id, stable for the life of the scene")},
+                    {"name", schema::string("Its name")},
+                    {"channels", schema::string("The parameter prefix its pose lives under")}},
+                   {"id", "name"});
+    }
+    if (name == "camera.remove") {
+        return obj({{"removed", schema::string("The camera that went")},
+                    {"shotsRemoved", schema::integer("Camera-track shots that named it, removed with it")}},
+                   {"removed"});
+    }
+    if (name == "camera.set_rig") {
+        return obj({{"name", schema::string("The camera")},
+                    {"position", setOutcome},
+                    {"target", setOutcome},
+                    {"lensMm", setOutcome},
+                    {"autoDirector", schema::boolean("Whether the Auto-director may cut to it now")}},
+                   {"name"});
     }
     if (name == "environment.get") {
         return obj({{"parameters", any("The environment parameters this scene has, path -> value")},
@@ -3747,6 +3772,165 @@ void registerSceneTools(ToolRegistry& registry) {
 // camera.*
 // ================================================================================================
 
+// G-9: the camera collection and the Auto-director, as `camera.get` reports them. What the Cameras and Auto-director
+// panels showed, for a person and for Claude alike.
+json camerasJson(app::Engine& engine) {
+    json list = json::array();
+    const scene::Composition* comp = engine.composition();
+    if (comp == nullptr) {
+        return list;
+    }
+    const scene::ActiveCameraState active = engine.activeCamera();
+    for (const scene::CameraRig& rig : comp->cameraDirection().cameras) {
+        json c;
+        c["id"] = rig.id;
+        c["name"] = rig.name;
+        c["main"] = rig.id == scene::kMainCamera;
+        const bool live = rig.id == active.camera;
+        c["live"] = live;
+        if (live) {
+            c["reason"] = scene::activeCameraReasonName(active.reason);
+            if (!active.eventName.empty()) {
+                c["eventName"] = active.eventName;
+            }
+        }
+        const auto read3 = [&](const char* leaf, const glm::vec3& fallback) {
+            const params::IParameter* p =
+                rig.id == scene::kMainCamera ? engine.params().find(std::string("camera/") + leaf)
+                                             : engine.params().find(rig.channelPrefix() + leaf);
+            if (p != nullptr && p->componentCount() == 3) {
+                return json::array({p->baseComponent(0), p->baseComponent(1), p->baseComponent(2)});
+            }
+            return json::array({fallback.x, fallback.y, fallback.z});
+        };
+        c["position"] = read3("position", rig.position);
+        c["target"] = read3("target", rig.target);
+        float lens = rig.focalLength;
+        if (rig.id != scene::kMainCamera) {
+            if (const params::IParameter* p = engine.params().find(rig.channelPrefix() + "focalLength")) {
+                lens = p->baseComponent(0);
+            }
+        }
+        c["fovDegrees"] = rig.fovDegrees;
+        c["lensMm"] = lens;
+        c["autoDirector"] = rig.autoDirectorEligible;
+        c["follows"] = scene::followsSomething(rig);
+        c["eventScenario"] = rig.eventScenario;
+        c["animated"] = rig.id != scene::kMainCamera && comp->cameraIsAnimated(rig.id, engine.timeline());
+        list.push_back(std::move(c));
+    }
+    return list;
+}
+
+json directorJson(app::Engine& engine) {
+    json d;
+    const app::AutoDirectorSettings& settings = engine.autoDirector();
+    const bool parked = engine.directorParked();
+    const bool steering = !parked && engine.timeline().isAutomated("camera/position");
+    d["mode"] = app::directorModeName(settings.mode);
+    d["steering"] = steering;
+    d["parked"] = parked;
+    d["hasCut"] = steering || parked || !engine.shotSpans().empty();
+    d["stale"] = app::cutSettingsStale(engine);
+    d["summary"] = app::lastDirectionSummary();
+    json sections = json::array();
+    if (settings.mode == app::DirectorMode::Song) {
+        if (auto plan = app::songPlanForEngine(engine)) {
+            // The last cut's line per section, only while it describes these sections (a cut made before they were
+            // edited does not).
+            std::vector<std::string> cut = steering ? app::lastSongCutSummary() : std::vector<std::string>{};
+            if (cut.size() != plan->sections.size()) {
+                cut.clear();
+            }
+            for (std::size_t i = 0; i < plan->sections.size(); ++i) {
+                json s;
+                s["startSeconds"] = plan->sections[i].startSeconds;
+                s["label"] = plan->sections[i].label;
+                s["intent"] = plan->sections[i].intent.id;
+                if (i < cut.size()) {
+                    s["lastCut"] = cut[i];
+                }
+                sections.push_back(std::move(s));
+            }
+        }
+    }
+    d["sections"] = std::move(sections);
+    return d;
+}
+
+// The camera collection with each authored rig's current parameter BASES written into its struct, so that installing
+// it (`Engine::setCameraDirection`) puts every moved camera back where it is rather than where it was created. The
+// same channel list `ui::capturedCameraDirection` reads; the ai layer cannot call the ui one.
+scene::CameraDirection capturedDirection(app::Engine& engine) {
+    scene::CameraDirection out = engine.composition()->cameraDirection();
+    const auto read3 = [&](const std::string& path, glm::vec3& into) {
+        const params::IParameter* p = engine.params().find(path);
+        if (p != nullptr && p->componentCount() == 3) {
+            into = glm::vec3(p->baseComponent(0), p->baseComponent(1), p->baseComponent(2));
+        }
+    };
+    const auto read1 = [&](const std::string& path, float& into) {
+        const params::IParameter* p = engine.params().find(path);
+        if (p != nullptr && p->componentCount() == 1) {
+            into = p->baseComponent(0);
+        }
+    };
+    for (scene::CameraRig& rig : out.cameras) {
+        if (rig.id == scene::kMainCamera || rig.slug.empty()) {
+            continue;
+        }
+        const std::string p = rig.channelPrefix();
+        read3(p + "position", rig.position);
+        read3(p + "target", rig.target);
+        read1(p + "fov", rig.fovDegrees);
+        read1(p + "focalLength", rig.focalLength);
+        read1(p + "splineT", rig.splineT);
+        read1(p + "lookAhead", rig.lookAhead);
+        read3(p + "splineOffset", rig.splineOffset);
+        read3(p + "followOffset", rig.followOffset);
+        read3(p + "aimOffset", rig.aimOffset);
+    }
+    return out;
+}
+
+const scene::CameraRig* findRig(const scene::CameraDirection& direction, const std::string& name) {
+    if (const scene::CameraRig* rig = direction.findByName(name)) {
+        return rig;
+    }
+    for (const scene::CameraRig& r : direction.cameras) {
+        if (r.slug == name) {
+            return &r;
+        }
+    }
+    return nullptr;
+}
+
+std::string cameraNamesText(const scene::CameraDirection& direction) {
+    std::string names;
+    for (const scene::CameraRig& r : direction.cameras) {
+        names += (names.empty() ? "'" : ", '") + r.name + "'";
+    }
+    return names;
+}
+
+ToolResult noCameraNamed(const scene::CameraDirection& direction, const std::string& name) {
+    return ToolResult::failure(ToolErrorCode::NotFound, fmt::format("no camera named '{}'", name),
+                               "this scene's cameras are " + cameraNamesText(direction) + "; camera.get lists them");
+}
+
+std::optional<glm::vec3> vec3Arg(const json& args, const char* key) {
+    if (!args.contains(key)) {
+        return std::nullopt;
+    }
+    const json& v = args.at(key);
+    if (!v.is_array() || v.size() != 3) {
+        return std::nullopt;
+    }
+    return glm::vec3(v[0].get<float>(), v[1].get<float>(), v[2].get<float>());
+}
+
+constexpr float kMaxRigLensMm = 200.0f; // the Cameras panel's slider range, now the tool's
+
 // Orbit is mode 0, free is 1, spline is 2 (scene/composition.cpp). Writing position and target in
 // orbit mode changes nothing at all, which is guard (3).
 constexpr float kCameraModeFree = 1.0f;
@@ -3793,6 +3977,8 @@ void registerCameraTools(ToolRegistry& registry) {
                 {"iso", engine.exposure().iso},
                 {"compensationEv", engine.exposure().compensation}};
             j["focusDistance"] = engine.trackedFocusDistance();
+            j["cameras"] = camerasJson(engine);
+            j["director"] = directorJson(engine);
             return ToolResult::ok(std::move(j), "camera");
         });
 
@@ -3854,6 +4040,171 @@ void registerCameraTools(ToolRegistry& registry) {
                                            "pass at least one of position, target, fovDegrees, mode");
             }
             return ToolResult::ok(std::move(out), "camera set");
+        });
+
+    add(registry, "camera.add", "Add a camera",
+        "Add a camera to the scene's collection, at the position and target given or, by default, where the camera "
+        "looks now. The film is unchanged until the camera is used: by the Auto-director (set autoDirector), by an "
+        "event, or by looking through it. Undoable. The camera looks where it travels: there is no 'aim at a node' "
+        "here, a camera that watches a subject is authored in the scene file.",
+        schema::object({{"name", schema::string("Its name (default 'Camera N'); must not be taken")},
+                        {"position", schema::array(schema::number("metres"), "Eye position", 3, 3)},
+                        {"target", schema::array(schema::number("metres"), "Look-at point", 3, 3)},
+                        {"lensMm", schema::number("Focal length in mm; 0 uses the field of view", 0.0, 200.0)},
+                        {"autoDirector", schema::boolean("Let the Auto-director's Song mode cut to it")}}),
+        as(mutating(), ExecutionClass::Rebind),
+        [](const json& args, ToolContext& ctx) -> ToolResult {
+            app::Engine& engine = ctx.engine();
+            scene::Composition* comp = engine.composition();
+            if (comp == nullptr) {
+                return ToolResult::failure(ToolErrorCode::Unavailable, "this scene has no composition, so it has one fixed camera",
+                                           "open a project with a scene first");
+            }
+            scene::CameraDirection direction = capturedDirection(engine);
+            scene::CameraRig rig;
+            rig.name = args.contains("name") ? args.at("name").get<std::string>()
+                                             : "Camera " + std::to_string(direction.nextId);
+            if (rig.name.empty() || direction.findByName(rig.name) != nullptr) {
+                return ToolResult::failure(ToolErrorCode::InvalidArguments,
+                                           fmt::format("a camera named '{}' {}", rig.name,
+                                                       rig.name.empty() ? "needs a name" : "already exists"),
+                                           "pick another name; camera.get lists the cameras");
+            }
+            const scene::Camera& live = comp->scene().camera;
+            rig.position = vec3Arg(args, "position").value_or(live.position);
+            rig.target = vec3Arg(args, "target").value_or(live.target);
+            rig.fovDegrees = glm::degrees(live.effectiveFovY());
+            if (args.contains("lensMm")) {
+                rig.focalLength = std::clamp(args.at("lensMm").get<float>(), 0.0f, kMaxRigLensMm);
+            }
+            rig.autoDirectorEligible = args.value("autoDirector", false);
+            const scene::CameraId id = direction.addCamera(std::move(rig));
+            if (auto ok = engine.setCameraDirection(std::move(direction)); !ok) {
+                return ToolResult::failure(ToolErrorCode::InvalidArguments, ok.error().message,
+                                           "camera.get shows the cameras the scene has");
+            }
+            const scene::CameraRig* added = comp->cameraDirection().find(id);
+            ctx.changes().note("cameraDirection", "add camera " + added->name);
+            json out;
+            out["id"] = id;
+            out["name"] = added->name;
+            out["channels"] = added->channelPrefix();
+            return ToolResult::ok(std::move(out), "camera added");
+        });
+
+    add(registry, "camera.remove", "Remove a camera",
+        "Remove a camera from the scene's collection, with the camera-track shots that name it and its automation. The "
+        "main camera cannot be removed. Undoable.",
+        schema::object({{"name", schema::string("The camera's name from camera.get")}}, {"name"}),
+        as(mutating(), ExecutionClass::Rebind),
+        [](const json& args, ToolContext& ctx) -> ToolResult {
+            app::Engine& engine = ctx.engine();
+            scene::Composition* comp = engine.composition();
+            if (comp == nullptr) {
+                return ToolResult::failure(ToolErrorCode::Unavailable, "this scene has no composition, so it has one fixed camera",
+                                           "open a project with a scene first");
+            }
+            const std::string name = args.at("name").get<std::string>();
+            scene::CameraDirection direction = capturedDirection(engine);
+            const scene::CameraRig* rig = findRig(direction, name);
+            if (rig == nullptr) {
+                return noCameraNamed(direction, name);
+            }
+            if (rig->id == scene::kMainCamera) {
+                return ToolResult::failure(ToolErrorCode::InvalidArguments, "the main camera cannot be removed",
+                                           "it is the film's own camera; move it with camera.set");
+            }
+            const scene::CameraId id = rig->id;
+            const std::string removedName = rig->name;
+            const std::size_t shotsBefore = direction.shots.size();
+            direction.removeCamera(id);
+            const std::size_t shotsRemoved = shotsBefore - direction.shots.size();
+            if (auto ok = engine.setCameraDirection(std::move(direction)); !ok) {
+                return ToolResult::failure(ToolErrorCode::InvalidArguments, ok.error().message,
+                                           "camera.get shows the cameras the scene has");
+            }
+            ctx.changes().note("cameraDirection", "remove camera " + removedName);
+            json out;
+            out["removed"] = removedName;
+            out["shotsRemoved"] = shotsRemoved;
+            return ToolResult::ok(std::move(out), "camera removed");
+        });
+
+    add(registry, "camera.set_rig", "Edit a camera in the collection",
+        "Change one camera of the scene's collection: where it stands and looks, its lens, whether the Auto-director "
+        "may cut to it. Position and target are written to the camera's own base values, as Place at the viewpoint "
+        "does. For the film's main camera use camera.set. Undoable.",
+        schema::object({{"name", schema::string("The camera's name from camera.get")},
+                        {"position", schema::array(schema::number("metres"), "Eye position", 3, 3)},
+                        {"target", schema::array(schema::number("metres"), "Look-at point", 3, 3)},
+                        {"lensMm", schema::number("Focal length in mm; 0 uses the field of view", 0.0, 200.0)},
+                        {"autoDirector", schema::boolean("Let the Auto-director's Song mode cut to it")}},
+                       {"name"}),
+        as(mutating(), ExecutionClass::Rebind),
+        [](const json& args, ToolContext& ctx) -> ToolResult {
+            app::Engine& engine = ctx.engine();
+            scene::Composition* comp = engine.composition();
+            if (comp == nullptr) {
+                return ToolResult::failure(ToolErrorCode::Unavailable, "this scene has no composition, so it has one fixed camera",
+                                           "open a project with a scene first");
+            }
+            const std::string name = args.at("name").get<std::string>();
+            scene::CameraDirection direction = capturedDirection(engine);
+            const scene::CameraRig* found = findRig(direction, name);
+            if (found == nullptr) {
+                return noCameraNamed(direction, name);
+            }
+            if (found->id == scene::kMainCamera) {
+                return ToolResult::failure(ToolErrorCode::InvalidArguments,
+                                           "the main camera is the film's own: camera.set moves it",
+                                           "use camera.set for its pose and lens, or the Auto-director to cut it");
+            }
+            if (!args.contains("position") && !args.contains("target") && !args.contains("lensMm") &&
+                !args.contains("autoDirector")) {
+                return ToolResult::failure(ToolErrorCode::InvalidArguments, "nothing to set",
+                                           "pass at least one of position, target, lensMm, autoDirector");
+            }
+            const scene::CameraId id = found->id;
+            const std::string prefix = found->channelPrefix();
+            json out;
+            out["name"] = found->name;
+            // Base values first: the channels exist (the rig is registered), and a pose is a parameter, never the
+            // struct, or it would be thrown away at the next registration (ADR-218).
+            const auto setChannel = [&](const char* key, const char* leaf, const std::vector<float>& values) {
+                params::IParameter* p = engine.params().find(prefix + leaf);
+                if (p == nullptr) {
+                    return;
+                }
+                const SetOutcome outcome = setParameter(engine, *p, values, -1);
+                out[key] = outcomeJson(*p, outcome);
+                ctx.changes().note(p->path(), valueJson(outcome.after).dump(), outcome.clamped);
+            };
+            if (const auto v = vec3Arg(args, "position")) {
+                setChannel("position", "position", {v->x, v->y, v->z});
+            } else if (args.contains("position")) {
+                return ToolResult::failure(ToolErrorCode::InvalidArguments, "position must be three numbers", "[x, y, z] in metres");
+            }
+            if (const auto v = vec3Arg(args, "target")) {
+                setChannel("target", "target", {v->x, v->y, v->z});
+            } else if (args.contains("target")) {
+                return ToolResult::failure(ToolErrorCode::InvalidArguments, "target must be three numbers", "[x, y, z] in metres");
+            }
+            if (args.contains("lensMm")) {
+                setChannel("lensMm", "focalLength", {std::clamp(args.at("lensMm").get<float>(), 0.0f, kMaxRigLensMm)});
+            }
+            if (args.contains("autoDirector")) {
+                scene::CameraDirection next = capturedDirection(engine);
+                if (scene::CameraRig* rig = next.find(id)) {
+                    rig->autoDirectorEligible = args.at("autoDirector").get<bool>();
+                    out["autoDirector"] = rig->autoDirectorEligible;
+                }
+                if (auto ok = engine.setCameraDirection(std::move(next)); !ok) {
+                    return ToolResult::failure(ToolErrorCode::InvalidArguments, ok.error().message,
+                                               "camera.get shows the cameras the scene has");
+                }
+                ctx.changes().note("cameraDirection", "camera " + name + " availability");
+            }
+            return ToolResult::ok(std::move(out), "camera edited");
         });
 
     add(registry, "camera.frame_node", "Frame a node",

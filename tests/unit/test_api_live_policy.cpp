@@ -32,6 +32,9 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"environment.set", LiveShow::Paused},
     {"camera.set", LiveShow::Paused},
     {"camera.frame_node", LiveShow::Paused},
+    {"camera.add", LiveShow::Paused},     // G-9
+    {"camera.remove", LiveShow::Paused},
+    {"camera.set_rig", LiveShow::Paused},
     {"modulation.set_depth", LiveShow::Paused},
     {"modulation.create", LiveShow::Paused},
     {"modulation.set_route", LiveShow::Paused}, // ADR-2429

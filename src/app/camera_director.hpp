@@ -112,11 +112,7 @@ struct AutoDirectorSettings {
     // How much freedom Song Mode has (ADR-249). Read by `DirectorMode::Song` and by nothing else --
     // the other two modes have no authored intent to be more or less faithful to.
     //
-    // A **ceiling**, not a setting: the effective autonomy of a section is the lesser of this and
-    // the section's own, so this control can always be trusted to reduce. Defaults to `Expressive`
-    // because a plan's own sections default to `Guided`, and a film-wide control whose default
-    // silently overrode every section would be a control that appeared to do nothing when lowered
-    // and everything when raised.
+    // The one freedom control: a song plan's sections carry none of their own (G-9), so this governs every section.
     Autonomy autonomy = Autonomy::Expressive;
 
     [[nodiscard]] Result<void> validate() const;
@@ -135,6 +131,15 @@ struct AutoDirectorSettings {
 
 // A one-line account of what the last cut does, for the panel. Empty until something is directed.
 [[nodiscard]] std::string lastDirectionSummary();
+
+// G-9: whether the project's director settings differ from the ones the last cut of this session was made with. A
+// setting changed while the director steers only edits the saved setting; the film stays as cut until somebody asks
+// for a re-cut, and this is how a panel or a tool says so. False when this session made no cut in this scene (a cut
+// loaded from a file has no record) and after the cut is discarded.
+[[nodiscard]] bool cutSettingsStale(const Engine& engine);
+// Recorded by `installSequence` (every mode), cleared by `discardDirectorsCut`.
+void noteCutSettings(const Engine& engine, const AutoDirectorSettings& settings);
+void clearCutSettings();
 
 [[nodiscard]] Result<Sequence> directHeroes(std::span<const world::HeroPoint> heroes,
                                             const signals::MusicalStructure& structure,
