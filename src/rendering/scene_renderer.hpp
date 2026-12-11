@@ -960,7 +960,10 @@ public:
     // ADR-2445: submit the frame as several command buffers, split at its heavy passes, so no one buffer runs past the
     // OS's GPU watchdog (Neon Dreams offline: 400-540 ms of GPU in one buffer, and a loaded GPU stretched it to the
     // limit). Queue order is submission order, so the picture is the same; only offline jobs ask for it.
-    void setSplitSubmissions(bool on) { splitSubmissions_ = on; }
+    void setSplitSubmissions(bool on) {
+        splitSubmissions_ = on;
+        clouds_->setMarchUnitsPerSubmit(on ? kCloudMarchUnitsPerSubmitOffline : kCloudMarchUnitsPerSubmit);
+    }
     [[nodiscard]] std::uint32_t frameSubmissions() const { return frameSubmissions_; }
     // ADR-2235 (sim-only pre-roll): `render` runs only what feeds the particle compute -- the field block (fields and the
     // audio ring), the spline table, the ADR-032 grid simulation's step, the particle frame context and the particle
@@ -1382,7 +1385,7 @@ private:
     bool offlineDeliverable_ = false;
     bool splitSubmissions_ = false;        // ADR-2445
     std::uint32_t frameSubmissions_ = 0;   // ADR-2445: buffers submitted by splits this frame (0 when not splitting)
-    void splitSubmission(wgpu::CommandEncoder& encoder);
+    void splitSubmission(wgpu::CommandEncoder& encoder, const char* endedSegment);
     bool simulateOnly_ = false;
     wgpu::BindGroupLayout tracedLayout_;
     wgpu::RenderPipeline tracedDepthPipeline_;
