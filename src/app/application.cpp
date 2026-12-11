@@ -4322,9 +4322,6 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
                 renderer_->resetTemporalHistory();
             }
         };
-        // The panel edits the Auto-director's settings in place; the host owns them so a re-cut uses
-        // what the user last chose (section 9).
-        panel_->autoDirector = &cameraDirection_.settings;
         panel_->onClearCameraAutomation = [this] {
             // Parking the camera's automation rather than disabling the whole timeline: a project
             // may automate other things, and handing the camera back is not a reason to stop those.
@@ -4365,14 +4362,6 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         panel_->onViewportView = [this](scene::ViewportView view) {
             viewportView_ = view;
             applyViewportView();
-        };
-        // Navigation's one seam, handed to the panel so "go to camera" cannot become a second way
-        // to write the film's camera.
-        panel_->onMoveViewport = [this](glm::vec3 eye, glm::vec3 target) {
-            CameraPose pose;
-            pose.eye = eye;
-            pose.target = target;
-            setViewportPose(pose);
         };
         panel_->onOpenAudio = dialog(platform::Window::DialogKind::Audio);
         panel_->sequence.onOpenAudio = panel_->onOpenAudio;
@@ -7014,10 +7003,6 @@ void Application::serviceViewportPick() {
             } else {
                 panel_->editor.selection.set(ref);
             }
-            // Canvas -> panel, the other half of §4's "selection must remain synchronized in both
-            // directions". The panel's own selection was a private id with no observer, which is
-            // the same shape as the sequencer's selection having no reader anywhere in the tree.
-            panel_->selectCamera(rig.id);
             return; // the camera took the click
         }
     }
@@ -7180,9 +7165,6 @@ Result<void> Application::directCameraFromTrack() {
         }
         report << cut.report().dump(2) << "\n";
         log::info("cut report: {} shot(s) written to {}", cut.decisions.size(), options_.cutReport->string());
-    }
-    if (panel_ != nullptr) {
-        panel_->directorSummary = lastDirectionSummary();
     }
     // From now until the camera is handed back, the shot follows the heroes: starring an object
     // re-cuts it on the next frame rather than waiting to be asked (`refreshDirection`).

@@ -1206,8 +1206,8 @@ Result<SongDirection> directSong(const SongPlan& plan, const DirectionBrief& bri
     }
     if (eligible.empty()) {
         return fail("Song Mode has no camera to cut to: no camera in this scene is available to the "
-                    "Auto-director. Tick 'available to the Auto-director' on at least one in the "
-                    "Cameras panel");
+                    "Auto-director. Select a camera in the outline and tick 'Available to the "
+                    "Auto-director' in Edit");
     }
     if (!(brief.hero.radius > 0.0f)) {
         return fail("the hero '{}' has a radius of {}; distances are in radii, so a hero with no "

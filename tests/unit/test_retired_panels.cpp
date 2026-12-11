@@ -65,6 +65,13 @@ TEST_CASE("The retired panels' files and symbols are gone from the tree", "[ui][
         std::string("legacyJob") + "Source",              std::string("uiRen") + "der_",
         std::string("onChooseRender") + "Output",         std::string("drawViewport") + "Suspension",
         std::string("gatedDuring") + "Show",  std::string("liveOverlay") + "(",     std::string("liveTier") + "Why(",
+        // ADR-2483 (G-9): the Cameras and Auto-director panels, and what only they used. Edit's camera rig view, the outline's
+        // Cameras menu, the Camera menu and the Direction rows replace them.
+        std::string("draw") + "Cameras(",      std::string("drawFollow") + "Controls(", std::string("drawSong") + "Director(",
+        std::string("drawAuto") + "Director(", std::string("panel(\"Came") + "ras\"",   std::string("panel(\"Auto-dir") + "ector\"",
+        std::string("slot(\"Came") + "ras\")",  std::string("slot(\"Auto-dir") + "ector\")", std::string("onMove") + "Viewport",
+        std::string("camera") + "Locked",      std::string("selected") + "Camera_",     std::string("rigSlider") + "Drag_",
+        std::string("camera") + "Problem_",    std::string("director") + "Summary =",   std::string("panel_->select") + "Camera",
     };
     int files = 0;
     for (const char* dir : {"src", "tests", "tools"}) {

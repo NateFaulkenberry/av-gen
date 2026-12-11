@@ -80,7 +80,7 @@ EffectSchema buildSchema() {
     s.addLabel = "Travel Beam";
     s.addTip = "A front that sweeps ahead of the camera towards the subject it is travelling to.\n"
                "Fires while the cut is moving between subjects: the Auto-director's travels, or for\n"
-               "2.5 s after a camera-track cut to a shot with a subject (Cameras panel).";
+               "2.5 s after a camera-track cut to a camera that aims at or follows a subject.";
     s.targets = targetBit(EffectTarget::World) | targetBit(EffectTarget::Camera);
     s.styles = kStyles;
     s.routes = kRoutes;

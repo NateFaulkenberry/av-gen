@@ -2786,8 +2786,8 @@ void SequencePanel::drawSectionInspector(app::Engine& engine, std::size_t index)
         ImGui::TextDisabled("cuts: %s", app::arcCutNote(treatment.arc));
         if (ImGui::IsItemHovered()) {
             tooltip("How Song Mode paces this section's shots, from its treatment's arc. The\n"
-                    "Auto-director panel's 'shortest shot', 'shortest build' and 'longest shot'\n"
-                    "set the range; the treatment's cut rate and the music's density set where\n"
+                    "Camera section's Direction rows (Edit) 'Shortest shot', 'Shortest build shot' and\n"
+                    "'Longest shot' set the range; the treatment's cut rate and the music's density set where\n"
                     "in it this section sits. Every cut lands on a beat.");
         }
         // ...and how far the arc carries the cut rate across this section, read through the cue --
