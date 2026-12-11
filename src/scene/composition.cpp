@@ -98,7 +98,7 @@ constexpr std::string_view kAuthoredLightKeys[] = {
     "up",          "color",         "intensity",      "temperature", "tint",      "range",
     "innerCone",   "outerCone",     "width",          "height",     "radius",     "castsShadow",
     "contactShadow", "shadowStrength", "shadowBias",  "softness",   "volumetric", "diffuseOnly",
-    "specularOnly", "enabled", "id", "flicker", "flickerRate", "volumetricShadow"};
+    "specularOnly", "enabled", "id", "flicker", "flickerRate", "volumetricShadow", "angularRadius"};
 
 std::span<const std::string_view> sceneFileKeys() { return kSceneKeys; }
 std::span<const std::string_view> sceneEnvironmentKeys() { return kEnvironmentKeys; }
@@ -407,6 +407,7 @@ Result<Composition::AuthoredLight> authoredLightFromJson(const json& e, std::str
     }
     float innerDegrees = glm::degrees(l.innerConeAngle);
     float outerDegrees = glm::degrees(l.outerConeAngle);
+    float angularDegrees = glm::degrees(l.angularRadius); // ADR-2491
     struct FloatField {
         const char* key;
         float* target;
@@ -425,7 +426,8 @@ Result<Composition::AuthoredLight> authoredLightFromJson(const json& e, std::str
                                FloatField{"softness", &l.softness},
                                FloatField{"volumetric", &l.volumetricStrength},
                                FloatField{"flicker", &l.flicker},
-                               FloatField{"flickerRate", &l.flickerRate}}) {
+                               FloatField{"flickerRate", &l.flickerRate},
+                               FloatField{"angularRadius", &angularDegrees}}) {
         auto v = readFloat(e, f.key, *f.target);
         if (!v) {
             return fail("light '{}': {}", l.name, v.error().message);
@@ -434,6 +436,10 @@ Result<Composition::AuthoredLight> authoredLightFromJson(const json& e, std::str
     }
     l.innerConeAngle = glm::radians(innerDegrees);
     l.outerConeAngle = glm::radians(outerDegrees);
+    if (!(angularDegrees >= 0.0f) || !(angularDegrees <= 45.0f)) {
+        return fail("light '{}': angularRadius must be between 0 and 45 degrees (got {})", l.name, angularDegrees);
+    }
+    l.angularRadius = glm::radians(angularDegrees);
     struct VecField {
         const char* key;
         glm::vec3* target;
@@ -535,6 +541,7 @@ json authoredLightToJson(const Composition::AuthoredLight& a) {
     if (l.volumetricShadow != def.volumetricShadow) e["volumetricShadow"] = l.volumetricShadow; // ADR-2214
     if (l.flicker != def.flicker) e["flicker"] = l.flicker;
     if (l.flickerRate != def.flickerRate) e["flickerRate"] = l.flickerRate;
+    if (l.angularRadius != def.angularRadius) e["angularRadius"] = glm::degrees(l.angularRadius); // ADR-2491
     if (l.diffuseOnly != def.diffuseOnly) e["diffuseOnly"] = l.diffuseOnly;
     if (l.specularOnly != def.specularOnly) e["specularOnly"] = l.specularOnly;
     if (l.enabled != def.enabled) e["enabled"] = l.enabled;
@@ -11026,6 +11033,7 @@ void Composition::applyParameters() {
         live.castsShadow = rest.castsShadow;
         live.contactShadow = rest.contactShadow;
         live.volumetricShadow = rest.volumetricShadow; // ADR-2214
+        live.angularRadius = rest.angularRadius;       // ADR-2491
         live.shadowBias = p.shadowBias != nullptr ? p.shadowBias->value() : rest.shadowBias;
         live.volumetricStrength = p.volumetric != nullptr ? p.volumetric->value() : rest.volumetricStrength;
         if (p.range != nullptr) live.range = p.range->value();

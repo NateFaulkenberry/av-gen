@@ -5,6 +5,7 @@
 #include "scene/scene.hpp"
 
 #include "rendering/render_quality.hpp"
+#include "pathtrace/denoise.hpp"
 #include "pathtrace/path_tracer.hpp"
 
 #include <fmt/format.h>
@@ -206,6 +207,7 @@ std::filesystem::path RenderSettings::aovFile(const std::filesystem::path& dir, 
     // Built from the *frame* name so an AOV sorts next to the beauty frame it belongs to, whatever
     // the pattern is -- including a video render, where the beauty frame has no file of its own and
     // the pattern is still the thing that names an index.
+    index += firstFrameNumber; // ADR-2492
     std::string name;
     try {
         name = fmt::format(fmt::runtime(pattern), index);
@@ -220,6 +222,7 @@ std::filesystem::path RenderSettings::aovFile(const std::filesystem::path& dir, 
 }
 
 std::filesystem::path RenderSettings::frameFile(const std::filesystem::path& dir, std::uint64_t index) const {
+    index += firstFrameNumber; // ADR-2492
     try {
         return dir / fmt::format(fmt::runtime(pattern), index);
     } catch (const fmt::format_error&) {
@@ -522,18 +525,23 @@ FrameRange PathTraceSettings::frameRange() const {
     return FrameRange{seconds, end, fps};
 }
 
+bool PathTraceSettings::hybridDenoise() const {
+    return denoiseAuthored || denoise ? denoise : pathtrace::denoiseAvailable();
+}
+
 nlohmann::json PathTraceSettings::toJson() const {
-    return nlohmann::json{{"seconds", seconds},
-                          {"endSeconds", endSeconds},
-                          {"fps", fps},
-                          {"samples", samplesPerPixel},
-                          {"bounces", maxDepth},
-                          {"seed", seed},
-                          {"threads", threads},
-                          {"denoise", denoise},
-                          {"aovs", writeAovs},
-                          {"albedoProbe", albedoProbe},
-                          {"path", outputPath.generic_string()}};
+    nlohmann::json j{{"seconds", seconds},
+                     {"endSeconds", endSeconds},
+                     {"fps", fps},
+                     {"samples", samplesPerPixel},
+                     {"bounces", maxDepth},
+                     {"seed", seed},
+                     {"threads", threads},
+                     {"aovs", writeAovs},
+                     {"albedoProbe", albedoProbe},
+                     {"path", outputPath.generic_string()}};
+    if (denoise || denoiseAuthored) j["denoise"] = denoise;
+    return j;
 }
 
 Result<PathTraceSettings> PathTraceSettings::fromJson(const nlohmann::json& j) {
@@ -590,6 +598,7 @@ Result<PathTraceSettings> PathTraceSettings::fromJson(const nlohmann::json& j) {
     }
     if (auto r = number("threads", s.threads); !r) return std::unexpected(r.error());
     if (auto r = boolean("denoise", s.denoise); !r) return std::unexpected(r.error());
+    s.denoiseAuthored = j.contains("denoise"); // ADR-2490
     if (auto r = boolean("aovs", s.writeAovs); !r) return std::unexpected(r.error());
     if (auto r = boolean("albedoProbe", s.albedoProbe); !r) return std::unexpected(r.error());
     if (const auto it = j.find("path"); it != j.end()) {

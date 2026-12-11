@@ -44,7 +44,7 @@ Binaries: `build/<preset>/src/avgen`, `build/<preset>/tests/avgen_tests`,
 | `AVGEN_ENABLE_TSAN` | OFF | ThreadSanitizer (set by the `tsan` preset) |
 | `AVGEN_ENABLE_UBSAN` | OFF | UndefinedBehaviorSanitizer alone (set by the `ubsan` preset); ignored when `AVGEN_ENABLE_ASAN` is ON, which already includes it |
 | `AVGEN_ALLOC_COUNTERS` | OFF | replace global `operator new`/`delete` with per-thread allocation counters, so profile output can attribute allocations (see `docs/application-performance.md`) |
-| `AVGEN_PATHTRACE_DENOISE` | OFF | fetch the prebuilt Open Image Denoise 2.3.3 (arm64 macOS, about 51 MB) and enable path-tracer denoising; without it the tracer reports denoising as unavailable |
+| `AVGEN_PATHTRACE_DENOISE` | AUTO | Open Image Denoise 2.3.3 for the path tracer (arm64 macOS). AUTO uses a copy already on this machine (the CPM cache's `oidn_prebuilt/`, or `-DCPM_oidn_prebuilt_SOURCE=<dir>`) and is off without one or in a package build; it never downloads. ON fetches the prebuilt archive (about 51 MB) when no local copy exists. OFF is off. Without it the tracer reports denoising as unavailable; with it a hybrid render denoises by default (ADR-2490) |
 | `AVGEN_GPUWORLD_PROTOTYPE` | OFF | build the GPU World research prototype in `prototypes/gpu-world/` |
 | `AVGEN_ASTRAL_FORGE_PROTOTYPE` | OFF | build the Astral Forge scene-experiment prototype in `prototypes/astral-forge/` |
 | `AVGEN_WARNINGS_AS_ERRORS` | OFF | `-Werror` on engine targets |

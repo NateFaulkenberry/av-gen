@@ -3,6 +3,7 @@
 #include "api/gpu_lock.hpp"
 #include "app/application.hpp"
 #include "app/engine.hpp"
+#include "app/frame_range.hpp"
 #include "app/hybrid_trace.hpp"
 #include "app/offline_render.hpp"
 #include "app/render_job.hpp"
@@ -79,7 +80,9 @@ int runHybridCommand(const AppOptions& options, const std::filesystem::path& exe
     if (options.ptSeed) trace.seed = *options.ptSeed;
     if (options.ptThreads) trace.threads = *options.ptThreads;
     // ADR-2259: denoise the traced surfaces (OIDN, ADR-353) before they are handed to the raster.
-    const bool denoise = options.ptDenoise ? *options.ptDenoise : trace.denoise;
+    // ADR-2490: on by default when this build has the denoiser and the project's block does not say; --pt-denoise and
+    // --no-pt-denoise decide outright.
+    const bool denoise = options.ptDenoise ? *options.ptDenoise : trace.hybridDenoise();
     if (denoise && !pathtrace::denoiseAvailable()) {
         log::error("hybrid: denoising was asked for and this build has no denoiser; configure with "
                    "-DAVGEN_PATHTRACE_DENOISE=ON (ADR-353)");
@@ -132,6 +135,41 @@ int runHybridCommand(const AppOptions& options, const std::filesystem::path& exe
         return 2;
     }
     const pathtrace::TraceSettings traceSettings = *made;
+
+    // ADR-2492: the whole range's frame count (for the progress line), and --resume's starting frame.
+    const std::filesystem::path base = std::filesystem::absolute(projectFile).parent_path();
+    const double rangeEnd = settings.resolvedEnd((*engine)->durationSeconds(), (*engine)->timeline().durationSeconds());
+    const std::uint64_t rangeFrames = settings.frameCount(rangeEnd);
+    std::uint64_t firstFrame = 0;
+    if (options.resume) {
+        if (settings.output == RenderOutput::Video) {
+            log::error("hybrid: --resume needs a png or exr sequence (a video cannot be appended to); render the frames, "
+                       "then encode them");
+            return 2;
+        }
+        const std::filesystem::path dir =
+            (settings.outputPath.is_absolute() ? settings.outputPath : base / settings.outputPath).lexically_normal();
+        // A frame file is published by a rename (assets::writePng / writeExr), so one that exists is whole.
+        while (firstFrame < rangeFrames && std::filesystem::exists(settings.frameFile(dir, firstFrame))) ++firstFrame;
+        if (firstFrame == rangeFrames) {
+            log::info("hybrid: --resume: all {} frame(s) of the range are in {}; nothing to render", rangeFrames,
+                      dir.string());
+            return 0;
+        }
+        if (firstFrame > 0) {
+            const FrameRange whole{settings.startSeconds, rangeEnd, settings.fps};
+            settings.startSeconds = whole.timeOf(firstFrame);
+            settings.endSeconds = rangeEnd;
+            settings.firstFrameNumber = firstFrame;
+            if (settings.frameCount(rangeEnd) != rangeFrames - firstFrame) {
+                log::error("hybrid: --resume: the rest of the range from frame {} is {} frame(s), expected {}", firstFrame,
+                           settings.frameCount(rangeEnd), rangeFrames - firstFrame);
+                return 2;
+            }
+        }
+        log::info("hybrid: --resume: {} of {} frame(s) already in {}; starting at frame {} ({:.4f}s)", firstFrame,
+                  rangeFrames, dir.string(), firstFrame, settings.startSeconds);
+    }
     log::info("hybrid: {} {}x{} at {} fps, {:.3f}s to {:.3f}s; trace {} spp, depth {}, {} threads, seed {}",
               projectFile.string(), settings.width, settings.height, settings.fps, settings.startSeconds,
               settings.endSeconds, traceSettings.samplesPerPixel, traceSettings.maxDepth,
@@ -154,7 +192,6 @@ int runHybridCommand(const AppOptions& options, const std::filesystem::path& exe
         log::error("hybrid: {}", r.error().message);
         return 4;
     }
-    const std::filesystem::path base = std::filesystem::absolute(projectFile).parent_path();
     auto job = std::make_shared<RenderJob>(backend.context(), backend.shaders(), std::move(*engine), settings, base);
 
     // ---- the frame hook: settle the GPU, trace, hand the frame over -----------------------------------------
@@ -164,12 +201,26 @@ int runHybridCommand(const AppOptions& options, const std::filesystem::path& exe
     // moved is rebuilt (ADR-583).
     HybridFrameTracer tracer(traceSettings, denoise);
     std::uint64_t frameIndex = 0;
+    std::chrono::steady_clock::time_point firstTraced{};
     job->setFrameHook([&](Engine& eng, const FrameTime& time,
                           rendering::SceneRenderer& renderer) -> Result<FrameHookStatus> {
         if (auto r = job->settleGpu(); !r) return std::unexpected(r.error());
         auto frame = tracer.trace(eng, time.renderTime);
         if (!frame) return std::unexpected(frame.error());
-        log::info("hybrid: frame {} t={:.4f}s", frameIndex, time.renderTime);
+        // ADR-2492: the frame's number in the whole range, and the time left at this run's mean pace (its first frame
+        // carries the pre-roll, so the pace is measured from the end of it).
+        const auto now = std::chrono::steady_clock::now();
+        if (frameIndex == 0) firstTraced = now;
+        const std::uint64_t number = firstFrame + frameIndex;
+        const std::uint64_t left = rangeFrames - number - 1;
+        if (frameIndex == 0) {
+            log::info("hybrid: frame {} of {} t={:.4f}s", number + 1, rangeFrames, time.renderTime);
+        } else {
+            const double pace = std::chrono::duration<double>(now - firstTraced).count() / static_cast<double>(frameIndex);
+            const auto eta = static_cast<std::uint64_t>(pace * static_cast<double>(left));
+            log::info("hybrid: frame {} of {} t={:.4f}s; {:.1f} s a frame, {}h{:02}m{:02}s left", number + 1, rangeFrames,
+                      time.renderTime, pace, eta / 3600, (eta / 60) % 60, eta % 60);
+        }
         ++frameIndex;
         if (auto r = renderer.setTracedFrame(std::move(*frame)); !r) return std::unexpected(r.error());
         return FrameHookStatus::Ready;

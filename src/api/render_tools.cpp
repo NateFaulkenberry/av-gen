@@ -310,7 +310,9 @@ std::optional<ai::ToolError> rendererArgs(const json& args, const app::Engine& e
         return ai::ToolError{ToolErrorCode::InvalidArguments, settings.error().message,
                              "render.renderers has the ranges", json{{"field", "pathtrace"}}};
     }
-    if (settings->denoise && !pathtrace::denoiseAvailable()) {
+    // ADR-2490: a hybrid denoises by default when the build can; a written `denoise` (project or request) decides.
+    const bool denoise = settings->hybridDenoise();
+    if (denoise && !pathtrace::denoiseAvailable()) {
         return ai::ToolError{ToolErrorCode::Unavailable, "this build has no denoiser, so a hybrid job cannot denoise",
                              "pass pathtrace.denoise: false (capability.list renderers[].denoise says why)",
                              json{{"field", "pathtrace.denoise"}}};
@@ -319,7 +321,7 @@ std::optional<ai::ToolError> rendererArgs(const json& args, const app::Engine& e
     request.trace.bounces = settings->maxDepth;
     request.trace.seed = settings->seed;
     request.trace.threads = settings->threads;
-    request.trace.denoise = settings->denoise;
+    request.trace.denoise = denoise;
     return std::nullopt;
 }
 

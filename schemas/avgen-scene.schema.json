@@ -399,6 +399,10 @@
     "light": {
       "additionalProperties": true,
       "properties": {
+        "angularRadius": {
+          "description": "Degrees, 0-45: a directional light's angular radius (the sun's or the moon's size) as the path tracer sees it, so its shadows soften with distance; 0 (the default) is a perfect direction. The raster ignores it.",
+          "type": "number"
+        },
         "castsShadow": {
           "type": "boolean"
         },

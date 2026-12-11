@@ -150,6 +150,28 @@ TEST_CASE("A scene that asks for volumetric lighting and cannot have it is told 
           std::string::npos);
 }
 
+TEST_CASE("A light's angularRadius reads and saves in degrees, and absent stays absent",
+          "[light][adr2491]") {
+    const json moon = {{"name", "moon"}, {"type", "directional"}, {"direction", {0.0, -1.0, 0.0}}, {"angularRadius", 1.5}};
+    auto sized = build(writeScene("ar-roundtrip", {{"environment", fogEnvironment(nullptr)}, {"lights", json::array({moon})}}));
+    bool found = false;
+    for (const scene::PunctualLight& l : sized->comp->scene().lights) {
+        if (l.name == "moon") {
+            found = true;
+            CHECK(l.angularRadius == Catch::Approx(glm::radians(1.5f)));
+        }
+    }
+    CHECK(found);
+    CHECK(sized->comp->toJson().at("lights").at(0).at("angularRadius").get<double>() == Catch::Approx(1.5));
+
+    auto bare = build(writeScene("ar-bare", {{"environment", fogEnvironment(nullptr)},
+                                             {"lights", json::array({{{"name", "moon"}, {"type", "directional"}}})}}));
+    for (const scene::PunctualLight& l : bare->comp->scene().lights) {
+        if (l.name == "moon") CHECK(l.angularRadius == 0.0f);
+    }
+    CHECK_FALSE(bare->comp->toJson().at("lights").at(0).contains("angularRadius"));
+}
+
 TEST_CASE("The volumetricLight block and volumetricShadow round-trip, and absent stays absent", "[volumetric][light]") {
     const json light = {{"name", "sun"},       {"type", "directional"},      {"direction", {0.0, -1.0, 0.0}},
                         {"castsShadow", true}, {"volumetricShadow", false}};

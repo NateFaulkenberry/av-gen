@@ -79,6 +79,21 @@ LightSample sampleLight(const scene::PunctualLight& light, const glm::vec3& emit
         const float len = glm::length(light.direction);
         if (len < kEps) return s;
         s.direction = -light.direction / len;
+        // ADR-2491: a source with an angular size (the moon) is sampled uniformly over its cone, so a blocker's shadow
+        // has the penumbra a disc of that size gives. It stays a delta light for MIS (no BSDF ray can find it) and
+        // keeps its illuminance: each sample carries all of it, and the average over the cone is the soft shadow.
+        // At 0 the direction is untouched, bit for bit.
+        if (light.angularRadius > 0.0f) {
+            const float cosMax = std::cos(std::min(light.angularRadius, 0.7853982f));
+            const float cosTheta = 1.0f - u.x * (1.0f - cosMax);
+            const float sinTheta = std::sqrt(std::max(0.0f, 1.0f - cosTheta * cosTheta));
+            const float phi = 6.2831853f * u.y;
+            glm::vec3 t{};
+            glm::vec3 b{};
+            orthonormalBasis(s.direction, t, b);
+            s.direction = glm::normalize(t * (sinTheta * std::cos(phi)) + b * (sinTheta * std::sin(phi)) +
+                                         s.direction * cosTheta);
+        }
         s.radiance = emit;   // illuminance; no falloff
         s.distance = std::numeric_limits<float>::infinity();
         s.pdf = 0.0f;        // delta
