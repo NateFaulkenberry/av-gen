@@ -81,6 +81,9 @@ struct EditHost {
     std::function<void(std::function<void(std::string)>)> pickAudioFile;
     // Where Edit cannot write yet: the Advanced workspace.
     std::function<void()> openAdvanced;
+    // G-9: Re-cut (the director cuts the film again from its saved settings), and whether it can right now.
+    std::function<void()> recutDirector;
+    std::function<session::Gate()> recutGate;
     // Go to for an editor in another workspace (Inspect's Assets, Render, Advanced): switches to it.
     std::function<void(edit::Workspace)> openWorkspace;
 };
@@ -139,6 +142,9 @@ private:
     void drawNodeSections(const std::string& node, kit::PropertyRowEnv& env);
     void drawLightSections(const std::string& name, kit::PropertyRowEnv& env);
     void drawCameraSection(kit::PropertyRowEnv& env);
+    // G-9: a camera of the scene's collection other than the film's own (selected in the outline).
+    void drawRigView(const std::string& name);
+    [[nodiscard]] bool isRigName(const std::string& name);
     void drawEnvironmentSection(kit::PropertyRowEnv& env);
     // The selected owner's effect stack (edit_effects.cpp; ADR-2462, E-14).
     void drawEffectsSection(const edit::Owner& subject, kit::PropertyRowEnv& env);
@@ -183,6 +189,9 @@ private:
         session::CallHandle get; // document.get {scene}, for the index
     } lightOp_;
     std::string lightNote_;
+    std::string rigNote_;
+    float rigLens_ = 0.0f;
+    std::string rigLensFor_;
     char renameBuf_[128] = {};
     std::string renameFor_;
     edit::ProblemsModel problems_;

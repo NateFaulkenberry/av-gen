@@ -5,6 +5,8 @@
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
 #include "ui/kit/widgets.hpp"
+#include "ui/session/call_once.hpp"
+#include "ui/session/tool_ids.gen.hpp"
 #include "ui/theme.hpp"
 
 #include <fmt/format.h>
@@ -114,7 +116,7 @@ const char* viewLabel(const scene::ViewportView& v, const std::vector<scene::Cam
 } // namespace
 
 InspectWorkspace::InspectWorkspace(session::SessionClient& client, studio::StudioStore& store)
-    : model_(client, store), store_(&store) {}
+    : model_(client, store), store_(&store), client_(&client) {}
 
 void InspectWorkspace::update(Clock::time_point now) {
     ++frame_;
@@ -386,14 +388,40 @@ void InspectWorkspace::drawOutline() {
         ImGui::TreePop();
     }
     const std::vector<scene::CameraRig> rigs = host.rigs ? host.rigs() : std::vector<scene::CameraRig>{};
-    if (ImGui::TreeNodeEx(fmt::format("Cameras  {}###cameras", rigs.size()).c_str(), ImGuiTreeNodeFlags_SpanAvailWidth)) {
+    const bool camerasOpen = ImGui::TreeNodeEx(fmt::format("Cameras  {}###cameras", rigs.size()).c_str(), ImGuiTreeNodeFlags_SpanAvailWidth);
+    // G-9: the Cameras panel's survivors. Add a camera where the viewport looks; on a camera, look through it, place it
+    // at the viewpoint, delete it. One tool call, one undo entry each.
+    if (ImGui::BeginPopupContextItem("##cameras.menu")) {
+        const session::Gate add = store_->availability.gate(session::tool::camera_add);
+        if (!add.enabled()) {
+            ImGui::BeginDisabled();
+        }
+        if (ImGui::MenuItem("Add camera at the viewpoint")) {
+            addCameraAtViewpoint();
+        }
+        if (!add.enabled()) {
+            ImGui::EndDisabled();
+            if (!add.reason.empty()) {
+                muted(add.reason, true);
+            }
+        }
+        ImGui::EndPopup();
+    }
+    if (camerasOpen) {
         for (const scene::CameraRig& rig : rigs) {
             const SelectionRef ref{SelectionRef::Kind::Camera, rig.name};
             if (ImGui::Selectable((rig.name + "##camera").c_str(), store_->workspace.project.selection.contains(ref))) {
                 selectFromOutline(*store_, ref, modifierNow());
             }
+            if (rig.id != scene::kMainCamera && ImGui::BeginPopupContextItem(("##camera.menu." + rig.name).c_str())) {
+                drawRigMenu(rig);
+                ImGui::EndPopup();
+            }
         }
         ImGui::TreePop();
+    }
+    if (!cameraNote_.empty()) {
+        muted(cameraNote_);
     }
     const bool envOn = store_->workspace.project.subject.kind == Subject::Kind::Element &&
                        store_->workspace.project.subject.element == "environment";
@@ -403,6 +431,61 @@ void InspectWorkspace::drawOutline() {
     const std::string stems = fmt::format("Audio stems  {}##stems", model_.stems().size());
     if (ImGui::Selectable(stems.c_str(), store_->workspace.project.subject.kind == Subject::Kind::Stem)) {
         bottomWanted_ = Bottom::Stems;
+    }
+}
+
+// G-9. A camera where the viewport looks, named by the tool ("Camera N"), then selected.
+void InspectWorkspace::addCameraAtViewpoint() {
+    nlohmann::json args = nlohmann::json::object();
+    if (const auto pose = host.viewpoint ? host.viewpoint() : std::nullopt) {
+        args["position"] = {pose->first[0], pose->first[1], pose->first[2]};
+        args["target"] = {pose->second[0], pose->second[1], pose->second[2]};
+    }
+    std::string why;
+    if (session::callOnce(*client_, "Add camera", session::tool::camera_add, args, why)) {
+        cameraNote_.clear();
+        if (host.rigs) { // the call ran inline, so the new camera is the one with the highest id
+            const std::vector<scene::CameraRig> rigs = host.rigs();
+            const scene::CameraRig* added = nullptr;
+            for (const scene::CameraRig& r : rigs) {
+                if (added == nullptr || r.id > added->id) {
+                    added = &r;
+                }
+            }
+            if (added != nullptr) {
+                store_->select({SelectionRef{SelectionRef::Kind::Camera, added->name}});
+            }
+        }
+    } else {
+        cameraNote_ = "The camera was not added: " + why;
+    }
+}
+
+void InspectWorkspace::drawRigMenu(const scene::CameraRig& rig) {
+    const scene::ViewportView v = host.view ? host.view() : scene::ViewportView{};
+    const bool through = v.mode == scene::ViewportCamera::Through && v.camera == rig.id;
+    if (ImGui::MenuItem(through ? "Stop looking through" : "Look through", nullptr, false, static_cast<bool>(host.setView))) {
+        host.setView(through ? scene::ViewportView{} : scene::ViewportView{scene::ViewportCamera::Through, rig.id});
+    }
+    const auto pose = host.viewpoint ? host.viewpoint() : std::nullopt;
+    const session::Gate edit = store_->availability.gate(session::tool::camera_set_rig);
+    std::string why;
+    if (ImGui::MenuItem("Place at the viewpoint", nullptr, false, pose.has_value() && edit.enabled()) && pose) {
+        const nlohmann::json args{{"name", rig.name},
+                                  {"position", {pose->first[0], pose->first[1], pose->first[2]}},
+                                  {"target", {pose->second[0], pose->second[1], pose->second[2]}}};
+        cameraNote_ = session::callOnce(*client_, "Place " + rig.name, session::tool::camera_set_rig, args, why)
+                          ? std::string{}
+                          : "The camera was not moved: " + why;
+    }
+    const session::Gate remove = store_->availability.gate(session::tool::camera_remove);
+    if (ImGui::MenuItem("Delete", nullptr, false, remove.enabled())) {
+        if (session::callOnce(*client_, "Delete " + rig.name, session::tool::camera_remove, nlohmann::json{{"name", rig.name}}, why)) {
+            cameraNote_.clear();
+            store_->clearSelection();
+        } else {
+            cameraNote_ = "The camera was not deleted: " + why;
+        }
     }
 }
 

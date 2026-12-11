@@ -302,12 +302,6 @@ void ControlPanel::contributeCommands(shell::CommandRegistry& registry, app::Eng
     bindCallback("file.add_post_shader", &onOpenPostShader);
     bindCallback("file.orb_scene", &onOrbScene);
     bindCallback("file.save_scene_as", &onSaveScene);
-    registry.rebind(
-        "file.auto_director_settings", [this] { layout_.setVisible("Auto-director", true); },
-        [this] {
-            return autoDirector != nullptr ? session::Gate::ok()
-                                           : session::Gate{session::GateState::Hidden, "no auto-director", {}};
-        });
 
     // ---- Edit: the one EditSystem (ADR-101), labels saying what will happen ----
     const auto bindEdit = [this, e, &registry](const char* id, app::EditAction action) {

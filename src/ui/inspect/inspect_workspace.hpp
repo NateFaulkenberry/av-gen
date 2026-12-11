@@ -22,7 +22,10 @@
 
 #include <imgui.h>
 
+#include <array>
 #include <chrono>
+#include <optional>
+#include <utility>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -43,6 +46,8 @@ struct InspectHost {
     std::function<void(scene::ViewportView)> setView;
     // F and Shift-F: frame the selection, or everything.
     std::function<void(bool all)> frame;
+    // G-9: where the viewport looks now (eye, target), for Place at the viewpoint. Studio's own state, not a Session call.
+    std::function<std::optional<std::pair<std::array<float, 3>, std::array<float, 3>>>()> viewpoint;
     // Handoffs.
     // Edit: opens the Edit workspace on the editor `target` names (the same selection, the section that owns it).
     std::function<void(const edit::EditorTarget& target)> openInEdit;
@@ -63,6 +68,9 @@ public:
     enum class Bottom : std::uint8_t { Assets, Stems };
 
     InspectWorkspace(session::SessionClient& client, studio::StudioStore& store);
+    // G-9: the outline's camera menu says what it did or why it could not here, beside the Cameras header.
+    std::string cameraNote_;
+    void addCameraAtViewpoint(); // Camera > Add camera at the viewpoint, and the outline's menu
 
     InspectHost host;
 
@@ -116,6 +124,7 @@ private:
     void buildLayout(ImGuiID dockspace);
     void drawOutline();
     void drawOutlineRows();
+    void drawRigMenu(const scene::CameraRig& rig);
     void drawInspector();
     void drawNodeInspector(const SelectionRef& ref);
     void drawAssetDetail(const std::string& id);
@@ -125,6 +134,7 @@ private:
     void drawStems();
     InspectModel model_;
     studio::StudioStore* store_;
+    session::SessionClient* client_ = nullptr;
     OutlineView view_;
     std::uint64_t seenSelection_ = 0;
     std::string scrollTo_;

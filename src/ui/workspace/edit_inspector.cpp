@@ -20,6 +20,7 @@
 #include "ui/kit/property_row.hpp"
 #include "ui/kit/tokens.hpp"
 #include "ui/kit/widgets.hpp"
+#include "ui/session/call_once.hpp"
 #include "ui/session/gesture_transaction.hpp"
 #include "ui/session/tool_ids.gen.hpp"
 #include "ui/style.hpp"
@@ -83,7 +84,7 @@ edit::Owner EditWorkspace::inspectedOwner() const {
         switch (primary.kind) {
         case SelectionRef::Kind::Node: return {edit::OwnerKind::Node, primary.name};
         case SelectionRef::Kind::Light: return {edit::OwnerKind::Light, primary.name};
-        case SelectionRef::Kind::Camera: return {edit::OwnerKind::Camera, {}};
+        case SelectionRef::Kind::Camera: return {edit::OwnerKind::Camera, primary.name};
         }
     }
     if (project.subject.kind == studio::InspectedSubject::Kind::Element) {
@@ -132,7 +133,7 @@ void EditWorkspace::drawInspector() {
     switch (subject.kind) {
     case edit::OwnerKind::Node: query = edit::nodePrefix(subject.name); break;
     case edit::OwnerKind::Light: query = edit::lightPrefix(edit::lightIdOf(subject.name)); break;
-    case edit::OwnerKind::Camera: group = "camera"; break;
+    case edit::OwnerKind::Camera: group = isRigName(subject.name) ? std::string{} : std::string("camera"); break;
     default: break;
     }
     const std::string key = query + "|" + group;
@@ -157,7 +158,13 @@ void EditWorkspace::drawInspector() {
     switch (subject.kind) {
     case edit::OwnerKind::Node: drawNodeSections(subject.name, env); break;
     case edit::OwnerKind::Light: drawLightSections(subject.name, env); break;
-    case edit::OwnerKind::Camera: drawCameraSection(env); break;
+    case edit::OwnerKind::Camera:
+        if (isRigName(subject.name)) {
+            drawRigView(subject.name);
+        } else {
+            drawCameraSection(env);
+        }
+        break;
     case edit::OwnerKind::Environment: drawEnvironmentSection(env); break;
     case edit::OwnerKind::None:
         muted("Nothing selected. Pick something in the outline or click it in the picture and its values show here; the "
@@ -197,7 +204,15 @@ void EditWorkspace::drawInspectorHeader(const edit::Owner& subject) {
         }
         break;
     }
-    case edit::OwnerKind::Camera: name = "Camera"; kind = "the film's camera"; break;
+    case edit::OwnerKind::Camera:
+        if (isRigName(subject.name)) {
+            name = subject.name;
+            kind = "camera";
+        } else {
+            name = "Camera";
+            kind = "the film's camera";
+        }
+        break;
     case edit::OwnerKind::Environment: name = "Environment"; kind = "sky, fog and wind"; break;
     case edit::OwnerKind::None: break;
     }
@@ -607,6 +622,131 @@ void EditWorkspace::setOnce(const std::string& path, float value, const std::str
             reader_.noteBase(path, {value});
         }
     }
+}
+
+// ---- a camera of the collection (G-9) ------------------------------------------------------------------------------
+
+
+// Whether `name` is a camera of the collection other than the film's own, from `camera.get`.
+bool EditWorkspace::isRigName(const std::string& name) {
+    if (name.empty()) {
+        return false;
+    }
+    const session::ReadCache::Read cam = inspect_->model().cache().read(tool::camera_get, json::object(), session::Refetch::OnProject);
+    if (cam.value == nullptr) {
+        return false;
+    }
+    const auto list = cam.value->find("cameras");
+    if (list == cam.value->end() || !list->is_array()) {
+        return false;
+    }
+    for (const json& c : *list) {
+        if (c.value("name", std::string{}) == name) {
+            return !c.value("main", false);
+        }
+    }
+    return false;
+}
+
+void EditWorkspace::drawRigView(const std::string& name) {
+    const session::ReadCache::Read cam = inspect_->model().cache().read(tool::camera_get, json::object(), session::Refetch::OnProject);
+    const json* rig = nullptr;
+    if (cam.value != nullptr) {
+        if (const auto list = cam.value->find("cameras"); list != cam.value->end() && list->is_array()) {
+            for (const json& c : *list) {
+                if (c.value("name", std::string{}) == name) {
+                    rig = &c;
+                }
+            }
+        }
+    }
+    if (rig == nullptr) {
+        muted("Reading the cameras...");
+        return;
+    }
+    const session::Gate gate = store_->availability.gate(tool::camera_set_rig);
+    const std::string scenario = rig->value("eventScenario", std::string{});
+    if (rig->value("live", false)) {
+        const std::string reason = rig->value("reason", std::string{});
+        muted(fmt::format("LIVE now ({}{}{})", reason.empty() ? "director's cut" : reason, rig->contains("eventName") ? " " : "",
+                          rig->value("eventName", std::string{})),
+              true);
+    }
+    if (!scenario.empty()) {
+        muted(fmt::format("Watches the '{}' scenario.", scenario));
+    }
+    std::string why;
+    // The lens: one drag, one undo entry, written when the drag ends.
+    float mm = rig->value("lensMm", 0.0f);
+    if (rigLensFor_ != name || !ImGui::IsMouseDown(0)) {
+        rigLens_ = mm;
+        rigLensFor_ = name;
+    }
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Lens");
+    ImGui::SameLine(110.0f);
+    ImGui::BeginDisabled(!gate.enabled());
+    ImGui::SetNextItemWidth(160.0f);
+    ImGui::DragFloat("##rig.lens", &rigLens_, 0.5f, 0.0f, 200.0f, rigLens_ > 0.0f ? "%.0f mm" : "use the field of view");
+    if (ImGui::IsItemDeactivatedAfterEdit()) {
+        if (!session::callOnce(*client_, "Change lens of " + name, tool::camera_set_rig, json{{"name", name}, {"lensMm", rigLens_}}, why)) {
+            rigNote_ = "The lens was not changed: " + why;
+        }
+    }
+    bool offered = rig->value("autoDirector", false);
+    if (ImGui::Checkbox("Available to the Auto-director", &offered)) {
+        if (!session::callOnce(*client_, (offered ? "Offer " : "Withhold ") + name + (offered ? " to the Auto-director" : " from the Auto-director"),
+                      tool::camera_set_rig, json{{"name", name}, {"autoDirector", offered}}, why)) {
+            rigNote_ = "That was not changed: " + why;
+        }
+    }
+    ImGui::EndDisabled();
+    if (!gate.enabled() && !gate.reason.empty()) {
+        muted(gate.reason + (gate.retry.empty() ? std::string{} : " (" + gate.retry + ")"), true);
+    }
+    muted(fmt::format("At {} looking toward {}.", vec3Text(rig->value("position", json())), vec3Text(rig->value("target", json()))));
+
+    // Look through: Studio's own viewpoint, never a Session call.
+    const std::vector<scene::CameraRig> rigs = inspect_->host.rigs ? inspect_->host.rigs() : std::vector<scene::CameraRig>{};
+    const scene::CameraRig* handle = nullptr;
+    for (const scene::CameraRig& r : rigs) {
+        if (r.name == name) {
+            handle = &r;
+        }
+    }
+    const scene::ViewportView view = inspect_->host.view ? inspect_->host.view() : scene::ViewportView{};
+    const bool through = handle != nullptr && view.mode == scene::ViewportCamera::Through && view.camera == handle->id;
+    ImGui::BeginDisabled(handle == nullptr || !inspect_->host.setView);
+    if (ImGui::Button(through ? "Stop looking through" : "Look through")) {
+        inspect_->host.setView(through ? scene::ViewportView{} : scene::ViewportView{scene::ViewportCamera::Through, handle->id});
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    const auto pose = inspect_->host.viewpoint ? inspect_->host.viewpoint() : std::nullopt;
+    ImGui::BeginDisabled(!pose || !gate.enabled());
+    if (ImGui::Button("Place at the viewpoint") && pose) {
+        const auto& p = pose->first;
+        const auto& t = pose->second;
+        if (!session::callOnce(*client_, "Place " + name, tool::camera_set_rig,
+                      json{{"name", name}, {"position", {p[0], p[1], p[2]}}, {"target", {t[0], t[1], t[2]}}}, why)) {
+            rigNote_ = "The camera was not moved: " + why;
+        }
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (kit::gatedButton("Delete", store_->availability.gate(tool::camera_remove))) {
+        if (session::callOnce(*client_, "Delete " + name, tool::camera_remove, json{{"name", name}}, why)) {
+            selectWorld(*store_, WorldSelection{WorldSelection::Kind::Camera, ""});
+            rigNote_.clear();
+        } else {
+            rigNote_ = "The camera was not deleted: " + why;
+        }
+    }
+    if (!rigNote_.empty()) {
+        warn(rigNote_);
+    }
+    muted("The camera looks where it travels, so there is no \"aim at selection\" here. Move it with Place at the viewpoint "
+          "or the gizmo in the picture.");
 }
 
 // ---- a light's structural edits ------------------------------------------------------------------------------------
