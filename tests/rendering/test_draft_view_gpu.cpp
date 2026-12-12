@@ -840,7 +840,7 @@ TEST_CASE("Draft's city lights shade the city at ReducedLights over rank-ordered
         l.type = scene::PunctualLight::Type::Point;
         l.position = {2.2f * std::cos(a), 1.2f, -6.0f + 2.2f * std::sin(a)};
         l.color = {0.5f + 0.5f * std::cos(a), 0.5f + 0.5f * std::sin(a), 0.6f};
-        l.intensity = 2.0f + (n == 11 ? 40.0f : 0.0f);
+        l.intensity = 20.0f + (n == 11 ? 400.0f : 0.0f);
         l.range = 12.0f;
         s.addLight(l);
     }
@@ -849,6 +849,11 @@ TEST_CASE("Draft's city lights shade the city at ReducedLights over rank-ordered
 
     rendering::SceneRenderer r(*ctx, shaders);
     REQUIRE(r.init().has_value());
+    // A ReducedLights budget well under the ring, so the cap has lights to drop (a light's influence radius follows its
+    // intensity, so how many reach a froxel is not simply all twelve).
+    rendering::QualitySettings q = rendering::QualitySettings::forTier(rendering::QualityTier::Realtime);
+    q.reducedTierLocalLights = 2;
+    r.setQualitySettings(q);
     auto full = r.renderToImage(s, t, W, H);
     REQUIRE(full.has_value());
     CHECK(r.stats().procedural.draftCityReducedLights == 0);
