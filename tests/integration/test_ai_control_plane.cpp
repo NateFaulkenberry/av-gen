@@ -24,6 +24,7 @@
 #include "integration/fake_claude_rig.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <chrono>
@@ -398,6 +399,20 @@ TEST_CASE("Budgets stop the agent rather than letting it run forever", "[integra
 
     auto task = s.plane.submit("keep going");
     REQUIRE(s.runToCompletion(task));
+    // It failed once in a 5,600-case gate run (10 calls, no budget note) and never again in 60 runs at load 28 to 39, alone or
+    // not, so the cause was not found. If it recurs, this says which of the runner's inputs was off: the limits the plane
+    // handed it, how the task ended, and every activity it logged.
+    {
+        std::string seen;
+        for (const ai::Activity& a : task->activities()) {
+            seen += fmt::format("\n  [{}] {} -- {}", static_cast<int>(a.kind), a.title, a.detail);
+        }
+        UNSCOPED_INFO("plane limits: iterations " << s.plane.limits().maxIterations << ", tool calls "
+                                                   << s.plane.limits().maxToolCalls << ", seconds "
+                                                   << s.plane.limits().maxSeconds);
+        UNSCOPED_INFO("task state " << static_cast<int>(task->state()) << ", error '" << task->outcome().error
+                                    << "', tool calls " << task->outcome().toolCalls << ", activities:" << seen);
+    }
     CHECK(task->outcome().toolCalls <= 3);
     // Stopping is reported, not silent.
     bool sawBudgetNote = false;
