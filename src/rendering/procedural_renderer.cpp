@@ -250,7 +250,12 @@ std::string batchModuleSource(std::string source, const std::string& batch) {
     }
     source.replace(b, kUnlitEntry.size(), "fn procShadeUnlitBatch(in: ProcVertexOut, frontFacing: bool)");
     source.replace(source.find(kObjectDecl), kObjectDecl.size(), "var<private> object: ObjectUniforms;");
-    return source + "\n" + batch;
+    // `object` is now read from a flat varying (the batch slot), so the uniformity analysis
+    // calls every textureSample under an `if (object...)` non-uniform. The slot is constant
+    // across a primitive, so the derivatives a quad takes are well defined; the directive
+    // only quiets the analysis, and only in this module. Directives must precede every
+    // declaration, hence the front (the procedural sources carry no directives of their own).
+    return "diagnostic(off, derivative_uniformity);\n" + source + "\n" + batch;
 }
 
 } // namespace
