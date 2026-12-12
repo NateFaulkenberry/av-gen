@@ -138,22 +138,30 @@ struct ClusterGrid {
 [[nodiscard]] bool clusterTouchesSphere(const ClusterGrid& grid, std::uint32_t i, std::uint32_t j,
                                         std::uint32_t k, const glm::vec3& viewPosition, float radius);
 
+// ADR-2515: the order a froxel's kept lights are written in. Index is ascending light index (every Full and offline
+// frame). Rank is ADR-2219's rank, best first (score descending, the lower index on a tie), so a consumer's "first N"
+// is the N brightest; only the Draft city treatment asks for it (`QualitySettings::cityDraft`, live only).
+enum class ClusterOrder : std::uint8_t { Index = 0, Rank = 1 };
+
 // CPU reference of `shaders/clusters.wgsl`: for every froxel, the indices of the local lights that
 // reach it, capped at `kMaxLightsPerCluster`. `viewPositions[n]` is local light n in view space,
 // `radii[n]` its influence radius and `peaks[n]` its `lightPeak` (empty: every light weighs 1); the
 // returned list is `grid.count()` entries long and each is sorted ascending, exactly as the compute
 // pass writes it. A froxel over the cap keeps the highest-ranked lights (ADR-2219,
-// `clusterRankScore`, ties to the lower index).
+// `clusterRankScore`, ties to the lower index). `order` Rank writes each list best first instead (ADR-2515).
 [[nodiscard]] std::vector<std::vector<std::uint32_t>> assignClusters(const ClusterGrid& grid,
                                                                      const std::vector<glm::vec3>& viewPositions,
                                                                      const std::vector<float>& radii,
-                                                                     const std::vector<float>& peaks = {});
+                                                                     const std::vector<float>& peaks = {},
+                                                                     ClusterOrder order = ClusterOrder::Index);
 
 // The selection rule on its own, for one froxel: `candidates` are (light index, rank score) in
 // ascending index order; returns the kept indices, ascending. At or under `cap` that is every
-// candidate in order. Over it, the `cap` best by (score descending, index ascending).
+// candidate in order. Over it, the `cap` best by (score descending, index ascending). `order` Rank returns the
+// same set best first (ADR-2515).
 [[nodiscard]] std::vector<std::uint32_t> selectClusterLights(
-    const std::vector<std::pair<std::uint32_t, float>>& candidates, std::uint32_t cap = kMaxLightsPerCluster);
+    const std::vector<std::pair<std::uint32_t, float>>& candidates, std::uint32_t cap = kMaxLightsPerCluster,
+    ClusterOrder order = ClusterOrder::Index);
 
 // How many lights actually reach each froxel, and what the 32-light cap does about it (ADR-114).
 //

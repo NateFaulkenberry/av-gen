@@ -614,6 +614,78 @@ TEST_CASE("a crowded froxel keeps its brightest lights, on the GPU as in the CPU
     CHECK(wrongSurvivors == 0);
 }
 
+TEST_CASE("the Draft city's lights write the froxel lists best first, on the GPU as in the CPU reference; Full keeps "
+          "index order",
+          "[gpu][clusters][draft][adr2515]") {
+    auto ctx = makeContext();
+    auto shaders = makeShaders(*ctx);
+    auto renderer = makeRenderer(*ctx, shaders);
+    const scene::Scene s = crowdedScene();
+
+    // Full: index order, ADR-2219's lists exactly.
+    REQUIRE(renderer->renderToImage(s, frameAt(1), kSize, kSize).has_value());
+    CHECK_FALSE(renderer->stats().clusterRankOrder);
+    std::vector<std::uint32_t> ascending;
+    for (std::uint32_t n = 16; n < 80; ++n) {
+        ascending.push_back(n);
+    }
+    const auto full = readClusterLists(*ctx, *renderer);
+
+    // Draft (its city Reduced): the same survivors, best first. The fixture's 80 lights share one position, so in
+    // every froxel they rank purely by peak (1 + n): 79 first, then down to 16.
+    rendering::DraftRequest draft;
+    draft.mode = rendering::ViewMode::Draft;
+    CHECK(renderer->setDraft(draft).empty());
+    REQUIRE(renderer->renderToImage(s, frameAt(1), kSize, kSize).has_value());
+    CHECK(renderer->stats().clusterRankOrder);
+    const auto ranked = readClusterLists(*ctx, *renderer);
+
+    rendering::ClusterGrid grid;
+    grid.zNear = std::max(s.camera.nearPlane, 0.01f);
+    grid.zFar = std::max(s.camera.farPlane, grid.zNear * 2.0f);
+    grid.tanHalfFovY = std::tan(s.camera.effectiveFovY() * 0.5f);
+    grid.aspect = 1.0f;
+    const glm::mat4 view = s.camera.view();
+    std::vector<glm::vec3> viewPositions;
+    std::vector<float> radii;
+    std::vector<float> peaks;
+    for (const scene::PunctualLight& l : s.lights) {
+        if (l.type == scene::PunctualLight::Type::Directional) {
+            continue;
+        }
+        viewPositions.push_back(glm::vec3(view * glm::vec4(l.position, 1.0f)));
+        radii.push_back(l.range);
+        peaks.push_back(rendering::lightPeak(l));
+    }
+    const auto expected =
+        rendering::assignClusters(grid, viewPositions, radii, peaks, rendering::ClusterOrder::Rank);
+    const std::vector<std::uint32_t> descending(ascending.rbegin(), ascending.rend());
+    std::size_t crowded = 0;
+    std::size_t mismatches = 0;
+    std::size_t wrongOrder = 0;
+    std::size_t fullWrong = 0;
+    for (std::uint32_t c = 0; c < rendering::kClusterCount; ++c) {
+        mismatches += ranked[c] == expected[c] ? 0u : 1u;
+        if (!expected[c].empty()) {
+            ++crowded;
+            wrongOrder += ranked[c] == descending ? 0u : 1u;
+            fullWrong += full[c] == ascending ? 0u : 1u;
+        }
+    }
+    INFO("crowded froxels " << crowded << ", mismatches " << mismatches << ", wrong order " << wrongOrder
+                            << ", Full not in index order " << fullWrong);
+    CHECK(crowded > 0);
+    CHECK(mismatches == 0);
+    CHECK(wrongOrder == 0);
+    CHECK(fullWrong == 0);
+
+    // The A/B arm: off, Draft writes index order again.
+    renderer->setDraftCityLights(false);
+    REQUIRE(renderer->renderToImage(s, frameAt(1), kSize, kSize).has_value());
+    CHECK_FALSE(renderer->stats().clusterRankOrder);
+    CHECK(readClusterLists(*ctx, *renderer) == full);
+}
+
 TEST_CASE("the cluster lists depend only on the frame drawn: a seek builds what a play builds",
           "[gpu][clusters][adr2219]") {
     // The ranking must carry no state from frame to frame (no hysteresis, ADR-2219), or a seek and a

@@ -267,8 +267,21 @@ std::vector<std::pair<std::uint32_t, float>> froxelCandidates(const ClusterGrid&
 } // namespace
 
 std::vector<std::uint32_t> selectClusterLights(const std::vector<std::pair<std::uint32_t, float>>& candidates,
-                                               std::uint32_t cap) {
+                                               std::uint32_t cap, ClusterOrder order) {
     std::vector<std::uint32_t> out;
+    if (order == ClusterOrder::Rank) {
+        // ADR-2515: the same set, best first. A full sort, not a partial one: the whole kept list is in rank order.
+        std::vector<std::pair<std::uint32_t, float>> ranked = candidates;
+        std::sort(ranked.begin(), ranked.end(), [](const auto& a, const auto& b) {
+            return a.second > b.second || (a.second == b.second && a.first < b.first);
+        });
+        const std::size_t kept = std::min<std::size_t>(ranked.size(), cap);
+        out.reserve(kept);
+        for (std::size_t c = 0; c < kept; ++c) {
+            out.push_back(ranked[c].first);
+        }
+        return out;
+    }
     if (candidates.size() <= cap) {
         out.reserve(candidates.size());
         for (const auto& c : candidates) {
@@ -294,14 +307,15 @@ std::vector<std::uint32_t> selectClusterLights(const std::vector<std::pair<std::
 std::vector<std::vector<std::uint32_t>> assignClusters(const ClusterGrid& grid,
                                                        const std::vector<glm::vec3>& viewPositions,
                                                        const std::vector<float>& radii,
-                                                       const std::vector<float>& peaks) {
+                                                       const std::vector<float>& peaks, ClusterOrder order) {
     std::vector<std::vector<std::uint32_t>> out(grid.count());
     const std::size_t n = std::min(viewPositions.size(), radii.size());
     for (std::uint32_t k = 0; k < grid.z; ++k) {
         for (std::uint32_t j = 0; j < grid.y; ++j) {
             for (std::uint32_t i = 0; i < grid.x; ++i) {
                 out[grid.indexOf(i, j, k)] =
-                    selectClusterLights(froxelCandidates(grid, i, j, k, viewPositions, radii, peaks, n));
+                    selectClusterLights(froxelCandidates(grid, i, j, k, viewPositions, radii, peaks, n),
+                                        kMaxLightsPerCluster, order);
             }
         }
     }

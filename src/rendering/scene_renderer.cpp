@@ -847,8 +847,17 @@ struct ClusterParamsGpu {
     glm::vec4 depth;  // near, far, tan(fovY/2) * aspect, tan(fovY/2)
     glm::vec4 lights[kMaxSceneLights]; // xyz = view-space position, w = influence radius
     glm::vec4 peaks[kMaxSceneLights / 4]; // ADR-2219: light n's lightPeak in peaks[n / 4][n % 4]
+    glm::uvec4 options;                   // ADR-2515: x = ClusterOrder (1 = rank order, best first)
 };
-static_assert(sizeof(ClusterParamsGpu) == 32 + 16 * kMaxSceneLights + 4 * kMaxSceneLights);
+static_assert(sizeof(ClusterParamsGpu) == 32 + 16 * kMaxSceneLights + 4 * kMaxSceneLights + 16);
+
+bool draftCityLightsDisabled() {
+    static const bool off = [] {
+        const char* e = std::getenv("AVGEN_DRAFT_CITY_LIGHTS_OFF");
+        return e != nullptr && *e != '\0' && std::string_view(e) != "0";
+    }();
+    return off;
+}
 constexpr std::uint32_t kClusterBufferWords = kClusterCount * (1 + kMaxLightsPerCluster);
 } // namespace
 
@@ -2340,6 +2349,10 @@ void SceneRenderer::setPassToggles(const PassToggles& toggles) {
     toggles_ = toggles;
 }
 
+bool SceneRenderer::draftCityLightsOn() const {
+    return qualitySettings_.cityDraft && draftCityLights_ && !draftCityLightsDisabled(); // ADR-2515
+}
+
 namespace {
 // ADR-2200: the Draft ceilings on the settings the caller asked for. Only ever lowers a lever; in Full it returns `s`
 // unchanged, which is what keeps a Full frame bit-identical.
@@ -3199,12 +3212,18 @@ void SceneRenderer::updateLights(wgpu::CommandEncoder& encoder, const scene::Sce
     stats_.shadedLights = total;
     stats_.directionalLights = directional;
     stats_.haveClusters = false;
+    stats_.clusterRankOrder = false;
     if (!clustered) {
         return;
     }
     ClusterParamsGpu params{};
     params.grid = glm::uvec4(grid.x, grid.y, grid.z, total - directional);
     params.depth = glm::vec4(grid.zNear, grid.zFar, grid.tanHalfFovY * grid.aspect, grid.tanHalfFovY);
+    // ADR-2515: the Draft city's lights write every froxel best first, so the ReducedLights tier's "first N" are the
+    // N brightest. Index order otherwise -- every Full and offline frame, exactly as before.
+    stats_.clusterRankOrder = draftCityLightsOn();
+    params.options = glm::uvec4(static_cast<std::uint32_t>(stats_.clusterRankOrder ? ClusterOrder::Rank : ClusterOrder::Index),
+                                0u, 0u, 0u);
     for (std::uint32_t i = directional; i < total; ++i) {
         const scene::PunctualLight& light = *lightOrder_[i];
         const glm::vec3 viewPos = glm::vec3(view * glm::vec4(light.position, 1.0f));
@@ -5004,6 +5023,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         procedurals_->setLodHysteresisAllowed(qualitySettings_.lodHysteresisAllowed);
         procedurals_->setLiveLevers(qualitySettings_.lodBias, qualitySettings_.drawDistanceScale); // ADR-1094
         procedurals_->setDraftCity(qualitySettings_.cityDraft);                                    // ADR-2421
+        procedurals_->setDraftCityLights(draftCityLightsOn());                                     // ADR-2515
         // ADR-155: per-rung material tier for the scatter. Distant rungs shade flat; the foreground
         // is rung 0 and is untouched.
         procedurals_->setFlatTierFromRung(qualitySettings_.materialTiers ? qualitySettings_.flatTierFromRung
