@@ -221,6 +221,37 @@ wgpu::ConstantEntry plainVertexConstant() {
     return e;
 }
 
+// ADR-2510: the Draft city's batch. A member's source matrices (shaders/procedural_batch.wgsl `BatchMember`).
+struct BatchMemberGpu {
+    glm::mat4 source{1.0f};
+    glm::mat4 sourceNormal{1.0f};
+};
+static_assert(sizeof(BatchMemberGpu) == 128);
+constexpr std::uint32_t kBatchProcVariants = 16; // distinct per-draw uniform blocks a frame's batch draws may need
+// `AVGEN_DRAFT_CITY_BATCH_OFF`: the batch off, for A/B timing (docs/help/reference-command-line.md).
+bool draftCityBatchDisabled() {
+    static const bool off = [] {
+        const char* e = std::getenv("AVGEN_DRAFT_CITY_BATCH_OFF");
+        return e != nullptr && *e != '\0' && std::string_view(e) != "0";
+    }();
+    return off;
+}
+// The batch pipelines' module: procedural.wgsl (or its compiled-materials splice, includes resolved) with the object
+// uniform made a private copy the batch entries fill per record, `fs_proc_unlit` made callable, and
+// procedural_batch.wgsl appended. Empty when a marker is missing (the batch then stays off and says so once).
+std::string batchModuleSource(std::string source, const std::string& batch) {
+    static constexpr std::string_view kObjectDecl = "@group(1) @binding(0) var<uniform> object: ObjectUniforms;";
+    static constexpr std::string_view kUnlitEntry = "@fragment\nfn fs_proc_unlit(";
+    const auto a = source.find(kObjectDecl);
+    const auto b = source.find(kUnlitEntry);
+    if (a == std::string::npos || b == std::string::npos || batch.empty()) {
+        return {};
+    }
+    source.replace(b, kUnlitEntry.size(), "fn procShadeUnlitBatch(");
+    source.replace(source.find(kObjectDecl), kObjectDecl.size(), "var<private> object: ObjectUniforms;");
+    return source + "\n" + batch;
+}
+
 } // namespace
 
 // The culling maths this file used to define -- frustumPlanes, cullProjScale, cullLodLevel,
@@ -376,6 +407,8 @@ struct ProceduralRenderer::Impl {
         bool slab = false;
         // ADR-2237: no enabled deformer, so the plain-mesh vertex variant (PROC_DEFORMERS false) draws it the same.
         bool plain = false;
+        // ADR-2510: drawn by the Draft city batch this frame, in every pass (drawImpl skips it).
+        bool batched = false;
     };
     struct ComputeItem {
         const ObjectState* state;
@@ -536,6 +569,7 @@ struct ProceduralRenderer::Impl {
         int pending = 0;
         bool failed = false;
         std::chrono::steady_clock::time_point started{};
+        std::string source; // ADR-2510: the spliced module source, which the Draft city batch's variant is made from
     };
     bool compiledMaterials = false;
     bool compiledSuppressed = false; // ADR-1812: the `interpreted` diagnostic arm
@@ -544,6 +578,92 @@ struct ProceduralRenderer::Impl {
     // Every variant built this session, by structure key, so a scene visited again draws compiled from its first
     // frame (a live set switches between a handful of scenes). Bounded: past kMaxMaterialVariants the oldest goes.
     std::map<std::uint64_t, std::shared_ptr<MaterialVariant>> materialVariants;
+    // ADR-2510: the Draft city's batch (shaders/procedural_batch.wgsl). The pipelines of one module: [0] lit,
+    // [1] lit two-sided, [2] unlit, [3] unlit two-sided, [4] depth (prepass and shadow views; the base module's only).
+    struct BatchPipelines {
+        std::uint64_t key = 0; // the compiled-materials key, 0 for the base module
+        std::array<wgpu::RenderPipeline, 5> p;
+        int pending = 0;
+        bool failed = false;
+        [[nodiscard]] bool ready() const { return pending == 0 && !failed && p[0] && p[1]; }
+    };
+    // A mesh's place in the batch's shared buffers; holds the source buffers so the key cannot be reused.
+    struct BatchRange {
+        wgpu::Buffer vertices;
+        wgpu::Buffer indices;
+        std::uint32_t firstIndex = 0;
+        std::int32_t baseVertex = 0;
+        std::uint32_t indexCount = 0;
+    };
+    struct BatchMember {
+        const void* owner = nullptr; // the ObjectState whose records these are
+        std::uint64_t scene = 0;
+        std::uint64_t structureVersion = ~0ull;
+        std::uint32_t recordBase = 0;
+        std::uint32_t recordCount = 0;
+        std::uint32_t recordCap = 0;
+        bool matricesWritten = false;
+        BatchMemberGpu matrices{};
+    };
+    struct BatchDraw {
+        std::uint32_t object = 0;
+        const BatchRange* range = nullptr;
+        std::uint32_t recordBase = 0;
+        std::uint32_t recordCount = 0;
+        std::uint32_t procVariant = 0;
+        bool twoSided = false;
+        bool unlitFast = false;
+        bool camera = false; // drawn in the camera passes (prepass and lit)
+        bool shadow = false; // drawn in the shadow views
+    };
+    struct Batch {
+        bool failedLogged = false;
+        wgpu::BindGroupLayout layout;
+        wgpu::PipelineLayout pipelineLayout;
+        std::shared_ptr<BatchPipelines> base;
+        std::shared_ptr<BatchPipelines> compiled;
+        wgpu::Buffer vertices;
+        wgpu::Buffer indices;
+        std::uint64_t vertexUsed = 0, vertexCap = 0, indexUsed = 0, indexCap = 0;
+        std::map<const void*, BatchRange> ranges; // by the source mesh's vertex buffer
+        wgpu::Buffer records;
+        wgpu::Buffer recordMember;
+        std::vector<std::uint8_t> recordsCpu;       // a mirror, re-uploaded whole when the buffer grows
+        std::vector<std::uint32_t> recordMemberCpu;
+        std::uint32_t recordUsed = 0, recordCap = 0;
+        wgpu::Buffer members;
+        std::vector<BatchMember> memberCpu;
+        wgpu::Buffer slots;
+        std::vector<std::uint32_t> slotCpu;
+        wgpu::Buffer proc;
+        std::vector<std::uint8_t> procStaging;
+        std::uint32_t procCount = 0;
+        wgpu::BindGroup group;
+        bool groupDirty = true;
+        std::vector<BatchDraw> draws;
+        std::uint64_t scene = 0;
+    };
+    Batch batch;
+    struct BatchEntry { // one member in one pass's draw list (ProceduralRenderer::drawBatch)
+        std::uint32_t pipeline;
+        const void* material;
+        std::uint32_t variant;
+        const void* range;
+        std::uint32_t recordBase;
+        const BatchDraw* draw;
+        std::uint32_t group; // into batchGroups, which is in list order before the sort
+    };
+    std::vector<BatchEntry> batchList;
+    std::vector<wgpu::BindGroup> batchGroups;
+    wgpu::BindGroupLayout frameLayoutKept;    // ADR-2510: the batch's pipeline layout shares groups 0, 2 and 3
+    wgpu::BindGroupLayout materialLayoutKept;
+    wgpu::BindGroupLayout iblLayoutKept;
+    // Starts the batch pipelines of the base module, or of the compiled variant `key`, the first time a frame asks.
+    std::shared_ptr<BatchPipelines> startBatchPipelines(const std::string& source, std::uint64_t key);
+    const BatchRange* batchRange(const CachedMesh& mesh, wgpu::CommandEncoder& encoder);
+    bool batchRecords(std::size_t objectIndex, const scene::ProceduralGeometry& object, std::uint64_t sceneIdentity);
+    std::uint32_t batchProcVariant(const std::uint8_t* uniforms);
+    void batchUpload(std::size_t objectCount);
     std::vector<std::uint64_t> materialVariantOrder;
     static constexpr std::size_t kMaxMaterialVariants = 16;
     std::uint64_t materialKey = 0;                    // this frame's programs
@@ -749,6 +869,51 @@ Result<void> ProceduralRenderer::init(wgpu::TextureFormat colorFormat, wgpu::Tex
         im.pipelineLayout = device.CreatePipelineLayout(&desc);
     }
     {
+        // ADR-2510: the Draft city batch's group 1 (shaders/procedural_batch.wgsl): 0 = every object slot as storage, 1 =
+        // the batch's records, 2 = the per-draw block (dynamic offset), 3 = field block, 4 = spline tables, 8 = effect
+        // records, 9 = the members' source matrices, 10 = each record's object, 11 = each object's slot this frame.
+        im.frameLayoutKept = frameLayout;
+        im.materialLayoutKept = materialLayout;
+        im.iblLayoutKept = iblLayout;
+        const auto storage = [](std::uint32_t binding, wgpu::ShaderStage stages, std::uint64_t min) {
+            wgpu::BindGroupLayoutEntry e{};
+            e.binding = binding;
+            e.visibility = stages;
+            e.buffer.type = wgpu::BufferBindingType::ReadOnlyStorage;
+            e.buffer.minBindingSize = min;
+            return e;
+        };
+        const auto vf = wgpu::ShaderStage::Vertex | wgpu::ShaderStage::Fragment;
+        std::array<wgpu::BindGroupLayoutEntry, 9> entries{};
+        entries[0] = storage(0, vf, kObjectStride);
+        entries[1] = storage(1, wgpu::ShaderStage::Vertex, kInstanceStride);
+        entries[2].binding = 2;
+        entries[2].visibility = vf;
+        entries[2].buffer.type = wgpu::BufferBindingType::Uniform;
+        entries[2].buffer.hasDynamicOffset = true;
+        entries[2].buffer.minBindingSize = sizeof(ProceduralUniforms);
+        entries[3].binding = 3;
+        entries[3].visibility = vf;
+        entries[3].buffer.type = wgpu::BufferBindingType::Uniform;
+        entries[3].buffer.minBindingSize = FieldUniforms::kBufferSize;
+        entries[4] = storage(4, wgpu::ShaderStage::Vertex, SplineBuffers::kBufferSize);
+        entries[5] = storage(8, vf, sizeof(world::EntityFxRecord));
+        entries[6] = storage(9, wgpu::ShaderStage::Vertex, sizeof(BatchMemberGpu));
+        entries[7] = storage(10, wgpu::ShaderStage::Vertex, 4);
+        entries[8] = storage(11, wgpu::ShaderStage::Vertex, 4);
+        wgpu::BindGroupLayoutDescriptor desc{};
+        desc.label = "procedural-batch-layout";
+        desc.entryCount = entries.size();
+        desc.entries = entries.data();
+        im.batch.layout = device.CreateBindGroupLayout(&desc);
+        std::array<wgpu::BindGroupLayout, 4> layouts = {frameLayout, im.batch.layout, materialLayout, iblLayout};
+        wgpu::PipelineLayoutDescriptor pdesc{};
+        pdesc.label = "procedural-batch-pipeline-layout";
+        pdesc.bindGroupLayoutCount = layouts.size();
+        pdesc.bindGroupLayouts = layouts.data();
+        im.batch.pipelineLayout = device.CreatePipelineLayout(&pdesc);
+    }
+    {
         // Effector pass: 0 = params, 1 = base records, 2 = live records, 3 = field block,
         // 15 = the simulated-grid table (declared by fields.wgsl; ADR-032).
         std::array<wgpu::BindGroupLayoutEntry, 5> entries{};
@@ -819,7 +984,8 @@ Result<void> ProceduralRenderer::init(wgpu::TextureFormat colorFormat, wgpu::Tex
     {
         wgpu::BufferDescriptor desc{};
         desc.label = "procedural-object-uniforms";
-        desc.usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst;
+        // ADR-2510: and storage, which is how the Draft city's batch reads every slot at once
+        desc.usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst;
         desc.size = static_cast<std::uint64_t>(kMaxProceduralObjects) * kObjectStride;
         im.objectUniforms = device.CreateBuffer(&desc);
         // A new buffer is zero-filled: record 0 is neutral without an upload.
@@ -1031,6 +1197,7 @@ void ProceduralRenderer::Impl::buildMaterialVariant(std::span<const scene::Mater
         log::warn("procedural: material.wgsl has no compiled-materials markers; programs stay interpreted");
         return;
     }
+    slot->source = source; // ADR-2510
     const auto moduleStart = std::chrono::steady_clock::now();
     auto module = shaders.compile(source, "procedural-compiled-materials");
     log::info("procedural: compiled-materials module created in {:.1f} ms on the calling thread (ADR-1812)",
@@ -1911,13 +2078,13 @@ ProceduralRenderer::Impl::CachedMesh ProceduralRenderer::Impl::uploadMesh(const 
     wgpu::BufferDescriptor vdesc{};
     vdesc.label = "procedural-vertices";
     vdesc.size = mesh->vertices.size() * sizeof(scene::Vertex);
-    vdesc.usage = wgpu::BufferUsage::Vertex | wgpu::BufferUsage::CopyDst;
+    vdesc.usage = wgpu::BufferUsage::Vertex | wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::CopySrc; // ADR-2510
     cached.vertices = device.CreateBuffer(&vdesc);
     context.queue().WriteBuffer(cached.vertices, 0, mesh->vertices.data(), vdesc.size);
     wgpu::BufferDescriptor idesc{};
     idesc.label = "procedural-indices";
     idesc.size = mesh->indices.size() * sizeof(std::uint32_t);
-    idesc.usage = wgpu::BufferUsage::Index | wgpu::BufferUsage::CopyDst;
+    idesc.usage = wgpu::BufferUsage::Index | wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::CopySrc; // ADR-2510
     cached.indices = device.CreateBuffer(&idesc);
     context.queue().WriteBuffer(cached.indices, 0, mesh->indices.data(), idesc.size);
     cached.indexCount = static_cast<std::uint32_t>(mesh->indices.size());
@@ -2085,6 +2252,239 @@ const ProceduralRenderer::Impl::CachedMesh* ProceduralRenderer::Impl::ensureLodM
     }
     it->second.lastUsed = frame;
     return it->second.indexCount > 0 ? &it->second : nullptr;
+}
+
+// ---- ADR-2510: the Draft city's batch ----
+
+std::shared_ptr<ProceduralRenderer::Impl::BatchPipelines>
+ProceduralRenderer::Impl::startBatchPipelines(const std::string& base, std::uint64_t key) {
+    auto slot = std::make_shared<BatchPipelines>();
+    slot->key = key;
+    const Result<std::string> file = shaders.loadSource("procedural_batch.wgsl");
+    const std::string source = batchModuleSource(base, file ? *file : std::string());
+    if (source.empty()) {
+        slot->failed = true;
+        if (!batch.failedLogged) {
+            batch.failedLogged = true;
+            log::warn("procedural: the Draft city batch is off: procedural_batch.wgsl or a marker it replaces is missing");
+        }
+        return slot;
+    }
+    auto module = shaders.compile(source, key == 0 ? "procedural-batch" : "procedural-batch-compiled");
+    if (!module) {
+        slot->failed = true;
+        log::warn("procedural: the Draft city batch is off: its module did not compile: {}", module.error().message);
+        return slot;
+    }
+    VertexLayoutStorage vertex;
+    std::array<wgpu::ColorTargetState, kSceneTargetCount> colorTargets{};
+    fillSceneTargets(colorTargets, colorFormat, nullptr);
+    wgpu::FragmentState fragment{};
+    fragment.module = *module;
+    fragment.targetCount = kSceneTargetCount;
+    fragment.targets = colorTargets.data();
+    wgpu::DepthStencilState depth{};
+    depth.format = depthFormat;
+    depth.depthWriteEnabled = wgpu::OptionalBool::True;
+    wgpu::RenderPipelineDescriptor desc{};
+    desc.layout = batch.pipelineLayout;
+    desc.vertex.module = *module;
+    desc.vertex.bufferCount = 1;
+    desc.vertex.buffers = &vertex.layout;
+    desc.primitive.topology = wgpu::PrimitiveTopology::TriangleList;
+    desc.primitive.frontFace = wgpu::FrontFace::CCW;
+    desc.depthStencil = &depth;
+    desc.multisample.mask = 0xFFFFFFFFu;
+    static constexpr std::array<const char*, 5> kLabels = {"procedural-batch-opaque", "procedural-batch-opaque-twosided",
+                                                           "procedural-batch-unlit", "procedural-batch-unlit-twosided",
+                                                           "procedural-batch-depth"};
+    const int count = key == 0 ? 5 : 4; // the depth pipeline runs no program: the base module's serves every variant
+    slot->pending = count;
+    for (int k = 0; k < count; ++k) {
+        const bool depthOnly = k == 4;
+        // The prepass and the shadow views draw both faces, as the ordinary depth pipeline does.
+        const bool twoSided = k == 1 || k == 3 || depthOnly;
+        desc.label = kLabels[static_cast<std::size_t>(k)];
+        desc.vertex.entryPoint = depthOnly ? "vs_proc_batch_depth" : "vs_proc_batch";
+        fragment.entryPoint = k >= 2 ? "fs_proc_batch_unlit" : "fs_proc_batch";
+        desc.fragment = depthOnly ? nullptr : &fragment;
+        desc.primitive.cullMode = twoSided ? wgpu::CullMode::None : wgpu::CullMode::Back;
+        depth.depthCompare = depthOnly ? wgpu::CompareFunction::Less : wgpu::CompareFunction::LessEqual;
+        desc.multisample.count = depthOnly ? 1 : sampleCount;
+        static_cast<void>(gpu::pipelineCountersNoteAsync());
+        context.device().CreateRenderPipelineAsync(
+            &desc, wgpu::CallbackMode::AllowProcessEvents,
+            [slot, k](wgpu::CreatePipelineAsyncStatus status, wgpu::RenderPipeline pipeline, wgpu::StringView msg) {
+                if (status == wgpu::CreatePipelineAsyncStatus::Success && pipeline) {
+                    slot->p[static_cast<std::size_t>(k)] = std::move(pipeline);
+                } else {
+                    slot->failed = true;
+                    log::warn("procedural: a Draft city batch pipeline failed, the city draws unbatched: {}",
+                              gpu::Context::toString(msg));
+                }
+                --slot->pending;
+            });
+    }
+    return slot;
+}
+
+// Where `mesh` is in the batch's shared buffers, copying it there (on the GPU, in this frame's encoder) the first time.
+// The shared buffers only grow, by a copy of what they hold, so a range once given stays valid.
+const ProceduralRenderer::Impl::BatchRange* ProceduralRenderer::Impl::batchRange(const CachedMesh& mesh,
+                                                                                 wgpu::CommandEncoder& encoder) {
+    if (const auto it = batch.ranges.find(mesh.vertices.Get()); it != batch.ranges.end()) {
+        return &it->second;
+    }
+    if (!mesh.vertices || !mesh.indices || mesh.indexCount == 0 ||
+        !(mesh.vertices.GetUsage() & wgpu::BufferUsage::CopySrc) ||
+        !(mesh.indices.GetUsage() & wgpu::BufferUsage::CopySrc)) {
+        return nullptr;
+    }
+    const std::uint64_t vertexBytes = static_cast<std::uint64_t>(mesh.vertexCount) * sizeof(scene::Vertex);
+    const std::uint64_t indexBytes = static_cast<std::uint64_t>(mesh.indexCount) * sizeof(std::uint32_t);
+    const auto grow = [&](wgpu::Buffer& buffer, std::uint64_t used, std::uint64_t& cap, std::uint64_t need,
+                          wgpu::BufferUsage usage, const char* label) {
+        if (buffer && used + need <= cap) {
+            return;
+        }
+        const std::uint64_t size = (std::max({cap * 2, used + need, std::uint64_t{8} << 20}) + 3) & ~std::uint64_t{3};
+        wgpu::BufferDescriptor desc{};
+        desc.label = label;
+        desc.usage = usage | wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::CopySrc;
+        desc.size = size;
+        wgpu::Buffer grown = context.device().CreateBuffer(&desc);
+        if (buffer && used > 0) {
+            encoder.CopyBufferToBuffer(buffer, 0, grown, 0, used);
+        }
+        buffer = grown;
+        cap = size;
+    };
+    grow(batch.vertices, batch.vertexUsed, batch.vertexCap, vertexBytes, wgpu::BufferUsage::Vertex,
+         "procedural-batch-vertices");
+    grow(batch.indices, batch.indexUsed, batch.indexCap, indexBytes, wgpu::BufferUsage::Index,
+         "procedural-batch-indices");
+    encoder.CopyBufferToBuffer(mesh.vertices, 0, batch.vertices, batch.vertexUsed, vertexBytes);
+    encoder.CopyBufferToBuffer(mesh.indices, 0, batch.indices, batch.indexUsed, indexBytes);
+    BatchRange range;
+    range.vertices = mesh.vertices;
+    range.indices = mesh.indices;
+    range.firstIndex = static_cast<std::uint32_t>(batch.indexUsed / sizeof(std::uint32_t));
+    range.baseVertex = static_cast<std::int32_t>(batch.vertexUsed / sizeof(scene::Vertex));
+    range.indexCount = mesh.indexCount;
+    batch.vertexUsed += vertexBytes;
+    batch.indexUsed += indexBytes;
+    return &batch.ranges.emplace(mesh.vertices.Get(), std::move(range)).first->second;
+}
+
+// The object's records in the batch's record buffer, rewritten when they change (a new scatter, a new scene). The
+// buffer and its two mirrors only grow; a range outgrown is abandoned and the whole is re-uploaded when it grows.
+bool ProceduralRenderer::Impl::batchRecords(std::size_t objectIndex, const scene::ProceduralGeometry& object,
+                                            std::uint64_t sceneIdentity) {
+    const auto count = static_cast<std::uint32_t>(object.instances.size());
+    if (count == 0 || objectIndex >= batch.memberCpu.size()) {
+        return false;
+    }
+    BatchMember& m = batch.memberCpu[objectIndex];
+    if (m.scene == sceneIdentity && m.structureVersion == object.structureVersion && m.recordCount == count) {
+        return true;
+    }
+    if (m.scene != sceneIdentity || count > m.recordCap) {
+        m.recordBase = batch.recordUsed;
+        m.recordCap = count;
+        batch.recordUsed += count;
+    }
+    m.scene = sceneIdentity;
+    m.structureVersion = object.structureVersion;
+    m.recordCount = count;
+    batch.recordsCpu.resize(static_cast<std::size_t>(batch.recordUsed) * kInstanceStride);
+    batch.recordMemberCpu.resize(batch.recordUsed);
+    std::memcpy(batch.recordsCpu.data() + static_cast<std::size_t>(m.recordBase) * kInstanceStride,
+                object.instances.data(), static_cast<std::size_t>(count) * kInstanceStride);
+    std::fill_n(batch.recordMemberCpu.begin() + m.recordBase, count, static_cast<std::uint32_t>(objectIndex));
+    auto& queue = context.queue();
+    if (!batch.records || batch.recordUsed > batch.recordCap) {
+        const std::uint32_t cap = std::max({batch.recordCap * 2, batch.recordUsed, 4096u});
+        wgpu::BufferDescriptor desc{};
+        desc.label = "procedural-batch-records";
+        desc.usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst;
+        desc.size = static_cast<std::uint64_t>(cap) * kInstanceStride;
+        batch.records = context.device().CreateBuffer(&desc);
+        desc.label = "procedural-batch-record-members";
+        desc.size = static_cast<std::uint64_t>(cap) * sizeof(std::uint32_t);
+        batch.recordMember = context.device().CreateBuffer(&desc);
+        batch.recordCap = cap;
+        batch.groupDirty = true;
+        queue.WriteBuffer(batch.records, 0, batch.recordsCpu.data(), batch.recordsCpu.size());
+        queue.WriteBuffer(batch.recordMember, 0, batch.recordMemberCpu.data(),
+                          batch.recordMemberCpu.size() * sizeof(std::uint32_t));
+        return true;
+    }
+    queue.WriteBuffer(batch.records, static_cast<std::uint64_t>(m.recordBase) * kInstanceStride,
+                      batch.recordsCpu.data() + static_cast<std::size_t>(m.recordBase) * kInstanceStride,
+                      static_cast<std::size_t>(count) * kInstanceStride);
+    queue.WriteBuffer(batch.recordMember, static_cast<std::uint64_t>(m.recordBase) * sizeof(std::uint32_t),
+                      batch.recordMemberCpu.data() + m.recordBase, count * sizeof(std::uint32_t));
+    return true;
+}
+
+// The per-draw block a member draws with: its own, less what a batch draw never reads (the deformers, the source
+// matrices, which travel per member, the normal epsilon and the wire). Members that agree share one; ~0u when the
+// frame already has kBatchProcVariants (the member then draws unbatched).
+std::uint32_t ProceduralRenderer::Impl::batchProcVariant(const std::uint8_t* uniforms) {
+    ProceduralUniforms u;
+    std::memcpy(&u, uniforms, sizeof(u));
+    u.timeInfo.y = 0.0f;
+    u.timeInfo.z = 0.0f;
+    u.prevInfo.w = 0.0f;
+    u.sourceMatrix = glm::mat4(1.0f);
+    u.sourceNormalMatrix = glm::mat4(1.0f);
+    std::memset(static_cast<void*>(u.deformers), 0, sizeof(u.deformers));
+    u.wire = glm::vec4(0.0f);
+    for (std::uint32_t v = 0; v < batch.procCount; ++v) {
+        if (std::memcmp(batch.procStaging.data() + static_cast<std::size_t>(v) * kDeformerSlotStride, &u, sizeof(u)) ==
+            0) {
+            return v;
+        }
+    }
+    if (batch.procCount >= kBatchProcVariants) {
+        return ~0u;
+    }
+    std::memcpy(batch.procStaging.data() + static_cast<std::size_t>(batch.procCount) * kDeformerSlotStride, &u,
+                sizeof(u));
+    return batch.procCount++;
+}
+
+// After the object loop: this frame's slots and per-draw blocks, and the group if a buffer it binds was replaced.
+void ProceduralRenderer::Impl::batchUpload(std::size_t objectCount) {
+    auto& queue = context.queue();
+    queue.WriteBuffer(batch.slots, 0, batch.slotCpu.data(), std::max<std::size_t>(objectCount, 1) * sizeof(std::uint32_t));
+    queue.WriteBuffer(batch.proc, 0, batch.procStaging.data(),
+                      static_cast<std::size_t>(std::max(batch.procCount, 1u)) * kDeformerSlotStride);
+    if (!batch.groupDirty && batch.group) {
+        return;
+    }
+    std::array<wgpu::BindGroupEntry, 9> entries{};
+    const auto bind = [&](std::size_t at, std::uint32_t binding, const wgpu::Buffer& buffer, std::uint64_t size) {
+        entries[at].binding = binding;
+        entries[at].buffer = buffer;
+        entries[at].size = size;
+    };
+    bind(0, 0, objectUniforms, objectUniforms.GetSize());
+    bind(1, 1, batch.records, batch.records.GetSize());
+    bind(2, 2, batch.proc, sizeof(ProceduralUniforms));
+    bind(3, 3, fieldBlock, FieldUniforms::kBufferSize);
+    bind(4, 4, splineTable, SplineBuffers::kBufferSize);
+    bind(5, 8, entityFx, entityFx.GetSize());
+    bind(6, 9, batch.members, batch.members.GetSize());
+    bind(7, 10, batch.recordMember, batch.recordMember.GetSize());
+    bind(8, 11, batch.slots, batch.slots.GetSize());
+    wgpu::BindGroupDescriptor desc{};
+    desc.label = "procedural-batch-group";
+    desc.layout = batch.layout;
+    desc.entryCount = entries.size();
+    desc.entries = entries.data();
+    batch.group = context.device().CreateBindGroup(&desc);
+    batch.groupDirty = false;
 }
 
 void ProceduralRenderer::Impl::ensureObjectBuffers(ObjectState& state, std::uint64_t instanceBytes, bool needsLive,
@@ -2491,9 +2891,10 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
     if (draftCityDiagMode() != 0) {
         DraftCityDiag& d = g_draftCityDiag;
         if (++d.frame % 30 == 0) {
-            log::info("draft-city diag: mode={} drawn L0 {} obj/{} tris, L1 {}/{}, L2 {}/{}; shadow {}/{}; other {}/{}; draft city {} culled {}",
+            log::info("draft-city diag: mode={} drawn L0 {} obj/{} tris, L1 {}/{}, L2 {}/{}; shadow {}/{}; other {}/{}; draft city {} culled {}; batched {} in {} draws; draws {}",
                       draftCityDiagMode(), d.objs[0], d.tris[0], d.objs[1], d.tris[1], d.objs[2], d.tris[2], d.shadowObjs,
-                      d.shadowTris, d.otherObjs, d.otherTris, stats_.draftCityObjects, stats_.draftCityCulled);
+                      d.shadowTris, d.otherObjs, d.otherTris, stats_.draftCityObjects, stats_.draftCityCulled,
+                      stats_.draftCityBatched, stats_.draftCityBatchDraws, stats_.drawCalls);
         }
         const std::uint32_t f = d.frame;
         d = DraftCityDiag{};
@@ -2529,6 +2930,53 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
         return;
     }
     ++im.frame;
+    // ADR-2510: the Draft city's batch. Its pipelines are started the first frame the Draft city is on (the compiled
+    // variant's when one is active), and it draws once the base module's have landed; until then, and with
+    // AVGEN_DRAFT_CITY_BATCH_OFF, the city draws as ADR-2421 left it.
+    im.batch.draws.clear();
+    im.batch.procCount = 0;
+    bool batchOn = false;
+    if (draftCity_ && draftCityBatch_ && !draftCityBatchDisabled() && !im.procSource.empty()) {
+        if (!im.batch.base) {
+            im.batch.base = im.startBatchPipelines(im.procSource, 0);
+        }
+        if (const Impl::MaterialVariant* variant = im.activeVariant();
+            variant != nullptr && !variant->source.empty() &&
+            (!im.batch.compiled || im.batch.compiled->key != variant->key)) {
+            im.batch.compiled = im.startBatchPipelines(variant->source, variant->key);
+        }
+        batchOn = im.batch.base->ready();
+    }
+    if (batchOn) {
+        Impl::Batch& b = im.batch;
+        if (!b.members) {
+            const auto make = [&](const char* label, std::uint64_t size) {
+                wgpu::BufferDescriptor desc{};
+                desc.label = label;
+                desc.usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst;
+                desc.size = size;
+                return im.context.device().CreateBuffer(&desc);
+            };
+            b.members = make("procedural-batch-members", std::uint64_t{kMaxProceduralObjects} * sizeof(BatchMemberGpu));
+            b.slots = make("procedural-batch-slots", std::uint64_t{kMaxProceduralObjects} * sizeof(std::uint32_t));
+            wgpu::BufferDescriptor desc{};
+            desc.label = "procedural-batch-uniforms";
+            desc.usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst;
+            desc.size = std::uint64_t{kBatchProcVariants} * kDeformerSlotStride;
+            b.proc = im.context.device().CreateBuffer(&desc);
+            b.procStaging.assign(static_cast<std::size_t>(kBatchProcVariants) * kDeformerSlotStride, 0);
+            b.slotCpu.assign(kMaxProceduralObjects, 0u);
+            b.groupDirty = true;
+        }
+        if (b.scene != scene.identity) {
+            // A new scene: its records start again from the top (the meshes' ranges stay: they are keyed by buffer).
+            b.scene = scene.identity;
+            b.memberCpu.assign(kMaxProceduralObjects, Impl::BatchMember{});
+            b.recordsCpu.clear();
+            b.recordMemberCpu.clear();
+            b.recordUsed = 0;
+        }
+    }
     // Harvest the previous frame's effector/cull timings (their command buffer was submitted by
     // now) and whatever cull-stats readback completed.
     collectTimings();
@@ -3446,6 +3894,48 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
         im.items.back().slab = slabDraw;
         // ADR-2237: decided every frame from this frame's deformer stack, so a toggle switches the variant with it.
         im.items.back().plain = im.plainEnabled && enabled == 0;
+        // ADR-2510: a Draft city object the batch can draw the same -- the plain chain (no deformer, wind, effect lane or
+        // slab), an opaque mesh (not masked, not refractive, no lines), no emissive field and no living chroma, the
+        // per-draw block shared with a frame's other members -- draws through the batch: its mesh is a range of the
+        // shared buffers, its records are in the batch's record buffer, and it costs one DrawIndexed in each pass that
+        // draws it and no bind group of its own. It is drawn in the passes ADR-2421 already chose, at the level it chose.
+        if (batchOn && draftOk && (!fullyCulled || (casts && !shadowFullyCulled)) && im.items.back().plain &&
+            !slabDraw && !isPoint && !m.refraction.enabled() && m.alphaMode != scene::AlphaMode::Mask &&
+            !m.wire.enabled() && emissiveSlot < 0 && u.chroma.x == 0.0f && u.windSway.w == 0.0f &&
+            obj.fxA.z == 0.0f && lodMeshes[0] != nullptr && !lodMeshes[0]->impostor && i < kMaxProceduralObjects) {
+            Impl::Batch& b = im.batch;
+            Impl::BatchMember& member = b.memberCpu[i];
+            if (member.owner != &state) {
+                member = Impl::BatchMember{}; // another object at this index (the scene's list changed)
+                member.owner = &state;
+            }
+            const std::uint32_t variant = im.batchProcVariant(im.deformerStaging.data());
+            const Impl::BatchRange* range = variant != ~0u ? im.batchRange(*lodMeshes[0], encoder) : nullptr;
+            if (range != nullptr && im.batchRecords(i, object, scene.identity)) {
+                if (!member.matricesWritten ||
+                    std::memcmp(&member.matrices.source, &u.sourceMatrix, sizeof(glm::mat4)) != 0) {
+                    member.matrices.source = u.sourceMatrix;
+                    member.matrices.sourceNormal = u.sourceNormalMatrix;
+                    member.matricesWritten = true;
+                    queue.WriteBuffer(b.members, static_cast<std::uint64_t>(i) * sizeof(BatchMemberGpu), &member.matrices,
+                                      sizeof(BatchMemberGpu));
+                }
+                b.slotCpu[i] = slot;
+                Impl::BatchDraw draw;
+                draw.object = static_cast<std::uint32_t>(i);
+                draw.range = range;
+                draw.recordBase = member.recordBase;
+                draw.recordCount = member.recordCount;
+                draw.procVariant = variant;
+                draw.twoSided = m.doubleSided || fxTwoSided;
+                draw.unlitFast = unlitFast;
+                draw.camera = !fullyCulled;
+                draw.shadow = casts && !shadowFullyCulled;
+                b.draws.push_back(draw);
+                im.items.back().batched = true;
+                ++stats_.draftCityBatched;
+            }
+        }
         ++stats_.objects;
         stats_.sourceVertices += mesh->vertexCount;
         stats_.sourceTriangles += mesh->indexCount / 3;
@@ -3471,6 +3961,9 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
     }
     if (slot > 0) {
         queue.WriteBuffer(im.objectUniforms, 0, im.staging.data(), static_cast<std::size_t>(slot) * kObjectStride);
+    }
+    if (!im.batch.draws.empty()) {
+        im.batchUpload(objectCount); // ADR-2510
     }
 
     // ---- ADR-1117: the generator pass, before the effectors (which read what it writes) ----
@@ -3797,6 +4290,9 @@ void ProceduralRenderer::drawImpl(wgpu::RenderPassEncoder& pass, const scene::Sc
         if (object.material.wire.hidesSurface()) {
             continue;
         }
+        if (item.batched) {
+            continue; // ADR-2510: the Draft city batch below draws it
+        }
         // Nothing survived this object's cull, and the CPU knew it before the pass was encoded.
         // ADR-287: the shadow passes ask the shadow list's proof, which is a different one. This
         // used to be `item.fullyCulled` in every pass, and that single line is what made a tree the
@@ -3913,6 +4409,111 @@ void ProceduralRenderer::drawImpl(wgpu::RenderPassEncoder& pass, const scene::Sc
             }
         }
     }
+    if (!refractPass) {
+        drawBatch(pass, scene, materialBindGroup, depthOnly, shadowPass);
+    }
+}
+
+// ADR-2510: the Draft city's batch, in one pass. The members this pass draws, ordered so that a pipeline, a material
+// group and a per-draw block are each set once per run and a member whose records follow the last one's, on the same
+// mesh, joins its draw. The shared buffers are bound once; nothing else is bound per member.
+void ProceduralRenderer::drawBatch(wgpu::RenderPassEncoder& pass, const scene::Scene& scene,
+                                   const std::function<wgpu::BindGroup(const scene::Material&)>& materialBindGroup,
+                                   bool depthOnly, bool shadowPass) {
+    Impl& im = *impl_;
+    Impl::Batch& b = im.batch;
+    if (b.draws.empty() || !b.group || !b.base || !b.base->ready()) {
+        return;
+    }
+    // The lit pipelines of the compiled variant when it is the one the ordinary draws use this frame and its batch
+    // pipelines have landed; else the base module's, which shade the same with the programs interpreted.
+    const Impl::MaterialVariant* variant = depthOnly ? nullptr : im.activeVariant();
+    const Impl::BatchPipelines& lit = variant != nullptr && b.compiled && b.compiled->key == variant->key &&
+                                              b.compiled->ready() && b.compiled->p[2] && b.compiled->p[3]
+                                          ? *b.compiled
+                                          : *b.base;
+    const bool unlitReady = !depthOnly && im.unlitFastEnabled && lit.p[2] && lit.p[3];
+    using Entry = Impl::BatchEntry;
+    std::vector<Entry>& list = im.batchList;
+    list.clear();
+    for (const Impl::BatchDraw& d : b.draws) {
+        if (shadowPass ? !d.shadow : !d.camera) {
+            continue;
+        }
+        const std::uint32_t pipeline =
+            depthOnly ? 4u : ((d.unlitFast && unlitReady ? 2u : 0u) + (d.twoSided ? 1u : 0u));
+        list.push_back(Entry{pipeline, nullptr, d.procVariant, d.range, d.recordBase, &d,
+                             static_cast<std::uint32_t>(list.size())});
+    }
+    if (list.empty()) {
+        return;
+    }
+    std::vector<wgpu::BindGroup>& groups = im.batchGroups;
+    groups.resize(list.size());
+    for (std::size_t k = 0; k < list.size(); ++k) {
+        groups[k] = materialBindGroup(scene.procedurals[list[k].draw->object].material);
+        list[k].material = groups[k].Get();
+    }
+    std::sort(list.begin(), list.end(), [](const Entry& x, const Entry& y) {
+        return std::tie(x.pipeline, x.material, x.variant, x.range, x.recordBase) <
+               std::tie(y.pipeline, y.material, y.variant, y.range, y.recordBase);
+    });
+    SubmittedGeometry& submitted = shadowPass  ? stats_.submittedShadow
+                                   : depthOnly ? stats_.submittedDepth
+                                               : stats_.submittedCamera;
+    pass.SetVertexBuffer(0, b.vertices);
+    pass.SetIndexBuffer(b.indices, wgpu::IndexFormat::Uint32);
+    stats_.state.vertexBufferBinds += 1;
+    stats_.state.indexBufferBinds += 1;
+    std::uint32_t boundPipeline = ~0u;
+    const void* boundMaterial = nullptr;
+    std::uint32_t boundVariant = ~0u;
+    const Impl::BatchRange* runRange = nullptr;
+    std::uint32_t runBase = 0;
+    std::uint32_t runCount = 0;
+    const auto flush = [&] {
+        if (runRange == nullptr) {
+            return;
+        }
+        pass.DrawIndexed(runRange->indexCount, runCount, runRange->firstIndex, runRange->baseVertex, runBase);
+        submitted.record(runRange->indexCount, runCount, false);
+        ++stats_.draftCityBatchDraws;
+        if (!depthOnly) {
+            ++stats_.drawCalls;
+        }
+        runRange = nullptr;
+    };
+    for (std::size_t k = 0; k < list.size(); ++k) {
+        const Entry& e = list[k];
+        const Impl::BatchDraw& d = *e.draw;
+        const bool sameState = e.pipeline == boundPipeline && e.material == boundMaterial && e.variant == boundVariant;
+        if (sameState && runRange == d.range && runBase + runCount == d.recordBase) {
+            runCount += d.recordCount;
+            continue;
+        }
+        flush();
+        if (e.pipeline != boundPipeline) {
+            const wgpu::RenderPipeline& p = e.pipeline == 4u ? b.base->p[4] : lit.p[e.pipeline];
+            pass.SetPipeline(p);
+            boundPipeline = e.pipeline;
+            ++stats_.state.pipelineBinds;
+        }
+        if (e.variant != boundVariant) {
+            const std::uint32_t offset = e.variant * kDeformerSlotStride;
+            pass.SetBindGroup(1, b.group, 1, &offset);
+            boundVariant = e.variant;
+            ++stats_.state.bindGroupBinds;
+        }
+        if (e.material != boundMaterial) {
+            pass.SetBindGroup(2, groups[e.group]);
+            boundMaterial = e.material;
+            ++stats_.state.bindGroupBinds;
+        }
+        runRange = d.range;
+        runBase = d.recordBase;
+        runCount = d.recordCount;
+    }
+    flush();
 }
 
 void ProceduralRenderer::drawWire(wgpu::RenderPassEncoder& pass, const scene::Scene& scene,

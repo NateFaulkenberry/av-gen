@@ -695,6 +695,119 @@ TEST_CASE("Draft's city Reduced draws a simplified level by distance and nothing
     CHECK(ctx->errorCount() == 0);
 }
 
+TEST_CASE("Draft's city batch draws what the unbatched Draft city draws, in fewer draws, shadows included; Full never "
+          "batches",
+          "[gpu][renderer][draft][city][adr2510]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    constexpr std::uint32_t W = 192, H = 108;
+    scene::Scene s;
+    s.environment.backgroundColor = {0.0f, 0.0f, 0.0f};
+    s.environment.showSkybox = false;
+    s.camera.position = {0.0f, 1.5f, 0.0f};
+    s.camera.target = {0.0f, 0.0f, -8.0f};
+    s.camera.fovYRadians = 0.87f;
+    s.camera.nearPlane = 0.1f;
+    s.camera.farPlane = 500.0f;
+    scene::PunctualLight key;
+    key.direction = glm::normalize(glm::vec3(-0.3f, -0.8f, -0.4f));
+    key.intensity = 4.0f;
+    key.castsShadow = true;
+    s.addLight(key);
+    const auto mesh = sphereMesh(24, 48);
+    // a ground the spheres shadow (a box primitive: not a Draft city object, drawn the ordinary way)
+    scene::ProceduralGeometry ground;
+    ground.name = "ground";
+    ground.source.kind = scene::PrimitiveKind::Box;
+    ground.structureVersion = 1;
+    ground.material.baseColor = {0.8f, 0.8f, 0.8f};
+    scene::InstanceRecord g{};
+    g.position = {0.0f, -1.0f, -8.0f, 1.0f};
+    g.rotation = {0.0f, 0.0f, 0.0f, 1.0f};
+    g.scale = {20.0f, 0.1f, 20.0f, 0.0f};
+    g.color = {1.0f, 1.0f, 1.0f, 0.0f};
+    ground.instances.push_back(g);
+    s.procedurals.push_back(ground);
+    // two spheres that share a mesh and a material (one run), one with three records, one two-sided and tinted
+    s.procedurals.push_back(sphereAt(mesh, "a", {-1.2f, 0.0f, -4.0f}));
+    s.procedurals.push_back(sphereAt(mesh, "b", {1.2f, 0.0f, -4.0f}));
+    auto many = sphereAt(mesh, "many", {-3.0f, 0.0f, -12.0f});
+    for (int k = 1; k < 3; ++k) {
+        scene::InstanceRecord r = many.instances.front();
+        r.position.x += 3.0f * static_cast<float>(k);
+        r.color = {0.6f + 0.2f * static_cast<float>(k), 0.8f, 1.0f, static_cast<float>(k)};
+        many.instances.push_back(r);
+    }
+    many.structureVersion = 2;
+    s.procedurals.push_back(many);
+    auto tinted = sphereAt(mesh, "tinted", {0.0f, 0.5f, -30.0f});
+    tinted.material.baseColor = {0.9f, 0.3f, 0.2f};
+    tinted.material.emissiveColor = {0.2f, 0.05f, 0.0f};
+    tinted.material.emissiveIntensity = 2.0f;
+    tinted.material.doubleSided = true;
+    s.procedurals.push_back(tinted);
+    for (auto& p : s.procedurals) {
+        p.castsShadow = true;
+    }
+    FrameTime t{};
+    t.renderTime = 1.0;
+
+    rendering::SceneRenderer r(*ctx, shaders);
+    REQUIRE(r.init().has_value());
+    auto full = r.renderToImage(s, t, W, H);
+    REQUIRE(full.has_value());
+    CHECK(r.stats().procedural.draftCityBatched == 0);
+
+    rendering::DraftRequest draft;
+    draft.mode = rendering::ViewMode::Draft;
+    CHECK(r.setDraft(draft).empty());
+    // the batch off: the Draft city as ADR-2421 draws it
+    r.procedurals().setDraftCityBatch(false);
+    auto unbatched = r.renderToImage(s, t, W, H);
+    REQUIRE(unbatched.has_value());
+    const auto u = r.stats().procedural;
+    CHECK(u.draftCityBatched == 0);
+    CHECK(u.draftCityObjects == 4);
+
+    // the batch on: its pipelines are compiled in the background, so the first frames may still draw unbatched
+    r.procedurals().setDraftCityBatch(true);
+    std::optional<gpu::Image8> batched;
+    for (int attempt = 0; attempt < 50; ++attempt) {
+        auto img = r.renderToImage(s, t, W, H);
+        REQUIRE(img.has_value());
+        if (r.stats().procedural.draftCityBatched > 0) {
+            batched = std::move(*img);
+            break;
+        }
+    }
+    REQUIRE(batched.has_value());
+    const auto b = r.stats().procedural;
+    CHECK(b.draftCityBatched == 4);                        // every sphere
+    CHECK(b.drawCalls < u.drawCalls);                      // "a" and "b" share a run, and "many" is one draw
+    CHECK(b.submittedCamera.triangles == u.submittedCamera.triangles); // the same levels
+    CHECK(b.submittedShadow.triangles == u.submittedShadow.triangles); // and the same casters
+    // the picture is the unbatched Draft picture: the same chain, the same object slots
+    REQUIRE(batched->width == unbatched->width);
+    std::size_t differing = 0;
+    int worst = 0;
+    for (std::size_t k = 0; k < batched->rgba.size(); ++k) {
+        const int dlt = std::abs(static_cast<int>(batched->rgba[k]) - static_cast<int>(unbatched->rgba[k]));
+        worst = std::max(worst, dlt);
+        differing += dlt > 0 ? 1u : 0u;
+    }
+    INFO("differing channels " << differing << ", worst " << worst);
+    CHECK(worst <= 2);
+    CHECK(differing * 1000 <= batched->rgba.size()); // at most 0.1% of channels, by a step or two
+
+    // Full: never batched, and the frame the renderer drew before Draft
+    r.setDraft({});
+    auto back = r.renderToImage(s, t, W, H);
+    REQUIRE(back.has_value());
+    CHECK(r.stats().procedural.draftCityBatched == 0);
+    CHECK(gpu::hashImage(*back) == gpu::hashImage(*full));
+    CHECK(ctx->errorCount() == 0);
+}
+
 TEST_CASE("A frame split across command buffers is the frame a single buffer draws (ADR-2445)",
           "[gpu][renderer][submission][adr2445]") {
     auto ctx = makeContext();
