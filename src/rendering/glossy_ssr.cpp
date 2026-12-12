@@ -1,4 +1,5 @@
 #include "rendering/glossy_ssr.hpp"
+#include "gpu/frame_input_hash.hpp"
 
 #include "gpu/resource_stats.hpp"
 
@@ -128,7 +129,7 @@ void GlossySsr::writeParams() {
     block.b[0] = static_cast<float>(levels_);
     block.b[1] = settings_.thicknessPerMetre;
     block.b[2] = settings_.thicknessFloor;
-    context_.device().GetQueue().WriteBuffer(params_, 0, &block, sizeof(block));
+    gpu::writeBuffer(context_.device().GetQueue(), params_, 0, &block, sizeof(block));
 }
 
 Result<void> GlossySsr::ensurePyramid(std::uint32_t width, std::uint32_t height) {

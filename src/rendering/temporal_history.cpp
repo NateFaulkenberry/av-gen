@@ -1,5 +1,6 @@
 #include "rendering/temporal_history.hpp"
 #include "gpu/resource_stats.hpp"
+#include "gpu/frame_input_hash.hpp"
 
 #include "core/log.hpp"
 #include "gpu/context.hpp"
@@ -429,7 +430,7 @@ void TemporalHistory::encodeCapture(wgpu::CommandEncoder& encoder, const wgpu::T
                     1.0f / static_cast<float>(im.sceneWidth), 1.0f / static_cast<float>(im.sceneHeight)};
     u.ring = {static_cast<float>(ring.frames), static_cast<float>(ring.writeLayer),
               static_cast<float>(state_.framesValid), 0.0f};
-    im.context.queue().WriteBuffer(im.uniforms, 0, &u, sizeof(u));
+    gpu::writeBuffer(im.context.queue(), im.uniforms, 0, &u, sizeof(u));
 
     std::array<wgpu::BindGroupEntry, 4> entries{};
     entries[0].binding = 0;

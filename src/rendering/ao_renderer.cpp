@@ -1,5 +1,6 @@
 #include "rendering/ao_renderer.hpp"
 #include "gpu/resource_stats.hpp"
+#include "gpu/frame_input_hash.hpp"
 
 #include "core/log.hpp"
 #include "gpu/context.hpp"
@@ -333,7 +334,7 @@ void AoRenderer::update(std::uint32_t width, std::uint32_t height, const wgpu::T
                            (!stateless && im.hasHistory) ? 1.0f : 0.0f, std::max(worldRadius * 0.5f, 0.05f));
     u.projection = glm::vec4(tanHalf * aspect, tanHalf, nearPlane, farPlane);
     u.fade = glm::vec4(fadeStart, fadeEnd, stateless ? 1.0f : 0.0f, 0.0f);
-    im.context.queue().WriteBuffer(im.uniforms, 0, &u, sizeof(u));
+    gpu::writeBuffer(im.context.queue(), im.uniforms, 0, &u, sizeof(u));
 
     im.activeThisFrame = true;
     stats_.width = aw;

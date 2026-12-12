@@ -1,4 +1,5 @@
 #include "rendering/procedural_renderer.hpp"
+#include "gpu/frame_input_hash.hpp"
 
 #include "gpu/pipeline_compile.hpp"
 #include "gpu/resource_stats.hpp"
@@ -787,7 +788,7 @@ Result<void> ProceduralRenderer::init(wgpu::TextureFormat colorFormat, wgpu::Tex
         desc.size = SplineBuffers::kBufferSize;
         im.splineTable = device.CreateBuffer(&desc);
         const SplineInfoGpu zero{};
-        im.context.queue().WriteBuffer(im.splineTable, 0, &zero, sizeof(zero));
+        gpu::writeBuffer(im.context.queue(), im.splineTable, 0, &zero, sizeof(zero));
     }
     if (!im.fieldBlock) {
         // Standalone use without a SceneRenderer: an empty field block (count 0).
@@ -797,7 +798,7 @@ Result<void> ProceduralRenderer::init(wgpu::TextureFormat colorFormat, wgpu::Tex
         desc.size = FieldUniforms::kBufferSize;
         im.fieldBlock = device.CreateBuffer(&desc);
         const FieldBlock zero{};
-        im.context.queue().WriteBuffer(im.fieldBlock, 0, &zero, sizeof(zero));
+        gpu::writeBuffer(im.context.queue(), im.fieldBlock, 0, &zero, sizeof(zero));
     }
     {
         // Group 1: 0 = object uniforms (dynamic offset, 256-byte slots), 1 = instance records
@@ -994,7 +995,7 @@ Result<void> ProceduralRenderer::init(wgpu::TextureFormat colorFormat, wgpu::Tex
         desc.size = 256;
         im.emptyVisible = device.CreateBuffer(&desc);
         const std::array<std::uint32_t, 64> zero{};
-        im.context.queue().WriteBuffer(im.emptyVisible, 0, zero.data(), zero.size() * sizeof(std::uint32_t));
+        gpu::writeBuffer(im.context.queue(), im.emptyVisible, 0, zero.data(), zero.size() * sizeof(std::uint32_t));
     }
     {
         wgpu::BufferDescriptor desc{};
@@ -1022,7 +1023,7 @@ Result<void> ProceduralRenderer::init(wgpu::TextureFormat colorFormat, wgpu::Tex
         // cull group is built before the first write must read "no views" rather than whatever the
         // driver left there.
         const ShadowVolumeUniforms empty{};
-        im.context.queue().WriteBuffer(im.shadowVolumes, 0, &empty, sizeof(empty));
+        gpu::writeBuffer(im.context.queue(), im.shadowVolumes, 0, &empty, sizeof(empty));
         for (Impl::StatsSlot& slot : im.statsSlots) {
             wgpu::BufferDescriptor readDesc{};
             readDesc.label = "procedural-cull-stats-read";
@@ -2072,13 +2073,13 @@ ProceduralRenderer::Impl::CachedMesh ProceduralRenderer::Impl::uploadMesh(const 
     vdesc.size = mesh->vertices.size() * sizeof(scene::Vertex);
     vdesc.usage = wgpu::BufferUsage::Vertex | wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::CopySrc; // ADR-2510
     cached.vertices = device.CreateBuffer(&vdesc);
-    context.queue().WriteBuffer(cached.vertices, 0, mesh->vertices.data(), vdesc.size);
+    gpu::writeBuffer(context.queue(), cached.vertices, 0, mesh->vertices.data(), vdesc.size);
     wgpu::BufferDescriptor idesc{};
     idesc.label = "procedural-indices";
     idesc.size = mesh->indices.size() * sizeof(std::uint32_t);
     idesc.usage = wgpu::BufferUsage::Index | wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::CopySrc; // ADR-2510
     cached.indices = device.CreateBuffer(&idesc);
-    context.queue().WriteBuffer(cached.indices, 0, mesh->indices.data(), idesc.size);
+    gpu::writeBuffer(context.queue(), cached.indices, 0, mesh->indices.data(), idesc.size);
     cached.indexCount = static_cast<std::uint32_t>(mesh->indices.size());
     cached.vertexCount = static_cast<std::uint32_t>(mesh->vertices.size());
     const auto [lo, hi] = mesh->bounds();
@@ -2136,13 +2137,13 @@ const ProceduralRenderer::Impl::WireMesh* ProceduralRenderer::Impl::ensureWireMe
                 vdesc.size = edges.vertices.size() * sizeof(scene::WireEdgeVertex);
                 vdesc.usage = wgpu::BufferUsage::Vertex | wgpu::BufferUsage::CopyDst;
                 wm.vertices = device.CreateBuffer(&vdesc);
-                context.queue().WriteBuffer(wm.vertices, 0, edges.vertices.data(), vdesc.size);
+                gpu::writeBuffer(context.queue(), wm.vertices, 0, edges.vertices.data(), vdesc.size);
                 wgpu::BufferDescriptor idesc{};
                 idesc.label = "procedural-wire-indices";
                 idesc.size = edges.indices.size() * sizeof(std::uint32_t);
                 idesc.usage = wgpu::BufferUsage::Index | wgpu::BufferUsage::CopyDst;
                 wm.indices = device.CreateBuffer(&idesc);
-                context.queue().WriteBuffer(wm.indices, 0, edges.indices.data(), idesc.size);
+                gpu::writeBuffer(context.queue(), wm.indices, 0, edges.indices.data(), idesc.size);
                 wm.indexCount = static_cast<std::uint32_t>(edges.indices.size());
             }
         } else {
@@ -2406,15 +2407,15 @@ bool ProceduralRenderer::Impl::batchRecords(std::size_t objectIndex, const scene
         batch.recordMember = context.device().CreateBuffer(&desc);
         batch.recordCap = cap;
         batch.groupDirty = true;
-        queue.WriteBuffer(batch.records, 0, batch.recordsCpu.data(), batch.recordsCpu.size());
-        queue.WriteBuffer(batch.recordMember, 0, batch.recordMemberCpu.data(),
+        gpu::writeBuffer(queue, batch.records, 0, batch.recordsCpu.data(), batch.recordsCpu.size());
+        gpu::writeBuffer(queue, batch.recordMember, 0, batch.recordMemberCpu.data(),
                           batch.recordMemberCpu.size() * sizeof(std::uint32_t));
         return true;
     }
-    queue.WriteBuffer(batch.records, static_cast<std::uint64_t>(m.recordBase) * kInstanceStride,
+    gpu::writeBuffer(queue, batch.records, static_cast<std::uint64_t>(m.recordBase) * kInstanceStride,
                       batch.recordsCpu.data() + static_cast<std::size_t>(m.recordBase) * kInstanceStride,
                       static_cast<std::size_t>(count) * kInstanceStride);
-    queue.WriteBuffer(batch.recordMember, static_cast<std::uint64_t>(m.recordBase) * sizeof(std::uint32_t),
+    gpu::writeBuffer(queue, batch.recordMember, static_cast<std::uint64_t>(m.recordBase) * sizeof(std::uint32_t),
                       batch.recordMemberCpu.data() + m.recordBase, count * sizeof(std::uint32_t));
     return true;
 }
@@ -2449,8 +2450,8 @@ std::uint32_t ProceduralRenderer::Impl::batchProcVariant(const std::uint8_t* uni
 // After the object loop: this frame's slots and per-draw blocks, and the group if a buffer it binds was replaced.
 void ProceduralRenderer::Impl::batchUpload(std::size_t objectCount) {
     auto& queue = context.queue();
-    queue.WriteBuffer(batch.slots, 0, batch.slotCpu.data(), std::max<std::size_t>(objectCount, 1) * sizeof(std::uint32_t));
-    queue.WriteBuffer(batch.proc, 0, batch.procStaging.data(),
+    gpu::writeBuffer(queue, batch.slots, 0, batch.slotCpu.data(), std::max<std::size_t>(objectCount, 1) * sizeof(std::uint32_t));
+    gpu::writeBuffer(queue, batch.proc, 0, batch.procStaging.data(),
                       static_cast<std::size_t>(std::max(batch.procCount, 1u)) * kDeformerSlotStride);
     if (!batch.groupDirty && batch.group) {
         return;
@@ -2760,7 +2761,7 @@ bool ProceduralRenderer::Impl::ensureCullBuffers(ObjectState& state, std::uint32
         // the whole object to its coarsest mesh for one frame after every grow.
         {
             const std::vector<std::uint32_t> zeros(static_cast<std::size_t>(stride) * 2, 0u);
-            context.queue().WriteBuffer(state.lodIndex, 0, zeros.data(),
+            gpu::writeBuffer(context.queue(), state.lodIndex, 0, zeros.data(),
                                         static_cast<std::size_t>(stride) * 2 * sizeof(std::uint32_t));
         }
         desc.label = "procedural-cull-blocksums";
@@ -2902,7 +2903,7 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
     // written on a frame with no lane effect: no object's `fxA` points into the buffer then.
     if (!scene.entityFx.empty()) {
         const std::size_t count = std::min<std::size_t>(scene.entityFx.records.size(), world::kMaxEntityFxRecords);
-        im.context.queue().WriteBuffer(im.entityFx, 0, scene.entityFx.records.data(),
+        gpu::writeBuffer(im.context.queue(), im.entityFx, 0, scene.entityFx.records.data(),
                                        count * sizeof(world::EntityFxRecord));
     }
     im.cullPassThisFrame = false;
@@ -2981,7 +2982,7 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
                 volumes.planes[v * 6 + k] = shadowViewPlanes[v][k];
             }
         }
-        queue.WriteBuffer(im.shadowVolumes, 0, &volumes, sizeof(volumes));
+        gpu::writeBuffer(queue, im.shadowVolumes, 0, &volumes, sizeof(volumes));
     }
 
     // ---- ADR-056: the wind field, the disturbance set and the frame's simulation budget ----
@@ -3302,7 +3303,7 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
         state.statsSlot = slot;
         if (!generated &&
             (state.structureVersion != object.structureVersion || state.uploadedCount != object.instances.size())) {
-            queue.WriteBuffer(state.instances, 0, object.instances.data(), instanceBytes);
+            gpu::writeBuffer(queue, state.instances, 0, object.instances.data(), instanceBytes);
             state.structureVersion = object.structureVersion;
             state.uploadedCount = object.instances.size();
             // The records are what the bounds are made of, so they are rebuilt exactly here and
@@ -3456,15 +3457,15 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
             const std::uint64_t bendUsed =
                 std::min(static_cast<std::uint64_t>(state.sim.slotCount()) * 16, state.bendBytes);
             if (bendUsed > 0) {
-                queue.WriteBuffer(state.dynamics, state.bendOffset, state.sim.dynamics().data(), bendUsed);
+                gpu::writeBuffer(queue, state.dynamics, state.bendOffset, state.sim.dynamics().data(), bendUsed);
             }
             const std::span<const std::uint32_t> map = state.sim.slots();
             if (state.sim.slotsDirtyAll()) {
-                queue.WriteBuffer(state.dynamics, 0, map.data(), static_cast<std::uint64_t>(map.size()) * 4);
+                gpu::writeBuffer(queue, state.dynamics, 0, map.data(), static_cast<std::uint64_t>(map.size()) * 4);
                 state.sim.markSlotsUploaded();
             } else {
                 for (const auto& span : state.sim.dirtySlots()) {
-                    queue.WriteBuffer(state.dynamics, static_cast<std::uint64_t>(span.first) * 4,
+                    gpu::writeBuffer(queue, state.dynamics, static_cast<std::uint64_t>(span.first) * 4,
                                       map.data() + span.first, static_cast<std::uint64_t>(span.count) * 4);
                     ++stats_.simSlotWrites;
                 }
@@ -3484,14 +3485,14 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
             state.sim.update(off);
             const std::span<const std::uint32_t> map = state.sim.slots();
             if (state.dynamics && !map.empty()) {
-                queue.WriteBuffer(state.dynamics, 0, map.data(), static_cast<std::uint64_t>(map.size()) * 4);
+                gpu::writeBuffer(queue, state.dynamics, 0, map.data(), static_cast<std::uint64_t>(map.size()) * 4);
             }
         }
         if (usesLive) {
             eff.objectToWorld = model;
             eff.worldToObjectRotation = glm::mat4(glm::transpose(rotationOf(model)));
             eff.info = glm::uvec4(instanceCount, effectorCount, 0u, 0u);
-            queue.WriteBuffer(state.effectorUniforms, 0, &eff, sizeof(eff));
+            gpu::writeBuffer(queue, state.effectorUniforms, 0, &eff, sizeof(eff));
             im.computeItems.push_back(Impl::ComputeItem{&state, instanceCount});
             ++stats_.effectorObjects;
             stats_.effectorInstances += instanceCount;
@@ -3504,7 +3505,7 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
             strandUniforms.info = glm::uvec4(instanceCount, strandSegments + 1u, strandPulls, 0u);
             strandUniforms.shape = glm::vec4(object.source.fiberLength / static_cast<float>(strandSegments), 0.0f,
                                              0.0f, 0.0f);
-            queue.WriteBuffer(state.strandUniforms, 0, &strandUniforms, sizeof(strandUniforms));
+            gpu::writeBuffer(queue, state.strandUniforms, 0, &strandUniforms, sizeof(strandUniforms));
             im.strandItems.push_back(Impl::StrandItem{&state, instanceCount});
             ++stats_.fiberStrandObjects;
             stats_.fiberStrands += instanceCount;
@@ -3513,7 +3514,7 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
         if (generated) {
             const GeneratorUniforms gu = packGenerator(object, genWindow);
             im.ensureGeneratorState(state);
-            queue.WriteBuffer(state.generatorUniforms, 0, &gu, sizeof(gu));
+            gpu::writeBuffer(queue, state.generatorUniforms, 0, &gu, sizeof(gu));
             const bool tiles = object.distribution.generator.isTiles(); // ADR-1950
             if (tiles) {
                 const scene::GeneratorSpec& gs = object.distribution.generator;
@@ -3522,7 +3523,7 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
                     object, generatorCameraSpace(object, objectModel, scene.camera.position), generatorReach,
                     gs.dynamics ? scene.environment.tileDynamics : kStill, // ADR-1966: a layer may opt out
                     static_cast<float>(time.renderTime)); // ADR-1953
-                queue.WriteBuffer(state.generatorTileUniforms, 0, &tu, sizeof(tu));
+                gpu::writeBuffer(queue, state.generatorTileUniforms, 0, &tu, sizeof(tu));
             }
             im.generatorItems.push_back(Impl::GeneratorItem{&state, static_cast<std::uint32_t>(genWindow.countX),
                                                             static_cast<std::uint32_t>(genWindow.countZ), tiles,
@@ -3693,7 +3694,7 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
             std::memcpy(im.deformerStaging.data() + static_cast<std::size_t>(level) * kDeformerSlotStride, &u,
                         sizeof(u));
         }
-        queue.WriteBuffer(state.deformers, 0, im.deformerStaging.data(), im.deformerStaging.size());
+        gpu::writeBuffer(queue, state.deformers, 0, im.deformerStaging.data(), im.deformerStaging.size());
         if (isPoint) {
             ++stats_.pointObjects;
         }
@@ -3881,7 +3882,7 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
                     member.matrices.source = u.sourceMatrix;
                     member.matrices.sourceNormal = u.sourceNormalMatrix;
                     member.matricesWritten = true;
-                    queue.WriteBuffer(b.members, static_cast<std::uint64_t>(i) * sizeof(BatchMemberGpu), &member.matrices,
+                    gpu::writeBuffer(queue, b.members, static_cast<std::uint64_t>(i) * sizeof(BatchMemberGpu), &member.matrices,
                                       sizeof(BatchMemberGpu));
                 }
                 b.slotCpu[i] = slot;
@@ -3920,11 +3921,11 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
     }
     // ADR-108: the cull uniforms, once every material part that joins a lead has been seen.
     for (std::size_t c = 0; c < im.cullItems.size(); ++c) {
-        queue.WriteBuffer(im.cullItems[c].state->cullUniforms, 0, &im.cullUniformStaging[c],
+        gpu::writeBuffer(queue, im.cullItems[c].state->cullUniforms, 0, &im.cullUniformStaging[c],
                           sizeof(CullPassUniforms));
     }
     if (slot > 0) {
-        queue.WriteBuffer(im.objectUniforms, 0, im.staging.data(), static_cast<std::size_t>(slot) * kObjectStride);
+        gpu::writeBuffer(queue, im.objectUniforms, 0, im.staging.data(), static_cast<std::size_t>(slot) * kObjectStride);
     }
     if (!im.batch.draws.empty()) {
         im.batchUpload(objectCount); // ADR-2510
@@ -3992,11 +3993,11 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
         const std::size_t statsBytes = static_cast<std::size_t>(slot) * kCullStatsStride * sizeof(std::uint32_t);
         if (statsBytes > 0) {
             im.statsZero.assign(static_cast<std::size_t>(slot) * kCullStatsStride, 0u);
-            queue.WriteBuffer(im.cullStats, 0, im.statsZero.data(), statsBytes);
+            gpu::writeBuffer(queue, im.cullStats, 0, im.statsZero.data(), statsBytes);
             // ADR-287: and the shadow caster list's prefix, which is the same slots offset by
             // kShadowSlotBase. An object that stopped casting between frames must not leave its
             // last caster count sitting where a reader will add it up.
-            queue.WriteBuffer(im.cullStats,
+            gpu::writeBuffer(queue, im.cullStats,
                               static_cast<std::uint64_t>(kShadowSlotBase) * kCullStatsStride *
                                   sizeof(std::uint32_t),
                               im.statsZero.data(), statsBytes);
@@ -4032,7 +4033,7 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
             }
             const std::uint64_t slotOffset = static_cast<std::uint64_t>(item.state->statsSlot) * kIndirectStride;
             const std::array<std::uint32_t, 5> args{item.wire->indexCount, 0u, 0u, 0u, 0u};
-            queue.WriteBuffer(im.wireArgs, slotOffset, args.data(), sizeof(args));
+            gpu::writeBuffer(queue, im.wireArgs, slotOffset, args.data(), sizeof(args));
             const std::uint64_t level0 =
                 static_cast<std::uint64_t>(item.state->statsSlot) * scene::kMaxLodLevels * kIndirectStride;
             encoder.CopyBufferToBuffer(im.indirectArgs, level0 + 4, im.wireArgs, slotOffset + 4, 4);

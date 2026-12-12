@@ -1,5 +1,6 @@
 #include "rendering/debug_draw.hpp"
 #include "gpu/resource_stats.hpp"
+#include "gpu/frame_input_hash.hpp"
 
 #include "core/log.hpp"
 
@@ -236,10 +237,10 @@ void DebugDraw::upload() {
         return;
     }
     if (uploadedLines_ > 0) {
-        context_.queue().WriteBuffer(buffer_, 0, lines_.data(), uploadedLines_ * sizeof(DebugVertex));
+        gpu::writeBuffer(context_.queue(), buffer_, 0, lines_.data(), uploadedLines_ * sizeof(DebugVertex));
     }
     if (uploadedPoints_ > 0) {
-        context_.queue().WriteBuffer(buffer_, uploadedLines_ * sizeof(DebugVertex), points_.data(),
+        gpu::writeBuffer(context_.queue(), buffer_, uploadedLines_ * sizeof(DebugVertex), points_.data(),
                                      uploadedPoints_ * sizeof(DebugVertex));
     }
 }

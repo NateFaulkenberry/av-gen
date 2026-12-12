@@ -1,5 +1,6 @@
 #include "rendering/distortion_renderer.hpp"
 #include "gpu/resource_stats.hpp"
+#include "gpu/frame_input_hash.hpp"
 
 #include "core/log.hpp"
 #include "gpu/context.hpp"
@@ -318,12 +319,12 @@ Result<void> DistortionRenderer::init(const wgpu::BindGroupLayout& frameLayout, 
         desc.usage = wgpu::BufferUsage::Vertex | wgpu::BufferUsage::CopyDst;
         desc.size = (positions.size() * sizeof(float) + 3u) & ~std::uint64_t{3};
         im.vertices = device.CreateBuffer(&desc);
-        im.context.queue().WriteBuffer(im.vertices, 0, positions.data(), positions.size() * sizeof(float));
+        gpu::writeBuffer(im.context.queue(), im.vertices, 0, positions.data(), positions.size() * sizeof(float));
         desc.label = "distortion-hull-indices";
         desc.usage = wgpu::BufferUsage::Index | wgpu::BufferUsage::CopyDst;
         desc.size = ico.indices.size() * sizeof(std::uint32_t);
         im.indices = device.CreateBuffer(&desc);
-        im.context.queue().WriteBuffer(im.indices, 0, ico.indices.data(), desc.size);
+        gpu::writeBuffer(im.context.queue(), im.indices, 0, ico.indices.data(), desc.size);
     }
 
     {
@@ -466,7 +467,7 @@ bool DistortionRenderer::encode(wgpu::CommandEncoder& encoder, const world::Dist
             im.ordered[legacyCount + extCount++] = frame.proxies[i];
         }
     }
-    queue.WriteBuffer(im.proxies, 0, im.ordered.data(), sizeof(world::DistortionProxy) * count);
+    gpu::writeBuffer(queue, im.proxies, 0, im.ordered.data(), sizeof(world::DistortionProxy) * count);
     const float w = static_cast<float>(targets.width);
     const float h = static_cast<float>(targets.height);
     DfParams params{};
@@ -476,7 +477,7 @@ bool DistortionRenderer::encode(wgpu::CommandEncoder& encoder, const world::Dist
     params.copyRect = glm::vec4((static_cast<float>(rects.copy.x) + 0.5f) / w, (static_cast<float>(rects.copy.y) + 0.5f) / h,
                                 (static_cast<float>(rects.copy.z) - 0.5f) / w, (static_cast<float>(rects.copy.w) - 0.5f) / h);
     params.misc = glm::vec4(kMaxOffsetUv, im.meshScale, 0.0f, 0.0f);
-    queue.WriteBuffer(im.params, 0, &params, sizeof(params));
+    gpu::writeBuffer(queue, im.params, 0, &params, sizeof(params));
 
     const wgpu::TextureUsage targetUsage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding;
     const gpu::TransientTexture offset =

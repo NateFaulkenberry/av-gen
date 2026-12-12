@@ -1,4 +1,5 @@
 #include "rendering/spline_buffers.hpp"
+#include "gpu/frame_input_hash.hpp"
 
 #include "core/log.hpp"
 #include "gpu/context.hpp"
@@ -38,7 +39,7 @@ SplineBuffers::SplineBuffers(gpu::Context& context) : context_(context) {
     desc.usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst;
     desc.size = kBufferSize;
     buffer_ = context_.device().CreateBuffer(&desc);
-    context_.queue().WriteBuffer(buffer_, 0, &header_, sizeof(header_));
+    gpu::writeBuffer(context_.queue(), buffer_, 0, &header_, sizeof(header_));
 }
 
 bool SplineBuffers::update(const spatial::SplineSet& splines) {
@@ -70,7 +71,7 @@ bool SplineBuffers::update(const spatial::SplineSet& splines) {
     }
     std::memcpy(bytes.data(), &header_, sizeof(header_));
     count_ = static_cast<std::uint32_t>(count);
-    context_.queue().WriteBuffer(buffer_, 0, bytes.data(), bytes.size());
+    gpu::writeBuffer(context_.queue(), buffer_, 0, bytes.data(), bytes.size());
     ++uploads_;
     return true;
 }

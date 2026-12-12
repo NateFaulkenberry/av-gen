@@ -1,5 +1,6 @@
 #include "rendering/shell_renderer.hpp"
 #include "gpu/resource_stats.hpp"
+#include "gpu/frame_input_hash.hpp"
 
 #include "gpu/context.hpp"
 #include "gpu/shader_library.hpp"
@@ -316,13 +317,13 @@ void ShellRenderer::createResources() {
         vb.size = data.vertices.size() * sizeof(scene::Vertex);
         vb.usage = wgpu::BufferUsage::Vertex | wgpu::BufferUsage::CopyDst;
         mesh.vertices = device.CreateBuffer(&vb);
-        context_->queue().WriteBuffer(mesh.vertices, 0, data.vertices.data(), vb.size);
+        gpu::writeBuffer(context_->queue(), mesh.vertices, 0, data.vertices.data(), vb.size);
         wgpu::BufferDescriptor ib{};
         ib.label = "shell-mesh-indices";
         ib.size = data.indices.size() * sizeof(std::uint32_t);
         ib.usage = wgpu::BufferUsage::Index | wgpu::BufferUsage::CopyDst;
         mesh.indices = device.CreateBuffer(&ib);
-        context_->queue().WriteBuffer(mesh.indices, 0, data.indices.data(), ib.size);
+        gpu::writeBuffer(context_->queue(), mesh.indices, 0, data.indices.data(), ib.size);
         mesh.indexCount = static_cast<std::uint32_t>(data.indices.size());
     }
 }
@@ -343,15 +344,15 @@ void ShellRenderer::draw(wgpu::RenderPassEncoder& pass, const wgpu::BindGroup& f
     const auto count = static_cast<std::uint32_t>(std::min<std::size_t>(frame.instances.size(), world::kMaxShells));
     const auto extra = static_cast<std::uint32_t>(std::min<std::size_t>(frame.extra.size(), world::kMaxShellExtra));
     // Queued ahead of the submit this pass belongs to, so the draws below read this frame's shells.
-    context_->queue().WriteBuffer(records_, 0, frame.instances.data(),
+    gpu::writeBuffer(context_->queue(), records_, 0, frame.instances.data(),
                                   static_cast<std::size_t>(count) * sizeof(world::ShellInstance));
     if (extra > 0) {
-        context_->queue().WriteBuffer(extra_, 0, frame.extra.data(), static_cast<std::size_t>(extra) * sizeof(glm::vec4));
+        gpu::writeBuffer(context_->queue(), extra_, 0, frame.extra.data(), static_cast<std::size_t>(extra) * sizeof(glm::vec4));
     }
     const float depthFlag = linearDepthThisFrame ? 1.0f : 0.0f;
     if (depthFlag != lastInfo_) {
         const glm::vec4 info(depthFlag, 0.0f, 0.0f, 0.0f);
-        context_->queue().WriteBuffer(info_, 0, &info, sizeof(info));
+        gpu::writeBuffer(context_->queue(), info_, 0, &info, sizeof(info));
         lastInfo_ = depthFlag;
     }
     pass.SetBindGroup(0, frameGroup);

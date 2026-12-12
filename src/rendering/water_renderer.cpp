@@ -1,5 +1,6 @@
 #include "rendering/water_renderer.hpp"
 #include "gpu/resource_stats.hpp"
+#include "gpu/frame_input_hash.hpp"
 
 #include "core/log.hpp"
 
@@ -496,7 +497,7 @@ void WaterRenderer::upload(const wgpu::Queue& queue, const std::vector<WaterUnif
         streaks_[i] = materials[i].streakA.x > 0.0f; // ADR-1643
         mirror_[i] = materials[i].mirror.x > 0.0f;   // ADR-1650
     }
-    queue.WriteBuffer(uniforms_, 0, staging_.data(), static_cast<std::size_t>(uploaded_) * kStride);
+    gpu::writeBuffer(queue, uniforms_, 0, staging_.data(), static_cast<std::size_t>(uploaded_) * kStride);
 }
 
 void WaterRenderer::setSceneColor(const wgpu::TextureView& view) {

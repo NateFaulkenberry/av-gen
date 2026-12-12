@@ -1,4 +1,5 @@
 #include "rendering/ecosystem_renderer.hpp"
+#include "gpu/frame_input_hash.hpp"
 
 #include "gpu/context.hpp"
 #include "gpu/frame_timeline.hpp"
@@ -350,10 +351,10 @@ void EcosystemRenderer::syncLayer(std::size_t index, const scene::Scene& scene, 
             g.uniforms = makeBuffer("ecosystem-layer", sizeof(LayerUniformGpu), wgpu::BufferUsage::Uniform);
         }
         if (!rows.empty()) {
-            context_->queue().WriteBuffer(g.hosts, 0, rows.data(), rows.size() * sizeof(HostGpu));
+            gpu::writeBuffer(context_->queue(), g.hosts, 0, rows.data(), rows.size() * sizeof(HostGpu));
         }
         if (!pts.empty()) {
-            context_->queue().WriteBuffer(g.points, 0, pts.data(), pts.size() * sizeof(scene::EmitterPoint));
+            gpu::writeBuffer(context_->queue(), g.points, 0, pts.data(), pts.size() * sizeof(scene::EmitterPoint));
         }
         std::array<wgpu::BindGroupEntry, 4> e{};
         e[0].binding = 0;
@@ -468,7 +469,7 @@ void EcosystemRenderer::encode(const EnvironmentFrame& f) {
     frame.size = glm::vec4(static_cast<float>(width), static_cast<float>(height), 1.0f / static_cast<float>(width),
                            1.0f / static_cast<float>(height));
     frame.misc = glm::vec4(static_cast<float>(time), eco.spriteRadius, static_cast<float>(maxSprites_), kFixedPoint);
-    context_->queue().WriteBuffer(frameBuffer_, 0, &frame, sizeof(frame));
+    gpu::writeBuffer(context_->queue(), frameBuffer_, 0, &frame, sizeof(frame));
     encoder.ClearBuffer(accum_, 0, accum_.GetSize());
     encoder.ClearBuffer(counters_, 0, 16);
 
@@ -540,7 +541,7 @@ void EcosystemRenderer::encode(const EnvironmentFrame& f) {
             continue;
         }
         const auto drawn = static_cast<std::uint32_t>(hostScratch_.size());
-        context_->queue().WriteBuffer(g.hostList, 0, hostScratch_.data(), drawn * sizeof(std::uint32_t));
+        gpu::writeBuffer(context_->queue(), g.hostList, 0, hostScratch_.data(), drawn * sizeof(std::uint32_t));
         LayerUniformGpu u{};
         u.color = glm::vec4(layer.color, layer.intensity);
         u.excited = glm::vec4(layer.excitedColor, layer.excitedIntensity);
@@ -555,7 +556,7 @@ void EcosystemRenderer::encode(const EnvironmentFrame& f) {
         u.optics = glm::vec4(layer.iridescence, layer.iridescenceScale, layer.iridescenceSpeed, layer.bob);
         u.motion = glm::vec4(layer.bobRate, layer.mirror, layer.mirrorLevel, layer.mirrorStretch);
         u.mirror2 = glm::vec4(layer.mirrorSlope.x, layer.mirrorSlope.y, layer.mirrorSoftness, 0.0f);
-        context_->queue().WriteBuffer(g.uniforms, 0, &u, sizeof(u));
+        gpu::writeBuffer(context_->queue(), g.uniforms, 0, &u, sizeof(u));
         cp.SetBindGroup(2, g.group);
         const std::uint32_t wx = (g.pointCount + 63u) / 64u;
         const std::uint32_t wy = std::min<std::uint32_t>(drawn, 65535u);

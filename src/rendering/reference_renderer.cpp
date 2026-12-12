@@ -1,5 +1,6 @@
 #include "rendering/reference_renderer.hpp"
 #include "gpu/resource_stats.hpp"
+#include "gpu/frame_input_hash.hpp"
 
 #include "core/log.hpp"
 #include "gpu/readback.hpp"
@@ -226,14 +227,14 @@ Result<gpu::Image8> ReferenceRenderer::renderToImage(const scene::Scene& scene, 
         vdesc.size = mesh.vertices.size() * sizeof(scene::Vertex);
         vdesc.usage = wgpu::BufferUsage::Vertex | wgpu::BufferUsage::CopyDst;
         wgpu::Buffer vertices = device.CreateBuffer(&vdesc);
-        device.GetQueue().WriteBuffer(vertices, 0, mesh.vertices.data(), vdesc.size);
+        gpu::writeBuffer(device.GetQueue(), vertices, 0, mesh.vertices.data(), vdesc.size);
 
         wgpu::BufferDescriptor idesc{};
         idesc.label = "reference-indices";
         idesc.size = mesh.indices.size() * sizeof(std::uint32_t);
         idesc.usage = wgpu::BufferUsage::Index | wgpu::BufferUsage::CopyDst;
         wgpu::Buffer indices = device.CreateBuffer(&idesc);
-        device.GetQueue().WriteBuffer(indices, 0, mesh.indices.data(), idesc.size);
+        gpu::writeBuffer(device.GetQueue(), indices, 0, mesh.indices.data(), idesc.size);
 
         impl_->scratch.push_back(vertices);
         impl_->scratch.push_back(indices);
@@ -242,7 +243,7 @@ Result<gpu::Image8> ReferenceRenderer::renderToImage(const scene::Scene& scene, 
         ++counts_.drawn;
     }
     if (!draws.empty()) {
-        device.GetQueue().WriteBuffer(impl_->uniforms, 0, impl_->staging.data(),
+        gpu::writeBuffer(device.GetQueue(), impl_->uniforms, 0, impl_->staging.data(),
                                       static_cast<std::uint64_t>(draws.size()) * kStride);
     }
 

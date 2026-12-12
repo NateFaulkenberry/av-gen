@@ -1,5 +1,6 @@
 #include "rendering/shadow_mask_renderer.hpp"
 #include "gpu/resource_stats.hpp"
+#include "gpu/frame_input_hash.hpp"
 
 #include "core/log.hpp"
 #include "gpu/context.hpp"
@@ -242,7 +243,7 @@ void ShadowMaskRenderer::update(std::uint32_t width, std::uint32_t height, const
     // filter is not what half resolution costs here.
     const std::uint32_t taps = std::clamp(quality.shadowPcfTaps, 1u, 32u);
     u.params = glm::vec4(static_cast<float>(lights), static_cast<float>(taps), 0.0f, 0.0f);
-    im.context.queue().WriteBuffer(im.uniforms, 0, &u, sizeof(u));
+    gpu::writeBuffer(im.context.queue(), im.uniforms, 0, &u, sizeof(u));
 
     im.encodeThisFrame = true;
     im.activeThisFrame = shadingWantsMask;

@@ -1,4 +1,5 @@
 #include "rendering/shadow_renderer.hpp"
+#include "gpu/frame_input_hash.hpp"
 
 #include "rendering/light_data.hpp"
 
@@ -351,7 +352,7 @@ void ShadowRenderer::upload(const void* frameUniforms, std::uint64_t frameUnifor
         return;
     }
     const auto& queue = im.context.queue();
-    queue.WriteBuffer(im.uniforms, 0, &im.block, sizeof(im.block));
+    gpu::writeBuffer(queue, im.uniforms, 0, &im.block, sizeof(im.block));
     if (frameUniforms == nullptr || frameUniformSize != im.frameUniformSize) {
         return;
     }
@@ -386,7 +387,7 @@ void ShadowRenderer::upload(const void* frameUniforms, std::uint64_t frameUnifor
         // Gate C 2: the portal clip plane (the frame block's last vec4) is for the camera: rock behind a portal's
         // exit still casts its shadows
         std::memset(copy.data() + copy.size() - sizeof(glm::vec4), 0, sizeof(glm::vec4));
-        queue.WriteBuffer(im.viewUniforms[v], 0, copy.data(), copy.size());
+        gpu::writeBuffer(queue, im.viewUniforms[v], 0, copy.data(), copy.size());
     }
 }
 

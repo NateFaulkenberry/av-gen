@@ -1,5 +1,6 @@
 #include "rendering/environment.hpp"
 #include "gpu/resource_stats.hpp"
+#include "gpu/frame_input_hash.hpp"
 
 #include "core/log.hpp"
 #include "gpu/context.hpp"
@@ -179,7 +180,7 @@ void EnvironmentProcessor::runPass(wgpu::CommandEncoder& encoder, const wgpu::Re
                                    const wgpu::TextureView& target, const wgpu::BindGroup& bindGroup,
                                    const EnvUniforms& uniforms, std::uint32_t slot) {
     const std::uint32_t offset = slot * kUniformStride;
-    context_.queue().WriteBuffer(uniforms_, offset, &uniforms, sizeof(uniforms));
+    gpu::writeBuffer(context_.queue(), uniforms_, offset, &uniforms, sizeof(uniforms));
     wgpu::RenderPassColorAttachment color{};
     color.view = target;
     color.loadOp = wgpu::LoadOp::Clear;

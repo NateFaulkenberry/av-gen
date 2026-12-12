@@ -1,5 +1,6 @@
 #include "rendering/scene_renderer.hpp"
 #include "rendering/lit_features.hpp"
+#include "gpu/frame_input_hash.hpp"
 
 #include "gpu/pipeline_compile.hpp"
 #include "gpu/resource_stats.hpp"
@@ -2857,13 +2858,13 @@ void SceneRenderer::uploadMeshes(const scene::Scene& scene) {
         // ADR-1862: Storage too, so the mesh wire reads a mesh's triangles where the lit pass does (no copy).
         vdesc.usage = wgpu::BufferUsage::Vertex | wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst;
         gpuMesh.vertices = context_.device().CreateBuffer(&vdesc);
-        context_.queue().WriteBuffer(gpuMesh.vertices, 0, mesh.vertices.data(), vdesc.size);
+        gpu::writeBuffer(context_.queue(), gpuMesh.vertices, 0, mesh.vertices.data(), vdesc.size);
         wgpu::BufferDescriptor idesc{};
         idesc.label = "mesh-indices";
         idesc.size = mesh.indices.size() * sizeof(std::uint32_t);
         idesc.usage = wgpu::BufferUsage::Index | wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst;
         gpuMesh.indices = context_.device().CreateBuffer(&idesc);
-        context_.queue().WriteBuffer(gpuMesh.indices, 0, mesh.indices.data(), idesc.size);
+        gpu::writeBuffer(context_.queue(), gpuMesh.indices, 0, mesh.indices.data(), idesc.size);
         gpuMesh.indexCount = static_cast<std::uint32_t>(mesh.indices.size());
         if (mesh.skinned()) { // ADR-086
             wgpu::BufferDescriptor sdesc{};
@@ -2871,7 +2872,7 @@ void SceneRenderer::uploadMeshes(const scene::Scene& scene) {
             sdesc.size = mesh.skin.size() * sizeof(scene::SkinInfluence);
             sdesc.usage = wgpu::BufferUsage::Vertex | wgpu::BufferUsage::CopyDst;
             gpuMesh.skin = context_.device().CreateBuffer(&sdesc);
-            context_.queue().WriteBuffer(gpuMesh.skin, 0, mesh.skin.data(), sdesc.size);
+            gpu::writeBuffer(context_.queue(), gpuMesh.skin, 0, mesh.skin.data(), sdesc.size);
         }
         meshes_.push_back(std::move(gpuMesh));
     }
@@ -2898,13 +2899,13 @@ void SceneRenderer::uploadMeshes(const scene::Scene& scene) {
             vdesc.size = level.mesh.vertices.size() * sizeof(scene::Vertex);
             vdesc.usage = wgpu::BufferUsage::Vertex | wgpu::BufferUsage::CopyDst;
             rung.vertices = context_.device().CreateBuffer(&vdesc);
-            context_.queue().WriteBuffer(rung.vertices, 0, level.mesh.vertices.data(), vdesc.size);
+            gpu::writeBuffer(context_.queue(), rung.vertices, 0, level.mesh.vertices.data(), vdesc.size);
             wgpu::BufferDescriptor idesc{};
             idesc.label = "mesh-lod-indices";
             idesc.size = level.mesh.indices.size() * sizeof(std::uint32_t);
             idesc.usage = wgpu::BufferUsage::Index | wgpu::BufferUsage::CopyDst;
             rung.indices = context_.device().CreateBuffer(&idesc);
-            context_.queue().WriteBuffer(rung.indices, 0, level.mesh.indices.data(), idesc.size);
+            gpu::writeBuffer(context_.queue(), rung.indices, 0, level.mesh.indices.data(), idesc.size);
             rung.indexCount = static_cast<std::uint32_t>(level.mesh.indices.size());
             out.levels.push_back(std::move(rung));
             out.rungs.push_back(LodRung{level.surfaceArea, level.triangles, level.error});
@@ -3179,7 +3180,7 @@ void SceneRenderer::updateLights(wgpu::CommandEncoder& encoder, const scene::Sce
         lightStaging_[i] = packLight(*lightOrder_[i], shadowView, cascaded, cube);
     }
     if (total > 0) {
-        context_.queue().WriteBuffer(lightBuffer_, 0, lightStaging_.data(),
+        gpu::writeBuffer(context_.queue(), lightBuffer_, 0, lightStaging_.data(),
                                      static_cast<std::size_t>(total) * sizeof(GpuLight));
     }
 
@@ -3213,7 +3214,7 @@ void SceneRenderer::updateLights(wgpu::CommandEncoder& encoder, const scene::Sce
             params.peaks[local / 4][local % 4] = lightPeak(light);
         }
     }
-    context_.queue().WriteBuffer(clusterParams_, 0, &params, sizeof(params));
+    gpu::writeBuffer(context_.queue(), clusterParams_, 0, &params, sizeof(params));
     // ADR-114: the grid's occupancy, from the same inputs the compute pass is about to be given.
     // Reading the cluster buffer back instead would stall the frame being measured, which is the
     // one frame a performance run must not stall -- so this is a CPU replica of the pass, using
@@ -3437,6 +3438,10 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
     // itself also writes the frame origin, and every later pass's cost is the interval from the
     // previous pass's end to its own.
     timeline_->beginFrame();
+    if (gpu::frameinput::enabled()) {
+        static std::uint64_t renderCalls = 0; // one diagnostic line per render call (AVGEN_FRAME_INPUT_HASH)
+        gpu::frameinput::beginFrame(renderCalls++);
+    }
     const bool sceneChanged = temporalScene_ != &scene || temporalSceneIdentity_ != scene.identity;
     if (sceneChanged) {
         resetTemporalHistory();
@@ -3511,7 +3516,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         const auto count = static_cast<std::uint32_t>(
             std::min<std::size_t>(scene.entityFx.records.size(), world::kMaxEntityFxRecords));
         ensureEntityFxCapacity(count);
-        context_.queue().WriteBuffer(entityFxBuffer_, 0, scene.entityFx.records.data(),
+        gpu::writeBuffer(context_.queue(), entityFxBuffer_, 0, scene.entityFx.records.data(),
                                      static_cast<std::size_t>(count) * sizeof(world::EntityFxRecord));
     }
     uploadTextures(scene);
@@ -4110,7 +4115,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         stats_.comets = 0;
         stats_.auroras = 0;
     }
-    queue.WriteBuffer(frameUniforms_, 0, &frame, sizeof(frame));
+    gpu::writeBuffer(queue, frameUniforms_, 0, &frame, sizeof(frame));
     // Each shadow view is the same block with its own light-space matrix, so the depth-only passes
     // reuse the ordinary vertex shaders (ADR-034).
     shadows_->upload(&frame, sizeof(frame));
@@ -4700,7 +4705,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         previousDiagnosticObject_.reset();
     }
     if (objectIndex > 0) {
-        queue.WriteBuffer(objectUniforms_, 0, objectStaging_.data(),
+        gpu::writeBuffer(queue, objectUniforms_, 0, objectStaging_.data(),
                           static_cast<std::size_t>(objectIndex) * kObjectStride);
     }
     std::stable_sort(blended.begin(), blended.end(),
@@ -4725,7 +4730,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                                                                                                              : 0.0f;
     tonemap.upscale[1] = postOf(scene).upscaleSharpness; // ADR-1613: a post parameter
     tonemap.upscale[2] = postOf(scene).dither;           // ADR-1977
-    queue.WriteBuffer(tonemapUniforms_, 0, &tonemap, sizeof(tonemap));
+    gpu::writeBuffer(queue, tonemapUniforms_, 0, &tonemap, sizeof(tonemap));
 
     stats_.drawCalls = 0;
     stats_.waterBlendedCopyDraws = 0; // ADR-2022
@@ -5542,7 +5547,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             // Gate A's shard storm round the opening, and at a world scale of 0.4 it reached far out of the wall)
             const float margin = std::max(1.0f, 0.3f * scene.corruption.width);
             const float params[4] = {scene.portal.crossed ? 1.0f : 0.0f, 1.0f, margin, 0.0f};
-            context_.queue().WriteBuffer(portalParams_, 0, params, sizeof(params));
+            gpu::writeBuffer(context_.queue(), portalParams_, 0, params, sizeof(params));
             std::array<wgpu::BindGroupEntry, 3> be{};
             be[0].binding = 0;
             be[0].textureView = (portalSource_ != nullptr ? portalSource_ : portalRenderer_.get())->sceneHdrTexture().CreateView();
@@ -6284,7 +6289,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             }
         }
         aux.depth = glm::vec4(diagnosticFrame_.nearPlane, diagnosticFrame_.farPlane, selectedId, 0.0f);
-        queue.WriteBuffer(auxDebugUniforms_, 0, &aux, sizeof(aux));
+        gpu::writeBuffer(queue, auxDebugUniforms_, 0, &aux, sizeof(aux));
         wgpu::RenderPassColorAttachment colour{};
         colour.view = target.view;
         colour.loadOp = wgpu::LoadOp::Clear;

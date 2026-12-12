@@ -1,4 +1,5 @@
 #include "rendering/volume_renderer.hpp"
+#include "gpu/frame_input_hash.hpp"
 
 #include "gpu/pipeline_compile.hpp"
 #include "gpu/resource_stats.hpp"
@@ -139,7 +140,7 @@ Result<void> VolumeRenderer::init(wgpu::TextureFormat colorFormat, wgpu::Texture
         desc.size = FieldUniforms::kBufferSize;
         im.fieldBlock = device.CreateBuffer(&desc);
         const FieldBlock zero{};
-        im.context.queue().WriteBuffer(im.fieldBlock, 0, &zero, sizeof(zero));
+        gpu::writeBuffer(im.context.queue(), im.fieldBlock, 0, &zero, sizeof(zero));
     }
     im.particleGlow = std::move(particleGlow);
     if (!im.particleGlow) {
@@ -149,7 +150,7 @@ Result<void> VolumeRenderer::init(wgpu::TextureFormat colorFormat, wgpu::Texture
         desc.size = kParticleGlowBytes;
         im.particleGlow = device.CreateBuffer(&desc);
         const std::array<float, kParticleGlowBytes / sizeof(float)> zero{};
-        im.context.queue().WriteBuffer(im.particleGlow, 0, zero.data(), kParticleGlowBytes);
+        gpu::writeBuffer(im.context.queue(), im.particleGlow, 0, zero.data(), kParticleGlowBytes);
     }
     {
         wgpu::BufferDescriptor desc{};
@@ -523,7 +524,7 @@ void VolumeRenderer::update(const scene::Scene& scene, const FrameTime& time, st
             }
         }
     }
-    im.context.queue().WriteBuffer(im.uniforms, 0, &u, sizeof(u));
+    gpu::writeBuffer(im.context.queue(), im.uniforms, 0, &u, sizeof(u));
 
     im.activeThisFrame = true;
     im.marchThisFrame = march;

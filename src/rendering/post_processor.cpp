@@ -1,5 +1,6 @@
 #include "rendering/post_processor.hpp"
 #include "gpu/resource_stats.hpp"
+#include "gpu/frame_input_hash.hpp"
 
 #include "core/log.hpp"
 #include "gpu/context.hpp"
@@ -315,7 +316,7 @@ void PostProcessor::runPass(wgpu::CommandEncoder& encoder, const wgpu::RenderPip
                             const wgpu::TextureView& target, const PassTextures& textures, const Uniforms& uniforms) {
     const std::uint32_t offset = (slot_ % kMaxSlots) * kSlotStride;
     ++slot_;
-    context_.queue().WriteBuffer(uniforms_, offset, &uniforms, sizeof(uniforms));
+    gpu::writeBuffer(context_.queue(), uniforms_, offset, &uniforms, sizeof(uniforms));
     std::array<wgpu::BindGroupEntry, 8> entries{};
     entries[0].binding = 0;
     entries[0].buffer = uniforms_;

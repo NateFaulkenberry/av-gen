@@ -1,4 +1,5 @@
 #include "rendering/cloud_renderer.hpp"
+#include "gpu/frame_input_hash.hpp"
 
 #include "core/log.hpp"
 #include "gpu/context.hpp"
@@ -636,7 +637,7 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
         bd.size = rows.size() * sizeof(LobeGpu);
         bd.usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst;
         lobes_ = device.CreateBuffer(&bd);
-        context_->queue().WriteBuffer(lobes_, 0, rows.data(), rows.size() * sizeof(LobeGpu));
+        gpu::writeBuffer(context_->queue(), lobes_, 0, rows.data(), rows.size() * sizeof(LobeGpu));
         // ADR-2123: the bodies are binned first, as without mist; the halos fill the room left in each cell
         bins_cpu_ = binCloudLobes(c.lobes, bobReach, mistGrow);
         if (bins_cpu_.truncated > 0) {
@@ -674,7 +675,7 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
         bd.label = "clouds-bins";
         bd.size = words.size() * sizeof(std::uint32_t);
         bins_ = device.CreateBuffer(&bd);
-        context_->queue().WriteBuffer(bins_, 0, words.data(), words.size() * sizeof(std::uint32_t));
+        gpu::writeBuffer(context_->queue(), bins_, 0, words.data(), words.size() * sizeof(std::uint32_t));
         lobesKey_ = key;
         lobeCount_ = static_cast<std::uint32_t>(c.lobes.size() + c.farLobes.size());
         heroYLo_ = bins_cpu_.yLo;
@@ -838,7 +839,7 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
             u.vx5 = glm::vec4(v.column, v.columnDensity, 6.283185307f / std::max(v.columnPitch, 1.0f), v.wind);
         }
     }
-    context_->queue().WriteBuffer(uniforms_, 0, &u, sizeof(u));
+    gpu::writeBuffer(context_->queue(), uniforms_, 0, &u, sizeof(u));
     // ADR-2380: what this march depends on -- the uniforms (less the per-frame jitter and history weight, and last
     // frame's camera; the drift's clock is in them, so a playing frame always marches), this frame's camera and the
     // march's size. When it matches the last march and that march has converged (kAmortizeSettle frames of the

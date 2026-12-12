@@ -1,4 +1,5 @@
 #include "rendering/particle_renderer.hpp"
+#include "gpu/frame_input_hash.hpp"
 
 #include "gpu/pipeline_compile.hpp"
 #include "gpu/resource_stats.hpp"
@@ -96,7 +97,7 @@ Result<void> ParticleRenderer::init(wgpu::Buffer fieldBlock, wgpu::Buffer spline
         desc.size = SplineBuffers::kBufferSize;
         splineTable_ = device.CreateBuffer(&desc);
         const SplineInfoGpu zero{};
-        context_.queue().WriteBuffer(splineTable_, 0, &zero, sizeof(zero));
+        gpu::writeBuffer(context_.queue(), splineTable_, 0, &zero, sizeof(zero));
     }
     if (!fieldBlock_) {
         wgpu::BufferDescriptor desc{};
@@ -105,7 +106,7 @@ Result<void> ParticleRenderer::init(wgpu::Buffer fieldBlock, wgpu::Buffer spline
         desc.size = FieldUniforms::kBufferSize;
         fieldBlock_ = device.CreateBuffer(&desc);
         const FieldBlock zero{};
-        context_.queue().WriteBuffer(fieldBlock_, 0, &zero, sizeof(zero));
+        gpu::writeBuffer(context_.queue(), fieldBlock_, 0, &zero, sizeof(zero));
     }
     {
         wgpu::BufferDescriptor desc{};
@@ -114,7 +115,7 @@ Result<void> ParticleRenderer::init(wgpu::Buffer fieldBlock, wgpu::Buffer spline
         desc.size = kGlowBufferSize;
         glowBuffer_ = device.CreateBuffer(&desc);
         const std::array<float, kMaxGlowSystems * 8> zero{};
-        context_.queue().WriteBuffer(glowBuffer_, 0, zero.data(), kGlowBufferSize);
+        gpu::writeBuffer(context_.queue(), glowBuffer_, 0, zero.data(), kGlowBufferSize);
     }
     {
         // "Nothing in front": the same value the linear-depth pass clears to, so a frame with no
@@ -762,7 +763,7 @@ void ParticleRenderer::encodeDensity(wgpu::CommandEncoder& encoder, Pool& pool, 
     u.boundsMin = glm::vec4(d.boundsMin, 0.0f);
     u.boundsMax = glm::vec4(d.boundsMax, std::max(density.weight, 0.0f));
     u.counts = glm::uvec4(pool.capacity, res, 0u, 0u);
-    context_.queue().WriteBuffer(d.params, 0, &u, sizeof(u));
+    gpu::writeBuffer(context_.queue(), d.params, 0, &u, sizeof(u));
     encoder.ClearBuffer(d.grid, 0, static_cast<std::uint64_t>(res) * res * res * 4);
     wgpu::ComputePassDescriptor cdesc{};
     cdesc.label = "particles-density";
@@ -836,13 +837,13 @@ void ParticleRenderer::resetPool(Pool& pool) {
     for (std::uint32_t i = 0; i < pool.capacity; ++i) {
         dead[i] = i;
     }
-    context_.queue().WriteBuffer(pool.deadList, 0, dead.data(), dead.size() * 4);
+    gpu::writeBuffer(context_.queue(), pool.deadList, 0, dead.data(), dead.size() * 4);
     // deadCount, aliveCount, pad, pad, then the two indirect draws with no instances.
     const std::uint32_t counters[12] = {pool.capacity, 0, 0, 0, 6, 0, 0, 0, pool.historyPoints * 6, 0, 0, 0};
-    context_.queue().WriteBuffer(pool.counters, 0, counters, sizeof(counters));
+    gpu::writeBuffer(context_.queue(), pool.counters, 0, counters, sizeof(counters));
     std::vector<std::uint8_t> zeros(static_cast<std::size_t>(pool.capacity) * kParticleStride, 0);
-    context_.queue().WriteBuffer(pool.particles, 0, zeros.data(), zeros.size());
-    context_.queue().WriteBuffer(pool.scratch, 0, zeros.data(),
+    gpu::writeBuffer(context_.queue(), pool.particles, 0, zeros.data(), zeros.size());
+    gpu::writeBuffer(context_.queue(), pool.scratch, 0, zeros.data(),
                                  (static_cast<std::size_t>(pool.capacity) + pool.blocks) * 4);
     if (pool.historyPoints > 0) {
         // A ring full of the origin would draw ribbons from (0,0,0) on the first frame; zeroing
@@ -850,7 +851,7 @@ void ParticleRenderer::resetPool(Pool& pool) {
         std::vector<std::uint8_t> history(static_cast<std::size_t>(pool.capacity) * pool.historyPoints *
                                               scene::kTrailBytesPerPoint,
                                           0);
-        context_.queue().WriteBuffer(pool.history, 0, history.data(), history.size());
+        gpu::writeBuffer(context_.queue(), pool.history, 0, history.data(), history.size());
     }
     pool.latentPrevValid = false; // ADR-1140: a reset is not a coherence drop
     pool.heatFrontStart = -1.0;   // ADR-1148
@@ -943,7 +944,7 @@ void ParticleRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scene&
     // stops glowing must not leave its last aggregate behind, so the table is cleared every frame.
     {
         const std::array<float, kMaxGlowSystems * 8> zero{};
-        context_.queue().WriteBuffer(glowBuffer_, 0, zero.data(), kGlowBufferSize);
+        gpu::writeBuffer(context_.queue(), glowBuffer_, 0, zero.data(), kGlowBufferSize);
     }
     std::uint32_t glowSlot = 0;
     for (std::size_t i = 0; i < scene.particles.size(); ++i) {
@@ -1331,7 +1332,7 @@ void ParticleRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scene&
                 }
                 const std::uint64_t bytes = latentScratch_.size() * kSdfNodeBytes;
                 ensureLatentBuffer(pool, bytes);
-                context_.queue().WriteBuffer(pool.latentNodes, 0, latentScratch_.data(), bytes);
+                gpu::writeBuffer(context_.queue(), pool.latentNodes, 0, latentScratch_.data(), bytes);
                 const glm::mat4 model = object->transform.matrix();
                 const float coherence = std::clamp(sys.latent.coherence, 0.0f, 1.0f);
                 const float previous = pool.latentPrevValid ? pool.latentPrevCoherence : coherence;
@@ -1397,7 +1398,7 @@ void ParticleRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scene&
                 }
             }
         }
-        context_.queue().WriteBuffer(pool.uniforms, 0, &u, sizeof(u));
+        gpu::writeBuffer(context_.queue(), pool.uniforms, 0, &u, sizeof(u));
 
         // Pass order (see particles.wgsl): emit -> [latent] -> simulate -> reduce -> top scan -> scatter.
         // Dispatches in one compute pass are ordered, so each reads the previous one's writes;

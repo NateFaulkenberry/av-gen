@@ -1,4 +1,5 @@
 #include "rendering/volumetric_light_renderer.hpp"
+#include "gpu/frame_input_hash.hpp"
 
 #include "core/log.hpp"
 #include "gpu/context.hpp"
@@ -132,7 +133,7 @@ Result<void> VolumetricLightRenderer::init() {
         d.size = kParticleGlowBytes;
         im.emptyGlow = device.CreateBuffer(&d);
         const std::array<float, kParticleGlowBytes / sizeof(float)> zero{};
-        im.context.queue().WriteBuffer(im.emptyGlow, 0, zero.data(), kParticleGlowBytes);
+        gpu::writeBuffer(im.context.queue(), im.emptyGlow, 0, zero.data(), kParticleGlowBytes);
     }
     if (auto r = im.createPipelines(); !r) {
         return r;
@@ -194,7 +195,7 @@ void VolumetricLightRenderer::update(const scene::Scene& scene, const FrameTime&
         u.lightShadow[i] = glm::vec4(static_cast<float>(packedIndexOf[i]), shadows ? 1.0f : 0.0f, 0.0f, 0.0f);
         shadowed += shadows ? 1u : 0u;
     }
-    im.context.queue().WriteBuffer(im.uniforms, 0, &u, sizeof(u));
+    gpu::writeBuffer(im.context.queue(), im.uniforms, 0, &u, sizeof(u));
 
     im.activeThisFrame = true;
     im.apply.active = true;

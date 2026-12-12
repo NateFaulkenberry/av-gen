@@ -1,4 +1,5 @@
 #include "rendering/astral_renderer.hpp"
+#include "gpu/frame_input_hash.hpp"
 
 #include "core/log.hpp"
 #include "gpu/context.hpp"
@@ -533,7 +534,7 @@ void AstralRenderer::initParticles(const scene::AstralForge& a, double t, const 
     fillFrame(fu, a, s, s, t, t, 0, cam);
     // cs_init seeds every slot, not only the active prefix: a tier that raises the count finds placed matter
     fu.grid1.w = static_cast<float>(config_.particles);
-    context_->queue().WriteBuffer(frameBufs_[0], 0, &fu, sizeof(fu));
+    gpu::writeBuffer(context_->queue(), frameBufs_[0], 0, &fu, sizeof(fu));
     wgpu::CommandEncoder enc = context_->device().CreateCommandEncoder();
     enc.ClearBuffer(grid_, 0, gridBytes_);
     {
@@ -593,7 +594,7 @@ int AstralRenderer::simulateTo(wgpu::CommandEncoder& frameEnc, const scene::Astr
             const astral::State s = conductAt(a, std::max(ts, 0.0)); // the pre-roll before 0 holds the opening state
             FrameU fu{};
             fillFrame(fu, a, s, lastStepState_, ts - 1.0 / kSimRate, ts, step_ + k, cam);
-            ctx.queue().WriteBuffer(frameBufs_[k], 0, &fu, sizeof(fu));
+            gpu::writeBuffer(ctx.queue(), frameBufs_[k], 0, &fu, sizeof(fu));
             lastStepState_ = s;
             // the step, then the density it leaves (the next step's repulsion and, last, the frame's surface)
             {
@@ -706,7 +707,7 @@ void AstralRenderer::encode(const EnvironmentFrame& frame) {
     stats_.arch = static_cast<int>(s.archA);
     FrameU fu{};
     fillFrame(fu, a, s, lastStepState_, t - 1.0 / kSimRate, t, step_, cam);
-    context_->queue().WriteBuffer(renderBuf_, 0, &fu, sizeof(fu));
+    gpu::writeBuffer(context_->queue(), renderBuf_, 0, &fu, sizeof(fu));
     wgpu::CommandEncoder& enc = *frame.encoder;
     {
         wgpu::ComputePassDescriptor d{};
@@ -759,7 +760,7 @@ void AstralRenderer::encode(const EnvironmentFrame& frame) {
     enc.ClearBuffer(accum_, 0, accumBytes_);
     {
         const std::uint32_t a0[4] = {12, 0, 0, 0};
-        context_->queue().WriteBuffer(shardArgs_, 0, a0, sizeof(a0));
+        gpu::writeBuffer(context_->queue(), shardArgs_, 0, a0, sizeof(a0));
     }
     {
         wgpu::ComputePassDescriptor d{};
@@ -787,7 +788,7 @@ void AstralRenderer::encode(const EnvironmentFrame& frame) {
         const float post[24] = {s.exposure, s.bloom, 0.0f, 0.0f, static_cast<float>(step_), 1.0f, 1.0f, 1.6f,
                                 luv.x, luv.y, lvis, rays, fu.atm0.x, fu.atm0.y, fu.atm0.z, s.atmosphere,
                                 rayC.x, rayC.y, rayC.z, 0.12f, static_cast<float>(std::max(lv.rayTaps, 1)), 0.0f, 0.0f, 0.0f};
-        context_->queue().WriteBuffer(postBuf_, 0, post, sizeof(post));
+        gpu::writeBuffer(context_->queue(), postBuf_, 0, post, sizeof(post));
     }
     {
         wgpu::RenderPassColorAttachment ca{};

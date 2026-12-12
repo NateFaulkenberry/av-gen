@@ -456,12 +456,26 @@ TEST_CASE("Create end to end: a show holds the task, the end of the show does no
     CHECK(held->card.canResume);
     CHECK_THAT(r.param("scene/brightness"), WithinAbs(brightBefore, 1e-5));
 
+    // Resume only once the turn that was held has ended and parked the task. The show's end is seen as soon as the
+    // plane pumps it, but the child's first message is still playing its script (its last turn is a few messages
+    // away, and on a loaded machine that is seconds): a Resume before it ends is the "model's turn is still running"
+    // case, which sends nothing new, so the turn finishes with its refused write dropped and the task completes
+    // without ever asking for 1.9. Measured: 1 failure in 40 runs with 24 busy loops on 12 cores; the log showed the
+    // transaction committed after the first message's three turns, with no resumed turn.
+    REQUIRE(r.waitFor([&] {
+        for (const ai::Activity& a : task->activities()) {
+            if (a.kind == ai::ActivityKind::Hold && a.data.is_object() && a.data.value("parked", false)) {
+                return true;
+            }
+        }
+        return false;
+    }));
     REQUIRE(r.plane.resumeCurrentTask());
     REQUIRE(r.until(task, ai::TaskState::Completed));
     // The resumed turn's write reaches the engine through the plane's pump on this thread, and the task's state comes from
     // the child's own stream: they are two channels, so the state can be seen a pump before the value. Wait for the value
     // (pumping, bounded) instead of reading it the instant the state flips; the check itself is unchanged.
-    r.waitFor([&] { return std::abs(r.param("scene/brightness") - 1.9) < 1e-5; }, 10.0);
+    REQUIRE(r.waitFor([&] { return std::abs(r.param("scene/brightness") - 1.9) < 1e-5; }, 10.0));
     CHECK_THAT(r.param("scene/brightness"), WithinAbs(1.9, 1e-5));
     CHECK(r.find(r.thread(), ThreadRowKind::Held) == nullptr);
     // No decision was asked, so none is recorded.
