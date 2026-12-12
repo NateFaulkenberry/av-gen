@@ -129,6 +129,8 @@ struct ProceduralStats {
     // them over every pass (members that share a mesh, a material and adjacent records share a draw).
     std::uint32_t draftCityBatched = 0;
     std::uint32_t draftCityBatchDraws = 0;
+    // ADR-2515: of those, the objects shaded at the ReducedLights tier (the Draft city's lights).
+    std::uint32_t draftCityReducedLights = 0;
     // Fields (ADR-025)
     std::uint32_t effectorObjects = 0;   // objects that ran the effector pass this frame
     std::uint64_t effectorInstances = 0; // records processed by the effector pass this frame
@@ -499,6 +501,10 @@ public:
     // ADR-2510: the Draft city's batch (on by default; `AVGEN_DRAFT_CITY_BATCH_OFF` turns it off for A/B timing). Off,
     // the Draft city draws as ADR-2421 left it. Only ever acts while the Draft city is on.
     void setDraftCityBatch(bool on) { draftCityBatch_ = on; }
+    // ADR-2515: the Draft city's objects shade at the ReducedLights tier (at least; a rung ADR-155 demotes stays Flat).
+    // Set by SceneRenderer with the froxel lists' rank order, so the tier's local-light budget keeps the brightest.
+    // Only ever acts while the Draft city is on.
+    void setDraftCityLights(bool on) { draftCityLights_ = on; }
     void setTimeline(gpu::FrameTimeline* timeline);
     void collectTimings();
 
@@ -580,6 +586,7 @@ private:
     int flatTierFromRung_ = -1; // ADR-155
     bool draftCity_ = false;    // ADR-2421
     bool draftCityBatch_ = true; // ADR-2510
+    bool draftCityLights_ = false; // ADR-2515
 };
 
 } // namespace avgen::rendering

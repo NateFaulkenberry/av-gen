@@ -16,6 +16,10 @@
 // at or under the cap writes exactly the list it always did. Stateless: the same inputs build the
 // same lists, whatever frame came before. `assignClusters` (src/rendering/light_data.cpp) is the
 // CPU reference; `count` stays the stored list length (never above the cap).
+//
+// ADR-2515: `options.x == 1` writes every froxel's list in rank order instead, best first (score descending, the lower
+// index on a tie), so a consumer's "first N" -- a material tier's local-light budget above all -- keeps the brightest.
+// Only the Draft city treatment sets it (live only); every Full and offline frame writes index order, as before.
 
 const MAX_PER_CLUSTER: u32 = 64u;  // = rendering::kMaxLightsPerCluster
 const RANK_FLOOR: f32 = 0.01;      // = rendering::kClusterRankFloor
@@ -28,6 +32,8 @@ struct ClusterParams {
     lights: array<vec4<f32>, 256>,
     // ADR-2219: light n's peak (`rendering::lightPeak`) in peaks[n / 4][n % 4].
     peaks: array<vec4<f32>, 64>,
+    // ADR-2515: x = 1 for rank order (rendering::ClusterOrder::Rank), 0 for index order; yzw unused.
+    options: vec4<u32>,
 };
 
 @group(0) @binding(0) var<uniform> params: ClusterParams;
@@ -98,7 +104,22 @@ fn cs_build(@builtin(global_invocation_id) gid: vec3<u32>) {
             worst = worstSlot(&keepIndex, &keepScore);
         }
     }
-    if (overflowed) {
+    if (params.options.x == 1u) {
+        // ADR-2515: rank order, best first -- (score desc, index asc), the order the survivors were chosen by
+        // (insertion sort, at most MAX_PER_CLUSTER; uniform per dispatch).
+        for (var a = 1u; a < count; a = a + 1u) {
+            let v = keepIndex[a];
+            let sv = keepScore[a];
+            var b = a;
+            while (b > 0u && (keepScore[b - 1u] < sv || (keepScore[b - 1u] == sv && keepIndex[b - 1u] > v))) {
+                keepIndex[b] = keepIndex[b - 1u];
+                keepScore[b] = keepScore[b - 1u];
+                b = b - 1u;
+            }
+            keepIndex[b] = v;
+            keepScore[b] = sv;
+        }
+    } else if (overflowed) {
         // Replacements broke index order; restore it (insertion sort, at most MAX_PER_CLUSTER).
         for (var a = 1u; a < count; a = a + 1u) {
             let v = keepIndex[a];

@@ -196,6 +196,7 @@ struct RenderStats {
     AoStats ao;                 // ADR-034; ground-truth ambient occlusion
     ShadowMaskStats shadowMask; // ADR-087; the half-resolution directional shadow mask
     std::uint32_t clusteredLights = 0; // lights that went through the froxel grid (0 = fallback path)
+    bool clusterRankOrder = false;     // ADR-2515: the froxel lists were written best first (the Draft city's lights)
     // ADR-114. How hard the froxel grid was worked this frame -- only when
     // `SceneRenderer::setClusterStatsEnabled(true)`, because it is a CPU replica of the cluster
     // compute pass and running it inside a measured frame perturbs the wall clock. `haveClusters`
@@ -863,6 +864,10 @@ public:
     // belongs to a diagnostic run and not to a timing one; `RenderStats::haveClusters` records
     // which kind of run a number came from.
     void setClusterStatsEnabled(bool on) { clusterStats_ = on; }
+    // ADR-2515: the Draft city's lights -- froxel lists in rank order and the Draft city's procedurals at the
+    // ReducedLights tier -- whenever the Draft city is on (`QualitySettings::cityDraft`, live only). On by default;
+    // false (or `AVGEN_DRAFT_CITY_LIGHTS_OFF`) leaves the Draft city lit as ADR-2421 left it, for A/B timing.
+    void setDraftCityLights(bool on) { draftCityLights_ = on; }
     [[nodiscard]] bool clusterStatsEnabled() const { return clusterStats_; }
 
     void setPassToggles(const PassToggles& toggles);
@@ -1265,6 +1270,8 @@ private:
     DraftRequest draft_;                                                                  // ADR-2200: Full by default
     PassToggles toggles_;
     bool clusterStats_ = false; // ADR-114
+    bool draftCityLights_ = true; // ADR-2515
+    [[nodiscard]] bool draftCityLightsOn() const;
     // Compute passes this frame's encoding counted for itself (the froxel build). The rest are
     // read off the subsystems in collectFrameTimings(), which runs more than once per frame.
     std::uint32_t clusterDispatches_ = 0;

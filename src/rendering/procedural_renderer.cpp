@@ -3381,6 +3381,7 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
                                  draftShadowCulled));
         if (draftOk) {
             ++stats_.draftCityObjects;
+            stats_.draftCityReducedLights += draftCityLights_ ? 1u : 0u; // ADR-2515 (draftOk implies the Draft city)
             if (fullyCulled) {
                 ++stats_.draftCityCulled;
             } else if (draftLevel > 0 && mesh->indexCount / 3 >= kDraftCityMinTriangles) {
@@ -3690,7 +3691,12 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
             // -- but a hero is by definition large on screen and therefore already at rung 0.
             // `elder-crown` measures ~330 px across in the canonical frame.
             const bool demote = scene::proceduralRungDemoted(flatTierFromRung_, level, object.flatFarRungs); // ADR-1576
-            u.prevInfo.z = demote ? static_cast<float>(MaterialTierFlatValue) : 0.0f;
+            // ADR-2515: the Draft city's lights. A Draft city object shades at least at ReducedLights, whose local-light
+            // budget reads the froxel list best first (SceneRenderer writes it in rank order whenever this is on).
+            const bool cityLights = draftCity_ && draftCityLights_ && draftOk;
+            u.prevInfo.z = demote ? static_cast<float>(MaterialTierFlatValue)
+                                  : (cityLights ? static_cast<float>(static_cast<std::uint8_t>(MaterialTier::ReducedLights))
+                                                : 0.0f);
             std::memcpy(im.deformerStaging.data() + static_cast<std::size_t>(level) * kDeformerSlotStride, &u,
                         sizeof(u));
         }

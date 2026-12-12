@@ -232,3 +232,51 @@ TEST_CASE("the crowded-froxel fixture is exactly what its build.py writes, key l
     CHECK(scene.find("\"name\": \"lantern-", key) == std::string::npos);
     CHECK(scene.find("\"name\": \"stall-", key) == std::string::npos);
 }
+
+TEST_CASE("rank order writes the same lights best first, so a first-N budget keeps the brightest",
+          "[lighting][clusters][adr2515]") {
+    using Candidates = std::vector<std::pair<std::uint32_t, float>>;
+    using rendering::ClusterOrder;
+
+    // Under the cap: every candidate, best first (score descending, the lower index on a tie). Index order is
+    // unchanged and is still the default.
+    const Candidates few = {{2, 0.5f}, {5, 9.0f}, {7, 1.0f}, {9, 1.0f}};
+    CHECK(rendering::selectClusterLights(few, 64, ClusterOrder::Rank) == std::vector<std::uint32_t>{5, 7, 9, 2});
+    CHECK(rendering::selectClusterLights(few, 64) == std::vector<std::uint32_t>{2, 5, 7, 9});
+    CHECK(rendering::selectClusterLights(few, 64, ClusterOrder::Index) == rendering::selectClusterLights(few, 64));
+
+    // Over it: the same survivors as index order (ADR-2219's set), written best first.
+    const Candidates many = {{0, 1.0f}, {1, 5.0f}, {2, 2.0f}, {3, 9.0f}, {4, 0.1f}};
+    CHECK(rendering::selectClusterLights(many, 3, ClusterOrder::Rank) == std::vector<std::uint32_t>{3, 1, 2});
+    auto set = rendering::selectClusterLights(many, 3, ClusterOrder::Rank);
+    std::sort(set.begin(), set.end());
+    CHECK(set == rendering::selectClusterLights(many, 3));
+
+    // The first N of a rank-ordered list are the N best, which is what the ReducedLights tier's budget reads.
+    const auto firstTwo = rendering::selectClusterLights(many, 64, ClusterOrder::Rank);
+    CHECK(std::vector<std::uint32_t>(firstTwo.begin(), firstTwo.begin() + 2) == std::vector<std::uint32_t>{3, 1});
+
+    // A whole grid: each froxel holds the index-order set, permuted best first; with the cap biting and without.
+    const rendering::ClusterGrid grid = smallGrid();
+    std::vector<glm::vec3> positions;
+    std::vector<float> radii;
+    std::vector<float> peaks;
+    for (int n = 0; n < 90; ++n) {
+        const auto f = static_cast<float>(n);
+        positions.emplace_back(std::sin(f * 2.4f) * 6.0f, std::cos(f * 1.7f) * 3.0f, -10.0f - std::fmod(f * 0.61f, 1.0f) * 20.0f);
+        radii.push_back(8.0f + std::fmod(f * 0.37f, 1.0f) * 10.0f);
+        peaks.push_back(1.0f + 97.0f * std::fmod(f * 0.53f, 1.0f));
+    }
+    REQUIRE(rendering::clusterOccupancy(grid, positions, radii).overflowed > 0);
+    const auto byIndex = rendering::assignClusters(grid, positions, radii, peaks);
+    const auto byRank = rendering::assignClusters(grid, positions, radii, peaks, ClusterOrder::Rank);
+    REQUIRE(byRank.size() == byIndex.size());
+    std::size_t reordered = 0;
+    for (std::size_t c = 0; c < byRank.size(); ++c) {
+        auto sorted = byRank[c];
+        std::sort(sorted.begin(), sorted.end());
+        CHECK(sorted == byIndex[c]);
+        reordered += byRank[c] != byIndex[c] ? 1u : 0u;
+    }
+    CHECK(reordered > 0);
+}

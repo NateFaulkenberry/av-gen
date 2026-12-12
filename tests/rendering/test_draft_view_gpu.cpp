@@ -814,6 +814,81 @@ TEST_CASE("Draft's city batch draws what the unbatched Draft city draws, in fewe
     CHECK(ctx->errorCount() == 0);
 }
 
+TEST_CASE("Draft's city lights shade the city at ReducedLights over rank-ordered froxels; the arm and Full leave it as "
+          "it was",
+          "[gpu][renderer][draft][city][adr2515]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    constexpr std::uint32_t W = 192, H = 108;
+    scene::Scene s;
+    s.environment.backgroundColor = {0.0f, 0.0f, 0.0f};
+    s.environment.showSkybox = false;
+    s.camera.position = {0.0f, 1.0f, 0.0f};
+    s.camera.target = {0.0f, 0.0f, -6.0f};
+    s.camera.fovYRadians = 0.87f;
+    s.camera.nearPlane = 0.1f;
+    s.camera.farPlane = 200.0f;
+    const auto mesh = sphereMesh(24, 48);
+    s.procedurals.push_back(sphereAt(mesh, "left", {-1.2f, 0.0f, -6.0f}));
+    s.procedurals.push_back(sphereAt(mesh, "right", {1.2f, 0.0f, -6.0f}));
+    // Twelve coloured local lights about the pair, more than the ReducedLights budget, the brightest last in the buffer
+    // (index order would cap it away; rank order keeps it first).
+    for (int n = 0; n < 12; ++n) {
+        const float a = static_cast<float>(n) / 12.0f * 6.2831853f;
+        scene::PunctualLight l;
+        l.name = "ring" + std::to_string(n);
+        l.type = scene::PunctualLight::Type::Point;
+        l.position = {2.2f * std::cos(a), 1.2f, -6.0f + 2.2f * std::sin(a)};
+        l.color = {0.5f + 0.5f * std::cos(a), 0.5f + 0.5f * std::sin(a), 0.6f};
+        l.intensity = 2.0f + (n == 11 ? 40.0f : 0.0f);
+        l.range = 12.0f;
+        s.addLight(l);
+    }
+    FrameTime t{};
+    t.renderTime = 1.0;
+
+    rendering::SceneRenderer r(*ctx, shaders);
+    REQUIRE(r.init().has_value());
+    auto full = r.renderToImage(s, t, W, H);
+    REQUIRE(full.has_value());
+    CHECK(r.stats().procedural.draftCityReducedLights == 0);
+    CHECK_FALSE(r.stats().clusterRankOrder);
+
+    rendering::DraftRequest draft;
+    draft.mode = rendering::ViewMode::Draft;
+    CHECK(r.setDraft(draft).empty());
+    // the arm off: the Draft city lit as ADR-2421 left it
+    r.setDraftCityLights(false);
+    auto plain = r.renderToImage(s, t, W, H);
+    REQUIRE(plain.has_value());
+    CHECK(r.stats().procedural.draftCityObjects == 2);
+    CHECK(r.stats().procedural.draftCityReducedLights == 0);
+    CHECK_FALSE(r.stats().clusterRankOrder);
+
+    // on (the default): both spheres at ReducedLights, the lists best first, and the picture changed by the cap
+    r.setDraftCityLights(true);
+    auto lit = r.renderToImage(s, t, W, H);
+    REQUIRE(lit.has_value());
+    CHECK(r.stats().procedural.draftCityReducedLights == 2);
+    CHECK(r.stats().clusterRankOrder);
+    REQUIRE(lit->rgba.size() == plain->rgba.size());
+    std::size_t differing = 0;
+    for (std::size_t k = 0; k < lit->rgba.size(); ++k) {
+        differing += lit->rgba[k] != plain->rgba[k] ? 1u : 0u;
+    }
+    INFO("channels the tier changed " << differing);
+    CHECK(differing > 0);
+
+    // Full: no tier, index order, and the frame drawn before Draft
+    r.setDraft({});
+    auto back = r.renderToImage(s, t, W, H);
+    REQUIRE(back.has_value());
+    CHECK(r.stats().procedural.draftCityReducedLights == 0);
+    CHECK_FALSE(r.stats().clusterRankOrder);
+    CHECK(gpu::hashImage(*back) == gpu::hashImage(*full));
+    CHECK(ctx->errorCount() == 0);
+}
+
 TEST_CASE("A frame split across command buffers is the frame a single buffer draws (ADR-2445)",
           "[gpu][renderer][submission][adr2445]") {
     auto ctx = makeContext();
