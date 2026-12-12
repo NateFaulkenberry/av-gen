@@ -208,9 +208,11 @@ TEST_CASE("A seek lands delayed, smoothed and depth-scaled routes where a play d
 // pipeline alone, and the entity replay (which steps the bodies on the same grid). 24 fps is not a divisor of 60.
 TEST_CASE("A seek replays on the frame rate the job plays at, so a 30 or 24 fps play lands exactly (ADR-2239)",
           "[seek][modulation][adr901][adr2239]") {
-    for (const double rate : {30.0, 24.0}) {
+    // 30000/1001 and 24000/1001 are the NTSC rates (ADR-102): k * (1 / rate) is not k / rate there, and the film's
+    // clock spells k / rate, so a replay on the other spelling landed an ulp off a range from 0.
+    for (const double rate : {30.0, 24.0, 30000.0 / 1001.0, 24000.0 / 1001.0}) {
         for (const bool withComposition : {false, true}) {
-            const long long t = rate == 30.0 ? 94 : 75; // 3.133 s and 3.125 s: mid-attack on the click track
+            const long long t = rate > 29.0 ? 94 : 75; // about 3.13 s: mid-attack on the click track
             const auto played = play(withComposition, {t, t + 1, t + 2}, true, rate);
             Rig rig(withComposition, true, rate);
             rig.engine.setSeekFrameRate(rate);
