@@ -11,6 +11,12 @@
 //   blender <ms> <file>    start a child process (as blender-mcp starts Blender), write "<server pid> <child pid>"
 //                          to <file>, and wait for the child, which sleeps <ms>
 //   fail <message>         answer as a failed tool call (isError)
+//   glb <path> <r g b> [<er eg eb>]   write a valid GLB: one tall box (an obelisk), that base colour and emission
+//   png <path> <r g b>     write a valid 96x160 PNG: a vertical gradient from that colour (0..255) to a darker one
+//
+// A glb or png path that does not start with '/' is the art folder's, as the lane's prelude makes it the working folder (its
+// `AVGEN_ART = "..."` line is read for it, and its out/ and preview/ folders are made as the prelude makes them). The
+// demo driver's script (tests/data/studio/c2-demo.ai-script.json) writes its parts this way.
 //
 // and answers {prelude, blendFile, steps: [{op, path, ok, errno}]}. A `read` never reads a byte: it proves whether the
 // sandbox let the file open, and nothing of a file's contents can leave this process.
@@ -23,6 +29,8 @@
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -38,6 +46,7 @@
 #include <signal.h>
 #include <spawn.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -77,6 +86,188 @@ json step(const std::string& op, const std::string& path, bool ok, int err) {
     return s;
 }
 
+std::string gArtFolder; // the prelude's AVGEN_ART, for relative paths
+
+std::string resolved(const std::string& path) {
+    if (path.empty() || path.front() == '/' || gArtFolder.empty()) {
+        return path;
+    }
+    return gArtFolder + "/" + path;
+}
+
+void putU32(std::string& out, std::uint32_t v) {
+    for (int i = 0; i < 4; ++i) {
+        out.push_back(static_cast<char>((v >> (8 * i)) & 0xffu));
+    }
+}
+void putF32(std::string& out, float f) {
+    std::uint32_t v = 0;
+    std::memcpy(&v, &f, 4);
+    putU32(out, v);
+}
+
+// One box, 0.6 x 3 x 0.6 standing on y = 0, with per-face normals: 24 vertices, 36 indices.
+std::string glbBytes(const std::string& name, const float base[3], const float emissive[3]) {
+    const float hx = 0.3f;
+    const float hz = 0.3f;
+    const float y0 = 0.0f;
+    const float y1 = 3.0f;
+    struct Face {
+        float n[3];
+        float v[4][3];
+    };
+    const Face faces[6] = {
+        {{1, 0, 0}, {{hx, y0, -hz}, {hx, y1, -hz}, {hx, y1, hz}, {hx, y0, hz}}},
+        {{-1, 0, 0}, {{-hx, y0, hz}, {-hx, y1, hz}, {-hx, y1, -hz}, {-hx, y0, -hz}}},
+        {{0, 1, 0}, {{-hx, y1, -hz}, {-hx, y1, hz}, {hx, y1, hz}, {hx, y1, -hz}}},
+        {{0, -1, 0}, {{-hx, y0, hz}, {-hx, y0, -hz}, {hx, y0, -hz}, {hx, y0, hz}}},
+        {{0, 0, 1}, {{hx, y0, hz}, {hx, y1, hz}, {-hx, y1, hz}, {-hx, y0, hz}}},
+        {{0, 0, -1}, {{-hx, y0, -hz}, {-hx, y1, -hz}, {hx, y1, -hz}, {hx, y0, -hz}}},
+    };
+    std::string bin;
+    for (const Face& f : faces) { // positions
+        for (const auto& v : f.v) {
+            putF32(bin, v[0]);
+            putF32(bin, v[1]);
+            putF32(bin, v[2]);
+        }
+    }
+    const std::size_t normalsAt = bin.size();
+    for (const Face& f : faces) {
+        for (int k = 0; k < 4; ++k) {
+            putF32(bin, f.n[0]);
+            putF32(bin, f.n[1]);
+            putF32(bin, f.n[2]);
+        }
+    }
+    const std::size_t indicesAt = bin.size();
+    std::string idx;
+    for (std::uint16_t face = 0; face < 6; ++face) {
+        const std::uint16_t b = static_cast<std::uint16_t>(face * 4);
+        for (const std::uint16_t k : {b, static_cast<std::uint16_t>(b + 2), static_cast<std::uint16_t>(b + 1), b,
+                                      static_cast<std::uint16_t>(b + 3), static_cast<std::uint16_t>(b + 2)}) {
+            idx.push_back(static_cast<char>(k & 0xffu));
+            idx.push_back(static_cast<char>(k >> 8));
+        }
+    }
+    bin += idx;
+    while (bin.size() % 4 != 0) {
+        bin.push_back('\0');
+    }
+    const json gltf{
+        {"asset", {{"version", "2.0"}, {"generator", "avgen fake blender-mcp"}}},
+        {"scene", 0},
+        {"scenes", json::array({{{"nodes", json::array({0})}}})},
+        {"nodes", json::array({{{"name", name}, {"mesh", 0}}})},
+        {"meshes", json::array({{{"name", name},
+                                  {"primitives", json::array({{{"attributes", {{"POSITION", 0}, {"NORMAL", 1}}},
+                                                               {"indices", 2},
+                                                               {"material", 0}}})}}})},
+        {"materials", json::array({{{"name", name + "_mat"},
+                                    {"pbrMetallicRoughness", {{"baseColorFactor", {base[0], base[1], base[2], 1.0}},
+                                                              {"metallicFactor", 0.0},
+                                                              {"roughnessFactor", 0.85}}},
+                                    {"emissiveFactor", {emissive[0], emissive[1], emissive[2]}}}})},
+        {"buffers", json::array({{{"byteLength", bin.size()}}})},
+        {"bufferViews", json::array({{{"buffer", 0}, {"byteOffset", 0}, {"byteLength", normalsAt}, {"target", 34962}},
+                                     {{"buffer", 0}, {"byteOffset", normalsAt}, {"byteLength", indicesAt - normalsAt}, {"target", 34962}},
+                                     {{"buffer", 0}, {"byteOffset", indicesAt}, {"byteLength", 72}, {"target", 34963}}})},
+        {"accessors", json::array({{{"bufferView", 0}, {"componentType", 5126}, {"count", 24}, {"type", "VEC3"},
+                                    {"min", {-hx, y0, -hz}}, {"max", {hx, y1, hz}}},
+                                   {{"bufferView", 1}, {"componentType", 5126}, {"count", 24}, {"type", "VEC3"}},
+                                   {{"bufferView", 2}, {"componentType", 5123}, {"count", 36}, {"type", "SCALAR"}}})}};
+    std::string text = gltf.dump();
+    while (text.size() % 4 != 0) {
+        text.push_back(' ');
+    }
+    std::string out = "glTF";
+    putU32(out, 2);
+    putU32(out, static_cast<std::uint32_t>(12 + 8 + text.size() + 8 + bin.size()));
+    putU32(out, static_cast<std::uint32_t>(text.size()));
+    putU32(out, 0x4E4F534Au); // JSON
+    out += text;
+    putU32(out, static_cast<std::uint32_t>(bin.size()));
+    putU32(out, 0x004E4942u); // BIN
+    out += bin;
+    return out;
+}
+
+std::uint32_t crc32(const std::string& data, std::uint32_t crc = 0xffffffffu) {
+    for (const char ch : data) {
+        crc ^= static_cast<unsigned char>(ch);
+        for (int k = 0; k < 8; ++k) {
+            crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+        }
+    }
+    return crc;
+}
+void putBE(std::string& out, std::uint32_t v) {
+    for (int i = 3; i >= 0; --i) {
+        out.push_back(static_cast<char>((v >> (8 * i)) & 0xffu));
+    }
+}
+void pngChunk(std::string& out, const char* type, const std::string& data) {
+    putBE(out, static_cast<std::uint32_t>(data.size()));
+    const std::string body = std::string(type, 4) + data;
+    out += body;
+    putBE(out, crc32(body) ^ 0xffffffffu);
+}
+
+// An RGB PNG with stored (uncompressed) deflate blocks: no zlib needed, and every decoder reads it.
+std::string pngBytes(int r, int g, int b) {
+    const int w = 96;
+    const int h = 160;
+    std::string raw;
+    for (int y = 0; y < h; ++y) {
+        raw.push_back('\0'); // filter: none
+        const double t = 1.0 - 0.6 * y / (h - 1);
+        for (int x = 0; x < w; ++x) {
+            const bool seam = std::abs(x - w / 2) < 3 && (y / 12) % 2 == 0;
+            raw.push_back(static_cast<char>(seam ? 40 : static_cast<int>(r * t)));
+            raw.push_back(static_cast<char>(seam ? 230 : static_cast<int>(g * t)));
+            raw.push_back(static_cast<char>(seam ? 255 : static_cast<int>(b * t)));
+        }
+    }
+    std::string z = "\x78\x01";
+    for (std::size_t at = 0; at < raw.size();) {
+        const std::size_t n = std::min<std::size_t>(65535, raw.size() - at);
+        z.push_back(at + n == raw.size() ? '\x01' : '\x00');
+        z.push_back(static_cast<char>(n & 0xffu));
+        z.push_back(static_cast<char>(n >> 8));
+        z.push_back(static_cast<char>(~n & 0xffu));
+        z.push_back(static_cast<char>((~n >> 8) & 0xffu));
+        z.append(raw, at, n);
+        at += n;
+    }
+    std::uint32_t a = 1;
+    std::uint32_t bsum = 0;
+    for (const char ch : raw) {
+        a = (a + static_cast<unsigned char>(ch)) % 65521u;
+        bsum = (bsum + a) % 65521u;
+    }
+    putBE(z, (bsum << 16) | a);
+    std::string out = "\x89PNG\r\n\x1a\n";
+    std::string ihdr;
+    putBE(ihdr, w);
+    putBE(ihdr, h);
+    ihdr += std::string("\x08\x02\x00\x00\x00", 5); // 8-bit RGB
+    pngChunk(out, "IHDR", ihdr);
+    pngChunk(out, "IDAT", z);
+    pngChunk(out, "IEND", "");
+    return out;
+}
+
+bool writeFile(const std::string& path, const std::string& bytes, int& err) {
+    const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    err = errno;
+    if (fd < 0) {
+        return false;
+    }
+    (void)!::write(fd, bytes.data(), bytes.size());
+    ::close(fd);
+    return true;
+}
+
 json runScript(const std::string& script, bool& failed, std::string& failure) {
     json steps = json::array();
     std::istringstream lines(script);
@@ -90,7 +281,30 @@ json runScript(const std::string& script, bool& failed, std::string& failure) {
         }
         std::string arg;
         words >> arg;
-        if (op == "write") {
+        if (op == "glb" || op == "png") { // only the demo's two ops take art-relative paths; the others are as they were
+            arg = resolved(arg);
+        }
+        if (op == "glb") {
+            float base[3] = {0.5f, 0.5f, 0.5f};
+            float emissive[3] = {0.0f, 0.0f, 0.0f};
+            words >> base[0] >> base[1] >> base[2];
+            if (!(words >> emissive[0] >> emissive[1] >> emissive[2])) {
+                emissive[0] = emissive[1] = emissive[2] = 0.0f;
+            }
+            std::string stem = arg.substr(arg.find_last_of('/') + 1);
+            stem = stem.substr(0, stem.find('.'));
+            int err = 0;
+            const bool ok = writeFile(arg, glbBytes(stem, base, emissive), err);
+            steps.push_back(step(op, arg, ok, err));
+        } else if (op == "png") {
+            int r = 128;
+            int g = 128;
+            int b = 128;
+            words >> r >> g >> b;
+            int err = 0;
+            const bool ok = writeFile(arg, pngBytes(r, g, b), err);
+            steps.push_back(step(op, arg, ok, err));
+        } else if (op == "write") {
             std::string text;
             std::getline(words, text);
             const int fd = ::open(arg.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -259,6 +473,13 @@ int main(int argc, char** argv) {
                 const std::string code = args.value("code", "");
                 const std::size_t at = code.find(kMarker);
                 const std::string script = at == std::string::npos ? code : code.substr(at + std::strlen(kMarker));
+                gArtFolder.clear();
+                if (const std::size_t art = code.find("AVGEN_ART = \""); art != std::string::npos && art < at) {
+                    const std::size_t from = art + std::strlen("AVGEN_ART = \"");
+                    gArtFolder = code.substr(from, code.find('"', from) - from);
+                    ::mkdir((gArtFolder + "/out").c_str(), 0755);
+                    ::mkdir((gArtFolder + "/preview").c_str(), 0755);
+                }
                 bool failed = false;
                 std::string failure;
                 json steps = runScript(script, failed, failure);

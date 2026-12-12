@@ -4,6 +4,7 @@
 #include "ui/studio/perform_preview.hpp"
 #include "audio/synthetic_capture.hpp"
 #include "app/application.hpp"
+#include "app/demo_driver.hpp" // ADR-2520: ~Application destroys the demo driver
 #include "ai/studio_plugin.hpp"
 #include "app/offline_render.hpp"
 #include "api/version.hpp"
@@ -308,7 +309,11 @@ std::string usageText() {
            "                      hover,sliders,panels,select,scrub,camera,tabs,edit,strip,gizmo,box,\n"
            "                      star,click,drag,gesture (Edit: property-row drags, one history entry\n"
            "                      each; --workspace edit; writes the project, so not in all)\n"
-           "                      -- or idle, or all\n"
+           "                      -- or idle, or all. The acceptance demos, never in all: c2demo\n"
+           "                      (the C2 multi-agent demo on --project, in Create) and journey (J1\n"
+           "                      from Home); each logs one PASS/FAIL/SKIP line per step, captures\n"
+           "                      each step, and exits non-zero on a failure (tools/demo/run-demo.sh)\n"
+           "  --demo-out <dir>    where c2demo/journey write captures and the summary (AVGEN_DEMO_OUT)\n"
            "  --ui-ab <a>:<b>..   interleave those --ui-script arms in blocks inside ONE process and\n"
            "                      report each arm's frame distribution side by side. The only honest\n"
            "                      way to compare two interactions on a machine other agents share\n"
@@ -1103,6 +1108,11 @@ Result<AppOptions> parseArgsImpl(int argc, char** argv) {
             }
             options.uiScript = *v;
             ++i;
+        } else if (arg == "--demo-out") {
+            auto v = need(i, "--demo-out");
+            if (!v) return std::unexpected(v.error());
+            options.demoOut = *v;
+            ++i;
         } else if (arg == "--ui-ab") {
             auto v = need(i, "--ui-ab");
             if (!v) return std::unexpected(v.error());
@@ -1866,8 +1876,11 @@ void Application::initStudioShell() {
         }
     }
     // Work that has no project file but is real: a command-line audio, scene or ui-script run, or a start in Advanced.
+    // ADR-2520: the journey demo starts at Home, as a person does.
+    const auto demoArms = parseUiScript(options_.uiScript);
+    const bool journey = demoArms && has(*demoArms, UiScriptArm::Journey);
     if (!options_.project &&
-        (options_.audio || options_.scene || !options_.uiScript.empty() || start == "advanced")) {
+        (options_.audio || options_.scene || (!options_.uiScript.empty() && !journey) || start == "advanced")) {
         store_->setScratch(true);
     }
 }
@@ -3260,7 +3273,7 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     }
     if (projectUi_ != nullptr) {
         if (const auto landing = projectUi_->takeLanding()) {
-            shell_.pendingLanding = *landing; // a project the person just created lands in Create (Edit, manual-only)
+            shell_.landCreated(*store_, *landing); // a project the person just created lands in Create (Edit, manual-only)
         }
     }
     if (projectUi_ != nullptr) {
@@ -3509,55 +3522,63 @@ void Application::drawProjectExperience() {
     ui::studio::drawProjectSurfaces(*projectUi_, *store_, projectSurfaces_, projectSurfaceHost());
 }
 
+bool Application::installScriptedClaude() {
+    if (ai_ == nullptr || !options_.aiScript) {
+        return false;
+    }
+    // U-20: the scripted run drives the real bridge -- a `claude` child, the attach endpoint, the relay, the tool
+    // runner, the transaction -- with the test build's fake `claude` (tests/tools/fake_claude.cpp) playing the
+    // script in place of the model. Every tool it calls is the real tool against the real engine; only the
+    // model's judgement is replaced. The fake is found from AVGEN_FAKE_CLAUDE, or in the build's tests/ folder.
+    std::error_code ec;
+    const std::filesystem::path script = std::filesystem::absolute(*options_.aiScript, ec);
+    if (!std::filesystem::is_regular_file(script, ec)) {
+        log::error("ai script: cannot open '{}'", options_.aiScript->string());
+        return false;
+    }
+    std::filesystem::path fake;
+    if (const char* env = std::getenv("AVGEN_FAKE_CLAUDE"); env != nullptr && *env != '\0') {
+        fake = env;
+    } else {
+        std::filesystem::path dir = executablePath_.parent_path();
+        for (int up = 0; up < 4 && !dir.empty() && fake.empty(); ++up, dir = dir.parent_path()) {
+            if (const auto candidate = dir / "tests" / "avgen_fake_claude"; std::filesystem::is_regular_file(candidate, ec)) {
+                fake = candidate;
+            }
+        }
+    }
+    fake = std::filesystem::absolute(fake, ec).lexically_normal();
+    if (fake.empty() || !std::filesystem::is_regular_file(fake, ec)) {
+        log::error("ai script: the test build's fake claude (avgen_fake_claude) was not found; build the tests, or "
+                   "set AVGEN_FAKE_CLAUDE");
+        return false;
+    }
+    // A throwaway account folder: the fake needs no account, and no run of it touches a real one. It lives as long as
+    // the PROCESS, not this call: its transcripts are the conversation a later iteration in this run resumes (the
+    // scripted request runs before the project opens, and Create adopts the project afterwards -- 114's C0.3
+    // capture). Removed in ~Application.
+    if (aiScriptConfigDir_.empty()) {
+        aiScriptConfigDir_ =
+            std::filesystem::temp_directory_path(ec) / fmt::format("avgen-ai-script-{}", ::getpid());
+        std::filesystem::create_directories(aiScriptConfigDir_, ec);
+    }
+    ai::ClaudeSetup setup;
+    setup.executable = fake;
+    setup.configDir = aiScriptConfigDir_;
+    setup.account = "script";
+    setup.extraEnvironment = {{"AVGEN_FAKE_CLAUDE_SCRIPT", script.string()}};
+    ai_->setClaude(std::move(setup));
+    log::info("ai: scripted run of {} through {}", script.string(), fake.string());
+    return true;
+}
+
 int Application::runAiTask() {
     if (ai_ == nullptr) {
         log::error("ai: no control plane in this session");
         return 7;
     }
-    if (options_.aiScript) {
-        // U-20: the scripted run drives the real bridge -- a `claude` child, the attach endpoint, the relay, the tool
-        // runner, the transaction -- with the test build's fake `claude` (tests/tools/fake_claude.cpp) playing the
-        // script in place of the model. Every tool it calls is the real tool against the real engine; only the
-        // model's judgement is replaced. The fake is found from AVGEN_FAKE_CLAUDE, or in the build's tests/ folder.
-        std::error_code ec;
-        const std::filesystem::path script = std::filesystem::absolute(*options_.aiScript, ec);
-        if (!std::filesystem::is_regular_file(script, ec)) {
-            log::error("ai script: cannot open '{}'", options_.aiScript->string());
-            return 7;
-        }
-        std::filesystem::path fake;
-        if (const char* env = std::getenv("AVGEN_FAKE_CLAUDE"); env != nullptr && *env != '\0') {
-            fake = env;
-        } else {
-            std::filesystem::path dir = executablePath_.parent_path();
-            for (int up = 0; up < 4 && !dir.empty() && fake.empty(); ++up, dir = dir.parent_path()) {
-                if (const auto candidate = dir / "tests" / "avgen_fake_claude"; std::filesystem::is_regular_file(candidate, ec)) {
-                    fake = candidate;
-                }
-            }
-        }
-        fake = std::filesystem::absolute(fake, ec).lexically_normal();
-        if (fake.empty() || !std::filesystem::is_regular_file(fake, ec)) {
-            log::error("ai script: the test build's fake claude (avgen_fake_claude) was not found; build the tests, or "
-                       "set AVGEN_FAKE_CLAUDE");
-            return 7;
-        }
-        // A throwaway account folder: the fake needs no account, and no run of it touches a real one. It lives as long as
-        // the PROCESS, not this call: its transcripts are the conversation a later iteration in this run resumes (the
-        // scripted request runs before the project opens, and Create adopts the project afterwards -- 114's C0.3
-        // capture). Removed in ~Application.
-        if (aiScriptConfigDir_.empty()) {
-            aiScriptConfigDir_ =
-                std::filesystem::temp_directory_path(ec) / fmt::format("avgen-ai-script-{}", ::getpid());
-            std::filesystem::create_directories(aiScriptConfigDir_, ec);
-        }
-        ai::ClaudeSetup setup;
-        setup.executable = fake;
-        setup.configDir = aiScriptConfigDir_;
-        setup.account = "script";
-        setup.extraEnvironment = {{"AVGEN_FAKE_CLAUDE_SCRIPT", script.string()}};
-        ai_->setClaude(std::move(setup));
-        log::info("ai: scripted run of {} through {}", script.string(), fake.string());
+    if (options_.aiScript && !installScriptedClaude()) {
+        return 7;
     }
     const std::string prompt =
         options_.aiPrompt.empty() ? std::string("follow the script") : options_.aiPrompt;
@@ -7183,7 +7204,14 @@ Result<void> Application::directCameraFromTrack() {
 }
 
 int Application::run() {
-    if (!options_.aiPrompt.empty() || options_.aiScript) {
+    const auto arms = parseUiScript(options_.uiScript);
+    const bool demoArm = arms && (has(*arms, UiScriptArm::C2Demo) || has(*arms, UiScriptArm::Journey));
+    if (demoArm && options_.aiScript) {
+        // ADR-2520: the acceptance demos type their own requests into Create; the script only stands in for the model.
+        if (!installScriptedClaude()) {
+            return 7;
+        }
+    } else if (!options_.aiPrompt.empty() || options_.aiScript) {
         if (const int aiCode = runAiTask(); aiCode != 0) {
             return aiCode;
         }
@@ -7345,6 +7373,7 @@ int Application::runLive() {
         uiScript_ = UiScript(*arms);
         bindGestureArm();
         bindGoLiveArm();
+        bindDemoArm(); // ADR-2520
     }
     if (uiScript_.active()) {
         log::info("ui-script: '{}' driving the editor", options_.uiScript);
@@ -8225,9 +8254,19 @@ int Application::runLive() {
         // before `present()` because the swapchain texture is only ours until then. This is the one
         // capture that contains the interface: `--capture` re-renders the scene and shows the world
         // with nothing on top of it.
+        // ADR-2520: and a capture the acceptance demo asked for, at whatever frame its step reached.
+        std::optional<std::filesystem::path> uiShot;
+        bool demoShot = false;
         if (options_.captureUi && framesRendered >= options_.captureUiFrame) {
-            const std::filesystem::path path = *options_.captureUi;
+            uiShot = *options_.captureUi;
             options_.captureUi.reset();   // once, whatever happens next
+        } else if (demoCapture_) {
+            uiShot = std::move(demoCapture_);
+            demoCapture_.reset();
+            demoShot = true;
+        }
+        if (uiShot) {
+            const std::filesystem::path path = *uiShot;
             gpu::Surface* surface = context_->primarySurface();
             const wgpu::Texture texture = surface != nullptr ? surface->currentTexture() : nullptr;
             if (texture == nullptr) {
@@ -8252,7 +8291,7 @@ int Application::runLive() {
                 log::info("captured the interface ({}x{}) at frame {} to {}", image->width,
                           image->height, framesRendered, path.string());
             }
-            if (options_.captureUiQuit) {
+            if (options_.captureUiQuit && !demoShot) {
                 uiCaptureDone_ = true;
             }
         }
@@ -8646,6 +8685,9 @@ int Application::runLive() {
         }
         if (options_.frames >= 0 && framesRendered >= options_.frames) {
             break;
+        }
+        if (demoQuit_) {
+            break; // ADR-2520: the demo is over; its project is the run's, so no close prompt
         }
         if (liveProfileDone) {
             break;

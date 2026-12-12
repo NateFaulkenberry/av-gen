@@ -1,0 +1,299 @@
+{
+  "turns": [
+    {
+      "text": "I'll have the art agent carve the obelisk in Blender and the engine agent wire it up once the parts exist.",
+      "rateLimit": {
+        "status": "allowed",
+        "rateLimitType": "seven_day",
+        "utilization": 0.604,
+        "resetsAt": 1795000000
+      },
+      "delegations": [
+        {
+          "id": "toolu_demo_art_1",
+          "agent": "art",
+          "description": "Carve the obelisk and export its parts",
+          "toolCalls": [
+            {
+              "id": "art1",
+              "name": "blender.run",
+              "delayMs": 1500,
+              "arguments": {
+                "code": "glb out/obelisk_body.glb 0.07 0.07 0.08\nglb out/obelisk_seams.glb 0.05 0.25 0.3 0.1 0.9 1.0\npng preview/obelisk.png 70 74 82\nsleep 600000\n"
+              }
+            },
+            {
+              "id": "art2",
+              "name": "asset.import",
+              "delayMs": 100,
+              "arguments": {
+                "file": "art/out/obelisk_seams.glb"
+              }
+            }
+          ],
+          "text": "Blender was stopped before the preview render finished; the parts are exported."
+        },
+        {
+          "id": "toolu_demo_eng_1",
+          "agent": "engine",
+          "description": "Wait for the parts, then place them and route the beat to the seams",
+          "toolCalls": [
+            {
+              "id": "eng1",
+              "name": "scene.get_summary",
+              "delayMs": 500,
+              "arguments": {}
+            },
+            {
+              "id": "eng2",
+              "name": "scene.get_summary",
+              "delayMs": 4000,
+              "arguments": {}
+            }
+          ],
+          "text": "The scene is ready for the obelisk; I'll place it once the parts are exported."
+        }
+      ]
+    },
+    {
+      "text": "A show started while the art agent was in Blender, so its run was cut off and its import held. I'll carry on when you resume."
+    },
+    {
+      "text": "Resuming: the art agent finishes its export and adds a cap stone; the engine agent places the parts and routes the beat to the seams.",
+      "delegations": [
+        {
+          "id": "toolu_demo_art_2",
+          "agent": "art",
+          "description": "Finish the export, add a cap stone, hand the parts over",
+          "toolCalls": [
+            {
+              "id": "art3",
+              "name": "blender.run",
+              "delayMs": 300,
+              "arguments": {
+                "code": "glb out/obelisk_body.glb 0.07 0.07 0.08\nglb out/obelisk_seams.glb 0.05 0.25 0.3 0.1 0.9 1.0\nglb out/obelisk_cap.glb 0.06 0.06 0.07\npng preview/obelisk.png 70 74 82\nsleep 800\n"
+              }
+            },
+            {
+              "id": "art4",
+              "name": "asset.import",
+              "delayMs": 100,
+              "arguments": {
+                "file": "art/out/obelisk_seams.glb"
+              }
+            },
+            {
+              "id": "art5",
+              "name": "asset.import",
+              "delayMs": 100,
+              "arguments": {
+                "file": "art/out/obelisk_cap.glb"
+              }
+            },
+            {
+              "id": "art6",
+              "name": "blender.run",
+              "delayMs": 3000,
+              "arguments": {
+                "code": "glb out/obelisk_body.glb 0.05 0.05 0.06\npng preview/obelisk.png 60 64 72\nsleep 300\n"
+              }
+            },
+            {
+              "id": "art7",
+              "name": "asset.import",
+              "delayMs": 100,
+              "arguments": {
+                "file": "art/out/obelisk_body.glb"
+              }
+            }
+          ],
+          "text": "The seams and a cap stone are in. The darker body re-export was not imported: you kept the body already placed."
+        },
+        {
+          "id": "toolu_demo_eng_2",
+          "agent": "engine",
+          "description": "Place the parts and route the beat to the seams",
+          "toolCalls": [
+            {
+              "id": "eng3",
+              "name": "asset.import",
+              "delayMs": 2500,
+              "arguments": {
+                "file": "art/out/obelisk_body.glb",
+                "ifExists": "version"
+              }
+            },
+            {
+              "id": "eng5",
+              "name": "scene.create_node",
+              "delayMs": 100,
+              "arguments": {
+                "name": "obelisk_body",
+                "asset": "assets/models/obelisk_body.glb",
+                "position": [
+                  0,
+                  -1.5,
+                  0
+                ],
+                "scale": 3
+              }
+            },
+            {
+              "id": "eng6",
+              "name": "scene.create_node",
+              "delayMs": 100,
+              "arguments": {
+                "name": "obelisk_seams",
+                "asset": "assets/models/obelisk_seams.glb",
+                "position": [
+                  0,
+                  -1.5,
+                  0
+                ],
+                "scale": 3.02
+              }
+            },
+            {
+              "id": "eng7",
+              "name": "parameter.set",
+              "delayMs": 100,
+              "arguments": {
+                "path": "nodes/obelisk_seams/emissiveBoost",
+                "value": 2.4
+              }
+            },
+            {
+              "id": "eng8",
+              "name": "modulation.create",
+              "delayMs": 100,
+              "arguments": {
+                "source": "audio.beat",
+                "target": "nodes/obelisk_seams/emissiveBoost",
+                "amount": 3.0
+              }
+            }
+          ],
+          "text": "Both parts stand at the origin, and the beat now flares the seams."
+        }
+      ]
+    },
+    {
+      "text": "I'll thin the fog so the obelisk reads, and render a review frame.",
+      "toolCalls": [
+        {
+          "id": "orc1",
+          "name": "parameter.set",
+          "arguments": {
+            "path": "scene/volumeDensity",
+            "value": 0.08
+          }
+        },
+        {
+          "id": "orc2",
+          "name": "render.capture",
+          "arguments": {
+            "path": "renders/obelisk-review-1.png",
+            "time": 2.0,
+            "width": 480,
+            "height": 270
+          }
+        }
+      ]
+    },
+    {
+      "text": "The obelisk is in: dark basalt with cyan seams that flare on the beat. The review frame is in Results.",
+      "rateLimit": {
+        "status": "allowed",
+        "rateLimitType": "seven_day",
+        "utilization": 0.619,
+        "resetsAt": 1795000000
+      }
+    },
+    {
+      "text": "Your note says the obelisk reads too white. The art agent will darken the stone and the engine agent will calm the seams.",
+      "rateLimit": {
+        "status": "allowed",
+        "rateLimitType": "seven_day",
+        "utilization": 0.621,
+        "resetsAt": 1795000000
+      },
+      "delegations": [
+        {
+          "id": "toolu_demo_art_3",
+          "agent": "art",
+          "description": "Darken the stone and re-export the body",
+          "toolCalls": [
+            {
+              "id": "art6",
+              "name": "blender.run",
+              "delayMs": 300,
+              "arguments": {
+                "code": "glb out/obelisk_body.glb 0.03 0.03 0.035\npng preview/obelisk-darker.png 40 42 48\nsleep 800\n"
+              }
+            },
+            {
+              "id": "art7",
+              "name": "asset.import",
+              "delayMs": 100,
+              "arguments": {
+                "file": "art/out/obelisk_body.glb",
+                "ifExists": "version"
+              }
+            }
+          ],
+          "text": "The body is darker; it came in as a new version beside the old one."
+        },
+        {
+          "id": "toolu_demo_eng_3",
+          "agent": "engine",
+          "description": "Calm the seams' glow",
+          "toolCalls": [
+            {
+              "id": "eng9",
+              "name": "parameter.set",
+              "delayMs": 400,
+              "arguments": {
+                "path": "nodes/obelisk_seams/emissiveBoost",
+                "value": 1.2
+              }
+            },
+            {
+              "id": "eng10",
+              "name": "parameter.set",
+              "delayMs": 100,
+              "arguments": {
+                "path": "nodes/obelisk_body/roughnessScale",
+                "value": 1.4
+              }
+            }
+          ],
+          "text": "The seams glow at half the strength and the stone is rougher."
+        }
+      ]
+    },
+    {
+      "text": "Rendering the revised review frame.",
+      "toolCalls": [
+        {
+          "id": "orc3",
+          "name": "render.capture",
+          "arguments": {
+            "path": "renders/obelisk-review-2.png",
+            "time": 2.0,
+            "width": 480,
+            "height": 270
+          }
+        }
+      ]
+    },
+    {
+      "text": "Revised: darker stone and calmer seams. Compare it with the first pass in the viewer.",
+      "rateLimit": {
+        "status": "allowed",
+        "rateLimitType": "seven_day",
+        "utilization": 0.633,
+        "resetsAt": 1795000000
+      }
+    }
+  ]
+}

@@ -147,6 +147,14 @@ enum class UiScriptArm : std::uint32_t {
     // refused with a reason or was show-safe and left the project, the history and the job tables alone. Exits non-zero
     // through `failedChecks` on any miss. Needs a project open (`--project`). Not in "all": it starts a show and calls tools.
     GoLive = 1u << 24,
+    // ADR-2520: the owner-facing acceptance demos, driven end to end through Studio and checked step by step (one
+    // `ui-script <arm>: step N <name>: PASS|FAIL|SKIP <detail>` line each, a capture each, a summary; any FAIL or NOT RUN
+    // exits non-zero). `c2demo` is the C2 multi-agent demo (the C2 plan, section 8) on an open project (`--project`,
+    // `--workspace create`); `journey` is J1 end to end from Home (Phase G, G-8). Both need Claude: the fake with
+    // `--ai-script`, or the account Studio is signed in to. The host owns them (app/application_demo.cpp). Not in "all":
+    // they send requests to Claude, write the project and open an output window.
+    C2Demo = 1u << 25,
+    Journey = 1u << 26,
 };
 
 [[nodiscard]] constexpr UiScriptArm operator|(UiScriptArm a, UiScriptArm b) {
@@ -184,6 +192,7 @@ public:
     // gives the arm its step and reads the checks back through `report`.
     void setGestureStep(std::function<void()> step) { gestureStep_ = std::move(step); }
     void setGoLiveStep(std::function<void()> step) { goLiveStep_ = std::move(step); }
+    void setDemoStep(std::function<void()> step) { demoStep_ = std::move(step); }
     void report(bool ok, const std::string& what, const char* arm = "gesture") {
         editLog_.push_back(std::string(arm) + ": " + (ok ? "PASS " : "FAIL ") + what);
         failedChecks_ += ok ? 0 : 1;
@@ -242,6 +251,7 @@ private:
 
     std::function<void()> gestureStep_;
     std::function<void()> goLiveStep_;
+    std::function<void()> demoStep_;
     std::vector<std::string> editLog_;
     std::size_t sliceShotsBefore_ = 0;
     std::size_t editNodesBefore_ = 0;

@@ -444,6 +444,13 @@ void CreateWorkspace::registerCommands() {
     }
 }
 
+void CreateWorkspace::setDraft(const std::string& text) {
+    std::fill(draft_.begin(), draft_.end(), '\0');
+    text.copy(draft_.data(), std::min(text.size(), draft_.size() - 1));
+    focusComposer_ = true;
+    status_.clear();
+}
+
 void CreateWorkspace::compose(const std::string& reference) {
     std::string text = "About " + reference + ": ";
     const std::string kept(draft_.c_str()); // a draft already typed is kept, after the reference
@@ -2156,13 +2163,18 @@ void CreateWorkspace::drawDetails(ImGuiID dockspace) {
     ImGui::End();
 }
 
+std::optional<app::JournalOutcome> CreateWorkspace::outcomeOf(const Iteration& it) const {
+    std::optional<app::JournalOutcome> outcome = it.outcome;
+    if (!outcome && it.task && it.task->finished()) {
+        outcome = outcomeFrom(it.id, statusOf(it), it.task->outcome(), {});
+    }
+    return outcome;
+}
+
 void CreateWorkspace::drawChanges(const Iteration& it) {
     const Palette& p = palette();
     const IterationStatus s = statusOf(it);
-    std::optional<app::JournalOutcome> outcome = it.outcome;
-    if (!outcome && it.task && it.task->finished()) {
-        outcome = outcomeFrom(it.id, s, it.task->outcome(), {});
-    }
+    const std::optional<app::JournalOutcome> outcome = outcomeOf(it);
     if (!outcome) {
         muted(s == IterationStatus::NoOutcome ? "Studio closed before this iteration finished."
                                               : "Listed when the iteration finishes.",
@@ -2284,10 +2296,7 @@ void CreateWorkspace::drawUsage(const Iteration& it) {
     nlohmann::json by;
     WeeklyReading weekly{it.weeklyBefore, std::nullopt};
     double seconds = -1.0;
-    std::optional<app::JournalOutcome> outcome = it.outcome;
-    if (!outcome && it.task && it.task->finished()) {
-        outcome = outcomeFrom(it.id, statusOf(it), it.task->outcome(), {});
-    }
+    const std::optional<app::JournalOutcome> outcome = outcomeOf(it);
     const std::string orchestratorModel = model_.plane != nullptr ? model_.plane->claude().model : std::string{};
     if (outcome) {
         by = outcome->byAgent;

@@ -184,6 +184,7 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/ui/shell/account_menu_logic.cpp" # ADR-2298
     # ADR-2277..2279 (A2): the Create workspace's journal and its ImGui-free model.
     "${CMAKE_SOURCE_DIR}/src/app/workspace_journal.cpp"
+    "${CMAKE_SOURCE_DIR}/src/app/demo_run.cpp" # ADR-2520: the acceptance demos' step bookkeeping
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/create_logic.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/change_set_logic.cpp"
     # ADR-2360 (C0.3): the Create frame's thread, results and Claude Code seam; the kit's image cache; the usage meter.
@@ -376,6 +377,8 @@ if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
         "${CMAKE_SOURCE_DIR}/src/app/interactive_resolution.cpp")
     target_include_directories(avgen_render_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_compile_definitions(avgen_render_tests PRIVATE AVGEN_GLASS_FIXTURE_DIR="${AVGEN_GLASS_FIXTURE_DIR}") # ADR-1819
+    # ADR-2520: test_demo_arms_gpu.cpp runs tools/demo/run-demo.sh against this build's app and fakes.
+    target_compile_definitions(avgen_render_tests PRIVATE AVGEN_BINARY_DIR="${CMAKE_BINARY_DIR}")
     if(TARGET avgen_glass_fixture)
         add_dependencies(avgen_render_tests avgen_glass_fixture)
     endif()

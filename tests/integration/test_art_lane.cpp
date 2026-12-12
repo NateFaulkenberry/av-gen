@@ -8,7 +8,8 @@
 //   - the tool table (background tools only, never the interactive ones), the roles, the prelude, the produced-file diff,
 //     finding Blender and blender-mcp, and the Settings paths;
 //   - end to end with the fake `claude`: an art delegation runs blender.run on the art lane, the GLB lands in art/out and
-//     its delegation lists it; a show that starts mid-run cuts Blender off (its process group is killed); Stop does too;
+//     its delegation lists it; an import as the iteration's first write is inside its transaction (ADR-2521); a show
+//     that starts mid-run cuts Blender off (its process group is killed); Stop does too;
 //   - hidden `[.blender]`: the same with the real Blender and blender-mcp named by AVGEN_TEST_BLENDER and
 //     AVGEN_TEST_BLENDER_MCP: a GLB made on the CPU, and the negative tests with Blender's own Python.
 
@@ -721,6 +722,55 @@ TEST_CASE("End to end: the art agent runs headless Blender on the art lane; the 
         }
     }
     CHECK(onActivity);
+}
+
+TEST_CASE("An import as the iteration's first write opens its transaction: its files are in the change list, the art "
+          "agent's",
+          "[integration][ai][claude][art][adr2521]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    Rig r("import-first");
+    const api::CallResult saved =
+        r.plane.session().call("project.save_as", json{{"path", (r.dir / "proj" / "part.json").string()}});
+    INFO(saved.summary);
+    REQUIRE(saved.success); // asset.import copies into the open project's folder
+    r.rig.script({
+        delegate("The art agent carves it and hands it over.",
+                 json::array({delegation("toolu_A", "art",
+                                         json::array({agentCall("toolu_a1", "blender.run",
+                                                                json{{"code", "glb out/part.glb 0.1 0.1 0.1\n"}}),
+                                                      agentCall("toolu_a2", "asset.import",
+                                                                json{{"file", (r.dir / "proj" / "art" / "out" / "part.glb").string()}})}))})),
+        fake::Turn{"Imported."},
+    });
+    auto task = r.plane.submit("a part");
+    REQUIRE(r.runUntil(task, ai::TaskState::Completed, 60.0));
+    const json imported = r.rig.resultOf("toolu_a2");
+    INFO(imported.dump());
+    REQUIRE(imported.value("success", false));
+    // The import is the iteration's first write. An import is a session write, not a project one, and it used to run
+    // outside the iteration's transaction: nothing of it reached the change list, and the art agent had no chip.
+    std::size_t opened = 0;
+    for (const ai::Activity& a : task->activities()) {
+        opened += a.kind == ai::ActivityKind::TransactionOpened ? 1u : 0u;
+    }
+    CHECK(opened == 1);
+    const json affected = task->outcome().affected;
+    INFO(affected.dump());
+    REQUIRE(affected.is_object());
+    bool created = false;
+    for (const json& f : affected.at("files").at("created")) {
+        created = created || f.get<std::string>().ends_with("assets/models/part.glb");
+    }
+    CHECK(created);
+    bool byArt = false;
+    for (const auto& [path, actors] : affected.at("attribution").at("files").items()) {
+        if (path.ends_with("assets/models/part.glb")) {
+            byArt = actors == json::array({"art"});
+        }
+    }
+    CHECK(byArt);
 }
 
 TEST_CASE("A show that starts mid-run cuts the Blender run off: its process group is killed and the call is held",

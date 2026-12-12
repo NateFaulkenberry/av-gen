@@ -140,6 +140,22 @@ public:
     [[nodiscard]] CreateModel& model() { return model_; }
     [[nodiscard]] NotesController& notes() { return notes_; }
 
+    // ADR-2520: what the acceptance demos (`--ui-script c2demo|journey`) read and do, as the person would. The composer's
+    // text as typed; the Results as the rail groups them; Details opened on What changed with an agent's chip; the
+    // status line under the composer; an iteration's outcome as Details shows it; every delegation row opened.
+    void setDraft(const std::string& text);
+    [[nodiscard]] std::string draft() const { return draft_.c_str(); }
+    [[nodiscard]] std::vector<ResultGroup> results() const { return resultGroups(ResultFilter::Everything); }
+    void showChanges(const std::string& role) {
+        detailsOpen_ = true;
+        changesFilter_ = role;
+    }
+    void closeDetails() { detailsOpen_ = false; }
+    [[nodiscard]] bool detailsOpen() const { return detailsOpen_; }
+    [[nodiscard]] const std::string& statusLine() const { return status_; }
+    [[nodiscard]] std::optional<app::JournalOutcome> outcomeOf(const Iteration& it) const;
+    void expandDelegations(bool on) { expandAll_ = on; }
+
 private:
     [[nodiscard]] ComposerFacts composerFacts() const { return model_.composerFacts(draft_[0] != '\0'); }
     [[nodiscard]] const Iteration* selected() const;
