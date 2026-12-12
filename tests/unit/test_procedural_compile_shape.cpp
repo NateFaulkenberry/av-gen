@@ -89,3 +89,47 @@ TEST_CASE("the material interpreter runs a program's base and layers through one
     CHECK(callSites(material, "materialRunOps") == 1);
     CHECK(callSites(material, "materialEvalOp") == 1);
 }
+
+namespace {
+
+std::string readRaw(const std::filesystem::path& path) {
+    std::ifstream in(path);
+    REQUIRE(in.good());
+    std::stringstream buffer;
+    buffer << in.rdbuf();
+    return buffer.str();
+}
+
+std::size_t occurrences(const std::string& text, const std::string& needle) {
+    std::size_t n = 0;
+    for (std::size_t at = text.find(needle); at != std::string::npos; at = text.find(needle, at + needle.size())) {
+        ++n;
+    }
+    return n;
+}
+
+} // namespace
+
+// ADR-2510: the Draft city's batch module is procedural.wgsl with two lines replaced (procedural_renderer.cpp
+// `batchModuleSource`): common.wgsl's object uniform, made a private copy the batch entries fill per record, and the
+// unlit entry's signature, made a function the batch's unlit entry calls. A marker edited away turns the batch off at
+// run time (a warning, and Draft's city drawn unbatched) rather than failing anything, so the markers are held here.
+TEST_CASE("the Draft city batch's markers are in the shaders exactly once", "[adr2510][shaders]") {
+    const std::string common = readRaw(shaderDir() / "common.wgsl");
+    CHECK(occurrences(common, "@group(1) @binding(0) var<uniform> object: ObjectUniforms;") == 1);
+    const std::string proc = readRaw(shaderDir() / "procedural.wgsl");
+    CHECK(occurrences(proc, "@fragment\nfn fs_proc_unlit(in: ProcVertexOut, @builtin(front_facing) frontFacing: bool)") ==
+          1);
+    const std::string batch = readRaw(shaderDir() / "procedural_batch.wgsl");
+    for (const char* entry : {"fn vs_proc_batch(", "fn vs_proc_batch_depth(", "fn fs_proc_batch(",
+                              "fn fs_proc_batch_unlit(", "procShadeUnlitBatch("}) {
+        INFO(entry);
+        CHECK(occurrences(batch, entry) >= 1);
+    }
+    // the batch's own bindings are free in the procedural module's group 1 (0 is the one it replaces)
+    for (const char* binding : {"@group(1) @binding(9)", "@group(1) @binding(10)", "@group(1) @binding(11)"}) {
+        INFO(binding);
+        CHECK(occurrences(proc, binding) == 0);
+        CHECK(occurrences(common, binding) == 0);
+    }
+}
