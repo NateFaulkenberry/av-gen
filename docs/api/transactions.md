@@ -142,7 +142,7 @@ Read-only tools (execution class `read`) change nothing and have nothing to roll
 |---|---|---|---|---|
 | `parameter.set`, `parameter.reset` | instant | yes | the base value | — |
 | `scene.set_node_transform`, `scene.set_node_visible` | instant | yes | the node's parameters | — |
-| `camera.set`, `camera.frame_node` | instant | yes | the camera parameters (and mode) | — |
+| `camera.set` | instant | yes | the camera parameters (and mode) | — |
 | `environment.set` | instant | yes | the atmosphere parameters | — |
 | `modulation.set_depth` | instant | yes | the route's amount | — |
 | `modulation.create`, `modulation.set_route`, `modulation.remove` | rebind | yes | the route list, re-bound; a route's chain, op, polarity, component, source and target (ADR-2429). A create or an edit that does not bind is refused and leaves the list as it was | — |

@@ -20,7 +20,7 @@ inline constexpr const char* kEngineVersion = "0.3.0";
 // and never for an additive one. There are no aliases for a renamed tool (ADR-441): the level goes
 // up and every caller moves. tests/unit/test_api_catalogue.cpp refuses a breaking catalogue change
 // that does not bump it.
-inline constexpr int kApiLevel = 3; // 2: ADR-2156 (project tools take a path; asset.import requires file); 3: ADR-2172 (the level 3 batch: docs/api/migration-2-to-3.md)
+inline constexpr int kApiLevel = 4; // 4: ADR-2484 (camera.frame_node removed); 2: ADR-2156 (project tools take a path; asset.import requires file); 3: ADR-2172 (the level 3 batch: docs/api/migration-2-to-3.md)
 
 struct VersionInfo {
     std::string engine;    // kEngineVersion

@@ -451,23 +451,6 @@ TEST_CASE("The camera tools work on a real composition", "[ai][tools]") {
         CHECK_THAT(static_cast<double>(position->baseComponent(0)), WithinAbs(1.0, 1e-4));
         CHECK_THAT(static_cast<double>(position->baseComponent(2)), WithinAbs(3.0, 1e-4));
     }
-    SECTION("camera.frame_node moves the camera and explains what it measured") {
-        const auto nodes = f.call("scene.find_nodes");
-        REQUIRE(nodes.success);
-        REQUIRE(nodes.value.at("matched").get<int>() > 0);
-        const std::string name = nodes.value.at("nodes").at(0).at("name").get<std::string>();
-
-        const auto result = f.call("camera.frame_node", json{{"name", name}, {"margin", 1.5}});
-        REQUIRE(result.success);
-        CHECK(result.value.at("subject") == name);
-        CHECK(result.value.at("distance").get<double>() > 0.0);
-        CHECK(!result.value.at("basis").get<std::string>().empty());
-    }
-    SECTION("camera.frame_node refuses a node that is not there") {
-        const auto result = f.call("camera.frame_node", json{{"name", "no-such-node"}});
-        REQUIRE_FALSE(result.success);
-        CHECK(result.error->recovery.find("scene.find_nodes") != std::string::npos);
-    }
 }
 
 // ---- the camera collection and the director (G-9) -------------------------------------------------
@@ -1462,8 +1445,12 @@ TEST_CASE("The assistant can check whether a shot frames its subject", "[ai][too
     }
     REQUIRE(!node.empty());
 
-    // Frame it deliberately, then ask. `camera.frame_node` is the tool an assistant would have used.
-    REQUIRE(f.call("camera.frame_node", json{{"name", node}}).success);
+    // Frame it deliberately, then ask: stand back from its bounds and look at its centre.
+    const auto bounds = f.engine.composition()->nodeBounds(node);
+    const glm::vec3 c = bounds.centre();
+    const glm::vec3 eye = c + glm::vec3{0.0f, 0.3f, 1.0f} * (bounds.radius() * 3.0f + 0.5f);
+    REQUIRE(f.call("camera.set", json{{"position", json::array({eye.x, eye.y, eye.z})},
+                                      {"target", json::array({c.x, c.y, c.z})}}).success);
     const auto framed = f.call("render.probe", json{{"node", node}});
     INFO((framed.error ? framed.error->message : std::string{}));
     REQUIRE(framed.success);

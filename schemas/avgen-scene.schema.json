@@ -2203,7 +2203,7 @@
   ],
   "title": "AV Gen scene",
   "type": "object",
-  "x-avgen-api": 3,
+  "x-avgen-api": 4,
   "x-avgen-notWrittenBack": [
     {
       "note": "written back as environment.lightRig, which the parser also reads",

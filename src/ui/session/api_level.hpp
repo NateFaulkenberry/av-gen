@@ -4,16 +4,16 @@
 // level it was not written for").
 //
 // The UI binds field names through typed views (views.hpp). A level it was not written for may have renamed or
-// removed one, so the shell shows a blocking banner instead of running against it. Today that is level 3 only: it
-// replaced level 2 in the commit that rebased Studio onto API level 3, with the tool ids regenerated beside it. Level 2
-// is not kept (no compatibility shims).
+// removed one, so the shell shows a blocking banner instead of running against it. Today that is level 4 only: it
+// replaced level 3 in the commit that cut camera.frame_node (Studio never called it), with the tool ids regenerated beside it.
+// Earlier levels are not kept (no compatibility shims).
 
 #include <array>
 #include <string>
 
 namespace avgen::ui::session {
 
-inline constexpr std::array<int, 1> kUiApiLevels = {3};
+inline constexpr std::array<int, 1> kUiApiLevels = {4};
 
 struct ApiLevelCheck {
     bool accepted = false;

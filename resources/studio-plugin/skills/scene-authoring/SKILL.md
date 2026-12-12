@@ -36,7 +36,7 @@ are one transaction, so the person undoes all of it with one step. Never begin o
   optional `chain` (gain, offset, curve, clamp, threshold, attack and decay, envelope, remap). The result says whether
   the route `bound` and gives a `liveness` verdict (live, dead, hazard): a dead or hazard route needs fixing. Edit with
   `modulation.set_depth`, `modulation.set_route`, `modulation.remove`; list with `modulation.list`.
-- **Camera.** `camera.frame_node` frames a node; `camera.set` moves the camera. `camera.get` lists the scene's cameras and
+- **Camera.** `camera.set` moves the camera. `camera.get` lists the scene's cameras and
   the Auto-director's state; `camera.add`, `camera.set_rig` and `camera.remove` edit the collection. Shots and markers: `sequence.add_shot`,
   `sequence.add_marker`. Keyframes: `sequencer.add_keyframe`.
 - **Anything the tools do not cover** can be a `document.patch` on the scene or project document, after

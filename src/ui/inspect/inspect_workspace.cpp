@@ -257,7 +257,7 @@ bool InspectWorkspace::drawViewportOverlay(const CanvasRect& image) {
         }
     }
     // The toolbar: the viewpoint menu (Editor / Film / Through), frame selection and frame all. Studio-owned: no
-    // Session call, never camera.set or camera.frame_node.
+    // Session call, never camera.set.
     ImGui::SetCursorScreenPos(ImVec2(image.x + 8.0f, image.y + 8.0f));
     const std::vector<scene::CameraRig> rigs = host.rigs ? host.rigs() : std::vector<scene::CameraRig>{};
     const scene::ViewportView v = host.view ? host.view() : scene::ViewportView{};

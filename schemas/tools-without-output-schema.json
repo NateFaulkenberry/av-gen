@@ -2,7 +2,6 @@
   "_about": "Tools that do not yet declare an outputSchema, each with the reason. This list may only shrink: a tool that gains an outputSchema must be removed from it (tests/unit/test_api_catalogue.cpp fails while it is listed), and a NEW tool without one may be added only with its own reason. Authored, not generated.",
   "format": "avgen-output-schema-ratchet",
   "tools": {
-    "camera.frame_node": "predates output schemas (the S0a baseline, 2026-11-24)",
     "capability.list": "predates output schemas (the S0a baseline, 2026-11-24)",
     "director.compare": "predates output schemas (the S0a baseline, 2026-11-24)",
     "director.evaluate": "predates output schemas (the S0a baseline, 2026-11-24)",

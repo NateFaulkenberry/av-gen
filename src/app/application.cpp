@@ -1878,7 +1878,7 @@ void Application::initInspectWorkspace() {
     h.drawCanvas = [this](ImGuiID node, const std::function<bool(const ui::CanvasRect&)>& overlay) {
         panel_->drawInspectCanvas(*engine_, node, overlay);
     };
-    // The viewpoint is Studio's own (ADR-391): no Session call, never camera.set or camera.frame_node.
+    // The viewpoint is Studio's own (ADR-391): no Session call, never camera.set.
     h.view = [this] { return viewportView_; };
     h.viewForced = [this] { return effectiveViewportView().showsFilm() && !viewportView_.showsFilm(); };
     h.rigs = [this] {
