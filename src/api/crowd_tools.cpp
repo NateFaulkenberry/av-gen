@@ -679,7 +679,7 @@ void registerCrowdTools(ai::ToolRegistry& registry) {
     add(registry, "crowd.schedule", "Schedule a crowd command",
         "Add a command keyed by time: at `at` seconds the group goes to a destination, wanders an area, holds, or walks "
         "as a formation. `entry` is one schedule entry as the crowd block spells it ({at, group, command: goto | wander | "
-        "hold | formation, points | area, policy, arriveRadius, face, stagger, dwell, formation}); the block is "
+        "hold | formation, points | area, policy, arriveRadius, face, stagger, dwell, formation, clip | clips, layer}); the block is "
         "validated as a scene load does. Commands are document data, not live calls: the crowd at any second is a "
         "function of them, so a seek and a play agree.",
         schema::object({{"entry", json{{"type", "object"}, {"description", "The schedule entry"}}}}, {"entry"}),

@@ -80,7 +80,7 @@ GridNavSurface::GridNavSurface(entity::Navigator navigator) : nav_(std::move(nav
 
 bool GridNavSurface::valid() const { return nav_.valid() && nav_.grid() != nullptr && nav_.grid()->valid(); }
 
-NavPath GridNavSurface::findPath(glm::vec2 from, glm::vec2 to, float tolerance) const {
+NavPath GridNavSurface::findPath(glm::vec2 from, glm::vec2 to, float tolerance, float, float) const {
     NavPath out;
     const entity::NavGrid* g = nav_.grid();
     if (g == nullptr || !g->valid()) {
@@ -113,7 +113,7 @@ bool GridNavSurface::ground(glm::vec2 p, float& y) const {
 }
 
 void GridNavSurface::staticObstacles(glm::vec2 p, float range, std::vector<NavDisc>& discs,
-                                     std::vector<NavSegment>& segments) const {
+                                     std::vector<NavSegment>& segments, float) const {
     if (const spatial::ObstacleField* f = nav_.obstacles(); f != nullptr && !f->empty()) {
         hits_.clear();
         f->query(p, range, hits_);
@@ -155,7 +155,7 @@ void GridNavSurface::staticObstacles(glm::vec2 p, float range, std::vector<NavDi
     }
 }
 
-bool GridNavSurface::lineClear(glm::vec2 a, glm::vec2 b, float radius) const {
+bool GridNavSurface::lineClear(glm::vec2 a, glm::vec2 b, float radius, float) const {
     if (const spatial::ObstacleField* f = nav_.obstacles(); f != nullptr && !f->empty()) {
         spatial::ObstacleFilter filter = nav_.filter(0.0f);
         filter.bodyRadius = radius;

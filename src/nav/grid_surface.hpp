@@ -26,11 +26,11 @@ public:
 
     [[nodiscard]] NavBackend backend() const override { return NavBackend::Grid; }
     [[nodiscard]] bool valid() const override;
-    [[nodiscard]] NavPath findPath(glm::vec2 from, glm::vec2 to, float tolerance) const override;
+    [[nodiscard]] NavPath findPath(glm::vec2 from, glm::vec2 to, float tolerance, float fromY = kNoLayer, float toY = kNoLayer) const override;
     [[nodiscard]] bool ground(glm::vec2 p, float& y) const override;
     void staticObstacles(glm::vec2 p, float range, std::vector<NavDisc>& discs,
-                         std::vector<NavSegment>& segments) const override;
-    [[nodiscard]] bool lineClear(glm::vec2 a, glm::vec2 b, float radius) const override;
+                         std::vector<NavSegment>& segments, float layerY = kNoLayer) const override;
+    [[nodiscard]] bool lineClear(glm::vec2 a, glm::vec2 b, float radius, float layerY = kNoLayer) const override;
     [[nodiscard]] std::uint64_t contentKey() const override { return key_; }
 
     [[nodiscard]] const entity::Navigator& navigator() const { return nav_; }
