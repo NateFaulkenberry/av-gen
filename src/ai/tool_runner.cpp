@@ -167,6 +167,22 @@ void ToolRunner::setArtLane(std::shared_ptr<ArtLane> lane) {
 
 namespace {
 
+// ADR-2521: the iteration's transaction opens on its first write of either kind. A session write (an import: a file
+// copied into the project and the manifest rewritten) joins it as a project write does, so the change list names its
+// files and their agent, and the iteration's undo takes them away. A render job writes nothing a transaction restores
+// (the session's own rule, ADR-2159) and opens nothing.
+bool opensTransaction(const ToolDefinition& tool) {
+    const ToolAnnotations& a = tool.annotations;
+    if (a.readOnly) {
+        return false;
+    }
+    if (a.mutatesProject) {
+        return true;
+    }
+    const bool renderJob = a.effectiveExecutionClass() == ExecutionClass::Job && tool.domain() == "render";
+    return a.mutatesSession && !renderJob && tool.domain() != "transaction";
+}
+
 // ADR-2413: the per-role totals the outcome carries. `attribution` is the engine's (`affected.attribution`): for each
 // target, the roles whose calls named it. Tokens, calls and time are the ledger's (the stream and the runner).
 json byAgentOf(const DelegationLedger& ledger, const json& affected, double orchestratorSeconds) {
@@ -426,7 +442,7 @@ void ToolRunner::runOne(Pending& pending, bool art) {
     }
 
     const Tool* definition = session_->tools().find(call.tool);
-    if (definition != nullptr && definition->definition.annotations.mutatesProject) {
+    if (definition != nullptr && opensTransaction(definition->definition)) {
         openTransaction(*task);
     }
     if (task->state() != TaskState::Held) {

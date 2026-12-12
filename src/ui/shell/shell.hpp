@@ -123,6 +123,7 @@ public:
     void openViewMenu() { viewMenuWanted_ = true; } // --capture-ui-open view-menu: the View menu, open
     // ADR-2450: draws the status bar's agent tooltip without a pointer over it (a capture photographs it this way).
     void showAgentTip() { agentTipForced_ = true; }
+    void hideAgentTip() { agentTipForced_ = false; } // ADR-2520: the demo shows it for one capture, then lets it go
     void resetWorkspace() { resetWanted_ = true; }
     [[nodiscard]] kit::ModalPolicy& modals() { return modals_; }
     // The Advanced dock tree is rebuilt on its next frame (View > Restore Default Layout).
@@ -132,6 +133,17 @@ public:
     // to open (the command line's `--workspace`).
     LandingRules landing;
     std::optional<WorkspaceId> pendingLanding;
+    // ADR-2522: a landing decided after the project has already landed goes there now. A new project with music
+    // becomes current at project.create and its flow ends a step later, after the music import: by then the shell has
+    // landed it by the rule (Overview), and a pending landing would wait for the next project instead.
+    void landCreated(studio::StudioStore& store, WorkspaceId id) {
+        if (!firstFrame_ && store.session.projectOpen() && store.session.generation == landedGeneration_) {
+            (void)store.setWorkspace(id);
+            pendingLanding.reset();
+        } else {
+            pendingLanding = id;
+        }
+    }
 
 private:
     void drawMenuBar(ShellHost& host);

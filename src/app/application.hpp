@@ -164,6 +164,8 @@ struct AppOptions {
     // repeatable interaction so "it feels sluggish" can be measured rather than described;
     // --profile-cpu prints the main thread's per-phase distribution on the way out.
     std::string uiScript;
+    // --demo-out <dir> (ADR-2520): where `--ui-script c2demo|journey` writes its captures and summary (AVGEN_DEMO_OUT wins).
+    std::optional<std::filesystem::path> demoOut;
     // --ui-ab <arm>[:<arm>...]: the same idea as `--ab` (ADR-113), for the main thread's frame.
     // Each arm is a `--ui-script` spec, and the run cycles through them in blocks *inside this one
     // process*, so the columns of the report were measured against each other rather than against
@@ -427,6 +429,8 @@ struct AppOptions {
 
 Result<AppOptions> parseArgs(int argc, char** argv);
 std::string usageText();
+
+class DemoDriver;
 
 class Application {
 public:
@@ -833,6 +837,16 @@ private:
         std::unique_ptr<api::Session> policy; // a session the engine's show policy covers
     };
     GoLiveSweep goLive_;
+    // ADR-2520: `--ui-script c2demo|journey`, the acceptance demos (app/application_demo.cpp). The driver is a friend: its
+    // phases read and press what a person would, through the workspaces' own actions and commands.
+    friend class DemoDriver;
+    void bindDemoArm();
+    std::unique_ptr<DemoDriver> demo_;
+    bool demoQuit_ = false; // the demo finished: leave the frame loop (no close prompt; the project is the run's)
+    // A capture the demo asked for (`--capture-ui`'s path, any frame); empty when none is due.
+    std::optional<std::filesystem::path> demoCapture_;
+    // Installs the test build's fake `claude` playing `--ai-script` on the control plane. False (logged) when it cannot.
+    bool installScriptedClaude();
     // ADR-2446: the frame-time probe. `AVGEN_FRAME_TIME_PROBE=<label>[:<samples>]` records the host's frame interval after a
     // settling period and logs p50, p99 and missed frames once; `AVGEN_FRAME_TIME_GOLIVE=1` first turns the show on, so the
     // same project is measured with Perform showing and a show running. Never set outside a measurement.
