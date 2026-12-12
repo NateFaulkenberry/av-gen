@@ -1864,6 +1864,18 @@
                 "minimum": 0.0,
                 "type": "number"
               },
+              "clip": {
+                "description": "what members do at the destination: a clip name; empty releases them to cues",
+                "type": "string"
+              },
+              "clips": {
+                "description": "what members do at the destination: one drawn per member (seeded)",
+                "items": {
+                  "description": "a clip name",
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "command": {
                 "enum": [
                   "goto",
@@ -1916,6 +1928,10 @@
               "group": {
                 "description": "A group declared above",
                 "type": "string"
+              },
+              "layer": {
+                "description": "the walkable layer (a height, metres) the destination is on; unset: the surface's default",
+                "type": "number"
               },
               "points": {
                 "description": "Destination points, [x, z]",

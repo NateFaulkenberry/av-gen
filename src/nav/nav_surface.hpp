@@ -56,20 +56,26 @@ struct NavSegment {
     glm::vec2 b{0.0f};
 };
 
+// ADR-2540: "no layer": the surface's own default (the one layer hint it keeps). A world y below this picks the
+// walkable layer nearest that height instead, per call, so one surface serves agents on different levels.
+inline constexpr float kNoLayer = 1e6f;
+
 class INavSurface {
 public:
     virtual ~INavSurface() = default;
     [[nodiscard]] virtual NavBackend backend() const = 0;
     [[nodiscard]] virtual bool valid() const = 0;
-    // A route from `from` to `to` (XZ). `tolerance`: how near the goal counts as arriving.
-    [[nodiscard]] virtual NavPath findPath(glm::vec2 from, glm::vec2 to, float tolerance) const = 0;
+    // A route from `from` to `to` (XZ). `tolerance`: how near the goal counts as arriving. `fromY` and `toY` (ADR-2540)
+    // name the layer each end is on (a height; `kNoLayer`: the surface's default). Only a multi-level surface reads them.
+    [[nodiscard]] virtual NavPath findPath(glm::vec2 from, glm::vec2 to, float tolerance, float fromY = kNoLayer,
+                                           float toY = kNoLayer) const = 0;
     // The ground under `p`; false when there is none.
     [[nodiscard]] virtual bool ground(glm::vec2 p, float& y) const = 0;
     // The static solids and walkable-set edges within `range` of `p`, appended in a fixed order.
     virtual void staticObstacles(glm::vec2 p, float range, std::vector<NavDisc>& discs,
-                                 std::vector<NavSegment>& segments) const = 0;
+                                 std::vector<NavSegment>& segments, float layerY = kNoLayer) const = 0;
     // Whether a body of `radius` may walk the straight line a -> b (a corridor shortcut).
-    [[nodiscard]] virtual bool lineClear(glm::vec2 a, glm::vec2 b, float radius) const = 0;
+    [[nodiscard]] virtual bool lineClear(glm::vec2 a, glm::vec2 b, float radius, float layerY = kNoLayer) const = 0;
     // A hash of everything the answers above depend on. A crowd's checkpoints are keyed by it.
     [[nodiscard]] virtual std::uint64_t contentKey() const = 0;
 };

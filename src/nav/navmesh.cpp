@@ -630,12 +630,12 @@ void NavMesh::edges(std::vector<glm::vec3>& points, std::vector<std::uint8_t>& b
 
 // ---- the INavSurface face --------------------------------------------------------------------------
 
-NavPath NavMeshSurface::findPath(glm::vec2 from, glm::vec2 to, float tolerance) const {
+NavPath NavMeshSurface::findPath(glm::vec2 from, glm::vec2 to, float tolerance, float fromY, float toY) const {
     NavPath out;
     if (!valid()) {
         return out;
     }
-    float y0 = layerHint_, y1 = layerHint_;
+    float y0 = fromY < 1e5f ? fromY : layerHint_, y1 = toY < 1e5f ? toY : layerHint_;
     (void)ground(from, y0); // a point off the mesh keeps the hint; findPath then answers NoStart/NoGoal
     (void)ground(to, y1);
     const NavMesh::Path3 p = mesh_->findPath(glm::vec3(from.x, y0, from.y), glm::vec3(to.x, y1, to.y), tolerance);
@@ -663,15 +663,16 @@ bool NavMeshSurface::ground(glm::vec2 p, float& y) const {
 }
 
 void NavMeshSurface::staticObstacles(glm::vec2 p, float range, std::vector<NavDisc>& discs,
-                                     std::vector<NavSegment>& segments) const {
+                                     std::vector<NavSegment>& segments, float layerY) const {
     (void)discs;
+    const float hint = layerY < 1e5f ? layerY : layerHint_;
     if (!valid()) {
         return;
     }
     const dtNavMeshQuery* q = mesh_->query();
     dtQueryFilter filter;
-    const float c[3] = {p.x, layerHint_ > 1e5f ? 0.0f : layerHint_, p.y};
-    const float ext[3] = {range, layerHint_ > 1e5f ? 1e4f : 3.0f, range};
+    const float c[3] = {p.x, hint > 1e5f ? 0.0f : hint, p.y};
+    const float ext[3] = {range, hint > 1e5f ? 1e4f : 3.0f, range};
     constexpr int kMax = 64;
     dtPolyRef polys[kMax];
     int n = 0;
@@ -695,12 +696,12 @@ void NavMeshSurface::staticObstacles(glm::vec2 p, float range, std::vector<NavDi
     }
 }
 
-bool NavMeshSurface::lineClear(glm::vec2 a, glm::vec2 b, float radius) const {
+bool NavMeshSurface::lineClear(glm::vec2 a, glm::vec2 b, float radius, float layerY) const {
     (void)radius; // the mesh is already eroded by the agent radius it was built for
     if (!valid()) {
         return false;
     }
-    float y = layerHint_;
+    float y = layerY < 1e5f ? layerY : layerHint_;
     if (!ground(a, y)) {
         return false;
     }

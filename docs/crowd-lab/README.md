@@ -130,4 +130,11 @@ Each entry applies on the first 1/60 s step at or after `at` (seconds), to every
 | `hold` | (none) | Stops where it is. |
 | `formation` | `points` or `area` (the destination), `formation: {shape: line\|column\|wedge\|cluster, spacing}`, `arriveRadius`, `face`, `stagger` | Walks as a shape around a virtual anchor that routes to the destination (ADR-2225 amendment). Not ADR-2222's island formations. |
 
+Any entry may also carry (ADR-2540):
+
+| Key | What it does |
+|---|---|
+| `clip` or `clips` | What members do while they stand at this entry's destination (arrived, dwelling, or held). One name, or a list of which each member draws one (seeded: group seed, entry, member). Unset: the group's idle clip. An empty name releases the member: the crowd drives no clip, so a sequence cue or the node's own animation plays. The clip starts when the member stops (or, for `hold`, at once without a fade). |
+| `layer` | The walkable layer (a height, metres) the destination is on. Members route from the layer they stand on to that one and steer by its walls. Unset: the navigation mesh's default (highest) layer. A grid surface ignores it. |
+
 Every random choice is a hash of (group seed, entry, member, counter), so the crowd at any second is a pure function of that second and this block.

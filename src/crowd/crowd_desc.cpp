@@ -271,6 +271,28 @@ Result<CrowdDesc> crowdFromJson(const json& j) {
             e.dwellMin = std::max(0.0f, dw[0].get<float>());
             e.dwellMax = std::max(e.dwellMin, dw[1].get<float>());
         }
+        if (s.contains("clip") && s.contains("clips")) {
+            return fail("crowd: schedule entry at {} s has both 'clip' and 'clips'", e.at);
+        }
+        if (s.contains("clip")) {
+            if (!s.at("clip").is_string()) {
+                return fail("crowd: schedule[].clip at {} s must be a string (empty releases the member)", e.at);
+            }
+            e.arrivalClips = std::vector<std::string>{s.at("clip").get<std::string>()};
+        } else if (s.contains("clips")) {
+            const json& cl = s.at("clips");
+            if (!cl.is_array() || cl.empty() ||
+                !std::all_of(cl.begin(), cl.end(), [](const json& c) { return c.is_string(); })) {
+                return fail("crowd: schedule[].clips at {} s must be a non-empty list of clip names", e.at);
+            }
+            e.arrivalClips = cl.get<std::vector<std::string>>();
+        }
+        if (s.contains("layer")) {
+            if (!s.at("layer").is_number()) {
+                return fail("crowd: schedule[].layer at {} s must be a height in metres", e.at);
+            }
+            e.layer = s.at("layer").get<float>();
+        }
         d.schedule.push_back(std::move(e));
     }
     // A stable order by time; entries at the same second keep their file order.
@@ -361,6 +383,16 @@ json crowdToJson(const CrowdDesc& d) {
         }
         if (e.command == CommandKind::Formation) {
             o["formation"] = {{"shape", formationShapeName(e.shape)}, {"spacing", e.spacing}};
+        }
+        if (e.arrivalClips) {
+            if (e.arrivalClips->size() == 1) {
+                o["clip"] = e.arrivalClips->front();
+            } else {
+                o["clips"] = *e.arrivalClips;
+            }
+        }
+        if (e.layer) {
+            o["layer"] = *e.layer;
         }
         schedule.push_back(std::move(o));
     }

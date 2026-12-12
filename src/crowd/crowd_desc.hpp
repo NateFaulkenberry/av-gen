@@ -80,6 +80,15 @@ struct ScheduleEntry {
     float dwellMax = 5.0f;
     FormationShape shape = FormationShape::Line; // Formation: the pattern
     float spacing = 1.2f;                        // Formation: metres between neighbouring slots
+    // ADR-2540 (E-C1): what members do while they stand at this entry's destination (arrived, dwelling, or held).
+    // Unset: the group's idle clip. One name or a list; with a list each member takes one by a seeded draw (a pure
+    // function of group seed, entry and member). An empty name releases the member: the crowd drives no clip, so a
+    // sequence cue or the node's own animation plays.
+    std::optional<std::vector<std::string>> arrivalClips;
+    // ADR-2540 (E-C2): the walkable layer (a world height, metres) this entry's destination is on. Unset: the
+    // surface's default layer (the highest). Set: members route from the layer they stand on to this layer and steer
+    // by that layer's walls while this entry is theirs.
+    std::optional<float> layer;
 };
 
 struct GroupDesc {

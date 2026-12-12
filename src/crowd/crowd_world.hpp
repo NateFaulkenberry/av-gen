@@ -191,7 +191,10 @@ public:
                                                  glm::vec2 anchor, glm::vec2 heading, float spacingScale = 1.0f);
 
 private:
-    [[nodiscard]] glm::vec2 clearOfStatics(glm::vec2 p, float body) const;
+    [[nodiscard]] glm::vec2 clearOfStatics(glm::vec2 p, float body, float layerY = nav::kNoLayer) const;
+    // ADR-2540: the layer hint agent i's surface questions carry: its own height while its command names a layer,
+    // else none (the surface's default, which is what every scene without a `layer` has always asked).
+    [[nodiscard]] float layerOf(std::size_t i) const;
     [[nodiscard]] glm::vec2 preferredVelocity(std::size_t i);
     void recordCheckpoint();
     [[nodiscard]] float cruiseOf(std::size_t i) const;

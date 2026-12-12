@@ -384,7 +384,7 @@ Output schema: `{"additionalProperties":true,"properties":{},"type":"object"}`
 
 MCP name `crowd_schedule`. Class `structural`. Permissions: none. Requires: `composition`. Since API 4. Flags: mutatesProject, idempotent, undoable.
 
-Add a command keyed by time: at `at` seconds the group goes to a destination, wanders an area, holds, or walks as a formation. `entry` is one schedule entry as the crowd block spells it ({at, group, command: goto | wander | hold | formation, points | area, policy, arriveRadius, face, stagger, dwell, formation}); the block is validated as a scene load does. Commands are document data, not live calls: the crowd at any second is a function of them, so a seek and a play agree.
+Add a command keyed by time: at `at` seconds the group goes to a destination, wanders an area, holds, or walks as a formation. `entry` is one schedule entry as the crowd block spells it ({at, group, command: goto | wander | hold | formation, points | area, policy, arriveRadius, face, stagger, dwell, formation, clip | clips, layer}); the block is validated as a scene load does. Commands are document data, not live calls: the crowd at any second is a function of them, so a seek and a play agree.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|

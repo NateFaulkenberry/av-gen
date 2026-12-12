@@ -416,13 +416,21 @@ void CrowdWorld::assignFormation(std::size_t entryIndex, std::size_t gi, std::in
     const glm::vec2 dest = e.area ? e.area->center : e.points.front();
     std::vector<glm::vec2> route;
     if (surface_ != nullptr && surface_->valid()) {
-        nav::NavPath p = surface_->findPath(centroid, dest, e.arriveRadius);
+        float meanY = nav::kNoLayer;
+        if (e.layer) {
+            meanY = 0.0f;
+            for (const std::size_t i : members) {
+                meanY += state_.y[i];
+            }
+            meanY /= static_cast<float>(members.size());
+        }
+        nav::NavPath p = surface_->findPath(centroid, dest, e.arriveRadius, meanY, e.layer.value_or(nav::kNoLayer));
         lastStep_.pathExpansions += p.expansions;
         ++lastStep_.pathQueries;
         if (p.ok()) {
             route = std::move(p.points);
             for (std::size_t w = 0; w + 1 < route.size(); ++w) {
-                route[w] = clearOfStatics(route[w], g.radius + 0.05f);
+                route[w] = clearOfStatics(route[w], g.radius + 0.05f, e.layer.value_or(nav::kNoLayer));
             }
         }
     }
@@ -547,7 +555,7 @@ void CrowdWorld::updateFormations() {
             // The route as a person walks it: skip to the next corner whenever it is in plain sight (a grid route
             // is a chain of cell corners, and turning at each one swings the outer slots).
             while (c + 1 < route.size() && surface_ != nullptr &&
-                   surface_->lineClear(anchor, route[c + 1], 0.9f * g.radius)) {
+                   surface_->lineClear(anchor, route[c + 1], 0.9f * g.radius, e.layer.value_or(nav::kNoLayer))) {
                 ++c;
             }
             const glm::vec2 before = anchor;
@@ -591,24 +599,32 @@ void CrowdWorld::updateFormations() {
                 continue;
             }
             const glm::vec2 slot = clearOfStatics(
-                formationSlot(e, static_cast<std::size_t>(state_.formSlot[i]), count, anchor, heading, density_[gi]), g.radius + 0.05f);
+                formationSlot(e, static_cast<std::size_t>(state_.formSlot[i]), count, anchor, heading, density_[gi]), g.radius + 0.05f,
+                layerOf(i));
             state_.goal[i] = slot;
             // Out of sight of its slot (round a corner, the far side of a door): route to it, but only when the
             // route it has ends well away from where the slot now is (served by the counted path queue).
             if (state_.mode[i] == AgentMode::Moving && state_.heldAt[i] < 0 && state_.needPath[i] == 0 &&
                 (state_.path[i].empty() || glm::length(state_.path[i].back() - slot) > 2.0f) && surface_ != nullptr &&
-                !surface_->lineClear(state_.pos[i], slot, 0.9f * g.radius)) {
+                !surface_->lineClear(state_.pos[i], slot, 0.9f * g.radius, layerOf(i))) {
                 state_.needPath[i] = 1;
             }
         }
     }
 }
 
-glm::vec2 CrowdWorld::clearOfStatics(glm::vec2 p, float body) const {
+float CrowdWorld::layerOf(std::size_t i) const {
+    if (state_.command[i] >= 0 && desc_.schedule[static_cast<std::size_t>(state_.command[i])].layer) {
+        return state_.y[i];
+    }
+    return nav::kNoLayer;
+}
+
+glm::vec2 CrowdWorld::clearOfStatics(glm::vec2 p, float body, float layerY) const {
     std::vector<nav::NavDisc> discs;
     std::vector<nav::NavSegment> segs;
     if (surface_ != nullptr) {
-        surface_->staticObstacles(p, body + 1.0f, discs, segs);
+        surface_->staticObstacles(p, body + 1.0f, discs, segs, layerY);
     }
     for (int iteration = 0; iteration < 4; ++iteration) {
         glm::vec2 push(0.0f);
@@ -713,7 +729,8 @@ void CrowdWorld::servePaths() {
             state_.path[i].push_back(state_.goal[i]);
             state_.pathStatus[i] = nav::NavStatus::Ok;
         } else {
-            nav::NavPath p = surface_->findPath(state_.pos[i], state_.goal[i], tolerance);
+            nav::NavPath p = surface_->findPath(state_.pos[i], state_.goal[i], tolerance, layerOf(i),
+                                                (e != nullptr && e->layer) ? *e->layer : nav::kNoLayer);
             lastStep_.pathExpansions += p.expansions;
             state_.pathStatus[i] = p.status;
             if (p.ok()) {
@@ -722,7 +739,7 @@ void CrowdWorld::servePaths() {
                 // 2 m doorway): move every corner but the last out of reach of the static solids.
                 const float body = desc_.groups[static_cast<std::size_t>(agents_[i].group)].radius + 0.05f;
                 for (std::size_t w = 0; w + 1 < state_.path[i].size(); ++w) {
-                    state_.path[i][w] = clearOfStatics(state_.path[i][w], body);
+                    state_.path[i][w] = clearOfStatics(state_.path[i][w], body, layerOf(i));
                 }
                 // The route ends where the slot is, not at the cell centre the grid stopped at,
                 // whenever the slot itself is standable.
@@ -769,7 +786,7 @@ glm::vec2 CrowdWorld::preferredVelocity(std::size_t i) {
         // ADR-2225: in sight of its slot, a member keeps station: the anchor's velocity plus a pull onto the slot.
         const auto gi = static_cast<std::size_t>(agents_[i].group);
         const glm::vec2 to = state_.goal[i] - state_.pos[i];
-        if (surface_ == nullptr || surface_->lineClear(state_.pos[i], state_.goal[i], 0.9f * g.radius)) {
+        if (surface_ == nullptr || surface_->lineClear(state_.pos[i], state_.goal[i], 0.9f * g.radius, layerOf(i))) {
             glm::vec2 v = state_.formVel[gi] + to * 1.5f;
             const float cap = state_.formDone[gi] != 0 ? cruiseOf(i) * std::clamp(glm::length(to) / 1.5f, 0.15f, 1.0f)
                                                        : 0.95f * g.maxSpeed;
@@ -791,7 +808,7 @@ glm::vec2 CrowdWorld::preferredVelocity(std::size_t i) {
         if (d >= std::max(0.6f, 2.0f * g.radius)) {
             break;
         }
-        if (d > 0.2f && surface_ != nullptr && !surface_->lineClear(p, path[c + 1], 0.9f * g.radius)) {
+        if (d > 0.2f && surface_ != nullptr && !surface_->lineClear(p, path[c + 1], 0.9f * g.radius, layerOf(i))) {
             break;
         }
         ++c;
@@ -799,7 +816,7 @@ glm::vec2 CrowdWorld::preferredVelocity(std::size_t i) {
     // A shortcut to the next corner when the straight line is clear -- tried on one step in four
     // per agent, staggered by index, so the cost is spread and still a function of the step.
     if (c < last && surface_ != nullptr && ((state_.step + static_cast<std::int64_t>(i)) & 3) == 0 &&
-        surface_->lineClear(p, path[c + 1], 0.9f * g.radius)) {
+        surface_->lineClear(p, path[c + 1], 0.9f * g.radius, layerOf(i))) {
         ++c;
     }
     const glm::vec2 to = path[c] - p;
@@ -895,7 +912,7 @@ void CrowdWorld::stepOnce() {
         const float range = g.radius + g.maxSpeed * 1.0f + 0.5f;
         tmpDiscs.clear();
         tmpSegs.clear();
-        surface_->staticObstacles(state_.pos[i], range, tmpDiscs, tmpSegs);
+        surface_->staticObstacles(state_.pos[i], range, tmpDiscs, tmpSegs, layerOf(i));
         for (const nav::NavDisc& d : tmpDiscs) {
             // An authored wall is in the obstacle field as a chain of discs (so the planner sees it)
             // and here as segments (so avoidance sees one smooth face): drop its discs.
@@ -1146,6 +1163,22 @@ AgentPose CrowdWorld::pose(std::size_t i, double seconds) const {
     case entity::Activity::Walk: p.clip = &g.walkClip; break;
     case entity::Activity::Run: p.clip = &g.runClip; break;
     default: p.clip = &g.idleClip; break;
+    }
+    // ADR-2540 (E-C1): a member standing at its entry's destination does what that entry says. A pure function of the
+    // command it holds, its group's seed and its index: no new state, so a seek lands on what a play shows.
+    if (p.activity != entity::Activity::Walk && p.activity != entity::Activity::Run && state_.command[i] >= 0) {
+        const AgentMode mode = state_.mode[i];
+        const ScheduleEntry& e = desc_.schedule[static_cast<std::size_t>(state_.command[i])];
+        if (e.arrivalClips && !e.arrivalClips->empty() &&
+            (mode == AgentMode::Arrived || mode == AgentMode::Dwelling || mode == AgentMode::Idle)) {
+            const auto& list = *e.arrivalClips;
+            const std::size_t pick =
+                list.size() == 1 ? 0
+                                 : std::min(list.size() - 1, static_cast<std::size_t>(
+                                                                 hash01(g.seed, static_cast<std::uint64_t>(state_.command[i]), i, 7000u) *
+                                                                 static_cast<float>(list.size())));
+            p.clip = &list[pick];
+        }
     }
     if (p.clip->empty()) {
         p.clip = nullptr;
