@@ -241,13 +241,14 @@ bool draftCityBatchDisabled() {
 // procedural_batch.wgsl appended. Empty when a marker is missing (the batch then stays off and says so once).
 std::string batchModuleSource(std::string source, const std::string& batch) {
     static constexpr std::string_view kObjectDecl = "@group(1) @binding(0) var<uniform> object: ObjectUniforms;";
-    static constexpr std::string_view kUnlitEntry = "@fragment\nfn fs_proc_unlit(";
+    static constexpr std::string_view kUnlitEntry =
+        "@fragment\nfn fs_proc_unlit(in: ProcVertexOut, @builtin(front_facing) frontFacing: bool)";
     const auto a = source.find(kObjectDecl);
     const auto b = source.find(kUnlitEntry);
     if (a == std::string::npos || b == std::string::npos || batch.empty()) {
         return {};
     }
-    source.replace(b, kUnlitEntry.size(), "fn procShadeUnlitBatch(");
+    source.replace(b, kUnlitEntry.size(), "fn procShadeUnlitBatch(in: ProcVertexOut, frontFacing: bool)");
     source.replace(source.find(kObjectDecl), kObjectDecl.size(), "var<private> object: ObjectUniforms;");
     return source + "\n" + batch;
 }
@@ -2966,6 +2967,7 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
             b.proc = im.context.device().CreateBuffer(&desc);
             b.procStaging.assign(static_cast<std::size_t>(kBatchProcVariants) * kDeformerSlotStride, 0);
             b.slotCpu.assign(kMaxProceduralObjects, 0u);
+            b.memberCpu.assign(kMaxProceduralObjects, Impl::BatchMember{});
             b.groupDirty = true;
         }
         if (b.scene != scene.identity) {
