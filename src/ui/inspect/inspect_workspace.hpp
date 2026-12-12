@@ -12,7 +12,7 @@
 //                        └──────────────────────────────────────────────────────────┘└──────────────────────┘
 //
 // It never writes to the project: every Session call it makes is a read (inspect_model.hpp), the world editor runs
-// read-only in its viewport, and navigation is Studio's own viewpoint (never `camera.set` or `camera.frame_node`).
+// read-only in its viewport, and navigation is Studio's own viewpoint (never `camera.set`).
 // Editing is the Edit workspace's; the Edit button opens it on the same selection.
 
 #include "ui/edit/handoff_logic.hpp"

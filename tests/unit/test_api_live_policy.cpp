@@ -31,7 +31,6 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"parameter.reset", LiveShow::Paused},
     {"environment.set", LiveShow::Paused},
     {"camera.set", LiveShow::Paused},
-    {"camera.frame_node", LiveShow::Paused},
     {"camera.add", LiveShow::Paused},     // G-9
     {"camera.remove", LiveShow::Paused},
     {"camera.set_rig", LiveShow::Paused},

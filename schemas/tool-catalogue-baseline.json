@@ -1,13 +1,20 @@
 {
-  "api": 3,
+  "api": 4,
   "format": "avgen-api-baseline",
   "tools": {
     "asset.get": {
       "output": [
+        "decodable",
+        "drift",
+        "file",
+        "header",
+        "headerError",
         "id",
+        "kind",
         "manifest",
         "name",
         "path",
+        "preview",
         "source",
         "tags",
         "type"
@@ -46,6 +53,7 @@
         "analyzed",
         "beatCount",
         "channels",
+        "duplicate",
         "durationSeconds",
         "file",
         "frames",
@@ -55,6 +63,22 @@
       "required": [],
       "types": {
         "file": "string"
+      }
+    },
+    "asset.inspect": {
+      "output": [
+        "job",
+        "kind",
+        "state",
+        "tool"
+      ],
+      "required": [
+        "id"
+      ],
+      "types": {
+        "depth": "string",
+        "id": "string",
+        "limit": "integer"
       }
     },
     "asset.list": {
@@ -79,6 +103,22 @@
         "limit": "integer"
       }
     },
+    "asset.preview": {
+      "output": [
+        "job",
+        "kind",
+        "state",
+        "tool"
+      ],
+      "required": [
+        "id"
+      ],
+      "types": {
+        "height": "integer",
+        "id": "string",
+        "width": "integer"
+      }
+    },
     "asset.search": {
       "output": [
         "assets",
@@ -97,6 +137,16 @@
         "hasFrame",
         "tempoBpm",
         "timeSeconds"
+      ],
+      "required": [],
+      "types": {}
+    },
+    "audio.get_feeds": {
+      "output": [
+        "beatAnchor",
+        "feeds",
+        "tempoOverride",
+        "transport"
       ],
       "required": [],
       "types": {}
@@ -153,20 +203,25 @@
         "key": "string"
       }
     },
-    "camera.frame_node": {
-      "output": [],
-      "required": [
+    "camera.add": {
+      "output": [
+        "channels",
+        "id",
         "name"
       ],
+      "required": [],
       "types": {
-        "azimuthDegrees": "number",
-        "elevationDegrees": "number",
-        "margin": "number",
-        "name": "string"
+        "autoDirector": "boolean",
+        "lensMm": "number",
+        "name": "string",
+        "position": "array",
+        "target": "array"
       }
     },
     "camera.get": {
       "output": [
+        "cameras",
+        "director",
         "effective",
         "exposure",
         "focusDistance",
@@ -178,6 +233,18 @@
       ],
       "required": [],
       "types": {}
+    },
+    "camera.remove": {
+      "output": [
+        "removed",
+        "shotsRemoved"
+      ],
+      "required": [
+        "name"
+      ],
+      "types": {
+        "name": "string"
+      }
     },
     "camera.set": {
       "output": [
@@ -195,6 +262,25 @@
         "target": "array"
       }
     },
+    "camera.set_rig": {
+      "output": [
+        "autoDirector",
+        "lensMm",
+        "name",
+        "position",
+        "target"
+      ],
+      "required": [
+        "name"
+      ],
+      "types": {
+        "autoDirector": "boolean",
+        "lensMm": "number",
+        "name": "string",
+        "position": "array",
+        "target": "array"
+      }
+    },
     "capability.list": {
       "output": [],
       "required": [],
@@ -208,6 +294,98 @@
       "required": [],
       "types": {
         "domain": "string"
+      }
+    },
+    "crowd.assign_nodes": {
+      "output": [],
+      "required": [
+        "group",
+        "nodes"
+      ],
+      "types": {
+        "group": "string",
+        "nodes": "array",
+        "remove": "boolean"
+      }
+    },
+    "crowd.get_state": {
+      "output": [
+        "agentCount",
+        "agents",
+        "groups",
+        "navigation",
+        "schedule",
+        "seconds",
+        "step"
+      ],
+      "required": [],
+      "types": {
+        "limit": "integer"
+      }
+    },
+    "crowd.get_state_at": {
+      "output": [
+        "agentCount",
+        "agents",
+        "groups",
+        "navigation",
+        "schedule",
+        "seconds",
+        "step"
+      ],
+      "required": [
+        "time"
+      ],
+      "types": {
+        "limit": "integer",
+        "time": "number"
+      }
+    },
+    "crowd.remove_group": {
+      "output": [],
+      "required": [
+        "name"
+      ],
+      "types": {
+        "name": "string"
+      }
+    },
+    "crowd.schedule": {
+      "output": [],
+      "required": [
+        "entry"
+      ],
+      "types": {
+        "entry": "object"
+      }
+    },
+    "crowd.set_group": {
+      "output": [],
+      "required": [
+        "name"
+      ],
+      "types": {
+        "clips": "object",
+        "gait": "object",
+        "maxNeighbours": "integer",
+        "maxSpeed": "number",
+        "name": "string",
+        "neighbourDist": "number",
+        "radius": "number",
+        "seed": "integer",
+        "speed": "array",
+        "speedBuckets": "integer",
+        "timeHorizon": "number",
+        "turnRate": "number"
+      }
+    },
+    "crowd.unschedule": {
+      "output": [],
+      "required": [
+        "index"
+      ],
+      "types": {
+        "index": "integer"
       }
     },
     "director.compare": {
@@ -331,6 +509,7 @@
     "document.patch": {
       "output": [
         "applied",
+        "blocks",
         "changed",
         "dryRun",
         "findings",
@@ -346,6 +525,7 @@
         "patch"
       ],
       "types": {
+        "defaultRoutesFor": "array",
         "document": "string",
         "dryRun": "boolean",
         "patch": "array"
@@ -438,6 +618,7 @@
         "result",
         "state",
         "tool",
+        "trace",
         "waitingForLock"
       ],
       "required": [
@@ -473,6 +654,7 @@
         "result",
         "state",
         "tool",
+        "trace",
         "waitingForLock"
       ],
       "required": [
@@ -502,6 +684,7 @@
         "state",
         "timedOut",
         "tool",
+        "trace",
         "waitingForLock"
       ],
       "required": [
@@ -607,6 +790,130 @@
         "amount": "number",
         "enabled": "boolean",
         "index": "integer"
+      }
+    },
+    "modulation.set_route": {
+      "output": [
+        "amount",
+        "bound",
+        "chain",
+        "component",
+        "enabled",
+        "index",
+        "lastOutput",
+        "liveness",
+        "op",
+        "owner",
+        "polarity",
+        "source",
+        "target"
+      ],
+      "required": [
+        "index"
+      ],
+      "types": {
+        "chain": "object",
+        "component": "integer",
+        "index": "integer",
+        "op": "string",
+        "polarity": "string",
+        "source": "string",
+        "target": "string"
+      }
+    },
+    "nav.build": {
+      "output": [
+        "navigation",
+        "wallMs"
+      ],
+      "required": [],
+      "types": {
+        "fresh": "boolean"
+      }
+    },
+    "nav.get_state": {
+      "output": [
+        "navigation",
+        "portals",
+        "walls"
+      ],
+      "required": [],
+      "types": {}
+    },
+    "nav.query_path": {
+      "output": [
+        "expansions",
+        "goal",
+        "length",
+        "ok",
+        "points",
+        "status"
+      ],
+      "required": [
+        "from",
+        "to"
+      ],
+      "types": {
+        "from": "array",
+        "to": "array",
+        "tolerance": "number"
+      }
+    },
+    "nav.remove_portal": {
+      "output": [],
+      "required": [
+        "index"
+      ],
+      "types": {
+        "index": "integer"
+      }
+    },
+    "nav.remove_wall": {
+      "output": [],
+      "required": [
+        "index"
+      ],
+      "types": {
+        "index": "integer"
+      }
+    },
+    "nav.set_portal": {
+      "output": [],
+      "required": [],
+      "types": {
+        "a": "array",
+        "approach": "number",
+        "b": "array",
+        "holdBack": "number",
+        "index": "integer",
+        "slice": "number"
+      }
+    },
+    "nav.set_surface": {
+      "output": [],
+      "required": [],
+      "types": {
+        "agentClimb": "number",
+        "agentHeight": "number",
+        "agentRadius": "number",
+        "backend": "string",
+        "bounds": "number",
+        "cellHeight": "number",
+        "cellSize": "number",
+        "maxSlope": "number",
+        "threads": "integer",
+        "tileCells": "integer"
+      }
+    },
+    "nav.set_wall": {
+      "output": [],
+      "required": [],
+      "types": {
+        "base": "number",
+        "height": "number",
+        "index": "integer",
+        "points": "array",
+        "thickness": "number"
       }
     },
     "output.list": {
@@ -823,14 +1130,24 @@
     },
     "project.get_state": {
       "output": [
+        "assetRoot",
+        "assetRootState",
+        "degraded",
+        "external",
+        "externalCount",
         "hasAudio",
         "modulationRoutes",
         "parameterCount",
         "projectFile",
+        "projectFolder",
         "revisions",
         "sceneKind",
         "timePolicy",
-        "timelineTracks"
+        "timelineTracks",
+        "unmanaged",
+        "unmanagedCount",
+        "unresolved",
+        "unresolvedCount"
       ],
       "required": [],
       "types": {}
@@ -870,6 +1187,22 @@
         "path": "string"
       }
     },
+    "project.refresh_assets": {
+      "output": [
+        "assetRoot",
+        "assetRootState",
+        "degraded",
+        "external",
+        "externalCount",
+        "projectFolder",
+        "unmanaged",
+        "unmanagedCount",
+        "unresolved",
+        "unresolvedCount"
+      ],
+      "required": [],
+      "types": {}
+    },
     "project.restore_snapshot": {
       "output": [],
       "required": [
@@ -895,6 +1228,7 @@
         "exists",
         "file",
         "name",
+        "notCopied",
         "previous",
         "scene"
       ],
@@ -919,9 +1253,23 @@
         "path": "string"
       }
     },
+    "project.validate_start": {
+      "output": [
+        "job",
+        "kind",
+        "state",
+        "tool"
+      ],
+      "required": [],
+      "types": {
+        "path": "string"
+      }
+    },
     "render.capture": {
       "output": [
+        "camera",
         "end",
+        "final",
         "format",
         "fps",
         "frames",
@@ -931,23 +1279,50 @@
         "job",
         "kind",
         "path",
+        "pathtrace",
+        "preRoll",
         "provenance",
+        "renderer",
         "start",
         "state",
+        "view",
         "width"
       ],
       "required": [
         "path"
       ],
       "types": {
+        "camera": "any",
         "fps": "number",
         "frame": "integer",
         "height": "integer",
         "history": "string",
         "path": "string",
+        "pathtrace": "object",
+        "preRoll": "boolean",
+        "renderer": "string",
         "tier": "string",
         "time": "number",
+        "view": "string",
         "width": "integer"
+      }
+    },
+    "render.coverage": {
+      "output": [
+        "cached",
+        "caveats",
+        "empty",
+        "findings",
+        "renderer",
+        "rows",
+        "time"
+      ],
+      "required": [],
+      "types": {
+        "fps": "number",
+        "frame": "integer",
+        "renderer": "string",
+        "time": "number"
       }
     },
     "render.probe": {
@@ -969,9 +1344,18 @@
         "width": "integer"
       }
     },
+    "render.renderers": {
+      "output": [
+        "renderers"
+      ],
+      "required": [],
+      "types": {}
+    },
     "render.start": {
       "output": [
+        "camera",
         "end",
+        "final",
         "format",
         "fps",
         "frames",
@@ -981,9 +1365,13 @@
         "job",
         "kind",
         "path",
+        "pathtrace",
+        "preRoll",
         "provenance",
+        "renderer",
         "start",
         "state",
+        "view",
         "width"
       ],
       "required": [
@@ -992,13 +1380,18 @@
         "range"
       ],
       "types": {
+        "camera": "any",
         "fps": "number",
         "height": "integer",
         "history": "string",
         "output": "string",
         "path": "string",
+        "pathtrace": "object",
+        "preRoll": "boolean",
         "range": "string",
+        "renderer": "string",
         "tier": "string",
+        "view": "string",
         "width": "integer"
       }
     },
@@ -1164,13 +1557,54 @@
         "value": "any"
       }
     },
+    "sequencer.delete_key": {
+      "output": [
+        "component",
+        "keysRemaining",
+        "target",
+        "time"
+      ],
+      "required": [
+        "target",
+        "time"
+      ],
+      "types": {
+        "component": "integer",
+        "target": "string",
+        "time": "number"
+      }
+    },
     "sequencer.get_state": {
       "output": [
         "enabled",
         "tracks"
       ],
       "required": [],
-      "types": {}
+      "types": {
+        "keys": "boolean",
+        "target": "string"
+      }
+    },
+    "sequencer.move_key": {
+      "output": [
+        "component",
+        "from",
+        "keys",
+        "target",
+        "timeBase",
+        "to"
+      ],
+      "required": [
+        "newTime",
+        "target",
+        "time"
+      ],
+      "types": {
+        "component": "integer",
+        "newTime": "number",
+        "target": "string",
+        "time": "number"
+      }
     },
     "sequencer.remove_track": {
       "output": [],
@@ -1196,6 +1630,7 @@
     },
     "session.info": {
       "output": [
+        "assistant",
         "client",
         "permissions",
         "policy",
@@ -1246,11 +1681,14 @@
         "partial",
         "revisions",
         "rollbackPoint",
+        "scope",
         "state"
       ],
       "required": [],
       "types": {
-        "label": "string"
+        "label": "string",
+        "parameters": "array",
+        "scope": "string"
       }
     },
     "transaction.commit": {
@@ -1269,6 +1707,7 @@
         "partial",
         "revisions",
         "rollbackPoint",
+        "scope",
         "state"
       ],
       "required": [
@@ -1294,6 +1733,7 @@
         "partial",
         "revisions",
         "rollbackPoint",
+        "scope",
         "state"
       ],
       "required": [
@@ -1319,6 +1759,7 @@
         "partial",
         "revisions",
         "rollbackPoint",
+        "scope",
         "state"
       ],
       "required": [],
@@ -1365,6 +1806,36 @@
         "fps": "number",
         "frames": "integer",
         "seconds": "number"
+      }
+    },
+    "view.get_state": {
+      "output": [
+        "available",
+        "clock",
+        "declared",
+        "features",
+        "mode",
+        "reason"
+      ],
+      "required": [],
+      "types": {}
+    },
+    "view.set_mode": {
+      "output": [
+        "available",
+        "clock",
+        "declared",
+        "features",
+        "mode",
+        "reason"
+      ],
+      "required": [
+        "mode"
+      ],
+      "types": {
+        "clock": "string",
+        "features": "object",
+        "mode": "string"
       }
     },
     "world.generate": {

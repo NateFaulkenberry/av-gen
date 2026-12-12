@@ -1144,7 +1144,7 @@
   ],
   "title": "AV Gen project",
   "type": "object",
-  "x-avgen-api": 3,
+  "x-avgen-api": 4,
   "x-avgen-notWrittenBack": [],
   "x-avgen-unknownKeys": "keep"
 }

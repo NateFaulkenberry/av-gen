@@ -64,11 +64,11 @@ TEST_CASE("The UI accepts the API level it was written for, and refuses the othe
     CHECK(us::tool::kCatalogueApiLevel == api::kApiLevel);
     CHECK(us::checkApiLevel(api::kApiLevel).accepted);
     CHECK(us::checkApiLevel(api::kApiLevel).message.empty());
-    // Studio is written for level 3 now; level 2 is refused, with a reason naming it (no compatibility shims).
-    CHECK(api::kApiLevel == 3);
-    const us::ApiLevelCheck two = us::checkApiLevel(2);
-    CHECK_FALSE(two.accepted);
-    CHECK(two.message.find("level 2") != std::string::npos);
-    CHECK_FALSE(us::checkApiLevel(1).accepted);
-    CHECK_FALSE(us::checkApiLevel(4).accepted);
+    // Studio is written for level 4 now; level 3 is refused, with a reason naming it (no compatibility shims).
+    CHECK(api::kApiLevel == 4);
+    const us::ApiLevelCheck three = us::checkApiLevel(3);
+    CHECK_FALSE(three.accepted);
+    CHECK(three.message.find("level 3") != std::string::npos);
+    CHECK_FALSE(us::checkApiLevel(2).accepted);
+    CHECK_FALSE(us::checkApiLevel(5).accepted);
 }

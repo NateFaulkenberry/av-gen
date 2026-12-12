@@ -1,5 +1,5 @@
 {
-  "api": 3,
+  "api": 4,
   "engine": "0.3.0",
   "format": "avgen-tool-catalogue",
   "tools": [
@@ -3862,66 +3862,6 @@
       },
       "since": 1,
       "title": "Edit a camera in the collection"
-    },
-    {
-      "annotations": {
-        "destructive": false,
-        "deterministic": false,
-        "executionClass": "instant",
-        "expensive": false,
-        "idempotent": true,
-        "liveShow": "paused",
-        "liveShowWhy": "each edit costs a whole-document snapshot, which stalls the live frame",
-        "mutatesProject": true,
-        "mutatesSession": false,
-        "permissions": [],
-        "readOnly": false,
-        "requirements": [],
-        "requiresApproval": false,
-        "requiresAudioThread": false,
-        "requiresMainThread": true,
-        "requiresRenderThread": false,
-        "supportsCancellation": false,
-        "supportsProgress": false,
-        "undoable": true
-      },
-      "description": "Point the camera at a node and stand far enough back to fit it in shot. Computes the distance from the node's own world bounds and the current field of view, so it is a framing decision rather than a guessed coordinate. 'margin' widens the shot: 1.0 fits exactly, 1.5 leaves room around the subject.",
-      "domain": "camera",
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "azimuthDegrees": {
-            "description": "Compass angle around the subject",
-            "maximum": 360.0,
-            "minimum": -360.0,
-            "type": "number"
-          },
-          "elevationDegrees": {
-            "description": "How far above the subject to place the camera",
-            "maximum": 80.0,
-            "minimum": -80.0,
-            "type": "number"
-          },
-          "margin": {
-            "description": "Headroom factor (default 1.4)",
-            "maximum": 8.0,
-            "minimum": 1.0,
-            "type": "number"
-          },
-          "name": {
-            "description": "Node name from scene.find_nodes",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name"
-        ],
-        "type": "object"
-      },
-      "mcpName": "camera_frame_node",
-      "name": "camera.frame_node",
-      "since": 1,
-      "title": "Frame a node"
     },
     {
       "annotations": {
@@ -9098,7 +9038,7 @@
         ],
         "type": "object"
       },
-      "since": 3,
+      "since": 4,
       "title": "Capture a frame"
     },
     {
@@ -9456,7 +9396,7 @@
         ],
         "type": "object"
       },
-      "since": 3,
+      "since": 4,
       "title": "Render a sequence"
     },
     {
@@ -9632,7 +9572,7 @@
         ],
         "type": "object"
       },
-      "since": 3,
+      "since": 4,
       "title": "Job status"
     },
     {
@@ -9818,7 +9758,7 @@
         ],
         "type": "object"
       },
-      "since": 3,
+      "since": 4,
       "title": "Wait for a job"
     },
     {
@@ -9994,7 +9934,7 @@
         ],
         "type": "object"
       },
-      "since": 3,
+      "since": 4,
       "title": "Cancel a job"
     },
     {
@@ -10119,7 +10059,7 @@
         ],
         "type": "object"
       },
-      "since": 3,
+      "since": 4,
       "title": "List render outputs"
     },
     {
@@ -10300,7 +10240,7 @@
         ],
         "type": "object"
       },
-      "since": 3,
+      "since": 4,
       "title": "List jobs"
     },
     {
@@ -10349,7 +10289,7 @@
         ],
         "type": "object"
       },
-      "since": 3,
+      "since": 4,
       "title": "List renderers and their settings"
     },
     {
@@ -10466,7 +10406,7 @@
         ],
         "type": "object"
       },
-      "since": 3,
+      "since": 4,
       "title": "What a trace would drop"
     },
     {
@@ -10552,7 +10492,7 @@
         ],
         "type": "object"
       },
-      "since": 3,
+      "since": 4,
       "title": "Inspect an asset"
     },
     {
@@ -10636,7 +10576,7 @@
         ],
         "type": "object"
       },
-      "since": 3,
+      "since": 4,
       "title": "Make an asset thumbnail"
     },
     {
@@ -10802,7 +10742,7 @@
         },
         "type": "object"
       },
-      "since": 3,
+      "since": 4,
       "title": "View state"
     },
     {
@@ -10993,7 +10933,7 @@
         },
         "type": "object"
       },
-      "since": 3,
+      "since": 4,
       "title": "Set the view"
     },
     {
@@ -11048,7 +10988,7 @@
         ],
         "type": "object"
       },
-      "since": 3,
+      "since": 4,
       "title": "Read the navigation surface"
     },
     {
@@ -11106,7 +11046,7 @@
         ],
         "type": "object"
       },
-      "since": 3,
+      "since": 4,
       "title": "Build the navigation mesh again"
     },
     {
@@ -11201,7 +11141,7 @@
         "properties": {},
         "type": "object"
       },
-      "since": 3,
+      "since": 4,
       "title": "Choose the navigation backend"
     },
     {
@@ -11277,7 +11217,7 @@
         "properties": {},
         "type": "object"
       },
-      "since": 3,
+      "since": 4,
       "title": "Add or replace an authored wall"
     },
     {
@@ -11327,7 +11267,7 @@
         "properties": {},
         "type": "object"
       },
-      "since": 3,
+      "since": 4,
       "title": "Remove an authored wall"
     },
     {
@@ -11409,7 +11349,7 @@
         "properties": {},
         "type": "object"
       },
-      "since": 3,
+      "since": 4,
       "title": "Add or replace a portal"
     },
     {
@@ -11459,7 +11399,7 @@
         "properties": {},
         "type": "object"
       },
-      "since": 3,
+      "since": 4,
       "title": "Remove a portal"
     },
     {
@@ -11560,7 +11500,7 @@
         ],
         "type": "object"
       },
-      "since": 3,
+      "since": 4,
       "title": "Ask the surface for a route"
     },
     {
@@ -11639,7 +11579,7 @@
         ],
         "type": "object"
       },
-      "since": 3,
+      "since": 4,
       "title": "Read the navigated crowd"
     },
     {
@@ -11727,7 +11667,7 @@
         ],
         "type": "object"
       },
-      "since": 3,
+      "since": 4,
       "title": "Read the crowd at a timeline second"
     },
     {
@@ -11837,7 +11777,7 @@
         "properties": {},
         "type": "object"
       },
-      "since": 3,
+      "since": 4,
       "title": "Add or change a crowd group"
     },
     {
@@ -11886,7 +11826,7 @@
         "properties": {},
         "type": "object"
       },
-      "since": 3,
+      "since": 4,
       "title": "Remove a crowd group"
     },
     {
@@ -11949,7 +11889,7 @@
         "properties": {},
         "type": "object"
       },
-      "since": 3,
+      "since": 4,
       "title": "Put nodes in a crowd group"
     },
     {
@@ -11998,7 +11938,7 @@
         "properties": {},
         "type": "object"
       },
-      "since": 3,
+      "since": 4,
       "title": "Schedule a crowd command"
     },
     {
@@ -12048,7 +11988,7 @@
         "properties": {},
         "type": "object"
       },
-      "since": 3,
+      "since": 4,
       "title": "Remove a scheduled command"
     },
     {
