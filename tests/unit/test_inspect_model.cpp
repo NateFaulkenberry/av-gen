@@ -143,6 +143,17 @@ struct Studio {
         }
         return out;
     }
+    // Runs frames until two in a row counted no call but session.info. A frame's calls are counted by the next frame's start,
+    // and under load a wave's results can land in the very frame that made it, so a wait on "the values are known" can end
+    // before the wave has been counted at all: it would then be counted as the steady state's. The steady check below
+    // still fails for a model that keeps calling, which never goes quiet and leaves this loop at its bound.
+    void settle(int bound = 200) {
+        int quiet = 0;
+        for (int i = 0; i < bound && quiet < 2; ++i) {
+            frame();
+            quiet = lastFrameReads().empty() ? quiet + 1 : 0;
+        }
+    }
     // Runs `frames` frames; returns every call other than session.info that they made, by tool.
     std::map<std::string, std::size_t> steady(int frames) {
         std::map<std::string, std::size_t> out;
@@ -182,7 +193,8 @@ TEST_CASE("Inspect makes no Session read per frame beyond session.info, with the
     REQUIRE(s.model->tree().roots().size() == 2); // band (60 children) and loner
     REQUIRE(s.model->nodeFacts()->parent == "band");
 
-    // Steady: a hundred frames, nothing but the poller.
+    // Steady: a hundred frames, nothing but the poller (once the first wave of fetches has been made and counted).
+    s.settle();
     const auto calls = s.steady(100);
     INFO(describe(calls));
     CHECK(calls.empty());
