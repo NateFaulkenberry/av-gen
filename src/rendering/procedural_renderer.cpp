@@ -33,7 +33,6 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
-#include <cstdlib>
 #include <limits>
 #include <map>
 
@@ -44,19 +43,6 @@ namespace {
 // ADR-2101: 1024 (was 256). A kit-built town is many multi-material assets, and every material part is an object:
 // Neon Dreams' Mooring flattens to about 600. Each slot is one 256-byte dynamic offset, so the buffers grow, not a binding.
 constexpr std::uint32_t kMaxProceduralObjects = 2048; // ADR-2112 (Neon Dreams it9: 952+ parts before the per-formation split)
-// S0 DIAGNOSTIC (reverted before the gate): AVGEN_DRAFT_CITY_DIAG=off|hide|hide2|hide12 and a per-30-frame census.
-int draftCityDiagMode() {
-    static const int mode = [] {
-        const char* e = std::getenv("AVGEN_DRAFT_CITY_DIAG");
-        if (e == nullptr) return 0;
-        const std::string_view v(e);
-        return v == "off" ? 1 : v == "hide" ? 2 : v == "hide2" ? 3 : v == "hide12" ? 4 : v == "census" ? 5 : 0;
-    }();
-    return mode;
-}
-struct DraftCityDiag { std::uint64_t tris[3]{}; std::uint32_t objs[3]{}; std::uint32_t shadowObjs = 0; std::uint64_t shadowTris = 0;
-                       std::uint32_t otherObjs = 0; std::uint64_t otherTris = 0; std::uint32_t frame = 0; };
-DraftCityDiag g_draftCityDiag;
 constexpr std::uint32_t kDraftCityMinTriangles = 240; // ADR-2421: a mesh smaller than this keeps its level 0 in Draft
 // ADR-287: the shadow caster list's indirect-args and stats slots live in the same two buffers as
 // the camera list's, offset by this. One buffer rather than two, because ADR-051 measured the cost
@@ -2894,18 +2880,6 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
                                 const FieldUniforms* fields, const SplineBuffers* splines) {
     const auto start = std::chrono::steady_clock::now();
     Impl& im = *impl_;
-    if (draftCityDiagMode() != 0) {
-        DraftCityDiag& d = g_draftCityDiag;
-        if (++d.frame % 30 == 0) {
-            log::info("draft-city diag: mode={} drawn L0 {} obj/{} tris, L1 {}/{}, L2 {}/{}; shadow {}/{}; other {}/{}; draft city {} culled {}; batched {} in {} draws; draws {}",
-                      draftCityDiagMode(), d.objs[0], d.tris[0], d.objs[1], d.tris[1], d.objs[2], d.tris[2], d.shadowObjs,
-                      d.shadowTris, d.otherObjs, d.otherTris, stats_.draftCityObjects, stats_.draftCityCulled,
-                      stats_.draftCityBatched, stats_.draftCityBatchDraws, stats_.drawCalls);
-        }
-        const std::uint32_t f = d.frame;
-        d = DraftCityDiag{};
-        d.frame = f;
-    }
     stats_ = ProceduralStats{};
     // ADR-1394: per-object state is keyed by NAME and re-uploaded when `structureVersion` moves -- and both are
     // per scene. A project opened after another has its own "floor", its counters start where the last one's did, and
@@ -3360,7 +3334,7 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
         bool draftCulled = false;
         bool draftShadowCulled = false;
         int draftLevel = 0;
-        if (draftCity_ && draftCityDiagMode() != 1 && !generated && !cullActive && !usesLive && !windActive && state.bounds.valid &&
+        if (draftCity_ && !generated && !cullActive && !usesLive && !windActive && state.bounds.valid &&
             object.source.kind == scene::PrimitiveKind::Mesh && object.source.assetMesh &&
             scene.entityFx.recordForProcedural(i) == 0 &&
             std::none_of(object.deformers.begin(), object.deformers.end(),
@@ -3382,14 +3356,12 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
         }
         draftOkOf[i] = draftOk ? 1 : 0;
         draftLevelOf[i] = static_cast<std::int8_t>(draftLevel);
-        const int diagMode = draftCityDiagMode();
-        const bool diagHide = draftOk && (diagMode == 2 || (diagMode == 3 && draftLevel == 2) || (diagMode == 4 && draftLevel >= 1));
-        const bool fullyCulled = diagHide || (isPart ? fullyCulledOf[leadIndex] != 0
+        const bool fullyCulled = isPart ? fullyCulledOf[leadIndex] != 0
                                         : ((cullActive && !usesLive && !generated &&
                                             objectFullyCulled(lodSettings, planes, cullCamera, model,
                                                               state.bounds, cullRadius,
                                                               scene.detailLimits.proceduralDistanceCull)) ||
-                                           draftCulled));
+                                           draftCulled);
         if (fullyCulled) {
             ++stats_.culledObjects;
         }
@@ -3400,7 +3372,7 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
         // these bounds were taken), so it builds the list rather than skipping it.
         const bool casts = castsShadow;
         const bool shadowFullyCulled =
-            !casts || diagHide || (isPart ? shadowFullyCulledOf[leadIndex] != 0
+            !casts || (isPart ? shadowFullyCulledOf[leadIndex] != 0
                               : ((cullActive && !usesLive && !generated &&
                                   objectFullyCulledForShadows(lodSettings, shadowViewPlanes, cullCamera, model,
                                                               state.bounds, cullRadius,
@@ -3417,21 +3389,6 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
                     ++stats_.draftCityLevels[draftLevel - 1];
                 }
             }
-        }
-        if (draftCityDiagMode() != 0 && !fullyCulled) {
-            const std::uint64_t t = static_cast<std::uint64_t>(lodMeshes[0]->indexCount / 3) * instanceCount;
-            if (draftOk) {
-                const int lv = lodMeshes[0] == mesh ? 0 : draftLevel;
-                g_draftCityDiag.tris[lv] += t;
-                ++g_draftCityDiag.objs[lv];
-            } else {
-                g_draftCityDiag.otherTris += t;
-                ++g_draftCityDiag.otherObjs;
-            }
-        }
-        if (draftCityDiagMode() != 0 && castsShadow && !shadowFullyCulled && draftOk) {
-            ++g_draftCityDiag.shadowObjs;
-            g_draftCityDiag.shadowTris += static_cast<std::uint64_t>(lodMeshes[0]->indexCount / 3) * instanceCount;
         }
         if (casts && !shadowFullyCulled) {
             ++stats_.shadowCasterObjects; // ADR-1600
