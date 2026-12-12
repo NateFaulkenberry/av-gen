@@ -5,6 +5,7 @@
 // exactly 1/fps. The autonomous cast is chaotic enough to grow the difference: on Glowmere Valley 3
 // a render from 0 was 0.7 mm from a seek of the same film at 6.28 s and up to 114 m by 168 s.
 
+#include "core/grid_instant.hpp"
 #include "core/time.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -101,6 +102,22 @@ TEST_CASE("restartAt(t) then tick returns t exactly, on or off the fps grid", "[
             REQUIRE(first.renderTime == t);
             clock.seek(t);
             REQUIRE(clock.current().renderTime == t);
+        }
+    }
+}
+
+// ADR-2531: a replay's instants are the clock's own doubles at an NTSC rate. `k * (1 / fps)` is a different double for
+// thousands of frames there, so the control below is what the replay used to spell and would fail the equality.
+TEST_CASE("A replay's grid instant is the film clock's instant, at the NTSC rates too", "[core][time][adr2531]") {
+    for (const double fps : {30000.0 / 1001.0, 24000.0 / 1001.0, 60000.0 / 1001.0, 24.0, 30.0, 60.0}) {
+        int oldSpellingDiffers = 0;
+        for (std::uint64_t k = 0; k < 20000; ++k) {
+            CHECK(gridInstant(k, fps) == frameInstant(0.0, fps, k));
+            oldSpellingDiffers += static_cast<double>(k) * (1.0 / fps) != gridInstant(k, fps) ? 1 : 0;
+        }
+        INFO("fps " << fps << ": the old spelling differed on " << oldSpellingDiffers << " of 20000 frames");
+        if (fps == 30000.0 / 1001.0 || fps == 60000.0 / 1001.0) {
+            CHECK(oldSpellingDiffers > 1000);
         }
     }
 }

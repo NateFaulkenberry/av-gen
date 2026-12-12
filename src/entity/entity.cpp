@@ -1,4 +1,5 @@
 #include "entity/entity.hpp"
+#include "core/grid_instant.hpp"
 #include "world/world_map.hpp"
 #include "core/phase2_probe.hpp" // TEMPORARY: ui-responsiveness phase 2
 
@@ -1670,7 +1671,11 @@ void EntityWorld::seekExact(double time, params::ParameterSet* params, const sig
     const double rateReal = 1.0 / dt;
     const double rateRound = std::round(rateReal);
     const bool integralRate = std::abs(rateReal - rateRound) < 1e-9 * rateRound;
+    const double givenRate = budget.rate > 0.0 && std::isfinite(budget.rate) ? budget.rate : 0.0;
     const auto instant = [&](std::uint64_t k) {
+        if (givenRate > 0.0) {
+            return gridInstant(k, givenRate);
+        }
         return integralRate ? static_cast<double>(k) / rateRound : static_cast<double>(k) * dt;
     };
     const double exactSteps = target / dt;

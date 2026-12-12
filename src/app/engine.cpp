@@ -1,4 +1,5 @@
 #include "app/engine.hpp"
+#include "core/grid_instant.hpp"
 #include "audio/capture_coreaudio.hpp"
 #include "app/project_paths.hpp"
 
@@ -243,12 +244,10 @@ public:
     void runTo(double target) {
         reset();
         const double dt = std::max(engine_.seekStep_, 1e-3);
-        const double rateReal = 1.0 / dt;
-        const double rateRound = std::round(rateReal);
-        const bool integralRate = std::abs(rateReal - rateRound) <= 1e-9;
-        const auto instant = [&](std::uint64_t k) {
-            return integralRate ? static_cast<double>(k) / rateRound : static_cast<double>(k) * dt;
-        };
+        // k / rate, the film's own spelling (core/time `frameInstant`, ADR-2383); `k * dt` is one ulp off it for 42% of
+        // the frames at 30000/1001, so an NTSC range would land beside a render from 0.
+        const double rate = engine_.seekRate_;
+        const auto instant = [&](std::uint64_t k) { return gridInstant(k, rate); };
         const double exactSteps = std::max(target, 0.0) / dt;
         auto last = static_cast<std::uint64_t>(std::llround(exactSteps));
         const bool onGrid = std::abs(exactSteps - static_cast<double>(last)) <= 1e-6;
@@ -2846,6 +2845,7 @@ void Engine::setSeekFrameRate(double fps) {
         return;
     }
     seekStep_ = 1.0 / fps;
+    seekRate_ = fps;
 }
 
 bool Engine::particleDriversAreLight(std::string* why) {
@@ -3005,7 +3005,8 @@ void Engine::seekSeconds(double seconds) {
             composition->seekWithDirector(seconds, params_,
                                           entity::SeekBudget{.maxSeconds = 90.0,
                                                              .maxBodySteps = seekBodyStepBudget_,
-                                                             .mode = seekMode},
+                                                             .mode = seekMode,
+                                                             .rate = seekRate_},
                                           seekStep_, signalReplay); // ADR-2239: the play's grid
         }
         // Skinning has its own "a frame ago", and a seek makes that sentence false: the joints were

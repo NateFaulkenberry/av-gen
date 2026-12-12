@@ -1671,6 +1671,7 @@ private:
     // the entity world's event record (which a seek replays), so a route can key on a set piece.
     std::vector<std::pair<std::string, signals::SignalId>> stagingSignals_;
     double stagingStep_ = 1.0 / 60.0; // the last step taken; a seek resets it to the replay's grid
+    double seekRate_ = 60.0;          // the same grid as a rate: instants are k / rate, the film's spelling (ADR-2383)
     double seekStep_ = 1.0 / 60.0;    // ADR-2239: the seek replay's grid (setSeekFrameRate)
     void declareStagingSignals();
     void publishStagingSignals(const FrameTime& time);
