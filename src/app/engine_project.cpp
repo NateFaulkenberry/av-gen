@@ -3142,9 +3142,9 @@ Result<void> Engine::bundleInto(const std::filesystem::path& projectFile,
         if (!std::filesystem::exists(source)) {
             return fail("missing file '{}'", source.string());
         }
-        std::filesystem::copy_file(source, dest, std::filesystem::copy_options::overwrite_existing, ec);
-        if (ec) {
-            return fail("cannot copy '{}' to '{}': {}", source.string(), dest.string(), ec.message());
+        // ADR-2208: a link standing at the destination is replaced, never written through.
+        if (auto copied = api::copyFileAtomic(source, dest); !copied) {
+            return fail("cannot copy '{}' to '{}': {}", source.string(), dest.string(), copied.error().message);
         }
         std::string ext = source.extension().string();
         std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -3152,8 +3152,10 @@ Result<void> Engine::bundleInto(const std::filesystem::path& projectFile,
             // External buffers and images live next to the file; bring the plausible ones along.
             for (const auto& entry : std::filesystem::directory_iterator(source.parent_path(), ec)) {
                 if (entry.is_regular_file() && isGltfSidecar(entry.path())) {
-                    std::filesystem::copy_file(entry.path(), assetsDir / entry.path().filename(),
-                                               std::filesystem::copy_options::overwrite_existing, ec);
+                    // A sidecar is best effort, as it was: a miss is logged and the bundle goes on.
+                    if (auto sidecar = api::copyFileAtomic(entry.path(), assetsDir / entry.path().filename()); !sidecar) {
+                        log::warn("bundle: sidecar '{}' not copied: {}", entry.path().string(), sidecar.error().message);
+                    }
                 }
             }
         }
@@ -3313,7 +3315,6 @@ Result<void> Engine::bundleInto(const std::filesystem::path& projectFile,
         // be rewritten like any other scene file.
         const auto tmp = assetsDir / "composition.json";
         {
-            std::ofstream out(tmp);
             // Node assets are relative to the composition's registry base; make them absolute.
             nlohmann::json inlineScene = assets["scene"]["inline"];
             for (auto& node : inlineScene["nodes"]) {
@@ -3325,7 +3326,10 @@ Result<void> Engine::bundleInto(const std::filesystem::path& projectFile,
                 inlineScene["environment"]["map"] =
                     registry_.resolve(inlineScene["environment"]["map"].get<std::string>()).string();
             }
-            out << inlineScene.dump(2) << '\n';
+            // ADR-2208: an atomic write (a link at the name is replaced); a failed write is a failed bundle.
+            if (auto written = api::writeFileAtomic(tmp, inlineScene.dump(2) + "\n"); !written) {
+                return fail("cannot write '{}': {}", tmp.string(), written.error().message);
+            }
         }
         placed.erase(tmp);
         usedNames.erase("composition.json");

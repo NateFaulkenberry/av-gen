@@ -1,3 +1,4 @@
+#include "api/open_for_write.hpp"
 #include "api/compensation.hpp"
 
 #include "core/log.hpp"
@@ -201,9 +202,8 @@ CompensationLog::Outcome CompensationLog::rollback(const std::function<bool(cons
             continue;
         }
         // Replaced: put the bytes back.
-        std::ofstream file(e.path, std::ios::binary | std::ios::trunc);
-        file.write(e.previous.data(), static_cast<std::streamsize>(e.previous.size()));
-        if (file) {
+        // ADR-2208: written back atomically, so a link planted at the path since is replaced and not written through.
+        if (writeFileAtomic(e.path, e.previous)) {
             out.restored.push_back(key);
         } else {
             out.kept.push_back(key + ": could not restore its previous contents");

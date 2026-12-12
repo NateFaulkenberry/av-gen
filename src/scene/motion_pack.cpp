@@ -1,5 +1,7 @@
 #include "scene/motion_pack.hpp"
 
+#include "api/open_for_write.hpp"
+
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
@@ -69,13 +71,9 @@ Result<std::string> readFile(const std::filesystem::path& path) {
 }
 
 Result<void> writeFile(const std::filesystem::path& path, const std::string& data) {
-    std::ofstream out(path, std::ios::binary);
-    if (!out) {
-        return fail("cannot write '{}'", path.string());
-    }
-    out.write(data.data(), static_cast<std::streamsize>(data.size()));
-    if (!out) {
-        return fail("failed while writing '{}'", path.string());
+    // ADR-2208: an atomic write that replaces a link standing at the path instead of following it.
+    if (auto r = api::writeFileAtomic(path, data); !r) {
+        return fail("cannot write '{}': {}", path.string(), r.error().message);
     }
     return {};
 }

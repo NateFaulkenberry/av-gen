@@ -8,6 +8,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <string_view>
 
 namespace avgen::assets {
 
@@ -32,16 +33,17 @@ Result<void> writeExr(const std::filesystem::path& path, std::uint32_t width, st
         return fail("writeExr: expected {} floats for {}x{} RGBA, got {}", static_cast<std::size_t>(width) * height * 4,
                     width, height, rgba.size());
     }
-    // 113's final read (2): tinyexr writes by path, so into an exclusive temp this build made, then a rename.
-    return api::publishViaTemp(path, [&](const std::filesystem::path& temp) -> Result<void> {
-        const char* err = nullptr;
-        const int ret = SaveEXR(rgba.data(), static_cast<int>(width), static_cast<int>(height), 4, half ? 1 : 0,
-                                temp.string().c_str(), &err);
-        if (ret != TINYEXR_SUCCESS) {
-            return fail("cannot write '{}': {} (tinyexr {})", path.string(), takeError(err, "unknown error"), ret);
-        }
-        return {};
-    });
+    // ADR-2208: encoded in memory, then one atomic write, so tinyexr never touches the filesystem and there is no staging
+    // name for a link to be planted at. The bytes are the ones SaveEXR would have written (it encodes the same way).
+    unsigned char* encoded = nullptr;
+    const char* err = nullptr;
+    const int size = SaveEXRToMemory(rgba.data(), static_cast<int>(width), static_cast<int>(height), 4, half ? 1 : 0,
+                                     &encoded, &err);
+    if (size <= 0 || encoded == nullptr) {
+        return fail("cannot write '{}': {} (tinyexr {})", path.string(), takeError(err, "unknown error"), size);
+    }
+    const std::unique_ptr<unsigned char, decltype(&std::free)> owned(encoded, &std::free);
+    return api::writeFileAtomic(path, std::string_view(reinterpret_cast<const char*>(encoded), static_cast<std::size_t>(size)));
 }
 
 Result<scene::TextureData> readExr(const std::filesystem::path& path) {
@@ -135,24 +137,18 @@ Result<void> writeExrLayers(const std::filesystem::path& path, std::uint32_t wid
     header.compression_type = TINYEXR_COMPRESSIONTYPE_ZIP;
 
     const char* err = nullptr;
-    // 113's final read (2): into an exclusive temp this build made, then a rename
-    int rc = TINYEXR_SUCCESS;
-    const auto published = api::publishViaTemp(path, [&](const std::filesystem::path& temp) -> Result<void> {
-        rc = SaveEXRImageToFile(&image, &header, temp.string().c_str(), &err);
-        if (rc != TINYEXR_SUCCESS) {
-            return fail("tinyexr {}", rc); // the temp is removed; the message is built below from `err`
-        }
-        return {};
-    });
-    if (!published && rc == TINYEXR_SUCCESS) {
-        return std::unexpected(published.error());
-    }
-    if (rc != TINYEXR_SUCCESS) {
+    // ADR-2208: encoded in memory, then one atomic write (see writeExr).
+    unsigned char* encoded = nullptr;
+    const std::size_t size = SaveEXRImageToMemory(&image, &header, &encoded, &err);
+    if (size == 0 || encoded == nullptr) {
         const std::string message = err != nullptr ? err : "unknown error";
-        FreeEXRErrorMessage(err);
+        if (err != nullptr) {
+            FreeEXRErrorMessage(err);
+        }
         return fail("exr: could not write '{}': {}", path.string(), message);
     }
-    return {};
+    const std::unique_ptr<unsigned char, decltype(&std::free)> owned(encoded, &std::free);
+    return api::writeFileAtomic(path, std::string_view(reinterpret_cast<const char*>(encoded), size));
 }
 
 } // namespace avgen::assets
