@@ -19,11 +19,13 @@
 
 #include <cmath>
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <memory>
 #include <optional>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace avgen;
@@ -769,16 +771,20 @@ TEST_CASE("Draft's city batch draws what the unbatched Draft city draws, in fewe
     CHECK(u.draftCityBatched == 0);
     CHECK(u.draftCityObjects == 4);
 
-    // the batch on: its pipelines are compiled in the background, so the first frames may still draw unbatched
+    // the batch on: its pipelines are compiled on Dawn's workers (about 20 s cold), so the first frames draw
+    // unbatched; wait on the clock, pumping events, as the compiled-materials tests do
     r.procedurals().setDraftCityBatch(true);
     std::optional<gpu::Image8> batched;
-    for (int attempt = 0; attempt < 50; ++attempt) {
+    const auto start = std::chrono::steady_clock::now();
+    while (std::chrono::steady_clock::now() - start < std::chrono::seconds(180)) {
         auto img = r.renderToImage(s, t, W, H);
         REQUIRE(img.has_value());
         if (r.stats().procedural.draftCityBatched > 0) {
             batched = std::move(*img);
             break;
         }
+        ctx->processEvents();
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
     REQUIRE(batched.has_value());
     const auto b = r.stats().procedural;
