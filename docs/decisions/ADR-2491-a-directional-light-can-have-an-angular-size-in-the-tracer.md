@@ -1,7 +1,7 @@
 # ADR-2491: a directional light can have an angular size, and the tracer softens its shadows by it
 
-- Status: Accepted (2026-12-11), eng/115-hybrid-shots (115, the whole-film hybrid render of Neon Dreams). The value Neon
-  Dreams uses is the owner's look call (stills in `115-parallel-engine/20-hybrid-rt/13-hybrid-shots/stills/`).
+- Status: Accepted (2026-12-11), eng/115-hybrid-shots (115, the whole-film hybrid render of Neon Dreams). The owner chose
+  Neon Dreams' 1.5 degrees from the stills in `115-parallel-engine/20-hybrid-rt/13-hybrid-shots/` (2026-12-11).
 - Builds on ADR-351 (the path tracer's lights), ADR-2248 (the per-light loop), ADR-2259 (denoised hybrid).
 - Code: `src/scene/scene_types.hpp` (`PunctualLight::angularRadius`), `src/scene/composition.cpp` (the `angularRadius`
   key, degrees), `src/api/schema_types_scene.cpp`, `schemas/avgen-scene.schema.json`, `src/pathtrace/lights.cpp`
@@ -40,7 +40,17 @@ still (`beams-hybrid-moonoff`) confirms the source.
 - The raster ignores it. Its penumbra stays `softness`'s (ADR-034); raster output is unchanged.
 - The capability report counts directional lights with an angular radius under their own note.
 - Neon Dreams' moon gets 1.5 degrees (the real moon is 0.26): at a lamp post's 14 m shadow the edge widens to about
-  0.7 m, close to the raster's softened moon shadows. Owner sign-off on the stills decides the final value.
+  0.7 m, close to the raster's softened moon shadows. The owner chose it over 0 and 3 degrees from the stills.
+
+## Measured (2026-12-11, 1080p, 16 samples, 3 bounces, denoised; `13-hybrid-shots/stills/`)
+
+- Moon shadow off at beams: every hard shadow on the deck goes, the point lights' and spots' light stays. The moon was
+  the source.
+- Beams (the Steps, the clearest case): at 0 the railings, lamp posts and the crowd lay long razor-edged shadows across
+  the deck; at 1.5 degrees they keep their shape near the contact and fade along their length, about as the raster's do;
+  at 3 degrees most of them are gone. Quay and band change little: few moon shadows fall in those frames.
+- Trace time per frame is unchanged (beams 17.9 / 17.7 / 17.9 s at 0 / 1.5 / 3 degrees; band 24.0 / 24.1 / 24.6 s; quay
+  45.7 / 50.6 / 41.8 s, inside the ±25% run-to-run spread H7 measured).
 
 ## Consequences
 
