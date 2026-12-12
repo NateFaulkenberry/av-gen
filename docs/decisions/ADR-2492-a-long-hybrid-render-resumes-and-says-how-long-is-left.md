@@ -38,6 +38,19 @@ total and no time left.
 - The API job path (`render.start {renderer: hybrid}`, the Render workspace) is unchanged: it renders in one job, holds
   the lock throughout and reports progress through `job.status`. The whole film is a command-line run.
 
+## Measured (2026-12-11, the 30 s proof; `13-hybrid-shots/proof/`)
+
+- Neon Dreams 22-52 s (the Pier run, the Quay, the Steps, the band), 480x270, 16 samples, denoised by default: the run
+  was stopped (SIGTERM) with 301 frames on disk; `--resume` started at frame 301 (32.033 s) and wrote the other 599; a
+  third run with every frame on disk said so and exited 0.
+- The frames after the resume point match an uninterrupted run through it (31-34 s): mean difference 0.00/255, PSNR
+  84.7 dB, no pixel off by more than 16 (frames 301-330); the same comparison before the stop is 95.9 dB. The
+  frame-to-frame change across the seam (23.4) is in line with its neighbours (22.6-24.1).
+- Memory: peak 19.5 GB per run; resident 18.0-18.2 GB, flat over the 599 frames (sampled every 15 s).
+- The progress line's estimate converged as the pace settled (4.1 s a frame early, 3.2 s at the end, at this size).
+- `tools/encode_sequence.py` made a 30.0 s H.264 with 30.0 s of AAC from the song at 22 s; a folder with a gap is
+  refused. (ffmpeg turned the song WAV's chapter markers into a text track until `-map_chapters -1`.)
+
 ## Consequences
 
 - A whole-film hybrid render is: `avgen --project P --hybrid DIR --format png --range 0:70.2 --size 1920x1080 --fps 30
@@ -45,7 +58,7 @@ total and no time left.
   `tools/encode_sequence.py --project P --frames DIR --fps 30 --start 0 --out film.mp4`.
 - A resumed seam is a seek with pre-roll, like any range that starts after 0; the proof measures how close the frames
   after it are to an uninterrupted run's.
-- Memory: about 21 GB at 1080p (H7), steady over a range (the proof samples RSS every 15 s).
+- Memory: about 20-21 GB at 1080p (H7; 19.5 GB peak at the stills' 1080p), flat over a range (the proof).
 
 ## Revisit triggers
 

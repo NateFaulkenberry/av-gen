@@ -368,7 +368,9 @@ TEST_CASE("engine host: a hybrid capture is the --hybrid path's frame, with its 
     p.threads = 4;
     auto traceSettings = app::hybridTraceSettings(p, settings.width, settings.height);
     REQUIRE(traceSettings.has_value());
-    app::HybridFrameTracer tracer(*traceSettings, false);
+    // ADR-2490: `--hybrid` denoises by default when the build can (the capture above asked for nothing), so the CLI's
+    // tracer resolves the same way.
+    app::HybridFrameTracer tracer(*traceSettings, p.hybridDenoise());
     auto job = std::make_shared<app::RenderJob>(backend.context(), backend.shaders(), std::move(*engine), settings,
                                                 rig.root);
     job->setHistory(app::RenderHistory::Seek);

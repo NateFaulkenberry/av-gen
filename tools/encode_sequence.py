@@ -60,8 +60,9 @@ def main() -> int:
         if not os.path.exists(audio):
             print(f"encode_sequence: the project's audio {audio} is missing", file=sys.stderr)
             return 2
-        cmd += ["-ss", repr(a.start), "-i", audio, "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "256k",
-                "-shortest"]
+        # -map_chapters -1: a WAV's cue/chapter markers would otherwise become a text track in the mp4
+        cmd += ["-ss", repr(a.start), "-i", audio, "-map", "0:v", "-map", "1:a", "-map_chapters", "-1", "-c:a", "aac",
+                "-b:a", "256k", "-shortest"]
     cmd += ["-c:v", "libx264", "-crf", str(a.crf), "-preset", "slow", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
             a.out]
     r = subprocess.run(cmd)
