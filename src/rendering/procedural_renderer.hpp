@@ -125,6 +125,10 @@ struct ProceduralStats {
     std::uint32_t draftCityObjects = 0;
     std::uint32_t draftCityCulled = 0;
     std::uint32_t draftCityLevels[3] = {0, 0, 0};
+    // ADR-2510: of those, the objects the batch drew (in whichever passes ADR-2421 chose), and the draws it took to draw
+    // them over every pass (members that share a mesh, a material and adjacent records share a draw).
+    std::uint32_t draftCityBatched = 0;
+    std::uint32_t draftCityBatchDraws = 0;
     // Fields (ADR-025)
     std::uint32_t effectorObjects = 0;   // objects that ran the effector pass this frame
     std::uint64_t effectorInstances = 0; // records processed by the effector pass this frame
@@ -492,6 +496,9 @@ public:
                 static_cast<std::uint8_t>(draftBit(DraftTreatment::Full) | draftBit(DraftTreatment::Reduced))};
     }
     void setDraftCity(bool on) { draftCity_ = on; }
+    // ADR-2510: the Draft city's batch (on by default; `AVGEN_DRAFT_CITY_BATCH_OFF` turns it off for A/B timing). Off,
+    // the Draft city draws as ADR-2421 left it. Only ever acts while the Draft city is on.
+    void setDraftCityBatch(bool on) { draftCityBatch_ = on; }
     void setTimeline(gpu::FrameTimeline* timeline);
     void collectTimings();
 
@@ -555,6 +562,9 @@ private:
     void drawImpl(wgpu::RenderPassEncoder& pass, const scene::Scene& scene,
                   const std::function<wgpu::BindGroup(const scene::Material&)>& materialBindGroup,
                   bool depthOnly, bool shadowPass, bool refractPass = false);
+    void drawBatch(wgpu::RenderPassEncoder& pass, const scene::Scene& scene,
+                   const std::function<wgpu::BindGroup(const scene::Material&)>& materialBindGroup, bool depthOnly,
+                   bool shadowPass); // ADR-2510
     bool refractionPhase_ = false;
     bool refractDepthLayDown_ = false; // ADR-1603: drawRefractive's first (depth-only) round
     bool refractionDispersion_ = true;  // ADR-1640
@@ -569,6 +579,7 @@ private:
     float liveDrawDistance_ = 1.0f;
     int flatTierFromRung_ = -1; // ADR-155
     bool draftCity_ = false;    // ADR-2421
+    bool draftCityBatch_ = true; // ADR-2510
 };
 
 } // namespace avgen::rendering
