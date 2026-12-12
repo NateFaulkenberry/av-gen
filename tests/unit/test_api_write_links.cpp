@@ -3,6 +3,7 @@
 // (an exclusive temporary file and a rename), so a link planted at a staging name, at the manifest, at the project
 // file or at the scene file is refused or replaced -- never followed -- and nothing outside changes.
 
+#include "api/compensation.hpp"
 #include "api/open_for_write.hpp"
 #include "api/path_policy.hpp"
 #include "api/session.hpp"
@@ -10,7 +11,14 @@
 #include "assets/exr.hpp"
 #include "assets/image.hpp"
 #include "audio/audio_file.hpp"
+#include "graph/graph.hpp"
+#include "params/modulation.hpp"
+#include "params/parameter_set.hpp"
+#include "params/serialization.hpp"
+#include "scene/motion_database_io.hpp"
+#include "scene/motion_pack.hpp"
 #include "support/gltf_fixture.hpp"
+#include "support/motion_fixtures.hpp"
 #include "support/synth.hpp"
 #include "support/temp_dir.hpp"
 
@@ -173,5 +181,74 @@ TEST_CASE("render outputs: a planted frame_000000.png or .exr link is replaced, 
     const std::vector<float> rgbaF(4 * 4 * 4, 0.5f);
     REQUIRE(assets::writeExr(out / "frame_000000.exr", 4, 4, rgbaF).has_value());
     CHECK_FALSE(fs::is_symlink(fs::symlink_status(out / "frame_000000.exr")));
+    CHECK(rig.victimUntouched());
+}
+
+// ADR-2208's follow-ups. Writers that no tool reaches yet, and the two that were left on a fixed name or an ofstream, all
+// publish through writeFileAtomic now: a link standing at the target is replaced and what it pointed at is not written.
+TEST_CASE("the project file, a graph file and a motion database replace a planted link", "[api][paths][security]") {
+    Rig rig("write_links_writers");
+    const fs::path dir = rig.root / "projects" / "W";
+    fs::create_directories(dir);
+    const auto plant = [&](const char* name) {
+        fs::create_symlink(rig.root / "outside" / "victim", dir / name);
+        return dir / name;
+    };
+    {
+        params::ParameterSet params;
+        params::Modulator modulator;
+        const fs::path file = plant("project.json");
+        REQUIRE(params::saveProjectFile(file, params, modulator, nullptr, nullptr).has_value());
+        CHECK_FALSE(fs::is_symlink(fs::symlink_status(file)));
+        CHECK(json::parse(slurp(file)).is_object());
+    }
+    {
+        graph::Graph g;
+        const fs::path file = plant("graph.json");
+        REQUIRE(g.saveFile(file).has_value());
+        CHECK_FALSE(fs::is_symlink(fs::symlink_status(file)));
+    }
+    {
+        const scene::MotionPack pack = testsupport::probePack();
+        auto built = scene::buildMotionDatabase(pack, testsupport::probeOptions());
+        REQUIRE(built.has_value());
+        const fs::path file = plant("probe.motiondb");
+        REQUIRE(scene::writeMotionDatabase(*built, file).has_value());
+        CHECK_FALSE(fs::is_symlink(fs::symlink_status(file)));
+        CHECK_FALSE(fs::exists(dir / "probe.motiondb.partial")); // the fixed temp name is gone
+        REQUIRE(scene::readMotionDatabase(file).has_value());
+    }
+    CHECK(rig.victimUntouched());
+}
+
+TEST_CASE("an EXR is encoded in memory: no staging file, and a link at the old staging name is left alone",
+          "[api][paths][security]") {
+    Rig rig("write_links_exr");
+    const fs::path out = rig.root / "projects" / "exr";
+    fs::create_directories(out);
+    fs::create_symlink(rig.root / "outside" / "victim", out / ".frame.exr.stage");
+    const std::vector<float> rgba(4 * 4 * 4, 0.25f);
+    REQUIRE(assets::writeExr(out / "frame.exr", 4, 4, rgba).has_value());
+    CHECK(fs::is_symlink(fs::symlink_status(out / ".frame.exr.stage"))); // never touched, never needed
+    CHECK(rig.victimUntouched());
+    auto read = assets::readExr(out / "frame.exr");
+    REQUIRE(read.has_value());
+    CHECK(read->width == 4);
+}
+
+TEST_CASE("a rollback restores a replaced file over a link planted since, never through it", "[api][paths][security]") {
+    Rig rig("write_links_rollback");
+    const fs::path dir = rig.root / "projects" / "R";
+    fs::create_directories(dir);
+    const fs::path file = dir / "scene.json";
+    std::ofstream(file) << "CURRENT";
+    api::CompensationLog log; // outside any transaction
+    log.record({ai::ToolContext::FileEvent::Kind::Replaced, file, ai::ToolContext::FileRole::ProjectAsset, "PREVIOUS"});
+    fs::remove(file);
+    fs::create_symlink(rig.root / "outside" / "victim", file);
+    const auto outcome = log.rollback({});
+    CHECK(outcome.restored.size() == 1);
+    CHECK_FALSE(fs::is_symlink(fs::symlink_status(file)));
+    CHECK(slurp(file) == "PREVIOUS");
     CHECK(rig.victimUntouched());
 }

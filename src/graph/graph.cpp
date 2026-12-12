@@ -37,6 +37,7 @@
 
 #include "graph/graph.hpp"
 
+#include "api/open_for_write.hpp"
 #include "core/log.hpp"
 #include "graph/detail.hpp"
 
@@ -874,13 +875,9 @@ Result<Graph> Graph::fromJson(const json& j) {
 }
 
 Result<void> Graph::saveFile(const std::filesystem::path& path) const {
-    std::ofstream out(path);
-    if (!out) {
-        return fail("cannot write graph file '{}'", path.string());
-    }
-    out << toJson().dump(2) << '\n';
-    if (!out) {
-        return fail("failed writing graph file '{}'", path.string());
+    // ADR-2208: an atomic write that replaces a link standing at the path instead of following it.
+    if (auto r = api::writeFileAtomic(path, toJson().dump(2) + "\n"); !r) {
+        return fail("cannot write graph file '{}': {}", path.string(), r.error().message);
     }
     return {};
 }

@@ -1,5 +1,7 @@
 #include "scene/motion_database_io.hpp"
 
+#include "api/open_for_write.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <fmt/format.h>
@@ -410,30 +412,19 @@ Result<void> writeMotionDatabase(const MotionDatabase& db, const fs::path& file)
     if (file.has_parent_path()) {
         fs::create_directories(file.parent_path(), ec);
     }
-    // §40 on disk: written beside the destination and renamed over it, which is atomic on one
-    // filesystem. A reader -- or a background loader racing a rebuild -- sees the old file or the
-    // new one.
-    fs::path temp = file;
-    temp += ".partial";
-    {
-        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
-        if (!out) {
-            return fail("motion database: cannot write '{}'", temp.string());
-        }
-        const FilePrefix prefix{kMagic, kMotionDatabaseFileVersion,
-                                static_cast<std::uint64_t>(header.size())};
-        out.write(reinterpret_cast<const char*>(&prefix), sizeof(prefix));
-        out.write(header.data(), static_cast<std::streamsize>(header.size()));
-        const auto payloadBytes = static_cast<std::uint64_t>(payload.size());
-        out.write(reinterpret_cast<const char*>(&payloadBytes), sizeof(payloadBytes));
-        out.write(payload.data(), static_cast<std::streamsize>(payload.size()));
-        if (!out) {
-            return fail("motion database: short write to '{}'", temp.string());
-        }
-    }
-    fs::rename(temp, file, ec);
-    if (ec) {
-        return fail("motion database: cannot publish '{}': {}", file.string(), ec.message());
+    // §40 on disk: an exclusive temp file beside the destination, renamed over it (atomic on one filesystem), so a
+    // reader -- or a background loader racing a rebuild -- sees the old file or the new one. ADR-2208: the temp name is
+    // unique (it was a fixed `.partial`, which a link could be planted at), and a link at the target is replaced.
+    const FilePrefix prefix{kMagic, kMotionDatabaseFileVersion, static_cast<std::uint64_t>(header.size())};
+    const auto payloadBytes = static_cast<std::uint64_t>(payload.size());
+    std::string bytes;
+    bytes.reserve(sizeof(prefix) + header.size() + sizeof(payloadBytes) + payload.size());
+    bytes.append(reinterpret_cast<const char*>(&prefix), sizeof(prefix));
+    bytes.append(header.data(), header.size());
+    bytes.append(reinterpret_cast<const char*>(&payloadBytes), sizeof(payloadBytes));
+    bytes.append(payload);
+    if (auto r = api::writeFileAtomic(file, bytes); !r) {
+        return fail("motion database: cannot write '{}': {}", file.string(), r.error().message);
     }
     return {};
 }

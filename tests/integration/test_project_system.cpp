@@ -333,6 +333,27 @@ TEST_CASE("Scene-owned environments survive project loading and project switches
     CHECK(engine.scene().environment.environmentMap == scene::kInvalidTexture);
 }
 
+// ADR-2208's follow-up: a bundle's copies go through copyFileAtomic, so a link standing at a destination is replaced by
+// the copy and the file it pointed at is never written.
+TEST_CASE("A bundle replaces a link at an asset's destination and never writes through it", "[integration][project]") {
+    Fixture f;
+    app::Engine engine(app::EngineMode::Offline);
+    REQUIRE(engine.loadAudio(f.wav).has_value());
+    REQUIRE(engine.loadComposition(f.sceneFile).has_value());
+    const auto bundle = f.dir / "bundle_linked";
+    const auto victim = f.dir / "bundle_victim.txt";
+    std::ofstream(victim) << "UNTOUCHED";
+    fs::create_directories(bundle / "assets");
+    fs::create_symlink(victim, bundle / "assets" / "tone.wav");
+    fs::create_symlink(victim, bundle / "assets" / "composition.json");
+    REQUIRE(engine.exportBundle(bundle).has_value());
+    CHECK_FALSE(fs::is_symlink(fs::symlink_status(bundle / "assets" / "tone.wav")));
+    CHECK(fs::file_size(bundle / "assets" / "tone.wav") == fs::file_size(f.wav));
+    std::ifstream in(victim);
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    CHECK(text == "UNTOUCHED");
+}
+
 TEST_CASE("Bundles copy every referenced file and reopen from anywhere", "[integration][project]") {
     Fixture f;
     app::Engine engine(app::EngineMode::Offline);

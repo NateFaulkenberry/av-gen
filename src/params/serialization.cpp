@@ -1,4 +1,5 @@
 #include "params/serialization.hpp"
+#include "api/open_for_write.hpp"
 
 #include <algorithm>
 
@@ -810,13 +811,9 @@ Result<void> validateProjectDocument(const json& original) {
 Result<void> saveProjectFile(const std::filesystem::path& path, const ParameterSet& params,
                              const Modulator& modulator, const signals::SourceRack* sources,
                              const PresetBank* presets) {
-    std::ofstream out(path);
-    if (!out) {
-        return fail("cannot open '{}' for writing", path.string());
-    }
-    out << saveProject(params, modulator, sources, presets).dump(2) << '\n';
-    if (!out) {
-        return fail("failed while writing '{}'", path.string());
+    // ADR-2208: a link standing at the path is replaced, never written through, and a failed write leaves the old file.
+    if (auto r = api::writeFileAtomic(path, saveProject(params, modulator, sources, presets).dump(2) + "\n"); !r) {
+        return fail("cannot write '{}': {}", path.string(), r.error().message);
     }
     return {};
 }
