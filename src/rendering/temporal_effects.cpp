@@ -1,5 +1,6 @@
 #include "rendering/temporal_effects.hpp"
 #include "gpu/resource_stats.hpp"
+#include "gpu/frame_input_hash.hpp"
 
 #include "gpu/context.hpp"
 #include "gpu/frame_timeline.hpp"
@@ -231,7 +232,7 @@ void TemporalEffects::Impl::uploadSlotTable(const std::vector<std::uint8_t>* ent
         }
     }
     if (words != slotTableShadow) {
-        context.queue().WriteBuffer(slotTable, 0, words.data(), words.size() * sizeof(std::uint32_t));
+        gpu::writeBuffer(context.queue(), slotTable, 0, words.data(), words.size() * sizeof(std::uint32_t));
         slotTableShadow = std::move(words);
     }
 }
@@ -535,7 +536,7 @@ wgpu::TextureView TemporalEffects::run(wgpu::CommandEncoder& encoder, const Temp
                       static_cast<float>(history_->writeLayer(TemporalChannel::Colour)),
                       static_cast<float>(state.framesValid), static_cast<float>(taps)};
             u.params = {settings.echo.strength, settings.echo.decay, 0.0f, 0.0f};
-            im.context.queue().WriteBuffer(im.uniforms, 0, &u, sizeof(u));
+            gpu::writeBuffer(im.context.queue(), im.uniforms, 0, &u, sizeof(u));
 
             wgpu::BindGroup group = im.makeGroup(in.sceneHdr, history_->arrayView(TemporalChannel::Colour));
             wgpu::RenderPassColorAttachment colour{};
@@ -574,7 +575,7 @@ wgpu::TextureView TemporalEffects::run(wgpu::CommandEncoder& encoder, const Temp
             format = in.hdrFormat;
         }
         auto out = pool.acquire(in.width, in.height, in.hdrFormat);
-        im.context.queue().WriteBuffer(buffer, 0, &u, sizeof(u));
+        gpu::writeBuffer(im.context.queue(), buffer, 0, &u, sizeof(u));
         wgpu::BindGroup group = im.makeGroup(result, history_->arrayView(TemporalChannel::Colour), &buffer);
         wgpu::RenderPassColorAttachment colour{};
         colour.view = out.view;
@@ -670,8 +671,8 @@ wgpu::TextureView TemporalEffects::run(wgpu::CommandEncoder& encoder, const Temp
         const float scan = maxTrail >= newest ? std::floor((maxTrail - newest) / stride) + 1.0f : 0.0f;
         g.header = {scan, static_cast<float>(std::fmod(std::floor(in.renderTime * kFractureRate), 8388608.0)),
                     std::max(sl.span, 0.0f), 0.0f};
-        im.context.queue().WriteBuffer(im.slitUniforms, 0, &u, sizeof(u));
-        im.context.queue().WriteBuffer(im.gateUniforms, 0, &g, sizeof(g));
+        gpu::writeBuffer(im.context.queue(), im.slitUniforms, 0, &u, sizeof(u));
+        gpu::writeBuffer(im.context.queue(), im.gateUniforms, 0, &g, sizeof(g));
         std::array<wgpu::BindGroupEntry, 8> entries{};
         entries[0].binding = 0;
         entries[0].buffer = im.slitUniforms;
@@ -773,7 +774,7 @@ wgpu::TextureView TemporalEffects::run(wgpu::CommandEncoder& encoder, const Temp
         const double epoch = std::floor(in.renderTime * static_cast<double>(std::max(mosh.rate, 0.0f))) +
                              std::floor(static_cast<double>(mosh.seed));
         u.extra = {static_cast<float>(std::fmod(epoch, 8388608.0)), 0.0f, 0.0f, 0.0f};
-        im.context.queue().WriteBuffer(im.moshUniforms, 0, &u, sizeof(u));
+        gpu::writeBuffer(im.context.queue(), im.moshUniforms, 0, &u, sizeof(u));
 
         wgpu::BindGroup group = im.makeGroup(result, history_->arrayView(TemporalChannel::Colour), &im.moshUniforms);
         wgpu::RenderPassColorAttachment colour{};
@@ -814,7 +815,7 @@ wgpu::TextureView TemporalEffects::run(wgpu::CommandEncoder& encoder, const Temp
                        1.0f / static_cast<float>(im.slotH)};
             u.outputSize = {static_cast<float>(in.width), static_cast<float>(in.height),
                             1.0f / static_cast<float>(in.width), 1.0f / static_cast<float>(in.height)};
-            im.context.queue().WriteBuffer(im.slotCaptureUniforms, 0, &u, sizeof(u));
+            gpu::writeBuffer(im.context.queue(), im.slotCaptureUniforms, 0, &u, sizeof(u));
             std::array<wgpu::BindGroupEntry, 3> entries{};
             entries[0].binding = 0;
             entries[0].buffer = im.slotCaptureUniforms;
@@ -883,7 +884,7 @@ void TemporalEffects::encodeDebugView(wgpu::CommandEncoder& encoder, const wgpu:
                     1.0f / static_cast<float>(std::max(height, 1u))};
     u.ring = {static_cast<float>(depth), static_cast<float>(history_->writeLayer(TemporalChannel::Colour)),
               static_cast<float>(state.framesValid), 0.0f};
-    im.context.queue().WriteBuffer(im.uniforms, 0, &u, sizeof(u));
+    gpu::writeBuffer(im.context.queue(), im.uniforms, 0, &u, sizeof(u));
 
     wgpu::BindGroup group = im.makeGroup(im.placeholder2d, history_->arrayView(TemporalChannel::Colour));
     wgpu::RenderPassColorAttachment colour{};

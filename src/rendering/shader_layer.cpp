@@ -1,5 +1,6 @@
 #include "rendering/shader_layer.hpp"
 #include "gpu/resource_stats.hpp"
+#include "gpu/frame_input_hash.hpp"
 
 #include "gpu/frame_timeline.hpp"
 
@@ -256,11 +257,11 @@ void ShaderLayerGpu::writeUniforms(std::size_t passIndex, const shaders::ShaderL
     u.renderSize[1] = static_cast<float>(ctx.height);
     u.passSize[0] = static_cast<float>(passWidth);
     u.passSize[1] = static_cast<float>(passHeight);
-    context_.queue().WriteBuffer(stdBuffers_[passIndex], 0, &u, sizeof(u));
+    gpu::writeBuffer(context_.queue(), stdBuffers_[passIndex], 0, &u, sizeof(u));
     if (passIndex == 0) {
         std::vector<std::uint8_t> bytes = layer.packedInputs;
         bytes.resize(inputsBufferSize_, 0);
-        context_.queue().WriteBuffer(inputsBuffer_, 0, bytes.data(), bytes.size());
+        gpu::writeBuffer(context_.queue(), inputsBuffer_, 0, bytes.data(), bytes.size());
     }
 }
 
@@ -319,7 +320,7 @@ void ShaderLayerGpu::drawOutput(wgpu::RenderPassEncoder& pass, wgpu::TextureForm
         // Single-pass layer: inputs were not written by renderPasses.
         std::vector<std::uint8_t> bytes = layer.packedInputs;
         bytes.resize(inputsBufferSize_, 0);
-        context_.queue().WriteBuffer(inputsBuffer_, 0, bytes.data(), bytes.size());
+        gpu::writeBuffer(context_.queue(), inputsBuffer_, 0, bytes.data(), bytes.size());
     }
     wgpu::BindGroup group = makeBindGroup(passIndex, ctx);
     pass.SetPipeline(*pipeline);

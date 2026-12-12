@@ -1,4 +1,5 @@
 #include "rendering/mesh_wire_renderer.hpp"
+#include "gpu/frame_input_hash.hpp"
 
 #include "gpu/context.hpp"
 #include "gpu/resource_stats.hpp"
@@ -255,14 +256,14 @@ void MeshWireRenderer::draw(wgpu::RenderPassEncoder& pass, const wgpu::BindGroup
     p.pulse = glm::vec4(std::max(w.pulse, 0.0f), std::max(w.pulseSpacing, 1.0f), w.pulseSpeed, std::max(w.pulseWidth, 0.1f));
     p.extra = glm::vec4(std::max(w.focusGain, 0.0f), std::max(w.rimGain, 0.0f), std::clamp(w.shards, 0.0f, 1.0f),
                         std::max(w.shardRate, 0.0f));
-    context_->queue().WriteBuffer(params_, 0, &p, sizeof(p));
+    gpu::writeBuffer(context_->queue(), params_, 0, &p, sizeof(p));
     std::vector<std::uint8_t> staging(kDrawStride * items.size(), 0);
     for (std::size_t i = 0; i < items.size(); ++i) {
         DrawGpu d{items[i].model, glm::inverseTranspose(items[i].model),
                   glm::vec4(items[i].corrupt ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f)};
         std::memcpy(staging.data() + kDrawStride * i, &d, sizeof(d));
     }
-    context_->queue().WriteBuffer(draws_, 0, staging.data(), staging.size());
+    gpu::writeBuffer(context_->queue(), draws_, 0, staging.data(), staging.size());
 
     pass.SetPipeline(pipeline_);
     pass.SetBindGroup(0, frameGroup);

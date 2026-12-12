@@ -1,4 +1,5 @@
 #include "rendering/simulation.hpp"
+#include "gpu/frame_input_hash.hpp"
 
 #include "gpu/pipeline_compile.hpp"
 #include "gpu/resource_stats.hpp"
@@ -382,12 +383,12 @@ void Simulation::Impl::uploadInitialState(const std::vector<spatial::GridField>&
     }
     const std::uint64_t offset = spatial::gridTableOffset(grids, index) * sizeof(float);
     const std::uint64_t bytes = grid.data.size() * sizeof(float);
-    queue.WriteBuffer(bufferA, offset, grid.data.data(), bytes);
-    queue.WriteBuffer(bufferB, offset, grid.data.data(), bytes);
-    queue.WriteBuffer(bufferInitial, offset, grid.data.data(), bytes);
-    queue.WriteBuffer(gridTable, offset, grid.data.data(), bytes);
+    gpu::writeBuffer(queue, bufferA, offset, grid.data.data(), bytes);
+    gpu::writeBuffer(queue, bufferB, offset, grid.data.data(), bytes);
+    gpu::writeBuffer(queue, bufferInitial, offset, grid.data.data(), bytes);
+    gpu::writeBuffer(queue, gridTable, offset, grid.data.data(), bytes);
     const std::vector<std::uint32_t> zeros(grid.data.size(), 0u);
-    queue.WriteBuffer(accum, offset, zeros.data(), bytes);
+    gpu::writeBuffer(queue, accum, offset, zeros.data(), bytes);
 }
 
 void Simulation::reset() {
@@ -645,7 +646,7 @@ void Simulation::update(wgpu::CommandEncoder& encoder, const scene::Scene& scene
         }
     }
     const auto& queue = im.context.queue();
-    queue.WriteBuffer(im.uniforms, 0, im.uniformStaging.data(), static_cast<std::size_t>(slot) * kUniformStride);
+    gpu::writeBuffer(queue, im.uniforms, 0, im.uniformStaging.data(), static_cast<std::size_t>(slot) * kUniformStride);
 
     // ---- seeds and restores, ahead of every step ----
     {
@@ -876,7 +877,7 @@ void Simulation::update(wgpu::CommandEncoder& encoder, const scene::Scene& scene
             }
             blockSlot = 0;
             const std::uint32_t first = packBlocks(w, chunk);
-            queue.WriteBuffer(im.stepBlocks, 0, im.blockStaging.data(), static_cast<std::size_t>(chunk) * kStepBlockStride);
+            gpu::writeBuffer(queue, im.stepBlocks, 0, im.blockStaging.data(), static_cast<std::size_t>(chunk) * kStepBlockStride);
             wgpu::CommandEncoder ahead = im.context.device().CreateCommandEncoder();
             encodeSteps(ahead, w, chunk, first, "simulate-catch-up", nullptr);
             wgpu::CommandBuffer commands = ahead.Finish();
@@ -905,7 +906,7 @@ void Simulation::update(wgpu::CommandEncoder& encoder, const scene::Scene& scene
         firstBlock[k] = packBlocks(work[k], n);
     }
     if (blockSlot > 0) {
-        queue.WriteBuffer(im.stepBlocks, 0, im.blockStaging.data(), static_cast<std::size_t>(blockSlot) * kStepBlockStride);
+        gpu::writeBuffer(queue, im.stepBlocks, 0, im.blockStaging.data(), static_cast<std::size_t>(blockSlot) * kStepBlockStride);
     }
     bool marked = false;
     for (std::size_t k = 0; k < work.size(); ++k) {

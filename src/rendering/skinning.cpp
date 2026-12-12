@@ -1,6 +1,7 @@
 #include "rendering/skinning.hpp"
 #include "rendering/lit_features.hpp"
 #include "gpu/resource_stats.hpp"
+#include "gpu/frame_input_hash.hpp"
 
 #include "core/log.hpp"
 #include "gpu/context.hpp"
@@ -459,7 +460,7 @@ void SkinningRenderer::update(const scene::Scene& scene) {
     if (hi > lo) {
         // One write covering the rigs that changed. Contiguous rather than per rig because a scene
         // whose characters all move writes once, and one that has a single mover writes one slice.
-        context_.queue().WriteBuffer(jointBuffer_, lo, staging_.data() + lo, hi - lo);
+        gpu::writeBuffer(context_.queue(), jointBuffer_, lo, staging_.data() + lo, hi - lo);
         stats_.uploadBytes = hi - lo;
     }
 }

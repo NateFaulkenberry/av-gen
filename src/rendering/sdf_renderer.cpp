@@ -1,4 +1,5 @@
 #include "rendering/sdf_renderer.hpp"
+#include "gpu/frame_input_hash.hpp"
 
 #include "gpu/pipeline_compile.hpp"
 #include "gpu/resource_stats.hpp"
@@ -299,7 +300,7 @@ Result<void> SdfRenderer::init(wgpu::TextureFormat colorFormat, wgpu::TextureFor
         desc.size = FieldUniforms::kBufferSize;
         im.fieldBlock = device.CreateBuffer(&desc);
         const FieldBlock zero{};
-        im.context.queue().WriteBuffer(im.fieldBlock, 0, &zero, sizeof(zero));
+        gpu::writeBuffer(im.context.queue(), im.fieldBlock, 0, &zero, sizeof(zero));
     }
     {
         // Raymarch group 1: 0 = ObjectUniforms (dynamic), 1 = SdfObjectUniforms (dynamic),
@@ -541,7 +542,7 @@ bool SdfRenderer::prepareLowResShadows(const scene::Scene& scene, std::uint32_t 
     if (im.compositeFullSize != atlasResolution) {
         const std::array<float, 4> full{static_cast<float>(atlasResolution), static_cast<float>(atlasResolution), 0.0f,
                                         0.0f};
-        im.context.queue().WriteBuffer(im.compositeUniforms, 0, full.data(), sizeof(full));
+        gpu::writeBuffer(im.context.queue(), im.compositeUniforms, 0, full.data(), sizeof(full));
         im.compositeFullSize = atlasResolution;
     }
     stats_.shadowMarchResolution = size;
@@ -1336,13 +1337,13 @@ void SdfRenderer::update(const scene::Scene& scene, const FrameTime& time, const
                 vdesc.size = object.mesh.vertices.size() * sizeof(scene::Vertex);
                 vdesc.usage = wgpu::BufferUsage::Vertex | wgpu::BufferUsage::CopyDst;
                 state.vertices = device.CreateBuffer(&vdesc);
-                queue.WriteBuffer(state.vertices, 0, object.mesh.vertices.data(), vdesc.size);
+                gpu::writeBuffer(queue, state.vertices, 0, object.mesh.vertices.data(), vdesc.size);
                 wgpu::BufferDescriptor idesc{};
                 idesc.label = "sdf-mesh-indices";
                 idesc.size = object.mesh.indices.size() * sizeof(std::uint32_t);
                 idesc.usage = wgpu::BufferUsage::Index | wgpu::BufferUsage::CopyDst;
                 state.indices = device.CreateBuffer(&idesc);
-                queue.WriteBuffer(state.indices, 0, object.mesh.indices.data(), idesc.size);
+                gpu::writeBuffer(queue, state.indices, 0, object.mesh.indices.data(), idesc.size);
                 state.indexCount = static_cast<std::uint32_t>(object.mesh.indices.size());
                 state.meshHash = hash;
                 ++stats_.meshUploads;
@@ -1358,13 +1359,13 @@ void SdfRenderer::update(const scene::Scene& scene, const FrameTime& time, const
         ++slot;
     }
     if (slot > 0) {
-        queue.WriteBuffer(im.objectUniforms, 0, im.objectStaging.data(), static_cast<std::size_t>(slot) * kObjectStride);
+        gpu::writeBuffer(queue, im.objectUniforms, 0, im.objectStaging.data(), static_cast<std::size_t>(slot) * kObjectStride);
     }
     if (!im.raymarchItems.empty()) {
-        queue.WriteBuffer(im.sdfUniforms, 0, im.sdfStaging.data(), static_cast<std::size_t>(slot) * kObjectStride);
+        gpu::writeBuffer(queue, im.sdfUniforms, 0, im.sdfStaging.data(), static_cast<std::size_t>(slot) * kObjectStride);
         const std::uint64_t bytes = static_cast<std::uint64_t>(im.nodeStaging.size()) * kNodeStride;
         im.ensureNodeBuffer(bytes);
-        queue.WriteBuffer(im.nodes, 0, im.nodeStaging.data(), bytes);
+        gpu::writeBuffer(queue, im.nodes, 0, im.nodeStaging.data(), bytes);
     }
     for (auto it = im.meshes.begin(); it != im.meshes.end();) {
         it = it->second.lastUsed + im.cacheFrames < im.frame ? im.meshes.erase(it) : std::next(it);

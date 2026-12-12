@@ -1,4 +1,5 @@
 #include "rendering/field_uniforms.hpp"
+#include "gpu/frame_input_hash.hpp"
 
 #include "core/log.hpp"
 #include "gpu/context.hpp"
@@ -14,7 +15,7 @@ FieldUniforms::FieldUniforms(gpu::Context& context) : context_(context) {
     desc.usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst;
     desc.size = kBufferSize;
     buffer_ = context_.device().CreateBuffer(&desc);
-    context_.queue().WriteBuffer(buffer_, 0, &block_, sizeof(block_));
+    gpu::writeBuffer(context_.queue(), buffer_, 0, &block_, sizeof(block_));
     // The simulated-grid table: allocated once, zeroed, never resized (see the header).
     wgpu::BufferDescriptor gridDesc{};
     gridDesc.label = "grid-table";
@@ -137,7 +138,7 @@ void FieldUniforms::update(const spatial::FieldSet& fields, double time) {
         audioStats_.newestRow = static_cast<std::int64_t>(block_.audio.timing.y);
         audioStats_.rowsUploaded = holdAudioRows(*fields.audio, audioStats_.newestRow);
     }
-    context_.queue().WriteBuffer(buffer_, 0, &block_, sizeof(block_));
+    gpu::writeBuffer(context_.queue(), buffer_, 0, &block_, sizeof(block_));
 }
 
 std::uint32_t FieldUniforms::holdAudioRows(const spatial::AudioHistory& audio, std::int64_t newest) {
@@ -183,7 +184,7 @@ std::uint32_t FieldUniforms::holdAudioRows(const spatial::AudioHistory& audio, s
         }
         const std::uint64_t offset =
             (static_cast<std::uint64_t>(kAudioRingOffset) + static_cast<std::uint64_t>(slot) * kAudioBins) * sizeof(float);
-        context_.queue().WriteBuffer(gridBuffer_, offset, ringStaging_.data(), ringStaging_.size() * sizeof(float));
+        gpu::writeBuffer(context_.queue(), gridBuffer_, offset, ringStaging_.data(), ringStaging_.size() * sizeof(float));
         written += static_cast<std::uint32_t>(run);
         row += run;
     }

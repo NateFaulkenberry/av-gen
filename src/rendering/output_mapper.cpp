@@ -1,5 +1,6 @@
 #include "rendering/output_mapper.hpp"
 #include "gpu/resource_stats.hpp"
+#include "gpu/frame_input_hash.hpp"
 
 #include "core/log.hpp"
 #include "gpu/context.hpp"
@@ -154,7 +155,7 @@ Result<void> OutputMapper::draw(wgpu::CommandEncoder& encoder, const wgpu::Textu
     const std::uint32_t slot = slot_;
     slot_ = (slot_ + 1) % kMaxDrawsInFlight;
     const OutputMapUniforms uniforms = uniformsFor(mapping);
-    context_.queue().WriteBuffer(uniforms_, static_cast<std::uint64_t>(slot) * kSlotStride, &uniforms,
+    gpu::writeBuffer(context_.queue(), uniforms_, static_cast<std::uint64_t>(slot) * kSlotStride, &uniforms,
                                  sizeof(uniforms));
 
     std::array<wgpu::BindGroupEntry, 3> entries{};

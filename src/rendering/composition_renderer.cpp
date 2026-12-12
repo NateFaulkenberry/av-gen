@@ -1,5 +1,6 @@
 #include "rendering/composition_renderer.hpp"
 #include "gpu/resource_stats.hpp"
+#include "gpu/frame_input_hash.hpp"
 
 #include "core/log.hpp"
 #include "gpu/context.hpp"
@@ -322,14 +323,14 @@ void CompositionRenderer::encodeOverlay(wgpu::CommandEncoder& encoder, const gpu
         rebuildBindGroup();
     }
     if (stack_->vertexVersion() != uploadedVertexVersion_ && !stack_->vertices().empty()) {
-        context_.queue().WriteBuffer(vertices_, 0, stack_->vertices().data(),
+        gpu::writeBuffer(context_.queue(), vertices_, 0, stack_->vertices().data(),
                                      stack_->vertices().size() * sizeof(comp::LayerVertex));
         uploadedVertexVersion_ = stack_->vertexVersion();
     }
-    context_.queue().WriteBuffer(items_, 0, built.items.data(), built.items.size() * kItemStride);
+    gpu::writeBuffer(context_.queue(), items_, 0, built.items.data(), built.items.size() * kItemStride);
     const Uniforms uniforms{{static_cast<float>(target.width), static_cast<float>(target.height)},
                             {static_cast<float>(comp::GlyphAtlas::kSize), static_cast<float>(comp::GlyphAtlas::kSize)}};
-    context_.queue().WriteBuffer(uniforms_, 0, &uniforms, sizeof(uniforms));
+    gpu::writeBuffer(context_.queue(), uniforms_, 0, &uniforms, sizeof(uniforms));
 
     wgpu::RenderPassColorAttachment colour{};
     colour.view = target.view;

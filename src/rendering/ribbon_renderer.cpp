@@ -1,5 +1,6 @@
 #include "rendering/ribbon_renderer.hpp"
 #include "gpu/resource_stats.hpp"
+#include "gpu/frame_input_hash.hpp"
 
 #include "gpu/context.hpp"
 #include "gpu/shader_library.hpp"
@@ -176,7 +177,7 @@ void RibbonRenderer::draw(wgpu::RenderPassEncoder& pass, const wgpu::BindGroup& 
         arena_ = context_->device().CreateBuffer(&desc);
     }
     // Queued ahead of the submit this pass belongs to, so the draw below reads this frame's strips.
-    context_->queue().WriteBuffer(arena_, 0, frame.vertices.data(),
+    gpu::writeBuffer(context_->queue(), arena_, 0, frame.vertices.data(),
                                   static_cast<std::size_t>(count) * sizeof(world::RibbonVertex));
     pass.SetBindGroup(0, frameGroup);
     pass.SetVertexBuffer(0, arena_, 0, static_cast<std::uint64_t>(count) * sizeof(world::RibbonVertex));

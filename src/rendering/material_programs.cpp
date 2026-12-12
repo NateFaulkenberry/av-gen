@@ -1,4 +1,5 @@
 #include "rendering/material_programs.hpp"
+#include "gpu/frame_input_hash.hpp"
 
 #include "core/log.hpp"
 #include "gpu/context.hpp"
@@ -17,7 +18,7 @@ MaterialPrograms::MaterialPrograms(gpu::Context& context) : context_(context) {
     desc.usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst;
     desc.size = kBufferSize;
     buffer_ = context_.device().CreateBuffer(&desc);
-    context_.queue().WriteBuffer(buffer_, 0, &block_, sizeof(block_));
+    gpu::writeBuffer(context_.queue(), buffer_, 0, &block_, sizeof(block_));
 
     wgpu::BufferDescriptor sdesc{};
     sdesc.label = "material-select";
@@ -31,7 +32,7 @@ MaterialPrograms::MaterialPrograms(gpu::Context& context) : context_(context) {
         s.program = slot;
         std::memcpy(staging.data() + selectOffset(slot), &s, sizeof(s));
     }
-    context_.queue().WriteBuffer(select_, 0, staging.data(), staging.size());
+    gpu::writeBuffer(context_.queue(), select_, 0, staging.data(), staging.size());
 }
 
 std::uint64_t MaterialPrograms::selectOffset(int slot) {
@@ -60,7 +61,7 @@ void MaterialPrograms::update(const std::vector<scene::MaterialProgram>& program
     // Only the header and the programs in use (ADR-1675): the shader reads no slot at or past `count`, so the rest of
     // the buffer is never looked at, and a scene of a few programs uploads a few programs, not the whole table.
     const std::size_t used = offsetof(MaterialProgramBlock, programs) + count * sizeof(scene::MaterialProgramGpu);
-    context_.queue().WriteBuffer(buffer_, 0, &block_, used);
+    gpu::writeBuffer(context_.queue(), buffer_, 0, &block_, used);
 }
 
 int MaterialPrograms::slotOf(std::string_view name) const {
