@@ -952,7 +952,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "List the assets visible to this session. A project asset's id is asset://project/<type>/<file>.<ext> (the id asset.import returns); anything else is named by its absolute path. Every tool that takes an asset accepts either.",
+      "description": "List the assets visible to this session. A project asset's id is asset://project/<type>/<file>.<ext> (the id asset.import returns); anything else is named by its absolute path. Every tool that takes an asset accepts either. `source` keeps only the open project's own files (project), the shipped ones (builtin) or the rest (external), before the limit is applied.",
       "domain": "asset",
       "inputSchema": {
         "additionalProperties": false,
@@ -965,6 +965,15 @@
           },
           "query": {
             "description": "Optional name, ID or type search",
+            "type": "string"
+          },
+          "source": {
+            "description": "Only assets from here: project, builtin or external",
+            "enum": [
+              "project",
+              "builtin",
+              "external"
+            ],
             "type": "string"
           }
         },

@@ -284,6 +284,9 @@ void InspectModel::updateAssets(Clock::time_point now, const Visible& visible) {
     if (!assetQuery_.empty()) {
         args["query"] = assetQuery_;
     }
+    if (assetProjectOnly_) {
+        args["source"] = "project";
+    }
     assetCall_ = client_->call(tool::asset_list, std::move(args));
 }
 

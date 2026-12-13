@@ -46,12 +46,13 @@ Every call through a session returns the same envelope: `{success, result, summa
 
 MCP name `asset_list`. Class `read`. Permissions: `read`. Requires: nothing. Since API 1. Flags: readOnly, idempotent.
 
-List the assets visible to this session. A project asset's id is asset://project/<type>/<file>.<ext> (the id asset.import returns); anything else is named by its absolute path. Every tool that takes an asset accepts either.
+List the assets visible to this session. A project asset's id is asset://project/<type>/<file>.<ext> (the id asset.import returns); anything else is named by its absolute path. Every tool that takes an asset accepts either. `source` keeps only the open project's own files (project), the shipped ones (builtin) or the rest (external), before the limit is applied.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
 | `limit` | integer |  | >= 1.0, <= 200.0 | Maximum results (default 100) |
 | `query` | string |  |  | Optional name, ID or type search |
+| `source` | string, one of `project`, `builtin`, `external` |  |  | Only assets from here: project, builtin or external |
 
 Output schema: `{"additionalProperties":true,"properties":{"assets":{"description":"Matches","items":{"additionalProperties":true,"properties":{"id":{"description":"asset://project/... or a path","type":"string"},"name":{"description":"File stem","type":"string"},"path":{"description":"Absolute path","type":"string"},"source":{"description":"project, builtin or external","type":"string"},"tags":{"description":"Tags","items":{"description":"tag","type":"string"},"type":"array"},"type":{"description":"model, environment, texture, audio, scene","type":"string"}},"required":["id","name","type","source","path"],"type":"object"},"type":"array"},"totalVisible":{"description":"asset.list: every asset visible","type":"integer"}},"required":["assets"],"type":"object"}`
 

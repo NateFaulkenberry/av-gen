@@ -186,7 +186,33 @@ fs::path ProjectController::suggestedLocation() const {
 }
 
 bool ProjectController::open(const fs::path& file, bool example) {
-    return start(makeOpenFlow(OpenRequest{file, example || isExample(file)}, sessionFacts()), "open");
+    const bool isEx = example || isExample(file);
+    // ADR-2666: a project the person opens (Open..., Recent, a file handed to Studio) may live anywhere, now that there
+    // is no projects folder to read from (ADR-2660). Its folder is granted to the person's session, as New Project's
+    // chosen location is (ADR-2662); examples are already readable and are not granted.
+    if (!isEx && !runner_.busy() && !allowOpen(file)) {
+        return false;
+    }
+    return start(makeOpenFlow(OpenRequest{file, isEx}, sessionFacts()), "open");
+}
+
+bool ProjectController::allowOpen(const fs::path& file) {
+    const fs::path folder = file.parent_path();
+    std::error_code ec;
+    if (folder.empty() || !hooks_.allowFolder || !fs::is_directory(folder, ec)) {
+        return true; // a missing folder is the open flow's own NOT_FOUND
+    }
+    const std::string refused = hooks_.allowFolder(folder);
+    if (refused.empty()) {
+        return true;
+    }
+    FlowFailure f;
+    f.kind = FailureKind::OpenFailed;
+    f.title = "Couldn't open " + stemOf(file);
+    f.error = ToolError{"PERMISSION_DENIED", refused, "Open another project", json{{"path", file.string()}}};
+    f.path = file;
+    failure_ = f;
+    return false;
 }
 
 bool ProjectController::openRecent(const fs::path& file) {
@@ -223,7 +249,13 @@ bool ProjectController::importFiles(ImportRequest request) {
     return start(makeImportFlow(std::move(request), sessionFacts()), "import");
 }
 
-bool ProjectController::check(const fs::path& file) { return start(makeCheckProjectFlow(file), "check"); }
+bool ProjectController::check(const fs::path& file) {
+    // ADR-2666: checking a project reads it, so its folder is granted as an open's is.
+    if (!isExample(file) && !runner_.busy() && !allowOpen(file)) {
+        return false;
+    }
+    return start(makeCheckProjectFlow(file), "check");
+}
 
 std::uint64_t ProjectController::revisionKey() const {
     const SessionSlice& s = store_->session;

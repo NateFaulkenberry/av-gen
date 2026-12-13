@@ -962,6 +962,7 @@ void InspectWorkspace::drawAssets() {
     if (picked >= 0) {
         assetScope_ = picked == 0 ? AssetScope::Project : AssetScope::All;
     }
+    model_.setAssetProjectOnly(assetScope_ == AssetScope::Project);
     ImGui::SameLine();
     ImGui::SetNextItemWidth(220.0f);
     if (ImGui::InputTextWithHint("##asset-search", "Search assets", assetSearch_, sizeof(assetSearch_))) {
