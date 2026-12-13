@@ -12321,6 +12321,117 @@
       "annotations": {
         "destructive": false,
         "deterministic": false,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "safe",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "What keys an object of the scene (or project) document takes, before you patch it: each key's type, range, enum and description, which are required, the engine's defaults where it can say them, and a minimal example the engine accepts. `pointer` is a JSON pointer as document.patch uses it, with an array index or `*` for every element: \"/lights/*\" (a light), \"/clouds\" (clouds and their lobes), \"/environment\", \"/environment/volumetricLight\", \"\" (the scene's top level, with an example of a basic test scene). An array is described by its items. A key the document does not have is refused with the near keys and where it is read instead. Read-only; nothing is loaded.",
+      "domain": "document",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "document": {
+            "description": "scene (the default) or project",
+            "enum": [
+              "scene",
+              "project"
+            ],
+            "type": "string"
+          },
+          "pointer": {
+            "description": "A JSON pointer into the document; empty for the top level",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "document_schema",
+      "name": "document.schema",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "array": {
+            "description": "The pointer was an array; its items are described",
+            "type": "boolean"
+          },
+          "defaults": {
+            "description": "The value of each key when it is absent, as the engine fills it in"
+          },
+          "description": {
+            "description": "What it is",
+            "type": "string"
+          },
+          "example": {
+            "description": "{pointer, value}: a minimal value the engine accepts, and where a patch puts it"
+          },
+          "itemPointer": {
+            "description": "The items' schema pointer",
+            "type": "string"
+          },
+          "keys": {
+            "description": "The keys, required first, then by name",
+            "items": {
+              "description": "{key, type, description, enum, minimum, maximum, required, default}"
+            },
+            "type": "array"
+          },
+          "note": {
+            "description": "A caveat",
+            "type": "string"
+          },
+          "pointer": {
+            "description": "The schema pointer described (`*` for an array's elements)",
+            "type": "string"
+          },
+          "required": {
+            "description": "The required keys",
+            "items": {
+              "description": "key",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "summary": {
+            "description": "The block's shape, in a sentence or two",
+            "type": "string"
+          },
+          "type": {
+            "description": "The type at the pointer",
+            "type": "string"
+          },
+          "typedBySchema": {
+            "description": "False for a block the schema leaves untyped: its keys then come from the guide and the engine's defaults",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "pointer",
+          "type",
+          "keys",
+          "required"
+        ],
+        "type": "object"
+      },
+      "since": 2,
+      "title": "Look up a document's keys"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
         "executionClass": "job",
         "expensive": true,
         "idempotent": true,
@@ -12404,6 +12515,14 @@
                   ],
                   "type": "string"
                 },
+                "didYouMean": {
+                  "description": "scene.unknownKey: the near keys the engine reads at that object, best first",
+                  "items": {
+                    "description": "key",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "document": {
                   "description": "scene or project",
                   "enum": [
@@ -12411,6 +12530,17 @@
                     "project"
                   ],
                   "type": "string"
+                },
+                "elsewhere": {
+                  "description": "scene.unknownKey: where in the scene the key (or a near one) is read, best first; `*` is every element of an array",
+                  "items": {
+                    "description": "schema pointer",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "example": {
+                  "description": "{pointer, value}: a minimal value the engine accepts there"
                 },
                 "message": {
                   "description": "What was found, in a sentence",
@@ -12428,6 +12558,22 @@
                     "info"
                   ],
                   "type": "string"
+                },
+                "shape": {
+                  "description": "scene.parse: what the refused block needs",
+                  "type": "string"
+                },
+                "validKeys": {
+                  "description": "scene.unknownKey: the object's keys, sorted, at most 40",
+                  "items": {
+                    "description": "key",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "validKeysTruncated": {
+                  "description": "validKeys was cut at 40",
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -12616,6 +12762,14 @@
                   ],
                   "type": "string"
                 },
+                "didYouMean": {
+                  "description": "scene.unknownKey: the near keys the engine reads at that object, best first",
+                  "items": {
+                    "description": "key",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "document": {
                   "description": "scene or project",
                   "enum": [
@@ -12623,6 +12777,17 @@
                     "project"
                   ],
                   "type": "string"
+                },
+                "elsewhere": {
+                  "description": "scene.unknownKey: where in the scene the key (or a near one) is read, best first; `*` is every element of an array",
+                  "items": {
+                    "description": "schema pointer",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "example": {
+                  "description": "{pointer, value}: a minimal value the engine accepts there"
                 },
                 "message": {
                   "description": "What was found, in a sentence",
@@ -12640,6 +12805,22 @@
                     "info"
                   ],
                   "type": "string"
+                },
+                "shape": {
+                  "description": "scene.parse: what the refused block needs",
+                  "type": "string"
+                },
+                "validKeys": {
+                  "description": "scene.unknownKey: the object's keys, sorted, at most 40",
+                  "items": {
+                    "description": "key",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "validKeysTruncated": {
+                  "description": "validKeys was cut at 40",
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -12779,6 +12960,14 @@
                   ],
                   "type": "string"
                 },
+                "didYouMean": {
+                  "description": "scene.unknownKey: the near keys the engine reads at that object, best first",
+                  "items": {
+                    "description": "key",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "document": {
                   "description": "scene or project",
                   "enum": [
@@ -12786,6 +12975,17 @@
                     "project"
                   ],
                   "type": "string"
+                },
+                "elsewhere": {
+                  "description": "scene.unknownKey: where in the scene the key (or a near one) is read, best first; `*` is every element of an array",
+                  "items": {
+                    "description": "schema pointer",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "example": {
+                  "description": "{pointer, value}: a minimal value the engine accepts there"
                 },
                 "message": {
                   "description": "What was found, in a sentence",
@@ -12803,6 +13003,22 @@
                     "info"
                   ],
                   "type": "string"
+                },
+                "shape": {
+                  "description": "scene.parse: what the refused block needs",
+                  "type": "string"
+                },
+                "validKeys": {
+                  "description": "scene.unknownKey: the object's keys, sorted, at most 40",
+                  "items": {
+                    "description": "key",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "validKeysTruncated": {
+                  "description": "validKeys was cut at 40",
+                  "type": "boolean"
                 }
               },
               "required": [

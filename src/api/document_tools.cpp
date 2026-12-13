@@ -33,6 +33,7 @@
 #include "ai/transaction.hpp"
 #include "api/cpu_jobs.hpp"
 #include "api/describe.hpp"
+#include "api/patch_guidance.hpp"
 #include "api/session.hpp"
 #include "api/warning_codes.hpp"
 #include "app/engine.hpp"
@@ -88,14 +89,22 @@ struct Finding {
     std::string pointer;
     std::string message;
     std::string document; // "scene" or "project"
+    // ADR-2680: what the refusal teaches (didYouMean, elsewhere, validKeys, shape, example), merged into the finding.
+    json guidance = nullptr;
 
     [[nodiscard]] json toJson() const {
         const FindingCodeInfo& info = findingCode(code);
-        return json{{"severity", std::string(findingSeverityName(info.severity))},
-                    {"code", std::string(info.code)},
-                    {"pointer", pointer},
-                    {"message", message},
-                    {"document", document}};
+        json out{{"severity", std::string(findingSeverityName(info.severity))},
+                 {"code", std::string(info.code)},
+                 {"pointer", pointer},
+                 {"message", message},
+                 {"document", document}};
+        if (guidance.is_object()) {
+            for (const auto& [k, v] : guidance.items()) {
+                out[k] = v;
+            }
+        }
+        return out;
     }
     [[nodiscard]] bool isError() const { return findingCode(code).severity == FindingSeverity::Error; }
     [[nodiscard]] bool sameAs(const Finding& o) const { return code == o.code && pointer == o.pointer; }
@@ -165,16 +174,6 @@ FindingCode classifySchemaError(const ai::ToolError& e) {
     return FindingCode::SchemaInvalid;
 }
 
-// A sub-schema of `root` that can be validated on its own: its local `$ref`s resolve against the root's
-// `$defs`.
-json standalone(const json& sub, const json& root) {
-    json s = sub;
-    if (s.is_object() && root.contains("$defs") && !s.contains("$defs")) {
-        s["$defs"] = root.at("$defs");
-    }
-    return s;
-}
-
 // The generated document schema's verdict on `doc`, one finding per top-level key at most (the
 // validator stops at the first problem it meets inside a block).
 void schemaFindings(const json& docSchema, const json& doc, const std::string& document, std::vector<Finding>& out) {
@@ -196,7 +195,7 @@ void schemaFindings(const json& docSchema, const json& doc, const std::string& d
             continue;
         }
         const std::string seed = document + "." + key;
-        if (auto e = ai::validateAgainstSchema(standalone(*sub, docSchema), value, seed)) {
+        if (auto e = ai::validateAgainstSchema(standaloneSchema(*sub, docSchema), value, seed)) {
             if (e->code == ToolErrorCode::Internal) {
                 log::warn("document schema: {}", e->message);
                 continue;
@@ -213,50 +212,10 @@ void schemaFindings(const json& docSchema, const json& doc, const std::string& d
 // engine does not read. Walked wherever the schema types an object: an `x-avgen-untyped` block, and a
 // node whose kind is not typed, are not judged. `_` keys are notes (ADR-278) and always allowed.
 
-const json* resolveRef(const json& root, const json& s) {
-    const auto ref = s.find("$ref");
-    if (ref == s.end() || !ref->is_string()) {
-        return nullptr;
-    }
-    const std::string target = ref->get<std::string>();
-    if (!target.starts_with("#/")) {
-        return nullptr;
-    }
-    try {
-        const json::json_pointer p(target.substr(1));
-        return root.contains(p) ? &root.at(p) : nullptr;
-    } catch (const json::exception&) {
-        return nullptr;
-    }
-}
-
-// The schema objects that apply to `value`: `s`, what its `$ref` names, and the `anyOf` form `value`
-// matches (the first). False when a form should apply and none does: the value is then not judged.
-bool collectViews(const json& root, const json& s, const json& value, std::vector<const json*>& views, int depth = 0) {
-    if (!s.is_object() || depth > 32) {
-        return true;
-    }
-    views.push_back(&s);
-    if (const json* target = resolveRef(root, s)) {
-        if (!collectViews(root, *target, value, views, depth + 1)) {
-            return false;
-        }
-    }
-    if (const auto any = s.find("anyOf"); any != s.end() && any->is_array()) {
-        for (const json& form : *any) {
-            if (!ai::validateAgainstSchema(standalone(form, root), value, "value")) {
-                return collectViews(root, form, value, views, depth + 1);
-            }
-        }
-        return false;
-    }
-    return true;
-}
-
 void unknownKeysIn(const json& root, const json& s, const json& value, const std::string& pointer,
                    std::set<std::string>& out) {
     std::vector<const json*> views;
-    const bool matched = collectViews(root, s, value, views);
+    const bool matched = schemaViews(root, s, value, views);
     bool untyped = !matched;
     for (const json* v : views) {
         untyped = untyped || v->value("x-avgen-untyped", false);
@@ -311,6 +270,29 @@ const json& cachedSceneSchema() {
 const json& cachedProjectSchema() {
     static const json s = projectSchema();
     return s;
+}
+
+// ADR-2680: a refusal that teaches. An unknown key's finding names the near keys at that object, where else the key
+// is read, the object's keys and a minimal example; a scene-loader refusal names its block's shape and an example.
+Finding unknownKeyFinding(const json& doc, const std::string& pointer) {
+    KeyAdvice a = unknownKeyAdvice(cachedSceneSchema(), doc, pointer);
+    json g{{"didYouMean", a.didYouMean}, {"elsewhere", a.elsewhere}, {"validKeys", a.validKeys}};
+    if (a.validKeysTruncated) {
+        g["validKeysTruncated"] = true;
+    }
+    if (a.example.is_object()) {
+        g["example"] = a.example;
+    }
+    return {FindingCode::SceneUnknownKey, pointer, std::move(a.message), "scene", std::move(g)};
+}
+
+Finding sceneParseFinding(const std::string& loaderMessage) {
+    LoaderAdvice a = loaderAdvice(loaderMessage);
+    json g = nullptr;
+    if (!a.shape.empty()) {
+        g = json{{"shape", a.shape}, {"example", a.example}};
+    }
+    return {FindingCode::SceneParse, std::move(a.pointer), std::move(a.message), "scene", std::move(g)};
 }
 
 // ---- private engines -------------------------------------------------------------------------------
@@ -371,7 +353,7 @@ std::optional<std::set<std::string>> privateSceneParse(const json& doc, const as
     scratch.setLiveControl(false);
     scratch.assets().setBaseDirectory(like.baseDirectory());
     if (auto r = scratch.setCompositionJson(doc); !r) {
-        out.push_back({FindingCode::SceneParse, "", r.error().message, "scene"});
+        out.push_back(sceneParseFinding(r.error().message));
         return std::nullopt;
     }
     std::set<std::string> paths;
@@ -735,17 +717,15 @@ ToolResult patchScene(const json& args, ai::ToolContext& ctx) {
     const std::set<std::string> unknownBefore = unknownSceneKeys(cachedSceneSchema(), before);
     for (const std::string& pointer : unknownSceneKeys(cachedSceneSchema(), patched)) {
         if (!unknownBefore.contains(pointer)) {
-            refused.push_back({FindingCode::SceneUnknownKey, pointer,
-                               "the engine does not read this key; the API refuses it rather than drop it silently",
-                               "scene"});
+            refused.push_back(unknownKeyFinding(patched, pointer));
         }
     }
     if (!refused.empty()) {
         const Finding& first = refused.front();
         return invalidPatch(fmt::format("the patched scene is refused at '{}': {}", first.pointer, first.message),
                             first.pointer, findingsJson(refused),
-                            "fix the patch (schemas/avgen-scene.schema.json lists every key the scene reads); nothing "
-                            "was changed");
+                            "fix the patch: each finding's didYouMean, elsewhere and example say what the engine reads "
+                            "(document.schema looks up any object's keys); nothing was changed");
     }
 
     const std::set<std::string> pathsBefore = parameterPaths(engine.params());
@@ -770,8 +750,9 @@ ToolResult patchScene(const json& args, ai::ToolContext& ctx) {
         const auto paths = privateSceneParse(patched, engine.assetRegistry(), parse);
         nodeAssetFindings(patched, engine.assetRegistry(), parse);
         if (!paths) {
-            return invalidPatch(fmt::format("the engine refuses the patched scene: {}", parse.front().message), "",
-                                findingsJson(parse));
+            return invalidPatch(fmt::format("the engine refuses the patched scene: {}", parse.front().message),
+                                parse.front().pointer, findingsJson(parse),
+                                "fix the patch from the finding's shape and example; nothing was changed");
         }
         auto [appeared, disappeared] = diffPaths(*paths);
         json out{{"dryRun", true},
@@ -803,8 +784,9 @@ ToolResult patchScene(const json& args, ai::ToolContext& ctx) {
                                            "roll back the transaction this call ran in");
             }
         }
-        return invalidPatch(fmt::format("the engine refuses the patched scene: {}", r.error().message), "",
-                            findingsJson({Finding{FindingCode::SceneParse, "", r.error().message, "scene"}}));
+        const Finding parse = sceneParseFinding(r.error().message);
+        return invalidPatch(fmt::format("the engine refuses the patched scene: {}", parse.message), parse.pointer,
+                            findingsJson({parse}), "fix the patch from the finding's shape and example; nothing was changed");
     }
 
     // 6. Routes, then overrides.
@@ -1114,7 +1096,17 @@ json findingsSchema() {
                         {"code", schema::string("A finding code (docs/api/errors.md)", codes)},
                         {"pointer", schema::string("A JSON pointer into `document`; empty for the whole document")},
                         {"message", schema::string("What was found, in a sentence")},
-                        {"document", schema::string("scene or project", {"scene", "project"})}},
+                        {"document", schema::string("scene or project", {"scene", "project"})},
+                        {"didYouMean", schema::array(schema::string("key"), "scene.unknownKey: the near keys the engine "
+                                                                           "reads at that object, best first")},
+                        {"elsewhere", schema::array(schema::string("schema pointer"),
+                                                    "scene.unknownKey: where in the scene the key (or a near one) is "
+                                                    "read, best first; `*` is every element of an array")},
+                        {"validKeys", schema::array(schema::string("key"), "scene.unknownKey: the object's keys, sorted, "
+                                                                           "at most 40")},
+                        {"validKeysTruncated", schema::boolean("validKeys was cut at 40")},
+                        {"shape", schema::string("scene.parse: what the refused block needs")},
+                        {"example", anything("{pointer, value}: a minimal value the engine accepts there")}},
                        {"severity", "code", "pointer", "message", "document"}),
         "Structured findings");
 }
@@ -1197,6 +1189,66 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
                                   summary);
         });
 
+    // ADR-2681: the key lookup. What an object of the scene (or project) document takes, from the schema the refusals
+    // are decided by, plus the guide table's examples and the engine's defaults.
+    add(registry, "document.schema", "Look up a document's keys",
+        "What keys an object of the scene (or project) document takes, before you patch it: each key's type, range, "
+        "enum and description, which are required, the engine's defaults where it can say them, and a minimal example "
+        "the engine accepts. `pointer` is a JSON pointer as document.patch uses it, with an array index or `*` for "
+        "every element: \"/lights/*\" (a light), \"/clouds\" (clouds and their lobes), \"/environment\", "
+        "\"/environment/volumetricLight\", \"\" (the scene's top level, with an example of a basic test scene). An "
+        "array is described by its items. A key the document does not have is refused with the near keys and where "
+        "it is read instead. Read-only; nothing is loaded.",
+        schema::object({{"pointer", schema::string("A JSON pointer into the document; empty for the top level")},
+                        {"document", schema::string("scene (the default) or project", {"scene", "project"})}}),
+        readAnnotations(),
+        schema::object({{"pointer", schema::string("The schema pointer described (`*` for an array's elements)")},
+                        {"type", schema::string("The type at the pointer")},
+                        {"description", schema::string("What it is")},
+                        {"array", schema::boolean("The pointer was an array; its items are described")},
+                        {"itemPointer", schema::string("The items' schema pointer")},
+                        {"typedBySchema", schema::boolean("False for a block the schema leaves untyped: its keys "
+                                                          "then come from the guide and the engine's defaults")},
+                        {"keys", schema::array(anything("{key, type, description, enum, minimum, maximum, required, "
+                                                        "default}"),
+                                               "The keys, required first, then by name")},
+                        {"required", schema::array(schema::string("key"), "The required keys")},
+                        {"summary", schema::string("The block's shape, in a sentence or two")},
+                        {"example", anything("{pointer, value}: a minimal value the engine accepts, and where a patch "
+                                             "puts it")},
+                        {"defaults", anything("The value of each key when it is absent, as the engine fills it in")},
+                        {"note", schema::string("A caveat")}},
+                       {"pointer", "type", "keys", "required"}, true),
+        [](const json& args, ai::ToolContext&) -> ToolResult {
+            const std::string pointer = args.value("pointer", std::string{});
+            const std::string which = args.value("document", std::string("scene"));
+            if (!pointer.empty() && pointer.front() != '/') {
+                return ToolResult::failure(ToolErrorCode::InvalidArguments,
+                                           fmt::format("'{}' is not a JSON pointer", pointer),
+                                           "start it with '/' (\"/lights/*\"), or send \"\" for the top level");
+            }
+            const json& root = which == "project" ? cachedProjectSchema() : cachedSceneSchema();
+            KeyAdvice advice;
+            auto described = describeSchemaAt(root, pointer, which == "scene", &advice);
+            if (!described) {
+                json details{{"pointer", pointer},
+                             {"didYouMean", advice.didYouMean},
+                             {"elsewhere", advice.elsewhere},
+                             {"validKeys", advice.validKeys}};
+                if (advice.example.is_object()) {
+                    details["example"] = advice.example;
+                }
+                return ToolResult::failure(ToolErrorCode::NotFound, advice.message,
+                                           "look up one of didYouMean or elsewhere", std::move(details));
+            }
+            const std::string summary = fmt::format("{} {}: {} key(s)", which,
+                                                    described->at("pointer").get<std::string>().empty()
+                                                        ? std::string("top level")
+                                                        : described->at("pointer").get<std::string>(),
+                                                    described->at("keys").size());
+            return ToolResult::ok(std::move(*described), summary);
+        });
+
     add(registry, "document.validate", "Validate a document",
         "Check a scene or project document without installing it. First against the generated schema "
         "(schemas/avgen-<document>.schema.json, with the engine's own validator), then by building it on a private "
@@ -1224,10 +1276,7 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
             if (which == "scene") {
                 schemaFindings(cachedSceneSchema(), content, "scene", findings);
                 for (const std::string& pointer : unknownSceneKeys(cachedSceneSchema(), content)) {
-                    findings.push_back({FindingCode::SceneUnknownKey, pointer,
-                                        "the engine does not read this key: a load warns about it, and "
-                                        "document.patch refuses to add it",
-                                        "scene"});
+                    findings.push_back(unknownKeyFinding(content, pointer)); // ADR-2680: with what it should be
                 }
                 if (const auto paths = privateSceneParse(content, engine.assetRegistry(), findings)) {
                     out["parameters"] = paths->size();

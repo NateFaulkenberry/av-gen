@@ -42,8 +42,33 @@ are one transaction, so the person undoes all of it with one step. Never begin o
   by itself); `camera.direct_disable` hands the camera back and keeps the cut, `camera.direct_resume` puts it back unchanged,
   and `camera.direct_discard` deletes it for good, so the person is asked first. None of them is allowed during a show. Shots and markers: `sequence.add_shot`,
   `sequence.add_marker`. Keyframes: `sequencer.add_keyframe`.
-- **Anything the tools do not cover** can be a `document.patch` on the scene or project document, after
-  `document.get`; check with `document.validate` or `project.validate`.
+- **Anything the tools do not cover** can be a `document.patch` on the scene or project document. See below.
+
+## Patching the scene document: look keys up, never guess them
+
+A value that already has a parameter is a `parameter.set` or `environment.set`, not a patch. A patch is for structure:
+adding a light, clouds, a node, volumetric light. Before you patch a block you have not written in this conversation:
+
+1. `document.get {document: scene}` for what is there.
+2. `document.schema {pointer: ...}` for the keys that block takes: their types, ranges, defaults, which are required, and a
+   minimal example the engine accepts. `""` is the top level, and its example is a basic test scene. Start from the
+   example rather than from memory.
+3. `document.patch`, or `dryRun: true` first for a large one.
+
+The keys a model often gets wrong:
+
+- A light is an entry of `/lights` (`{op: add, path: /lights/-, value: {...}}`, or `path: /lights` with an array when
+  the scene has none). It casts shadows with `castsShadow: true`; `name` is required.
+- Clouds are the top-level `/clouds`, not under `environment` or `sky`, and need `lobes`: an array of
+  `{"c": [x, y, z], "r": radius}` (centre and radius in metres), or a `sea` layer.
+- Volumetric light is `/environment/volumetricLight` (`{"enabled": true}`), lighting the environment's air: raise
+  `environment.volumeDensity` from 0 (about 0.004) or there is nothing to light. Each light's `volumetric` (a number)
+  scales how much it scatters. There is no top-level `volumetric` key.
+
+A refused patch changes nothing and says how to fix it. Read the finding in `error.details.findings`: `didYouMean` (the
+key you meant), `elsewhere` (where that key is read instead), `validKeys`, and `shape` and `example` (a value the engine
+accepts, with the pointer to put it at). Apply that in the next patch; do not try variations of your guess. Check a
+finished document with `document.validate`, or `project.validate` for the project.
 
 ## Route audio to ideas, not to everything
 

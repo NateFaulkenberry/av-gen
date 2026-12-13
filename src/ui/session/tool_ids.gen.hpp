@@ -141,13 +141,14 @@ inline constexpr ToolId crowd_assign_nodes{.name = "crowd.assign_nodes", .domain
 inline constexpr ToolId crowd_schedule{.name = "crowd.schedule", .domain = "crowd", .execClass = ExecClass::Structural, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "edits the crowd block, which installs the crowd and its navigation mesh again"};
 inline constexpr ToolId crowd_unschedule{.name = "crowd.unschedule", .domain = "crowd", .execClass = ExecClass::Structural, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "edits the crowd block, which installs the crowd and its navigation mesh again"};
 inline constexpr ToolId document_get{.name = "document.get", .domain = "document", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 2, .liveShow = LiveTier::Never, .liveShowWhy = "it serialises the whole document"};
+inline constexpr ToolId document_schema{.name = "document.schema", .domain = "document", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 2};
 inline constexpr ToolId document_validate{.name = "document.validate", .domain = "document", .execClass = ExecClass::Job, .readOnly = true, .expensive = true, .hasOutputSchema = true, .since = 2, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
 inline constexpr ToolId document_patch{.name = "document.patch", .domain = "document", .execClass = ExecClass::Structural, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 2, .liveShow = LiveTier::Never, .liveShowWhy = "a structural edit rebuilds the scene, which stalls the live frame"};
 inline constexpr ToolId project_validate{.name = "project.validate", .domain = "project", .execClass = ExecClass::Job, .readOnly = true, .expensive = true, .hasOutputSchema = true, .since = 2, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
 inline constexpr ToolId project_validate_start{.name = "project.validate_start", .domain = "project", .execClass = ExecClass::Job, .readOnly = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 2, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
 
 // Every tool, in catalogue order.
-inline constexpr std::array<ToolId, 133> kAll{
+inline constexpr std::array<ToolId, 134> kAll{
     capability_list,
     capability_list_tools,
     project_get_state,
@@ -277,6 +278,7 @@ inline constexpr std::array<ToolId, 133> kAll{
     crowd_schedule,
     crowd_unschedule,
     document_get,
+    document_schema,
     document_validate,
     document_patch,
     project_validate,

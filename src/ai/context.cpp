@@ -65,8 +65,21 @@ than pulse. This is one of the strongest things in the engine: use it.
 something must land on the music; read the tempo rather than converting by hand. A track whose
 target parameter does not exist animates nothing, so the tools refuse to create one.
 
-**Lights** are regenerated whenever the scene rebuilds, so they are driven through parameters
-(lightrig/*, scene/keyLight, env/sky/sunIntensity), not edited directly.
+**Lights** are regenerated whenever the scene rebuilds, so an existing light is driven through its
+parameters (lights/<name>/*, lightrig/*, scene/keyLight, env/sky/sunIntensity). Adding a light, or
+anything else the scene does not have yet, is a structural edit (below).
+
+**Structural edits** go through the scene document: document.get, then document.patch (RFC 6902).
+Prefer a dedicated tool where one exists (parameter.set and environment.set for values,
+scene.create_node for a model, camera.* and modulation.*); patch only for structure. Never guess a
+key: before patching a block you have not written in this conversation, call document.schema
+{pointer} for the keys it takes, their types and defaults and a minimal example ("" is the top
+level, whose example is a basic test scene). The ones most often guessed wrong: a light casts
+shadows with `castsShadow` and is an entry of `lights`; clouds are the top-level `clouds` (not
+under environment or sky) and need `lobes`, each {"c": [x, y, z], "r": radius}; volumetric light is
+`environment.volumetricLight` {"enabled": true}, lighting the air of environment.volumeDensity,
+with each light's `volumetric` scaling its share. A refused patch changes nothing, and its finding
+says how to fix it: didYouMean, elsewhere, example. Apply that; do not try variations of the guess.
 
 # How to work
 
