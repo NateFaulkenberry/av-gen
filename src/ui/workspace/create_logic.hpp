@@ -192,6 +192,9 @@ public:
     [[nodiscard]] const std::vector<Iteration>& iterations() const { return iterations_; }
     [[nodiscard]] const Iteration* find(std::string_view id) const;
     [[nodiscard]] const Iteration* newest() const { return iterations_.empty() ? nullptr : &iterations_.back(); }
+    // ADR-2651: the newest turn that is an iteration (not conversation): what notes are made on, what a revision follows,
+    // what the review set renders.
+    [[nodiscard]] const Iteration* newestWork() const;
     // This run's task ids in the log, for `foreign` when the project changes.
     [[nodiscard]] std::set<std::string> taskIds() const;
     // Live iterations whose outcome is not written yet (running, or waiting for a decision).
@@ -212,6 +215,15 @@ private:
 
 [[nodiscard]] IterationStatus statusOf(const Iteration& it);
 [[nodiscard]] bool rolledBack(const Iteration& it);
+
+// ADR-2651: a CONVERSATION turn, not an iteration. Every message goes to the orchestrator, as in AV Agent; what makes a turn
+// an iteration is what it did, as AV Agent's orchestrator opens one only when it starts work (`new_iteration`). A turn is
+// conversation while it runs without starting a change, an agent or a render, and stays one when it ends Done having
+// changed nothing (no changed target, no affected nodes, routes or files, no render job, no delegation). It has no number
+// of its own and no section in the thread: the person's words and the reply are chat. Anything else (a change, a render, a
+// delegation, a failure, a stop, a pause, a hold, a pending plan) is an iteration. Read from the journal the same way, so
+// an older project's question-only turns read as chat too.
+[[nodiscard]] bool isConversation(const Iteration& it);
 
 // The store's `agents` projection: this run's iterations, newest first.
 // The newest tool the task started, for the status bar ("scene.set_parameter"); empty before its first one.

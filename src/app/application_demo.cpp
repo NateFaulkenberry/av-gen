@@ -376,7 +376,8 @@ void DemoDriver::buildC2() {
                 return false;
             }
             st.iteration1 = it->id;
-            r.pass("1", fmt::format("sent from the composer; iteration {} started: \"{}\"", it->n, demoClip(it->request, 90)));
+            // ADR-2651: a sent message is a turn; it becomes an iteration once it changes something (2b checks it did).
+            r.pass("1", fmt::format("sent from the composer; the orchestrator's turn started: \"{}\"", demoClip(it->request, 90)));
             return true;
         }});
 
@@ -918,7 +919,7 @@ void DemoDriver::buildC2() {
                     std::size_t its = 0;
                     std::size_t dels = 0;
                     for (const ws::Iteration& i : create.model().log().iterations()) {
-                        ++its;
+                        its += ws::isConversation(i) ? 0 : 1; // ADR-2651: chat turns are not iterations
                         dels += i.delegations.size();
                     }
                     std::ofstream(r.outDir() / "c2demo-journal.txt") << its << " " << dels << "\n";
@@ -964,7 +965,7 @@ void DemoDriver::buildC2Reopen() {
             std::set<std::string> agents;
             std::size_t live = 0;
             for (const ws::Iteration& it : log.iterations()) {
-                ++iterations;
+                iterations += ws::isConversation(it) ? 0 : 1; // ADR-2651: chat turns are not iterations
                 live += it.live() ? 1 : 0;
                 delegations += it.delegations.size();
                 for (const app::JournalDelegation& d : it.delegations) {

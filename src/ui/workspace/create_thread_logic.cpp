@@ -604,15 +604,24 @@ std::vector<ThreadRow> buildThread(const ThreadInputs& in) {
         return r;
     };
     std::string previousAccount;
-    for (const Iteration& it : in.log->iterations()) {
-        ThreadRow section;
-        section.kind = ThreadRowKind::Section;
-        section.key = "s/" + it.id;
-        section.iteration = it.id;
-        section.n = it.n;
-        section.title = std::string(statusLabel(statusOf(it), rolledBack(it)));
-        section.at = it.at;
-        rows.push_back(std::move(section));
+    for (const Iteration& iteration : in.log->iterations()) {
+        // ADR-2651: a conversation turn is chat: no section, no number; the person's words and the reply.
+        const bool chat = isConversation(iteration);
+        Iteration numbered = iteration;
+        if (chat) {
+            numbered.n = 0;
+        }
+        const Iteration& it = numbered;
+        if (!chat) {
+            ThreadRow section;
+            section.kind = ThreadRowKind::Section;
+            section.key = "s/" + it.id;
+            section.iteration = it.id;
+            section.n = it.n;
+            section.title = std::string(statusLabel(statusOf(it), rolledBack(it)));
+            section.at = it.at;
+            rows.push_back(std::move(section));
+        }
 
         // An account switch between iterations: the conversation carries on, on the new account.
         if (!it.account.empty() && !previousAccount.empty() && it.account != previousAccount) {
@@ -856,6 +865,13 @@ HeaderState headerFor(const HeaderFacts& f) {
     }
     const Iteration& it = *f.newest;
     const IterationStatus s = statusOf(it);
+    if (isConversation(it)) { // ADR-2651: a question or a remark: the orchestrator answers, no iteration
+        h.chip = s == IterationStatus::Working ? "Replying" : "Ready";
+        h.role = s == IterationStatus::Working ? ChipRole::Agent : ChipRole::Success;
+        h.agents = s == IterationStatus::Working ? "Orchestrator replying" : "";
+        h.activity = s == IterationStatus::Working ? "Answering your message." : "Ready for your next message.";
+        return h;
+    }
     const std::string n = fmt::format("Iteration {}", it.n);
     switch (s) {
     case IterationStatus::Working: {

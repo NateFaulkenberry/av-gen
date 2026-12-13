@@ -1838,7 +1838,7 @@ void CreateWorkspace::drawResults() {
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("Render a few fixed moments after each iteration, so iterations compare like for like.");
         }
-        const Iteration* newest = model_.log().newest();
+        const Iteration* newest = model_.log().newestWork();
         if (newest != nullptr && newest->outcome && newest->outcome->state == "completed" &&
             model_.review().reviewOf(newest->id) == nullptr && !model_.review().busy()) {
             ImGui::SameLine();
@@ -1898,7 +1898,7 @@ void CreateWorkspace::drawResults() {
         const float avail = ImGui::GetContentRegionAvail().y;
         const float viewerH = std::clamp(avail * 0.62f, std::min(avail, 220.0f), std::max(220.0f, avail - 150.0f));
         std::string note;
-        if (const Iteration* newest = model_.log().newest()) {
+        if (const Iteration* newest = model_.log().newestWork()) {
             note = model_.review().whyNoReview(newest->id, ReviewDriver::factsOf(*store), model_.log());
         }
         viewer_.draw(everything, ImVec2(0.0f, viewerH), note);

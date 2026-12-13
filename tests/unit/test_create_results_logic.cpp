@@ -49,6 +49,7 @@ IterationLog logOf(std::vector<std::tuple<std::string, int, std::string, std::op
             o.iteration = id;
             o.state = "completed";
             o.at = *end;
+            o.changedTargets = {"scene/fogDensity"}; // work, not chat (ADR-2651)
             it.outcome = o;
         }
         j.iterations.push_back(it);
