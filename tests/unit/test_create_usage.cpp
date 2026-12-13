@@ -184,6 +184,31 @@ TEST_CASE("The change list's chips count what each agent named and filter the ro
     CHECK(actorWords({"art", "engine"}) == "ART + ENGINE");
 }
 
+TEST_CASE("An iteration only the orchestrator changed shows no chips, yet every change is named (ADR-2620)",
+          "[ui][create][agents]") {
+    // The real run's iteration 2: the art agent's import was refused, so only the orchestrator changed the scene.
+    const json affected = {
+        {"parameters", {{"changed", json::array({"nodes/obelisk_body/emissiveBoost"})}}},
+        {"routes", {{"changed", json::array({{{"source", "beat.pulse"}, {"target", "nodes/obelisk_body/emissiveBoost"}, {"component", -1}}})}}},
+        {"nodes", {{"changed", json::array({"obelisk_body"})}}},
+        {"attribution",
+         {{"parameters", {{"nodes/obelisk_body/emissiveBoost", {"avgen"}}}},
+          {"nodes", {{"obelisk_body", {"avgen"}}}},
+          {"routes", json::array({{{"route", {{"source", "beat.pulse"}, {"target", "nodes/obelisk_body/emissiveBoost"}, {"component", -1}}}, {"actors", {"avgen"}}}})}}}};
+    const std::vector<ChangeGroup> groups = groupAffected(affected);
+    CHECK(agentChips(groups).empty());
+    const AttributionTally tally = attributionTally(groups);
+    CHECK(tally.rows > 0);
+    CHECK(tally.unattributed == 0);
+
+    json bare = affected;
+    bare.erase("attribution");
+    const AttributionTally none = attributionTally(groupAffected(bare));
+    CHECK(none.rows > 0);
+    CHECK(none.unattributed == none.rows);
+    CHECK(attributionTally({}).rows == 0);
+}
+
 TEST_CASE("A decision names the agent whose call raised it", "[ui][create][decision][agents]") {
     ai::Decision d;
     d.id = "task-1/d1";
