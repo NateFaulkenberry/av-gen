@@ -248,7 +248,23 @@ Result<std::vector<AssetRecord>> catalogAssets(const std::vector<fs::path>& cont
             }
         }
     }
-    for (const auto& root : contentRoots) {
+    // The project's own assets are walked first (ADR-2699): the walk stops at `limit`, and the shipped and external
+    // roots hold thousands of files, so a project folder walked last was cut off and "This project" listed nothing.
+    // Only when an authorized root already covers it: this changes the order, never what may be read.
+    std::vector<fs::path> walkOrder;
+    if (!projectAssets.empty() && fs::is_directory(projectAssets, ec)) {
+        for (const auto& root : contentRoots) {
+            const fs::path canonicalRoot = fs::weakly_canonical(root, ec);
+            if (ec) continue;
+            const fs::path rel = projectAssets.lexically_relative(canonicalRoot);
+            if (!rel.empty() && *rel.begin() != "..") {
+                walkOrder.push_back(projectAssets);
+                break;
+            }
+        }
+    }
+    walkOrder.insert(walkOrder.end(), contentRoots.begin(), contentRoots.end());
+    for (const auto& root : walkOrder) {
         const auto canonicalRoot = fs::weakly_canonical(root, ec);
         if (ec || !fs::is_directory(canonicalRoot, ec)) continue;
         for (fs::recursive_directory_iterator it(canonicalRoot, fs::directory_options::skip_permission_denied, ec), end;
