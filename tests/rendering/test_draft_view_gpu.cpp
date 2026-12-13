@@ -854,11 +854,7 @@ TEST_CASE("Draft's city lights shade the city at ReducedLights over rank-ordered
     s.camera.fovYRadians = 0.87f;
     s.camera.nearPlane = 0.1f;
     s.camera.farPlane = 200.0f;
-    // sphereMesh winds its triangles inward, so its outside is culled; wound outward here so the spheres show
-    auto mesh = sphereMesh(24, 48);
-    for (std::size_t k = 0; k + 2 < mesh->indices.size(); k += 3) {
-        std::swap(mesh->indices[k + 1], mesh->indices[k + 2]);
-    }
+    const auto mesh = sphereMesh(24, 48); // wound outward, so the spheres show
     s.procedurals.push_back(sphereAt(mesh, "left", {-1.2f, 0.0f, -6.0f}));
     s.procedurals.push_back(sphereAt(mesh, "right", {1.2f, 0.0f, -6.0f}));
     // Twelve coloured local lights about the pair, more than the ReducedLights budget, the brightest last in the buffer
