@@ -201,6 +201,7 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/review_set_logic.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/notes_model.cpp" # C1: notes
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/notes_viewer_logic.cpp" # C1: the notes in the result viewer
+    "${CMAKE_SOURCE_DIR}/src/ui/workspace/notes_compose_logic.cpp" # ADR-2650: the inline note field
     # ADR-2398 (E-11): the Render workspace's form, queue, job rows and output rows.
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/render_logic.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/show_setup_logic.cpp" # ADR-2426 (F-8): Show setup's decisions

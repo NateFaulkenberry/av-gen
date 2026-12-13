@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <utility>
 
 namespace avgen::ui::workspace {
 
@@ -31,94 +32,175 @@ void muted(const std::string& text, bool wrap = false) {
     ImGui::PopStyleColor();
 }
 
-void copyText(std::array<char, 1024>& dst, const std::string& src) {
+template <std::size_t N>
+void copyText(std::array<char, N>& dst, const std::string& src) {
     std::snprintf(dst.data(), dst.size(), "%s", src.c_str());
 }
 
-std::string kindTitle(const NoteDraft& d, bool viewport) {
-    const char* what = d.kind == "pin" ? "Pin" : d.kind == "region" ? "Box" : "Time note";
-    std::string where = viewport ? "on the viewport" : "on the result";
-    if (d.kind == "time") {
-        where.clear();
-    }
-    std::string out = what;
-    if (!where.empty()) {
-        out += " " + where;
-    }
-    if (d.time) {
-        out += fmt::format(" at {:.1f} s", *d.time);
-    }
-    return out;
-}
+ViewRect viewRectOf(const CanvasRect& r) { return ViewRect{r.x, r.y, r.width, r.height}; }
+
+// The field's width; its height is the words' line and one status line.
+constexpr float kFieldWidth = 330.0f;
 
 } // namespace
 
 void NotesController::reset() {
-    compose_.reset();
-    result_ = ResultView{};
+    composer_ = InlineComposer{};
+    field_.reset();
+    lateSnaps_.clear();
+    viewportPickFor_.clear();
     selected_.clear();
     editing_.clear();
     pickAsked_ = false;
     viewportTool_.active = false;
-    paneTool_.active = false;
     paneOwner_ = 0;
+    paneRects_.clear();
+}
+
+bool NotesController::snapPending() const {
+    return (field_ && field_->pickPending) || !lateSnaps_.empty() || !viewportPickFor_.empty();
 }
 
 void NotesController::update() {
-    if (model == nullptr || !compose_ || !compose_->probe.valid() || !compose_->probe.done()) {
+    if (model == nullptr) {
         return;
     }
-    const api::CallResult& r = compose_->probe.result();
-    if (r.success) {
-        const std::string node = nodeAtPoint(parseProbeRects(r.result), snapPoint(compose_->draft).x,
-                                             snapPoint(compose_->draft).y);
-        if (node.empty()) {
-            compose_->pickWhy = "No node is under that point in the scene as it is now.";
+    // The open field's question.
+    if (field_ && field_->probe.valid() && field_->probe.done()) {
+        const api::CallResult& r = field_->probe.result();
+        NoteDraft& d = composer_.draft();
+        if (r.success) {
+            const std::string node = nodeAtPoint(parseProbeRects(r.result), snapPoint(d).x, snapPoint(d).y);
+            if (node.empty()) {
+                field_->pickWhy = "No node is under that point in the scene as it is now.";
+            } else {
+                d.node = node;
+                field_->pickWhy.clear();
+            }
         } else {
-            compose_->draft.node = node;
-            compose_->pickWhy.clear();
+            field_->pickWhy = r.error ? r.error->message : std::string("The scene could not be asked.");
         }
-    } else {
-        compose_->pickWhy = r.error ? r.error->message : std::string("The scene could not be asked.");
+        field_->probe = {};
+        field_->pickPending = false;
     }
-    compose_->probe = {};
-    compose_->pickPending = false;
-    finishScript();
+    // Answers for notes already added: a snap record when the note still wants one.
+    for (auto it = lateSnaps_.begin(); it != lateSnaps_.end();) {
+        if (!it->probe.valid() || !it->probe.done()) {
+            ++it;
+            continue;
+        }
+        const api::CallResult& r = it->probe.result();
+        const std::string node = r.success ? nodeAtPoint(parseProbeRects(r.result), it->point.x, it->point.y) : "";
+        if (const auto snap = lateSnap(model->notes().find(it->noteId), node)) {
+            model->record(model->notes().snap(it->noteId, *snap));
+            log::info("notes: #{} snapped to '{}'", model->notes().numberOf(it->noteId), *snap);
+        } else {
+            log::info("notes: #{} is not snapped ({})", model->notes().numberOf(it->noteId),
+                      r.success ? std::string("no node under it") : std::string("the scene could not be asked"));
+        }
+        it = lateSnaps_.erase(it);
+    }
 }
 
-// ---- composing ---------------------------------------------------------------------------------------------------------
+// ---- the field ---------------------------------------------------------------------------------------------------------
 
-void NotesController::beginCompose(NoteDraft draft, Surface surface, ImVec2 at, const ResultView* target) {
-    Compose c;
-    c.draft = std::move(draft);
-    c.surface = surface;
-    c.at = at;
-    c.target = target != nullptr ? *target : result_;
-    compose_ = std::move(c);
-    if (compose_->draft.kind == "time") {
+void NotesController::beginField(NoteDraft draft, Surface surface, const ResultView* target) {
+    Field next;
+    next.surface = surface;
+    if (target != nullptr) {
+        next.target = *target;
+    }
+    ComposeOutcome before = composer_.begin(std::move(draft));
+    if (field_) {
+        apply(before, *field_);
+    }
+    field_ = std::move(next);
+    startPick();
+}
+
+void NotesController::beginEdit(const Note& note, Surface surface) {
+    ComposeOutcome before = composer_.beginEdit(note);
+    if (field_) {
+        apply(before, *field_);
+    }
+    field_ = Field{};
+    field_->surface = surface;
+    copyText(field_->text, note.text);
+    composer_.setText(note.text);
+    selected_ = note.id;
+}
+
+void NotesController::finishField(ComposeEnd how) {
+    if (!field_) {
         return;
     }
-    if (surface == Surface::Viewport) {
+    composer_.setText(field_->text.data());
+    if (composer_.draft().kind == "time" && field_->timeTo > composer_.draft().time.value_or(0.0)) {
+        composer_.draft().timeEnd = field_->timeTo;
+    }
+    const ComposeOutcome out = composer_.finish(how);
+    Field done = std::move(*field_);
+    field_.reset();
+    apply(out, done);
+}
+
+void NotesController::apply(const ComposeOutcome& out, Field& field) {
+    if (model == nullptr) {
+        return;
+    }
+    switch (out.kind) {
+    case ComposeOutcome::Kind::Add: {
+        const std::string id = model->addNote(out.draft, std::chrono::system_clock::now());
+        selected_ = id;
+        const int number = model->notes().numberOf(id);
+        if (field.pickPending) {
+            // The node is still being found: the answer becomes a snap on the note (ADR-2650: adding never waits).
+            if (field.probe.valid()) {
+                lateSnaps_.push_back(LateSnap{id, std::move(field.probe), snapPoint(out.draft)});
+            } else if (field.surface == Surface::Viewport) {
+                viewportPickFor_ = id;
+            }
+        }
+        log::info("notes: {} added as #{} ({}){}", out.draft.kind, number, id,
+                  !out.draft.node.empty() ? fmt::format(", node '{}'", out.draft.node)
+                  : field.pickPending      ? std::string(", its node is still being found")
+                  : out.draft.kind == "time" ? std::string()
+                                             : fmt::format(", no node ({})", field.pickWhy));
+        break;
+    }
+    case ComposeOutcome::Kind::Edit:
+        model->record(model->notes().setText(out.editId, out.text));
+        break;
+    case ComposeOutcome::Kind::Drop:
+    case ComposeOutcome::Kind::None:
+        break;
+    }
+}
+
+void NotesController::startPick() {
+    if (!field_ || composer_.draft().kind == "time") {
+        return;
+    }
+    Field& f = *field_;
+    if (f.surface == Surface::Viewport) {
         if (host.pickViewport) {
-            const NotePoint pt = snapPoint(compose_->draft);
-            compose_->pickPending = true;
+            const NotePoint pt = snapPoint(composer_.draft());
+            f.pickPending = true;
             pickAsked_ = true;
+            viewportPickFor_.clear(); // one pick at a time: the newest mark's
             host.pickViewport(pt.x, pt.y);
         } else {
-            compose_->pickWhy = "The viewport cannot be asked which node is there.";
+            f.pickWhy = "The viewport cannot be asked which node is there.";
         }
-    } else {
-        startResultPick();
-    }
-}
-
-void NotesController::startResultPick() {
-    if (!compose_ || client == nullptr) {
         return;
     }
-    const ResultView& target = compose_->target;
+    if (client == nullptr) {
+        f.pickWhy = "The scene cannot be asked which node is there.";
+        return;
+    }
+    const ResultView& target = f.target;
     if (!target.time) {
-        compose_->pickWhy = "This result does not say which moment it shows, so the note is not snapped.";
+        f.pickWhy = "This result does not say which moment it shows, so the note is not snapped.";
         return;
     }
     float aspect = 16.0f / 9.0f;
@@ -130,103 +212,141 @@ void NotesController::startResultPick() {
             aspect = static_cast<float>(img.sourceWidth) / static_cast<float>(img.sourceHeight);
         }
     }
-    compose_->pickPending = true;
-    compose_->probe = client->call(session::tool::render_probe,
-                                   nlohmann::json{{"time", *target.time}, {"aspect", aspect}, {"limit", 200}});
+    f.pickPending = true;
+    f.probe = client->call(session::tool::render_probe,
+                           nlohmann::json{{"time", *target.time}, {"aspect", aspect}, {"limit", 200}});
 }
 
 void NotesController::viewportPicked(const std::string& node, bool hit) {
     pickAsked_ = false;
-    if (!compose_ || !compose_->pickPending || compose_->surface != Surface::Viewport) {
+    if (field_ && field_->pickPending && field_->surface == Surface::Viewport && !field_->probe.valid()) {
+        field_->pickPending = false;
+        if (hit && !node.empty()) {
+            composer_.draft().node = node;
+            field_->pickWhy.clear();
+        } else {
+            field_->pickWhy = "Nothing is under that point.";
+        }
         return;
     }
-    compose_->pickPending = false;
-    if (hit && !node.empty()) {
-        compose_->draft.node = node;
-        compose_->pickWhy.clear();
-    } else {
-        compose_->pickWhy = "Nothing is under that point.";
+    if (!viewportPickFor_.empty() && model != nullptr) {
+        const std::string id = std::exchange(viewportPickFor_, std::string{});
+        if (const auto snap = lateSnap(model->notes().find(id), hit ? node : std::string{})) {
+            model->record(model->notes().snap(id, *snap));
+            log::info("notes: #{} snapped to '{}'", model->notes().numberOf(id), *snap);
+        } else {
+            log::info("notes: #{} is not snapped (nothing is under that point)", model->notes().numberOf(id));
+        }
     }
-    finishScript();
 }
 
-bool NotesController::drawCompose(Surface surface) {
-    if (!compose_ || model == nullptr || compose_->surface != surface || compose_->script) {
+bool NotesController::drawField(Surface surface, const ViewRect& bounds, ScreenPoint at) {
+    if (!field_ || model == nullptr || field_->surface != surface || field_->script) {
         return false;
     }
-    Compose& c = *compose_;
-    const ImGuiIO& io = ImGui::GetIO();
-    const ImVec2 pos(std::clamp(c.at.x, 8.0f, std::max(8.0f, io.DisplaySize.x - 400.0f)),
-                     std::clamp(c.at.y, 8.0f, std::max(8.0f, io.DisplaySize.y - 220.0f)));
-    ImGui::SetNextWindowPos(pos, ImGuiCond_Appearing);
-    if (c.focus) {
+    Field& f = *field_;
+    const bool opened = f.focus; // the frame it opened: the click that opened it is not a click away
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float h = ImGui::GetFrameHeight() + ImGui::GetTextLineHeight() + style.ItemSpacing.y + style.WindowPadding.y * 2.0f;
+    const ScreenPoint pos = composerAnchor(bounds, at, kFieldWidth, h);
+    ImGui::SetNextWindowPos(ImVec2(pos.x, pos.y), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(kFieldWidth, 0.0f), ImGuiCond_Always);
+    if (f.focus) {
         ImGui::SetNextWindowFocus();
     }
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize |
-                                   ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking;
-    bool open = true;
-    bool onWindow = false;
-    if (ImGui::Begin("New note###notes.compose", &open, flags)) {
-        onWindow = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
-        muted(kindTitle(c.draft, c.surface == Surface::Viewport));
-        if (c.focus) {
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+                                   ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking |
+                                   ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar |
+                                   ImGuiWindowFlags_AlwaysAutoResize;
+    bool onField = false;
+    bool enter = false;
+    bool deactivated = false;
+    ImGui::PushStyleColor(ImGuiCol_Border, palette().accent);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.5f);
+    if (ImGui::Begin("##notes.field", nullptr, flags)) {
+        onField = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+        if (f.focus) {
             ImGui::SetKeyboardFocusHere();
-            c.focus = false;
+            f.focus = false;
         }
-        ImGui::InputTextMultiline("##note-text", c.text.data(), c.text.size(), ImVec2(380.0f, 64.0f));
-        if (c.draft.kind == "time") {
-            double from = c.draft.time.value_or(0.0);
-            ImGui::SetNextItemWidth(110.0f);
-            if (ImGui::InputDouble("from (s)", &from, 0.0, 0.0, "%.2f")) {
-                c.draft.time = std::max(0.0, from);
-            }
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(110.0f);
-            ImGui::InputDouble("to (s)", &c.timeTo, 0.0, 0.0, "%.2f");
-            ImGui::SameLine();
-            muted("0: a moment");
-        } else if (c.pickPending) {
-            muted("Looking for the node under it...");
-        } else if (!c.draft.node.empty()) {
-            ImGui::TextUnformatted("Snapped to");
-            ImGui::SameLine();
-            {
-                kit::StrongScope strong;
-                ImGui::TextUnformatted(c.draft.node.c_str());
-            }
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Unsnap")) {
-                c.draft.node.clear();
-                c.pickWhy = "Not snapped to a node.";
-            }
+        ImGui::SetNextItemWidth(-1.0f);
+        enter = ImGui::InputTextWithHint("##words", composer_.editing() ? "The note's words" : "What should change here?",
+                                         f.text.data(), f.text.size(), ImGuiInputTextFlags_EnterReturnsTrue);
+        deactivated = ImGui::IsItemDeactivated();
+        std::string status;
+        if (composer_.editing()) {
+            status = "Enter saves \xc2\xb7 Esc cancels";
         } else {
-            muted(c.pickWhy.empty() ? "Not snapped to a node." : c.pickWhy, true);
+            const NoteDraft& d = composer_.draft();
+            status = f.pickPending     ? std::string("Finding the node under it...")
+                     : !d.node.empty() ? fmt::format("On {}", d.node)
+                     : f.pickWhy.empty() ? std::string("No node")
+                                         : f.pickWhy;
+            status += "  \xc2\xb7  Enter adds \xc2\xb7 Esc cancels";
         }
-        const bool hasText = c.text[0] != '\0';
-        ImGui::BeginDisabled(!hasText);
-        const bool add = ImGui::Button("Add note") ||
-                         (hasText && ImGui::IsWindowFocused() && ImGui::IsKeyPressed(ImGuiKey_Enter) &&
-                          (io.KeyCtrl || io.KeySuper));
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        const bool cancel = ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape);
-        if (add) {
-            NoteDraft d = c.draft;
-            d.text = c.text.data();
-            if (d.kind == "time" && c.timeTo > d.time.value_or(0.0)) {
-                d.timeEnd = c.timeTo;
-            }
-            selected_ = model->addNote(d, std::chrono::system_clock::now());
-            compose_.reset();
-        } else if (cancel) {
-            compose_.reset();
+        ImGui::PushStyleColor(ImGuiCol_Text, palette().textMuted);
+        ImGui::TextUnformatted(status.c_str());
+        ImGui::PopStyleColor();
+        if (!f.pickWhy.empty() && ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", f.pickWhy.c_str());
         }
     }
     ImGui::End();
-    if (!open) {
-        compose_.reset();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+    if (enter) {
+        finishField(ComposeEnd::Enter);
+    } else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && (deactivated || onField)) {
+        finishField(ComposeEnd::Escape);
+    } else if (!opened && !onField &&
+               (ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right))) {
+        finishField(ComposeEnd::Blur); // a click elsewhere keeps the words (and a new mark begins with its own field)
     }
-    return onWindow;
+    return onField;
+}
+
+void NotesController::drawListField() {
+    if (!field_ || field_->surface != Surface::List || field_->script) {
+        return;
+    }
+    Field& f = *field_;
+    const bool opened = f.focus;
+    NoteDraft& d = composer_.draft();
+    ImGui::PushID("notes.time-field");
+    ImGui::BeginGroup();
+    if (f.focus) {
+        ImGui::SetKeyboardFocusHere();
+        f.focus = false;
+    }
+    ImGui::SetNextItemWidth(std::max(160.0f, ImGui::GetContentRegionAvail().x - 260.0f));
+    const bool enter = ImGui::InputTextWithHint("##words", "A note on this moment", f.text.data(), f.text.size(),
+                                                ImGuiInputTextFlags_EnterReturnsTrue);
+    bool active = ImGui::IsItemActive();
+    bool deactivated = ImGui::IsItemDeactivated();
+    ImGui::SameLine();
+    double from = d.time.value_or(0.0);
+    ImGui::SetNextItemWidth(80.0f);
+    if (ImGui::InputDouble("from", &from, 0.0, 0.0, "%.2f")) {
+        d.time = std::max(0.0, from);
+    }
+    active = active || ImGui::IsItemActive();
+    deactivated = deactivated || ImGui::IsItemDeactivated();
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(80.0f);
+    ImGui::InputDouble("to (s)", &f.timeTo, 0.0, 0.0, "%.2f");
+    active = active || ImGui::IsItemActive();
+    deactivated = deactivated || ImGui::IsItemDeactivated();
+    muted("Enter adds \xc2\xb7 Esc cancels \xc2\xb7 to 0: a moment, not a range");
+    ImGui::EndGroup();
+    const bool onField = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+    ImGui::PopID();
+    if (enter) {
+        finishField(ComposeEnd::Enter);
+    } else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && (active || deactivated || onField)) {
+        finishField(ComposeEnd::Escape);
+    } else if (!opened && !onField && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        finishField(ComposeEnd::Blur);
+    }
 }
 
 // ---- the viewport ------------------------------------------------------------------------------------------------------
@@ -242,19 +362,19 @@ void NotesController::drawToolbar() {
         ImGui::PushStyleColor(ImGuiCol_Button, p.accent);
         ImGui::PushStyleColor(ImGuiCol_Text, p.ground);
     }
-    if (ImGui::SmallButton("Note")) {
+    if (ImGui::SmallButton("Note  N")) {
         viewportTool_.active = !on;
     }
     if (on) {
         ImGui::PopStyleColor(2);
     }
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("The Note tool: click the picture to pin a note, drag to box one. A pin snaps to the node "
-                          "under it. Esc cancels.");
+        ImGui::SetTooltip("The Note tool (N): click the picture to pin a note, drag to box one, then type and press "
+                          "Enter. A note snaps to the node under it.");
     }
     if (on) {
         ImGui::SameLine();
-        muted("Click to pin, drag for a box");
+        muted("Click to pin, drag for a box, then type");
     }
 }
 
@@ -262,12 +382,13 @@ bool NotesController::drawViewport(const CanvasRect& image) {
     if (model == nullptr || !image.valid()) {
         return false;
     }
-    const double t = now();
-    const bool tooling = !compose_ && !ImGui::IsAnyItemHovered() && image.hovered;
-    if (auto draft = viewportTool_.update(image, tooling, "viewport", t)) {
-        const ImVec2 m = ImGui::GetIO().MousePos;
-        beginCompose(std::move(*draft), Surface::Viewport, ImVec2(m.x + 12.0f, m.y + 12.0f));
+    viewportImage_ = viewRectOf(image);
+    const ImGuiIO& io = ImGui::GetIO();
+    if (image.hovered && ImGui::IsKeyPressed(ImGuiKey_N, false) && !io.KeyCtrl && !io.KeySuper && !io.KeyAlt &&
+        viewportKey(NoteKey::N, io.WantTextInput) == KeyAction::ToggleTool) {
+        viewportTool_.active = !viewportTool_.active;
     }
+    const double t = now();
     NotesOverlayOptions o;
     o.time = t;
     o.window = 1.0;
@@ -283,9 +404,21 @@ bool NotesController::drawViewport(const CanvasRect& image) {
     const NotesOverlayResult r = drawNotesOverlay(ImGui::GetWindowDrawList(), image, mine, model->notes(), o);
     if (!r.clicked.empty() && !viewportTool_.dragging()) {
         selected_ = r.clicked;
+        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+            if (const Note* n = model->notes().find(r.clicked)) {
+                beginEdit(*n, Surface::Viewport);
+            }
+        }
     }
-    const bool onCompose = drawCompose(Surface::Viewport);
-    return onCompose || !r.hovered.empty() || viewportTool_.dragging();
+    const bool tooling = !ImGui::IsAnyItemHovered() && image.hovered && r.hovered.empty();
+    if (auto draft = viewportTool_.update(image, tooling, "viewport", t)) {
+        beginField(std::move(*draft), Surface::Viewport);
+    }
+    bool onField = false;
+    if (field_ && field_->surface == Surface::Viewport) {
+        onField = drawField(Surface::Viewport, viewportImage_, markCorner(viewportImage_, composer_.draft()));
+    }
+    return onField || !r.hovered.empty() || viewportTool_.dragging();
 }
 
 // ---- the list ----------------------------------------------------------------------------------------------------------
@@ -324,17 +457,34 @@ void NotesController::drawRow(const Note& n, float width) {
     ImGui::SetCursorScreenPos(ImVec2(textX, ImGui::GetCursorScreenPos().y));
     ImGui::PushTextWrapPos(top.x + width - 8.0f);
     if (editing) {
-        ImGui::SetNextItemWidth(width - (textX - top.x) - 70.0f);
-        ImGui::InputText("##edit", editText_.data(), editText_.size());
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Save")) {
-            model->record(model->notes().setText(n.id, editText_.data()));
+        // In place (ADR-2650): Enter or a click away saves, Esc cancels.
+        if (editFocus_) {
+            ImGui::SetKeyboardFocusHere();
+            editFocus_ = false;
+        }
+        ImGui::SetNextItemWidth(width - (textX - top.x) - 8.0f);
+        const bool enter = ImGui::InputText("##edit", editText_.data(), editText_.size(),
+                                            ImGuiInputTextFlags_EnterReturnsTrue);
+        const bool escape = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+        if (enter || ImGui::IsItemDeactivated()) {
+            const ComposeEnd how = enter ? ComposeEnd::Enter : escape ? ComposeEnd::Escape : ComposeEnd::Blur;
+            if (const auto text = editOutcome(n.text, editText_.data(), how)) {
+                model->record(model->notes().setText(n.id, *text));
+            }
             editing_.clear();
         }
     } else {
         ImGui::PushStyleColor(ImGuiCol_Text, dim ? p.textMuted : p.text);
         ImGui::TextUnformatted(n.text.empty() ? "(no words)" : n.text.c_str());
         ImGui::PopStyleColor();
+        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+            editing_ = n.id;
+            editFocus_ = true;
+            copyText(editText_, n.text);
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Double-click to edit the words");
+        }
     }
     ImGui::PopTextWrapPos();
 
@@ -425,6 +575,7 @@ void NotesController::drawRow(const Note& n, float width) {
     ImGui::SameLine();
     if (!editing && ImGui::SmallButton("Edit")) {
         editing_ = n.id;
+        editFocus_ = true;
         copyText(editText_, n.text);
     }
     ImGui::SameLine();
@@ -487,10 +638,10 @@ void NotesController::drawSection(float maxHeight) {
         d.kind = "time";
         d.source = "viewport";
         d.time = now();
-        beginCompose(std::move(d), Surface::List, ImGui::GetMousePos());
+        beginField(std::move(d), Surface::List);
     }
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("A note on a moment of the timeline, at the playhead.");
+        ImGui::SetTooltip("A note on a moment of the timeline, at the playhead: type, then Enter.");
     }
     ImGui::SameLine();
     ImGui::Checkbox("Resolved", &showResolved_);
@@ -528,11 +679,11 @@ void NotesController::drawSection(float maxHeight) {
         }
         ImGui::PopID();
     }
-    (void)drawCompose(Surface::List);
+    drawListField();
     const std::vector<const Note*> rows = shown();
     if (rows.empty()) {
         muted(openCount == 0 && notes.all().empty()
-                  ? "Pin a note on the viewport (the Note tool in Inspect) or on a result image, then Request revision."
+                  ? "Click or drag on a result in the viewer to note it, type, Enter. Then Request revision."
                   : "Nothing to show.",
               true);
         ImGui::Separator();
@@ -574,7 +725,6 @@ void NotesController::drawMarks(ImDrawList* list, const CanvasRect& picture, con
 
 NotesController::ResultView NotesController::viewFor(const ResultCard& card) {
     ResultView v;
-    v.open = true;
     v.job = card.job;
     v.file = card.image;
     v.sha = card.imageHash;
@@ -589,57 +739,18 @@ NotesController::ResultView NotesController::viewFor(const ResultCard& card) {
     return v;
 }
 
-void NotesController::openResult(const ResultCard& card) {
-    result_ = viewFor(card);
-    resultTool_.active = true;
-    compose_.reset();
-}
-
 // ---- the result viewer ------------------------------------------------------------------------------------------------
-
-void NotesController::drawViewerToolbar() {
-    const bool on = paneTool_.active;
-    if (on) {
-        ImGui::PushStyleColor(ImGuiCol_Button, palette().accent);
-        ImGui::PushStyleColor(ImGuiCol_Text, palette().ground);
-    }
-    if (ImGui::Button("Note")) {
-        paneTool_.active = !on;
-        paneOwner_ = 0;
-    }
-    if (on) {
-        ImGui::PopStyleColor(2);
-    }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Click a picture to pin a note, drag to box one. Notes stay on the picture's own detail through "
-                          "zoom, pan, wipe and side by side.");
-    }
-}
 
 void NotesController::drawViewerPane(ImDrawList& dl, const ViewerPane& pane) {
     if (model == nullptr || pane.card == nullptr || !pane.ready) {
         return;
     }
     const ResultCard& card = *pane.card;
+    paneRects_[card.job] = PaneRect{pane.image, pane.pane, ImGui::GetFrameCount()};
     const CanvasRect rect{pane.image.x, pane.image.y, pane.image.w, pane.image.h, false};
     const ImVec2 m = ImGui::GetIO().MousePos;
-    // The tool: a gesture belongs to the pane it started on, so the other pane's call leaves it alone.
-    if (paneTool_.active && (paneOwner_ == 0 || paneOwner_ == pane.role)) {
-        const bool over = !compose_ && ImGui::IsWindowHovered() && pointerOnPicture(pane.pane, pane.image, m.x, m.y);
-        ResultView target = viewFor(card);
-        if (pane.sourceWidth > 0 && pane.sourceHeight > 0) {
-            target.aspect = static_cast<double>(pane.sourceWidth) / static_cast<double>(pane.sourceHeight);
-        }
-        if (auto draft = paneTool_.update(rect, over, "result", target.time)) {
-            // The release may be off the picture's visible part; the draft is clamped to the picture.
-            draft->outputJob = target.job;
-            draft->outputFile = target.file;
-            draft->outputSha = target.sha;
-            draft->outputCurrent = target.current;
-            beginCompose(std::move(*draft), Surface::Pane, ImVec2(m.x + 12.0f, m.y + 12.0f), &target);
-        }
-        paneOwner_ = paneTool_.dragging() ? pane.role : char(0);
-    }
+    const bool overPicture = ImGui::IsWindowHovered() && pointerOnPicture(pane.pane, pane.image, m.x, m.y);
+    // The notes first, so a press on one selects it rather than starting a mark.
     std::vector<const Note*> mine;
     for (const Note* n : shown()) {
         if (onResult(*n, card.job)) {
@@ -650,7 +761,7 @@ void NotesController::drawViewerPane(ImDrawList& dl, const ViewerPane& pane) {
     o.window = 1e12;
     o.selectedId = selected_;
     o.nodeExists = host.nodeExists;
-    o.interactive = !paneTool_.dragging() && !compose_ && ImGui::IsWindowHovered();
+    o.interactive = !paneTool_.dragging() && ImGui::IsWindowHovered();
     o.visibleX = pane.pane.x;
     o.visibleY = pane.pane.y;
     o.visibleW = pane.pane.w;
@@ -658,120 +769,81 @@ void NotesController::drawViewerPane(ImDrawList& dl, const ViewerPane& pane) {
     const NotesOverlayResult r = drawNotesOverlay(&dl, rect, mine, model->notes(), o);
     if (!r.clicked.empty() && !paneTool_.dragging()) {
         selected_ = r.clicked;
-    }
-}
-
-void NotesController::drawViewerCompose() {
-    (void)drawCompose(Surface::Pane);
-}
-
-void NotesController::drawResultWindow() {
-    if (!result_.open || model == nullptr) {
-        return;
-    }
-    ImGui::SetNextWindowSize(ImVec2(760.0f, 560.0f), ImGuiCond_Appearing);
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking;
-    bool open = true;
-    if (ImGui::Begin(fmt::format("Notes on {}###notes.result", result_.title).c_str(), &open, flags)) {
-        const Palette& p = palette();
-        muted(result_.time ? fmt::format("This picture shows {:.1f} s.{}", *result_.time,
-                                         result_.current ? "" : " It was made from an earlier state of the scene: a note is "
-                                                                "snapped from the scene as it is now.")
-                           : std::string("This result does not say which moment it shows: notes on it are not snapped."),
-              true);
-        muted("Click to pin a note, drag to box one.");
-        const ImVec2 avail = ImGui::GetContentRegionAvail();
-        float w = std::max(120.0f, avail.x);
-        float h = w * 9.0f / 16.0f;
-        kit::ImageCache::Image img;
-        if (images != nullptr && !result_.file.empty()) {
-            img = images->get(result_.file, result_.sha);
-            if (img.ready() && img.sourceWidth > 0 && img.sourceHeight > 0) {
-                h = w * static_cast<float>(img.sourceHeight) / static_cast<float>(img.sourceWidth);
+        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+            if (const Note* n = model->notes().find(r.clicked)) {
+                beginEdit(*n, Surface::Pane);
             }
         }
-        if (h > avail.y - 8.0f) {
-            h = std::max(90.0f, avail.y - 8.0f);
-            if (img.ready() && img.sourceHeight > 0) {
-                w = h * static_cast<float>(img.sourceWidth) / static_cast<float>(img.sourceHeight);
-            }
-        }
-        const ImVec2 at = ImGui::GetCursorScreenPos();
-        ImGui::InvisibleButton("##picture", ImVec2(w, h));
-        const bool hovered = ImGui::IsItemHovered() && !compose_;
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        dl->AddRectFilled(at, ImVec2(at.x + w, at.y + h), p.ground);
-        if (img.ready()) {
-            dl->AddImage(static_cast<ImTextureID>(img.texture), at, ImVec2(at.x + w, at.y + h), ImVec2(img.u0, img.v0),
-                         ImVec2(img.u1, img.v1));
-        } else {
-            muted(img.error.empty() ? "Loading the picture..." : img.error);
-        }
-        const CanvasRect rect{at.x, at.y, w, h, hovered};
-        if (auto draft = resultTool_.update(rect, hovered, "result", result_.time)) {
-            draft->outputJob = result_.job;
-            draft->outputFile = result_.file;
-            draft->outputSha = result_.sha;
-            draft->outputCurrent = result_.current;
-            const ImVec2 m = ImGui::GetIO().MousePos;
-            beginCompose(std::move(*draft), Surface::Result, ImVec2(m.x + 12.0f, m.y + 12.0f));
-        }
-        std::vector<const Note*> mine;
-        for (const Note* n : shown()) {
-            if (onResult(*n, result_.job)) {
-                mine.push_back(n);
-            }
-        }
-        NotesOverlayOptions o;
-        o.window = 1e12;
-        o.selectedId = selected_;
-        o.nodeExists = host.nodeExists;
-        o.interactive = !resultTool_.dragging();
-        const NotesOverlayResult r = drawNotesOverlay(dl, rect, mine, model->notes(), o);
-        if (!r.clicked.empty()) {
-            selected_ = r.clicked;
-        }
-        (void)drawCompose(Surface::Result);
     }
-    ImGui::End();
-    if (!open) {
-        result_ = ResultView{};
-        resultTool_.active = false;
-        compose_.reset();
+    // The gesture: a click pins, a drag boxes. It belongs to the pane it started on, so the other pane leaves it alone.
+    paneTool_.active = true;
+    if (paneOwner_ == 0 || paneOwner_ == pane.role) {
+        const bool over = pane.marking && overPicture && r.hovered.empty();
+        ResultView target = viewFor(card);
+        if (pane.sourceWidth > 0 && pane.sourceHeight > 0) {
+            target.aspect = static_cast<double>(pane.sourceWidth) / static_cast<double>(pane.sourceHeight);
+        }
+        if (auto draft = paneTool_.update(rect, over, "result", target.time)) {
+            // The release may be off the picture's visible part; the draft is clamped to the picture.
+            draft->outputJob = target.job;
+            draft->outputFile = target.file;
+            draft->outputSha = target.sha;
+            draft->outputCurrent = target.current;
+            beginField(std::move(*draft), Surface::Pane, &target);
+        }
+        paneOwner_ = paneTool_.dragging() ? pane.role : char(0);
     }
 }
 
-void NotesController::finishScript() {
-    if (!compose_ || !compose_->script || compose_->pickPending || model == nullptr) {
-        return;
-    }
-    NoteDraft d = compose_->draft;
-    d.text = compose_->scriptText;
-    const std::string id = model->addNote(d, std::chrono::system_clock::now());
-    log::info("notes: scripted {} added as #{} ({}), node {}", d.kind, model->notes().numberOf(id), id,
-              d.node.empty() ? std::string("none (") + compose_->pickWhy + ")" : "'" + d.node + "'");
-    selected_ = id;
-    compose_.reset();
-}
-
-void NotesController::scriptGesture(double x0, double y0, double x1, double y1, const std::string& text, bool onResult) {
+void NotesController::drawViewerField(const ResultViewer& viewer) {
     if (model == nullptr) {
         return;
     }
-    NoteDraft d = draftFromGesture(x0, y0, x1, y1, 0.01, onResult ? "result" : "viewport",
-                                   onResult ? result_.time : std::optional<double>(now()));
-    if (onResult) {
-        d.outputJob = result_.job;
-        d.outputFile = result_.file;
-        d.outputSha = result_.sha;
-        d.outputCurrent = result_.current;
+    const bool viewerHovered = viewer.hovered();
+    const ImGuiIO& io = ImGui::GetIO();
+    if (viewerHovered && !field_) {
+        const bool hasSelection = !selected_.empty() && model->notes().find(selected_) != nullptr;
+        const auto key = [&](ImGuiKey k, NoteKey nk) {
+            return ImGui::IsKeyPressed(k, false) ? viewerKey(nk, io.WantTextInput, hasSelection) : KeyAction::None;
+        };
+        for (const KeyAction a : {key(ImGuiKey_Delete, NoteKey::Delete), key(ImGuiKey_Backspace, NoteKey::Backspace),
+                                  key(ImGuiKey_Escape, NoteKey::Escape)}) {
+            if (a == KeyAction::RemoveSelected) {
+                model->record(model->notes().remove(selected_));
+                selected_.clear();
+            } else if (a == KeyAction::ClearSelection) {
+                selected_.clear();
+            }
+        }
     }
-    beginCompose(std::move(d), onResult ? Surface::Result : Surface::Viewport, ImVec2(0, 0));
-    if (compose_) {
-        compose_->script = true;
-        compose_->scriptText = text;
-        finishScript(); // nothing to wait for when the pick could not start
+    if (!field_ || field_->surface != Surface::Pane) {
+        return;
     }
+    const std::string& job = composer_.draft().outputJob;
+    const auto it = paneRects_.find(job);
+    if (it == paneRects_.end() || it->second.frame != ImGui::GetFrameCount()) {
+        const bool shown = std::any_of(viewer.panes().begin(), viewer.panes().end(), [&](const ViewerPane& p) {
+            return p.card != nullptr && p.card->job == job;
+        });
+        if (!shown) {
+            finishField(ComposeEnd::Blur); // its result is no longer in the viewer: keep what was typed
+        }
+        return; // shown but its picture is not drawn yet: the field waits for it
+    }
+    (void)drawField(Surface::Pane, it->second.visible, markCorner(it->second.image, composer_.draft()));
+}
+
+// ---- scripts --------------------------------------------------------------------------------------------------------------
+
+void NotesController::scriptGesture(double x0, double y0, double x1, double y1, const std::string& text) {
+    if (model == nullptr) {
+        return;
+    }
+    NoteDraft d = draftFromGesture(x0, y0, x1, y1, 0.01, "viewport", std::optional<double>(now()));
+    beginField(std::move(d), Surface::Viewport);
+    field_->script = true;
+    copyText(field_->text, text);
+    finishField(ComposeEnd::Enter);
 }
 
 void NotesController::scriptPaneGesture(const ResultCard& card, double x0, double y0, double x1, double y1,
@@ -785,12 +857,24 @@ void NotesController::scriptPaneGesture(const ResultCard& card, double x0, doubl
     d.outputFile = target.file;
     d.outputSha = target.sha;
     d.outputCurrent = target.current;
-    beginCompose(std::move(d), Surface::Pane, ImVec2(0, 0), &target);
-    if (compose_) {
-        compose_->script = true;
-        compose_->scriptText = text;
-        finishScript();
+    beginField(std::move(d), Surface::Pane, &target);
+    field_->script = true;
+    copyText(field_->text, text);
+    finishField(ComposeEnd::Enter);
+}
+
+void NotesController::scriptOpenField(const ResultCard& card, double x, double y, const std::string& text) {
+    if (model == nullptr) {
+        return;
     }
+    const ResultView target = viewFor(card);
+    NoteDraft d = draftFromGesture(x, y, x, y, 0.01, "result", target.time);
+    d.outputJob = target.job;
+    d.outputFile = target.file;
+    d.outputSha = target.sha;
+    d.outputCurrent = target.current;
+    beginField(std::move(d), Surface::Pane, &target);
+    copyText(field_->text, text);
 }
 
 std::string NotesController::scriptTimeNote(double seconds, const std::string& text) {

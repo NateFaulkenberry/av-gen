@@ -215,7 +215,7 @@ private:
     std::optional<ViewMode> captureMode_; // `--capture-ui-open create-viewer:<mode>`, applied once the pair is chosen
     int scriptNoteViewerStep_ = 0;
     bool scriptNoteViewer_ = false; // a capture: pin notes on the pictures the viewer shows
-    bool scriptNoteResult_ = false; // a capture: open the newest result and pin on it
+    bool scriptNoteInline_ = false; // a capture: a mark on A with its field open and words half typed (ADR-2650)
 
     // The thread's row heights, by row key, at the width they were measured (or estimated) at.
     struct Height {

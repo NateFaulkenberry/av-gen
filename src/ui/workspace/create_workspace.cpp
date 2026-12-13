@@ -347,8 +347,6 @@ CreateWorkspace::CreateWorkspace(std::string runToken) : model_(std::move(runTok
     notes_.model = &model_;
     // The result viewer draws the notes over its panes (ADR-2360 amendment).
     viewer_.overlay = [this](ImDrawList& dl, const ViewerPane& pane) { notes_.drawViewerPane(dl, pane); };
-    viewer_.claimsInput = [this] { return notes_.viewerClaimsInput(); };
-    viewer_.toolbarExtra = [this] { notes_.drawViewerToolbar(); };
     NotesHost& h = notes_.host;
     h.nodeExists = [this](const std::string& node) { return !nodeExists || nodeExists(node); };
     h.openInInspect = [this](const std::string& node) {
@@ -724,8 +722,8 @@ bool CreateWorkspace::captureOpen(const std::string& what) {
         scriptNoteViewer_ = true;
         return true;
     }
-    if (what == "create-note-result") { // C1: open the newest result's picture and pin a note on it
-        scriptNoteResult_ = true;
+    if (what == "create-note-inline") { // ADR-2650: a mark on A with its field open, the words half typed
+        scriptNoteInline_ = true;
         return true;
     }
     if (what.starts_with("create-send:")) {
@@ -808,7 +806,8 @@ void CreateWorkspace::update() {
     if (client != nullptr && store != nullptr) {
         reviewDriver_.tick(model_, *client, *store, now); // C1: the review set's renders, for a finished iteration
     }
-    if (scriptNoteViewer_ && outputsKnown_ && !notes_.composing() && !viewer_.state().a.empty()) {
+    if (scriptNoteViewer_ && outputsKnown_ && !notes_.composing() && !notes_.snapPending() &&
+        !viewer_.state().a.empty()) {
         // One scripted note per step: a note is added once its snap answers, and a new gesture would replace it.
         const std::vector<ResultCard> cards = parseOutputs(outputs_);
         const auto find = [&](const std::string& job) -> const ResultCard* {
@@ -840,14 +839,13 @@ void CreateWorkspace::update() {
             break;
         }
     }
-    if (scriptNoteResult_ && outputsKnown_ && !notes_.composing()) {
-        if (const std::vector<ResultCard> cards = parseOutputs(outputs_); !cards.empty()) {
-            if (!notes_.resultOpen()) {
-                notes_.openResult(cards.front());
-                notes_.scriptGesture(0.62, 0.45, 0.62, 0.45, "the sky is too white here", true);
-            } else {
-                notes_.scriptGesture(0.15, 0.55, 0.40, 0.85, "this shape should flare on the kick", true);
-                scriptNoteResult_ = false;
+    if (scriptNoteInline_ && outputsKnown_ && !notes_.composing() && !viewer_.state().a.empty()) {
+        const std::vector<ResultCard> cards = parseOutputs(outputs_);
+        for (const ResultCard& c : cards) {
+            if (c.job == viewer_.state().a) {
+                notes_.scriptOpenField(c, 0.58, 0.42, "the horizon glow is too");
+                scriptNoteInline_ = false;
+                break;
             }
         }
     }
@@ -963,7 +961,6 @@ void CreateWorkspace::draw(ImGuiID dockspace, bool rebuildLayout) {
     drawHeader(banner);
     drawThreadRegion();
     drawResults();
-    notes_.drawResultWindow();
     if (detailsOpen_) {
         drawDetails(dockspace);
     }
@@ -1905,7 +1902,7 @@ void CreateWorkspace::drawResults() {
             note = model_.review().whyNoReview(newest->id, ReviewDriver::factsOf(*store), model_.log());
         }
         viewer_.draw(everything, ImVec2(0.0f, viewerH), note);
-        notes_.drawViewerCompose();
+        notes_.drawViewerField(viewer_);
         if (captureMode_ && viewer_.state().mode != *captureMode_ && !viewer_.state().b.empty()) {
             setMode(viewer_.state(), *captureMode_);
             captureMode_.reset();
@@ -2055,17 +2052,6 @@ void CreateWorkspace::drawCard(const ResultCard& card, float width) {
     const std::string by = fmt::format("{} \xc2\xb7 {}", card.author.empty() ? std::string("Earlier") : card.author,
                                        relativeTime(card.at, std::chrono::system_clock::now()));
     dl->AddText(ImVec2(at.x + 8.0f, at.y + thumbH + 6.0f + lineH), p.textMuted, fitLine(by, width - 16.0f).c_str());
-    if (hovered && !card.image.empty() && card.present) {
-        // C1: "Note" on a result's thumbnail opens its picture for pins and boxes (the viewer will draw the same notes).
-        const ImVec2 n0(t1.x - 52.0f, t0.y + 6.0f);
-        const ImVec2 n1(t1.x - 6.0f, t0.y + 8.0f + ImGui::GetTextLineHeight());
-        const bool overNote = ImGui::IsMouseHoveringRect(n0, n1);
-        dl->AddRectFilled(n0, n1, overNote ? p.accent : withAlpha(p.ground, 0.85f), 3.0f);
-        dl->AddText(ImVec2(n0.x + 8.0f, n0.y + 1.0f), overNote ? p.ground : p.text, "Note");
-        if (overNote && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-            notes_.openResult(card);
-        }
-    }
     if (hovered) {
         std::string tip = card.image.empty() ? card.video : card.image;
         if (!card.present) {
@@ -2078,7 +2064,8 @@ void CreateWorkspace::drawCard(const ResultCard& card, float width) {
         }
         tip += card.current ? "\nMade from the scene as it is now." : "\nMade from an earlier state of the scene.";
         tip += card.kind == ResultKind::Still && card.present
-                   ? "\nClick to show it in the viewer as A; Shift-click to compare against it as B."
+                   ? "\nClick to show it in the viewer as A (then click the picture there to note it); Shift-click "
+                     "to compare against it as B."
                    : "\nClips open in the system player, not in the viewer.";
         ImGui::SetTooltip("%s", tip.c_str());
     }
