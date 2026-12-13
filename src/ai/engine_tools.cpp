@@ -2000,13 +2000,23 @@ void registerParameterTools(ToolRegistry& registry) {
     add(registry, "asset.list", "List available assets",
         "List the assets visible to this session. A project asset's id is asset://project/<type>/<file>.<ext> "
         "(the id asset.import returns); anything else is named by its absolute path. Every tool that takes an "
-        "asset accepts either.",
+        "asset accepts either. `source` keeps only the open project's own files (project), the shipped ones "
+        "(builtin) or the rest (external), before the limit is applied.",
         schema::object({{"query", schema::string("Optional name, ID or type search")},
+                        {"source", schema::string("Only assets from here: project, builtin or external",
+                                                  {"project", "builtin", "external"})},
                         {"limit", schema::integer("Maximum results (default 100)", 1, kMaxLimit)}}),
         needs(readOnly(), {"read"}),
         [catalogFor, recordJson](const json& args, ToolContext& ctx) -> ToolResult {
-            const auto catalog = catalogFor(ctx);
+            auto catalog = catalogFor(ctx);
             if (!catalog) return ToolResult::failure(ToolErrorCode::Unavailable, catalog.error().message);
+            // ADR-2667: filter by source BEFORE the limit, so a project's own files are never cut off by the
+            // thousands of shipped and external assets listed ahead of them.
+            if (const std::string source = args.value("source", std::string{}); !source.empty()) {
+                std::erase_if(*catalog, [&](const assets::AssetRecord& a) {
+                    return source != assets::assetSourceName(a.source);
+                });
+            }
             const auto found = assets::searchAssets(*catalog, args.value("query", std::string{}), limitOf(args));
             json out = json::array();
             for (const auto& asset : found) {

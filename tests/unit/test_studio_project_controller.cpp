@@ -234,6 +234,54 @@ TEST_CASE("A failed open is the Open-failed sheet over the project that stays op
     CHECK_FALSE(rig.controller->appState().openFailed.has_value());
 }
 
+TEST_CASE("A project the person opens from outside every read root is granted and opens", "[studio][controller][adr2666]") {
+    // The owner's case: a project in a folder nothing granted (e.g. ~/Documents/AV Gen/<Name>) used to fail with
+    // "not inside a folder this session may read" once the default projects folder was gone.
+    Rig rig;
+    NewProjectRequest r;
+    r.name = "Moved";
+    r.location = rig.projects;
+    REQUIRE(rig.controller->newProject(r));
+    REQUIRE(rig.settle());
+    REQUIRE(rig.until([&] { return rig.store.session.projectOpen(); }));
+    const fs::path outside = fs::temp_directory_path() / ("avgen-a1-outside-" + std::to_string(::getpid()));
+    fs::remove_all(outside);
+    fs::create_directories(outside);
+    fs::copy(rig.projects / "Moved", outside / "Moved", fs::copy_options::recursive);
+    const fs::path file = outside / "Moved" / "Moved.json";
+    REQUIRE(fs::exists(file));
+    const int grantsBefore = rig.grants;
+
+    REQUIRE(rig.controller->open(file));
+    REQUIRE(rig.settle());
+    if (rig.controller->pendingAsk()) {
+        rig.controller->answer(Answer{Choice::DontSave, {}});
+        REQUIRE(rig.settle());
+    }
+    CHECK_FALSE(rig.controller->failure().has_value());
+    CHECK(rig.grants == grantsBefore + 1);
+    // Compared as files: the temp folder is /var/... here and /private/var/... once the engine resolves it.
+    const auto isOpen = [&] {
+        std::error_code ec;
+        const std::string& now = rig.store.session.project.file;
+        return !now.empty() && fs::equivalent(fs::path(now), file, ec);
+    };
+    INFO("open: " << rig.store.session.project.file);
+    REQUIRE(rig.until(isOpen));
+    CHECK(rig.controller->appState().phase == AppPhase::Project);
+
+    // An example is readable already: opening one grants nothing.
+    const int grantsAfter = rig.grants;
+    REQUIRE(rig.controller->open(fs::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.json", true));
+    REQUIRE(rig.settle());
+    if (rig.controller->pendingAsk()) {
+        rig.controller->answer(Answer{Choice::DontSave, {}});
+        REQUIRE(rig.settle());
+    }
+    CHECK(rig.grants == grantsAfter);
+    fs::remove_all(outside);
+}
+
 TEST_CASE("Open from Recent: a missing entry is a sheet, not a call", "[studio][controller]") {
     Rig rig;
     const fs::path gone = rig.root / "gone" / "gone.json";

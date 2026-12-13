@@ -214,6 +214,32 @@ TEST_CASE("PoC steps 1-3: create a project, import a model, make a node from its
         found = found || a.at("id") == id;
     }
     CHECK(found);
+
+    // ADR-2667: source=project keeps only the project's own files, before the limit, so one result is still the
+    // project's model however many other assets are visible; source=external leaves it out.
+    const auto mine = rig.s->call("asset.list", json{{"source", "project"}, {"query", "column"}, {"limit", 1}});
+    INFO(code(mine));
+    REQUIRE(mine.success);
+    checkOutput(*rig.s, "asset.list", mine);
+    REQUIRE(mine.result.at("assets").size() == 1);
+    CHECK(mine.result.at("assets")[0].at("id") == id);
+    CHECK(mine.result.at("assets")[0].at("source") == "project");
+    // The project's own files only (its model, project and scene files), not every visible asset.
+    const auto all = rig.s->call("asset.list", json{{"limit", 200}});
+    REQUIRE(all.success);
+    const auto onlyMine = rig.s->call("asset.list", json{{"source", "project"}, {"limit", 200}});
+    REQUIRE(onlyMine.success);
+    CHECK(onlyMine.result.at("totalVisible").get<int>() < all.result.at("totalVisible").get<int>());
+    CHECK(onlyMine.result.at("totalVisible").get<std::size_t>() == onlyMine.result.at("assets").size());
+    for (const json& a : onlyMine.result.at("assets")) {
+        CHECK(a.at("source") == "project");
+    }
+    const auto others = rig.s->call("asset.list", json{{"source", "external"}, {"limit", 200}});
+    REQUIRE(others.success);
+    for (const json& a : others.result.at("assets")) {
+        CHECK(a.at("source") == "external");
+        CHECK(a.at("id") != id);
+    }
 }
 
 TEST_CASE("A duplicate import returns the same id, and copies nothing", "[api][assets]") {

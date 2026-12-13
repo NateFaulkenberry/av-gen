@@ -55,7 +55,7 @@ struct ProjectHooks {
     // Does a path exist (Studio's own check before a create). Defaults to std::filesystem::exists.
     ExistsProbe exists;
     // ADR-2662: the folder the person chose for a new project (New Project, Save As, Save a Copy) is granted to the
-    // operator session before the flow writes there. "" = granted; otherwise why not. Unset: nothing to grant (a test
+    // operator session before the flow writes there; ADR-2666: so is the folder of a project the person opens. "" = granted; otherwise why not. Unset: nothing to grant (a test
     // whose session already holds the folder).
     std::function<std::string(const std::filesystem::path&)> allowFolder;
 };
@@ -137,6 +137,8 @@ private:
     [[nodiscard]] SessionFacts sessionFacts() const;
     // Grants `folder` through hooks_.allowFolder; false (with the failure sheet set) when it is refused.
     bool allow(const std::filesystem::path& folder, const char* what);
+    // ADR-2666: grants the folder of a project the person opens (not an example); false (Open-failed sheet) if refused.
+    bool allowOpen(const std::filesystem::path& file);
     [[nodiscard]] StudioFacts studioFacts() const;
 
     session::SessionClient* client_;
