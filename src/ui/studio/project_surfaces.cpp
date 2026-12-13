@@ -309,6 +309,16 @@ void locationRow(ProjectController& c, SurfaceState& ui, const SurfaceHost& host
     kit::formLabel("Location", column,
                    ImGui::GetContentRegionAvail().x - column - ImGui::GetStyle().ItemSpacing.x * 2.0f - chooseWidth);
     std::string shown = ui.location.empty() ? std::string() : displayLocation(ui.location, c.settings().home);
+    // A path too long for the field keeps its end, the folder the project goes in, as Finder does: ".../Shows/2027".
+    const float fieldInner = ImGui::CalcItemWidth() - 2.0f * ImGui::GetStyle().FramePadding.x;
+    while (ImGui::CalcTextSize(shown.c_str()).x > fieldInner) {
+        const std::size_t from = shown.rfind("...", 0) == 0 ? 4 : 1;
+        const std::size_t cut = shown.find('/', from);
+        if (cut == std::string::npos) {
+            break;
+        }
+        shown = ".../" + shown.substr(cut + 1);
+    }
     ImGui::BeginDisabled(true);
     ImGui::InputTextWithHint("##location", "Choose a folder for the project", shown.data(), shown.size() + 1,
                              ImGuiInputTextFlags_ReadOnly);
