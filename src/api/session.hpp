@@ -362,6 +362,11 @@ public:
     [[nodiscard]] SessionPermissions permissions() const;
     // Takes permissions away. Refused (and nothing changes) when `narrower` is not within the current ones.
     [[nodiscard]] Result<void> narrow(SessionPermissions narrower);
+    // ADR-2662 (U-2): the operator grant. A folder the PERSON chose in a native dialog becomes a write root of this
+    // session (New Project's location, Save As's). Refused for every kind `mayReceiveGrants` refuses (the assistant's,
+    // every external client's), for a relative path, and for a path that is not an existing folder. Not a tool: no
+    // client can ask for it over the wire. A folder already inside a write root is accepted and changes nothing.
+    [[nodiscard]] Result<void> grantWriteRoot(const std::filesystem::path& folder);
 
     // ADR-2163 (host thread): a job submitted now joins the open explicit transaction, if any: its id goes in the
     // transaction's `jobs` (commit and rollback report them in `affected.jobs` and set each job's

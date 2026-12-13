@@ -897,6 +897,33 @@ TEST_CASE("A StudioAgent session never holds liveControl and may not receive gra
     }
 }
 
+TEST_CASE("Only the person's session receives a folder grant, and only for an existing absolute folder",
+          "[api][session][adr2662]") {
+    app::Engine engine(app::EngineMode::Offline);
+    api::LocalHost host(engine);
+    const std::filesystem::path chosen = std::filesystem::temp_directory_path() / "avgen-grant-test";
+    std::filesystem::create_directories(chosen / "inner");
+    for (const api::ClientKind kind : {api::ClientKind::Studio, api::ClientKind::StudioAgent, api::ClientKind::Mcp,
+                                       api::ClientKind::JsonRpc, api::ClientKind::Test}) {
+        api::SessionOptions o;
+        o.client = api::ClientInfo{kind, "k", "1"};
+        auto s = api::Session::create(std::move(o), host);
+        REQUIRE(s.has_value());
+        const bool person = kind == api::ClientKind::Studio;
+        CHECK((*s)->grantWriteRoot(chosen).has_value() == person);
+        CHECK((*s)->permissions().writeRoots.size() == (person ? 1u : 0u));
+        if (person) {
+            const api::PathPolicy paths((*s)->permissions(), nullptr);
+            CHECK(paths.forWrite((chosen / "Tide Garden" / "Tide Garden.json").string()).has_value());
+            CHECK((*s)->grantWriteRoot(chosen / "inner").has_value()); // inside a root already: nothing new
+            CHECK((*s)->permissions().writeRoots.size() == 1u);
+            CHECK_FALSE((*s)->grantWriteRoot("relative/folder").has_value());
+            CHECK_FALSE((*s)->grantWriteRoot(chosen / "missing").has_value());
+        }
+    }
+    std::filesystem::remove_all(chosen);
+}
+
 TEST_CASE("Only the person's session may set performance mode", "[api][session][adr2320]") {
     app::Engine engine(app::EngineMode::Offline);
     api::LocalHost host(engine);
