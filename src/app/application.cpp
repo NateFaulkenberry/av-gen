@@ -8304,8 +8304,10 @@ int Application::runLive() {
                       ImGui::IsAnyItemHovered(), io.DeltaTime);
         }
 
-        const std::uint32_t pw = window_->pixelWidth();
-        const std::uint32_t ph = window_->pixelHeight();
+        // The swapchain image's size, not the window's: a resize in the late poll reaches the surface next frame
+        // (ADR-2696).
+        const std::uint32_t pw = context_->surfaceWidth();
+        const std::uint32_t ph = context_->surfaceHeight();
         // The frame renders into the offscreen final texture; every projection output still
         // presents it through the output mapper (ADR-022), and the main window shows it inside the
         // editor's canvas (ADR-076).
@@ -8452,7 +8454,7 @@ int Application::runLive() {
                 log::error("--capture-ui: no swapchain texture to read");
                 uiCaptureFailed_ = true;
             } else if (auto image = gpu::readTexture8(
-                           *context_, texture, window_->pixelWidth(), window_->pixelHeight(),
+                           *context_, texture, texture.GetWidth(), texture.GetHeight(), // the image, not the window (ADR-2696)
                            surface->format() == wgpu::TextureFormat::BGRA8Unorm);
                        !image) {
                 log::error("--capture-ui: {}", image.error().message);

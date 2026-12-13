@@ -74,6 +74,8 @@ private:
     ImGuiLayer() = default;
     bool initialised_ = false;
     bool hadSavedLayout_ = false;
+    // The surface the UI is drawn into; newFrame lays the frame out at its size (see newFrame).
+    gpu::Context* context_ = nullptr;
     // ImGui stores the pointer, not the characters, so this has to outlive the context.
     std::string iniPath_;
 };

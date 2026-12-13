@@ -59,6 +59,7 @@ Result<std::unique_ptr<ImGuiLayer>> ImGuiLayer::create(platform::Window& window,
     if (!ImGui_ImplWGPU_Init(&info)) {
         return fail("ImGui_ImplWGPU_Init failed");
     }
+    layer->context_ = &context;
     layer->initialised_ = true;
     log::info("ImGui {} + ImPlot ready (scale {:.2f})", IMGUI_VERSION, scale);
     return layer;
@@ -96,6 +97,18 @@ void ImGuiLayer::processEvent(const SDL_Event& event) { ImGui_ImplSDL3_ProcessEv
 void ImGuiLayer::newFrame() {
     ImGui_ImplWGPU_NewFrame();
     ImGui_ImplSDL3_NewFrame();
+    // ADR-2696: lay the frame out at the size of the surface it will be drawn into, not the window's size now. A
+    // resize that lands after this frame's surface was configured (the late event poll) would otherwise give a frame
+    // laid out for the new, larger window drawn into the old, smaller swapchain image: the backend's viewport and
+    // scissors then fall outside the image, the command buffer is invalid, and the GPU errors it raises are charged to
+    // whatever is counting them next (a Render job's start). The window's own size catches up next frame.
+    if (context_ != nullptr && context_->surfaceWidth() > 0 && context_->surfaceHeight() > 0) {
+        ImGuiIO& io = ImGui::GetIO();
+        if (io.DisplayFramebufferScale.x > 0.0f && io.DisplayFramebufferScale.y > 0.0f) {
+            io.DisplaySize = ImVec2(static_cast<float>(context_->surfaceWidth()) / io.DisplayFramebufferScale.x,
+                                    static_cast<float>(context_->surfaceHeight()) / io.DisplayFramebufferScale.y);
+        }
+    }
     // ADR-2691: the Studio E2E suite's pointer, after the backend's own (which reads the OS cursor while the window is
     // focused), so the scripted position is the one this frame uses.
     if (afterBackendFrame) {
