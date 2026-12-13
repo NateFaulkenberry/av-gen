@@ -82,6 +82,9 @@ public:
 
     void record(const FileEvent& event);
     [[nodiscard]] bool empty() const { return entries_.empty(); }
+    // ADR-2523: the key a file is logged under (its resolved path: /tmp and /var are links into /private on macOS).
+    // Whatever is matched against `createdFiles()` and the rest names a file by this key too.
+    [[nodiscard]] static std::filesystem::path keyOf(const std::filesystem::path& path);
 
     struct Outcome {
         std::vector<std::string> deleted;

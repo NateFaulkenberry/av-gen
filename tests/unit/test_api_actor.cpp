@@ -6,10 +6,12 @@
 #include "api/session.hpp"
 #include "app/engine.hpp"
 #include "scene/composition.hpp"
+#include "support/gltf_fixture.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <filesystem>
+#include <unistd.h>
 
 using namespace avgen;
 using nlohmann::json;
@@ -69,6 +71,56 @@ TEST_CASE("A Studio session records the runner's actor in the call log, and comm
         INFO(path);
         CHECK(actors != json::array({"unattributed"})); // the new node's own parameters are named by its creation
     }
+}
+
+TEST_CASE("An import into a project reached through a symlinked folder is attributed to its actor, not unattributed",
+          "[api][actor][adr2523]") {
+    // /tmp and /var are links into /private on macOS: a project opened under one is named by the linked path, while
+    // the transaction's file log keys every file by its resolved path. The call log must use the same key.
+    std::error_code ec;
+    const fs::path real = fs::weakly_canonical(fs::temp_directory_path()) / ("avgen_actor_link_" + std::to_string(::getpid()));
+    const fs::path link = real.parent_path() / (real.filename().string() + "_link");
+    fs::remove_all(real, ec);
+    fs::remove(link, ec);
+    fs::create_directories(real / "exports");
+    fs::create_symlink(real, link);
+    fs::copy_file(testsupport::writeTriangleGlb("actor_link_part"), real / "exports" / "part.glb",
+                  fs::copy_options::overwrite_existing);
+
+    app::Engine engine(app::EngineMode::Offline);
+    api::LocalHost host(engine);
+    api::SessionOptions o;
+    o.client = api::ClientInfo{api::ClientKind::StudioAgent, "avgen-studio", "1"};
+    o.permissions.readRoots = {link};
+    o.permissions.writeRoots = {link};
+    auto made = api::Session::create(std::move(o), host);
+    REQUIRE(made.has_value());
+    auto& s = *made;
+    s->pump();
+    const auto created = s->call("project.create", json{{"path", (link / "proj" / "proj.json").string()}, {"scene", "empty"}});
+    INFO(created.summary);
+    REQUIRE(created.success);
+
+    const std::string id = begin(*s);
+    api::CallOptions art = as(id, "art", "toolu_A");
+    art.irreversible = api::Irreversible::Accept; // as Studio's runner calls it
+    const auto imported = s->call("asset.import", json{{"file", (link / "exports" / "part.glb").string()}}, art);
+    INFO(imported.summary);
+    REQUIRE(imported.success);
+    const auto done = s->call("transaction.commit", json{{"id", id}});
+    REQUIRE(done.success);
+    const json& affected = done.result.at("affected");
+    INFO(affected.dump());
+    REQUIRE_FALSE(affected.at("files").at("created").empty());
+    const json& files = affected.at("attribution").at("files");
+    REQUIRE_FALSE(files.empty());
+    for (const auto& [path, actors] : files.items()) {
+        INFO(path);
+        CHECK(actors == json::array({"art"}));
+    }
+    s.reset();
+    fs::remove(link, ec);
+    fs::remove_all(real, ec);
 }
 
 TEST_CASE("Without an actor, a Studio session is the person and the assistant's session is the assistant", "[api][actor]") {
