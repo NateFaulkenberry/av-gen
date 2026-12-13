@@ -21,7 +21,7 @@ int assetRows(Driver& d) {
     int n = 0;
     for (const Item& it : d.items().items()) {
         if (ui::e2e::windowMatches(it.window, it.rootWindow, kAssets) && it.label.find("##") != std::string::npos &&
-            it.label.rfind("##", 0) != 0 && it.reachable()) {
+            it.label.rfind("##", 0) != 0 && it.label != it.window && it.reachable()) { // not the panel's own item
             ++n;
         }
     }
@@ -64,7 +64,7 @@ void addAssetTests(std::vector<TestDef>& out) {
                          for (const Item& it : d.items().items()) {
                              if (ui::e2e::windowMatches(it.window, it.rootWindow, kAssets) &&
                                  it.label.find("##") != std::string::npos && it.label.rfind("##", 0) != 0 &&
-                                 it.reachable()) {
+                                 it.label != it.window && it.reachable()) {
                                  std::string lower = it.label;
                                  for (char& ch : lower) {
                                      ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
