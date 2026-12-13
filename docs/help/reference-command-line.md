@@ -248,6 +248,7 @@ a run that had any.
 | `AVGEN_DRAFT_CROWD_OFF` | the editor's Draft view does not narrow the crowd (set to any value): its non-hero rigs keep their authored pose rates and are drawn at any distance (ADR-2470). A measurement arm for Draft without the treatment |
 | `AVGEN_DRAFT_CITY_BATCH_OFF` | Draft's city is not batched (set to any value but `0`): its procedurals draw one at a time, as ADR-2421 drew them, at the same levels and in the same passes (ADR-2510). A measurement arm for Draft without the batch |
 | `AVGEN_DRAFT_CITY_LIGHTS_OFF` | Draft's city keeps its full light budget (set to any value but `0`): its procedurals shade every light in their froxel, in index order, as ADR-2421 left them (ADR-2515). A measurement arm for Draft without the city's light budget |
+| `AVGEN_HELD_FRAME_OFF` | Studio's Draft view never holds a frame (set to any value): while Draft is parked on a frozen clock with nothing changed, the scene pass is normally not recorded and the last image is re-presented (114 D2, ADR-2570). A measurement arm for Draft without the held frame |
 | `AVGEN_SEGMENT_TIMING` | an offline render waits for each split command buffer and each cloud pass and prints `[segment] name ms` to stderr (set to any value; ADR-2445). A diagnostic: it adds a wait per segment |
 
 ## Exit codes

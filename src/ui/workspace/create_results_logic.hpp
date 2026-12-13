@@ -53,6 +53,9 @@ struct ResultCard {
     std::string tier;    // the tier it was rendered at (`provenance.render.tier`); "" when not recorded
     std::string history; // "play" or "seek" (`provenance.render.history`)
     bool older = false;
+    // 114 D2: a Draft quick-look (`render.capture {view: "draft"}`, `provenance.render.view`, `final: false`): never a
+    // deliverable, and labelled so wherever it is shown.
+    bool draft = false;
     [[nodiscard]] bool review() const { return !moment.empty(); }
 };
 

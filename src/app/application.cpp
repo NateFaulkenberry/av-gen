@@ -1490,6 +1490,7 @@ Application::~Application() {
     performController_.reset();
     render_.reset();  // ADR-2398: likewise
     edit_.reset();    // ADR-2410: it holds the inspect workspace and calls through the operator's client
+    draft_.reset();   // 114 D2: it calls through the operator's client
     inspect_.reset(); // ADR-2365: it calls through the operator's client
     create_.reset();
     imageCache_.reset(); // ADR-2360: its texture before the device; its decode thread joined
@@ -1896,6 +1897,7 @@ void Application::initInspectWorkspace() {
         return;
     }
     inspect_ = std::make_unique<ui::inspect::InspectWorkspace>(*operatorClient_, *store_);
+    initDraftControls();
     ui::inspect::InspectHost& h = inspect_->host;
     h.openInEdit = [this](const ui::edit::EditorTarget& target) { openInEdit(target); };
     h.drawCanvas = [this](ImGuiID node, const std::function<bool(const ui::CanvasRect&)>& overlay) {
@@ -1952,6 +1954,101 @@ void Application::initInspectWorkspace() {
     h.notesToolbar = [this] { create_->notes().drawToolbar(); };
     h.notesOverlay = [this](const ui::CanvasRect& image) { return create_->notes().drawViewport(image); };
     h.canvasPixels = [this] { return std::pair<int, int>{static_cast<int>(renderWidth_), static_cast<int>(renderHeight_)}; };
+}
+
+
+// ---- the Draft view's controls (114 Phase D2; A3 section 4.4) -----------------------------------------------------
+
+void Application::initDraftControls() {
+    draft_ = std::make_unique<ui::draft::DraftControls>(*operatorClient_, *store_);
+    inspect_->draft = draft_.get();
+    ui::draft::DraftHost& h = draft_->model().host;
+    // The view the person is looking at: the viewport's pose (the same one `render.capture camera: "viewport"` reads),
+    // the revisions, the transport's time and the canvas.
+    h.key = [this] {
+        ui::draft::StillKey key;
+        const CameraPose pose = viewportPose();
+        for (int i = 0; i < 3; ++i) {
+            key.eye[static_cast<std::size_t>(i)] = pose.eye[i];
+            key.aim[static_cast<std::size_t>(i)] = pose.target[i];
+        }
+        key.fovDegrees = engine_ != nullptr ? glm::degrees(engine_->scene().camera.fovYRadians) : 0.0f;
+        key.projectRevision = store_->session.revisions.project;
+        key.sceneRevision = store_->session.revisions.scene;
+        key.time = engine_ != nullptr ? engine_->positionSeconds() : 0.0;
+        key.canvasWidth = static_cast<int>(renderWidth_);
+        key.canvasHeight = static_cast<int>(renderHeight_);
+        key.draft = renderer_ != nullptr && renderer_->viewMode() == rendering::ViewMode::Draft;
+        return key;
+    };
+    h.projectFolder = [this] { return std::filesystem::path(store_->session.project.folder); };
+    h.openResults = [this] { (void)store_->setWorkspace(ui::shell::WorkspaceId::Create); };
+    h.playing = [this] { return engine_ != nullptr && engine_->isPlaying(); };
+    h.images = [this] { return viewerImageCache_.get(); };
+}
+
+bool Application::holdSceneFrame(double renderTime) {
+    static const bool off = std::getenv("AVGEN_HELD_FRAME_OFF") != nullptr;
+    if (off || renderer_ == nullptr || engine_ == nullptr || store_ == nullptr) {
+        return false;
+    }
+    ui::draft::HeldFrameFacts f;
+    f.draft = renderer_->viewMode() == rendering::ViewMode::Draft;
+    f.parked = !engine_->isPlaying();
+    f.frozen = engine_->timePolicy() == TimePolicy::StoppedFrozen;
+    f.jobInLoop = host_ != nullptr && host_->jobInLoop();
+    f.liveInput = engine_->hasLiveInput() || engine_->liveSonic();
+    const ImGuiIO& io = ImGui::GetIO();
+    bool down = false;
+    for (int b = 0; b < IM_ARRAYSIZE(io.MouseDown); ++b) {
+        down = down || io.MouseDown[b];
+    }
+    f.pointerBusy = down || io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f || io.MouseWheel != 0.0f ||
+                    io.MouseWheelH != 0.0f || ImGui::IsAnyItemActive() || !io.InputQueueCharacters.empty();
+    for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END && !f.pointerBusy; ++k) {
+        f.pointerBusy = ImGui::IsKeyDown(static_cast<ImGuiKey>(k));
+    }
+    const CameraPose pose = viewportPose();
+    for (int i = 0; i < 3; ++i) {
+        f.eye[static_cast<std::size_t>(i)] = pose.eye[i];
+        f.aim[static_cast<std::size_t>(i)] = pose.target[i];
+    }
+    f.fovDegrees = glm::degrees(engine_->scene().camera.fovYRadians);
+    const ProjectRevisions rev = engine_->revisions();
+    f.projectRevision = rev.project;
+    f.sceneRevision = rev.scene;
+    f.selectionVersion = store_->workspace.project.selectionVersion;
+    f.time = renderTime;
+    f.canvasWidth = static_cast<int>(renderWidth_);
+    f.canvasHeight = static_cast<int>(renderHeight_);
+    // The view and the quality rung, which change the picture without a revision.
+    const rendering::QualitySettings& q = renderer_->qualitySettings();
+    f.viewVersion = heldFrameViewVersion_ * 1000003ULL + q.shadowResolution * 31ULL + q.cascadeCount * 7ULL +
+                    static_cast<std::uint64_t>(q.drawDistanceScale * 1000.0f) + static_cast<std::uint64_t>(q.renderScale * 977.0f);
+    // The inspection overlays queued this frame (lights, bounds, selection): a change in them is a change in the picture.
+    f.debugVersion = renderer_->debugDraw().lineVertexCount() * 1000003ULL + renderer_->debugDraw().pointVertexCount();
+    return heldFrame_.hold(f);
+}
+
+void Application::serviceDraftControls() {
+    if (draft_ == nullptr || engine_ == nullptr) {
+        return;
+    }
+    // A scrub: the transport's position jumped (not played). ADR-2235: the viewport has not pre-rolled the particles, so
+    // the badge reads until playback has covered the longest particle lifetime.
+    const double pos = engine_->positionSeconds();
+    const double dt = ImGui::GetIO().DeltaTime;
+    if (std::fabs(pos - draftLastPosition_) > std::max(0.25, 4.0 * dt) && !engine_->isPlaying()) {
+        double longest = 0.0;
+        for (const scene::ParticleSystem& s : engine_->scene().particles) {
+            if (s.enabled) {
+                longest = std::max(longest, static_cast<double>(std::max(0.0f, s.lifetimeMax)));
+            }
+        }
+        draft_->model().scrubbed(pos, longest);
+    }
+    draftLastPosition_ = pos;
+    draft_->model().update(std::chrono::steady_clock::now(), dt);
 }
 
 // ---- the Perform workspace (ADR-2416; plan Phase F, F-3) ---------------------------------------------------------------
@@ -2922,6 +3019,8 @@ void Application::serviceInspectCapture() {
             }
         } else if (what == "inspect-bottom:stems" && store_->session.projectOpen() && shellFrames_ % 30 == 0) {
             inspect_->showBottom(ui::inspect::InspectWorkspace::Bottom::Stems);
+        } else if (what.starts_with("draft-demo:")) {
+            runDraftDemo(what.substr(11));
         } else if (what.starts_with("notes-demo:")) {
             runNotesDemo(what.substr(11));
         } else if (what.starts_with("inspect-demo:")) {
@@ -2933,6 +3032,50 @@ void Application::serviceInspectCapture() {
             const int lastStage = static_cast<int>(last - kStages.begin());
             runInspectDemo(lastStage);
         }
+    }
+}
+
+// 114 D2: the Draft view's capture demo, scripted by `--capture-ui-open draft-demo:<stage>` in the Inspect workspace.
+//   switch   Draft on at frame 50: the switch and the badge.
+//   popover  Draft on, then the override popover open at frame 90.
+//   still    Draft on, then "Render this view" at frame 90; the still shows when the job finishes (logged).
+//   output   Draft on, then an output window opens at frame 100: the switch disables and the chip reads FULL - output open.
+void Application::runDraftDemo(const std::string& stage) {
+    if (draft_ == nullptr || !store_->session.projectOpen() || shellFrames_ < 50) {
+        return;
+    }
+    ui::draft::DraftModel& m = draft_->model();
+    if (shellFrames_ == 50 || (shellFrames_ % 60 == 0 && !m.report().draft && stage != "output" && shellFrames_ < 300)) {
+        m.setMode(true);
+    }
+    if (stage == "popover" && shellFrames_ == 90) {
+        draft_->openPopoverNext();
+    } else if (stage == "still") {
+        if (shellFrames_ == 90) {
+            log::info("draft-demo: Render this view (draft {})", m.report().draft);
+            m.renderThisView();
+        }
+        if (m.capture().still() != nullptr && draftDemoLogged_ == 0) {
+            draftDemoLogged_ = shellFrames_;
+            log::info("draft-demo: the still is showing at frame {}", shellFrames_);
+        }
+    } else if (stage == "output" && shellFrames_ == 100) {
+        OutputDesc desc;
+        desc.name = "draft-demo-output";
+        desc.width = 640;
+        desc.height = 360;
+        if (auto r = outputs_.add(desc); !r) {
+            log::error("draft-demo: output: {}", r.error().message);
+        }
+        if (auto r = outputs_.open(*context_, *shaders_); !r) {
+            log::warn("draft-demo: outputs: {}", r.error().message);
+        }
+        log::info("draft-demo: an output is open ({} open)", outputs_.openCount());
+    }
+    if (shellFrames_ % 60 == 0) {
+        log::info("draft-demo: frame {} draft={} reason={} chip={} switch={} held={}", shellFrames_, m.report().draft,
+                  m.report().reason.value_or("-"), m.forcedChip().text().value_or("-"),
+                  static_cast<int>(ui::draft::switchView(m.switchFacts()).state), heldFrame_.held());
     }
 }
 
@@ -3162,6 +3305,7 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     panel_->editor.readOnly = inspectReadOnly();
     if (inspect_ != nullptr) {
         inspect_->update(std::chrono::steady_clock::now());
+        serviceDraftControls();
         if (edit_ != nullptr) {
             edit_->update(std::chrono::steady_clock::now());
         }
@@ -8186,7 +8330,19 @@ int Application::runLive() {
         if (!viewportPolicy.drawWorld) {
             ++viewportFramesSuspended_;
         }
-        if (viewportPolicy.drawWorld) {
+        // 114 D2 (U-11): the Draft view's held frame. Nothing about the picture changed for a few frames, so the last scene
+        // image stays in `finalView_` and only the interface is redrawn. AVGEN_HELD_FRAME_OFF=1 is the A/B arm.
+        const bool holdScene = viewportPolicy.drawWorld && holdSceneFrame(time.renderTime);
+        if (holdScene != heldFrameWasHolding_) {
+            heldFrameWasHolding_ = holdScene;
+            if (holdScene) {
+                log::info("viewport: held frame (the Draft picture is unchanged; {} drawn, {} held so far)",
+                          heldFrame_.drawn(), heldFrame_.held());
+            } else {
+                log::info("viewport: held frame released after {} held frame(s) in all", heldFrame_.held());
+            }
+        }
+        if (viewportPolicy.drawWorld && !holdScene) {
             // The CPU cost of *recording* the frame's commands. Not the GPU's cost of running them:
             // that is gpu::FrameTimeline's, is reported separately, and belongs to the renderer
             // effort rather than to this one.
@@ -8218,7 +8374,7 @@ int Application::runLive() {
         // The frame has published its diagnosis; keep it. Recording after the render and drawing
         // before it means the trail is one frame behind the picture, which is the honest ordering:
         // a trail drawn from a frame that has not been rendered would be a prediction.
-        if (viewportPolicy.drawWorld) {
+        if (viewportPolicy.drawWorld && !holdScene) {
             transformHistory_.record(renderer_->diagnosticFrame());
         }
         // Clearing the window is the whole of the main window's present now: the editor draws the
@@ -9039,6 +9195,7 @@ void Application::applyView(const api::ViewRequest& request, api::ViewReason rea
         log::warn("view: {}", why);
     }
     viewReason_ = reason;
+    ++heldFrameViewVersion_; // 114 D2: a new view or override is a new picture: the held frame lets go
     // The parked clock (ADR-2203's default: frozen). Only a parked transport is touched; playing is unchanged in
     // both modes. Leaving Draft restores the policy that was in force before it, from the parked time, no jump.
     if (engine_ != nullptr) {

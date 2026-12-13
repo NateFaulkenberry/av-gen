@@ -67,6 +67,7 @@
 #include "ui/workspace/perform_workspace.hpp"
 #include "ui/workspace/show_setup_workspace.hpp"
 #include "ui/workspace/render_workspace.hpp"
+#include "ui/draft/draft_controls.hpp"
 #include "ui/inspect/inspect_workspace.hpp"
 #include "ui/workspace/edit_workspace.hpp"
 #include "share/texture_share.hpp"
@@ -783,7 +784,17 @@ private:
     std::unique_ptr<ui::workspace::CreateWorkspace> create_;
     // ADR-2365..2368 (A3, D1): the Inspect workspace, on the operator's client. Reset before the client it calls through.
     std::unique_ptr<ui::inspect::InspectWorkspace> inspect_;
+    std::unique_ptr<ui::draft::DraftControls> draft_; // 114 D2: the Draft switch, badge, popover and Render this view
+    ui::draft::HeldFrame heldFrame_;                   // 114 D2 (U-11): the Draft view's held frame
+    bool heldFrameWasHolding_ = false;
+    std::uint64_t heldFrameViewVersion_ = 0;
+    double draftLastPosition_ = 0.0;                   // the transport position last frame, for the scrub test
     void initInspectWorkspace();
+    void initDraftControls();
+    void serviceDraftControls();
+    void runDraftDemo(const std::string& stage);
+    std::uint64_t draftDemoLogged_ = 0;
+    [[nodiscard]] bool holdSceneFrame(double renderTime);
     // ADR-2398 (E-11): the Render workspace, on the operator's client. Reset before the client it calls through.
     std::unique_ptr<ui::workspace::RenderWorkspace> render_;
     void initRenderWorkspace();

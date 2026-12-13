@@ -293,6 +293,9 @@ std::string cardNote(const ResultCard& card) {
     if (!card.present) {
         return "file missing";
     }
+    if (card.draft) {
+        return card.older ? "Draft view, older version" : "Draft view, not a final";
+    }
     if (card.older) {
         return "older version";
     }

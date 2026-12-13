@@ -258,6 +258,8 @@ bool InspectWorkspace::drawViewportOverlay(const CanvasRect& image) {
     }
     // The toolbar: the viewpoint menu (Editor / Film / Through), frame selection and frame all. Studio-owned: no
     // Session call, never camera.set.
+    // D2: a "Render this view" still goes under the toolbar; the toolbar and the badges draw over it.
+    const bool onStill = draft != nullptr && draft->drawStill(image);
     ImGui::SetCursorScreenPos(ImVec2(image.x + 8.0f, image.y + 8.0f));
     const std::vector<scene::CameraRig> rigs = host.rigs ? host.rigs() : std::vector<scene::CameraRig>{};
     const scene::ViewportView v = host.view ? host.view() : scene::ViewportView{};
@@ -288,6 +290,9 @@ bool InspectWorkspace::drawViewportOverlay(const CanvasRect& image) {
         }
         ImGui::EndPopup();
     }
+    if (draft != nullptr) {
+        draft->drawToolbar(); // the Full | Draft switch and Render this view
+    }
     ImGui::SameLine();
     const bool any = !store_->workspace.project.selection.empty();
     ImGui::BeginDisabled(!any);
@@ -303,7 +308,11 @@ bool InspectWorkspace::drawViewportOverlay(const CanvasRect& image) {
         host.notesToolbar();
     }
     ImGui::PopStyleColor();
-    const bool onToolbar = ImGui::IsAnyItemHovered() || ImGui::IsPopupOpen("inspect-viewpoint");
+    // D2: the badge row, below the toolbar's line.
+    const bool onBadges =
+        draft != nullptr && draft->drawBadges(image, image.y + 8.0f + ImGui::GetFrameHeight() + 6.0f);
+    const bool onToolbar =
+        ImGui::IsAnyItemHovered() || ImGui::IsPopupOpen("inspect-viewpoint") || onBadges || onStill;
     // C1: the notes over the picture (after the toolbar, so its hover is known).
     const bool onNote = host.notesOverlay && host.notesOverlay(image);
     return onToolbar || onNote;

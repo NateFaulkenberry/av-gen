@@ -15,6 +15,7 @@
 // read-only in its viewport, and navigation is Studio's own viewpoint (never `camera.set`).
 // Editing is the Edit workspace's; the Edit button opens it on the same selection.
 
+#include "ui/draft/draft_controls.hpp"
 #include "ui/edit/handoff_logic.hpp"
 #include "ui/editor_layout.hpp"
 #include "ui/inspect/inspect_model.hpp"
@@ -73,6 +74,8 @@ public:
     void addCameraAtViewpoint(); // Camera > Add camera at the viewpoint, and the outline's menu
 
     InspectHost host;
+    // 114 D2: the Draft view's switch, badge, popover and still, drawn in the viewport overlay (Inspect and Edit share it).
+    draft::DraftControls* draft = nullptr;
 
     // Every frame, whichever workspace shows: the model's reads for what is visible (nothing when Inspect is not
     // current, except Go to's finder while the palette asks).
