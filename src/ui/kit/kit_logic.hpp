@@ -4,6 +4,8 @@
 // items fit, and how a toast fades. The drawing halves (ui/kit/widgets.cpp, ui/shell/shell.cpp) only apply these.
 
 #include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -62,20 +64,55 @@ inline constexpr float kToastFadeMs = 120.0f; // the only motion in Studio (spec
 
 // At most one app-modal at a time, and none over Perform: there, a refused modal becomes a toast (the caller's job,
 // told by the `false`). A modal that asks while another is up waits its turn: it is refused now and asks again.
+//
+// ADR-2661: a dialog opened FROM the open dialog (Settings from New Project's link, say) is nested: it is drawn inside the
+// open dialog's scope (kit::endDialog draws the nested ones just before the open dialog ends), so Dear ImGui stacks it
+// on top and gives it the input. A window drawn anywhere else while a modal is up is behind the modal's dim and cannot
+// be clicked, which was the owner's bug (2026-12-13). Nesting is one level deep per open dialog and is undone by
+// `unnest`, or by the open dialog's release (its nested dialogs close with it).
 class ModalPolicy {
 public:
     // True when `id` may be (or already is) the open modal.
     [[nodiscard]] bool request(const std::string& id);
-    // The modal closed.
+    // The modal closed. Whatever was nested over it goes too.
     void release(const std::string& id);
     void setPerform(bool on) { perform_ = on; }
     [[nodiscard]] bool perform() const { return perform_; }
     [[nodiscard]] const std::string& active() const { return active_; }
     [[nodiscard]] bool any() const { return !active_.empty(); }
 
+    // Draw `id` over the open modal, every frame until `unnest(id)`. False (and nothing kept) when no modal is open:
+    // then the caller draws it as it usually would. Asking again replaces the draw function.
+    bool nest(const std::string& id, std::function<void()> draw);
+    void unnest(const std::string& id);
+    [[nodiscard]] bool nested(const std::string& id) const;
+    [[nodiscard]] bool anyNested() const { return !nested_.empty(); }
+    // Runs the nested draw functions, in the order they were nested. kit::endDialog calls it inside the open modal.
+    void drawNested();
+
 private:
     std::string active_;
     bool perform_ = false;
+    std::vector<std::pair<std::string, std::function<void()>>> nested_;
 };
+
+// ---- dialog buttons (ADR-2663) --------------------------------------------------------------------------------------
+
+// What a dialog button does, which decides where it goes. The order is macOS's: auxiliary buttons ("Copy Details",
+// "Show in Finder") on the left edge; on the right, destructive ("Don't Save") and secondary actions, then Cancel, then
+// the primary action rightmost. Return presses the primary, Escape the Cancel.
+enum class ButtonRole : std::uint8_t { Primary, Cancel, Secondary, Destructive, Auxiliary };
+
+// The draw order, left to right, as indices into `roles` (stable within a role).
+[[nodiscard]] std::vector<std::size_t> footerOrder(const std::vector<ButtonRole>& roles);
+
+struct FooterPlacement {
+    std::vector<float> x;     // per button (indexed as `roles`), from the footer's left edge
+    std::vector<float> width; // per button: at least `minWidth`
+};
+// Auxiliary buttons from the left edge, the rest packed against the right edge of `available`, `gap` between any two
+// neighbours. When the row does not fit, everything packs from the left and the caller's region scrolls or clips.
+[[nodiscard]] FooterPlacement footerLayout(const std::vector<ButtonRole>& roles, const std::vector<float>& natural,
+                                           float available, float gap, float minWidth);
 
 } // namespace avgen::ui::kit

@@ -112,7 +112,100 @@ bool ModalPolicy::request(const std::string& id) {
 void ModalPolicy::release(const std::string& id) {
     if (active_ == id) {
         active_.clear();
+        nested_.clear();
     }
+}
+
+bool ModalPolicy::nest(const std::string& id, std::function<void()> draw) {
+    if (active_.empty() || id == active_) {
+        return false;
+    }
+    for (auto& [name, fn] : nested_) {
+        if (name == id) {
+            fn = std::move(draw);
+            return true;
+        }
+    }
+    nested_.emplace_back(id, std::move(draw));
+    return true;
+}
+
+void ModalPolicy::unnest(const std::string& id) {
+    std::erase_if(nested_, [&](const auto& n) { return n.first == id; });
+}
+
+bool ModalPolicy::nested(const std::string& id) const {
+    return std::any_of(nested_.begin(), nested_.end(), [&](const auto& n) { return n.first == id; });
+}
+
+void ModalPolicy::drawNested() {
+    // A copy: a nested dialog that closes unnests itself while it draws.
+    const auto now = nested_;
+    for (const auto& [name, draw] : now) {
+        if (draw) {
+            draw();
+        }
+    }
+}
+
+// ---- dialog buttons ----
+
+namespace {
+int footerRank(ButtonRole r) {
+    switch (r) {
+    case ButtonRole::Auxiliary: return 0;
+    case ButtonRole::Destructive: return 1;
+    case ButtonRole::Secondary: return 2;
+    case ButtonRole::Cancel: return 3;
+    case ButtonRole::Primary: return 4;
+    }
+    return 2;
+}
+} // namespace
+
+std::vector<std::size_t> footerOrder(const std::vector<ButtonRole>& roles) {
+    std::vector<std::size_t> order(roles.size());
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    std::stable_sort(order.begin(), order.end(),
+                     [&](std::size_t a, std::size_t b) { return footerRank(roles[a]) < footerRank(roles[b]); });
+    return order;
+}
+
+FooterPlacement footerLayout(const std::vector<ButtonRole>& roles, const std::vector<float>& natural, float available,
+                             float gap, float minWidth) {
+    FooterPlacement out;
+    const std::size_t n = roles.size();
+    out.x.assign(n, 0.0f);
+    out.width.assign(n, 0.0f);
+    float auxWidth = 0.0f;
+    float restWidth = 0.0f;
+    std::size_t aux = 0;
+    std::size_t rest = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+        out.width[i] = std::max(minWidth, i < natural.size() ? natural[i] : 0.0f);
+        if (roles[i] == ButtonRole::Auxiliary) {
+            auxWidth += out.width[i];
+            ++aux;
+        } else {
+            restWidth += out.width[i];
+            ++rest;
+        }
+    }
+    const float auxRow = auxWidth + gap * static_cast<float>(aux > 0 ? aux - 1 : 0);
+    const float restRow = restWidth + gap * static_cast<float>(rest > 0 ? rest - 1 : 0);
+    const bool fits = auxRow + (aux > 0 && rest > 0 ? gap : 0.0f) + restRow <= available;
+    float x = 0.0f;
+    float right = fits ? available - restRow : auxRow + (aux > 0 && rest > 0 ? gap : 0.0f);
+    for (const std::size_t i : footerOrder(roles)) {
+        if (roles[i] == ButtonRole::Auxiliary) {
+            out.x[i] = x;
+            x += out.width[i] + gap;
+        } else {
+            out.x[i] = right;
+            right += out.width[i] + gap;
+        }
+    }
+    return out;
 }
 
 } // namespace avgen::ui::kit
