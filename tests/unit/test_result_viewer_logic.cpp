@@ -50,6 +50,7 @@ IterationLog iterations(int count) {
         o.iteration = it.id;
         o.state = "completed";
         o.at = fmt::format("2026-12-06T{:02d}:{:02d}:00Z", 10 + (n - 1) / 6, ((n - 1) * 10 + 1) % 60);
+        o.changedTargets = {"post/bloom/intensity"}; // review renders follow a change: work, not chat (ADR-2651)
         it.outcome = o;
         j.iterations.push_back(it);
     }

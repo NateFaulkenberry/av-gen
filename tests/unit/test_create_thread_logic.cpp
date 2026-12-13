@@ -87,6 +87,7 @@ TEST_CASE("The thread is built from the journal: sections, messages, system card
           "[ui][create][thread]") {
     app::JournalState journal;
     journal.iterations.push_back(journalIteration("s-0/task-1", 1, "Make the fog breathe", std::string("completed")));
+    journal.iterations.back().outcome->changedTargets = {"scene/volumeDensity"}; // work, not conversation (ADR-2651)
     journal.iterations.push_back(journalIteration("s-0/task-2", 2, "Add a camera push", std::string("failed"),
                                                   "the render job failed: out of memory", true));
     journal.iterations.push_back(journalIteration("s-0/task-3", 3, "old request, no message records", std::nullopt));
@@ -167,12 +168,19 @@ TEST_CASE("An account switch between iterations is a status line", "[ui][create]
     IterationLog log;
     log.reset(journal, "s-1");
     log.setAccount("acc-a");
+    // Both turns are changing something (ADR-2651: a turn that has changed nothing yet is chat, with no number).
+    ai::Activity change;
+    change.kind = ai::ActivityKind::ToolStarted;
+    change.title = "parameter.set";
+    change.mutates = true;
     auto t1 = std::make_shared<ai::AgentTask>("one");
     t1->setState(ai::TaskState::ExecutingTools);
+    t1->append(change);
     (void)log.sync({t1}, "2026-11-30T10:00:00Z");
     log.setAccount("acc-b");
     auto t2 = std::make_shared<ai::AgentTask>("two");
     t2->setState(ai::TaskState::ExecutingTools);
+    t2->append(change);
     (void)log.sync({t1, t2}, "2026-11-30T10:05:00Z");
     ThreadInputs in;
     in.log = &log;
@@ -246,6 +254,7 @@ TEST_CASE("The header maps the state to one chip, one line, and Approve/Reject o
     step.kind = ai::ActivityKind::ToolStarted;
     step.title = "parameter.set";
     step.detail = "scene/volumeDensity";
+    step.mutates = true; // a change: this turn is work, not chat (ADR-2651)
     it.task->append(step);
     f.newest = &it;
     h = headerFor(f);

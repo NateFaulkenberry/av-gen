@@ -348,9 +348,12 @@ std::vector<nlohmann::json> IterationLog::sync(const std::vector<std::shared_ptr
         if (find(id) != nullptr) {
             continue;
         }
+        // ADR-2651: conversation turns take no number; the next iteration is numbered after the last one that was work.
         int n = 0;
         for (const Iteration& e : iterations_) {
-            n = std::max(n, e.n);
+            if (!isConversation(e)) {
+                n = std::max(n, e.n);
+            }
         }
         Iteration it;
         it.id = id;
@@ -446,6 +449,61 @@ std::vector<nlohmann::json> IterationLog::sync(const std::vector<std::shared_ptr
 
 void IterationLog::expectMessages(std::string taskId, std::vector<std::string> messages) {
     expected_[std::move(taskId)] = std::move(messages);
+}
+
+const Iteration* IterationLog::newestWork() const {
+    for (auto it = iterations_.rbegin(); it != iterations_.rend(); ++it) {
+        if (!isConversation(*it)) {
+            return &*it;
+        }
+    }
+    return nullptr;
+}
+
+bool isConversation(const Iteration& it) {
+    const IterationStatus s = statusOf(it);
+    if (s != IterationStatus::Working && s != IterationStatus::Done) {
+        return false;
+    }
+    if (!it.delegations.empty()) {
+        return false;
+    }
+    if (it.task) {
+        if (!delegationViews(it).empty()) {
+            return false;
+        }
+        for (const ai::Activity& a : it.task->activities()) {
+            if (a.mutates && (a.kind == ai::ActivityKind::ToolStarted || a.kind == ai::ActivityKind::ToolCompleted)) {
+                return false; // it started a change
+            }
+            if (!a.agent.empty() && !isOrchestratorRole(a.agent)) {
+                return false; // an agent is working
+            }
+        }
+    }
+    if (s == IterationStatus::Working) {
+        return true;
+    }
+    if (!it.outcome) {
+        return false;
+    }
+    const app::JournalOutcome& o = *it.outcome;
+    if (o.rolledBack || changedSomething(o)) {
+        return false;
+    }
+    if (o.affected.is_object()) {
+        if (const auto j = o.affected.find("jobs"); j != o.affected.end() && !j->empty()) {
+            return false; // it rendered
+        }
+    }
+    if (o.byAgent.is_object()) {
+        for (const auto& [role, v] : o.byAgent.items()) {
+            if (!isOrchestratorRole(role) && v.is_object() && v.value("toolCalls", 0) > 0) {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 const Iteration* IterationLog::find(std::string_view id) const {
@@ -901,7 +959,7 @@ void CreateModel::record(const std::optional<nlohmann::json>& r) {
 void CreateModel::record(const std::vector<nlohmann::json>& rs) { write(rs, journalFile_, journalWritable_); }
 
 std::string CreateModel::addNote(const NoteDraft& draft, std::chrono::system_clock::time_point now) {
-    const Iteration* newest = log_.newest();
+    const Iteration* newest = log_.newestWork();
     auto r = notes_.add(draft, runToken_, newest != nullptr ? newest->id : std::string{}, app::journalTime(now));
     if (!r) {
         return {};
@@ -916,7 +974,7 @@ BriefingFacts CreateModel::briefingFacts(const std::function<bool(const std::str
     for (const Iteration& it : log_.iterations()) {
         f.iterationNumbers[it.id] = it.n;
     }
-    if (const Iteration* newest = log_.newest()) {
+    if (const Iteration* newest = log_.newestWork()) {
         f.parentNumber = newest->n;
         if (newest->outcome) {
             f.parentSummary = newest->outcome->summary;

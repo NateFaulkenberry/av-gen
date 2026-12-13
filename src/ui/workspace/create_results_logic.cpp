@@ -165,6 +165,9 @@ std::vector<ResultCard> parseOutputs(const nlohmann::json& result) {
 std::vector<IterationWindow> iterationWindows(const IterationLog& log) {
     std::vector<IterationWindow> out;
     for (const Iteration& it : log.iterations()) {
+        if (isConversation(it)) {
+            continue; // ADR-2651: a conversation turn has no results group
+        }
         const auto from = parseIsoTime(it.at);
         if (!from) {
             continue;
