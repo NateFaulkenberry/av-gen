@@ -113,7 +113,7 @@ TEST_CASE("No new SmallButton in a Studio surface: the allowlist only shrinks", 
     const std::map<std::string, int> allowed = {
         {"create_workspace.cpp", 5}, {"edit_timeline_tab.cpp", 1}, {"modulation_tab.cpp", 9},
         {"edit_workspace.cpp", 1},   {"edit_inspector.cpp", 7},    {"notes_panel.cpp", 15},
-        {"show_setup_workspace.cpp", 1}, {"perform_workspace.cpp", 3}, {"inspect_workspace.cpp", 3},
+        {"show_setup_workspace.cpp", 1}, {"inspect_workspace.cpp", 3},
         {"draft_controls.cpp", 6},   {"property_row.cpp", 1},
     };
     const std::filesystem::path root = std::filesystem::path(AVGEN_SOURCE_DIR) / "src" / "ui";
