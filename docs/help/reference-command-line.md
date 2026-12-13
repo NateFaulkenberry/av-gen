@@ -192,7 +192,7 @@ not be created.
 | `AVGEN_FRAME_TIME_PROBE` | measurement only: `<label>[:<frames>]` (default 1200). After 600 settling frames, log the frame interval's p50, p99, max and the frames longer than one and a half vsyncs, once (ADR-2446) |
 | `AVGEN_FRAME_TIME_GOLIVE` | measurement only: with the probe, turn performance mode on and enter Perform first, so the run is measured with a show running (ADR-2446) |
 | `AVGEN_TIMELINE_SPANS` | any value: every cloud pass also writes its own start timestamp, so the time between two cloud passes (shown as `clouds.gap`) is told apart from what a pass took (ADR-2641); other passes are unchanged |
-| `AVGEN_PASS_DUMP` | any value: an offline render prints one `[passes] frame N total ms | label ms | ...` line to standard error for every frame whose GPU timeline has landed (ADR-2641) |
+| `AVGEN_PASS_DUMP` | any value: an offline render prints one `[passes]` line (the frame number, its total and every label with its milliseconds) to standard error for every frame whose GPU timeline has landed (ADR-2641) |
 | `AVGEN_TIMELINE_RAW` | dump raw GPU timestamps to standard error |
 | `AVGEN_VOLUMETRIC_REPEAT` | diagnostic only: encode volumetric lighting's inject and integrate passes n times a frame (1..64, identical pixels) to measure their cost by amplification; ignored, with a warning, at the Offline tier (ADR-2210) |
 | `AVGEN_FRAME_COUNTERS` | log the submission split every thirtieth frame |
