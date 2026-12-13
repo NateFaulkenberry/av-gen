@@ -380,7 +380,9 @@ if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
         # ADR-764: a proposed plan's preview stills, rendered from a scratch copy.
         "${CMAKE_SOURCE_DIR}/src/app/director_stills.cpp"
         # ADR-1100: the engine reads and writes the project's live block through these.
-        "${CMAKE_SOURCE_DIR}/src/app/interactive_resolution.cpp")
+        "${CMAKE_SOURCE_DIR}/src/app/interactive_resolution.cpp"
+        # ADR-2670: the review panel's real-input test drives Create's notes, which write the workspace journal.
+        "${CMAKE_SOURCE_DIR}/src/app/workspace_journal.cpp")
     target_include_directories(avgen_render_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_compile_definitions(avgen_render_tests PRIVATE AVGEN_GLASS_FIXTURE_DIR="${AVGEN_GLASS_FIXTURE_DIR}") # ADR-1819
     # ADR-2520: test_demo_arms_gpu.cpp runs tools/demo/run-demo.sh against this build's app and fakes.
