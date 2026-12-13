@@ -161,7 +161,6 @@ void addRegressTests(std::vector<TestDef>& out) {
                     "Render's Settings is cut off at the panel's right edge")
             .tag("regress")
             .tag("layout")
-            .knownDefect("ui/114-review-panel")
             .step("project", needProject, 20.0)
             .step("go to Render", [](Driver& d) { return goToWorkspace(d, "Render", "render"); })
             .frames("settle", 10)
