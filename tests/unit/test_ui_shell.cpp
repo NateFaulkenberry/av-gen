@@ -402,3 +402,26 @@ TEST_CASE("The bars say only what the engine reported", "[ui][shell][status]") {
     CHECK(assetChipText({.external = 2, .unresolved = 0}) == "2 external");
     CHECK(assetChipText({.external = 2, .unresolved = 3}) == "3 missing");
 }
+
+TEST_CASE("An open dialog owns the keyboard: only text editing and Settings run under it", "[ui][shell][adr2664]") {
+    Command save;
+    save.id = "file.save";
+    save.scope = Scope::global();
+    CHECK_FALSE(runsUnderModal(save));
+    Command viewportKey;
+    viewportKey.id = "view.frame";
+    viewportKey.scope = Scope::viewport();
+    CHECK_FALSE(runsUnderModal(viewportKey));
+    Command panelKey;
+    panelKey.id = "seq.split";
+    panelKey.scope = Scope::inPanel("Sequence");
+    CHECK_FALSE(runsUnderModal(panelKey));
+    Command copy;
+    copy.id = "text.copy";
+    copy.scope = Scope::text();
+    CHECK(runsUnderModal(copy));
+    Command settings;
+    settings.id = cmd::kSettings;
+    settings.scope = Scope::global();
+    CHECK(runsUnderModal(settings));
+}

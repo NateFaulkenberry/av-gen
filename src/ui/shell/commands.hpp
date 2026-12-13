@@ -90,6 +90,11 @@ struct Command {
     // The shortcut column: the first chord's label, or empty.
     [[nodiscard]] std::string keysLabel() const { return keys.empty() ? std::string() : keys.front().label(); }
 };
+// ADR-2664: while a dialog is up it owns the keyboard, as an app-modal sheet does on macOS. Only text editing inside
+// the dialog's fields and Settings (drawn over the dialog, ADR-2661) still run; Cmd+N, Cmd+S, Cmd+1 and the rest wait
+// until it closes instead of acting on the window behind it.
+[[nodiscard]] bool runsUnderModal(const Command& command);
+
 
 // What is focused, for dispatch.
 struct FocusState {
