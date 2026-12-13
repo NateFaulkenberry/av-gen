@@ -3389,8 +3389,8 @@ Result<void> Engine::saveProjectAsCopy(const std::filesystem::path& path) {
 namespace {
 
 constexpr std::string_view kPatchableBlocks[] = {"live",      "feeds",   "assets.stems", "assets.audio", "transport",
-                                                 "render",    "pathtrace", "cameraShotSpans", "autoDirector", "effects",
-                                                 "sources",   "sequence"};
+                                                 "render",    "pathtrace", "cameraShotSpans", "parkedDirector", "autoDirector",
+                                                 "effects",   "sources",   "sequence"};
 
 // The file an `assets.*` entry names, resolved against the project's folder. Empty when it names none.
 std::filesystem::path blockFile(const nlohmann::json& item, const std::filesystem::path& dir) {
@@ -3518,6 +3518,9 @@ nlohmann::json Engine::projectBlock(std::string_view key) const {
     if (key == "cameraShotSpans") {
         return shotSpansJson();
     }
+    if (key == "parkedDirector") {
+        return parkedCut_.empty() ? nlohmann::json() : parkedCutToJson(parkedCut_);
+    }
     if (key == "autoDirector") {
         return autoDirector_.toJson(); // always the whole block: a default is the settings a person sees
     }
@@ -3608,6 +3611,19 @@ Result<void> Engine::checkProjectBlock(std::string_view key, const nlohmann::jso
             return fail("'cameraShotSpans' must be an array of span objects");
         }
         static_cast<void>(shotSpansFromJson(value, collect));
+        if (!problems.empty()) {
+            return fail("{}", problems.front());
+        }
+        return {};
+    }
+    if (key == "parkedDirector") {
+        if (value.is_null()) {
+            return {};
+        }
+        auto r = parkedCutFromJson(value, collect);
+        if (!r) {
+            return std::unexpected(r.error());
+        }
         if (!problems.empty()) {
             return fail("{}", problems.front());
         }
@@ -3707,6 +3723,18 @@ Result<void> Engine::applyProjectBlock(std::string_view key, const nlohmann::jso
     }
     if (key == "cameraShotSpans") {
         setShotSpans(value.is_null() ? std::vector<world::ShotSpan>{} : shotSpansFromJson(value, quiet));
+        return {};
+    }
+    if (key == "parkedDirector") {
+        if (value.is_null()) {
+            parkedCut_ = ParkedDirectorsCut{};
+            return {};
+        }
+        auto r = parkedCutFromJson(value, quiet);
+        if (!r) {
+            return std::unexpected(r.error());
+        }
+        parkedCut_ = std::move(*r);
         return {};
     }
     if (key == "autoDirector") {

@@ -54,6 +54,7 @@
 #include "ai/tool_context.hpp"
 #include "ai/transaction.hpp"
 #include "api/compensation.hpp"
+#include "app/camera_director.hpp"
 #include "api/cpu_jobs.hpp"
 #include "api/jobs.hpp"
 #include "api/path_policy.hpp"
@@ -260,6 +261,10 @@ public:
     void setWatchHook(ai::WatchHook hook) { watch_ = std::move(hook); }
     void setEvaluationHook(ai::EvaluationHook hook) { evaluation_ = std::move(hook); }
     void setProfileHook(ai::ProfileHook hook) { profile_ = std::move(hook); }
+    // G-9 D6: Studio installs its own director state (the one its Camera menu acts on); a host with none (`avgen serve`,
+    // a test) acts on a state of its own, so the director tools work everywhere there is a scene.
+    void setDirectorSeam(ai::DirectorSeam seam) { director_ = std::move(seam); }
+    [[nodiscard]] ai::DirectorSeam& directorSeam() { return director_.state != nullptr ? director_ : ownSeam_; }
     [[nodiscard]] nlohmann::json assistantInfo() override { return assistantInfo_ ? assistantInfo_() : nlohmann::json(nullptr); }
     // Studio's ControlPlane installs it; cleared (empty) when the plane is destroyed.
     void setAssistantInfo(std::function<nlohmann::json()> info) { assistantInfo_ = std::move(info); }
@@ -289,6 +294,9 @@ private:
     ai::WatchHook watch_;
     ai::EvaluationHook evaluation_;
     ai::ProfileHook profile_;
+    app::DirectorState ownDirector_;
+    ai::DirectorSeam ownSeam_{&ownDirector_, {}, {}};
+    ai::DirectorSeam director_;
     std::function<ShowState()> show_;
     std::function<nlohmann::json()> assistantInfo_;
     bool performanceMode_ = false;

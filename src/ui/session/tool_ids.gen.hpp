@@ -57,6 +57,10 @@ inline constexpr ToolId camera_set{.name = "camera.set", .domain = "camera", .ex
 inline constexpr ToolId camera_add{.name = "camera.add", .domain = "camera", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 1, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
 inline constexpr ToolId camera_remove{.name = "camera.remove", .domain = "camera", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 1, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
 inline constexpr ToolId camera_set_rig{.name = "camera.set_rig", .domain = "camera", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 1, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
+inline constexpr ToolId camera_direct{.name = "camera.direct", .domain = "camera", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes the camera the audience is watching"};
+inline constexpr ToolId camera_direct_disable{.name = "camera.direct_disable", .domain = "camera", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes the camera the audience is watching"};
+inline constexpr ToolId camera_direct_resume{.name = "camera.direct_resume", .domain = "camera", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes the camera the audience is watching"};
+inline constexpr ToolId camera_direct_discard{.name = "camera.direct_discard", .domain = "camera", .execClass = ExecClass::Rebind, .mutatesProject = true, .destructive = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes the camera the audience is watching"};
 inline constexpr ToolId environment_get{.name = "environment.get", .domain = "environment", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 1};
 inline constexpr ToolId environment_set{.name = "environment.set", .domain = "environment", .execClass = ExecClass::Instant, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 1, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
 inline constexpr ToolId lighting_list{.name = "lighting.list", .domain = "lighting", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 1};
@@ -143,7 +147,7 @@ inline constexpr ToolId project_validate{.name = "project.validate", .domain = "
 inline constexpr ToolId project_validate_start{.name = "project.validate_start", .domain = "project", .execClass = ExecClass::Job, .readOnly = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 2, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
 
 // Every tool, in catalogue order.
-inline constexpr std::array<ToolId, 129> kAll{
+inline constexpr std::array<ToolId, 133> kAll{
     capability_list,
     capability_list_tools,
     project_get_state,
@@ -189,6 +193,10 @@ inline constexpr std::array<ToolId, 129> kAll{
     camera_add,
     camera_remove,
     camera_set_rig,
+    camera_direct,
+    camera_direct_disable,
+    camera_direct_resume,
+    camera_direct_discard,
     environment_get,
     environment_set,
     lighting_list,

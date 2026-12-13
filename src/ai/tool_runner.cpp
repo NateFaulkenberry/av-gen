@@ -1029,7 +1029,7 @@ namespace {
 // own): asked before it runs.
 bool needsConfirmation(const Tool& tool) {
     const ToolAnnotations& a = tool.definition.annotations;
-    return a.destructive && !a.undoable && !a.readOnly && tool.definition.domain() != "project";
+    return a.destructive && (!a.undoable || !a.confirmation.empty()) && !a.readOnly && tool.definition.domain() != "project";
 }
 
 Decision confirmation(const api::AttachCall& call, const Tool& tool) {
@@ -1038,7 +1038,9 @@ Decision confirmation(const api::AttachCall& call, const Tool& tool) {
     d.tool = call.tool;
     d.agent = call.role;
     d.prompt = fmt::format("Allow the assistant to run '{}'? {}", tool.definition.title,
-                           "It cannot be undone with the rest of the request.");
+                           tool.definition.annotations.confirmation.empty()
+                               ? std::string("It cannot be undone with the rest of the request.")
+                               : tool.definition.annotations.confirmation);
     d.options = {{"yes", "Yes, do it", true}, {"no", "No", false}};
     d.defaultOption = "no";
     d.subject = json{{"tool", call.tool}, {"arguments", call.arguments}};
