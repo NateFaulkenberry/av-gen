@@ -120,7 +120,11 @@ public:
     void toggleNotifications() { notificationsOpen_ = !notificationsOpen_; }
     // Opens the project bar's account menu on the next frame (a capture photographs it this way).
     void openAccountMenu() { accountMenuWanted_ = true; }
-    void openViewMenu() { viewMenuWanted_ = true; } // --capture-ui-open view-menu: the View menu, open
+    void openViewMenu() { menuWanted_ = "View"; } // --capture-ui-open view-menu: the View menu, open
+    // --capture-ui-open menu:<name>: that menu-bar menu, open on the next frame.
+    void openMenu(std::string name) { menuWanted_ = std::move(name); }
+    // --capture-ui-open notifications: the notification centre, open.
+    void openNotifications() { notificationsOpen_ = true; }
     // ADR-2450: draws the status bar's agent tooltip without a pointer over it (a capture photographs it this way).
     void showAgentTip() { agentTipForced_ = true; }
     void hideAgentTip() { agentTipForced_ = false; } // ADR-2520: the demo shows it for one capture, then lets it go
@@ -168,7 +172,7 @@ private:
     int paletteCursor_ = 0;
     bool notificationsOpen_ = false;
     bool accountMenuWanted_ = false;
-    bool viewMenuWanted_ = false;
+    std::string menuWanted_;
     bool agentTipForced_ = false;
     bool settingsOpen_ = false;
     bool resetWanted_ = false;

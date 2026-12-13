@@ -394,7 +394,9 @@ std::string usageText() {
            "  --capture-ui-panel <a,b>  open and raise these panels first, so a closed or\n"
            "                      tab-buried panel can be photographed; last named ends up on top\n"
            "  --capture-ui-open <a,b>  open Studio surfaces first: settings:<section> (general,\n"
-           "                      rendering, claude, claude-agents, advanced), account-menu, view-menu, sign-in:<label>,\n"
+           "                      rendering, claude, claude-agents, advanced), account-menu, view-menu, menu:<name>,\n"
+           "                      notifications, palette, new-project, new-project-settings (the sheet, then\n"
+           "                      Settings opened from it), save-as, sign-in:<label>,\n"
            "                      edit-demo:<tab>[:<n>[:<word>]] (n real drags in Edit, two if absent,\n"
            "                      the mouse-down time logged; <word> drags the Environment row\n"
            "                      whose path holds it, e.g. fog, instead of a node's first row; then that bottom tab:\n"
@@ -3856,6 +3858,18 @@ void Application::serviceClaudeAccounts() {
             shell_.showAgentTip();
         } else if (what == "view-menu" && shellFrames_ == menuFrame) {
             shell_.openViewMenu();
+        } else if (what.starts_with("menu:") && shellFrames_ == menuFrame) { // a menu-bar menu, open
+            shell_.openMenu(what.substr(5));
+        } else if (what == "notifications" && shellFrames_ == menuFrame) {
+            shell_.openNotifications();
+        } else if (what == "palette" && shellFrames_ == menuFrame) {
+            shell_.openPalette();
+        } else if ((what == "new-project" || what == "new-project-settings") && shellFrames_ == 2) {
+            ui::studio::openNewProjectSheet(projectSurfaces_);
+        } else if (what == "new-project-settings" && shellFrames_ == 30) {
+            projectSurfaceHost().openSettings(); // the sheet's "Choose..." / settings link, as a click would
+        } else if (what == "save-as" && shellFrames_ == 2) {
+            ui::studio::openSaveAsSheet(projectSurfaces_, "Untitled");
         } else if (what == "account-menu" && shellFrames_ == menuFrame) {
             shell_.openAccountMenu();
         } else if (what.starts_with("create-") && shellFrames_ == 1 && create_ != nullptr) {
