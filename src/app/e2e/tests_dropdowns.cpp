@@ -79,7 +79,13 @@ void comboTest(std::vector<TestDef>& out, const Combo& c) {
         t.frames("settle", 5);
     }
     for (const auto& b : c.before) {
-        t.click(b, exactly(c.window, b));
+        // Only while the combo is not shown yet: a second click on a folding header would fold it away again.
+        t.step(b, [c, b](Driver& d) {
+            if (d.phase() == 0 && d.present(byId(c.window, c.combo))) {
+                return StepResult::done();
+            }
+            return d.click(exactly(c.window, b));
+        });
     }
     t.click("open", byId(c.window, c.combo))
         .waitFor("open", comboOpen, "the list to open", 3.0)
@@ -128,7 +134,7 @@ void addDropdownTests(std::vector<TestDef>& out) {
     comboTest(out, {"asset-kind", "###inspect.assets", "##asset-kind", "Inspect", "inspect", {}, "Assets"});
     comboTest(out, {"render-tier", "###render.settings", "##tier", "Render", "render", {}});
     comboTest(out, {"render-camera", "###render.settings", "##camera", "Render", "render", {}});
-    comboTest(out, {"render-codec", "###render.settings", "##codec", "Render", "render", {"Video"}});
+    comboTest(out, {"render-codec", "###render.settings", "##codec", "Render", "render", {"Project encoding"}}); // folded since ADR-2672
 }
 
 } // namespace avgen::app::e2e
