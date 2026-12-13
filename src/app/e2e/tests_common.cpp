@@ -7,6 +7,7 @@
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include <string_view>
 #include <fstream>
 
 namespace avgen::app::e2e {
@@ -80,7 +81,9 @@ ImGuiDockNode* panelDockNode(const std::string& panelWindow, ImGuiWindow** panel
     ImGuiContext* g = ImGui::GetCurrentContext();
     std::string seen;
     for (ImGuiWindow* w : g->Windows) {
-        if (!ui::e2e::windowMatches(w->Name, "", panelWindow) || (w->Flags & ImGuiWindowFlags_ChildWindow) != 0) {
+        // A docked panel carries ImGuiWindowFlags_ChildWindow (its host is the dock node's window), so a child is told
+        // apart by its name instead: BeginChild names it "<parent>/<child>".
+        if (!ui::e2e::windowMatches(w->Name, "", panelWindow) || std::string_view(w->Name).find('/') != std::string_view::npos) {
             continue;
         }
         ImGuiDockNode* node = w->DockNode != nullptr ? w->DockNode

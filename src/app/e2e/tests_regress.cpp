@@ -119,7 +119,6 @@ void addRegressTests(std::vector<TestDef>& out) {
             .expect("with a still in the viewer, one left click on the picture opens the inline note field at that point")
             .tag("smoke")
             .tag("regress")
-            .knownDefect("ui/114-review-panel")
             .step("project", needProject, 20.0)
             .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
             .step("a still to review (render.capture into the project)",
@@ -226,7 +225,6 @@ void addRegressTests(std::vector<TestDef>& out) {
             .expect("the fixture's assets/models/e2e-grass.glb is listed under This project")
             .tag("smoke")
             .tag("regress")
-            .knownDefect("ui/114-open-grant")
             .step("project", needProject, 20.0)
             .step("go to Inspect", [](Driver& d) { return goToWorkspace(d, "Inspect", "inspect"); })
             .step("show the Assets panel",
@@ -264,7 +262,6 @@ void addRegressTests(std::vector<TestDef>& out) {
             .tag("smoke")
             .tag("regress")
             .tag("last")
-            .knownDefect("ui/114-open-grant")
             .step("Home, and a project elsewhere",
                   [](Driver& d) {
                       if (d.projectOpen()) {
