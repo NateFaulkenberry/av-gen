@@ -96,6 +96,11 @@ void ImGuiLayer::processEvent(const SDL_Event& event) { ImGui_ImplSDL3_ProcessEv
 void ImGuiLayer::newFrame() {
     ImGui_ImplWGPU_NewFrame();
     ImGui_ImplSDL3_NewFrame();
+    // ADR-2691: the Studio E2E suite's pointer, after the backend's own (which reads the OS cursor while the window is
+    // focused), so the scripted position is the one this frame uses.
+    if (afterBackendFrame) {
+        afterBackendFrame();
+    }
     ImGui::NewFrame();
 }
 

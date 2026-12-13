@@ -167,6 +167,10 @@ struct AppOptions {
     std::string uiScript;
     // --demo-out <dir> (ADR-2520): where `--ui-script c2demo|journey` writes its captures and summary (AVGEN_DEMO_OUT wins).
     std::optional<std::filesystem::path> demoOut;
+    // ADR-2690: `--e2e <filter>` runs the Studio E2E suite (app/e2e/studio_e2e.hpp); `--e2e-out <dir>` is where its report,
+    // captures and scratch projects go.
+    std::string e2eFilter;
+    std::optional<std::filesystem::path> e2eOut;
     // --ui-ab <arm>[:<arm>...]: the same idea as `--ab` (ADR-113), for the main thread's frame.
     // Each arm is a `--ui-script` spec, and the run cycles through them in blocks *inside this one
     // process*, so the columns of the report were measured against each other rather than against
@@ -432,6 +436,9 @@ Result<AppOptions> parseArgs(int argc, char** argv);
 std::string usageText();
 
 class DemoDriver;
+namespace e2e {
+class Driver;
+}
 
 class Application {
 public:
@@ -856,6 +863,11 @@ private:
     bool demoQuit_ = false; // the demo finished: leave the frame loop (no close prompt; the project is the run's)
     // A capture the demo asked for (`--capture-ui`'s path, any frame); empty when none is due.
     std::optional<std::filesystem::path> demoCapture_;
+    // ADR-2690: the Studio E2E suite (`--e2e`), a friend for the same reason the demo is: it reads what the workspaces
+    // read and feeds input through `handleInputEvent`.
+    friend class e2e::Driver;
+    void bindE2eArm();
+    std::unique_ptr<e2e::Driver> e2e_;
     // Installs the test build's fake `claude` playing `--ai-script` on the control plane. False (logged) when it cannot.
     bool installScriptedClaude();
     // ADR-2446: the frame-time probe. `AVGEN_FRAME_TIME_PROBE=<label>[:<samples>]` records the host's frame interval after a

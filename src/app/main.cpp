@@ -1,3 +1,4 @@
+#include "app/e2e/studio_e2e.hpp"
 #include "api/attach_endpoint.hpp"
 #include "api/describe.hpp"
 #include "api/engine_host.hpp"
@@ -93,6 +94,16 @@ int main(int argc, char** argv) {
     // ADR-1051: the spatial validator has its own arguments and needs no window, GPU or engine.
     if (argc > 1 && std::string(argv[1]) == "--validate-space") {
         return avgen::app::runSpaceValidateCommand(argc, argv);
+    }
+    // ADR-2693: the Studio E2E suite's list and its report merge need no window, GPU or engine.
+    if (argc > 1 && std::string(argv[1]) == "--e2e-list") {
+        return avgen::app::e2e::runListCommand();
+    }
+    if (argc > 3 && std::string(argv[1]) == "--e2e-count") {
+        return avgen::app::e2e::runCountCommand(argv[2], argv[3]);
+    }
+    if (argc > 2 && std::string(argv[1]) == "--e2e-merge") {
+        return avgen::app::e2e::runMergeCommand(argv[2]);
     }
     // ADR-1053: the jump trace plays a project offline (no window, no GPU) and reports transforms that step.
     if (argc > 1 && std::string(argv[1]) == "--trace-jumps") {

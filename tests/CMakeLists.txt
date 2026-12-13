@@ -189,6 +189,7 @@ target_sources(avgen_tests PRIVATE
     # ADR-2277..2279 (A2): the Create workspace's journal and its ImGui-free model.
     "${CMAKE_SOURCE_DIR}/src/app/workspace_journal.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/demo_run.cpp" # ADR-2520: the acceptance demos' step bookkeeping
+    "${CMAKE_SOURCE_DIR}/src/ui/e2e/e2e_logic.cpp" # ADR-2690: the Studio E2E suite's matching, layout checks, report
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/create_logic.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/change_set_logic.cpp"
     # ADR-2360 (C0.3): the Create frame's thread, results and Claude Code seam; the kit's image cache; the usage meter.

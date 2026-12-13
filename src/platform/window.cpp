@@ -417,6 +417,10 @@ void Window::openFileDialog(DialogKind kind, std::function<void(std::string)> on
                                           : kind == DialogKind::Scene ? sceneFilters
                                           : kind == DialogKind::Environment ? envFilters
                                           : kind == DialogKind::Shader ? shaderFilters : anyFilters;
+    if (scriptedDialog) {
+        answerScripted("open");
+        return;
+    }
     SDL_ShowOpenFileDialog(dialogCallback, &dialogState(), window_, filters, 2, nullptr, false);
 }
 
@@ -445,6 +449,10 @@ void Window::saveFileDialog(SaveKind kind, std::function<void(std::string)> onCh
         filters = exrFilters;
         count = 1;
     }
+    if (scriptedDialog) {
+        answerScripted("save");
+        return;
+    }
     SDL_ShowSaveFileDialog(dialogCallback, &dialogState(), window_, filters, count, nullptr);
 }
 
@@ -454,7 +462,17 @@ void Window::chooseFolderDialog(std::function<void(std::string)> onChosen, const
         return;
     }
     pendingDialog_ = std::move(onChosen);
+    if (scriptedDialog) {
+        answerScripted("folder");
+        return;
+    }
     SDL_ShowOpenFolderDialog(dialogCallback, &dialogState(), window_, startIn.empty() ? nullptr : startIn.c_str(), false);
+}
+
+void Window::answerScripted(const char* what) {
+    const std::string chosen = scriptedDialog(what);
+    const char* list[2] = {chosen.c_str(), nullptr};
+    dialogCallback(&dialogState(), chosen.empty() ? nullptr : list, 0);
 }
 
 } // namespace avgen::platform

@@ -5,6 +5,7 @@
 #include "audio/synthetic_capture.hpp"
 #include "app/application.hpp"
 #include "app/demo_driver.hpp" // ADR-2520: ~Application destroys the demo driver
+#include "app/e2e/studio_e2e.hpp" // ADR-2690: and the E2E driver
 #include "ai/studio_plugin.hpp"
 #include "app/offline_render.hpp"
 #include "api/version.hpp"
@@ -316,6 +317,9 @@ std::string usageText() {
            "                      from Home); each logs one PASS/FAIL/SKIP line per step, captures\n"
            "                      each step, and exits non-zero on a failure (tools/demo/run-demo.sh)\n"
            "  --demo-out <dir>    where c2demo/journey write captures and the summary (AVGEN_DEMO_OUT)\n"
+           "  --e2e <filter>      run the Studio E2E suite: all, smoke, a category, a test id or a tag\n"
+           "                      (comma list); tools/studio-e2e/run.sh is the way to run it\n"
+           "  --e2e-out <dir>     where --e2e writes report.md, report.json, captures and scratch\n"
            "  --ui-ab <a>:<b>..   interleave those --ui-script arms in blocks inside ONE process and\n"
            "                      report each arm's frame distribution side by side. The only honest\n"
            "                      way to compare two interactions on a machine other agents share\n"
@@ -1117,6 +1121,17 @@ Result<AppOptions> parseArgsImpl(int argc, char** argv) {
             if (!v) return std::unexpected(v.error());
             options.demoOut = *v;
             ++i;
+        } else if (arg == "--e2e") {
+            auto v = need(i, "--e2e");
+            if (!v) return std::unexpected(v.error());
+            options.e2eFilter = *v;
+            options.uiScript = "e2e";
+            ++i;
+        } else if (arg == "--e2e-out") {
+            auto v = need(i, "--e2e-out");
+            if (!v) return std::unexpected(v.error());
+            options.e2eOut = std::filesystem::path(*v);
+            ++i;
         } else if (arg == "--ui-ab") {
             auto v = need(i, "--ui-ab");
             if (!v) return std::unexpected(v.error());
@@ -1485,6 +1500,7 @@ Application::~Application() {
     // The control plane goes first of all: it cancels the running task and waits for it, and both
     // the panel (a raw pointer) and the engine (a reference) outlive it only if it goes now.
     saveMidiRig(true); // ADR-1705: an edit made in the last second
+    e2e_.reset();      // ADR-2690: it holds hooks on the window and the ImGui layer
     // ADR-2268: the operator's client first (its runner thread is joined; a call still queued is withdrawn), then its
     // session (an open gesture is rolled back while the host queue still runs), all before the control plane.
     setup_.reset();   // ADR-2426
@@ -1877,7 +1893,8 @@ void Application::initStudioShell() {
     // Work that has no project file but is real: a command-line audio, scene or ui-script run, or a start in Advanced.
     // ADR-2520: the journey demo starts at Home, as a person does.
     const auto demoArms = parseUiScript(options_.uiScript);
-    const bool journey = demoArms && has(*demoArms, UiScriptArm::Journey);
+    // ADR-2690: so does the E2E suite (its startup tests are about Home).
+    const bool journey = demoArms && (has(*demoArms, UiScriptArm::Journey) || has(*demoArms, UiScriptArm::E2E));
     if (!options_.project &&
         (options_.audio || options_.scene || (!options_.uiScript.empty() && !journey) || start == "advanced")) {
         store_->setScratch(true);
@@ -6514,6 +6531,15 @@ namespace {
 } // namespace
 
 void Application::handleInputEvent(const SDL_Event& event) {
+            // ADR-2691: while the E2E suite runs, the physical mouse and keyboard do not reach Studio (the owner may be
+            // using the machine); only the suite's own events, fed through here, do.
+            if (e2e_ != nullptr && !e2e_->injecting() &&
+                (event.type == SDL_EVENT_MOUSE_MOTION || event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+                 event.type == SDL_EVENT_MOUSE_BUTTON_UP || event.type == SDL_EVENT_MOUSE_WHEEL ||
+                 event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP ||
+                 event.type == SDL_EVENT_TEXT_INPUT || event.type == SDL_EVENT_TEXT_EDITING)) {
+                return;
+            }
             if (uiSelfTestEvents_) {
                 uiEventTypes_[event.type] += 1;
             }
@@ -7344,7 +7370,8 @@ Result<void> Application::directCameraFromTrack() {
 
 int Application::run() {
     const auto arms = parseUiScript(options_.uiScript);
-    const bool demoArm = arms && (has(*arms, UiScriptArm::C2Demo) || has(*arms, UiScriptArm::Journey));
+    const bool demoArm = arms && (has(*arms, UiScriptArm::C2Demo) || has(*arms, UiScriptArm::Journey) ||
+                                  has(*arms, UiScriptArm::E2E));
     if (demoArm && options_.aiScript) {
         // ADR-2520: the acceptance demos type their own requests into Create; the script only stands in for the model.
         if (!installScriptedClaude()) {
@@ -7513,6 +7540,7 @@ int Application::runLive() {
         bindGestureArm();
         bindGoLiveArm();
         bindDemoArm(); // ADR-2520
+        bindE2eArm();  // ADR-2690
     }
     if (uiScript_.active()) {
         log::info("ui-script: '{}' driving the editor", options_.uiScript);

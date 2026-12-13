@@ -1334,6 +1334,46 @@ touches the app, the project load, MIDI or the renderer's lifecycle. About a min
 file), window resizing, device loss, and whether any picture is right (non-black is not correct). Its first run found
 the stale-timeline warning on a project switch (fixed in the same pass).
 
+## Studio E2E (`tools/studio-e2e/run.sh`)
+
+Scripted input that uses AV Gen Studio as a person does and checks what each interaction actually did (ADR-2690..2694).
+It needs the Mac's GPU and a window, so it is not a hosted-CI job. The script takes the GPU lock itself, once, for the
+whole run.
+
+```sh
+tools/studio-e2e/run.sh                  # the full suite
+tools/studio-e2e/run.sh smoke            # the smoke tests
+tools/studio-e2e/run.sh dialogs          # one category; or a comma list of categories, test ids and tags
+tools/studio-e2e/run.sh regress          # the owner's hand-found defects
+tools/studio-e2e/run.sh visual           # screenshots against the local baselines
+tools/studio-e2e/run.sh visual --accept  # take this run's screenshots as the baselines (never automatic)
+tools/studio-e2e/run.sh list             # every test, its category and tags
+```
+
+Categories: startup, nav, buttons, dropdowns, menus, dialogs, overlays, inputs, layout, project, scene, assets,
+inspector, render, edge, regress, inventory. Tags: smoke, home, regress, visual, edge.
+
+- **Read `report.md`** in the output folder (default `build/release/studio-e2e/<timestamp>/`). It opens with the
+  totals, then every failure: screen, component, expected, actual, the failed step, the reproduction steps, a
+  `FAIL-<id>.png` and the warn/error log lines. Then timings (outliers over budget) and the controls tested or not,
+  with the reason.
+- **Exit 0 means nothing failed.** A test marked `knownDefect("<branch>")` (a fix in flight elsewhere) reports
+  EXPECTED FAIL and does not fail the run. When it starts passing it reports UNEXPECTED PASS, which does fail the
+  run: take the mark off.
+- **Isolation.** Each Studio gets a scratch HOME, `AVGEN_PREFS_DIR`, TMPDIR and projects under the output folder, the
+  fake `claude` (`--ai-script tests/data/studio/e2e.ai-script.json`), and the OS dialogs answered by the test. The
+  physical mouse and keyboard are ignored while it runs. It never presses Go Live or opens an output.
+- **Two processes.** One starts at Home (tests tagged `home`). One opens a disposable copy of the Audio Response Lab
+  example, plus a CC0 model in its `assets/`.
+- **Writing a test** (`src/app/e2e/tests_*.cpp`). Find controls by window and words (`in(kNewProject, "Create")`),
+  never coordinates. Act with `click`, `type`, `key`, `drag`. Then check state: the store, `callTool(...)`, files.
+  Every click checks that the pointer really hovers its target. A test must end with nothing open. A defect found by
+  hand gets a `regress` test in the change that fixes it.
+- **Driving one by hand:** `avgen --e2e <filter> --e2e-out DIR [--project P]`, inside `tools/gpu-lock.sh`, with a
+  scratch `HOME` and `AVGEN_PREFS_DIR`. `run.sh` does all of that.
+- **Not covered:** the OS file panels themselves (their answer is scripted), real output devices, Claude's real
+  account, multi-monitor, drag-and-drop from Finder.
+
 ## The scratchpad is shared by every agent in a session
 
 **"Session-specific" does not mean "yours alone."** Every agent spawned by a session inherits the
