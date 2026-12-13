@@ -681,7 +681,7 @@ void Simulation::update(wgpu::CommandEncoder& encoder, const scene::Scene& scene
         }
         if (any) {
             wgpu::CommandBuffer commands = pre.Finish();
-            queue.Submit(1, &commands);
+            im.context.submit(commands);
         }
     }
 
@@ -881,7 +881,7 @@ void Simulation::update(wgpu::CommandEncoder& encoder, const scene::Scene& scene
             wgpu::CommandEncoder ahead = im.context.device().CreateCommandEncoder();
             encodeSteps(ahead, w, chunk, first, "simulate-catch-up", nullptr);
             wgpu::CommandBuffer commands = ahead.Finish();
-            queue.Submit(1, &commands);
+            im.context.submit(commands);
             // Wait for each chunk before queueing the next. Measured: a fresh `--render` of the Mycelium
             // regression scene at 32 s queued ~6 s of catch-up GPU work in eight chunks with no sync, and
             // the frame came back EMPTY -- every pixel 0, "GPU errors: 0", device not lost -- where 28 s

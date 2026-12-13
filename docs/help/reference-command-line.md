@@ -191,6 +191,8 @@ not be created.
 | `AVGEN_PERFORM_PREVIEW_OFF` | measurement only: Perform does not refresh its output preview, so the same run gives the frame interval without it (ADR-2424) |
 | `AVGEN_FRAME_TIME_PROBE` | measurement only: `<label>[:<frames>]` (default 1200). After 600 settling frames, log the frame interval's p50, p99, max and the frames longer than one and a half vsyncs, once (ADR-2446) |
 | `AVGEN_FRAME_TIME_GOLIVE` | measurement only: with the probe, turn performance mode on and enter Perform first, so the run is measured with a show running (ADR-2446) |
+| `AVGEN_TIMELINE_SPANS` | any value: every cloud pass also writes its own start timestamp, so the time between two cloud passes (shown as `clouds.gap`) is told apart from what a pass took (ADR-2641); other passes are unchanged |
+| `AVGEN_PASS_DUMP` | any value: an offline render prints one `[passes] frame N total ms | label ms | ...` line to standard error for every frame whose GPU timeline has landed (ADR-2641) |
 | `AVGEN_TIMELINE_RAW` | dump raw GPU timestamps to standard error |
 | `AVGEN_VOLUMETRIC_REPEAT` | diagnostic only: encode volumetric lighting's inject and integrate passes n times a frame (1..64, identical pixels) to measure their cost by amplification; ignored, with a warning, at the Offline tier (ADR-2210) |
 | `AVGEN_FRAME_COUNTERS` | log the submission split every thirtieth frame |
@@ -208,6 +210,7 @@ not be created.
 | `AVGEN_DAWN_TOGGLES` | `a,b`: enable Dawn device toggles (investigation only; `dump_shaders` with `--log debug` dumps MSL) |
 | `AVGEN_PIPELINE_TIMING` | log every pipeline's creation time |
 | `AVGEN_FRAME_INPUT_HASH` | a path: write one JSON line per rendered frame with a hash of every buffer the renderer uploaded, per upload site, so two renders that differ can be compared input by input; costs nothing when unset |
+| `AVGEN_SUBMIT_WAIT` | any value: wait for the queue to drain after every command-buffer submission the renderer makes (the debug arm of ADR-2640, for telling a missing dependency between two submissions from a CPU-side cause); unset, a submission is exactly `Queue::Submit` |
 | `AVGEN_TEXTURE_SHARING` | `off`: every asset uploads its own copy of each image it references, as before ADR-2110 (the measurement arm); by default an image file is one texture however many assets reference it |
 | `AVGEN_PIPELINE_CACHE` | `off` (or `0`): run without the persistent pipeline cache; `<dir>`: keep it there instead of `~/Library/Caches/avgen/pipeline-cache` (ADR-1811). Startup only: it never changes a frame |
 | `AVGEN_SHADOW_STATS` | log the shadow views every thirtieth frame |

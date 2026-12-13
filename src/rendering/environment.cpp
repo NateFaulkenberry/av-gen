@@ -218,7 +218,7 @@ Result<void> EnvironmentProcessor::ensureBrdf(const EnvironmentSettings& setting
     u.sampleCount = settings.brdfSamples;
     runPass(encoder, brdfPipeline_, brdf_.view, makeBindGroup(nullptr, nullptr), u, 0);
     wgpu::CommandBuffer commands = encoder.Finish();
-    context_.queue().Submit(1, &commands);
+    context_.submit(commands);
     return {};
 }
 
@@ -259,7 +259,7 @@ void EnvironmentProcessor::runBlocking(SkyJob& job) {
     for (; job.next < job.passes.size(); ++job.next) {
         if (slot >= kUniformSlots) {
             wgpu::CommandBuffer commands = encoder.Finish();
-            context_.queue().Submit(1, &commands);
+            context_.submit(commands);
             context_.waitForQueue();
             encoder = context_.device().CreateCommandEncoder();
             slot = 0;
@@ -267,7 +267,7 @@ void EnvironmentProcessor::runBlocking(SkyJob& job) {
         encodePass(encoder, job.passes[job.next], slot++);
     }
     wgpu::CommandBuffer commands = encoder.Finish();
-    context_.queue().Submit(1, &commands);
+    context_.submit(commands);
     context_.waitForQueue();
 }
 
@@ -358,7 +358,7 @@ Result<IblResources> EnvironmentProcessor::process(const scene::TextureData& equ
         for (std::uint32_t face = 0; face < 6; ++face) {
             if (slot >= kUniformSlots) {
                 wgpu::CommandBuffer commands = encoder.Finish();
-                context_.queue().Submit(1, &commands);
+                context_.submit(commands);
                 context_.waitForQueue();
                 encoder = context_.device().CreateCommandEncoder();
                 slot = 0;
@@ -372,7 +372,7 @@ Result<IblResources> EnvironmentProcessor::process(const scene::TextureData& equ
     }
     {
         wgpu::CommandBuffer commands = encoder.Finish();
-        context_.queue().Submit(1, &commands);
+        context_.submit(commands);
         context_.waitForQueue();
     }
 
@@ -485,7 +485,7 @@ bool EnvironmentProcessor::advanceSky(SkyJob& job, double budget) {
             // No wait: the uniform writes for the next batch are ordered after this submission on
             // the queue timeline, so the passes already submitted read the values they were given.
             wgpu::CommandBuffer commands = encoder.Finish();
-            context_.queue().Submit(1, &commands);
+            context_.submit(commands);
             encoder = context_.device().CreateCommandEncoder();
             slot = 0;
         }
@@ -494,7 +494,7 @@ bool EnvironmentProcessor::advanceSky(SkyJob& job, double budget) {
         ++job.next;
     }
     wgpu::CommandBuffer commands = encoder.Finish();
-    context_.queue().Submit(1, &commands);
+    context_.submit(commands);
     if (job.next < job.passes.size()) {
         return false;
     }

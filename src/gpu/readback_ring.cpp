@@ -100,7 +100,7 @@ Result<void> ReadbackRing::record(std::size_t index, wgpu::CommandEncoder& encod
     // ADR-2131: in the frame's own command buffer, after its passes -- the token lands only if the GPU ran them
     slot.stamp = context_.encodeExecutionStamp(encoder, slot.buffer, size);
     wgpu::CommandBuffer commands = encoder.Finish();
-    context_.queue().Submit(1, &commands);
+    context_.submit(commands);
 
     // The map may only start once the copy is submitted; the callback fires from processEvents()
     // or a WaitAny, both on this thread, so the slot needs no synchronisation.

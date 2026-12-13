@@ -389,6 +389,14 @@ void Context::reportNotExecuted(std::string_view what) {
     log::error("[gpu] {}", lastError_);
 }
 
+void Context::submit(wgpu::CommandBuffer& commands) {
+    static const bool waitEach = std::getenv("AVGEN_SUBMIT_WAIT") != nullptr;
+    queue_.Submit(1, &commands);
+    if (waitEach) {
+        waitForQueue();
+    }
+}
+
 void Context::waitForQueue() {
     auto future = queue_.OnSubmittedWorkDone(wgpu::CallbackMode::WaitAnyOnly,
                                              [](wgpu::QueueWorkDoneStatus, wgpu::StringView) {});

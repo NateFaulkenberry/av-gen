@@ -142,6 +142,7 @@ private:
     wgpu::QuerySet querySet_;
     // Stable storage: a pass descriptor holds the pointer until BeginRenderPass reads it.
     std::array<wgpu::PassTimestampWrites, kMaxMarks> writes_{};
+    std::array<wgpu::PassTimestampWrites, kMaxMarks> spanWrites_{}; // ADR-2641: start and end of one pass
     std::array<std::string, kMaxMarks> labels_{};
     std::array<Slot, kSlots> slots_{};
     std::uint32_t count_ = 0;

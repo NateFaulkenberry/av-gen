@@ -3385,7 +3385,7 @@ void SceneRenderer::splitSubmission(wgpu::CommandEncoder& encoder, const char* e
     // submit, so submit-to-drain is that buffer's own time). Diagnostic only; it adds a wait per split.
     static const bool timing = std::getenv("AVGEN_SEGMENT_TIMING") != nullptr;
     const auto mark = std::chrono::steady_clock::now();
-    context_.queue().Submit(1, &commands);
+    context_.submit(commands);
     if (timing) {
         context_.waitForQueue();
         std::fprintf(stderr, "[segment] %s %.1f ms\n", endedSegment,
@@ -6521,7 +6521,7 @@ Result<wgpu::Texture> SceneRenderer::renderSubmitted(const scene::Scene& scene, 
     wgpu::CommandBuffer commands = encoder.Finish();
     stats_.cpu.finishMs = elapsed(mark);
     mark = std::chrono::steady_clock::now();
-    context_.queue().Submit(1, &commands);
+    context_.submit(commands);
     stats_.cpu.submitMs = elapsed(mark);
     collectFrameTimings();
     mark = std::chrono::steady_clock::now();

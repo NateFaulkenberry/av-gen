@@ -965,7 +965,7 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
         }
         const auto mark = std::chrono::steady_clock::now();
         wgpu::CommandBuffer done = f.encoder->Finish();
-        context_->queue().Submit(1, &done);
+        context_->submit(done);
         context_->waitForQueue();
         std::fprintf(stderr, "[segment]   %s %.1f ms\n", label,
                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - mark).count());
@@ -989,7 +989,7 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
         for (std::uint32_t b = 0; b < bands; ++b) {
             if (b > 0) {
                 wgpu::CommandBuffer done = f.encoder->Finish();
-                context_->queue().Submit(1, &done);
+                context_->submit(done);
                 context_->waitForQueue();
                 *f.encoder = device.CreateCommandEncoder(); // the caller's encoder: the frame goes on in this one
             }

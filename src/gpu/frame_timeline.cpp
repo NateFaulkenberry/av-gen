@@ -85,6 +85,24 @@ const wgpu::PassTimestampWrites* FrameTimeline::mark(std::string_view label, Pas
     }
     // The first mark claims slot 0 for the frame origin as well as slot 1 for its own end.
     const std::uint32_t index = count_ == 0 ? 1u : count_;
+    // AVGEN_TIMELINE_SPANS (ADR-2641): every later pass also writes its own start, in the slot before its end, so the time
+    // between two passes (queue idle, a submission gap) is told apart from what a pass itself took.
+    static const bool spans = std::getenv("AVGEN_TIMELINE_SPANS") != nullptr;
+    // Only the cloud passes: a Neon Dreams frame marks more than sixty particle passes, and doubling those fills the 128 slots
+    // before the clouds are reached.
+    if (spans && index > 1 && label.substr(0, 6) == "clouds") {
+        if (index + 1 >= kMaxMarks) {
+            ++overflow_;
+            return nullptr;
+        }
+        labels_[index].assign(std::string(label) + ".gap");
+        labels_[index + 1].assign(label);
+        count_ = index + 2;
+        spanWrites_[index + 1].querySet = querySet_;
+        spanWrites_[index + 1].beginningOfPassWriteIndex = index;
+        spanWrites_[index + 1].endOfPassWriteIndex = index + 1;
+        return &spanWrites_[index + 1];
+    }
     if (index >= kMaxMarks) {
         ++overflow_;
         return nullptr;

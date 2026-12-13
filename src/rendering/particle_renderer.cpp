@@ -903,7 +903,7 @@ void ParticleRenderer::runWarmUp(const scene::Scene& scene, const FrameTime& tim
         wgpu::CommandEncoder encoder = context_.device().CreateCommandEncoder();
         update(encoder, scene, warm, view, proj, fields, splines);
         wgpu::CommandBuffer commands = encoder.Finish();
-        context_.queue().Submit(1, &commands);
+        context_.submit(commands);
     }
     warming_ = false;
     stats_ = savedStats;
@@ -1577,7 +1577,7 @@ Result<std::vector<float>> ParticleRenderer::readVolumeR(const wgpu::Texture& te
     const wgpu::Extent3D extent{res, res, res};
     encoder.CopyTextureToBuffer(&src, &dst, &extent);
     wgpu::CommandBuffer commands = encoder.Finish();
-    context_.queue().Submit(1, &commands);
+    context_.submit(commands);
     auto bytes = gpu::readBuffer(context_, staging, 0, total);
     if (!bytes) {
         return std::unexpected(bytes.error());
