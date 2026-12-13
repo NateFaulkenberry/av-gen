@@ -9,6 +9,8 @@
 #include "ui/kit/icons.hpp"
 #include "ui/kit/layout.hpp"
 #include "ui/kit/widgets.hpp"
+
+#include <cstdarg>
 #include "ui/shell/account_menu_logic.hpp"
 #include "ui/theme.hpp"
 
@@ -48,6 +50,17 @@ void sectionHeading(const char* title, const char* detail = nullptr) {
 
 // An explanatory line: muted (readable), not the disabled grey, and wrapped.
 void hint(const char* text) { kit::muted(text, true); }
+
+// A row's explanation: muted, wrapped, under its control (the label and value are the row's strong text).
+void mutedWrapped(const char* fmt, ...) IM_FMTARGS(1);
+void mutedWrapped(const char* fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(palette().textMuted));
+    ImGui::TextWrappedV(fmt, args);
+    ImGui::PopStyleColor();
+    va_end(args);
+}
 
 void propertyLabel(const char* label, const char* detail = nullptr) {
     ImGui::AlignTextToFramePadding();
@@ -134,7 +147,7 @@ void SettingsPanel::drawGeneral() {
         hint("Create leaves the workspace bar, and new projects open in Edit.");
     }
     sectionHeading("Workspace", "Editor layout");
-    ImGui::TextWrapped(
+    mutedWrapped(
         "Panel layout is stored separately and restored automatically. Use View > Restore Default "
         "Layout to put the panels back.");
 }
@@ -157,7 +170,7 @@ void SettingsPanel::drawRendering() {
             onChanged();
         }
     }
-    ImGui::TextWrapped(
+    mutedWrapped(
         "The world is rendered at this fraction of the viewport's pixels and shown stretched to "
         "fill it. Below 1.0 trades sharpness for frame rate, which on a high-density display is "
         "often the better trade.");
@@ -182,7 +195,7 @@ void SettingsPanel::drawRendering() {
                 onChanged();
             }
         }
-        ImGui::TextWrapped(
+        mutedWrapped(
             "When the GPU cannot hold the target, Auto lowers the live picture step by step -- resolution, "
             "then the fog's detail, motion blur, depth of field and shadow detail, in the order the project "
             "asks for -- and raises it again once the frame has fitted comfortably for a couple of seconds. "
@@ -207,7 +220,7 @@ void SettingsPanel::drawRendering() {
         }
         {
             const app::LiveBudget b = app::liveBudget(settings->liveTargetFps);
-            ImGui::TextWrapped("A %.1f ms frame; the GPU is given %.1f ms of it (12%% is kept for the interface and "
+            mutedWrapped("A %.1f ms frame; the GPU is given %.1f ms of it (12%% is kept for the interface and "
                                "the projector). The display's refresh rate does not set this.",
                                b.targetFrameMs, b.qualityBudgetMs);
         }
@@ -229,7 +242,7 @@ void SettingsPanel::drawRendering() {
             }
             ImGui::EndCombo();
         }
-        ImGui::TextWrapped(
+        mutedWrapped(
             "Below about 0.7x, thin geometry -- rings, wires, tubes a few pixels wide -- breaks up "
             "into dots, and no antialiasing can put it back. Raise this when edges matter more than "
             "frame rate; the lower levels then keep their other reductions at this scale.");
@@ -248,7 +261,7 @@ void SettingsPanel::drawRendering() {
                 onChanged();
             }
         }
-        ImGui::TextWrapped(
+        mutedWrapped(
             "FXAA smooths stair-stepped edges in the viewport for under half a millisecond; a scene "
             "that asks for more antialiasing still gets more. It cannot restore geometry thinner "
             "than a pixel. Offline renders are unaffected: they use the project's own settings and "
@@ -268,7 +281,7 @@ void SettingsPanel::drawRendering() {
                 onChanged();
             }
         }
-        ImGui::TextWrapped(
+        mutedWrapped(
             "While an offline render or a path trace is running, stop drawing the world into the "
             "canvas. The interface, the progress and Cancel keep working; what you see in the "
             "canvas is the last frame before the render started. Turn it off to keep working "
