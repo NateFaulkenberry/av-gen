@@ -11,6 +11,7 @@
 #include "ui/kit/icons.hpp"
 #include "ui/kit/image_cache.hpp"
 #include "ui/kit/tokens.hpp"
+#include "ui/kit/text_flow.hpp"
 #include "ui/kit/widgets.hpp"
 #include "ui/session/session_client.hpp"
 #include "ui/session/tool_ids.gen.hpp"
@@ -35,7 +36,6 @@ constexpr const char* kThreadWindow = "Conversation###create.thread";
 constexpr const char* kResultsWindow = "Results###create.results";
 constexpr const char* kDetailsWindow = "Details###create.details";
 
-constexpr float kRowSpacing = 10.0f;
 constexpr float kAvatar = 22.0f;
 
 const char* glyphFor(IterationStatus s) {
@@ -176,160 +176,39 @@ bool beginRegion(const char* name, ImGuiWindowFlags extra = 0) {
     return ImGui::Begin(name, nullptr, ImGuiWindowFlags_NoCollapse | extra);
 }
 
-// Spans laid out word by word inside `width` from the cursor: the orchestrator's text with its code spans in the
-// mono face and its strong spans in the strong face. Advances the cursor past it.
-void flowSpans(const std::vector<TextSpan>& spans, float width, ImU32 colour) {
-    const Palette& p = palette();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImVec2 start = ImGui::GetCursorScreenPos();
-    const float lineH = ImGui::GetTextLineHeight();
-    const float lineStep = lineH + 2.0f;
-    float x = 0.0f;
-    float y = 0.0f;
-    for (const TextSpan& span : spans) {
-        std::unique_ptr<kit::MonoScope> mono;
-        std::unique_ptr<kit::StrongScope> strong;
-        if (span.code) {
-            mono = std::make_unique<kit::MonoScope>();
-        } else if (span.strong) {
-            strong = std::make_unique<kit::StrongScope>();
-        }
-        std::string_view rest = span.text;
-        while (!rest.empty()) {
-            // One word and the spaces after it.
-            std::size_t end = 0;
-            while (end < rest.size() && rest[end] != ' ') {
-                ++end;
-            }
-            std::size_t spaces = end;
-            while (spaces < rest.size() && rest[spaces] == ' ') {
-                ++spaces;
-            }
-            const std::string word(rest.substr(0, end));
-            const std::string gap(rest.substr(end, spaces - end));
-            rest.remove_prefix(spaces);
-            const float w = ImGui::CalcTextSize(word.c_str()).x;
-            if (x > 0.0f && x + w > width) {
-                x = 0.0f;
-                y += lineStep;
-            }
-            const ImVec2 at(start.x + x, start.y + y);
-            if (span.code && !word.empty()) {
-                dl->AddRectFilled(ImVec2(at.x - 2.0f, at.y - 1.0f), ImVec2(at.x + w + 2.0f, at.y + lineH + 1.0f),
-                                  p.raised, 3.0f);
-            }
-            dl->AddText(at, span.code ? p.text : colour, word.c_str());
-            x += w + ImGui::CalcTextSize(gap.c_str()).x;
-        }
-    }
-    ImGui::SetCursorScreenPos(start);
-    ImGui::Dummy(ImVec2(width, y + lineH));
-}
-
-// Text that looks like plain text and behaves like text in any chat window: a frameless, transparent, read-only
-// multiline field sized to its wrapped height, so a drag selects, a double-click picks a word, Cmd+A takes the whole
-// message and Cmd+C copies. The field has no scrollbar and exactly fits its text, so the mouse wheel falls through
-// to the thread. `id` must be stable per piece of text (the row key plus a part index): the selection lives in it.
+// Text that reads as text and selects like it (ADR-2665): drag, double-click a word, triple-click a block, Cmd+A over
+// it, Cmd+C, and Copy / Select All on a right-click. `id` must be stable per piece of text. `whole` is what Copy takes
+// with nothing selected when several pieces make one message.
 void selectableText(const std::string& id, std::string_view text, float width, ImU32 colour,
                     const std::string* whole = nullptr) {
     if (text.empty()) {
         return;
     }
-    const std::string buf(text);
-    const float lineH = ImGui::GetTextLineHeight();
-    const float h = std::max(lineH, ImGui::CalcTextSize(buf.c_str(), nullptr, false, std::max(10.0f, width - 1.0f)).y) + 2.0f;
-    ImGui::PushStyleColor(ImGuiCol_FrameBg, 0);
-    ImGui::PushStyleColor(ImGuiCol_Border, 0);
-    ImGui::PushStyleColor(ImGuiCol_Text, colour);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 0.0f);
-    ImGui::InputTextMultiline(("##sel" + id).c_str(), const_cast<char*>(buf.c_str()), buf.size() + 1,
-                              ImVec2(width, h), ImGuiInputTextFlags_ReadOnly | ImGuiInputTextFlags_WordWrap);
-    ImGui::PopStyleVar(3);
-    ImGui::PopStyleColor(3);
-    // The right-click menu: Copy (the selection, or the whole message when nothing is selected) and Select all.
-    // `whole` is the text of the entire message (several fields can make one message); null: this field's text.
-    static std::string selection; // captured at the click: opening the popup takes the field's focus
-    static ImGuiID selectAllId = 0;
-    const ImGuiID fieldId = ImGui::GetItemID();
-    if (selectAllId == fieldId) {
-        if (ImGuiInputTextState* state = ImGui::GetInputTextState(fieldId)) {
-            state->SelectAll();
-            selectAllId = 0;
-        }
-    }
-    const bool rightClicked = ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right);
-    ImGui::PushID(id.c_str());
-    if (rightClicked) {
-        selection.clear();
-        if (const ImGuiInputTextState* state = ImGui::GetInputTextState(fieldId); state && state->HasSelection()) {
-            const int a = std::min(state->GetSelectionStart(), state->GetSelectionEnd());
-            const int b = std::max(state->GetSelectionStart(), state->GetSelectionEnd());
-            if (a >= 0 && static_cast<std::size_t>(b) <= buf.size()) {
-                selection = buf.substr(static_cast<std::size_t>(a), static_cast<std::size_t>(b - a));
-            }
-        }
-        ImGui::OpenPopup("##msgmenu");
-    }
-    if (ImGui::BeginPopup("##msgmenu")) {
-        if (ImGui::MenuItem("Copy")) {
-            ImGui::SetClipboardText(!selection.empty() ? selection.c_str()
-                                    : whole != nullptr ? whole->c_str()
-                                                       : std::string(text).c_str());
-        }
-        if (ImGui::MenuItem("Select all")) {
-            ImGui::ActivateItemByID(fieldId);
-            selectAllId = fieldId;
-        }
-        ImGui::EndPopup();
-    }
-    ImGui::PopID();
+    kit::textFlow(id, std::string(text), width, colour, whole);
 }
 
-// The orchestrator's text: headings, lists and code, each block a selectable field (inline bold and `code` marks are
-// dropped from the text, so what is copied is what is read).
-void richText(const std::string& key, std::string_view text, float width, const std::string& whole) {
-    const Palette& p = palette();
-    bool first = true;
-    int index = 0;
+// The orchestrator's text as ONE flow: headings, lists, inline bold and `code`, and code blocks, so a drag selects
+// across the whole reply (the owner, 7 Dec: "only one line of a multi-line reply can be selected at a time").
+std::vector<kit::FlowBlock> flowBlocks(std::string_view text) {
+    std::vector<kit::FlowBlock> out;
     for (const TextBlock& b : parseBlocks(text)) {
-        if (!first) {
-            ImGui::Dummy(ImVec2(0.0f, 2.0f));
-        }
-        first = false;
-        const std::string id = key + "/" + std::to_string(index++);
-        const std::string plain = blockPlainText(b);
+        kit::FlowBlock f;
         switch (b.kind) {
-        case TextBlockKind::Paragraph: selectableText(id, plain, width, p.text, &whole); break;
-        case TextBlockKind::Heading: {
-            kit::StrongScope strong;
-            selectableText(id, plain, width, p.text, &whole);
-            break;
+        case TextBlockKind::Paragraph: f.kind = kit::FlowBlockKind::Paragraph; break;
+        case TextBlockKind::Heading: f.kind = kit::FlowBlockKind::Heading; break;
+        case TextBlockKind::Bullet: f.kind = kit::FlowBlockKind::Bullet; break;
+        case TextBlockKind::Code: f.kind = kit::FlowBlockKind::Code; break;
         }
-        case TextBlockKind::Bullet: {
-            const float indent = ImGui::CalcTextSize("\xe2\x80\xa2 ").x + 4.0f;
-            const ImVec2 at = ImGui::GetCursorScreenPos();
-            ImGui::GetWindowDrawList()->AddText(at, p.textMuted, "\xe2\x80\xa2");
-            ImGui::SetCursorScreenPos(ImVec2(at.x + indent, at.y));
-            selectableText(id, plain, std::max(20.0f, width - indent), p.text, &whole);
-            ImGui::SetCursorScreenPos(ImVec2(at.x, ImGui::GetCursorScreenPos().y));
-            break;
+        for (const TextSpan& sp : b.spans) {
+            f.spans.push_back({sp.text, sp.code, sp.strong});
         }
-        case TextBlockKind::Code: {
-            kit::MonoScope mono;
-            const ImVec2 at = ImGui::GetCursorScreenPos();
-            const std::string code = b.spans.empty() ? std::string{} : b.spans.front().text;
-            const ImVec2 size = ImGui::CalcTextSize(code.c_str(), nullptr, false, width - 12.0f);
-            ImGui::GetWindowDrawList()->AddRectFilled(at, ImVec2(at.x + width, at.y + size.y + 10.0f), p.raised, 3.0f);
-            ImGui::SetCursorScreenPos(ImVec2(at.x + 6.0f, at.y + 5.0f));
-            selectableText(id, code, width - 12.0f, p.text, &whole);
-            ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + size.y + 10.0f));
-            ImGui::Dummy(ImVec2(width, 0.0f));
-            break;
-        }
-        }
+        out.push_back(std::move(f));
     }
+    return out;
+}
+
+void richText(const std::string& key, std::string_view text, float width, const std::string& whole) {
+    kit::textFlow(key, flowBlocks(text), width, palette().text, &whole);
 }
 
 constexpr std::string_view kExamples[] = {
@@ -994,7 +873,7 @@ void CreateWorkspace::drawHeader(const LimitBanner& banner) {
     // Right: Approve and Reject only while a decision waits; Copy chat; Details. Stop is the composer's button while
     // an iteration runs (owner, 2026-12-07: the Send button becomes Stop, as in a chat app).
     const float pad = style.FramePadding.x * 2.0f;
-    float right = ImGui::CalcTextSize("Details").x + ImGui::CalcTextSize("Copy chat").x + pad * 2.0f +
+    float right = ImGui::CalcTextSize("Details").x + ImGui::CalcTextSize("Copy Chat").x + pad * 2.0f +
                   style.ItemSpacing.x * 2.0f;
     if (h.decision) {
         right += ImGui::CalcTextSize("Approve").x + ImGui::CalcTextSize("Reject").x + pad * 2.0f +
@@ -1013,11 +892,20 @@ void CreateWorkspace::drawHeader(const LimitBanner& banner) {
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal) && !line.empty()) {
         ImGui::SetTooltip("%s", line.c_str());
     }
-    ImGui::SameLine(std::max(ImGui::GetCursorPosX(), endX));
+    // R5 (polish audit): the first right-hand button goes to endX; the rest follow it. A plain SameLine() before the
+    // first one would put it straight after the activity text again.
+    ImGui::SameLine(std::max(ImGui::GetCursorPosX() + style.ItemSpacing.x, endX));
+    bool firstRight = true;
+    const auto nextRight = [&firstRight] {
+        if (!firstRight) {
+            ImGui::SameLine();
+        }
+        firstRight = false;
+    };
     if (h.decision && plane != nullptr) {
         const Iteration* it = model_.log().newest();
         const bool current = it != nullptr && it->task != nullptr && it->task == plane->currentTask();
-        ImGui::SameLine();
+        nextRight();
         ImGui::BeginDisabled(!current);
         if (ImGui::Button("Approve")) {
             status_ = plane->approveCurrentTask() ? "Approved and applied" : "Could not apply the plan";
@@ -1029,8 +917,8 @@ void CreateWorkspace::drawHeader(const LimitBanner& banner) {
         }
         ImGui::EndDisabled();
     }
-    ImGui::SameLine();
-    if (ImGui::Button("Copy chat")) {
+    nextRight();
+    if (ImGui::Button("Copy Chat")) {
         ThreadInputs in;
         in.log = &model_.log();
         in.waiting = &model_.waiting();
@@ -1042,7 +930,7 @@ void CreateWorkspace::drawHeader(const LimitBanner& banner) {
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
         ImGui::SetTooltip("Copy the whole conversation as plain text");
     }
-    ImGui::SameLine();
+    nextRight();
     {
         const bool on = detailsOpen_;
         if (on) {
@@ -1226,17 +1114,27 @@ void CreateWorkspace::drawThread(float height) {
         }
         h[i] = e.height;
     }
+    // Rhythm (polish audit R3): an iteration's header is a section gap below what came before and a group gap above its
+    // own rows, so it groups with the rows it heads; rows inside an iteration are a group gap apart. Each row's gap goes
+    // in front of it, so the virtual list sees one height per row.
+    std::vector<float> lead(rows.size(), 0.0f);
+    std::vector<float> span(rows.size(), 0.0f);
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        lead[i] = i == 0 ? 0.0f : rows[i].kind == ThreadRowKind::Section ? kit::metrics().gapSection : kit::metrics().gapGroup;
+        span[i] = lead[i] + h[i];
+    }
     const float base = ImGui::GetCursorPosY();
-    const RowWindow win = visibleRows(h, kRowSpacing, ImGui::GetScrollY() - base, ImGui::GetWindowHeight());
+    const RowWindow win = visibleRows(span, 0.0f, ImGui::GetScrollY() - base, ImGui::GetWindowHeight());
     float y = base + win.top;
     for (std::size_t i = win.first; i < win.last; ++i) {
-        ImGui::SetCursorPosY(y);
+        const float rowY = y + lead[i];
+        ImGui::SetCursorPosY(rowY);
         ImGui::PushID(rows[i].key.c_str());
         drawRow(rows[i], width);
         ImGui::PopID();
-        const float measured = std::max(1.0f, ImGui::GetCursorPosY() - y - ImGui::GetStyle().ItemSpacing.y);
+        const float measured = std::max(1.0f, ImGui::GetCursorPosY() - rowY - ImGui::GetStyle().ItemSpacing.y);
         heights_[rows[i].key] = Height{width, measured, true};
-        y += h[i] + kRowSpacing; // this frame's layout keeps the heights it started with
+        y += span[i]; // this frame's layout keeps the heights it started with
     }
     ImGui::SetCursorPosY(base + win.total);
     ImGui::Dummy(ImVec2(width, 4.0f));
@@ -1655,11 +1553,11 @@ void CreateWorkspace::drawHeldCard(const ThreadRow& row, float width) {
     ImGui::AlignTextToFramePadding();
     muted("Or stop:");
     ImGui::SameLine();
-    if (ImGui::SmallButton(c.stopKeepLabel.c_str())) {
+    if (ImGui::Button(c.stopKeepLabel.c_str())) {
         stopHeld(true);
     }
     ImGui::SameLine();
-    if (ImGui::SmallButton(c.stopUndoLabel.c_str())) {
+    if (ImGui::Button(c.stopUndoLabel.c_str())) {
         stopHeld(false);
     }
     ImGui::PopID();
@@ -1679,6 +1577,7 @@ void CreateWorkspace::drawNotConfigured(bool compact) {
     const std::string reason = plane == nullptr ? std::string("This build has no assistant.")
                                                 : plane->unconfiguredReason();
     if (compact) {
+        ImGui::AlignTextToFramePadding(); // R1: the text sits on the Open Settings button's baseline
         ImGui::PushStyleColor(ImGuiCol_Text, palette().warning);
         ImGui::TextUnformatted(kit::icon::kAgent);
         ImGui::PopStyleColor();
@@ -1842,7 +1741,7 @@ void CreateWorkspace::drawResults() {
         if (newest != nullptr && newest->outcome && newest->outcome->state == "completed" &&
             model_.review().reviewOf(newest->id) == nullptr && !model_.review().busy()) {
             ImGui::SameLine();
-            if (ImGui::SmallButton("Render now")) {
+            if (ImGui::Button("Render Now")) {
                 model_.review().requestRender(newest->id);
             }
         }

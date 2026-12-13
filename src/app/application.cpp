@@ -13,6 +13,7 @@
 #include "ui/shell/keys.hpp"
 #include "ui/workspace/create_claude.hpp"
 #include "ui/kit/layout.hpp"
+#include "ui/kit/text_flow.hpp"
 #include "ui/kit/tokens.hpp"
 #include "control/midi_rig.hpp"
 #include "control/osc.hpp"
@@ -6614,7 +6615,12 @@ void Application::handleInputEvent(const SDL_Event& event) {
             // are still handled below. Not while typing, as before.
             if (event.type == SDL_EVENT_KEY_DOWN && !imgui_->wantsTextInput() && !imgui_->itemActive() &&
                 store_ != nullptr) {
-                if (const auto chord = ui::shell::chordFromSdl(event.key.key, event.key.mod)) {
+                const auto chord = ui::shell::chordFromSdl(event.key.key, event.key.mod);
+                // ADR-2665: with text selected in a reply, Cmd+C and Cmd+A are the text's (the flow reads them from
+                // ImGui), not Edit > Copy / Select All on the scene.
+                const bool flowKeys = chord && ui::kit::textFlowHasSelection() &&
+                                      (chord->mods & ui::shell::kModCmd) != 0 && (chord->key == "C" || chord->key == "A");
+                if (chord && !flowKeys) {
                     ui::shell::FocusState focus;
                     focus.viewportFocused = canvas_.hovered;
                     ui::shell::ShellHost host = shellHost();
