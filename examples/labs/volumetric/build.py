@@ -9,7 +9,9 @@ One project per environment, numbered by the programme spec's list (spec 2, Agen
   e01 light shafts          a sun through the slit roof of a hall and a spot through a grille: shafts
   e02 dense atmosphere      unlit slabs at known distances, nothing scattering: the analytic transmittance check
   e06 coloured scattering   red, green and blue spots through one haze, three anisotropies
-Environments 3, 4, 5, 7 and 8 arrive with the phases that build what they test (B2..B4).
+  e07 local volume          the moonlit haze as a pocket: a box region bounds the air to the stage
+  e08 cloud depth           moonlit air in front of a cloud bank: the air behind the cloud is not drawn over it
+Environments 3, 4 and 5 arrive with the phases that build what they test (B2..B4).
 
 Procedural geometry only; no assets, no audio (none of these three is audio-reactive). Stdlib only.
 """
@@ -177,7 +179,70 @@ def e06():
     return scene, "Coloured scattering: red, green and blue spots through one neutral haze."
 
 
-ENVIRONMENTS = [("e01-light-shafts", e01), ("e02-dense-atmosphere", e02), ("e06-coloured-scattering", e06)]
+def e07():
+    """Local volume. A low platform with three posts under a moon that shines toward the camera, in a moonlit haze
+    that is a height layer (density constant below 6 m, unbounded below and out to the grid's reach). The region is a
+    box 16 x 6 x 16 m around the platform with a 2 m soft edge: the haze is a pocket on the stage and the floor
+    beyond it is clear. Delete `environment.volumetricLight.region` for the unbounded layer it replaces."""
+    nodes = [box("floor", [0.0, -0.1, -20.0], [120.0, 0.2, 160.0], [0.1, 0.11, 0.13]),
+             box("platform", [0.0, 0.25, 0.0], [10.0, 0.5, 10.0], [0.28, 0.27, 0.3])]
+    for i, x in enumerate([-3.5, 0.0, 3.5]):
+        nodes.append(box(f"post-{i}", [x, 2.0, -1.0], [0.45, 4.0, 0.45], [0.5, 0.5, 0.52]))
+    # distant towers, outside the pocket, so the clear air beyond it has something to show
+    for i, (x, z) in enumerate([(-24.0, -40.0), (22.0, -52.0), (-8.0, -70.0)]):
+        nodes.append(box(f"tower-{i}", [x, 6.0, z], [3.0, 12.0, 3.0], [0.3, 0.3, 0.34]))
+    scene = {
+        "format": "avgen-scene",
+        "version": 1,
+        "name": "Volumetric Lighting Lab e07: local volume",
+        "_note": e07.__doc__.replace("\n    ", " ").strip(),
+        "camera": {"mode": 1, "position": [0.0, 2.6, 22.0], "target": [0.0, 2.2, -20.0], "fov": 58.0,
+                   "orbitSpeed": 0.0},
+        "environment": dark_environment(
+            volumeDensity=0.05, volumeAnisotropy=0.55, fogHeight=6.0, fogHeightFalloff=0.5, shadowRange=120.0,
+            shadowCascades=4,
+            volumetricLight={"enabled": True, "distance": 160.0,
+                             "region": {"shape": "box", "center": [0.0, 2.0, 0.0], "halfExtent": [8.0, 3.0, 8.0],
+                                        "edge": 2.0}}),
+        "lights": [
+            {"name": "moon", "type": "directional", "direction": [0.2, -0.45, 0.87], "color": [0.62, 0.72, 1.0],
+             "intensity": 5.0, "castsShadow": True, "volumetric": 1.0},
+        ],
+        "nodes": nodes,
+    }
+    return scene, "Local volume: the moonlit haze bounded to a box around the stage."
+
+
+def e08():
+    """Cloud depth. Three cloud lobes 60-90 m in front of the camera, a moon behind them shining toward the eye, and
+    a moonlit air out to 200 m. Without `volumetricLight.cloudDepth` the air out to 200 m is added over the cloud as
+    if the cloud were not there, so the cloud glows with air that lies behind it; with it the grid is read at the
+    cloud's own distance where the cloud covers the pixel, and the air in front of the cloud is all that is added."""
+    scene = {
+        "format": "avgen-scene",
+        "version": 1,
+        "name": "Volumetric Lighting Lab e08: cloud depth",
+        "_note": e08.__doc__.replace("\n    ", " ").strip(),
+        "camera": {"mode": 1, "position": [0.0, 8.0, 0.0], "target": [0.0, 12.0, -80.0], "fov": 62.0,
+                   "orbitSpeed": 0.0},
+        "environment": dark_environment(
+            background=[0.01, 0.014, 0.03], volumeDensity=0.004, volumeAnisotropy=0.5,
+            volumetricLight={"enabled": True, "distance": 200.0, "cloudDepth": True}),
+        "lights": [
+            {"name": "moon", "type": "directional", "direction": [0.0, -0.1, 1.0], "color": [0.62, 0.72, 1.0],
+             "intensity": 3.0, "castsShadow": False, "volumetric": 1.0},
+        ],
+        "nodes": [],
+        "clouds": {"extinction": 0.15, "lightIntensity": 0.35, "lobes": [
+            {"c": [-14.0, 14.0, -70.0], "r": 12.0, "scale": [1.3, 0.55, 1.0], "density": 1.0, "soft": 0.45},
+            {"c": [10.0, 18.0, -84.0], "r": 15.0, "scale": [1.2, 0.5, 1.0], "density": 1.0, "soft": 0.45},
+            {"c": [0.0, 10.0, -60.0], "r": 7.0, "scale": [1.0, 0.6, 1.0], "density": 0.8, "soft": 0.5}]},
+    }
+    return scene, "Cloud depth: moonlit air in front of a cloud bank, not drawn over it from behind."
+
+
+ENVIRONMENTS = [("e01-light-shafts", e01), ("e02-dense-atmosphere", e02), ("e06-coloured-scattering", e06),
+                ("e07-local-volume", e07), ("e08-cloud-depth", e08)]
 
 
 def outputs():

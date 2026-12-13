@@ -26,9 +26,12 @@ struct VolumetricLightUniforms {
     glm::vec4 noise;    // volumeNoise, volumeNoiseScale, volumeNoiseSpeed, time
     glm::vec4 fogColor; // rgb, w = volumeLocalLights
     glm::vec4 info;     // x = glow systems, y = shadow taps, z = local lights per froxel, w = 0
+    glm::vec4 region0;  // ADR-2580: x = shape (0 none, 1 box, 2 ellipsoid), y = edge metres, zw = 0
+    glm::vec4 region1;  // centre xyz, w = 0
+    glm::vec4 region2;  // half extents xyz, w = 0
     std::array<glm::vec4, 8> lightShadow;
 };
-static_assert(sizeof(VolumetricLightUniforms) == 16 * (8 + 8));
+static_assert(sizeof(VolumetricLightUniforms) == 16 * (8 + 3 + 8));
 
 constexpr std::uint32_t kMaxParticleGlowSystems = 8; // ParticleRenderer::kMaxGlowSystems (ADR-040)
 constexpr std::uint64_t kParticleGlowBytes = kMaxParticleGlowSystems * 32;
@@ -189,6 +192,12 @@ void VolumetricLightRenderer::update(const scene::Scene& scene, const FrameTime&
     u.fogColor = glm::vec4(env.fogColor, std::max(env.volumeLocalLights, 0.0f));
     const std::uint32_t glow = std::min(particleGlowSystems, kMaxParticleGlowSystems);
     u.info = glm::vec4(static_cast<float>(glow), static_cast<float>(taps), static_cast<float>(local), 0.0f);
+    {
+        const scene::VolumetricRegion& r = env.volumetricLight.region;
+        u.region0 = glm::vec4(static_cast<float>(static_cast<int>(r.shape)), std::max(r.edge, 0.0f), 0.0f, 0.0f);
+        u.region1 = glm::vec4(r.center, 0.0f);
+        u.region2 = glm::vec4(glm::max(r.halfExtent, glm::vec3(scene::kVolumetricRegionMinHalfExtent)), 0.0f);
+    }
     std::uint32_t shadowed = 0;
     for (std::size_t i = 0; i < 8; ++i) {
         const bool shadows = packedIndexOf[i] >= 0 && shadowsAir[i];

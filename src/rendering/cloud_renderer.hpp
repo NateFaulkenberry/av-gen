@@ -103,6 +103,14 @@ public:
     [[nodiscard]] bool lastMarchSkipped() const { return lastMarchSkipped_; }
     [[nodiscard]] std::uint64_t marchUnitsPerSubmit() const { return unitsPerSubmit_; }
     void setMarchUnitsPerSubmit(std::uint64_t units) { unitsPerSubmit_ = units; }
+    // ADR-2581: what the volume composite reads to keep the air from being drawn over cloud it lies behind. The
+    // composited colour (premultiplied, alpha = coverage) and the march depth (R = the cloud's transmittance-weighted
+    // ray distance in metres, 0 where there is none), both at the march's resolution. Valid only when `drawn()`: it
+    // says the last encode composited a cloud this frame; SceneRenderer clears it before the Environment seam.
+    void clearDrawn() { drawn_ = false; }
+    [[nodiscard]] bool drawn() const { return drawn_; }
+    [[nodiscard]] const wgpu::TextureView& airColourView() const { return airColourView_; }
+    [[nodiscard]] const wgpu::TextureView& airDepthView() const { return marchDepthView_; }
 
 private:
     [[nodiscard]] Result<void> createPipelines(gpu::ShaderLibrary& shaders);
@@ -158,6 +166,8 @@ private:
     int amortizeSkipped_ = 0;
     bool amortizeCached_ = false;
     bool lastMarchSkipped_ = false;
+    bool drawn_ = false;                 // ADR-2581
+    wgpu::TextureView airColourView_;    // the colour the last composite read
 };
 
 } // namespace avgen::rendering

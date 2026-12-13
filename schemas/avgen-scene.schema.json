@@ -357,6 +357,10 @@
           "additionalProperties": true,
           "description": "Volumetric lighting (ADR-2210): the froxel grid lights the environment's own air.",
           "properties": {
+            "cloudDepth": {
+              "description": "The air behind a cloud is not drawn over it; off by default (volumetrics E-V2).",
+              "type": "boolean"
+            },
             "distance": {
               "description": "Metres the froxel grid carries the air; clamped to 1..20000.",
               "maximum": 20000.0,
@@ -370,6 +374,45 @@
               "description": "Multiplies the light the air scatters.",
               "minimum": 0.0,
               "type": "number"
+            },
+            "region": {
+              "additionalProperties": true,
+              "description": "A local volume: the environment's air exists only inside it (volumetrics B3).",
+              "properties": {
+                "center": {
+                  "description": "World metres.",
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "edge": {
+                  "description": "Metres over which the air fades out inward from the boundary; 0 is a hard edge.",
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                "halfExtent": {
+                  "description": "Half the box's size, or the ellipsoid's semi-axes.",
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "shape": {
+                  "enum": [
+                    "none",
+                    "box",
+                    "ellipsoid"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object",
+              "x-avgen-unknownKeys": "warn-drop"
             }
           },
           "type": "object",

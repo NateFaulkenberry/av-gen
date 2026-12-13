@@ -70,6 +70,10 @@ struct VolumetricLightApply {
     float logRatio = 0.0f;        // log(far / near)
     float distance = 0.0f;        // the hand-over distance (m, along the ray)
     std::uint32_t slices = 0;
+    // ADR-2581: the cloud environment's result, when the scene asks the air to respect cloud depth and a cloud was
+    // composited this frame (both null otherwise).
+    wgpu::TextureView cloudColour;
+    wgpu::TextureView cloudDepth;
 };
 
 // The frame's resources the inject reads, owned by SceneRenderer (ADR-2210's compute-visible binding).

@@ -111,6 +111,10 @@ fn mediumVortexUniforms(s: u32) -> VortexUniformsWgsl {
 // ADR-2217: the integrated froxel grid (volumetric_light.wgsl) and a linear sampler; a 1x1x1 placeholder when off.
 @group(1) @binding(6) var froxelTex: texture_3d<f32>;
 @group(1) @binding(7) var froxelSampler: sampler;
+// ADR-2581: the cloud environment's composited colour (alpha = coverage) and march depth (R = ray distance of the
+// cloud), at the march's resolution; 1x1 placeholders unless the scene asked the air to respect cloud depth.
+@group(1) @binding(8) var cloudColourTex: texture_2d<f32>;
+@group(1) @binding(9) var cloudDepthTex: texture_2d<f32>;
 
 struct FsIn {
     @builtin(position) pos: vec4<f32>,
@@ -1251,20 +1255,11 @@ fn marchComposite(fullPx: vec2<i32>) -> vec4<f32> {
 // depth; the tap is clamped to the hand-over distance ALONG THE RAY, so the grid carries exactly the metres
 // the surface fog does not (applyFog starts at that distance from the eye): no seam and no double count at
 // the edges of a wide frame, where view depth and distance differ.
-fn froxelComposite(fullPx: vec2<i32>) -> vec4<f32> {
-    let uv = (vec2<f32>(fullPx) + vec2<f32>(0.5)) / vol.sizes.zw;
-    let ndc = ndcOf(uv);
-    let direction = viewRayDirection(ndc);
-    let cosine = max(dot(direction, frame.cameraForward.xyz), 1e-3);
-    var reach = vol.froxel.w;
-    let z = textureLoad(sceneDepth, fullPx, 0);
-    if (z < 1.0) {
-        reach = min(reach, distance(worldAt(ndc, z), frame.cameraPos.xyz));
-    }
+fn froxelAtReach(uv: vec2<f32>, reach: f32, cosine: f32) -> vec4<f32> {
     let viewDepth = reach * cosine;
     let slices = vol.froxelGrid.x;
-    // Slice 0 runs from the eye to origin * exp(z / slices); inside it the stored integral (to its far
-    // end) is scaled by the fraction of the slice in front of this pixel -- the air there is one froxel.
+    // Slice 0 runs from the eye to origin * exp(z / slices); inside it the stored integral (to its far end) is
+    // scaled by the fraction of the slice in front of this pixel -- the air there is one froxel.
     let firstEnd = vol.froxel.y * exp(vol.froxel.z / slices);
     if (viewDepth < firstEnd) {
         let first = textureSampleLevel(froxelTex, froxelSampler, vec3<f32>(uv, 0.5 / slices), 0.0);
@@ -1276,6 +1271,54 @@ fn froxelComposite(fullPx: vec2<i32>) -> vec4<f32> {
     let w = log(viewDepth / vol.froxel.y) / vol.froxel.z;
     let coord = clamp(w - 0.5 / slices, 0.5 / slices, 1.0 - 0.5 / slices);
     return textureSampleLevel(froxelTex, froxelSampler, vec3<f32>(uv, coord), 0.0);
+}
+
+// ADR-2581: x = the cloud's coverage at this pixel (alpha of its composited colour, bilinear over the march's four
+// texels), y = the ray distance to it (the coverage-weighted mean of the march's transmittance-weighted distance
+// over the texels that hold cloud). x = 0 where there is no cloud.
+fn cloudCoverAt(uv: vec2<f32>) -> vec2<f32> {
+    let msize = vec2<i32>(textureDimensions(cloudColourTex, 0));
+    let mp = uv * vec2<f32>(msize) - 0.5;
+    let m0 = vec2<i32>(floor(mp));
+    let fr = mp - floor(mp);
+    var cover = 0.0;
+    var depthSum = 0.0;
+    var depthWeight = 0.0;
+    for (var k = 0; k < 4; k = k + 1) {
+        let o = vec2<i32>(k & 1, k >> 1);
+        let q = clamp(m0 + o, vec2<i32>(0), msize - vec2<i32>(1));
+        let w = select(1.0 - fr.x, fr.x, o.x == 1) * select(1.0 - fr.y, fr.y, o.y == 1);
+        let a = textureLoad(cloudColourTex, q, 0).a;
+        let d = textureLoad(cloudDepthTex, q, 0).r;
+        cover = cover + w * a;
+        if (d > 0.0) {
+            depthSum = depthSum + w * a * d;
+            depthWeight = depthWeight + w * a;
+        }
+    }
+    return vec2<f32>(clamp(cover, 0.0, 1.0), select(0.0, depthSum / depthWeight, depthWeight > 1e-6));
+}
+
+fn froxelComposite(fullPx: vec2<i32>) -> vec4<f32> {
+    let uv = (vec2<f32>(fullPx) + vec2<f32>(0.5)) / vol.sizes.zw;
+    let ndc = ndcOf(uv);
+    let direction = viewRayDirection(ndc);
+    let cosine = max(dot(direction, frame.cameraForward.xyz), 1e-3);
+    var reach = vol.froxel.w;
+    let z = textureLoad(sceneDepth, fullPx, 0);
+    if (z < 1.0) {
+        reach = min(reach, distance(worldAt(ndc, z), frame.cameraPos.xyz));
+    }
+    var air = froxelAtReach(uv, reach, cosine);
+    if (vol.froxelGrid.z > 0.5) {
+        // ADR-2581: air behind a cloud is hidden by it, air in front of it is not. Where the cloud covers the pixel,
+        // the grid is read at the cloud's own distance, in proportion to how much of the pixel it covers.
+        let cloud = cloudCoverAt(uv);
+        if (cloud.x > 1e-3 && cloud.y > 0.0 && cloud.y < reach) {
+            air = mix(air, froxelAtReach(uv, cloud.y, cosine), cloud.x);
+        }
+    }
+    return air;
 }
 
 @fragment

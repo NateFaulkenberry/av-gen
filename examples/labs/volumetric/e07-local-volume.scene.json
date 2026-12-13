@@ -1,0 +1,351 @@
+{
+ "format": "avgen-scene",
+ "version": 1,
+ "name": "Volumetric Lighting Lab e07: local volume",
+ "_note": "Local volume. A low platform with three posts under a moon that shines toward the camera, in a moonlit haze that is a height layer (density constant below 6 m, unbounded below and out to the grid's reach). The region is a box 16 x 6 x 16 m around the platform with a 2 m soft edge: the haze is a pocket on the stage and the floor beyond it is clear. Delete `environment.volumetricLight.region` for the unbounded layer it replaces.",
+ "camera": {
+  "mode": 1,
+  "position": [
+   0.0,
+   2.6,
+   22.0
+  ],
+  "target": [
+   0.0,
+   2.2,
+   -20.0
+  ],
+  "fov": 58.0,
+  "orbitSpeed": 0.0
+ },
+ "environment": {
+  "background": [
+   0.004,
+   0.005,
+   0.009
+  ],
+  "skyIntensity": 0.0,
+  "skybox": false,
+  "lightFromEnvironment": false,
+  "intensity": 0.0,
+  "fogColor": [
+   0.02,
+   0.022,
+   0.03
+  ],
+  "fogHeightAmount": 0.0,
+  "volumeScattering": 1.0,
+  "volumeAbsorption": 1.0,
+  "volumeNoise": 0.0,
+  "volumeEmission": 0.0,
+  "volumetricLight": {
+   "enabled": true,
+   "distance": 160.0,
+   "region": {
+    "shape": "box",
+    "center": [
+     0.0,
+     2.0,
+     0.0
+    ],
+    "halfExtent": [
+     8.0,
+     3.0,
+     8.0
+    ],
+    "edge": 2.0
+   }
+  },
+  "volumeDensity": 0.05,
+  "volumeAnisotropy": 0.55,
+  "fogHeight": 6.0,
+  "fogHeightFalloff": 0.5,
+  "shadowRange": 120.0,
+  "shadowCascades": 4
+ },
+ "lights": [
+  {
+   "name": "moon",
+   "type": "directional",
+   "direction": [
+    0.2,
+    -0.45,
+    0.87
+   ],
+   "color": [
+    0.62,
+    0.72,
+    1.0
+   ],
+   "intensity": 5.0,
+   "castsShadow": true,
+   "volumetric": 1.0
+  }
+ ],
+ "nodes": [
+  {
+   "name": "floor",
+   "kind": "procedural",
+   "position": [
+    0.0,
+    -0.1,
+    -20.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      120.0,
+      0.2,
+      160.0
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.1,
+      0.11,
+      0.13
+     ],
+     "roughness": 0.9,
+     "metallic": 0.0
+    }
+   }
+  },
+  {
+   "name": "platform",
+   "kind": "procedural",
+   "position": [
+    0.0,
+    0.25,
+    0.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      10.0,
+      0.5,
+      10.0
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.28,
+      0.27,
+      0.3
+     ],
+     "roughness": 0.9,
+     "metallic": 0.0
+    }
+   }
+  },
+  {
+   "name": "post-0",
+   "kind": "procedural",
+   "position": [
+    -3.5,
+    2.0,
+    -1.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.45,
+      4.0,
+      0.45
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.5,
+      0.5,
+      0.52
+     ],
+     "roughness": 0.9,
+     "metallic": 0.0
+    }
+   }
+  },
+  {
+   "name": "post-1",
+   "kind": "procedural",
+   "position": [
+    0.0,
+    2.0,
+    -1.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.45,
+      4.0,
+      0.45
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.5,
+      0.5,
+      0.52
+     ],
+     "roughness": 0.9,
+     "metallic": 0.0
+    }
+   }
+  },
+  {
+   "name": "post-2",
+   "kind": "procedural",
+   "position": [
+    3.5,
+    2.0,
+    -1.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      0.45,
+      4.0,
+      0.45
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.5,
+      0.5,
+      0.52
+     ],
+     "roughness": 0.9,
+     "metallic": 0.0
+    }
+   }
+  },
+  {
+   "name": "tower-0",
+   "kind": "procedural",
+   "position": [
+    -24.0,
+    6.0,
+    -40.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      3.0,
+      12.0,
+      3.0
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.3,
+      0.3,
+      0.34
+     ],
+     "roughness": 0.9,
+     "metallic": 0.0
+    }
+   }
+  },
+  {
+   "name": "tower-1",
+   "kind": "procedural",
+   "position": [
+    22.0,
+    6.0,
+    -52.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      3.0,
+      12.0,
+      3.0
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.3,
+      0.3,
+      0.34
+     ],
+     "roughness": 0.9,
+     "metallic": 0.0
+    }
+   }
+  },
+  {
+   "name": "tower-2",
+   "kind": "procedural",
+   "position": [
+    -8.0,
+    6.0,
+    -70.0
+   ],
+   "procedural": {
+    "source": {
+     "kind": "box",
+     "size": [
+      3.0,
+      12.0,
+      3.0
+     ],
+     "subdivisions": 1
+    },
+    "distribution": {
+     "kind": "single"
+    },
+    "castsShadow": true,
+    "material": {
+     "baseColor": [
+      0.3,
+      0.3,
+      0.34
+     ],
+     "roughness": 0.9,
+     "metallic": 0.0
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,30 @@
+{
+ "format": "avgen-project",
+ "version": 4,
+ "_note": "Local volume: the moonlit haze bounded to a box around the stage.",
+ "app": {
+  "name": "avgen",
+  "version": "0.1.0"
+ },
+ "assets": {
+  "scene": {
+   "kind": "composition",
+   "path": "e07-local-volume.scene.json"
+  }
+ },
+ "parameters": {},
+ "sources": [],
+ "routes": [],
+ "timeline": {
+  "enabled": true,
+  "tracks": [],
+  "cues": []
+ },
+ "render": {
+  "width": 1920,
+  "height": 1080,
+  "fps": 30,
+  "output": "sequence",
+  "path": "renders/e07-local-volume"
+ }
+}

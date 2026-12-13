@@ -946,6 +946,8 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
         const wgpu::TextureView cached = temporal && historyValid_ ? historyView_[historyIndex_] : marchColorView_;
         lastViewProj_ = f.viewProj;
         lastTime_ = now;
+        airColourView_ = cached; // ADR-2581
+        drawn_ = true;
         pass("clouds.composite", {f.hdr}, true, composite_,
              group("clouds-composite", compositeLayout_,
                    {bufferEntry(0, *f.frameUniforms), bufferEntry(1, uniforms_), viewEntry(2, cached),
@@ -1022,6 +1024,8 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
     cut("clouds.resolve");
 
     // 3. the upsample, composited into HDR
+    airColourView_ = result; // ADR-2581
+    drawn_ = true;
     pass("clouds.composite", {f.hdr}, true, composite_,
          group("clouds-composite", compositeLayout_,
                {bufferEntry(0, frameBuf), bufferEntry(1, uniforms_), viewEntry(2, result),
