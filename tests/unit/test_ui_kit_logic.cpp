@@ -123,3 +123,56 @@ TEST_CASE("Dialog buttons: macOS order, primary rightmost, auxiliary on the left
     CHECK(tight.x[1] == 204.0f);
     CHECK(tight.x[0] == 300.0f);
 }
+
+// ---- responsive form rows (ADR-2672) ----------------------------------------------------------------------------------
+
+TEST_CASE("A form row is side by side while it has room, and stacks the label above the field when narrow",
+          "[ui][kit][layout][adr2672]") {
+    using avgen::ui::kit::formRowLayout;
+    // Room for the 96 pt column, 8 pt spacing and 120 pt of control: side by side, the control fills the rest.
+    const auto wide = formRowLayout(400.0f, 96.0f, 50.0f, -1.0f, 120.0f, 8.0f);
+    CHECK_FALSE(wide.stacked);
+    CHECK(wide.controlX == 104.0f);
+    CHECK(wide.controlWidth == 296.0f);
+    CHECK_FALSE(wide.labelClipped);
+    // A fixed-width control keeps its width while it fits, and never exceeds its room.
+    CHECK(formRowLayout(400.0f, 96.0f, 50.0f, 160.0f, 120.0f, 8.0f).controlWidth == 160.0f);
+    CHECK(formRowLayout(250.0f, 96.0f, 50.0f, 160.0f, 120.0f, 8.0f).controlWidth == 146.0f);
+    // Just under the threshold (96 + 8 + 120 = 224): stacked, the control at the row's left, full width.
+    const auto narrow = formRowLayout(223.0f, 96.0f, 50.0f, -1.0f, 120.0f, 8.0f);
+    CHECK(narrow.stacked);
+    CHECK(narrow.controlX == 0.0f);
+    CHECK(narrow.controlWidth == 223.0f);
+    CHECK(narrow.labelWidth == 223.0f);
+    CHECK(formRowLayout(223.0f, 96.0f, 50.0f, 160.0f, 120.0f, 8.0f).controlWidth == 160.0f);
+    // A label longer than its column is clipped side by side, and not once stacked with room for it.
+    CHECK(formRowLayout(400.0f, 96.0f, 130.0f, -1.0f, 120.0f, 8.0f).labelClipped);
+    CHECK_FALSE(formRowLayout(200.0f, 96.0f, 130.0f, -1.0f, 120.0f, 8.0f).labelClipped);
+    // Degenerate widths never produce a zero or negative control.
+    CHECK(formRowLayout(0.0f, 96.0f, 50.0f, -1.0f, 120.0f, 8.0f).controlWidth >= 1.0f);
+}
+
+TEST_CASE("Text too long for its room is cut with dots at a character boundary", "[ui][kit][layout][adr2672]") {
+    using avgen::ui::kit::ellipsize;
+    const auto measure = [](std::string_view s) {
+        float w = 0.0f;
+        for (std::size_t i = 0; i < s.size(); ++i) {
+            if ((static_cast<unsigned char>(s[i]) & 0xC0) != 0x80) {
+                w += 10.0f; // ten points a character
+            }
+        }
+        return w;
+    };
+    CHECK(ellipsize("short", 100.0f, measure) == "short");
+    CHECK(ellipsize("a long render title", 100.0f, measure) == "a long...");
+    // Never inside a UTF-8 character: "é" is two bytes.
+    CHECK(ellipsize("\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9", 50.0f, measure) == "\xc3\xa9\xc3\xa9...");
+    CHECK(measure(ellipsize("abcdefghijklmnop", 75.0f, measure)) <= 75.0f);
+    CHECK(ellipsize("abcdef", 20.0f, measure) == "...");
+}
+
+TEST_CASE("An item goes on the same line only when it fits before the edge", "[ui][kit][layout][adr2672]") {
+    using avgen::ui::kit::fitsOnLine;
+    CHECK(fitsOnLine(100.0f, 8.0f, 92.0f, 200.0f));
+    CHECK_FALSE(fitsOnLine(100.0f, 8.0f, 93.0f, 200.0f));
+}

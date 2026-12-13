@@ -1,6 +1,7 @@
 #include "ui/kit/property_row.hpp"
 
 #include "ui/kit/icons.hpp"
+#include "ui/kit/kit_logic.hpp"
 #include "ui/kit/tokens.hpp"
 #include "ui/kit/widgets.hpp"
 #include "ui/theme.hpp"
@@ -108,6 +109,13 @@ PropertyRowResult propertyRow(const char* id, const RowFacts& facts, PropertyRow
         labelW = std::clamp(want, avail * 0.38f, avail * 0.55f);
     }
     labelW = std::min(labelW, avail * 0.55f);
+    // ADR-2672: a panel dragged narrow stacks the row (label above, value under it at the full width) rather than
+    // squeezing the value under its minimum and pushing the trailing controls past the edge.
+    const FormRowLayout fl = formRowLayout(avail, labelW, ImGui::CalcTextSize(view.label.c_str()).x, -1.0f,
+                                           metrics().formMinControl + 110.0f, 0.0f);
+    if (fl.stacked) {
+        labelW = avail;
+    }
 
     // The label is a selectable, so a right-click opens the row menu and a hover names the path.
     ImGui::AlignTextToFramePadding();
@@ -126,7 +134,9 @@ PropertyRowResult propertyRow(const char* id, const RowFacts& facts, PropertyRow
         }
         ImGui::EndPopup();
     }
-    ImGui::SameLine(labelW);
+    if (!fl.stacked) {
+        ImGui::SameLine(labelW);
+    }
 
     if (mine) {
         g->poll(env.now);
@@ -146,7 +156,7 @@ PropertyRowResult propertyRow(const char* id, const RowFacts& facts, PropertyRow
         const std::string shownName = current >= 0 && static_cast<std::size_t>(current) < choices.size()
                                           ? choices[static_cast<std::size_t>(current)]
                                           : std::string("?");
-        ImGui::PushItemWidth(std::max(80.0f, ImGui::GetContentRegionAvail().x - 150.0f));
+        ImGui::PushItemWidth(std::max(std::min(80.0f, ImGui::GetContentRegionAvail().x - 60.0f), ImGui::GetContentRegionAvail().x - 150.0f));
         if (ImGui::BeginCombo("##v", shownName.c_str())) {
             for (std::size_t i = 0; i < choices.size(); ++i) {
                 if (ImGui::Selectable(choices[i].c_str(), static_cast<long>(i) == current) && static_cast<long>(i) != current) {
@@ -171,7 +181,7 @@ PropertyRowResult propertyRow(const char* id, const RowFacts& facts, PropertyRow
         const Widget w = widgetFor(facts);
         const float trailing = 150.0f; // the modulated value, key dot, route badge and reset
         ImGui::BeginGroup();
-        const bool changed = valueWidget(w, facts, values, std::max(80.0f, ImGui::GetContentRegionAvail().x - trailing), env.logarithmic);
+        const bool changed = valueWidget(w, facts, values, std::max(std::min(80.0f, ImGui::GetContentRegionAvail().x - 60.0f), ImGui::GetContentRegionAvail().x - trailing), env.logarithmic);
         ImGui::EndGroup();
         const bool activated = w != Widget::Colour && ImGui::IsItemActivated();
         const bool deactivated = w != Widget::Colour && ImGui::IsItemDeactivated();
