@@ -45,7 +45,8 @@ struct VolumeRenderer::Impl {
     Result<void> createPipelines(const wgpu::ShaderModule& module, bool start = false); // ADR-1562: start at init
     Result<wgpu::RenderPipeline> finish(const wgpu::RenderPipelineDescriptor& desc, const char* label);
     Result<void> ensureTarget(std::uint32_t width, std::uint32_t height, float scale);
-    void rebuildGroups(const wgpu::TextureView& sceneDepth, const wgpu::TextureView& froxel);
+    void rebuildGroups(const wgpu::TextureView& sceneDepth, const wgpu::TextureView& froxel,
+                       const wgpu::TextureView& cloudColour, const wgpu::TextureView& cloudDepth);
 
     gpu::Context& context;
     gpu::ShaderLibrary& shaders;
@@ -65,6 +66,12 @@ struct VolumeRenderer::Impl {
     wgpu::TextureView placeholderView;
     wgpu::TextureView boundDepth;
     wgpu::TextureView boundFroxel; // ADR-2217
+    wgpu::TextureView boundCloudColour; // ADR-2581
+    wgpu::TextureView boundCloudDepth;
+    wgpu::Texture cloudColourPlaceholder; // 1x1 stand-ins the composite binds and never reads without cloudDepth
+    wgpu::TextureView cloudColourPlaceholderView;
+    wgpu::Texture cloudDepthPlaceholder;
+    wgpu::TextureView cloudDepthPlaceholderView;
     wgpu::Sampler froxelSampler;
     wgpu::Texture froxelPlaceholder; // a 1x1x1 grid the composite binds and never samples when the grid is off
     wgpu::TextureView froxelPlaceholderView;
@@ -162,7 +169,7 @@ Result<void> VolumeRenderer::init(wgpu::TextureFormat colorFormat, wgpu::Texture
     {
         // Group 1: 1 = VolumeUniforms, 2 = field block, 3 = scene depth, 4 = the half-res march
         // result. Binding 0 stays free (common.wgsl declares `object` there and nothing reads it).
-        std::array<wgpu::BindGroupLayoutEntry, 7> entries{};
+        std::array<wgpu::BindGroupLayoutEntry, 9> entries{};
         entries[0].binding = 1;
         entries[0].visibility = wgpu::ShaderStage::Fragment;
         entries[0].buffer.type = wgpu::BufferBindingType::Uniform;
@@ -190,6 +197,14 @@ Result<void> VolumeRenderer::init(wgpu::TextureFormat colorFormat, wgpu::Texture
         entries[6].binding = 7;
         entries[6].visibility = wgpu::ShaderStage::Fragment;
         entries[6].sampler.type = wgpu::SamplerBindingType::Filtering;
+        entries[7].binding = 8; // ADR-2581: the cloud environment's colour (alpha = coverage), loaded not sampled
+        entries[7].visibility = wgpu::ShaderStage::Fragment;
+        entries[7].texture.sampleType = wgpu::TextureSampleType::UnfilterableFloat;
+        entries[7].texture.viewDimension = wgpu::TextureViewDimension::e2D;
+        entries[8].binding = 9; // ADR-2581: and its march depth (R = the cloud's ray distance)
+        entries[8].visibility = wgpu::ShaderStage::Fragment;
+        entries[8].texture.sampleType = wgpu::TextureSampleType::UnfilterableFloat;
+        entries[8].texture.viewDimension = wgpu::TextureViewDimension::e2D;
         wgpu::BindGroupLayoutDescriptor desc{};
         desc.label = "volume-layout";
         desc.entryCount = entries.size();
@@ -219,6 +234,18 @@ Result<void> VolumeRenderer::init(wgpu::TextureFormat colorFormat, wgpu::Texture
         td.format = wgpu::TextureFormat::RGBA16Float;
         im.froxelPlaceholder = device.CreateTexture(&td);
         im.froxelPlaceholderView = im.froxelPlaceholder.CreateView();
+        wgpu::TextureDescriptor cd{};
+        cd.label = "volume-cloud-colour-placeholder";
+        cd.usage = wgpu::TextureUsage::TextureBinding;
+        cd.dimension = wgpu::TextureDimension::e2D;
+        cd.size = {1, 1, 1};
+        cd.format = wgpu::TextureFormat::RGBA16Float;
+        im.cloudColourPlaceholder = device.CreateTexture(&cd);
+        im.cloudColourPlaceholderView = im.cloudColourPlaceholder.CreateView();
+        cd.label = "volume-cloud-depth-placeholder";
+        cd.format = wgpu::TextureFormat::RG32Float;
+        im.cloudDepthPlaceholder = device.CreateTexture(&cd);
+        im.cloudDepthPlaceholderView = im.cloudDepthPlaceholder.CreateView();
     }
     {
         // The march pass renders into the half-res texture, so it cannot also bind it; it binds
@@ -353,13 +380,15 @@ Result<void> VolumeRenderer::Impl::ensureTarget(std::uint32_t width, std::uint32
     return {};
 }
 
-void VolumeRenderer::Impl::rebuildGroups(const wgpu::TextureView& sceneDepth, const wgpu::TextureView& froxel) {
-    if (marchGroup && compositeGroup && boundDepth.Get() == sceneDepth.Get() && boundFroxel.Get() == froxel.Get()) {
+void VolumeRenderer::Impl::rebuildGroups(const wgpu::TextureView& sceneDepth, const wgpu::TextureView& froxel,
+                                         const wgpu::TextureView& cloudColour, const wgpu::TextureView& cloudDepth) {
+    if (marchGroup && compositeGroup && boundDepth.Get() == sceneDepth.Get() && boundFroxel.Get() == froxel.Get() &&
+        boundCloudColour.Get() == cloudColour.Get() && boundCloudDepth.Get() == cloudDepth.Get()) {
         return;
     }
     const auto& device = context.device();
     auto make = [&](const wgpu::TextureView& volumeView, const char* label) {
-        std::array<wgpu::BindGroupEntry, 7> entries{};
+        std::array<wgpu::BindGroupEntry, 9> entries{};
         entries[0].binding = 1;
         entries[0].buffer = uniforms;
         entries[0].size = sizeof(VolumeUniforms);
@@ -377,6 +406,10 @@ void VolumeRenderer::Impl::rebuildGroups(const wgpu::TextureView& sceneDepth, co
         entries[5].textureView = froxel;
         entries[6].binding = 7;
         entries[6].sampler = froxelSampler;
+        entries[7].binding = 8;
+        entries[7].textureView = cloudColour;
+        entries[8].binding = 9;
+        entries[8].textureView = cloudDepth;
         wgpu::BindGroupDescriptor desc{};
         desc.label = label;
         desc.layout = volumeLayout;
@@ -388,6 +421,8 @@ void VolumeRenderer::Impl::rebuildGroups(const wgpu::TextureView& sceneDepth, co
     compositeGroup = make(half.colorView(), "volume-composite-group");
     boundDepth = sceneDepth;
     boundFroxel = froxel;
+    boundCloudColour = cloudColour;
+    boundCloudDepth = cloudDepth;
 }
 
 void VolumeRenderer::update(const scene::Scene& scene, const FrameTime& time, std::uint32_t width,
@@ -414,7 +449,10 @@ void VolumeRenderer::update(const scene::Scene& scene, const FrameTime& time, st
     // ADR-2217: the composite always binds a grid; the placeholder when volumetric lighting is off.
     const bool froxelOn = froxel.active && froxel.integrated != nullptr;
     const wgpu::TextureView froxelView = froxelOn ? froxel.integrated : im.froxelPlaceholderView;
-    im.rebuildGroups(sceneDepth, froxelView);
+    // ADR-2581: the cloud's result, only when the scene asked the air to respect cloud depth and a cloud was drawn
+    const bool cloudAware = froxelOn && froxel.cloudColour != nullptr && froxel.cloudDepth != nullptr;
+    im.rebuildGroups(sceneDepth, froxelView, cloudAware ? froxel.cloudColour : im.cloudColourPlaceholderView,
+                     cloudAware ? froxel.cloudDepth : im.cloudDepthPlaceholderView);
     // With the grid on, the march runs only for placed media; the environment's air is the grid's.
     const bool march = !marchSkipped_ && (froxelOn ? scene.atmospherics.mediumCount > 0 : true); // ADR-2200
 
@@ -499,7 +537,7 @@ void VolumeRenderer::update(const scene::Scene& scene, const FrameTime& time, st
                              std::max(env.volumeShadowStrength, 0.0f), 0.0f, 0.0f);
     if (froxelOn) { // ADR-2217; zero otherwise, which `fs_composite` reads as "the composite it always was"
         u.froxel = glm::vec4(1.0f, froxel.nearDepth, froxel.logRatio, froxel.distance);
-        u.froxelGrid = glm::vec4(static_cast<float>(froxel.slices), march ? 1.0f : 0.0f, 0.0f, 0.0f);
+        u.froxelGrid = glm::vec4(static_cast<float>(froxel.slices), march ? 1.0f : 0.0f, cloudAware ? 1.0f : 0.0f, 0.0f);
     }
     // ADR-040: the march reads this many entries from the particle glow table.
     const std::uint32_t glowSystems = std::min(particleGlowSystems, kMaxParticleGlowSystems);

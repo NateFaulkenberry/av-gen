@@ -5507,6 +5507,19 @@ void Composition::attach(params::ParameterSet& params, params::Modulator& modula
                                                 scene::kVolumetricLightMaxDistance, 10.0f, 1000.0f));
     volumetricIntensity_ = &params.add(floatDesc(prefix_ + "scene/volumetric/intensity",
                                                  volumeSetting_.volumetricLight.intensity, 0.0f, 100.0f, 0.0f, 4.0f));
+    // ADR-2580: a local volume bounds the air. The shape (none, box, ellipsoid) is scene data; where it sits and how
+    // big it is are parameters, so a pocket of haze can move and breathe.
+    volumetricRegionCenter_ = &params.add(vec3Desc(prefix_ + "scene/volumetric/region/center",
+                                                   volumeSetting_.volumetricLight.region.center, -1e5f, 1e5f, -100.0f,
+                                                   100.0f));
+    volumetricRegionSize_ = &params.add(vec3Desc(prefix_ + "scene/volumetric/region/halfExtent",
+                                                 volumeSetting_.volumetricLight.region.halfExtent,
+                                                 scene::kVolumetricRegionMinHalfExtent, 1e5f, 0.5f, 100.0f));
+    volumetricRegionEdge_ = &params.add(floatDesc(prefix_ + "scene/volumetric/region/edge",
+                                                  volumeSetting_.volumetricLight.region.edge, 0.0f, 1e4f, 0.0f, 20.0f));
+    // ADR-2581: the air respects cloud depth (off by default: it changes pixels wherever cloud is in view)
+    volumetricCloudDepth_ = &params.add(
+        boolDesc(prefix_ + "scene/volumetric/cloudDepth", volumeSetting_.volumetricLight.cloudDepth));
     fogHeight_ = &params.add(floatDesc(prefix_ + "scene/fogHeight", volumeSetting_.fogHeight, -1e4f, 1e4f,
                                        -20.0f, 40.0f));
     fogHeightFalloff_ = &params.add(floatDesc(prefix_ + "scene/fogHeightFalloff", volumeSetting_.fogHeightFalloff,
@@ -6780,6 +6793,10 @@ void Composition::detach() {
     volumetricEnabled_ = nullptr; // ADR-2210
     volumetricDistance_ = nullptr;
     volumetricIntensity_ = nullptr;
+    volumetricRegionCenter_ = nullptr; // ADR-2580
+    volumetricRegionSize_ = nullptr;
+    volumetricRegionEdge_ = nullptr;
+    volumetricCloudDepth_ = nullptr; // ADR-2581
     fogHeight_ = nullptr;
     fogHeightFalloff_ = nullptr;
     fogUpperDensity_ = nullptr;
@@ -11356,6 +11373,17 @@ void Composition::applyParameters() {
                        scene::kVolumetricLightMinDistance, scene::kVolumetricLightMaxDistance);
         env.volumetricLight.intensity =
             std::max(pick(volumetricIntensity_, volumeSetting_.volumetricLight.intensity), 0.0f);
+        env.volumetricLight.region.shape = volumeSetting_.volumetricLight.region.shape; // ADR-2580
+        env.volumetricLight.region.center = volumetricRegionCenter_ != nullptr ? volumetricRegionCenter_->value()
+                                                                              : volumeSetting_.volumetricLight.region.center;
+        env.volumetricLight.region.halfExtent = glm::max(volumetricRegionSize_ != nullptr
+                                                             ? volumetricRegionSize_->value()
+                                                             : volumeSetting_.volumetricLight.region.halfExtent,
+                                                         glm::vec3(scene::kVolumetricRegionMinHalfExtent));
+        env.volumetricLight.region.edge = std::max(
+            pick(volumetricRegionEdge_, volumeSetting_.volumetricLight.region.edge), 0.0f);
+        env.volumetricLight.cloudDepth =
+            volumetricCloudDepth_ != nullptr ? volumetricCloudDepth_->value() : volumeSetting_.volumetricLight.cloudDepth;
         // ADR-573 (§27): picked, not copied. It used not to be assigned here at all.
         env.volumeLocalLights = pick(volumeLocalLights_, volumeSetting_.volumeLocalLights);
         // Field names are prefixed like every other reference so a nested scene stays self-contained.
@@ -12597,12 +12625,28 @@ nlohmann::json Composition::toJson() const {
             if (volumetricEnabled_ != nullptr) vl.enabled = volumetricEnabled_->base();
             if (volumetricDistance_ != nullptr) vl.distance = volumetricDistance_->base();
             if (volumetricIntensity_ != nullptr) vl.intensity = volumetricIntensity_->base();
+            if (volumetricRegionCenter_ != nullptr) vl.region.center = volumetricRegionCenter_->base();
+            if (volumetricRegionSize_ != nullptr) vl.region.halfExtent = volumetricRegionSize_->base();
+            if (volumetricRegionEdge_ != nullptr) vl.region.edge = volumetricRegionEdge_->base();
+            if (volumetricCloudDepth_ != nullptr) vl.cloudDepth = volumetricCloudDepth_->base();
             const scene::VolumetricLight def{};
             if (vl != def) {
                 json block = json::object();
                 if (vl.enabled != def.enabled) block["enabled"] = vl.enabled;
                 if (vl.distance != def.distance) block["distance"] = vl.distance;
                 if (vl.intensity != def.intensity) block["intensity"] = vl.intensity;
+                if (vl.region != def.region) { // ADR-2580
+                    json region = json::object();
+                    region["shape"] = vl.region.shape == scene::VolumetricRegionShape::Box
+                                          ? "box"
+                                          : (vl.region.shape == scene::VolumetricRegionShape::Ellipsoid ? "ellipsoid"
+                                                                                                         : "none");
+                    region["center"] = {vl.region.center.x, vl.region.center.y, vl.region.center.z};
+                    region["halfExtent"] = {vl.region.halfExtent.x, vl.region.halfExtent.y, vl.region.halfExtent.z};
+                    region["edge"] = vl.region.edge;
+                    block["region"] = region;
+                }
+                if (vl.cloudDepth != def.cloudDepth) block["cloudDepth"] = vl.cloudDepth; // ADR-2581
                 environment["volumetricLight"] = block;
             }
         }
@@ -14101,7 +14145,8 @@ Result<std::unique_ptr<Composition>> Composition::fromJsonImpl(const nlohmann::j
                 if (!vj.is_object()) {
                     return fail("environment.volumetricLight must be an object");
                 }
-                static constexpr std::string_view kVolumetricLightKeys[] = {"enabled", "distance", "intensity"};
+                static constexpr std::string_view kVolumetricLightKeys[] = {"enabled", "distance", "intensity", "region",
+                                                                           "cloudDepth"};
                 json_keys::warnUnknownKeys(vj, kVolumetricLightKeys, "environment.volumetricLight");
                 scene::VolumetricLight& vl = v.volumetricLight;
                 auto enabled = readBool(vj, "enabled", vl.enabled);
@@ -14119,6 +14164,49 @@ Result<std::unique_ptr<Composition>> Composition::fromJsonImpl(const nlohmann::j
                 vl.distance = std::clamp(vl.distance, scene::kVolumetricLightMinDistance,
                                          scene::kVolumetricLightMaxDistance);
                 vl.intensity = std::max(vl.intensity, 0.0f);
+                auto cloudDepth = readBool(vj, "cloudDepth", vl.cloudDepth); // ADR-2581
+                if (!cloudDepth) {
+                    return std::unexpected(cloudDepth.error());
+                }
+                vl.cloudDepth = *cloudDepth;
+                if (vj.contains("region")) { // ADR-2580
+                    const nlohmann::json& rj = vj.at("region");
+                    if (!rj.is_object()) {
+                        return fail("environment.volumetricLight.region must be an object");
+                    }
+                    static constexpr std::string_view kRegionKeys[] = {"shape", "center", "halfExtent", "edge"};
+                    json_keys::warnUnknownKeys(rj, kRegionKeys, "environment.volumetricLight.region");
+                    scene::VolumetricRegion& region = vl.region;
+                    auto shape = readString(rj, "shape", "none");
+                    if (!shape) {
+                        return std::unexpected(shape.error());
+                    }
+                    if (*shape == "none") {
+                        region.shape = scene::VolumetricRegionShape::None;
+                    } else if (*shape == "box") {
+                        region.shape = scene::VolumetricRegionShape::Box;
+                    } else if (*shape == "ellipsoid") {
+                        region.shape = scene::VolumetricRegionShape::Ellipsoid;
+                    } else {
+                        return fail("environment.volumetricLight.region.shape must be \"none\", \"box\" or "
+                                    "\"ellipsoid\"");
+                    }
+                    auto center = readVec<3>(rj, "center", region.center);
+                    if (!center) {
+                        return std::unexpected(center.error());
+                    }
+                    region.center = *center;
+                    auto half = readVec<3>(rj, "halfExtent", region.halfExtent);
+                    if (!half) {
+                        return std::unexpected(half.error());
+                    }
+                    region.halfExtent = glm::max(*half, glm::vec3(scene::kVolumetricRegionMinHalfExtent));
+                    auto edge = readFloat(rj, "edge", region.edge);
+                    if (!edge) {
+                        return std::unexpected(edge.error());
+                    }
+                    region.edge = std::max(*edge, 0.0f);
+                }
             }
             if (e.contains("bands")) { // ADR-1151
                 auto bands = scene::readReflectionBands(e.at("bands"));

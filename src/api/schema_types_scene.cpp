@@ -214,7 +214,18 @@ void environmentEntries(std::vector<TypingEntry>& e) {
         described(object({{"enabled", boolean()},
                           {"distance", range(number("Metres the froxel grid carries the air; clamped to 1..20000."), 1,
                                              20000)},
-                          {"intensity", atLeast(number("Multiplies the light the air scatters."), 0)}},
+                          {"intensity", atLeast(number("Multiplies the light the air scatters."), 0)},
+                          {"region",
+                           described(object({{"shape", oneOfNames(std::vector<std::string>{"none", "box", "ellipsoid"})},
+                                             {"center", vec3("World metres.")},
+                                             {"halfExtent", vec3("Half the box's size, or the ellipsoid's semi-axes.")},
+                                             {"edge", atLeast(number("Metres over which the air fades out inward from "
+                                                                     "the boundary; 0 is a hard edge."),
+                                                              0)}},
+                                            "warn-drop"),
+                                     "A local volume: the environment's air exists only inside it (volumetrics B3).")},
+                          {"cloudDepth",
+                           boolean("The air behind a cloud is not drawn over it; off by default (volumetrics E-V2).")}},
                          "warn-drop"),
                   "Volumetric lighting (ADR-2210): the froxel grid lights the environment's own air."));
     env("bands", untyped("Reflection bands (ADR-1151)."));

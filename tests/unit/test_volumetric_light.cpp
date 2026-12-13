@@ -216,10 +216,92 @@ TEST_CASE("The volumetric lab's environments are exactly what build.py writes", 
     const std::string cmd = "python3 \"" + script.string() + "\" --check >/dev/null 2>&1";
     CHECK(std::system(cmd.c_str()) == 0);
     // And every environment loads as a project's scene, with volumetric lighting on.
-    for (const char* stem : {"e01-light-shafts", "e02-dense-atmosphere", "e06-coloured-scattering"}) {
+    for (const char* stem : {"e01-light-shafts", "e02-dense-atmosphere", "e06-coloured-scattering", "e07-local-volume",
+                             "e08-cloud-depth"}) {
         INFO(stem);
         auto b = build(fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "volumetric" /
                        (std::string(stem) + ".scene.json"));
         CHECK(rendering::volumetricLightActive(b->comp->scene()));
     }
+}
+
+TEST_CASE("A local volume's weight is 1 inside, 0 outside, and a smoothstep over its edge (ADR-2580)",
+          "[volumetric][light][region]") {
+    using scene::VolumetricRegion;
+    using scene::VolumetricRegionShape;
+    VolumetricRegion none;
+    CHECK(scene::volumetricRegionWeight(none, {1e5f, -1e5f, 3.0f}) == 1.0f); // no region, no bound
+    VolumetricRegion box;
+    box.shape = VolumetricRegionShape::Box;
+    box.center = {10.0f, 2.0f, 0.0f};
+    box.halfExtent = {8.0f, 3.0f, 8.0f};
+    box.edge = 2.0f;
+    CHECK(scene::volumetricRegionWeight(box, {10.0f, 2.0f, 0.0f}) == 1.0f);
+    CHECK(scene::volumetricRegionWeight(box, {10.0f, 2.0f, 5.9f}) == 1.0f);   // 2.1 m in from the +z face
+    CHECK(scene::volumetricRegionWeight(box, {10.0f, 2.0f, 7.0f}) == Approx(0.5f)); // 1 m in: half way up the smoothstep
+    CHECK(scene::volumetricRegionWeight(box, {10.0f, 2.0f, 8.0f}) == Approx(0.0f).margin(1e-6));
+    CHECK(scene::volumetricRegionWeight(box, {10.0f, 2.0f, 8.01f}) == 0.0f);
+    CHECK(scene::volumetricRegionWeight(box, {10.0f, 5.5f, 0.0f}) == 0.0f);  // above the top
+    CHECK(scene::volumetricRegionWeight(box, {10.0f, -2.0f, 0.0f}) == 0.0f); // and below the floor of the box
+    box.edge = 0.0f; // a hard edge
+    CHECK(scene::volumetricRegionWeight(box, {10.0f, 2.0f, 7.99f}) == 1.0f);
+    CHECK(scene::volumetricRegionWeight(box, {10.0f, 2.0f, 8.01f}) == 0.0f);
+    VolumetricRegion ball;
+    ball.shape = VolumetricRegionShape::Ellipsoid;
+    ball.center = {0.0f, 0.0f, 0.0f};
+    ball.halfExtent = {10.0f, 5.0f, 10.0f};
+    ball.edge = 0.0f;
+    CHECK(scene::volumetricRegionWeight(ball, {9.9f, 0.0f, 0.0f}) == 1.0f);
+    CHECK(scene::volumetricRegionWeight(ball, {10.1f, 0.0f, 0.0f}) == 0.0f);
+    CHECK(scene::volumetricRegionWeight(ball, {0.0f, 4.9f, 0.0f}) == 1.0f);
+    CHECK(scene::volumetricRegionWeight(ball, {0.0f, 5.1f, 0.0f}) == 0.0f);
+    CHECK(scene::volumetricRegionWeight(ball, {7.0f, 0.0f, 7.0f}) == 1.0f); // r = 0.99
+    CHECK(scene::volumetricRegionWeight(ball, {7.2f, 0.0f, 7.2f}) == 0.0f); // r = 1.018
+}
+
+TEST_CASE("The medium on the CPU is bounded by the local volume (ADR-2580)", "[volumetric][light][region]") {
+    scene::Environment env;
+    env.volumeDensity = 0.05f;
+    env.fogHeight = 10.0f;
+    env.fogHeightFalloff = 0.2f;
+    const glm::vec3 inside{0.0f, 2.0f, 0.0f};
+    const glm::vec3 outside{40.0f, 2.0f, 0.0f};
+    const float unbounded = rendering::airDensityAt(env, outside, 0.0f);
+    CHECK(unbounded == Approx(0.05f));
+    env.volumetricLight.region.shape = scene::VolumetricRegionShape::Box;
+    env.volumetricLight.region.center = {0.0f, 2.0f, 0.0f};
+    env.volumetricLight.region.halfExtent = {8.0f, 3.0f, 8.0f};
+    env.volumetricLight.region.edge = 0.0f;
+    CHECK(rendering::airDensityAt(env, inside, 0.0f) == Approx(0.05f));
+    CHECK(rendering::airDensityAt(env, outside, 0.0f) == 0.0f);
+}
+
+TEST_CASE("The local volume and cloudDepth round-trip, are parameters, and absent stays absent",
+          "[volumetric][light][region]") {
+    const json region = {{"shape", "ellipsoid"}, {"center", {1.0, 2.0, 3.0}}, {"halfExtent", {12.0, 4.0, 9.0}},
+                         {"edge", 3.5}};
+    auto b = build(writeScene("vl-region", {{"environment", fogEnvironment({{"enabled", true}, {"region", region},
+                                                                            {"cloudDepth", true}})}}));
+    const scene::VolumetricLight& vl = b->comp->scene().environment.volumetricLight;
+    CHECK(vl.region.shape == scene::VolumetricRegionShape::Ellipsoid);
+    CHECK(vl.region.center == glm::vec3(1.0f, 2.0f, 3.0f));
+    CHECK(vl.region.halfExtent == glm::vec3(12.0f, 4.0f, 9.0f));
+    CHECK(vl.region.edge == 3.5f);
+    CHECK(vl.cloudDepth);
+    CHECK(b->parameters.findAs<glm::vec3>("scene/volumetric/region/center") != nullptr);
+    CHECK(b->parameters.findAs<glm::vec3>("scene/volumetric/region/halfExtent") != nullptr);
+    CHECK(b->parameters.findAs<float>("scene/volumetric/region/edge") != nullptr);
+    CHECK(b->parameters.findAs<bool>("scene/volumetric/cloudDepth") != nullptr);
+    const json saved = b->comp->toJson().at("environment").at("volumetricLight");
+    CHECK(saved.at("region") == json({{"shape", "ellipsoid"}, {"center", {1.0, 2.0, 3.0}},
+                                      {"halfExtent", {12.0, 4.0, 9.0}}, {"edge", 3.5}}));
+    CHECK(saved.at("cloudDepth") == true);
+
+    // A block that never wrote either saves without them, so every older scene round-trips to its bytes.
+    auto plain = build(writeScene("vl-no-region", {{"environment", fogEnvironment({{"enabled", true}})}}));
+    CHECK(plain->comp->scene().environment.volumetricLight.region.shape == scene::VolumetricRegionShape::None);
+    CHECK_FALSE(plain->comp->scene().environment.volumetricLight.cloudDepth);
+    const json plainSaved = plain->comp->toJson().at("environment").at("volumetricLight");
+    CHECK_FALSE(plainSaved.contains("region"));
+    CHECK_FALSE(plainSaved.contains("cloudDepth"));
 }

@@ -35,6 +35,9 @@ struct VolumetricLightUniforms {
     noise: vec4<f32>,     // volumeNoise, volumeNoiseScale, volumeNoiseSpeed, render time
     fogColor: vec4<f32>,  // rgb (emission colour), w = volumeLocalLights
     info: vec4<f32>,      // x = particle glow systems, y = shadow taps (1 or 4), z = local lights per froxel, w = 0
+    region0: vec4<f32>,   // ADR-2580: x = local volume shape (0 none, 1 box, 2 ellipsoid), y = edge metres
+    region1: vec4<f32>,   // the local volume's centre
+    region2: vec4<f32>,   // its half extents
     // Per frame light: x = its index in the packed light buffer (the shadow view and flags live there), -1 = none;
     // y = 1 when the light shadows the air (castsShadow and volumetricShadow), zw = 0.
     lightShadow: array<vec4<f32>, 8>,
@@ -84,7 +87,32 @@ fn vlDensityAt(p: vec3<f32>, t: f32) -> f32 {
     if (vl.medium1.w > 0.0) {
         d = d * (1.0 + vl.medium1.w * t * 0.001); // ADR-705's horizon density, by distance from the eye
     }
+    if (vl.region0.x > 0.5 && d > 0.0) {
+        d = d * vlRegionWeight(p); // ADR-2580: a local volume bounds the air
+    }
     return max(d, 0.0);
+}
+
+// ADR-2580: the local volume's weight on the environment's air -- 1 inside, 0 outside, a smoothstep over `edge`
+// metres inward. The CPU twin is `scene::volumetricRegionWeight`. Only called when the shape is not 0.
+fn vlRegionWeight(p: vec3<f32>) -> f32 {
+    let h = max(vl.region2.xyz, vec3<f32>(0.01));
+    let d = p - vl.region1.xyz;
+    var sd = 0.0;
+    if (vl.region0.x < 1.5) {
+        let q = abs(d) - h;
+        sd = max(q.x, max(q.y, q.z));
+    } else {
+        sd = (length(d / h) - 1.0) * min(h.x, min(h.y, h.z));
+    }
+    if (sd > 0.0) {
+        return 0.0;
+    }
+    if (vl.region0.y <= 0.0) {
+        return 1.0;
+    }
+    let t = clamp(-sd / vl.region0.y, 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
 }
 
 // Shadow-map visibility of packed light `index` at a point in the air (ADR-2214): its own views, a

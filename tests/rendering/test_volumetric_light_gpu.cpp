@@ -81,6 +81,14 @@ struct Bench {
         engine->params().resetFinals();
         engine->update(time);
     }
+    void setVec3(const char* path, glm::vec3 value) {
+        auto* p = engine->params().findAs<glm::vec3>(path);
+        INFO("parameter " << path);
+        REQUIRE(p != nullptr);
+        p->setBase(value);
+        engine->params().resetFinals();
+        engine->update(time);
+    }
     void setBool(const char* path, bool value) {
         auto* p = engine->params().findAs<bool>(path);
         INFO("parameter " << path);
@@ -271,5 +279,72 @@ TEST_CASE("Diagnostic: the whole Realtime-to-Offline tier shift, with volumetric
                                                                << 100.0 * (onOff - onRt) / onRt << "%)");
     WARN("whole-tier shift, volumetric lighting OFF: realtime " << offRt << ", offline " << offOff << " ("
                                                                 << 100.0 * (offOff - offRt) / offRt << "%)");
+    CHECK(b.ctx->errorCount() == 0);
+}
+
+TEST_CASE("A local volume bounds the haze to its pocket and leaves the pocket as it was (ADR-2580)",
+          "[volumetric][light][gpu][region]") {
+    // Lab e07: a moonlit haze that is a height layer (unbounded below), with a box region around the stage. The
+    // reference is the same scene with the box grown past the grid's reach and a hard edge, which is the unbounded
+    // layer: the pocket must keep its air and the air beyond it must be gone.
+    Bench b = Bench::make("e07-local-volume.scene.json");
+    REQUIRE(rendering::VolumetricLightRenderer::active(b.scene()));
+    REQUIRE(b.scene().environment.volumetricLight.region.shape == scene::VolumetricRegionShape::Box);
+    const gpu::ImageF pocket = b.render();
+    CHECK(b.renderer->stats().volumetricLight.active);
+    b.setVec3("scene/volumetric/region/halfExtent", glm::vec3(1e4f));
+    b.setFloat("scene/volumetric/region/edge", 0.0f);
+    const gpu::ImageF layer = b.render();
+    // The sky strip along the top, which only the haze in front of it can light: the pocket is clear air there.
+    const double aboveP = luminance(pocket, 0, 0, kW, kH / 8);
+    const double aboveL = luminance(layer, 0, 0, kW, kH / 8);
+    // The whole frame: the layer's haze, out to 160 m, is a good deal more light than a 16 m pocket.
+    const double allP = luminance(pocket, 0, 0, kW, kH);
+    const double allL = luminance(layer, 0, 0, kW, kH);
+    INFO("top strip: pocket " << aboveP << ", layer " << aboveL << "; frame: pocket " << allP << ", layer " << allL);
+    CHECK(allP < 0.8 * allL);
+    CHECK(aboveP < 0.8 * aboveL);
+    // A region far from everything is no air at all: the frame is the scene with its air off.
+    b.setVec3("scene/volumetric/region/center", glm::vec3(5000.0f, 0.0f, 0.0f));
+    b.setVec3("scene/volumetric/region/halfExtent", glm::vec3(8.0f, 3.0f, 8.0f));
+    const gpu::ImageF none = b.render();
+    b.setFloat("scene/volumeDensity", 0.0f);
+    const gpu::ImageF dry = b.render();
+    INFO("no air in view: " << luminance(none, 0, 0, kW, kH) << ", density 0: " << luminance(dry, 0, 0, kW, kH));
+    CHECK(std::abs(luminance(none, 0, 0, kW, kH) - luminance(dry, 0, 0, kW, kH)) <= 0.02 * luminance(dry, 0, 0, kW, kH) + 1e-4);
+    CHECK(b.ctx->errorCount() == 0);
+}
+
+TEST_CASE("With cloudDepth the air behind a cloud is not drawn over it, and the rest of the frame is untouched "
+          "(ADR-2581)",
+          "[volumetric][light][gpu][clouds]") {
+    // Lab e08: cloud lobes 60-90 m ahead, a moon behind them, moonlit air to 200 m. cloudDepth off draws all of the
+    // air over the cloud; on, the grid is read at the cloud's own distance where the cloud covers the pixel.
+    Bench b = Bench::make("e08-cloud-depth.scene.json");
+    REQUIRE(rendering::VolumetricLightRenderer::active(b.scene()));
+    b.setBool("scene/volumetric/cloudDepth", false);
+    const gpu::ImageF off = b.render();
+    b.setBool("scene/volumetric/cloudDepth", true);
+    const gpu::ImageF on = b.render();
+    // Where the cloud is: the middle of the frame. The air behind it is gone, so it is dimmer.
+    const double cloudOff = centre(off);
+    const double cloudOn = centre(on);
+    INFO("cloud centre: cloudDepth off " << cloudOff << ", on " << cloudOn);
+    CHECK(cloudOn < cloudOff);
+    // Where there is no cloud (the bottom strip looks at open sky), the two frames are the same pixels.
+    std::size_t differing = 0;
+    std::size_t total = 0;
+    for (std::uint32_t y = kH * 7 / 8; y < kH; ++y) {
+        for (std::uint32_t x = 0; x < kW; ++x) {
+            const std::size_t i = (static_cast<std::size_t>(y) * kW + x) * 4;
+            ++total;
+            differing += (off.rgba[i] != on.rgba[i] || off.rgba[i + 1] != on.rgba[i + 1] ||
+                          off.rgba[i + 2] != on.rgba[i + 2])
+                             ? 1u
+                             : 0u;
+        }
+    }
+    INFO(differing << " of " << total << " open-sky pixels differ");
+    CHECK(differing == 0);
     CHECK(b.ctx->errorCount() == 0);
 }

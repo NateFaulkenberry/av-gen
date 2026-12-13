@@ -32,6 +32,8 @@ float airDensityAt(const scene::Environment& env, const glm::vec3& p, float dist
     if (horizon > 0.0f) {
         density *= 1.0f + horizon * distanceFromEye * 0.001f;
     }
+    // ADR-2580: a local volume keeps the air inside its region (1 everywhere with no region).
+    density *= scene::volumetricRegionWeight(env.volumetricLight.region, p);
     return std::max(density, 0.0f);
 }
 

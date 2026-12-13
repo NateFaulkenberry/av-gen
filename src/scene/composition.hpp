@@ -2072,6 +2072,11 @@ private:
     params::Parameter<bool>* volumetricEnabled_ = nullptr;   // ADR-2210 scene/volumetric/enabled
     params::Parameter<float>* volumetricDistance_ = nullptr;  // scene/volumetric/distance
     params::Parameter<float>* volumetricIntensity_ = nullptr; // scene/volumetric/intensity
+    // ADR-2580: the local volume's placement (its shape is scene data), and ADR-2581's opt-in.
+    params::Parameter<glm::vec3>* volumetricRegionCenter_ = nullptr; // scene/volumetric/region/center
+    params::Parameter<glm::vec3>* volumetricRegionSize_ = nullptr;   // scene/volumetric/region/halfExtent
+    params::Parameter<float>* volumetricRegionEdge_ = nullptr;       // scene/volumetric/region/edge
+    params::Parameter<bool>* volumetricCloudDepth_ = nullptr;        // scene/volumetric/cloudDepth
     // ADR-574: ADR-058's surface/volume coupling. Unreachable until the reason recorded
     // for its omission was tested and turned out to be false about its own code.
     params::Parameter<float>* fogHeightAmount_ = nullptr;

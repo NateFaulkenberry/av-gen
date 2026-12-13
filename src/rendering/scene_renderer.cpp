@@ -3892,9 +3892,14 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
     // ADR-705: ONE law and ONE density. The surface pass's extinction is the march's own --
     // `volumeDensity * volumeAbsorption`, the product `fs_march` turns density into extinction with
     // -- and it is Beer--Lambert in both. There is no second density to set; `fogDensity` is gone.
+    // ADR-2580: a local volume bounds the air to the froxel grid's reach, so the surface fog that would carry the
+    // unbounded layer beyond the hand-over has no air to integrate.
+    const bool airBounded = VolumetricLightRenderer::active(scene) &&
+                            scene.environment.volumetricLight.region.shape != scene::VolumetricRegionShape::None;
     frame.fogParams = glm::vec4(scene.environment.fogColor,
-                                std::max(scene.environment.volumeDensity, 0.0f) *
-                                    std::max(scene.environment.volumeAbsorption, 0.0f));
+                                airBounded ? 0.0f
+                                           : std::max(scene.environment.volumeDensity, 0.0f) *
+                                                 std::max(scene.environment.volumeAbsorption, 0.0f));
     // ADR-058: the surface fog borrows the volumetric's mist layer rather than declaring one of
     // its own, so the air a ray is drawn through and the air it is marched through are the same
     // air. Amount 0 (the default) leaves applyFog on its uniform-distance branch.
@@ -4969,7 +4974,11 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             particleFrame.terrainMap1 = scene.terrainGround.map1();
             particleFrame.terrainHeight = terrainHeight_.valid() ? terrainHeight_.view : nullptr;
             particleFrame.horizonDensity = scene.environment.horizonDensity;
-            particleFrame.fogAbsorption = scene.environment.volumeAbsorption;
+            particleFrame.fogAbsorption = VolumetricLightRenderer::active(scene) &&
+                                                  scene.environment.volumetricLight.region.shape !=
+                                                      scene::VolumetricRegionShape::None
+                                              ? 0.0f // ADR-2580: no unbounded air for the particles' estimate
+                                              : scene.environment.volumeAbsorption;
             // ADR-2210: the near air is the froxel grid's out to its distance when volumetric lighting is on.
             particleFrame.fogMaxDistance = VolumetricLightRenderer::active(scene)
                                                ? VolumeRenderer::surfaceFogStart(scene)
@@ -5818,6 +5827,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
 
     splitSubmission(encoder, "scene"); // ADR-2445
     // ---- ADR-1200: the Environment seam -- specialised renderers, over the lit scene and under the medium ----
+    clouds_->clearDrawn(); // ADR-2581
     if (needsDepthPrepass) {
         EnvironmentFrame envFrame;
         envFrame.encoder = &encoder;
@@ -5922,8 +5932,13 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         }
         if (!volumeStandIn || volumetricLight_->apply().active) {
             volumes_->setMarchSkipped(volumeStandIn); // ADR-2200
+            VolumetricLightApply apply = volumetricLight_->apply();
+            if (apply.active && scene.environment.volumetricLight.cloudDepth && clouds_->drawn()) { // ADR-2581
+                apply.cloudColour = clouds_->airColourView();
+                apply.cloudDepth = clouds_->airDepthView();
+            }
             volumes_->update(scene, time, hdr_.width(), hdr_.height(), hdr_.depthView(), fields_.get(),
-                             particles_->glowSystems(), qualitySettings_, volumetricLight_->apply());
+                             particles_->glowSystems(), qualitySettings_, apply);
             volumes_->encode(encoder, hdr_.colorView(), frameBindGroup_);
         }
     }
