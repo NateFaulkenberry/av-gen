@@ -69,6 +69,11 @@
  "clouds": {
   "extinction": 0.15,
   "lightIntensity": 0.35,
+  "lightDirection": [
+   0.0,
+   0.0,
+   1.0
+  ],
   "lobes": [
    {
     "c": [
