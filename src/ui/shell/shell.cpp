@@ -188,8 +188,8 @@ void StudioShell::drawMenuBar(ShellHost& host) {
         return;
     }
     for (const std::string& menu : host.commands->menus()) {
-        if (viewMenuWanted_ && menu == "View") {
-            viewMenuWanted_ = false;
+        if (!menuWanted_.empty() && menu == menuWanted_) {
+            menuWanted_.clear();
             ImGui::OpenPopup(menu.c_str());
         }
         if (!ImGui::BeginMenu(menu.c_str())) {
