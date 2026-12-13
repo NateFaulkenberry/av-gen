@@ -2,7 +2,12 @@
 
 #include "ui/unsaved_changes.hpp"
 
+#include "ui/kit/layout.hpp"
+#include "ui/kit/tokens.hpp"
+
 #include <imgui.h>
+
+#include <cfloat>
 
 #include <string>
 
@@ -29,37 +34,31 @@ UnsavedAnswer drawUnsavedChangesModal(const UnsavedChangesGate& gate, const std:
     bool chose = false;
     // `nullptr` for `p_open`: no close box. A window-manager close on a dialog whose whole subject
     // is losing work is an ambiguous answer, and this dialog has no ambiguous answer.
-    if (ImGui::BeginPopupModal(kId, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextUnformatted(unsavedChangesQuestion(gate.intent(), projectName).c_str());
-        ImGui::Spacing();
-        ImGui::TextDisabled("If you don't save, your changes will be lost.");
-        ImGui::Spacing();
-        ImGui::Separator();
-        ImGui::Spacing();
-
-        // Yes first and focused, because the safe answer should be the one Return takes.
-        // `SetItemDefaultFocus` applies to the item *just submitted*, so it goes after the button
-        // and not before it -- placed first it would focus the separator above.
-        if (ImGui::Button("Yes", ImVec2(96.0f, 0.0f)) ||
-            ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
-            ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) {
-            answer = UnsavedAnswer::Save;
-            chose = true;
+    // ADR-2663: the kit's dialog padding and button row. macOS's order and words: Don't Save on the left of Cancel,
+    // Save rightmost and the default (Return); Escape is Cancel. It used to be Yes / No / Cancel with Yes on the left.
+    const kit::Metrics& m = kit::metrics();
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(m.dialogPadX, m.dialogPadY));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(420.0f, 0.0f), ImVec2(560.0f, FLT_MAX));
+    const bool open = ImGui::BeginPopupModal(kId, nullptr, ImGuiWindowFlags_AlwaysAutoResize);
+    ImGui::PopStyleVar();
+    if (open) {
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(m.itemSpacingX, m.gapGroup));
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 520.0f);
+        kit::title(unsavedChangesQuestion(gate.intent(), projectName));
+        kit::muted("If you don't save, your changes will be lost.");
+        ImGui::PopTextWrapPos();
+        const kit::DialogButton buttons[] = {
+            {"Don't Save", kit::ButtonRole::Destructive, session::Gate::ok()},
+            {"Cancel", kit::ButtonRole::Cancel, session::Gate::ok()},
+            {"Save", kit::ButtonRole::Primary, session::Gate::ok()},
+        };
+        switch (kit::dialogFooter(buttons)) {
+        case 0: answer = UnsavedAnswer::Discard; chose = true; break;
+        case 1: answer = UnsavedAnswer::Cancel; chose = true; break;
+        case 2: answer = UnsavedAnswer::Save; chose = true; break;
+        default: break;
         }
-        ImGui::SetItemDefaultFocus();
-        ImGui::SameLine();
-        if (ImGui::Button("No", ImVec2(96.0f, 0.0f))) {
-            answer = UnsavedAnswer::Discard;
-            chose = true;
-        }
-        ImGui::SameLine();
-        // Escape answers Cancel, which is the convention everywhere and the only key binding where
-        // guessing wrong is free.
-        if (ImGui::Button("Cancel", ImVec2(96.0f, 0.0f)) ||
-            ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-            answer = UnsavedAnswer::Cancel;
-            chose = true;
-        }
+        ImGui::PopStyleVar();
         if (chose) {
             ImGui::CloseCurrentPopup();
         }

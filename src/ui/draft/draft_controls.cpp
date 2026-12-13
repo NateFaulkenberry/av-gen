@@ -44,7 +44,7 @@ void DraftControls::drawToolbar() {
     if (gate.visible()) {
         ImGui::PushStyleColor(ImGuiCol_Button, p.raised);
         ImGui::BeginDisabled(!gate.enabled());
-        if (ImGui::SmallButton(fmt::format("{} Render this view", kit::icon::kRender).c_str())) {
+        if (ImGui::Button(fmt::format("{} Render This View", kit::icon::kRender).c_str())) {
             model_.renderThisView();
         }
         ImGui::EndDisabled();

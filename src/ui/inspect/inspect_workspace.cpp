@@ -265,7 +265,7 @@ bool InspectWorkspace::drawViewportOverlay(const CanvasRect& image) {
     const scene::ViewportView v = host.view ? host.view() : scene::ViewportView{};
     const bool forced = host.viewForced && host.viewForced();
     ImGui::PushStyleColor(ImGuiCol_Button, palette().raised);
-    if (ImGui::SmallButton(fmt::format("{} {}", viewLabel(v, rigs, forced), kit::icon::kChevronDown).c_str())) {
+    if (ImGui::Button(fmt::format("{} {}", viewLabel(v, rigs, forced), kit::icon::kChevronDown).c_str())) {
         ImGui::OpenPopup("inspect-viewpoint");
     }
     if (ImGui::IsItemHovered()) {
@@ -296,12 +296,12 @@ bool InspectWorkspace::drawViewportOverlay(const CanvasRect& image) {
     ImGui::SameLine();
     const bool any = !store_->workspace.project.selection.empty();
     ImGui::BeginDisabled(!any);
-    if (ImGui::SmallButton("Frame  F") && host.frame) {
+    if (ImGui::Button("Frame  F") && host.frame) {
         host.frame(false);
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
-    if (ImGui::SmallButton("Frame all  Shift+F") && host.frame) {
+    if (ImGui::Button("Frame All  Shift+F") && host.frame) {
         host.frame(true);
     }
     if (host.notesToolbar) {
@@ -507,7 +507,7 @@ void InspectWorkspace::drawOutlineRows() {
     const bool filtering = !view_.search.empty() || !view_.kinds.empty();
     if (filtering && rows.empty()) {
         muted(fmt::format("No node named \"{}\".", view_.search), true);
-        if (!view_.search.empty() && ImGui::SmallButton("Search assets for it")) {
+        if (!view_.search.empty() && ImGui::Button("Search Assets for It")) {
             std::snprintf(assetSearch_, sizeof(assetSearch_), "%s", view_.search.c_str());
             model_.setAssetQuery(view_.search, Clock::now());
             assetScope_ = AssetScope::All;
@@ -976,7 +976,7 @@ void InspectWorkspace::drawAssets() {
     }
     ImGui::SameLine();
     ImGui::BeginDisabled(model_.assetsPending());
-    if (ImGui::SmallButton("Refresh")) {
+    if (ImGui::Button("Refresh")) {
         model_.refreshAssets();
     }
     ImGui::EndDisabled();

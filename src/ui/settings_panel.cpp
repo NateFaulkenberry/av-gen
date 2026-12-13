@@ -7,6 +7,7 @@
 #include "app/settings.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
+#include "ui/kit/layout.hpp"
 #include "ui/kit/widgets.hpp"
 #include "ui/shell/account_menu_logic.hpp"
 #include "ui/theme.hpp"
@@ -30,16 +31,23 @@ void resizableBuffer(std::string& buffer, std::size_t capacity) {
     }
 }
 
+// ADR-2663: a section is a strong title with its muted detail, a rule, and a group gap; a section gap above every one
+// but the first, so a heading groups with what it heads.
 void sectionHeading(const char* title, const char* detail = nullptr) {
-    ImGui::Spacing();
-    ImGui::TextUnformatted(title);
+    if (ImGui::GetCursorPosY() > ImGui::GetStyle().WindowPadding.y + 1.0f) {
+        kit::gap(kit::Gap::Section);
+    }
+    kit::strong(title);
     if (detail != nullptr) {
         ImGui::SameLine();
-        ImGui::TextDisabled("%s", detail);
+        kit::muted(detail);
     }
     ImGui::Separator();
-    ImGui::Spacing();
+    kit::gap(kit::Gap::Group);
 }
+
+// An explanatory line: muted (readable), not the disabled grey, and wrapped.
+void hint(const char* text) { kit::muted(text, true); }
 
 void propertyLabel(const char* label, const char* detail = nullptr) {
     ImGui::AlignTextToFramePadding();
@@ -47,7 +55,7 @@ void propertyLabel(const char* label, const char* detail = nullptr) {
     float labelEnd = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x;
     if (detail != nullptr) {
         ImGui::SameLine();
-        ImGui::TextDisabled("%s", detail);
+        kit::muted(detail);
         labelEnd = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x;
     }
     // 190 points is the column, not a promise. "Theme" plus "System follows macOS" is wider than
@@ -96,7 +104,7 @@ void SettingsPanel::draw(app::Engine& engine) {
 
 void SettingsPanel::drawGeneral() {
     sectionHeading("Appearance", "Application-wide");
-    ImGui::TextDisabled("Installation preferences apply across projects and follow this machine.");
+    hint("Installation preferences apply across projects and follow this machine.");
     if (settings != nullptr) {
         int appearance = static_cast<int>(settings->appearance);
         propertyLabel("Theme", "System follows macOS");
@@ -112,25 +120,6 @@ void SettingsPanel::drawGeneral() {
     }
     // ADR-2276.
     if (settings != nullptr) {
-        sectionHeading("Projects", "Where new projects go");
-        const std::string shown =
-            settings->studio.projectsLocation.empty() ? defaultProjectsFolder : settings->studio.projectsLocation;
-        propertyLabel("New projects folder", "Each project is a folder of its own inside it");
-        ImGui::TextUnformatted(shown.empty() ? "(none)" : shown.c_str());
-        if (ImGui::SmallButton("Choose...##projects-folder") && onChooseProjectsFolder) {
-            onChooseProjectsFolder();
-        }
-        if (!settings->studio.projectsLocation.empty()) {
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Use the default##projects-folder")) {
-                settings->studio.projectsLocation.clear();
-                if (onChanged) {
-                    onChanged();
-                }
-            }
-            ImGui::TextDisabled("In this build Studio can create projects only in the default folder; another "
-                                "folder shows why it cannot.");
-        }
         sectionHeading("Agents", "Agentic or manual");
         bool manual = settings->studio.manualOnly;
         if (ImGui::Checkbox("Do not use agents (manual-only)", &manual)) {
@@ -142,7 +131,7 @@ void SettingsPanel::drawGeneral() {
                 onChanged();
             }
         }
-        ImGui::TextDisabled("Create leaves the workspace bar, and new projects open in Edit.");
+        hint("Create leaves the workspace bar, and new projects open in Edit.");
     }
     sectionHeading("Workspace", "Editor layout");
     ImGui::TextWrapped(
@@ -152,11 +141,11 @@ void SettingsPanel::drawGeneral() {
 
 void SettingsPanel::drawRendering() {
     if (canvasRenderScale == nullptr) {
-        ImGui::TextDisabled("No renderer is attached to this session.");
+        hint("No renderer is attached to this session.");
         return;
     }
     sectionHeading("Viewport", "Editor rendering");
-    ImGui::TextDisabled("Offline render settings remain per-project in the Render workspace.");
+    hint("Offline render settings remain per-project in the Render workspace.");
     propertyLabel("Render scale", "Performance / sharpness");
     float scale = *canvasRenderScale;
     if (ImGui::SliderFloat("##canvas-render-scale", &scale, 0.25f, 1.0f, "%.2f")) {
