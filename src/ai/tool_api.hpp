@@ -150,6 +150,10 @@ struct ToolAnnotations {
     // rollback that cannot happen, and claiming `readOnly` would be a plain lie.
     bool mutatesSession = false;
     bool destructive = false;
+    // G-9 D6: a destructive tool the transaction CAN undo, but whose loss the person is asked about before it runs (a
+    // director's cut: Undo restores it, Resume does not). The sentence the decision card gives as the reason. Empty:
+    // the tool is asked about only when it is destructive and not undoable (ADR-2391).
+    std::string confirmation;
     bool idempotent = false;
     bool expensive = false;
     // Defaults to true because it is the safe answer: engine state is read by the main thread every

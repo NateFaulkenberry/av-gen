@@ -4319,6 +4319,18 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         // the frame loop).
         host_->local().setShowState([this] { return currentShowState(); });
         host_->local().setViewHost(&viewHost_); // ADR-2204
+        // G-9 D6: camera.direct and its siblings act on the director state the Camera menu acts on.
+        host_->local().setDirectorSeam(ai::DirectorSeam{
+            &cameraDirection_,
+            [this] {
+                return panel_ != nullptr && panel_->worldBuilder.lastWorld ? panel_->worldBuilder.lastWorld->composed.plan.heroes
+                                                                           : std::vector<world::HeroPoint>{};
+            },
+            [this] {
+                if (renderer_ != nullptr) {
+                    renderer_->resetTemporalHistory();
+                }
+            }});
         // Performance is renderer state, and `src/ai/` lives in avgen_core which cannot see the
         // renderer. So the application -- which owns both -- fills in a plain snapshot, and a
         // session without a renderer simply installs nothing and the tool says so honestly.
@@ -7302,32 +7314,19 @@ Result<void> Application::directCameraFromTrack() {
         // its saved plan and a person's edits to the film's sections take over, as they always do.
         options_.songPlan.reset();
     }
-    // Heroes come from whichever source the world has one. An authored scene declares them
-    // (ADR-074); a generated world's composer places them (ADR-072). Preferring the scene's own is
-    // deliberate: if somebody wrote them down, those are the ones they meant.
-    std::vector<world::HeroPoint> heroes = engine_->composition()->heroes();
-    if (heroes.empty() && panel_ != nullptr && panel_->worldBuilder.lastWorld) {
-        heroes = panel_->worldBuilder.lastWorld->composed.plan.heroes;
-    }
-    if (heroes.empty()) {
-        return fail("--direct found no heroes to shoot: open the World window and star an object "
-                    "in its Objects list to make it a hero, declare them in the scene's \"heroes\" "
-                    "block, or generate a world");
-    }
-    // The panel's settings, not the defaults. Omitting this argument is how "select Continuous shot
-    // and nothing changes" happened: `refreshDirection` passed `state.settings` on an automatic
-    // re-cut, and the *first* cut -- the one the Enable button makes, and the one a settings change
-    // re-triggers -- silently took `AutoDirectorSettings{}`. Every control in the panel was bound to
-    // a struct nothing on this path read.
+    // The panel's settings, not the defaults (see `directFromHeroes`): the first cut -- the one the Enable button makes --
+    // once silently took `AutoDirectorSettings{}`.
     const bool song = cameraDirection_.settings.mode == DirectorMode::Song;
     SongDirection cut;
-    auto installed = directEngine(*engine_, heroes, cameraDirection_.settings,
-                                  song && commandLinePlan ? &*commandLinePlan : nullptr,
-                                  song ? &cut : nullptr);
+    std::vector<world::HeroPoint> generatedHeroes;
+    if (panel_ != nullptr && panel_->worldBuilder.lastWorld) {
+        generatedHeroes = panel_->worldBuilder.lastWorld->composed.plan.heroes;
+    }
+    auto installed = directFromHeroes(*engine_, cameraDirection_, generatedHeroes,
+                                      song && commandLinePlan ? &*commandLinePlan : nullptr, song ? &cut : nullptr);
     if (!installed) {
         return std::unexpected(installed.error());
     }
-    log::info("direct: {} camera track(s) from {} hero(es)", *installed, heroes.size());
     if (options_.cutReport) {
         // Refused rather than written empty: a report of a mode that has no cut report would read as
         // a film with no shots.
@@ -7341,9 +7340,6 @@ Result<void> Application::directCameraFromTrack() {
         report << cut.report().dump(2) << "\n";
         log::info("cut report: {} shot(s) written to {}", cut.decisions.size(), options_.cutReport->string());
     }
-    // From now until the camera is handed back, the shot follows the heroes: starring an object
-    // re-cuts it on the next frame rather than waiting to be asked (`refreshDirection`).
-    noteDirected(*engine_, cameraDirection_);
     return {};
 }
 

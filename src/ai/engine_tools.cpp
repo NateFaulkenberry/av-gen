@@ -595,6 +595,16 @@ json outputSchemaFor(std::string_view name) {
                                      "intent, lastCut?}}")}},
                    {"effective", "lens", "exposure"});
     }
+    if (name == "camera.direct" || name == "camera.direct_disable" || name == "camera.direct_resume" ||
+        name == "camera.direct_discard") {
+        // G-9 D6 (ADR-2590): what the call did, and the cut's state after it.
+        return obj({{"tracks", schema::integer("Camera tracks installed or put back (camera.direct, camera.direct_resume)")},
+                    {"parkedTracks", schema::integer("Camera tracks set aside (camera.direct_disable)")},
+                    {"removed", schema::integer("Items deleted (camera.direct_discard)")},
+                    {"cut", any("{steering, parked, hasCut, stale, mode, shots, summary}: the cut after the call")},
+                    {"director", any("camera.get's director block after the call")}},
+                   {"cut", "director"});
+    }
     if (name == "camera.set") {
         return obj({{"position", setOutcome},
                     {"target", setOutcome},
@@ -773,6 +783,12 @@ void add(ToolRegistry& r, std::string name, std::string title, std::string descr
                                            "audio.get_analysis"}) {
         if (name == changed) {
             tool.definition.since = 3;
+        }
+    }
+    // ADR-2590: the tools added at API level 4.
+    for (const std::string_view added : {"camera.direct", "camera.direct_disable", "camera.direct_resume", "camera.direct_discard"}) {
+        if (name == added) {
+            tool.definition.since = 4;
         }
     }
     tool.definition.name = std::move(name);
@@ -4208,6 +4224,182 @@ void registerCameraTools(ToolRegistry& registry) {
         });
 }
 
+// ---- the Auto-director's cut (G-9 D6, ADR-2590) -----------------------------------------------------------------------
+//
+// The Camera menu's Enable, Disable, Resume and Discard Director's Cut..., for Claude. Each calls the operation the menu
+// calls (`directFromHeroes`, `releaseDirectedCamera`, `resumeDirectedCamera`, `discardDirectorsCut`), on the host's own
+// director state, so there is one meaning of each. None takes a node to aim at: the camera looks where it travels.
+
+// A cut's state after an action, as `camera.get` reports it, plus what the action did.
+json directorResult(app::Engine& engine, json out) {
+    json d = directorJson(engine);
+    out["cut"] = {{"steering", d.at("steering")}, {"parked", d.at("parked")}, {"hasCut", d.at("hasCut")}, {"stale", d.at("stale")},
+                  {"mode", d.at("mode")}, {"shots", engine.shotSpans().size()}, {"summary", d.at("summary")}};
+    out["director"] = std::move(d);
+    return out;
+}
+
+// Every camera target the cut writes, named in the call's changes so the transaction attributes them to the caller.
+void noteDirectorChange(ToolContext& ctx, const std::string& detail) {
+    ctx.changes().note("camera/director", detail);
+    for (const std::string_view target : app::directedCameraTargets()) {
+        ctx.changes().note(std::string(target), detail);
+    }
+}
+
+// The seam and the scene a director tool needs, or the refusal. The host's state carries the project's settings, which
+// the saved `autoDirector` block is the truth of (a patch of it may not have reached a Studio frame yet).
+struct DirectorTarget {
+    app::Engine* engine = nullptr;
+    DirectorSeam* seam = nullptr;
+};
+
+std::expected<DirectorTarget, ToolResult> directorTarget(ToolContext& ctx) {
+    DirectorSeam* seam = ctx.director();
+    if (seam == nullptr || seam->state == nullptr) {
+        return std::unexpected(ToolResult::failure(ToolErrorCode::Unavailable, "this session has no Auto-director",
+                                                   "the host installed none; Studio and avgen serve have one"));
+    }
+    app::Engine& engine = ctx.engine();
+    if (engine.composition() == nullptr) {
+        return std::unexpected(ToolResult::failure(ToolErrorCode::Unavailable,
+                                                   "this scene has no composition, so there is no camera to direct",
+                                                   "open a project with a scene first"));
+    }
+    seam->state->settings = engine.autoDirector();
+    return DirectorTarget{&engine, seam};
+}
+
+void registerDirectorCutTools(ToolRegistry& registry) {
+    ToolAnnotations action = as(mutating(), ExecutionClass::Rebind);
+    action.idempotent = false;
+    // Never during a show: a cut changes what the audience watches, and the world effects that follow it.
+    action = withLive(std::move(action), LiveShow::Never, "it changes the camera the audience is watching");
+
+    add(registry, "camera.direct", "Enable the Auto-director",
+        "Cut the camera to the track: the Camera menu's Enable Auto-director, and the same as Direction's Re-cut button. "
+        "It makes the film's cut from the heroes (starred objects, or the scene's declared heroes) with the project's "
+        "`autoDirector` settings, replacing any cut the director made before, and from then on re-cuts as heroes are "
+        "starred and unstarred. A settings change (document.patch /autoDirector) never re-cuts by itself: camera.get "
+        "reports `director.stale`, and this call is the re-cut. One undo step. Refused while a show runs. The result "
+        "gives the camera tracks installed and the cut's state: steering, parked, hasCut, stale, mode and the number of "
+        "shots. The camera looks where it travels: there is no aim-at here.",
+        noArgs(), action,
+        [](const json&, ToolContext& ctx) -> ToolResult {
+            auto target = directorTarget(ctx);
+            if (!target) {
+                return target.error();
+            }
+            app::Engine& engine = *target->engine;
+            DirectorSeam& seam = *target->seam;
+            std::vector<world::HeroPoint> generated;
+            if (seam.generatedHeroes) {
+                generated = seam.generatedHeroes();
+            }
+            auto cut = app::directFromHeroes(engine, *seam.state, generated);
+            if (!cut) {
+                return ToolResult::failure(ToolErrorCode::FailedPrecondition, cut.error().message,
+                                           "the director needs heroes (star an object) and, outside Song mode, an analysed track");
+            }
+            if (seam.cameraChanged) {
+                seam.cameraChanged();
+            }
+            noteDirectorChange(ctx, fmt::format("director's cut made: {} shot(s)", engine.shotSpans().size()));
+            json out;
+            out["tracks"] = *cut;
+            return ToolResult::ok(directorResult(engine, std::move(out)), "the Auto-director cut the camera");
+        });
+
+    add(registry, "camera.direct_disable", "Disable the Auto-director",
+        "Hand the camera back: the Camera menu's Disable Auto-director. The director's cut is parked, not deleted: world "
+        "effects still follow it, and camera.direct_resume puts it back exactly as it was. One undo step. Refused while "
+        "a show runs, and when the director is not steering.",
+        noArgs(), action,
+        [](const json&, ToolContext& ctx) -> ToolResult {
+            auto target = directorTarget(ctx);
+            if (!target) {
+                return target.error();
+            }
+            app::Engine& engine = *target->engine;
+            if (!engine.timeline().isAutomated("camera/position")) {
+                return ToolResult::failure(ToolErrorCode::FailedPrecondition, "the Auto-director is not directing",
+                                           engine.directorParked() ? "it is already disabled; camera.direct_resume puts the cut back"
+                                                                   : "camera.direct makes a cut");
+            }
+            const std::size_t parked = app::releaseDirectedCamera(engine, *target->seam->state);
+            if (target->seam->cameraChanged) {
+                target->seam->cameraChanged();
+            }
+            noteDirectorChange(ctx, fmt::format("camera handed back, {} track(s) parked", parked));
+            json out;
+            out["parkedTracks"] = parked;
+            return ToolResult::ok(directorResult(engine, std::move(out)), "the camera was handed back");
+        });
+
+    add(registry, "camera.direct_resume", "Resume the Auto-director",
+        "Put a parked cut back exactly as it was parked, with no re-cut: the Camera menu's Resume Director. Refused "
+        "when nothing is parked, when the camera has since been given keys of its own (delete those tracks first), and "
+        "while a show runs. One undo step.",
+        noArgs(), action,
+        [](const json&, ToolContext& ctx) -> ToolResult {
+            auto target = directorTarget(ctx);
+            if (!target) {
+                return target.error();
+            }
+            app::Engine& engine = *target->engine;
+            if (!engine.directorParked()) {
+                return ToolResult::failure(ToolErrorCode::FailedPrecondition, "nothing to resume: the director has not been set aside",
+                                           "camera.direct_disable parks a cut; camera.get shows `director.parked`");
+            }
+            auto resumed = app::resumeDirectedCamera(engine, *target->seam->state);
+            if (!resumed) {
+                return ToolResult::failure(ToolErrorCode::FailedPrecondition, resumed.error().message,
+                                           "camera.get shows the camera's state");
+            }
+            if (target->seam->cameraChanged) {
+                target->seam->cameraChanged();
+            }
+            noteDirectorChange(ctx, fmt::format("director's cut resumed, {} track(s)", *resumed));
+            json out;
+            out["tracks"] = *resumed;
+            return ToolResult::ok(directorResult(engine, std::move(out)), "the Auto-director has the camera again");
+        });
+
+    // Destructive: it is asked of the person before it runs, as the Camera menu asks before it does (the decision defaults
+    // to No). Undo (Cmd+Z, or a rollback) does restore it; Resume does not.
+    ToolAnnotations discard = action;
+    discard.destructive = true;
+    discard.confirmation = "It deletes the director's cut, and Resume cannot bring it back: Enable makes a new cut, but not the same one.";
+    add(registry, "camera.direct_discard", "Discard the director's cut",
+        "Delete the director's cut: the Camera menu's Discard Director's Cut. The camera moves, and so does the timing "
+        "that world effects such as the hero pulse follow. Resume cannot bring it back: camera.direct makes a new cut, "
+        "but not the same one. The cut that goes is the parked one if there is one, else the one steering. Asks the "
+        "person first (the default is No); refused while a show runs, and when there is no cut. The result says how many "
+        "items went.",
+        noArgs(), discard,
+        [](const json&, ToolContext& ctx) -> ToolResult {
+            auto target = directorTarget(ctx);
+            if (!target) {
+                return target.error();
+            }
+            app::Engine& engine = *target->engine;
+            const bool haveCut = engine.directorParked() || engine.timeline().isAutomated("camera/position") ||
+                                 !engine.shotSpans().empty();
+            if (!haveCut) {
+                return ToolResult::failure(ToolErrorCode::FailedPrecondition, "there is no director's cut to discard",
+                                           "camera.get shows `director.hasCut`");
+            }
+            const std::size_t removed = app::discardDirectorsCut(engine, *target->seam->state);
+            if (target->seam->cameraChanged) {
+                target->seam->cameraChanged();
+            }
+            noteDirectorChange(ctx, fmt::format("director's cut discarded, {} item(s)", removed));
+            json out;
+            out["removed"] = removed;
+            return ToolResult::ok(directorResult(engine, std::move(out)), "the director's cut was discarded");
+        });
+}
+
 // ================================================================================================
 // environment.*  /  lighting.*  /  material.*
 // ================================================================================================
@@ -6162,6 +6354,7 @@ void registerEngineTools(ToolRegistry& registry) {
     registerParameterTools(registry);
     registerSceneTools(registry);
     registerCameraTools(registry);
+    registerDirectorCutTools(registry);
     registerEnvironmentTools(registry);
     registerSequencerTools(registry);
     registerAudioTools(registry);

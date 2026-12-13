@@ -280,6 +280,37 @@ std::size_t discardDirectorsCut(Engine& engine, DirectorState& state) {
     return removed;
 }
 
+Result<std::size_t> directFromHeroes(Engine& engine, DirectorState& state,
+                                     std::span<const world::HeroPoint> fallbackHeroes, const SongPlan* plan,
+                                     SongDirection* cut) {
+    if (engine.composition() == nullptr) {
+        return fail("--direct needs a scene; load a project or generate a world first");
+    }
+    // Heroes come from whichever source the world has one. An authored scene declares them (ADR-074); a generated
+    // world's composer places them (ADR-072). Preferring the scene's own is deliberate: if somebody wrote them down,
+    // those are the ones they meant.
+    std::vector<world::HeroPoint> heroes = engine.composition()->heroes();
+    if (heroes.empty()) {
+        heroes.assign(fallbackHeroes.begin(), fallbackHeroes.end());
+    }
+    if (heroes.empty()) {
+        return fail("--direct found no heroes to shoot: open the World window and star an object "
+                    "in its Objects list to make it a hero, declare them in the scene's \"heroes\" "
+                    "block, or generate a world");
+    }
+    // The settings the caller chose, not the defaults (see `directEngine`'s note on why it has none).
+    const bool song = state.settings.mode == DirectorMode::Song;
+    auto installed = directEngine(engine, heroes, state.settings, song ? plan : nullptr, song ? cut : nullptr);
+    if (!installed) {
+        return std::unexpected(installed.error());
+    }
+    log::info("direct: {} camera track(s) from {} hero(es)", *installed, heroes.size());
+    // From now until the camera is handed back, the shot follows the heroes: starring an object re-cuts it on the next
+    // frame rather than waiting to be asked (`refreshDirection`).
+    noteDirected(engine, state);
+    return installed;
+}
+
 void noteDirected(Engine& engine, DirectorState& state) {
     const scene::Composition* composition = engine.composition();
     state.directed = composition != nullptr;

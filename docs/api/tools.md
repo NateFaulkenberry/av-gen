@@ -12,7 +12,7 @@ Every call through a session returns the same envelope: `{success, result, summa
 
 - [asset](#asset) (8)
 - [audio](#audio) (5)
-- [camera](#camera) (5)
+- [camera](#camera) (9)
 - [capability](#capability) (2)
 - [crowd](#crowd) (7)
 - [director](#director) (12)
@@ -279,6 +279,46 @@ Change one camera of the scene's collection: where it stands and looks, its lens
 | `target` | array of number |  |  | Look-at point |
 
 Output schema: `{"additionalProperties":true,"properties":{"autoDirector":{"description":"Whether the Auto-director may cut to it now","type":"boolean"},"lensMm":{"additionalProperties":true,"properties":{"clamped":{"description":"The value was clamped to the hard range","type":"boolean"},"overridden":{"description":"Routes or tracks that overwrite it every frame"},"path":{"description":"Canonical parameter path","type":"string"},"previous":{"description":"A number, a boolean, or an array of numbers (one per component)"},"value":{"description":"A number, a boolean, or an array of numbers (one per component)"}},"required":["path","previous","value"],"type":"object"},"name":{"description":"The camera","type":"string"},"position":{"additionalProperties":true,"properties":{"clamped":{"description":"The value was clamped to the hard range","type":"boolean"},"overridden":{"description":"Routes or tracks that overwrite it every frame"},"path":{"description":"Canonical parameter path","type":"string"},"previous":{"description":"A number, a boolean, or an array of numbers (one per component)"},"value":{"description":"A number, a boolean, or an array of numbers (one per component)"}},"required":["path","previous","value"],"type":"object"},"target":{"additionalProperties":true,"properties":{"clamped":{"description":"The value was clamped to the hard range","type":"boolean"},"overridden":{"description":"Routes or tracks that overwrite it every frame"},"path":{"description":"Canonical parameter path","type":"string"},"previous":{"description":"A number, a boolean, or an array of numbers (one per component)"},"value":{"description":"A number, a boolean, or an array of numbers (one per component)"}},"required":["path","previous","value"],"type":"object"}},"required":["name"],"type":"object"}`
+
+### `camera.direct`: Enable the Auto-director
+
+MCP name `camera_direct`. Class `rebind`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, undoable.
+
+Cut the camera to the track: the Camera menu's Enable Auto-director, and the same as Direction's Re-cut button. It makes the film's cut from the heroes (starred objects, or the scene's declared heroes) with the project's `autoDirector` settings, replacing any cut the director made before, and from then on re-cuts as heroes are starred and unstarred. A settings change (document.patch /autoDirector) never re-cuts by itself: camera.get reports `director.stale`, and this call is the re-cut. One undo step. Refused while a show runs. The result gives the camera tracks installed and the cut's state: steering, parked, hasCut, stale, mode and the number of shots. The camera looks where it travels: there is no aim-at here.
+
+Input: none.
+
+Output schema: `{"additionalProperties":true,"properties":{"cut":{"description":"{steering, parked, hasCut, stale, mode, shots, summary}: the cut after the call"},"director":{"description":"camera.get's director block after the call"},"parkedTracks":{"description":"Camera tracks set aside (camera.direct_disable)","type":"integer"},"removed":{"description":"Items deleted (camera.direct_discard)","type":"integer"},"tracks":{"description":"Camera tracks installed or put back (camera.direct, camera.direct_resume)","type":"integer"}},"required":["cut","director"],"type":"object"}`
+
+### `camera.direct_disable`: Disable the Auto-director
+
+MCP name `camera_direct_disable`. Class `rebind`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, undoable.
+
+Hand the camera back: the Camera menu's Disable Auto-director. The director's cut is parked, not deleted: world effects still follow it, and camera.direct_resume puts it back exactly as it was. One undo step. Refused while a show runs, and when the director is not steering.
+
+Input: none.
+
+Output schema: `{"additionalProperties":true,"properties":{"cut":{"description":"{steering, parked, hasCut, stale, mode, shots, summary}: the cut after the call"},"director":{"description":"camera.get's director block after the call"},"parkedTracks":{"description":"Camera tracks set aside (camera.direct_disable)","type":"integer"},"removed":{"description":"Items deleted (camera.direct_discard)","type":"integer"},"tracks":{"description":"Camera tracks installed or put back (camera.direct, camera.direct_resume)","type":"integer"}},"required":["cut","director"],"type":"object"}`
+
+### `camera.direct_resume`: Resume the Auto-director
+
+MCP name `camera_direct_resume`. Class `rebind`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, undoable.
+
+Put a parked cut back exactly as it was parked, with no re-cut: the Camera menu's Resume Director. Refused when nothing is parked, when the camera has since been given keys of its own (delete those tracks first), and while a show runs. One undo step.
+
+Input: none.
+
+Output schema: `{"additionalProperties":true,"properties":{"cut":{"description":"{steering, parked, hasCut, stale, mode, shots, summary}: the cut after the call"},"director":{"description":"camera.get's director block after the call"},"parkedTracks":{"description":"Camera tracks set aside (camera.direct_disable)","type":"integer"},"removed":{"description":"Items deleted (camera.direct_discard)","type":"integer"},"tracks":{"description":"Camera tracks installed or put back (camera.direct, camera.direct_resume)","type":"integer"}},"required":["cut","director"],"type":"object"}`
+
+### `camera.direct_discard`: Discard the director's cut
+
+MCP name `camera_direct_discard`. Class `rebind`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, destructive, undoable.
+
+Delete the director's cut: the Camera menu's Discard Director's Cut. The camera moves, and so does the timing that world effects such as the hero pulse follow. Resume cannot bring it back: camera.direct makes a new cut, but not the same one. The cut that goes is the parked one if there is one, else the one steering. Asks the person first (the default is No); refused while a show runs, and when there is no cut. The result says how many items went.
+
+Input: none.
+
+Output schema: `{"additionalProperties":true,"properties":{"cut":{"description":"{steering, parked, hasCut, stale, mode, shots, summary}: the cut after the call"},"director":{"description":"camera.get's director block after the call"},"parkedTracks":{"description":"Camera tracks set aside (camera.direct_disable)","type":"integer"},"removed":{"description":"Items deleted (camera.direct_discard)","type":"integer"},"tracks":{"description":"Camera tracks installed or put back (camera.direct, camera.direct_resume)","type":"integer"}},"required":["cut","director"],"type":"object"}`
 
 ## capability
 
@@ -587,7 +627,7 @@ Output schema: `{"additionalProperties":true,"properties":{"document":{"descript
 
 MCP name `document_patch`. Class `structural`. Permissions: none. Requires: nothing. Since API 2. Flags: mutatesProject, undoable.
 
-Edit the scene by applying an RFC 6902 JSON Patch to its document (document.get {document: scene}), then rebuilding the composition from the result. One contract for every structural edit: add a light (`{op: add, path: /lights/-, value: {...}}`), a node (`/nodes/-`), change a node's tint (`/nodes/<i>/tint`), remove anything. Refused with INVALID_ARGUMENTS and details.pointer when an operation does not apply, when the result has a schema error it did not have before, or when it adds a key the engine does not read; nothing is changed then. Keys the patch does not touch are kept, including `_` notes and unknown top-level keys. The session's parameter overrides survive the rebuild: each is re-applied unless the patch set the value the document carries (overrides.yielded lists those). Routes are kept. dryRun checks the patch, builds the result on a private engine and changes nothing. It runs in the call's transaction, so transaction.rollback restores the pre-patch document. A rebuild restarts entity simulations; a live host refuses it while a show runs. A patched scene is unsaved work: renders read it as patched, and the next project.save writes the scene document beside the project (<project name>.scene.json) so the edit persists. `document: project` patches the project document the same way, block by block (ADR-2397): `live`, `feeds`, `assets.stems`, `assets.audioClips` / `assets.audio`, `transport` (loop, tempo override, beat anchor), `render`, `pathtrace`, `cameraShotSpans`, `autoDirector`, `effects`, `sources` (the source rack) and `sequence`. Pointers are those of document.get {document: project}, where a block the project does not have yet is present and empty (add into it). Each changed block is read by the reader the project load uses, and a value the load would merely warn about is refused here; a patch that touches any other key (`parameters`, `routes`, `timeline`, the scene, the environment) is refused with the tool that owns it. All or nothing: the blocks installed before a failing one are put back. A transaction's rollback restores every block, the source rack included (files stay where they are). The result's `blocks` lists what changed. A project patch is refused while a show runs, for every client, a dry run included.
+Edit the scene by applying an RFC 6902 JSON Patch to its document (document.get {document: scene}), then rebuilding the composition from the result. One contract for every structural edit: add a light (`{op: add, path: /lights/-, value: {...}}`), a node (`/nodes/-`), change a node's tint (`/nodes/<i>/tint`), remove anything. Refused with INVALID_ARGUMENTS and details.pointer when an operation does not apply, when the result has a schema error it did not have before, or when it adds a key the engine does not read; nothing is changed then. Keys the patch does not touch are kept, including `_` notes and unknown top-level keys. The session's parameter overrides survive the rebuild: each is re-applied unless the patch set the value the document carries (overrides.yielded lists those). Routes are kept. dryRun checks the patch, builds the result on a private engine and changes nothing. It runs in the call's transaction, so transaction.rollback restores the pre-patch document. A rebuild restarts entity simulations; a live host refuses it while a show runs. A patched scene is unsaved work: renders read it as patched, and the next project.save writes the scene document beside the project (<project name>.scene.json) so the edit persists. `document: project` patches the project document the same way, block by block (ADR-2397): `live`, `feeds`, `assets.stems`, `assets.audioClips` / `assets.audio`, `transport` (loop, tempo override, beat anchor), `render`, `pathtrace`, `cameraShotSpans`, `parkedDirector` (the director's cut set aside, ADR-582), `autoDirector`, `effects`, `sources` (the source rack) and `sequence`. Pointers are those of document.get {document: project}, where a block the project does not have yet is present and empty (add into it). Each changed block is read by the reader the project load uses, and a value the load would merely warn about is refused here; a patch that touches any other key (`parameters`, `routes`, `timeline`, the scene, the environment) is refused with the tool that owns it. All or nothing: the blocks installed before a failing one are put back. A transaction's rollback restores every block, the source rack included (files stay where they are). The result's `blocks` lists what changed. A project patch is refused while a show runs, for every client, a dry run included.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|

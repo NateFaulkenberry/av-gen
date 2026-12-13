@@ -234,6 +234,7 @@ void LocalHost::installHooks(ai::ToolContext& ctx) {
     if (profile_) {
         ctx.setProfileHook(profile_);
     }
+    ctx.setDirector(&directorSeam());
 }
 
 // ---- registry ----------------------------------------------------------------------------------------

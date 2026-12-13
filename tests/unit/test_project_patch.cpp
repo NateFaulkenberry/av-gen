@@ -186,6 +186,16 @@ const std::vector<Case>& cases() {
          },
          [](Rig& r) { return r.engine.shotSpans().size() == 1; },
          [](Rig&) { return json::array({op("add", "/cameraShotSpans/-", "nonsense")}); }, "/cameraShotSpans"},
+        {"parkedDirector",
+         [](Rig&) {
+             return json::array({op("add", "/parkedDirector",
+                                    json{{"tracks", json::array()},
+                                         {"aimFollow", json::array({json{{"start", 0.0}, {"end", 2.0}, {"hero", "hero"},
+                                                                        {"heroAtCut", {0.0, 1.0, 0.0}}}})},
+                                         {"cameraShots", json::array()}})});
+         },
+         [](Rig& r) { return r.engine.parkedCut().aimFollow.size() == 1; },
+         [](Rig&) { return json::array({op("add", "/parkedDirector", 5)}); }, "/parkedDirector"},
         {"autoDirector",
          [](Rig&) { return json::array({op("replace", "/autoDirector/maxShot", 20.0), op("replace", "/autoDirector/mode", "song")}); },
          [](Rig& r) { return r.engine.autoDirector().maxShotSeconds == 20.0 && r.engine.autoDirector().mode == app::DirectorMode::Song; },

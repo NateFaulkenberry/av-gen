@@ -288,6 +288,16 @@ struct DirectorState {
     AutoDirectorSettings settings;
 };
 
+// Enable Auto-director, and Re-cut (G-9, D1 option B): the cut from the heroes the scene declares, or from `fallbackHeroes`
+// (a generated world's, which only the host knows) when it declares none; then the claim, so that starring and unstarring
+// re-cut it (`refreshDirection`). The one body behind the Camera menu, the Re-cut button and `camera.direct`. Reads
+// `state.settings`; the caller puts the project's settings there first. Returns the camera tracks installed.
+//
+// Main thread only.
+[[nodiscard]] Result<std::size_t> directFromHeroes(Engine& engine, DirectorState& state,
+                                                   std::span<const world::HeroPoint> fallbackHeroes,
+                                                   const SongPlan* plan = nullptr, SongDirection* cut = nullptr);
+
 enum class Redirect : std::uint8_t {
     Nothing,      // not directed, or the heroes have not moved on
     Recut,        // the cast changed, so the shot was cut again from the heroes as they are now

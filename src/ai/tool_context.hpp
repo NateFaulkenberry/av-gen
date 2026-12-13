@@ -36,8 +36,13 @@ struct Compilation;
 struct Plan;
 } // namespace avgen::directing
 
+namespace avgen::world {
+struct HeroPoint;
+} // namespace avgen::world
+
 namespace avgen::app {
 class Engine;
+struct DirectorState;
 } // namespace avgen::app
 
 namespace avgen::api {
@@ -181,6 +186,16 @@ using ProfileHook = std::function<Result<std::shared_ptr<DeferredResult>>(app::E
 using RecordingHook =
     std::function<Result<std::shared_ptr<RecordingHandle>>(app::Engine&, const directing::Compilation&)>;
 
+// G-9 D6: the Auto-director's own state, which the host keeps (Studio's Application, or the headless host's), and what only
+// a host knows. `camera.direct` and its siblings call the same operations as the Camera menu on it.
+struct DirectorSeam {
+    app::DirectorState* state = nullptr;
+    // The heroes of a generated world, which only Studio's World panel holds; used when the scene declares none.
+    std::function<std::vector<world::HeroPoint>()> generatedHeroes;
+    // Called on the main thread after a cut was made, resumed or handed back (Studio resets the renderer's history).
+    std::function<void()> cameraChanged;
+};
+
 struct ChangeRecord {
     std::string target;   // parameter path, track target, route target, ...
     std::string detail;   // "0.5 -> 2.0", "route audio.bass -> nodes/glow/emissiveBoost"
@@ -291,6 +306,9 @@ public:
     // The last observation this task's watch returned (its `observation` object), attached to a plan
     // that places items on events and carries none of its own.
     void setObservation(nlohmann::json observation) { observation_ = std::move(observation); }
+    // G-9 D6. Null for a bare context (a test that drives the registry directly); the director tools then say so.
+    void setDirector(DirectorSeam* seam) { director_ = seam; }
+    [[nodiscard]] DirectorSeam* director() const { return director_; }
     // ADR-2405: who is making this call ({role, delegation}), set by the session from its own state and never from the
     // call's arguments. Null for a bare context. A tool that records provenance (a job, an imported asset) reads it.
     void setActor(nlohmann::json actor) { actor_ = std::move(actor); }
@@ -349,6 +367,7 @@ private:
     PerformanceSource performance_;
     RecordingHook recordingHook_;
     std::shared_ptr<RecordingHandle> deferred_;
+    DirectorSeam* director_ = nullptr; // G-9 D6
     WatchHook watchHook_;
     EvaluationHook evaluationHook_;
     ProfileHook profileHook_;

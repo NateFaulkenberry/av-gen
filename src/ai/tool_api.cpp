@@ -207,6 +207,9 @@ nlohmann::json ToolAnnotations::toJson() const {
     j["mutatesProject"] = mutatesProject;
     j["mutatesSession"] = mutatesSession;
     j["destructive"] = destructive;
+    if (!confirmation.empty()) {
+        j["confirmation"] = confirmation;
+    }
     j["idempotent"] = idempotent;
     j["expensive"] = expensive;
     j["requiresMainThread"] = requiresMainThread;
