@@ -1,11 +1,13 @@
 #include "ui/workspace/result_viewer.hpp"
 
 #include "ui/kit/fonts.hpp"
+#include "ui/kit/layout.hpp"
 #include "ui/kit/widgets.hpp"
 #include "ui/theme.hpp"
 #include "ui/workspace/notes_compose_logic.hpp"
 
 #include <fmt/format.h>
+#include <imgui_internal.h>
 
 #include <algorithm>
 #include <cmath>
@@ -41,14 +43,13 @@ void caption(ImDrawList& dl, const ViewRect& pane, const std::string& text, ImU3
 
 } // namespace
 
-void ResultViewer::picker(const char* id, const char* label, const std::vector<ResultGroup>& groups,
-                          const std::string& current, bool isA) {
+void ResultViewer::picker(const char* id, char role, const std::vector<ResultGroup>& groups, const std::string& current,
+                          float width) {
+    const bool isA = role == 'A';
     const ResultCard* now = findCard(groups, current);
-    const std::string preview = now != nullptr ? cardLabel(*now) : std::string("(none)");
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(label);
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(168.0f);
+    // The role letter leads the preview, so the pair reads "A #2 rock  B #1 rock" with no separate labels.
+    const std::string preview = fmt::format("{}  {}", role, now != nullptr ? cardLabel(*now) : std::string("pick a result"));
+    ImGui::SetNextItemWidth(width);
     if (ImGui::BeginCombo(id, preview.c_str())) {
         if (!isA && ImGui::Selectable("(none)", current.empty())) {
             pickB(state_, {});
@@ -70,71 +71,80 @@ void ResultViewer::picker(const char* id, const char* label, const std::vector<R
         }
         ImGui::EndCombo();
     }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", isA ? "The result shown as A. Clicking a result below also shows it as A."
+                                    : "The result compared against A. Shift-clicking a result below also picks it.");
+    }
 }
 
-void ResultViewer::drawToolbar(const std::vector<ResultGroup>& groups, float width) {
-    (void)width;
-    const bool hasB = !state_.b.empty() && !state_.a.empty();
-    const ViewMode now = effectiveMode(state_);
-    static const char* tips[] = {"Show A alone", "A on the left of the divider, B on the right; drag the divider",
-                                 "A and B next to each other", "A and B in place; Space toggles"};
+void ResultViewer::drawControls(const std::vector<ResultGroup>& groups) {
+    // ADR-2671: one row with the panel's title. The mode is a compact segmented control; the A and B pickers show only
+    // while comparing; the zoom is one button whose menu holds Fit and 1:1.
+    static const char* tips[] = {"Show A alone",
+                                 "A left of the divider, B right of it: drag the divider",
+                                 "A and B next to each other",
+                                 "A and B in place: Space flips between them"};
     const kit::Segment segments[] = {
         {"Single", true, true, nullptr, tips[0]},
-        {"A|B wipe", hasB, true, "Pick a B result to compare against.", tips[1]},
-        {"Side by side", hasB, true, "Pick a B result to compare against.", tips[2]},
-        {"Flip", hasB, true, "Pick a B result to compare against.", tips[3]},
+        {"Wipe", true, true, nullptr, tips[1]},
+        {"Side", true, true, nullptr, tips[2]},
+        {"Flip", true, true, nullptr, tips[3]},
     };
-    const int clicked = kit::segmented("##mode", segments, 4, static_cast<int>(now));
+    const ViewMode stored = state_.mode;
+    const int clicked = kit::segmented("##mode", segments, 4, static_cast<int>(stored));
     if (clicked >= 0) {
-        if (clicked == static_cast<int>(ViewMode::Flip) && now == ViewMode::Flip) {
+        if (clicked == static_cast<int>(ViewMode::Flip) && effectiveMode(state_) == ViewMode::Flip) {
             toggleFlip(state_);
         } else {
             setMode(state_, static_cast<ViewMode>(clicked));
         }
     }
-    ImGui::SameLine();
-    if (ImGui::Button("Fit")) {
-        state_.view = {};
+    const float zoomW = ImGui::CalcTextSize("1000%").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    if (state_.mode != ViewMode::Single) {
+        // Comparing: the pair, sharing what is left of the row (the zoom keeps its place at the right). When the row has
+        // no room for two readable pickers they go to the next line.
+        const float swapW = ImGui::GetFrameHeight();
+        const float lineEnd = ImGui::GetCurrentWindow()->WorkRect.Max.x;
+        float room = lineEnd - ImGui::GetItemRectMax().x - spacing - zoomW - reserveRight - swapW - spacing * 2.0f - 4.0f;
+        if (room >= 2.0f * 96.0f) {
+            ImGui::SameLine();
+        } else {
+            room = ImGui::GetContentRegionAvail().x - zoomW - reserveRight - swapW - spacing * 2.0f - 4.0f;
+        }
+        const float each = std::clamp(room * 0.5f, 60.0f, 190.0f);
+        picker("##a", 'A', groups, state_.a, each);
+        ImGui::SameLine(0.0f, 2.0f);
+        const bool hasB = !state_.b.empty() && !state_.a.empty();
+        ImGui::BeginDisabled(!hasB);
+        if (ImGui::Button("\xe2\x86\x94", ImVec2(swapW, 0.0f))) { // a left-right arrow (in the interface face)
+            swapAB(state_);
+        }
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip("Swap A and B");
+        }
+        ImGui::SameLine(0.0f, 2.0f);
+        picker("##b", 'B', groups, state_.b, each);
+    }
+    // The zoom: a reading that is also the button for Fit and 1:1 (F and 1 on the picture).
+    const std::string zoom = fmt::format("{:.0f}%###zoom", state_.view.zoom * 100.0f);
+    kit::sameLineRight(zoomW, reserveRight);
+    if (ImGui::Button(zoom.c_str(), ImVec2(zoomW, 0.0f))) {
+        ImGui::OpenPopup("##zoom-menu");
     }
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Fit the picture (F)");
+        ImGui::SetTooltip("Zoom. The wheel zooms at the pointer, a right-drag pans; F fits and 1 is 1:1.");
     }
-    ImGui::SameLine();
-    if (ImGui::Button("1:1")) {
-        oneToOneView();
+    if (ImGui::BeginPopup("##zoom-menu")) {
+        if (ImGui::MenuItem("Fit", "F")) {
+            state_.view = {};
+        }
+        if (ImGui::MenuItem("1:1", "1")) {
+            oneToOneView();
+        }
+        ImGui::EndPopup();
     }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("One picture pixel to one screen pixel (1)");
-    }
-    ImGui::SameLine();
-    // The zoom is a reading, not a value to copy: the body face (R2), on the buttons' baseline (R1).
-    ImGui::AlignTextToFramePadding();
-    ImGui::PushStyleColor(ImGuiCol_Text, palette().textMuted);
-    ImGui::TextUnformatted(fmt::format("{:.0f}%", state_.view.zoom * 100.0f).c_str());
-    ImGui::PopStyleColor();
-
-    picker("##a", "A", groups, state_.a, true);
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!hasB);
-    if (ImGui::Button("Swap")) {
-        swapAB(state_);
-    }
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::SetTooltip("Swap A and B");
-    }
-    ImGui::SameLine();
-    picker("##b", "B", groups, state_.b, false);
-    // ADR-2650: how to note, where the person looks for it (there is no Note button to find).
-    const char* hint = "Click to pin a note \xc2\xb7 drag to box \xc2\xb7 right-drag pans";
-    ImGui::SameLine();
-    if (ImGui::GetContentRegionAvail().x < ImGui::CalcTextSize(hint).x) {
-        ImGui::NewLine();
-    }
-    ImGui::AlignTextToFramePadding();
-    ImGui::PushStyleColor(ImGuiCol_Text, palette().textMuted);
-    ImGui::TextUnformatted(hint);
-    ImGui::PopStyleColor();
 }
 
 void ResultViewer::oneToOneView() {
@@ -221,7 +231,7 @@ void ResultViewer::drawPane(ImDrawList& dl, const ViewRect& pane, const ViewRect
     panes_.push_back(info);
 }
 
-void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size, const std::string& note) {
+void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
     const Palette& p = palette();
     hovered_ = false;
     marking_ = false;
@@ -230,12 +240,6 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size, con
                            ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
         ImGui::EndChild();
         return;
-    }
-    drawToolbar(groups, size.x);
-    if (!note.empty()) {
-        ImGui::PushStyleColor(ImGuiCol_Text, p.textMuted);
-        ImGui::TextUnformatted(note.c_str());
-        ImGui::PopStyleColor();
     }
     const ImVec2 at = ImGui::GetCursorScreenPos();
     const ImVec2 avail = ImGui::GetContentRegionAvail();

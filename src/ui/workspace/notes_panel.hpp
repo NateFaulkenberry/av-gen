@@ -80,8 +80,14 @@ public:
     void viewportPicked(const std::string& node, bool hit);
 
     // ---- Create ----------------------------------------------------------------------------------------------------
-    // The notes list, at most `maxHeight` tall; draws nothing without a project.
+    // The notes list, at most `maxHeight` tall, under the viewer: a header (the count, Time note, Resolved, and Request
+    // revision while notes are open) and the rows. Draws nothing without a project, and nothing while there are no notes
+    // (ADR-2671: the picture teaches the first one).
     void drawSection(float maxHeight);
+    // Opens the time note field at the playhead (the section's Time note, and the Results menu's).
+    void beginTimeNote();
+    // Resolved notes are listed and drawn too (the section's Resolved, and the Results menu's).
+    [[nodiscard]] bool& showResolved() { return showResolved_; }
     // Small numbered marks on a result card's thumbnail (the picture's rectangle on screen).
     void drawMarks(ImDrawList* list, const CanvasRect& picture, const std::string& job);
     // ---- the result viewer (ADR-2360 amendment; ADR-2650) --------------------------------------------------------------

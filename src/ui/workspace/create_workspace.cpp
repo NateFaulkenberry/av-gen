@@ -10,6 +10,7 @@
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
 #include "ui/kit/image_cache.hpp"
+#include "ui/kit/layout.hpp"
 #include "ui/kit/tokens.hpp"
 #include "ui/kit/text_flow.hpp"
 #include "ui/kit/widgets.hpp"
@@ -1720,49 +1721,92 @@ void CreateWorkspace::drawComposer() {
 
 // ---- the results -------------------------------------------------------------------------------------------------
 
+void CreateWorkspace::drawResultsMenu(const std::string& whyNoReview) {
+    // ADR-2671: what is set once in a while, out of the way of the picture: the project's review frames, the notes'
+    // view options and Time note. The panel's row keeps only what is used while looking.
+    const std::string text = fmt::format("More {}", kit::icon::kChevronDown);
+    if (ImGui::Button(text.c_str())) {
+        ImGui::OpenPopup("##results-menu");
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Review frames, notes and the results filter");
+    }
+    if (!ImGui::BeginPopup("##results-menu")) {
+        return;
+    }
+    const bool project = store != nullptr && store->session.projectOpen();
+    bool on = model_.review().enabled();
+    if (ImGui::MenuItem("Review frames", nullptr, &on, project)) {
+        model_.append(model_.review().setEnabled(on, app::journalTime(std::chrono::system_clock::now())));
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Render a few fixed moments after each iteration, so iterations compare like for like.");
+    }
+    const Iteration* newest = model_.log().newestWork();
+    const bool canRender = project && newest != nullptr && newest->outcome && newest->outcome->state == "completed" &&
+                           model_.review().reviewOf(newest->id) == nullptr && !model_.review().busy();
+    if (ImGui::MenuItem("Render review frames now", nullptr, false, canRender)) {
+        model_.review().requestRender(newest->id);
+    }
+    if (!whyNoReview.empty()) {
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 280.0f);
+        kit::caption(whyNoReview, true);
+        ImGui::PopTextWrapPos();
+    }
+    ImGui::Separator();
+    if (ImGui::MenuItem("Time note", nullptr, false, project)) {
+        notes_.beginTimeNote();
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("A note on a moment of the timeline, at the playhead: type, then Enter.");
+    }
+    ImGui::MenuItem("Show resolved notes", nullptr, &notes_.showResolved(), project);
+    ImGui::Separator();
+    kit::caption("The list shows");
+    for (ResultFilter f : {ResultFilter::Everything, ResultFilter::Stills, ResultFilter::Clips, ResultFilter::ThisIteration}) {
+        if (ImGui::MenuItem(filterLabel(f), nullptr, f == filter_)) {
+            filter_ = f;
+        }
+    }
+    ImGui::EndPopup();
+}
+
 void CreateWorkspace::drawResults() {
     if (!beginRegion(kResultsWindow)) {
         ImGui::End();
         return;
     }
-    ImGui::AlignTextToFramePadding();
+    // ADR-2671: ONE row above the picture: the title, the viewer's controls (mode, A and B while comparing, zoom) and
+    // a menu for the rest. No instruction text: the picture teaches how to note, the controls carry tooltips.
+    const bool project = store != nullptr && store->session.projectOpen();
+    std::vector<ResultGroup> everything;
+    if (project && client != nullptr && outputsKnown_ && !(!outputsError_.empty() && outputs_.is_null())) {
+        everything = resultGroups(ResultFilter::Everything);
+    }
+    const bool viewing = !pickable(everything).empty();
+    std::string why;
+    if (const Iteration* newest = project ? model_.log().newestWork() : nullptr) {
+        why = model_.review().whyNoReview(newest->id, ReviewDriver::factsOf(*store), model_.log());
+    }
+    const std::string more = fmt::format("More {}", kit::icon::kChevronDown);
+    const float moreW = ImGui::CalcTextSize(more.c_str()).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+    // A region dragged narrow keeps the title and More on the first line and puts the viewer's controls under them.
+    const bool oneLine = ImGui::GetContentRegionAvail().x >= 460.0f;
+    kit::row();
     heading("Results");
-    if (store != nullptr && store->session.projectOpen()) {
-        // C1: the review set. Every finished iteration renders its moments; this is the project's switch for it.
-        ImGui::SameLine();
-        bool on = model_.review().enabled();
-        if (ImGui::Checkbox("Review frames", &on)) {
-            model_.append(model_.review().setEnabled(on, app::journalTime(std::chrono::system_clock::now())));
-        }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Render a few fixed moments after each iteration, so iterations compare like for like.");
-        }
-        const Iteration* newest = model_.log().newestWork();
-        if (newest != nullptr && newest->outcome && newest->outcome->state == "completed" &&
-            model_.review().reviewOf(newest->id) == nullptr && !model_.review().busy()) {
-            ImGui::SameLine();
-            if (ImGui::Button("Render Now")) {
-                model_.review().requestRender(newest->id);
-            }
-        }
+    if (viewing && oneLine) {
+        ImGui::SameLine(0.0f, kit::metrics().gapGroup * 2.0f);
+        viewer_.reserveRight = moreW + ImGui::GetStyle().ItemSpacing.x;
+        viewer_.drawControls(everything);
     }
-    {
-        const float comboW = 150.0f;
-        ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 8.0f, ImGui::GetWindowContentRegionMax().x - comboW));
-        ImGui::SetNextItemWidth(comboW);
-        if (ImGui::BeginCombo("##filter", filterLabel(filter_))) {
-            for (ResultFilter f : {ResultFilter::Everything, ResultFilter::Stills, ResultFilter::Clips,
-                                   ResultFilter::ThisIteration}) {
-                if (ImGui::Selectable(filterLabel(f), f == filter_)) {
-                    filter_ = f;
-                }
-            }
-            ImGui::EndCombo();
-        }
+    kit::sameLineRight(moreW);
+    drawResultsMenu(why);
+    if (viewing && !oneLine) {
+        viewer_.reserveRight = 0.0f;
+        viewer_.drawControls(everything);
     }
-    ImGui::Separator();
-    notes_.drawSection(std::max(140.0f, ImGui::GetContentRegionAvail().y * 0.45f));
-    if (store == nullptr || !store->session.projectOpen()) {
+
+    if (!project) {
         kit::emptyState(kit::icon::kRender, "No project", "Open a project to see its results.");
         ImGui::End();
         return;
@@ -1782,8 +1826,8 @@ void CreateWorkspace::drawResults() {
         ImGui::End();
         return;
     }
-    const std::vector<ResultGroup> everything = resultGroups(ResultFilter::Everything);
     if (everything.empty()) {
+        notes_.drawSection(std::max(140.0f, ImGui::GetContentRegionAvail().y * 0.45f));
         kit::emptyState(kit::icon::kRender, "No results yet",
                         "The renders the orchestrator makes in each iteration appear here, newest first. Renders made "
                         "by hand show under Other results.");
@@ -1791,37 +1835,45 @@ void CreateWorkspace::drawResults() {
         return;
     }
     const std::vector<ResultGroup> groups = filter_ == ResultFilter::Everything ? everything : resultGroups(filter_);
-    // C1: the result viewer over the rail (single, A|B wipe, side by side, flip), once there is a still to show.
+    // C1: the result viewer over the rail (single, A|B wipe, side by side, flip), once there is a still to show. The
+    // picture takes most of the region; the notes sit under it, then the rail.
     viewer_.images = viewerImages;
-    if (!pickable(everything).empty()) {
+    if (viewing) {
         const float avail = ImGui::GetContentRegionAvail().y;
-        const float viewerH = std::clamp(avail * 0.62f, std::min(avail, 220.0f), std::max(220.0f, avail - 150.0f));
-        std::string note;
-        if (const Iteration* newest = model_.log().newestWork()) {
-            note = model_.review().whyNoReview(newest->id, ReviewDriver::factsOf(*store), model_.log());
-        }
-        viewer_.draw(everything, ImVec2(0.0f, viewerH), note);
+        const float viewerH = std::clamp(avail * 0.66f, std::min(avail, 220.0f), std::max(220.0f, avail - 120.0f));
+        viewer_.draw(everything, ImVec2(0.0f, viewerH));
         notes_.drawViewerField(viewer_);
         if (captureMode_ && viewer_.state().mode != *captureMode_ && !viewer_.state().b.empty()) {
             setMode(viewer_.state(), *captureMode_);
             captureMode_.reset();
         }
-        ImGui::Dummy(ImVec2(0.0f, 2.0f));
     }
+    notes_.drawSection(std::max(140.0f, ImGui::GetContentRegionAvail().y * 0.5f));
     if (groups.empty()) {
-        muted("Nothing matches this filter.");
+        kit::gap(kit::Gap::Group);
+        muted(fmt::format("Nothing matches the filter ({}). Change it under More.", filterLabel(filter_)), true);
         ImGui::End();
         return;
     }
+    kit::gap(kit::Gap::Group);
     if (ImGui::BeginChild("cards", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None)) {
         const float avail = ImGui::GetContentRegionAvail().x;
         const float gap = 10.0f;
         const float minW = 170.0f;
         const int columns = std::max(1, static_cast<int>((avail + gap) / (minW + gap)));
         const float cardW = std::floor((avail - gap * static_cast<float>(columns - 1)) / static_cast<float>(columns));
+        bool first = true;
         for (const ResultGroup& g : groups) {
-            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+            if (!first) {
+                ImGui::Dummy(ImVec2(0.0f, 4.0f));
+            }
             groupLabel(g.title);
+            if (first && filter_ != ResultFilter::Everything) {
+                // A narrowed rail says so where it is narrowed (the filter itself is under More).
+                ImGui::SameLine();
+                muted(fmt::format("\xc2\xb7 {} only", filterLabel(filter_)));
+            }
+            first = false;
             ImGui::Dummy(ImVec2(0.0f, 2.0f));
             for (std::size_t i = 0; i < g.cards.size(); ++i) {
                 if (i % static_cast<std::size_t>(columns) != 0) {

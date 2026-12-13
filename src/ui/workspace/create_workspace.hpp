@@ -177,6 +177,7 @@ private:
     [[nodiscard]] bool weeklyGuardAllows(bool revision);
     void drawWeeklyGuard();
     void drawResults();
+    void drawResultsMenu(const std::string& whyNoReview);
     void drawCard(const ResultCard& card, float width);
     [[nodiscard]] std::vector<ResultGroup> resultGroups(ResultFilter filter) const;
     void drawDetails(ImGuiID dockspace);

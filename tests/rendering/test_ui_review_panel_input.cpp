@@ -208,9 +208,11 @@ TEST_CASE("Review panel: a real click pins, a real drag boxes, typing and Enter 
     h.body = [&] {
         cache.pump();
         notes.update();
-        notes.drawSection(200.0f);
+        // As Create draws them (ADR-2671): the viewer's controls on one row, the picture, then the notes under it.
+        viewer.drawControls(groups);
         viewer.draw(groups, ImVec2(0.0f, 520.0f));
         notes.drawViewerField(viewer);
+        notes.drawSection(200.0f);
     };
     h.frames(3);
     REQUIRE(viewer.panes().size() == 1);
@@ -286,7 +288,16 @@ TEST_CASE("Review panel: a real click pins, a real drag boxes, typing and Enter 
     }
 
     SECTION("the Time note button opens its field; typing and Enter add a time note") {
-        const ImVec2 button = h.find("host", "Time note", ImVec2(0.0f, 0.0f), ImVec2(1280.0f, 140.0f));
+        // The notes' header shows once there is a note (ADR-2671): make one the way a person does.
+        h.click(at(picture, 0.5f, 0.5f));
+        REQUIRE(notes.composing());
+        h.frames(2);
+        h.type("first");
+        h.key(ImGuiKey_Enter);
+        REQUIRE(liveCount() == 1);
+        h.frames(1);
+        const float below = picture.y + picture.h;
+        const ImVec2 button = h.find("host", "Time note", ImVec2(0.0f, below), ImVec2(1280.0f, below + 80.0f));
         REQUIRE(button.x >= 0.0f);
         h.press();
         h.release();
@@ -294,7 +305,7 @@ TEST_CASE("Review panel: a real click pins, a real drag boxes, typing and Enter 
         h.frames(2);
         h.type("the drop hits late");
         h.key(ImGuiKey_Enter);
-        REQUIRE(liveCount() == 1);
+        REQUIRE(liveCount() == 2);
         const Note* n = model.notes().live().back();
         CHECK(n->kind == "time");
         CHECK(n->text == "the drop hits late");
