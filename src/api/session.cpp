@@ -787,7 +787,8 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
             json files = json::array();
             for (const ai::ToolContext::FileEvent& e : ctx.files()) {
                 if (e.kind != ai::ToolContext::FileEvent::Kind::Used) {
-                    files.push_back(e.path.string());
+                    // ADR-2523: keyed as the transaction's file log keys it, or attribution cannot match the two.
+                    files.push_back(CompensationLog::keyOf(e.path).string());
                 }
             }
             entry["files"] = std::move(files);

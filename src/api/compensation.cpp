@@ -133,6 +133,8 @@ bool FileClaims::claimed(const std::string& path) const {
 
 // ---- the log -----------------------------------------------------------------------------------------
 
+fs::path CompensationLog::keyOf(const fs::path& path) { return canonicalPath(path); }
+
 void CompensationLog::record(const FileEvent& event) {
     const fs::path path = canonicalPath(event.path);
     const std::string key = path.string();
