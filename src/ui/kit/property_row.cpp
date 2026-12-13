@@ -185,10 +185,14 @@ PropertyRowResult propertyRow(const char* id, const RowFacts& facts, PropertyRow
         ImGui::EndGroup();
         const bool activated = w != Widget::Colour && ImGui::IsItemActivated();
         const bool deactivated = w != Widget::Colour && ImGui::IsItemDeactivated();
+        bool pressedNow = false;
         if (activated || (changed && !g->active())) {
-            g->press(env.editGate, "Set " + view.label, facts.path, facts.base, env.now);
+            pressedNow = g->press(env.editGate, "Set " + view.label, facts.path, facts.base, env.now);
         }
-        if (changed && mine) {
+        // The press frame's change counts too (ADR-2698): a slider jumps to the click on the frame it is pressed, and a
+        // click released on the next frame (a quick click, or any click at a low frame rate) changes nothing after
+        // that. `mine` was read before the press, so without this the click committed the old value.
+        if (changed && (mine || pressedNow)) {
             g->drag(values);
         }
         const bool open = mine && g->phase() == RowGesture::Phase::Dragging;
