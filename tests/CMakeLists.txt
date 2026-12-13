@@ -166,6 +166,7 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/platform/preferences_path.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/kit/tokens.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/kit/kit_logic.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/kit/text_flow_logic.cpp" # ADR-2665: the selectable text flow's layout
     "${CMAKE_SOURCE_DIR}/src/ui/studio/store.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/studio/write_guard.cpp" # C1: the one-writer guard
     # ADR-2407 (Phase F): the Perform controller, the Go-live gate, the monitor (with the frame graph it shares with the

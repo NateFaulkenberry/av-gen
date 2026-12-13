@@ -107,7 +107,11 @@ void ResultViewer::drawToolbar(const std::vector<ResultGroup>& groups, float wid
         ImGui::SetTooltip("One picture pixel to one screen pixel (1)");
     }
     ImGui::SameLine();
-    kit::monoText(fmt::format("{:.0f}%", state_.view.zoom * 100.0f), palette().textMuted);
+    // The zoom is a reading, not a value to copy: the body face (R2), on the buttons' baseline (R1).
+    ImGui::AlignTextToFramePadding();
+    ImGui::PushStyleColor(ImGuiCol_Text, palette().textMuted);
+    ImGui::TextUnformatted(fmt::format("{:.0f}%", state_.view.zoom * 100.0f).c_str());
+    ImGui::PopStyleColor();
 
     picker("##a", "A", groups, state_.a, true);
     ImGui::SameLine();

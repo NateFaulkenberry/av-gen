@@ -3,6 +3,8 @@
 #include "core/log.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/image_cache.hpp"
+#include "ui/kit/layout.hpp"
+#include "ui/kit/tokens.hpp"
 #include "ui/kit/widgets.hpp"
 #include "ui/session/tool_ids.gen.hpp"
 #include "ui/theme.hpp"
@@ -263,6 +265,10 @@ bool NotesController::drawField(Surface surface, const ViewRect& bounds, ScreenP
     bool deactivated = false;
     ImGui::PushStyleColor(ImGuiCol_Border, palette().accent);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.5f);
+    // A card, not a bare field: the kit's inset and a group gap between the words and the status line (polish pass).
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kit::metrics().inset, kit::metrics().gapGroup + 2.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 6.0f));
     if (ImGui::Begin("##notes.field", nullptr, flags)) {
         onField = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
         if (f.focus) {
@@ -284,15 +290,17 @@ bool NotesController::drawField(Surface surface, const ViewRect& bounds, ScreenP
                                          : f.pickWhy;
             status += "  \xc2\xb7  Enter adds \xc2\xb7 Esc cancels";
         }
-        ImGui::PushStyleColor(ImGuiCol_Text, palette().textMuted);
-        ImGui::TextUnformatted(status.c_str());
-        ImGui::PopStyleColor();
+        // The status line in the caption size, wrapped inside the card (AlwaysAutoResize would otherwise widen the
+        // card to a long "why no node" reason).
+        ImGui::PushTextWrapPos(kFieldWidth - kit::metrics().inset);
+        kit::caption(status);
+        ImGui::PopTextWrapPos();
         if (!f.pickWhy.empty() && ImGui::IsItemHovered()) {
             ImGui::SetTooltip("%s", f.pickWhy.c_str());
         }
     }
     ImGui::End();
-    ImGui::PopStyleVar();
+    ImGui::PopStyleVar(4);
     ImGui::PopStyleColor();
     if (enter) {
         finishField(ComposeEnd::Enter);

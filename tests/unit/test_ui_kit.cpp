@@ -111,8 +111,8 @@ TEST_CASE("No new SmallButton in a Studio surface: the allowlist only shrinks", 
     // full-height buttons; a dense list row may still use a small one until its own pass. Counted 2026-12-13 after the
     // polish pass. When a count goes DOWN, lower it here; it may never go up, and a file not listed has none.
     const std::map<std::string, int> allowed = {
-        {"create_workspace.cpp", 5}, {"edit_timeline_tab.cpp", 1}, {"modulation_tab.cpp", 9},
-        {"edit_workspace.cpp", 1},   {"edit_inspector.cpp", 7},    {"notes_panel.cpp", 15},
+        {"create_workspace.cpp", 2}, {"edit_timeline_tab.cpp", 1}, {"modulation_tab.cpp", 9},
+        {"edit_workspace.cpp", 1},   {"edit_inspector.cpp", 7},    {"notes_panel.cpp", 13},
         {"show_setup_workspace.cpp", 1}, {"inspect_workspace.cpp", 3},
         {"draft_controls.cpp", 6},   {"property_row.cpp", 1},
     };
