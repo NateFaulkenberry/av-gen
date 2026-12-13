@@ -156,6 +156,9 @@ target_sources(avgen_tests PRIVATE
 # every file ImGui-free by rule), the shared store and the shell's registries. Globbed for session/ so a file added
 # there is tested without touching this list; the shell's drawing halves (M2) are not on it.
 file(GLOB AVGEN_UI_SESSION_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/ui/session/*.cpp")
+# 114 D2: the Draft view's ImGui-free half (src/ui/draft/draft_logic.cpp and draft_model.cpp).
+file(GLOB AVGEN_UI_DRAFT_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/ui/draft/*_logic.cpp"
+     "${CMAKE_SOURCE_DIR}/src/ui/draft/*_model.cpp")
 file(GLOB AVGEN_UI_INSPECT_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/ui/inspect/*_logic.cpp"
      "${CMAKE_SOURCE_DIR}/src/ui/inspect/*_model.cpp")
 target_sources(avgen_tests PRIVATE
@@ -204,7 +207,8 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/ui/kit/image_cache.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/shell/usage_meter_logic.cpp"
     # ADR-2364..2369 (D1): Inspect's ImGui-free halves (the one selection's readers, the inspection model).
-    ${AVGEN_UI_INSPECT_SOURCES})
+    ${AVGEN_UI_INSPECT_SOURCES}
+    ${AVGEN_UI_DRAFT_SOURCES})
 # ADR-2406 (Phase E): the property row's logic and Session halves, and Edit's ImGui-free models (parameter search,
 # the history list, the pointer-to-editor table and the Problems merge). Globbed for src/ui/edit/ so a file added there
 # is tested without touching this list; the row's drawing half (ui/kit/property_row.cpp) is not on it.

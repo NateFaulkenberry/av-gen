@@ -2036,6 +2036,9 @@ void CreateWorkspace::drawCard(const ResultCard& card, float width) {
         if (card.older) {
             badge("older version", p.warning, ImVec2(t0.x + 6.0f, t1.y - ImGui::GetTextLineHeight() - 6.0f), false);
         }
+        if (card.draft) { // 114 D2: a Draft quick-look is labelled wherever it is shown
+            badge("DRAFT", p.draft, ImVec2(t0.x + 6.0f, t0.y + (card.kind == ResultKind::Clip ? 30.0f : 6.0f)), false);
+        }
     }
     if (card.kind == ResultKind::Clip) {
         const char* badge = "\xe2\x96\xb6 Clip";
@@ -2069,6 +2072,9 @@ void CreateWorkspace::drawCard(const ResultCard& card, float width) {
             tip += "\nThe file is no longer on disk.";
         } else if (!why.empty()) {
             tip += "\n" + why;
+        }
+        if (card.draft) {
+            tip += "\nA Draft view quick look: heavy features were reduced. It is not a final render.";
         }
         tip += card.current ? "\nMade from the scene as it is now." : "\nMade from an earlier state of the scene.";
         tip += card.kind == ResultKind::Still && card.present

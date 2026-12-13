@@ -108,6 +108,10 @@ std::vector<ResultCard> parseOutputs(const nlohmann::json& result) {
             if (const auto r = prov->find("render"); r != prov->end() && r->is_object()) {
                 c.tier = str(*r, "tier");
                 c.history = str(*r, "history");
+                c.draft = str(*r, "view") == "draft";
+                if (const auto fin = r->find("final"); fin != r->end() && fin->is_boolean() && !fin->get<bool>()) {
+                    c.draft = true;
+                }
             }
             // ADR-2405/2420: who submitted the job, fixed by the engine when it was submitted.
             if (const auto a = prov->find("actor"); a != prov->end() && a->is_object()) {
