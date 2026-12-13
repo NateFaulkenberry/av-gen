@@ -520,7 +520,10 @@ void InspectWorkspace::drawOutlineRows() {
     }
     const ImGuiStyle& style = ImGui::GetStyle();
     const float rowH = ImGui::GetTextLineHeightWithSpacing();
-    const float listH = std::max(rowH * 4.0f, ImGui::GetContentRegionAvail().y * 0.70f);
+    // As tall as its rows, up to 70% of the panel: a short scene must not push Lights, Cameras, Environment and
+    // Audio stems below the fold under an empty box.
+    const float fit = std::max(1.0f, static_cast<float>(rows.size())) * rowH + style.ItemSpacing.y;
+    const float listH = std::min(fit, std::max(rowH * 4.0f, ImGui::GetContentRegionAvail().y * 0.70f));
     if (!ImGui::BeginChild("##outline-rows", ImVec2(0.0f, listH), ImGuiChildFlags_None)) {
         ImGui::EndChild();
         return;
