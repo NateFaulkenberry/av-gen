@@ -270,3 +270,31 @@ TEST_CASE("Message records round-trip, supersede by id, and an unknown role is c
     CHECK(bare->text.empty()); // an empty message is still a message
     CHECK_FALSE(parseMessage(json{{"type", "outcome"}}).has_value());
 }
+
+// ADR-2600: the first real-account run aborted the app at a note on a result: the card the note named had been freed (the
+// demo driver held a pointer into a temporary), so its strings were garbage, and a strict `dump()` threw a json type_error
+// (316, invalid UTF-8) out of the frame. A record with text that is not UTF-8 is written, with U+FFFD for the bad bytes,
+// and the journal stays readable.
+TEST_CASE("A note whose strings are not UTF-8 is journaled with replacement characters, not thrown", "[journal][create][ui]") {
+    const auto dir = scratchFolder("badutf8");
+    const auto file = dir / "journal.jsonl";
+    JournalNote n;
+    n.id = "s-1/n1";
+    n.kind = "region";
+    n.source = "result";
+    n.text = "the rings read as black slabs";
+    n.outputJob = "agent:s-1/task-1/toolu_01:art/preview/tide_hoop.png";
+    n.outputFile = std::string("/p/art/preview/tide_hoop") + "\xe9\xff\xc3" + ".png"; // Latin-1, a stray byte, a cut sequence
+    n.outputSha = "00198f221a7a88d54d951c45c6eb8c97aae15675936a494cfd0c2218a768c817";
+    n.iteration = "s-1/task-1";
+    n.at = "2026-12-13T10:10:25Z";
+    const json record = noteRecord(n);
+    REQUIRE_THROWS_AS(record.dump(), json::type_error); // what the append did before
+    REQUIRE_NOTHROW(appendJournalRecord(file, record));
+    const auto read = readJournal(file);
+    REQUIRE(read);
+    REQUIRE(read->notes.size() == 1);
+    CHECK(read->notes[0].text == "the rings read as black slabs");
+    CHECK(read->notes[0].outputFile.find("\xef\xbf\xbd") != std::string::npos);
+    std::filesystem::remove_all(dir);
+}

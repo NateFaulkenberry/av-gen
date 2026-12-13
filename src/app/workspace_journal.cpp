@@ -734,7 +734,9 @@ Result<void> appendJournalRecord(const std::filesystem::path& file, const nlohma
     if (needsNewline) {
         out << '\n';
     }
-    out << record.dump() << '\n';
+    // Text from outside (a file name, a model's words) may hold bytes that are not UTF-8; a strict dump would throw out of
+    // the frame (ADR-2600). They are written as U+FFFD instead, and the record is kept.
+    out << record.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) << '\n';
     out.flush();
     if (!out) {
         return fail("writing the journal '{}' failed", file.string());

@@ -512,17 +512,20 @@ void DemoDriver::buildC2() {
                 // "Held: the request was cut short by a show"), as it would while a person watches the show; then it
                 // closes and Resume sends the model the calls that were refused. A turn that is still going after
                 // a while is let go on: closing the window then simply lets its next write through.
-                const bool seen = st.showHeldSeen && st.cutOffSeen && r.now() - st.showAt > 2.0;
+                // A real model's Blender run can be over before the window opens (ADR-2600: it was, within 5 s); then no
+                // run is cut off, and the hold itself (the next write refused, the turn parked) is what the step shows.
+                const bool seen = st.showHeldSeen && (st.cutOffSeen || st.parkedSeen) && r.now() - st.showAt > 2.0;
                 if ((seen && (st.parkedSeen || r.now() - st.showAt > scaled(240.0))) || r.now() - st.showAt > scaled(360.0)) {
                     const bool nothingWrote = a.engine_->revisions().project == st.showRevision;
                     a.outputs_.remove(kOutputName);
                     st.showClosed = true;
-                    if (!st.showHeldSeen || !st.cutOffSeen || !nothingWrote) {
+                    if (!st.showHeldSeen || !nothingWrote) {
                         r.fail("7", fmt::format("show: held {}, Blender run cut off {}, nothing written {}",
                                                 st.showHeldSeen ? "yes" : "NO", st.cutOffSeen ? "yes" : "NO",
                                                 nothingWrote ? "yes" : "NO"));
-                        st.resumed = true;
                     }
+                    // Whatever was seen, the task is Held until it is resumed: the iteration goes on (a failed step must
+                    // not strand it for the rest of the phase).
                 }
             }
             if (st.showClosed && !st.resumed && !r.capturesPending()) {
@@ -533,8 +536,11 @@ void DemoDriver::buildC2() {
                     st.stage = 1;
                 } else if (!card && task->state() != ai::TaskState::Held) {
                     st.resumed = true; // the turn was still running: its next write simply went through
-                    r.pass("7", "an output window held the task (Held: show) and cut the Blender run off; nothing wrote; "
-                                "closing it let the running turn go on");
+                    if (!r.recorded("7")) {
+                        r.pass("7", fmt::format("an output window held the task (Held: show){}; nothing wrote; closing it let "
+                                                "the running turn go on",
+                                                st.cutOffSeen ? " and cut the Blender run off" : ""));
+                    }
                 }
             }
             if (st.stage == 1 && !r.capturesPending()) {
@@ -542,8 +548,11 @@ void DemoDriver::buildC2() {
                 st.stage = 2;
             } else if (st.stage == 2 && task->state() != ai::TaskState::Held) {
                 st.stage = 3;
-                r.pass("7", "an output window held the task (Held: show) and cut the art agent's Blender run off; nothing "
-                            "wrote while it was open; closed it, and Resume continued the iteration");
+                if (!r.recorded("7")) {
+                    r.pass("7", fmt::format("an output window held the task (Held: show){}; nothing wrote while it was open; "
+                                            "closed it, and Resume continued the iteration",
+                                            st.cutOffSeen ? " and cut the art agent's Blender run off" : ""));
+                }
             }
             if (!task->finished()) {
                 return false;
@@ -1106,7 +1115,9 @@ void DemoDriver::buildJourney() {
             ws::CreateWorkspace& create = *a.create_;
             if (!st.notePinned) {
                 const ws::ViewerState& v = create.viewer().state();
-                const ws::ResultCard* card = v.a.empty() ? nullptr : ws::findCard(create.results(), v.a);
+                // The groups are a value (results() builds them): a card points into them, so they outlive the card.
+                const std::vector<ws::ResultGroup> groups = create.results();
+                const ws::ResultCard* card = v.a.empty() ? nullptr : ws::findCard(groups, v.a);
                 if (card == nullptr) {
                     return false;
                 }

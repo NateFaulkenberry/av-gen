@@ -73,6 +73,8 @@ struct ViewerState {
 // The results the viewer can show: present stills with an image, in the groups' order (newest iteration first).
 [[nodiscard]] std::vector<const ResultCard*> pickable(const std::vector<ResultGroup>& groups);
 [[nodiscard]] const ResultCard* findCard(const std::vector<ResultGroup>& groups, std::string_view job);
+// The card points into the groups: a temporary's would dangle at the end of the statement (ADR-2600).
+const ResultCard* findCard(std::vector<ResultGroup>&&, std::string_view) = delete;
 
 struct PairChoice {
     std::string a;
