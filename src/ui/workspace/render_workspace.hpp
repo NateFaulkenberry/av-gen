@@ -11,7 +11,7 @@
 //   │ Codec · quality · supersample · AOVs│└──────────────────────────────────────┘└───────────────────────────────────────┘
 //   │ Draw distance · backend · audio · encoders (project)                                                              │
 //   │ Preview: viewport matches render · output frames                                                                  │
-//   │ [Render] [Add to queue] [Run]   │
+//   │ [Render] [Add to Queue] [Run]  │
 //   └─────────────────────────────────┘
 //
 // It starts renders only through the operator session's `render.start` (Raster and Hybrid; a pure path trace is not a

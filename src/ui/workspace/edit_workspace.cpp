@@ -642,7 +642,7 @@ void EditWorkspace::drawProblems() {
     const session::Gate gate = store_->availability.gate(tool::project_validate);
     const bool running = validateCall_.valid() && validateCall_.pending();
     ImGui::BeginDisabled(running);
-    if (kit::gatedButton(running ? "Checking..." : "Check project", gate)) {
+    if (kit::gatedButton(running ? "Checking..." : "Check Project", gate)) {
         (void)validate();
     }
     ImGui::EndDisabled();
@@ -664,7 +664,7 @@ void EditWorkspace::drawProblems() {
     ImGui::Separator();
     const std::vector<edit::Problem> list = problems_.problems(at, pointerContext());
     if (list.empty()) {
-        muted(problems_.validated() ? "Nothing to fix." : "Press Check project to look for broken links, missing files and dead routes.", true);
+        muted(problems_.validated() ? "Nothing to fix." : "Press Check Project to look for broken links, missing files and dead routes.", true);
         return;
     }
     const Palette& p = palette();

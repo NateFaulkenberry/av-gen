@@ -802,7 +802,7 @@ void EditWorkspace::drawLightActions(const edit::Owner& subject) {
     muted("Lights", false);
     const session::Gate gate = lightEditGate(store_->availability);
     // Add: a new light of a kind, in front of the editor camera, selected.
-    if (kit::gatedButton("Add light...", gate)) {
+    if (kit::gatedButton("Add Light...", gate)) {
         ImGui::OpenPopup("##addlight");
     }
     if (ImGui::BeginPopup("##addlight")) {

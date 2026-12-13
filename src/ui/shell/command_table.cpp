@@ -57,7 +57,7 @@ std::vector<Command> studioCommands() {
     add({"file.add_post_shader", "Add Post Shader...", "File", 2, {}, false, ""});
     add({"file.orb_scene", "Built-in Orb Scene", "File", 2, {}, false, ""});
     add({"file.save_scene_as", "Save Scene As...", "File", 2, {}, false, ""});
-    add({"file.auto_director_settings", "Auto-director settings...", "File", 3, {}, false, ""});
+    add({"file.auto_director_settings", "Auto-Director Settings...", "File", 3, {}, false, ""});
     add({cmd::kSettings, "Settings...", "File", 3, {"Cmd+,"}, false,
          "appearance, rendering, the assistant and its providers, in any workspace"});
 
@@ -76,7 +76,7 @@ std::vector<Command> studioCommands() {
     add({"camera.enable_director", "Enable Auto-director", "Camera", 0, {}, false, ""});
     add({"camera.disable_director", "Disable Auto-director", "Camera", 0, {}, false, ""});
     add({"camera.resume_director", "Resume Director", "Camera", 0, {}, false, ""});
-    add({"camera.add_camera", "Add camera at the viewpoint", "Camera", 1, {}, false, "a new camera where the viewport looks"});
+    add({"camera.add_camera", "Add Camera at the Viewpoint", "Camera", 1, {}, false, "a new camera where the viewport looks"});
     add({"camera.discard_cut", "Discard Director's Cut...", "Camera", 1, {}, false,
          "delete the director's cut; Resume Director cannot bring it back"});
 

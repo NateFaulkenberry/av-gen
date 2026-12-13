@@ -405,7 +405,7 @@ void InspectWorkspace::drawOutline() {
         if (!add.enabled()) {
             ImGui::BeginDisabled();
         }
-        if (ImGui::MenuItem("Add camera at the viewpoint")) {
+        if (ImGui::MenuItem("Add Camera at the Viewpoint")) {
             addCameraAtViewpoint();
         }
         if (!add.enabled()) {

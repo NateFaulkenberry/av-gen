@@ -353,7 +353,7 @@ void SettingsPanel::drawClaude() {
     ImGui::InputTextWithHint("##claude-path", "found on PATH", claudePath_.data(), claudePath_.size());
     const bool pathDone = ImGui::IsItemDeactivatedAfterEdit();
     ImGui::SameLine();
-    if (ImGui::Button("Check again") || pathDone) {
+    if (ImGui::Button("Check Again") || pathDone) {
         if (settings != nullptr) {
             settings->claude.executable = std::string(claudePath_.c_str());
             saved();
