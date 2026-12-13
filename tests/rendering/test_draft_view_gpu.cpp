@@ -578,7 +578,7 @@ TEST_CASE("volumetric light's Draft treatment draws the preview grid and reports
 
 namespace {
 
-// a UV sphere of `rings` x `segments`: enough triangles that the LOD chain has something to take away
+// a UV sphere of `rings` x `segments`, wound outward (a plain material back-face culls an inward one to black): enough triangles that the LOD chain has something to take away
 std::shared_ptr<scene::MeshData> sphereMesh(int rings, int segments) {
     auto m = std::make_shared<scene::MeshData>();
     m->name = "sphere";
@@ -596,10 +596,20 @@ std::shared_ptr<scene::MeshData> sphereMesh(int rings, int segments) {
         for (int s = 0; s < segments; ++s) {
             const auto a = static_cast<std::uint32_t>(r * (segments + 1) + s);
             const auto b = a + static_cast<std::uint32_t>(segments + 1);
-            m->indices.insert(m->indices.end(), {a, b, a + 1, a + 1, b, b + 1});
+            m->indices.insert(m->indices.end(), {a, a + 1, b, a + 1, b + 1, b}); // counter-clockwise seen from outside: front faces outward
         }
     }
     return m;
+}
+
+// pixels with any colour channel above a hair over black: what a plain sphere has to cover, so spheres that
+// back-face cull to black fail loudly instead of leaving the comparisons to the one double-sided object
+std::size_t litPixels(const gpu::Image8& img) {
+    std::size_t n = 0;
+    for (std::size_t k = 0; k + 3 < img.rgba.size(); k += 4) {
+        n += (img.rgba[k] > 8 || img.rgba[k + 1] > 8 || img.rgba[k + 2] > 8) ? 1u : 0u;
+    }
+    return n;
 }
 
 scene::ProceduralGeometry sphereAt(const std::shared_ptr<scene::MeshData>& mesh, const std::string& name,
@@ -655,6 +665,9 @@ TEST_CASE("Draft's city Reduced draws a simplified level by distance and nothing
     auto full = r.renderToImage(s, t, W, H);
     REQUIRE(full.has_value());
     const auto fullStats = r.stats().procedural;
+    // the plain spheres are seen (12,038 lit pixels measured of 20,736), not culled to black
+    INFO("lit pixels " << litPixels(*full));
+    CHECK(litPixels(*full) >= 6000);
     CHECK(fullStats.draftCityObjects == 0);
     CHECK(fullStats.draftCityCulled == 0);
     CHECK_FALSE(r.effectiveQualitySettings().cityDraft);
@@ -759,6 +772,19 @@ TEST_CASE("Draft's city batch draws what the unbatched Draft city draws, in fewe
     auto full = r.renderToImage(s, t, W, H);
     REQUIRE(full.has_value());
     CHECK(r.stats().procedural.draftCityBatched == 0);
+    {
+        // the plain spheres alone (no ground, no double-sided one): they must be seen, not culled to black
+        scene::Scene plain = s;
+        plain.procedurals.erase(std::remove_if(plain.procedurals.begin(), plain.procedurals.end(),
+                                               [](const scene::ProceduralGeometry& p) {
+                                                   return p.name == "ground" || p.name == "tinted";
+                                               }),
+                                plain.procedurals.end());
+        auto only = r.renderToImage(plain, t, W, H);
+        REQUIRE(only.has_value());
+        INFO("plain lit pixels " << litPixels(*only)); // 6,030 measured of 20,736
+        CHECK(litPixels(*only) >= 3000);
+    }
 
     rendering::DraftRequest draft;
     draft.mode = rendering::ViewMode::Draft;
