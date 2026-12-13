@@ -722,7 +722,9 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
     ImGui::PushStyleColor(ImGuiCol_Button, static_cast<ImU32>(0)); // the bar shows through: text, not a block
     // Narrow, but the frame's own vertical padding: the text then sits on the bar's baseline (it sat 3 pt high).
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, kit::metrics().framePadY));
-    if (ImGui::Button(bell.c_str())) {
+    // A stable id under a changing label ("###"): the unread count and the frame rate change while the button is
+    // pressed, and a press and release on two different ids is no click (ADR-2695).
+    if (ImGui::Button((bell + "###studio-bell").c_str())) {
         toggleNotifications();
     }
     if (ImGui::IsItemHovered()) {
@@ -731,7 +733,7 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
     ImGui::SameLine();
     const bool fpsHealthy = frame.fps >= 30.0f;
     ImGui::PushStyleColor(ImGuiCol_Text, fpsHealthy ? p.textMuted : p.warning);
-    if (ImGui::Button(fps)) {
+    if (ImGui::Button((std::string(fps) + "###studio-fps").c_str())) {
         ImGui::OpenPopup("##fps-popover");
     }
     ImGui::PopStyleColor();
