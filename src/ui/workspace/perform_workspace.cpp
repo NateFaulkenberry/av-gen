@@ -383,7 +383,7 @@ void PerformWorkspace::drawSetList() {
         ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 8.0f,
                                  ImGui::GetContentRegionMax().x - cueWidth));
         ImGui::BeginDisabled(!row.canCue);
-        if (ImGui::SmallButton("Cue") && host.cue) {
+        if (ImGui::Button("Cue") && host.cue) {
             host.cue(row.index);
         }
         ImGui::EndDisabled();
@@ -483,13 +483,13 @@ void PerformWorkspace::drawControls() {
             ImGui::SetTooltip("%s", spec.hint);
         }
         ImGui::SameLine();
-        if (ImGui::SmallButton("Reset")) {
+        if (ImGui::Button("Reset")) {
             controls_.reset(s.id);
         }
         ImGui::EndDisabled();
         ImGui::PopID();
     }
-    if (ImGui::SmallButton("Reset all")) {
+    if (ImGui::Button("Reset All")) {
         controls_.resetAll();
     }
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
