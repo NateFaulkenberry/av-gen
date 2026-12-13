@@ -1030,6 +1030,11 @@ void StudioShell::drawPalette(ShellHost& host) {
         paletteOpen_ = false;
         return;
     }
+    // Escape closes Go to, from the field too. The field would otherwise take the first Escape to let go of the
+    // keyboard and leave the palette up, so a second press was needed to close it (ADR-2697).
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        ImGui::CloseCurrentPopup();
+    }
     if (ImGui::IsWindowAppearing()) {
         ImGui::SetKeyboardFocusHere();
     }

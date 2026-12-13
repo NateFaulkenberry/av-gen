@@ -207,7 +207,10 @@ bool drawButton(const char* label, float width, bool primary, const session::Gat
 // Whether the keys belong to this dialog: it (or a child of it) is focused, no popup is open above it, and no
 // multi-line field is being typed in (Return is a new line there).
 bool dialogHasKeys() {
-    if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) {
+    // NoPopupHierarchy: a dialog opened from this one (Settings over New Project, ADR-2661) is focused instead, and
+    // its Escape is its own. Without it the popup counted as this dialog's child, so one Escape cancelled both
+    // (ADR-2697).
+    if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows | ImGuiFocusedFlags_NoPopupHierarchy)) {
         return false;
     }
     const ImGuiContext& g = *GImGui;
