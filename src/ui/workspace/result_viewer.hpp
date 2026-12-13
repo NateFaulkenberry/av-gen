@@ -40,6 +40,9 @@ struct ViewerPane {
     std::uint32_t sourceHeight = 0;
     bool ready = false;           // the image is drawn (false: loading, or it failed)
     bool marking = false;         // a left press on the picture this frame is the notes' (not the divider's)
+    // The pointer is on the viewer's stage. Asked of the stage item, not the window: the stage is a button, so it is the
+    // ACTIVE item from the frame it is pressed, and `IsWindowHovered()` answers false then (ADR-2670).
+    bool hovered = false;
 };
 
 class ResultViewer {

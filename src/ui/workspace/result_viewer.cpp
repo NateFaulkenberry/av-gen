@@ -154,6 +154,7 @@ void ResultViewer::drawPane(ImDrawList& dl, const ViewRect& pane, const ViewRect
     info.card = card;
     info.pane = visible;
     info.marking = marking_;
+    info.hovered = hovered_;
     if (card == nullptr) {
         panes_.push_back(info);
         return;

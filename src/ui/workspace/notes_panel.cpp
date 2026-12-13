@@ -757,7 +757,9 @@ void NotesController::drawViewerPane(ImDrawList& dl, const ViewerPane& pane) {
     paneRects_[card.job] = PaneRect{pane.image, pane.pane, ImGui::GetFrameCount()};
     const CanvasRect rect{pane.image.x, pane.image.y, pane.image.w, pane.image.h, false};
     const ImVec2 m = ImGui::GetIO().MousePos;
-    const bool overPicture = ImGui::IsWindowHovered() && pointerOnPicture(pane.pane, pane.image, m.x, m.y);
+    // ADR-2670: the stage's own hover, never `IsWindowHovered()`: on the press frame the stage button is the active item
+    // and the window reads as not hovered, so a click on the picture was never seen.
+    const bool overPicture = pane.hovered && pointerOnPicture(pane.pane, pane.image, m.x, m.y);
     // The notes first, so a press on one selects it rather than starting a mark.
     std::vector<const Note*> mine;
     for (const Note* n : shown()) {
@@ -769,7 +771,7 @@ void NotesController::drawViewerPane(ImDrawList& dl, const ViewerPane& pane) {
     o.window = 1e12;
     o.selectedId = selected_;
     o.nodeExists = host.nodeExists;
-    o.interactive = !paneTool_.dragging() && ImGui::IsWindowHovered();
+    o.interactive = !paneTool_.dragging() && pane.hovered;
     o.visibleX = pane.pane.x;
     o.visibleY = pane.pane.y;
     o.visibleW = pane.pane.w;
