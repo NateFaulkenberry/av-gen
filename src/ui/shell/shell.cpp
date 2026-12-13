@@ -218,6 +218,11 @@ bool StudioShell::dispatch(ShellHost& host, const KeyChord& chord, const FocusSt
     if (c == nullptr) {
         return false;
     }
+    if (modals_.any() && !runsUnderModal(*c)) {
+        // ADR-2664: the open dialog owns the keyboard. A modified chord is still swallowed, so it cannot reach the
+        // window behind the dialog either.
+        return (chord.mods & (kModCmd | kModCtrl | kModAlt)) != 0;
+    }
     const session::Gate g = host.commands->gateOf(*c, host.gates);
     if (g.enabled()) {
         c->run();
@@ -233,6 +238,9 @@ bool StudioShell::dispatch(ShellHost& host, const KeyChord& chord, const FocusSt
 void StudioShell::drawMenuBar(ShellHost& host) {
     if (!ImGui::BeginMainMenuBar()) {
         return;
+    }
+    if (modals_.any()) {
+        menuWanted_.clear(); // ADR-2664: as for the palette
     }
     for (const std::string& menu : host.commands->menus()) {
         if (!menuWanted_.empty() && menu == menuWanted_) {
@@ -481,7 +489,7 @@ void StudioShell::drawAccountMenu(ShellHost& host) {
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal) && !ImGui::IsPopupOpen("##account-menu")) {
         ImGui::SetTooltip("Claude account: %s (%s)", menu.label.c_str(), menu.state.c_str());
     }
-    if (clicked || accountMenuWanted_) {
+    if ((clicked || accountMenuWanted_) && !modals_.any()) {
         accountMenuWanted_ = false;
         ImGui::SetNextWindowPos(ImVec2(start.x, start.y + ImGui::GetFrameHeight() + 4.0f));
         ImGui::OpenPopup("##account-menu");
@@ -995,6 +1003,10 @@ void StudioShell::drawNotificationCentre(ShellHost& host) {
 void StudioShell::drawPalette(ShellHost& host) {
     static char buffer[256] = {};
     const char* popup = "Go to Anything###studio-palette";
+    if (paletteWanted_ && modals_.any()) {
+        paletteWanted_ = false; // ADR-2664: opening a popup from outside the dialog would close the dialog
+        paletteInitial_.clear();
+    }
     if (paletteWanted_) {
         paletteWanted_ = false;
         buffer[0] = '\0';

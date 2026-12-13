@@ -131,6 +131,10 @@ std::string Scope::name() const {
     return "global";
 }
 
+bool runsUnderModal(const Command& command) {
+    return command.scope.kind == ScopeKind::Text || command.id == "studio.settings";
+}
+
 bool scopesOverlap(const Scope& a, const Scope& b) {
     return a == b || a.kind == ScopeKind::Global || b.kind == ScopeKind::Global;
 }
