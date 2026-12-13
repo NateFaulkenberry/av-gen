@@ -233,7 +233,7 @@ def e08():
              "intensity": 3.0, "castsShadow": False, "volumetric": 1.0},
         ],
         "nodes": [],
-        "clouds": {"extinction": 0.15, "lightIntensity": 0.35, "lobes": [
+        "clouds": {"extinction": 0.15, "lightIntensity": 0.35, "lightDirection": [0.0, 0.0, 1.0], "lobes": [
             {"c": [-14.0, 14.0, -70.0], "r": 12.0, "scale": [1.3, 0.55, 1.0], "density": 1.0, "soft": 0.45},
             {"c": [10.0, 18.0, -84.0], "r": 15.0, "scale": [1.2, 0.5, 1.0], "density": 1.0, "soft": 0.45},
             {"c": [0.0, 10.0, -60.0], "r": 7.0, "scale": [1.0, 0.6, 1.0], "density": 0.8, "soft": 0.5}]},
