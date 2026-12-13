@@ -386,42 +386,24 @@ TEST_CASE("An inspection-only task takes no snapshot at all", "[integration][ai]
     CHECK(s.plane.snapshots().size() == 0);
 }
 
-TEST_CASE("Budgets stop the agent rather than letting it run forever", "[integration][ai]") {
-    // §55: the agent should never silently make unlimited modifications.
+TEST_CASE("A long run is not capped: every call runs and nothing stops it but the person", "[integration][ai][adr2652]") {
+    // ADR-2652: no tool-call, time or turn cap (AV Agent's rule). Seventy calls (past the old 64) all run.
     Session s;
-    s.plane.setLimits(ai::TaskLimits{10, 3, 300.0});
     std::vector<fake::Turn> turns;
-    for (int i = 0; i < 10; ++i) {
+    for (int i = 0; i < 70; ++i) {
         turns.push_back(turn("Again.", {call(fmt::format("c{}", i), "parameter.set",
-                                             json{{"path", "orb/scale"}, {"value", 1.0 + i * 0.1}})}));
+                                             json{{"path", "orb/scale"}, {"value", 1.0 + i * 0.01}})}));
     }
+    turns.push_back(turn("Done."));
     s.script(std::move(turns));
 
     auto task = s.plane.submit("keep going");
     REQUIRE(s.runToCompletion(task));
-    // It failed once in a 5,600-case gate run (10 calls, no budget note) and never again in 60 runs at load 28 to 39, alone or
-    // not, so the cause was not found. If it recurs, this says which of the runner's inputs was off: the limits the plane
-    // handed it, how the task ended, and every activity it logged.
-    {
-        std::string seen;
-        for (const ai::Activity& a : task->activities()) {
-            seen += fmt::format("\n  [{}] {} -- {}", static_cast<int>(a.kind), a.title, a.detail);
-        }
-        UNSCOPED_INFO("plane limits: iterations " << s.plane.limits().maxIterations << ", tool calls "
-                                                   << s.plane.limits().maxToolCalls << ", seconds "
-                                                   << s.plane.limits().maxSeconds);
-        UNSCOPED_INFO("task state " << static_cast<int>(task->state()) << ", error '" << task->outcome().error
-                                    << "', tool calls " << task->outcome().toolCalls << ", activities:" << seen);
-    }
-    CHECK(task->outcome().toolCalls <= 3);
-    // Stopping is reported, not silent.
-    bool sawBudgetNote = false;
+    CHECK(task->state() == ai::TaskState::Completed);
+    CHECK(task->outcome().toolCalls == 70);
     for (const ai::Activity& a : task->activities()) {
-        if (a.kind == ai::ActivityKind::Note && a.title.find("budget") != std::string::npos) {
-            sawBudgetNote = true;
-        }
+        CHECK(a.title.find("budget") == std::string::npos);
     }
-    CHECK(sawBudgetNote);
 }
 
 TEST_CASE("Tools only ever run on the thread that pumps", "[integration][ai][threading]") {
@@ -611,7 +593,7 @@ TEST_CASE("A camera move is keyed onto the real timeline", "[integration][ai]") 
     }
 }
 
-TEST_CASE("Claude settings carry the assistant's model, effort and limits, and refuse anything credential-shaped",
+TEST_CASE("Claude settings carry the assistant's model and effort, and refuse anything credential-shaped",
           "[integration][ai]") {
     // U-20 extends C0.1's one ClaudeSettings (ADR-2298) with what the assistant passes Claude Code.
     app::claude::ClaudeSettings settings;
@@ -620,7 +602,6 @@ TEST_CASE("Claude settings carry the assistant's model, effort and limits, and r
     settings.activeAccount = "acc-2";
     settings.model = "sonnet";
     settings.effort = "medium";
-    settings.limits.maxToolCalls = 9;
     const auto reloaded = app::claude::ClaudeSettings::fromJson(settings.toJson());
     REQUIRE(reloaded.has_value());
     CHECK(*reloaded == settings);
@@ -628,8 +609,7 @@ TEST_CASE("Claude settings carry the assistant's model, effort and limits, and r
     REQUIRE(defaults.has_value());
     CHECK(defaults->model == "opus");
     CHECK(defaults->effort == "high");
-    CHECK(defaults->limits.maxIterations == 25);
-    for (const json& bad : {json{{"apiKey", "sk-test"}}, json{{"limits", json{{"oauthToken", "t"}}}}}) {
+    for (const json& bad : {json{{"apiKey", "sk-test"}}, json{{"agents", json{{"oauthToken", "t"}}}}}) {
         const auto refused = app::claude::ClaudeSettings::fromJson(bad);
         REQUIRE_FALSE(refused.has_value());
         CHECK(refused.error().message.find("credential") != std::string::npos);

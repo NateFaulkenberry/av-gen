@@ -25,7 +25,7 @@ AgentRole engineRole() {
         "transaction the person's request already runs in; the person can undo all of it with one step. Do what the "
         "orchestrator briefed, check the result with a read, and finish with one short paragraph: what you changed "
         "and anything you could not do.",
-        "sonnet", "medium", 30};
+        "sonnet", "medium"};
 }
 
 AgentRole artRole(bool blender) {
@@ -37,7 +37,7 @@ AgentRole artRole(bool blender) {
             "You are AV Gen's art agent. You may import an asset into the project, inspect assets and the scene, and "
             "capture a frame to check your work. You change nothing else: structural edits are the engine agent's. Finish "
             "with one short paragraph: what you imported or made, its name, and anything you could not do.",
-            "opus", "high", 40};
+            "opus", "high"};
     }
     // ADR-2419: the art lane is on. The conventions are the handoff's: a GLB in art/out, a small CPU preview in
     // art/preview, then asset.import (the attributed, undoable change).
@@ -63,7 +63,7 @@ AgentRole artRole(bool blender) {
         "engine agent's.\n"
         "Finish with one short paragraph: the files you made, what you imported and under which name, and anything you "
         "could not do.",
-        "opus", "high", 40};
+        "opus", "high"};
 }
 
 } // namespace
@@ -136,8 +136,7 @@ std::string agentsFileText(const std::vector<AgentRole>& roles, const std::files
                            {"tools", json::array({fmt::format("mcp__{}__*", r.server()), "Read"})},
                            {"mcpServers", json::array({json{{r.server(), server}}})},
                            {"model", r.model},
-                           {"effort", r.effort},
-                           {"maxTurns", r.maxTurns}};
+                           {"effort", r.effort}};
         if (!r.skills.empty()) {
             out[r.name]["skills"] = r.skills;
         }

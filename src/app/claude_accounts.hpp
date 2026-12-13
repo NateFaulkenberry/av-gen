@@ -55,15 +55,6 @@ struct AccountRecord {
     friend bool operator==(const AccountRecord&, const AccountRecord&) = default;
 };
 
-// U-20 (ADR-2322): the assistant's caps. Tool calls and wall time are the ToolRunner's; turns are Claude Code's
-// --max-turns. Mirrors `ai::TaskLimits` without depending on src/ai.
-struct AssistantLimits {
-    int maxIterations = 25;
-    int maxToolCalls = 64;
-    double maxSeconds = 300.0;
-    friend bool operator==(const AssistantLimits&, const AssistantLimits&) = default;
-};
-
 // ADR-2451 (C2 Piece 6): one delegated agent's switch, model and effort (Settings > Claude > Agents). `model` is an alias
 // Claude Code resolves ("opus", "sonnet", "haiku") or a full model name; `effort` is one of `kAgentEfforts`.
 struct AgentChoice {
@@ -101,10 +92,9 @@ struct ClaudeSettings {
     std::string executable;    // "" = find `claude` on PATH (then ~/.local/bin)
     std::string activeAccount; // an id, or "" for none
     std::vector<AccountRecord> accounts;
-    // U-20: what the assistant passes Claude Code (--model, --effort; global, OQ7), and its caps.
+    // U-20: what the assistant passes Claude Code (--model, --effort; global, OQ7). No run caps (ADR-2652).
     std::string model = "opus";
     std::string effort = "high";
-    AssistantLimits limits;
     AgentSettings agents;
 
     [[nodiscard]] nlohmann::json toJson() const;

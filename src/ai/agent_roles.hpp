@@ -37,7 +37,6 @@ struct AgentRole {
     std::string prompt;      // the agent's system prompt
     std::string model;       // an alias Claude Code resolves: "sonnet", "opus"
     std::string effort;
-    int maxTurns = 30;
     // ADR-2452: Claude Code skills preloaded into the agent (`skills` in its definition); empty: none.
     std::vector<std::string> skills;
     [[nodiscard]] bool operator==(const AgentRole&) const = default;
@@ -74,7 +73,7 @@ struct AgentPlan {
 [[nodiscard]] bool roleMayCall(std::string_view role, std::string_view tool, const ToolRegistry& tools);
 
 // The `agents.json` text: `{ "<name>": { description, prompt, tools: ["mcp__avgen-<name>__*", "Read"],
-// mcpServers: [ { "avgen-<name>": {type, command, args, env: {AVGEN_ATTACH_TICKET}} } ], model, effort, maxTurns } }`.
+// mcpServers: [ { "avgen-<name>": {type, command, args, env: {AVGEN_ATTACH_TICKET}} } ], model, effort } }` (no maxTurns: ADR-2652).
 // `skills` (an array of names) only for a role that has some. `tools` is a JSON ARRAY (Claude Code 2.1.330 refuses a string, found by Piece 0). `tickets` has one entry per role.
 // Empty `roles`: "{}".
 [[nodiscard]] std::string agentsFileText(const std::vector<AgentRole>& roles, const std::filesystem::path& relayExecutable,

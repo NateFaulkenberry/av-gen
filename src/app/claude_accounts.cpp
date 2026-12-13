@@ -241,9 +241,6 @@ json ClaudeSettings::toJson() const {
                 {"accounts", std::move(list)},
                 {"model", model},
                 {"effort", effort},
-                {"limits", json{{"maxIterations", limits.maxIterations},
-                                {"maxToolCalls", limits.maxToolCalls},
-                                {"maxSeconds", limits.maxSeconds}}},
                 {"agents", json{{"engine", choiceJson(agents.engine)},
                                 {"art", choiceJson(agents.art)},
                                 {"atOnce", agents.atOnce},
@@ -294,11 +291,7 @@ Result<ClaudeSettings> ClaudeSettings::fromJson(const json& doc) {
             }
         }
     }
-    if (const auto it = doc.find("limits"); it != doc.end() && it->is_object()) {
-        out.limits.maxIterations = std::clamp(it->value("maxIterations", out.limits.maxIterations), 1, 100);
-        out.limits.maxToolCalls = std::clamp(it->value("maxToolCalls", out.limits.maxToolCalls), 1, 1000);
-        out.limits.maxSeconds = std::clamp(it->value("maxSeconds", out.limits.maxSeconds), 5.0, 3600.0);
-    }
+    // ADR-2652: an older file's "limits" (the removed run caps) is ignored.
     return out;
 }
 

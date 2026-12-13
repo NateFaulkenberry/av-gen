@@ -228,14 +228,12 @@ json byAgentOf(const DelegationLedger& ledger, const json& affected, double orch
 
 } // namespace
 
-void ToolRunner::begin(std::shared_ptr<AgentTask> task, TaskLimits limits) {
+void ToolRunner::begin(std::shared_ptr<AgentTask> task) {
     const std::lock_guard lock(mutex_);
     task_ = std::move(task);
-    limits_ = limits;
     held_ = false;
     admitted_ = true;
     closing_ = false;
-    budgetFired_ = false;
     cutOff_.clear();
     showHeld_ = false;
     showEnded_ = false;
@@ -305,11 +303,6 @@ int ToolRunner::toolCalls() const {
     return toolCalls_;
 }
 
-void ToolRunner::setBudgetHandler(std::function<void(const std::string&)> handler) {
-    const std::lock_guard lock(mutex_);
-    budget_ = std::move(handler);
-}
-
 void ToolRunner::work(bool art) {
     std::deque<Pending>& queue = art ? artQueue_ : queue_;
     bool& running = art ? artRunning_ : running_;
@@ -357,7 +350,6 @@ void ToolRunner::runOne(Pending& pending, bool art) {
         ledger->noteCall(call.role, delegation);
     }
     std::shared_ptr<AgentTask> task;
-    std::function<void(const std::string&)> budget;
     std::string refusedWhy;
     {
         const std::lock_guard lock(mutex_);
@@ -390,17 +382,6 @@ void ToolRunner::runOne(Pending& pending, bool art) {
         } else if (held_) {
             cutOff_.push_back(call.tool);
             refusedWhy = "held";
-        } else if (toolCalls_ >= limits_.maxToolCalls) {
-            refusedWhy = "tool";
-        } else if (std::chrono::duration<double>(std::chrono::steady_clock::now() - began_).count() - heldSecondsLocked() >
-                   limits_.maxSeconds) {
-            refusedWhy = "time";
-        }
-        if ((refusedWhy == "tool" || refusedWhy == "time") && !budgetFired_) {
-            budgetFired_ = true;
-            budget = budget_;
-        } else if (refusedWhy == "tool" || refusedWhy == "time") {
-            refusedWhy += "-again";
         }
     }
     if (refusedWhy == "none") {
@@ -421,26 +402,6 @@ void ToolRunner::runOne(Pending& pending, bool art) {
                               "stop; the request resumes when the person continues it"));
         return;
     }
-    if (refusedWhy.starts_with("tool") || refusedWhy.starts_with("time")) {
-        const bool tool = refusedWhy.starts_with("tool");
-        if (budget) {
-            Activity a;
-            a.kind = ActivityKind::Note;
-            a.title = tool ? "Tool budget reached" : "Time budget reached";
-            a.detail = tool ? fmt::format("stopped after {} calls", limits_.maxToolCalls)
-                            : fmt::format("stopped after {:.0f}s", limits_.maxSeconds);
-            a.success = false;
-            a.agent = call.role;
-        a.delegation = delegation;
-            task->append(std::move(a));
-            budget(tool ? "tool" : "time");
-        }
-        pending.reply(refusal(ToolErrorCode::Busy,
-                              tool ? "this request's tool-call budget is spent" : "this request's time budget is spent",
-                              "stop calling tools and say what was done"));
-        return;
-    }
-
     const Tool* definition = session_->tools().find(call.tool);
     if (definition != nullptr && opensTransaction(definition->definition)) {
         openTransaction(*task);

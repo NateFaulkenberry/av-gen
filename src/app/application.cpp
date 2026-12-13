@@ -1645,7 +1645,6 @@ void Application::applyClaudeSettings() {
         return; // an --ai-script run keeps its stand-in
     }
     ai_->setClaude(std::move(setup));
-    ai_->setLimits(ai::TaskLimits{c.limits.maxIterations, c.limits.maxToolCalls, c.limits.maxSeconds});
 }
 
 void Application::initOperatorSession(const std::vector<std::filesystem::path>& readRoots) {
@@ -3735,8 +3734,7 @@ int Application::runAiTask() {
     log::info("ai: \"{}\"", prompt);
     // This thread is the main thread, so it is the one that must service the queue -- exactly as
     // the frame loop does. Blocking here is correct for a batch flag and is why the flag exists.
-    const auto deadline = std::chrono::steady_clock::now() +
-                          std::chrono::duration<double>(ai_->limits().maxSeconds + 30.0);
+    // ADR-2652: no deadline. The run ends when the task does (or Ctrl-C ends the process), as in the app.
     std::size_t reported = 0;
     // A Director proposal waits for the person (ADR-757) and is not a terminal state: a batch run
     // stops there and hands the proposal to the session -- the Director panel shows it, and
@@ -3758,11 +3756,6 @@ int Application::runAiTask() {
                       a.detail.empty() ? "" : " -- ", a.detail);
         }
         reported = activities.size();
-        if (std::chrono::steady_clock::now() > deadline) {
-            log::error("ai: task did not finish in time");
-            task->requestCancel();
-            break;
-        }
         std::this_thread::sleep_for(std::chrono::milliseconds{2});
     }
     ai_->pump();

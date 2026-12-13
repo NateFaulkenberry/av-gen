@@ -169,9 +169,6 @@ std::vector<std::string> claudeArguments(const ClaudeSessionConfig& config, cons
     a.insert(a.end(), {"--permission-mode", "dontAsk", "--permission-prompts", "none"});
     a.insert(a.end(), {"--append-system-prompt", config.roleText});
     a.insert(a.end(), {"--add-dir", config.projectDir.string()});
-    if (config.maxTurns > 0) {
-        a.insert(a.end(), {"--max-turns", std::to_string(config.maxTurns)});
-    }
     if (agentsFile && !config.agents.empty()) {
         a.insert(a.end(), {"--agents", agentsFile->string()});
         if (!config.pluginDir.empty()) {

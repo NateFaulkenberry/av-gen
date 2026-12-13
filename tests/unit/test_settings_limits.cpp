@@ -2,8 +2,7 @@
 //   - the agents' switches, models, effort, agents-at-once and Blender paths round-trip through the settings file, an
 //     unusable value falls back to its default, and nothing token-shaped is accepted;
 //   - a plan leaves a disabled role out and overrides a role's model and effort;
-//   - an iteration's caps rise with agents on (120 tool calls) and with the art agent able to run (20 minutes), and a
-//     person's higher setting is kept;
+//   - runs have no caps (ADR-2652): an old file's "limits" load and are dropped; an agent definition has no maxTurns;
 //   - the weekly guard speaks at 90% and above, in whole percents, and is silent below it or without a reading.
 
 #include "ai/agent_roles.hpp"
@@ -93,55 +92,26 @@ TEST_CASE("A plan switches a role off and overrides a role's model and effort", 
     CHECK(ai::agentRoles(false, plan) == defaults);
 }
 
-TEST_CASE("Iteration caps rise with agents on and with art able to run, and never fall", "[ai][agents][limits][adr2451]") {
-    const ai::TaskLimits base;
-    CHECK(base.maxToolCalls == 64);
-    CHECK(base.maxSeconds == 300.0);
-    CHECK(base.forAgents(false, false).maxToolCalls == 64);
-    CHECK(base.forAgents(false, true).maxSeconds == 300.0); // art needs agents
-    CHECK(base.forAgents(true, false).maxToolCalls == 120);
-    CHECK(base.forAgents(true, false).maxSeconds == 300.0);
-    CHECK(base.forAgents(true, true).maxToolCalls == 120);
-    CHECK(base.forAgents(true, true).maxSeconds == 1200.0);
-
-    ai::TaskLimits generous = base;
-    generous.maxToolCalls = 400;
-    generous.maxSeconds = 3000.0;
-    CHECK(generous.forAgents(true, true).maxToolCalls == 400);
-    CHECK(generous.forAgents(true, true).maxSeconds == 3000.0);
-    CHECK(generous.forAgents(false, false).maxToolCalls == 400);
-
-    // An explicit lower budget is kept with agents on (a person's or a test's), as is any other value.
-    ai::TaskLimits tight = base;
-    tight.maxToolCalls = 3;
-    tight.maxSeconds = 20.0;
-    CHECK(tight.forAgents(true, true).maxToolCalls == 3);
-    CHECK(tight.forAgents(true, true).maxSeconds == 20.0);
-}
-
-TEST_CASE("The control plane's limits follow its agent plan", "[ai][agents][limits][adr2451]") {
-    app::Engine engine{app::EngineMode::Offline};
-    app::JobSystem jobs{1};
-    ai::ControlPlane plane(engine, &jobs);
-    plane.setLimits(ai::TaskLimits{});
-    CHECK(plane.limits().maxToolCalls == 120); // agents are on by default
-    CHECK(plane.limits().maxSeconds == 300.0); // no Blender here: the art agent cannot run
-    ai::TaskLimits small;
-    small.maxToolCalls = 3;
-    plane.setLimits(small);
-    CHECK(plane.limits().maxToolCalls == 3); // an explicit budget stands with agents on
-    plane.setLimits(ai::TaskLimits{});
-
-    ai::AgentPlan plan;
-    plan.engine.enabled = false;
-    plane.setAgents(plan);
-    CHECK(plane.limits().maxToolCalls == 120); // art alone is still an agent
-    CHECK(plane.agentRolesNow().size() == 1);
-
-    plan.art.enabled = false;
-    plane.setAgents(plan);
-    CHECK(plane.limits().maxToolCalls == 64);
-    CHECK(plane.agentRolesNow().empty());
+TEST_CASE("Runs have no caps: an old settings file's limits are ignored and nothing caps a turn", "[ai][agents][limits][adr2652]") {
+    // ADR-2652: no time, tool-call or turn cap. A settings file written before still loads, and its "limits" are dropped.
+    const json old = json{{"model", "sonnet"},
+                          {"limits", json{{"maxIterations", 3}, {"maxToolCalls", 2}, {"maxSeconds", 10.0}}}};
+    const auto loaded = cl::ClaudeSettings::fromJson(old);
+    REQUIRE(loaded);
+    CHECK(loaded->model == "sonnet");
+    CHECK_FALSE(loaded->toJson().contains("limits"));
+    // The agents' definitions carry no maxTurns.
+    const std::vector<ai::AgentRole> roles = ai::agentRoles(true, ai::AgentPlan{});
+    std::map<std::string, std::string> tickets;
+    for (const ai::AgentRole& r : roles) {
+        tickets[r.name] = "ticket";
+    }
+    const json defs = json::parse(ai::agentsFileText(roles, "/bin/avgen", {"mcp", "--attach"}, "/tmp/s.sock", tickets));
+    REQUIRE_FALSE(roles.empty());
+    for (const ai::AgentRole& r : roles) {
+        REQUIRE(defs.contains(r.name));
+        CHECK_FALSE(defs[r.name].contains("maxTurns"));
+    }
 }
 
 TEST_CASE("The weekly guard speaks at 90% and above and names the percent", "[ui][create][weekly][adr2451]") {

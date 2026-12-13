@@ -78,8 +78,6 @@ struct ControlPlane::Drive {
     std::string pendingMessage; // its assistant message id
     bool sawPlan = false;
     int turn = 0;
-    std::atomic<bool> budget{false}; // a cap was reached (the runner's or the wall clock's)
-    bool interrupted = false;        // the budget's SIGINT was sent
     bool parked = false;             // U-4: the turn ended while a show held its writes; waits for the person
     // ADR-2413: the `result` came while a delegation was still outstanding: wait (bounded) for its notification.
     bool draining = false;
@@ -160,17 +158,6 @@ void ControlPlane::setAgents(AgentPlan plan) {
 std::vector<AgentRole> ControlPlane::agentRolesNow() const {
     const std::lock_guard lock(configMutex_);
     return agentRoles(artLane_->status().available, agentPlan_, !pluginDir_.empty()); // ADR-2419: the art text names Blender only when on
-}
-
-void ControlPlane::setLimits(TaskLimits limits) {
-    const std::lock_guard lock(configMutex_);
-    limits_ = limits;
-}
-
-TaskLimits ControlPlane::limits() const {
-    const std::lock_guard lock(configMutex_);
-    const bool artOn = agentPlan_.art.enabled && artLane_->status().available;
-    return limits_.forAgents(agentPlan_.engine.enabled || agentPlan_.art.enabled, artOn);
 }
 
 bool ControlPlane::configured() const { return unconfiguredReason().empty(); }
@@ -284,7 +271,6 @@ Result<void> ControlPlane::ensureClaude() {
         cfg.projectDir = project_.empty() ? scratch_ : project_;
         cfg.model = setup_.model;
         cfg.effort = setup_.effort;
-        cfg.maxTurns = limits_.maxIterations;
         cfg.relayExecutable = relay_;
         cfg.relayArguments = relayArguments_;
         cfg.extraEnvironment = setup_.extraEnvironment;
@@ -322,7 +308,7 @@ Result<void> ControlPlane::ensureClaude() {
         const bool adopting = !scratch.empty() && old.projectDir == scratch && cfg.projectDir != scratch;
         const bool same = sameProject && old.executable == cfg.executable && old.configDir == cfg.configDir &&
                           old.transcriptsDir == cfg.transcriptsDir && old.model == cfg.model && old.effort == cfg.effort &&
-                          old.maxTurns == cfg.maxTurns && old.relayExecutable == cfg.relayExecutable &&
+                          old.relayExecutable == cfg.relayExecutable &&
                           old.relayArguments == cfg.relayArguments && old.extraEnvironment == cfg.extraEnvironment &&
                           old.offerProjectLifecycle == cfg.offerProjectLifecycle && old.agents == cfg.agents &&
                           old.maxConcurrentAgents == cfg.maxConcurrentAgents && old.pluginDir == cfg.pluginDir;
@@ -485,10 +471,8 @@ void ControlPlane::runIteration(AgentTask& task, bool resume) {
         }
         d->message = composeUserTurn(task.briefing().empty() ? task.prompt() : task.prompt() + "\n\n" + task.briefing(),
                                      ambient);
-        Drive* raw = d.get();
-        runner_->setBudgetHandler([raw](const std::string&) { raw->budget.store(true); });
         ledger_->reset(); // ADR-2413: the iteration's delegations count from here
-        runner_->begin(borrowed(task), limits());
+        runner_->begin(borrowed(task));
     }
     {
         // Registered while it runs (U-4): a resume from a hold finds the drive either way, and says which.
@@ -603,7 +587,6 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
             ++conversation_.generation;
         }
     }
-    const TaskLimits limits = this->limits();
     std::optional<Interruption> pending;
     StreamEvent pendingEvent;
 
@@ -692,24 +675,6 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
             cancelPath();
             return;
         }
-        if (!d.interrupted) {
-            const double elapsed =
-                std::chrono::duration<double>(std::chrono::steady_clock::now() - d.began).count() - runner_->heldSeconds();
-            if (elapsed > limits.maxSeconds && !d.budget.load()) {
-                Activity a;
-                a.kind = ActivityKind::Note;
-                a.title = "Time budget reached";
-                a.detail = fmt::format("stopped after {:.0f}s", elapsed);
-                a.success = false;
-                task.append(std::move(a));
-                d.budget.store(true);
-            }
-            if (d.budget.load()) {
-                // A cap ends the turn with a report of what was done, not silently, and what was done is kept.
-                d.interrupted = true;
-                claude->interrupt();
-            }
-        }
         if (d.draining && (ledger_->outstanding() == 0 || std::chrono::steady_clock::now() >= d.drainUntil)) {
             if (ledger_->outstanding() > 0) {
                 Activity a;
@@ -750,8 +715,8 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
                 pausePath(*pending, pendingEvent);
                 return;
             }
-            if (d.interrupted || d.draining) {
-                break; // the budget's interrupt ended the process rather than the turn: commit what was done
+            if (d.draining) {
+                break; // the process ended while waiting for an agent's report: commit what was done
             }
             std::string tail = claude->stderrTail();
             if (tail.size() > 600) {
@@ -876,19 +841,12 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
             d.outcome.usage.outputTokens += e.usage.outputTokens;
             d.outcome.usage.cachedInputTokens += e.usage.cachedInputTokens;
             d.outcome.iterations += e.numTurns;
-            if (pending && !d.interrupted) {
+            if (pending) {
                 // A usage limit or a needed sign-in is a pause, never a failure (plan section 6).
                 pausePath(*pending, e.resultText.empty() ? pendingEvent : e);
                 return;
             }
-            if (e.subtype == "error_max_turns") {
-                Activity a;
-                a.kind = ActivityKind::Note;
-                a.title = "Turn budget reached";
-                a.detail = fmt::format("stopped after {} model turn(s)", e.numTurns);
-                a.success = false;
-                task.append(std::move(a));
-            } else if (e.isError && !d.interrupted) {
+            if (e.isError) {
                 for (const json& denial : e.permissionDenials) {
                     log::warn("claude: a tool was refused: {}", denial.dump().substr(0, 300));
                 }
@@ -898,7 +856,7 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
             } else if (!e.isError && !e.resultText.empty()) {
                 d.finalText = e.resultText;
             }
-            if (ledger_->outstanding() > 0 && !d.interrupted && !d.draining) {
+            if (ledger_->outstanding() > 0 && !d.draining) {
                 // ADR-2413: with background tasks off the `result` comes after the agents. If it did not, the iteration
                 // does not end (and nothing commits) while one is outstanding: wait, bounded, for what it still says.
                 d.draining = true;
@@ -930,7 +888,7 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
             return;
         }
     }
-    // Success, or a budget stop: read the resulting state back and commit (sections 18 and 33).
+    // Success: read the resulting state back and commit (sections 18 and 33).
     task.setState(TaskState::Validating);
     runner_->close(true, d.outcome, {});
     d.outcome.success = true;
@@ -1073,7 +1031,6 @@ bool ControlPlane::resumeHeld(const std::shared_ptr<AgentTask>& task) {
     d->message = fmt::format("A show was running, so your changes were held; it has ended and the person resumed this "
                              "request. These calls were refused: {}. Continue the request.",
                              list.empty() ? std::string("none") : list);
-    d->interrupted = false;
     task->setHold(std::nullopt);
     task->setState(TaskState::WaitingForModel);
     return start(task, true) != nullptr;
@@ -1111,7 +1068,6 @@ bool ControlPlane::resumeCurrentTask() {
                              signIn ? "The Claude account was signed in again" : "Your account changed after a usage limit",
                              cut.empty() ? std::string(" No tool calls were cut off.")
                                          : " These tool calls were cut off: " + list + ".");
-    d->interrupted = false;
     task->setPause(std::nullopt);
     runner_->release();
     runner_->refreshHold();

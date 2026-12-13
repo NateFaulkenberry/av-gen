@@ -111,7 +111,7 @@ TEST_CASE("The claude child: Studio's argv and environment, the project folder, 
     // ADR-2413: delegation is on by default, so the agents' own servers are allowed as well (the main thread cannot see them).
     CHECK(fake::Rig::flag(argv, "--allowedTools") ==
           "mcp__avgen__*,Read(" + project.string() + "/**),mcp__avgen-engine__*,mcp__avgen-art__*");
-    CHECK(fake::Rig::flag(argv, "--max-turns") == "25");
+    CHECK(fake::Rig::flag(argv, "--max-turns").empty()); // ADR-2652: no turn cap
     for (const std::string& a : argv) {
         CHECK(a.find("AVGEN_ATTACH_TICKET") == std::string::npos);
     }
@@ -338,24 +338,18 @@ TEST_CASE("A conversation named by the journal is resumed when the project is re
     CHECK(r.rig.records("resumed").size() == 1);
 }
 
-TEST_CASE("The turn cap is Claude Code's --max-turns, and reaching it ends the iteration with what was done",
-          "[integration][ai][claude][u20]") {
+TEST_CASE("No turn cap: Claude Code runs without --max-turns and every turn runs", "[integration][ai][claude][adr2652]") {
     Rig r;
-    r.plane.setLimits(ai::TaskLimits{2, 64, 300.0});
     std::vector<fake::Turn> turns;
     for (int i = 0; i < 6; ++i) {
         turns.push_back(fake::Turn{"Again.", {setParam("c" + std::to_string(i), "orb/scale", 1.0 + i)}});
     }
+    turns.push_back(fake::Turn{"Done.", {}});
     r.rig.script(turns);
     auto task = r.plane.submit("keep going");
     REQUIRE(r.runUntil(task, ai::TaskState::Completed));
-    CHECK(fake::Rig::flag(r.rig.argv(), "--max-turns") == "2");
-    CHECK(task->outcome().toolCalls == 2);
-    bool noted = false;
-    for (const ai::Activity& a : task->activities()) {
-        noted = noted || a.title == "Turn budget reached";
-    }
-    CHECK(noted);
+    CHECK(fake::Rig::flag(r.rig.argv(), "--max-turns").empty());
+    CHECK(task->outcome().toolCalls == 6);
     CHECK(r.edits.history().undoSize() == 1);
 }
 
