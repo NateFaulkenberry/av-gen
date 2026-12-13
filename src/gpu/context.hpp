@@ -80,6 +80,9 @@ public:
     // ---- synchronisation ----
     void processEvents();     // pumps callbacks (errors, map-async, compilation info)
     void waitForQueue();      // blocks until all submitted work has completed
+    // Queue::Submit of one command buffer. With AVGEN_SUBMIT_WAIT set (ADR-2640, a diagnostic) it also waits for the
+    // queue to drain, so no two submissions are ever in flight together; unset it is exactly Queue::Submit.
+    void submit(wgpu::CommandBuffer& commands);
     // Waits for a future with a timeout, pumping events. Returns false on timeout.
     bool waitFor(wgpu::Future future, std::uint64_t timeoutNs = 10'000'000'000ull);
 

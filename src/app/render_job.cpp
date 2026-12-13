@@ -1281,7 +1281,7 @@ Result<void> RenderJob::renderDiscarded(bool simulateOnly) {
         return rendered;
     }
     wgpu::CommandBuffer commands = encoder.Finish();
-    context_.queue().Submit(1, &commands);
+    context_.submit(commands);
     discardedInFlight_.push_back(context_.queue().OnSubmittedWorkDone(
         wgpu::CallbackMode::WaitAnyOnly, [](wgpu::QueueWorkDoneStatus, wgpu::StringView) {}));
     const std::size_t limit = discardedLimit_ > 0 ? discardedLimit_ : kDiscardedInFlight;
@@ -1704,6 +1704,15 @@ void RenderJob::sampleGpuTime() {
         return;
     }
     gpuFramesSeen_ = tl.completedFrames();
+    // AVGEN_PASS_DUMP=1 (ADR-2641): one line per landed frame naming every timestamp interval in submission order
+    static const bool dump = std::getenv("AVGEN_PASS_DUMP") != nullptr;
+    if (dump) {
+        std::string line = fmt::format("[passes] frame {} total {:.2f}", gpuFramesSeen_, tl.frameMs());
+        for (const auto& pass : tl.passes()) {
+            line += fmt::format(" | {} {:.3f}", pass.label, pass.ms);
+        }
+        std::fprintf(stderr, "%s\n", line.c_str());
+    }
     ++gpuFramesTimed_;
     gpuMsSum_ += tl.frameMs();
     gpuMsMax_ = std::max(gpuMsMax_, tl.frameMs());
