@@ -391,6 +391,29 @@ Result<void> Session::narrow(SessionPermissions narrower) {
     return {};
 }
 
+Result<void> Session::grantWriteRoot(const fs::path& folder) {
+    if (!mayReceiveGrants(client().kind)) {
+        return fail("a {} session may not receive a folder grant", clientKindName(client().kind));
+    }
+    if (folder.empty() || !folder.is_absolute()) {
+        return fail("a granted folder must be an absolute path, not '{}'", folder.string());
+    }
+    std::error_code ec;
+    if (!fs::is_directory(folder, ec)) {
+        return fail("'{}' is not a folder", folder.string());
+    }
+    const fs::path root = folder.lexically_normal();
+    const std::lock_guard lock(permissionsMutex_);
+    for (const fs::path& existing : permissions_.writeRoots) {
+        if (pathInside(root, existing)) {
+            return {};
+        }
+    }
+    permissions_.writeRoots.push_back(root);
+    log::info("api: session {} may now write in {} (the person chose it)", id_, root.string());
+    return {};
+}
+
 Result<void> Session::setTransactionSink(ai::TransactionSink* sink) {
     if (explicit_) {
         return fail("the transaction sink cannot change while transaction '{}' is open", explicit_->id);
