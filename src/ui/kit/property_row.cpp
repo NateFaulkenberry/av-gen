@@ -50,8 +50,17 @@ bool valueWidget(Widget w, const RowFacts& f, std::vector<float>& values, float 
     case Widget::Colour: {
         // A colour whose range passes 1 is HDR (an emissive, a light): the picker must not clamp it.
         const ImGuiColorEditFlags hdr = f.hardMax > 1.0f ? (ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR) : 0;
-        changed = values.size() == 4 ? ImGui::ColorEdit4("##v", values.data(), ImGuiColorEditFlags_AlphaPreviewHalf | hdr)
-                                     : ImGui::ColorEdit3("##v", values.data(), hdr);
+        // R, G and B fields need about 44 pt each to show "255" unclipped. A narrower row shows one hex field instead
+        // (or, for an HDR colour hex cannot hold, the swatch alone; its picker has the fields).
+        const float fieldsNeed = static_cast<float>(values.size()) * (44.0f + ImGui::GetStyle().ItemInnerSpacing.x) +
+                                 ImGui::GetFrameHeight();
+        ImGuiColorEditFlags fit = 0;
+        if (width < fieldsNeed) {
+            fit = hdr != 0 ? ImGuiColorEditFlags_NoInputs : ImGuiColorEditFlags_DisplayHex;
+        }
+        changed = values.size() == 4
+                      ? ImGui::ColorEdit4("##v", values.data(), ImGuiColorEditFlags_AlphaPreviewHalf | hdr | fit)
+                      : ImGui::ColorEdit3("##v", values.data(), hdr | fit);
         break;
     }
     case Widget::Slider:
