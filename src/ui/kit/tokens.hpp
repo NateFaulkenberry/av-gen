@@ -62,10 +62,28 @@ struct ContrastRule {
 // Every pair in use, for one palette. The test checks each one against its minimum.
 [[nodiscard]] std::vector<ContrastRule> contrastRules(const PaletteTokens& p);
 
+// ADR-2663 (the polish pass): one type scale and named gaps. Four type sizes and no others: caption 11 (metadata,
+// timestamps, hints under a field), body 13 (everything else; SemiBold for names and headings), mono 13 (values, paths,
+// hashes, code, the playhead; never a time-ago), title 16 (dialog and empty-state titles). Mono at 13, not 12: at 12
+// its baseline sat 1.14 pt above Inter 13's on a shared line (polish audit R2). Gaps, on the 4 pt grid:
+//   gapGroup   8   between related blocks: a label and its content, cards in one group
+//   gapSection 20  before a section header, and above a dialog's buttons
+//   inset      12  inside every card, banner and decision box, all four sides
+//   dialogPad  20 x 16  inside every dialog
 struct Metrics {
     float fontUi = 13.0f;   // Inter
-    float fontMono = 12.0f; // JetBrains Mono: values, times, hashes, the playhead
+    float fontMono = 13.0f; // JetBrains Mono: values, paths, hashes, the playhead
     float fontHeading = 13.0f;
+    float fontCaption = 11.0f; // Inter: timestamps, metadata, the hint under a field
+    float fontTitle = 16.0f;   // Inter SemiBold: dialog and empty-state titles
+    float gapGroup = 8.0f;
+    float gapSection = 20.0f;
+    float inset = 12.0f;
+    float dialogPadX = 20.0f;
+    float dialogPadY = 16.0f;
+    float dialogButtonMinWidth = 88.0f; // every dialog button at least this wide, so a row of them reads as a row
+    float dialogButtonPadX = 16.0f;     // a dialog button's text inset (a toolbar button keeps framePadX)
+    float formLabelColumn = 96.0f;      // a dialog form's label column (labels right-aligned in it)
     float framePadX = 6.0f;
     float framePadY = 3.0f;
     float itemSpacingX = 8.0f;

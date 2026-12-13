@@ -40,7 +40,12 @@ TEST_CASE("The live role is the only red fill, and no other role is red", "[ui][
 TEST_CASE("The metrics: Inter 13, a 19 pt control, a 23 pt row, square panels", "[ui][kit][metrics]") {
     const Metrics& m = metrics();
     CHECK(m.fontUi == 13.0f);
-    CHECK(m.fontMono == 12.0f);
+    CHECK(m.fontMono == 13.0f); // ADR-2663: 12 sat 1.14 pt off Inter 13's baseline on a shared line
+    // ADR-2663: four type sizes, no others.
+    CHECK(m.fontCaption == 11.0f);
+    CHECK(m.fontTitle == 16.0f);
+    CHECK(m.gapSection > m.gapGroup);
+    CHECK(m.dialogButtonMinWidth >= 80.0f);
     CHECK(m.controlHeight() == 19.0f);
     CHECK(m.rowPitch() == 23.0f);
     CHECK(m.radiusPanel == 0.0f);
@@ -50,7 +55,8 @@ TEST_CASE("The metrics: Inter 13, a 19 pt control, a 23 pt row, square panels", 
     CHECK(m.minWindowHeight == 720.0f);
     // Spacing sits on the 4 pt grid.
     for (const float v : {m.itemSpacingX, m.itemSpacingY, m.windowPadX, m.windowPadY, m.projectBarHeight,
-                          m.statusBarHeight}) {
+                          m.statusBarHeight, m.gapGroup, m.gapSection, m.inset, m.dialogPadX, m.dialogPadY,
+                          m.dialogButtonMinWidth, m.dialogButtonPadX, m.formLabelColumn}) {
         CHECK(std::fmod(v, m.grid) == 0.0f);
     }
 }
@@ -98,4 +104,37 @@ TEST_CASE("No new literal colour bypasses the theme: the allowlist only shrinks"
         CHECK(count <= limit);
     }
     CHECK(files > 50); // the tree was actually read
+}
+
+TEST_CASE("No new SmallButton in a Studio surface: the allowlist only shrinks", "[ui][kit][lint][adr2663]") {
+    // ADR-2663: a 13 pt SmallButton beside 19 pt controls reads as misaligned (polish audit R4). The Studio surfaces use
+    // full-height buttons; a dense list row may still use a small one until its own pass. Counted 2026-12-13 after the
+    // polish pass. When a count goes DOWN, lower it here; it may never go up, and a file not listed has none.
+    const std::map<std::string, int> allowed = {
+        {"create_workspace.cpp", 5}, {"edit_timeline_tab.cpp", 1}, {"modulation_tab.cpp", 9},
+        {"edit_workspace.cpp", 1},   {"edit_inspector.cpp", 7},    {"notes_panel.cpp", 15},
+        {"show_setup_workspace.cpp", 1}, {"perform_workspace.cpp", 3}, {"inspect_workspace.cpp", 3},
+        {"draft_controls.cpp", 6},   {"property_row.cpp", 1},
+    };
+    const std::filesystem::path root = std::filesystem::path(AVGEN_SOURCE_DIR) / "src" / "ui";
+    int files = 0;
+    for (const char* dir : {"workspace", "shell", "inspect", "studio", "draft", "kit"}) {
+        for (const auto& e : std::filesystem::directory_iterator(root / dir)) {
+            if (!e.is_regular_file() || e.path().extension() != ".cpp") {
+                continue;
+            }
+            ++files;
+            const std::string text = readFile(e.path());
+            int count = 0;
+            for (std::size_t at = text.find("ImGui::SmallButton("); at != std::string::npos;
+                 at = text.find("ImGui::SmallButton(", at + 1)) {
+                ++count;
+            }
+            const std::string name = e.path().filename().string();
+            const auto it = allowed.find(name);
+            INFO(name << " has " << count << " SmallButton(s); allowed " << (it == allowed.end() ? 0 : it->second));
+            CHECK(count <= (it == allowed.end() ? 0 : it->second));
+        }
+    }
+    CHECK(files > 20);
 }

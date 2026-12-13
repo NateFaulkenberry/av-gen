@@ -78,3 +78,48 @@ TEST_CASE("One app-modal at a time, and none over Perform", "[ui][kit][modal]") 
     CHECK_FALSE(m.request("unsaved")); // the caller shows a toast instead
     CHECK_FALSE(m.any());
 }
+
+TEST_CASE("A dialog opened from a dialog is nested over it, and closes with it", "[ui][kit][modal][adr2661]") {
+    ModalPolicy m;
+    int drawn = 0;
+    CHECK_FALSE(m.nest("settings", [&] { ++drawn; })); // nothing open: the caller draws Settings as a window
+    CHECK_FALSE(m.anyNested());
+    REQUIRE(m.request("project-sheet"));
+    CHECK(m.nest("settings", [&] { ++drawn; }));
+    CHECK(m.nest("settings", [&] { drawn += 10; })); // asked again each frame: replaced, not doubled
+    CHECK(m.nested("settings"));
+    m.drawNested();
+    CHECK(drawn == 10);
+    CHECK_FALSE(m.request("settings")); // nesting is not the open modal: the sheet still owns the app
+    CHECK(m.active() == "project-sheet");
+    m.unnest("settings");
+    CHECK_FALSE(m.nested("settings"));
+    CHECK(m.nest("settings", [&] { ++drawn; }));
+    m.release("project-sheet"); // the open dialog closes: what was over it goes too
+    CHECK_FALSE(m.anyNested());
+    CHECK_FALSE(m.nest("project-sheet", [] {})); // nothing open
+    REQUIRE(m.request("project-sheet"));
+    CHECK_FALSE(m.nest("project-sheet", [] {})); // never over itself
+}
+
+TEST_CASE("Dialog buttons: macOS order, primary rightmost, auxiliary on the left edge", "[ui][kit][dialog][adr2663]") {
+    using R = ButtonRole;
+    const std::vector<R> roles = {R::Primary, R::Cancel, R::Auxiliary, R::Destructive};
+    CHECK(footerOrder(roles) == std::vector<std::size_t>{2, 3, 1, 0});
+    CHECK(footerOrder({R::Cancel, R::Primary}) == std::vector<std::size_t>{0, 1});
+    CHECK(footerOrder({R::Primary, R::Cancel}) == std::vector<std::size_t>{1, 0});
+
+    // 400 pt wide, 8 pt gaps, 88 pt minimum: Copy (aux, 100) | ... Don't Save (88) Cancel (88) Save (88)
+    const FooterPlacement p = footerLayout(roles, {40.0f, 50.0f, 100.0f, 70.0f}, 400.0f, 8.0f, 88.0f);
+    CHECK(p.width == std::vector<float>{88.0f, 88.0f, 100.0f, 88.0f});
+    CHECK(p.x[2] == 0.0f);                          // auxiliary: the left edge
+    CHECK(p.x[0] + p.width[0] == 400.0f);           // primary: flush right
+    CHECK(p.x[1] + p.width[1] + 8.0f == p.x[0]);    // Cancel just left of it
+    CHECK(p.x[3] + p.width[3] + 8.0f == p.x[1]);    // Don't Save left of Cancel
+    // Too narrow: everything packs from the left, in order, never overlapping.
+    const FooterPlacement tight = footerLayout(roles, {40.0f, 50.0f, 100.0f, 70.0f}, 200.0f, 8.0f, 88.0f);
+    CHECK(tight.x[2] == 0.0f);
+    CHECK(tight.x[3] == 108.0f);
+    CHECK(tight.x[1] == 204.0f);
+    CHECK(tight.x[0] == 300.0f);
+}
