@@ -673,13 +673,6 @@ std::string trim(const std::string& s) {
 
 } // namespace
 
-fs::path defaultProjectsLocation(const fs::path& home, const fs::path& chosen) {
-    if (!chosen.empty()) {
-        return chosen;
-    }
-    return home / "Documents" / "AV Gen";
-}
-
 std::string cleanProjectName(const std::string& name) { return trim(name); }
 
 std::string projectNameProblem(const std::string& raw) {

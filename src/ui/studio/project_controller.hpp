@@ -54,11 +54,15 @@ struct ProjectHooks {
     std::function<std::int64_t()> now;
     // Does a path exist (Studio's own check before a create). Defaults to std::filesystem::exists.
     ExistsProbe exists;
+    // ADR-2662: the folder the person chose for a new project (New Project, Save As, Save a Copy) is granted to the
+    // operator session before the flow writes there. "" = granted; otherwise why not. Unset: nothing to grant (a test
+    // whose session already holds the folder).
+    std::function<std::string(const std::filesystem::path&)> allowFolder;
 };
 
+// There is no projects folder (owner, 2026-12-13; ADR-2660): every new project names its own location.
 struct ProjectSettings {
-    std::filesystem::path home;             // the person's home folder (for ~)
-    std::filesystem::path projectsLocation; // where New project puts projects (Settings, else ~/Documents/AV Gen)
+    std::filesystem::path home; // the person's home folder (for ~)
     bool manualOnly = false;
 };
 
@@ -76,6 +80,7 @@ public:
     bool openRecent(const std::filesystem::path& file);
     bool close();
     bool save();
+    // `location` is the folder the person chose; the project becomes <location>/<name>/<name>.json.
     bool saveAs(const std::filesystem::path& location, const std::string& name);
     bool importFiles(ImportRequest request);
     bool check(const std::filesystem::path& file);
@@ -114,7 +119,10 @@ public:
     [[nodiscard]] const std::vector<app::ExampleInfo>& examples() const { return examples_; }
     [[nodiscard]] const ProjectSettings& settings() const { return settings_; }
     void setManualOnly(bool on);
-    void setProjectsLocation(std::filesystem::path location) { settings_.projectsLocation = std::move(location); }
+    // The folder New Project and Save As show first: the one holding the most recently opened project's folder (the
+    // way a macOS save panel starts where you last were), or empty when Recent has nothing that still exists. It is
+    // never a setting and nothing is created there without the person pressing Create.
+    [[nodiscard]] std::filesystem::path suggestedLocation() const;
     [[nodiscard]] const nlohmann::json& projectState() const { return projectState_; } // project.get_state, cached
     [[nodiscard]] bool isExample(const std::filesystem::path& file) const;
 
@@ -127,6 +135,8 @@ private:
     void landOn(const std::filesystem::path& file, bool created);
     void workspaceChanged(const std::string& file, shell::WorkspaceId id);
     [[nodiscard]] SessionFacts sessionFacts() const;
+    // Grants `folder` through hooks_.allowFolder; false (with the failure sheet set) when it is refused.
+    bool allow(const std::filesystem::path& folder, const char* what);
     [[nodiscard]] StudioFacts studioFacts() const;
 
     session::SessionClient* client_;

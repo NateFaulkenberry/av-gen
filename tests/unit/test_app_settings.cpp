@@ -316,26 +316,30 @@ TEST_CASE("Settings remember each device's input channel map by device id (ADR-1
 }
 
 TEST_CASE("Studio's project settings are remembered", "[settings][studio]") {
-    // ADR-2276: where New project puts projects, and manual-only mode. The defaults are "" and off, so the values
-    // that have to survive are a folder and ON.
+    // ADR-2276: manual-only mode. The default is off, so the value that has to survive is ON.
     app::AppSettings settings;
-    REQUIRE(settings.studio.projectsLocation.empty());
     REQUIRE_FALSE(settings.studio.manualOnly);
-    settings.studio.projectsLocation = "/Volumes/Work/Shows";
     settings.studio.manualOnly = true;
     const auto first = app::AppSettings::fromJson(settings.toJson());
     REQUIRE(first.has_value());
     const auto second = app::AppSettings::fromJson(first->toJson());
     REQUIRE(second.has_value());
-    CHECK(second->studio.projectsLocation == "/Volumes/Work/Shows");
     CHECK(second->studio.manualOnly);
+    // ADR-2660: no projects folder is written...
+    CHECK_FALSE(settings.toJson().at("studio").contains("projectsLocation"));
+    // ...and an older file that has one still loads, the key ignored.
+    auto withFolder = settings.toJson();
+    withFolder["studio"]["projectsLocation"] = "/Volumes/Work/Shows";
+    const auto fromFolder = app::AppSettings::fromJson(withFolder);
+    REQUIRE(fromFolder.has_value());
+    CHECK(fromFolder->studio.manualOnly);
+    CHECK_FALSE(fromFolder->toJson().at("studio").contains("projectsLocation"));
 
     // A file from before the section keeps the defaults; a wrong type keeps the default too.
     auto older = settings.toJson();
     older.erase("studio");
     const auto fromOlder = app::AppSettings::fromJson(older);
     REQUIRE(fromOlder.has_value());
-    CHECK(fromOlder->studio.projectsLocation.empty());
     CHECK_FALSE(fromOlder->studio.manualOnly);
     auto wrong = settings.toJson();
     wrong["studio"]["manualOnly"] = "yes";

@@ -140,7 +140,8 @@ public:
     // Native folder picker, for the outputs that are a directory rather than a file -- an image
     // sequence writes many files into one place, so asking for a file name is asking the wrong
     // question.
-    void chooseFolderDialog(std::function<void(std::string)> onChosen);
+    // `startIn`: the folder the chooser opens in ("" = the system's choice).
+    void chooseFolderDialog(std::function<void(std::string)> onChosen, const std::string& startIn = {});
 
 private:
     Window() = default;

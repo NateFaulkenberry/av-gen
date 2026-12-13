@@ -2,26 +2,12 @@
 
 #include "api/version.hpp"
 
-#include <cstdlib>
 
 namespace avgen::ui::session {
 
-std::filesystem::path defaultProjectsFolder(const std::filesystem::path& home) {
-    if (home.empty()) {
-        return {};
-    }
-    return (home / "Documents" / std::string(kDefaultProjectsFolderName)).lexically_normal();
-}
-
-std::filesystem::path defaultProjectsFolder() {
-    const char* home = std::getenv("HOME");
-    return home != nullptr && home[0] != '\0' ? defaultProjectsFolder(std::filesystem::path(home))
-                                               : std::filesystem::path{};
-}
-
 Result<std::filesystem::path> ensureFolder(const std::filesystem::path& folder) {
     if (folder.empty()) {
-        return fail("there is no default projects folder (no home folder)");
+        return fail("no folder was given");
     }
     std::error_code ec;
     std::filesystem::create_directories(folder, ec);
@@ -37,9 +23,7 @@ api::SessionOptions operatorSessionOptions(const OperatorRoots& roots) {
     o.policy = api::HostPolicy::Live;
     o.permissions.openProjectFolder = true;
     o.permissions.readRoots = roots.readRoots;
-    if (!roots.projectsFolder.empty()) {
-        o.permissions.writeRoots.push_back(roots.projectsFolder);
-    }
+    o.permissions.writeRoots = roots.granted;
     o.permissions.subprocess = roots.subprocess;
     o.permissions.liveControl = roots.liveControl;
     return o;

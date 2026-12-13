@@ -1057,7 +1057,14 @@ void DemoDriver::buildJourney() {
             }
             ui::studio::NewProjectRequest req;
             req.name = st.projectName;
-            req.location = a.projectUi_->settings().projectsLocation;
+            // ADR-2660: no default projects folder. The journey names its own, as a person would choose one:
+            // AVGEN_DEMO_PROJECTS, else a folder in the run's output (granted by the controller like a chosen one).
+            req.location = envOr("AVGEN_DEMO_PROJECTS");
+            if (req.location.empty()) {
+                req.location = r.outDir() / "projects";
+            }
+            std::error_code mkEc;
+            std::filesystem::create_directories(req.location, mkEc);
             req.start = ui::studio::StartingPoint::Empty;
             req.music = music;
             st.projectFile = ui::studio::projectFileFor(req.location, req.name);

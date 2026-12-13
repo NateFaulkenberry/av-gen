@@ -171,16 +171,13 @@ enum class StartingPoint : std::uint8_t { Empty, FromExample, Describe };
 
 struct NewProjectRequest {
     std::string name;                 // "Tide Garden"
-    std::filesystem::path location;   // the folder that will hold <Name>/ (default: defaultProjectsLocation)
+    std::filesystem::path location;   // the folder that will hold <Name>/, chosen by the person (no default)
     StartingPoint start = StartingPoint::Empty;
     std::filesystem::path example;    // FromExample: the example's project file
     std::string description;          // Describe: what the person typed
     std::filesystem::path music;      // optional: imported after the project exists
 };
 
-// `~/Documents/AV Gen`, or the folder the person chose in Settings.
-[[nodiscard]] std::filesystem::path defaultProjectsLocation(const std::filesystem::path& home,
-                                                            const std::filesystem::path& chosen = {});
 // A project name's problem, or "" when it is usable as a folder and file name.
 [[nodiscard]] std::string projectNameProblem(const std::string& name);
 // The trimmed name.

@@ -133,9 +133,8 @@ HomeModel buildHome(const std::vector<app::RecentEntry>& recent, const std::vect
     }
     m.firstRun = recent.empty();
     if (m.firstRun) {
-        m.firstRunText = "A project is a folder that holds your world, its music, its assets and its results. New "
-                         "projects go in " +
-                         displayLocation(options.projectsLocation, options.home) + ".";
+        m.firstRunText = "A project is a folder that holds your world, its music, its assets and its results. "
+                         "You choose where each one lives when you create it.";
     }
 
     // Examples: hidden ones stay hidden; categories in the order they first appear in the index.

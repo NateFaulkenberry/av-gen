@@ -448,13 +448,13 @@ void Window::saveFileDialog(SaveKind kind, std::function<void(std::string)> onCh
     SDL_ShowSaveFileDialog(dialogCallback, &dialogState(), window_, filters, count, nullptr);
 }
 
-void Window::chooseFolderDialog(std::function<void(std::string)> onChosen) {
+void Window::chooseFolderDialog(std::function<void(std::string)> onChosen, const std::string& startIn) {
     if (pendingDialog_) {
         log::warn("a file dialog is already open");
         return;
     }
     pendingDialog_ = std::move(onChosen);
-    SDL_ShowOpenFolderDialog(dialogCallback, &dialogState(), window_, nullptr, false);
+    SDL_ShowOpenFolderDialog(dialogCallback, &dialogState(), window_, startIn.empty() ? nullptr : startIn.c_str(), false);
 }
 
 } // namespace avgen::platform

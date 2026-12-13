@@ -42,7 +42,6 @@ HomeOptions options(std::set<fs::path> missing = {}) {
     HomeOptions o;
     o.now = kNow;
     o.home = "/home/someone";
-    o.projectsLocation = "/home/someone/Documents/AV Gen";
     o.presence = [missing = std::move(missing)](const app::RecentEntry& e) {
         return missing.contains(e.path) ? app::RecentPresence::Missing : app::RecentPresence::Present;
     };
@@ -100,11 +99,12 @@ TEST_CASE("Home: two projects with one name are told apart by their folders", "[
     CHECK(m.recent[2].name == "day");
 }
 
-TEST_CASE("Home: a first run explains what a project is and where it goes", "[studio][home]") {
+TEST_CASE("Home: a first run explains what a project is and that the person chooses where it goes", "[studio][home]") {
     const HomeModel m = buildHome({}, {}, options());
     CHECK(m.firstRun);
     CHECK_FALSE(m.continueCard.has_value());
-    CHECK_THAT(m.firstRunText, ContainsSubstring("~/Documents/AV Gen"));
+    CHECK_THAT(m.firstRunText, ContainsSubstring("You choose where each one lives"));
+    CHECK(m.firstRunText.find("Documents") == std::string::npos); // ADR-2660: no default projects folder
     REQUIRE(m.startHere.size() == 3);
     CHECK(m.startHere[0].id == "describe");
 

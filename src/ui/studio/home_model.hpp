@@ -65,7 +65,6 @@ struct StartHereCard {
 struct HomeOptions {
     std::int64_t now = 0;                    // seconds since the Unix epoch
     std::filesystem::path home;              // the person's home folder, for "~"
-    std::filesystem::path projectsLocation;  // where New project puts projects
     ExampleFilter filter = ExampleFilter::All;
     bool manualOnly = false;                 // agents off: no "Describe a world"
     // Whether a recent entry's file is here; defaults to app::RecentFiles::presence (a stat).

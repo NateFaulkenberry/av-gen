@@ -162,11 +162,9 @@ struct AppSettings {
     } projection;
 
     // ---- studio (ADR-2276) ----
-    // The person's project experience: where New project puts projects, and whether agents are used at all. This
-    // machine's and this person's, never a project's (plan Q-N3, J3).
+    // The person's project experience: whether agents are used at all. This machine's and this person's, never a
+    // project's (plan Q-N3, J3). ADR-2660: there is no projects folder; an older file's `projectsLocation` is ignored.
     struct Studio {
-        // The folder New project offers; "" = the default, a visible "AV Gen" folder in Documents.
-        std::string projectsLocation;
         // Manual-only: no agents. Create leaves the workspace bar, and a new project lands in Edit.
         bool manualOnly = false;
     } studio;
