@@ -828,7 +828,11 @@ TEST_CASE("Draft's city lights shade the city at ReducedLights over rank-ordered
     s.camera.fovYRadians = 0.87f;
     s.camera.nearPlane = 0.1f;
     s.camera.farPlane = 200.0f;
-    const auto mesh = sphereMesh(24, 48);
+    // sphereMesh winds its triangles inward, so its outside is culled; wound outward here so the spheres show
+    auto mesh = sphereMesh(24, 48);
+    for (std::size_t k = 0; k + 2 < mesh->indices.size(); k += 3) {
+        std::swap(mesh->indices[k + 1], mesh->indices[k + 2]);
+    }
     s.procedurals.push_back(sphereAt(mesh, "left", {-1.2f, 0.0f, -6.0f}));
     s.procedurals.push_back(sphereAt(mesh, "right", {1.2f, 0.0f, -6.0f}));
     // Twelve coloured local lights about the pair, more than the ReducedLights budget, the brightest last in the buffer
@@ -854,7 +858,28 @@ TEST_CASE("Draft's city lights shade the city at ReducedLights over rank-ordered
     rendering::QualitySettings q = rendering::QualitySettings::forTier(rendering::QualityTier::Realtime);
     q.reducedTierLocalLights = 2;
     r.setQualitySettings(q);
-    auto full = r.renderToImage(s, t, W, H);
+    // The procedural pipelines (and in Draft the batch's) compile on Dawn's workers, so the first frames do not draw
+    // the spheres at all: render on the clock, pumping events, until the frame shows them (and the batch, if asked).
+    const auto settle = [&](bool batched) -> std::optional<gpu::Image8> {
+        const auto begin = std::chrono::steady_clock::now();
+        while (std::chrono::steady_clock::now() - begin < std::chrono::seconds(180)) {
+            auto img = r.renderToImage(s, t, W, H);
+            if (!img.has_value()) {
+                return std::nullopt;
+            }
+            bool shown = false;
+            for (std::size_t k = 0; k < img->rgba.size() && !shown; k += 4) {
+                shown = (img->rgba[k] | img->rgba[k + 1] | img->rgba[k + 2]) != 0;
+            }
+            if (shown && (!batched || r.stats().procedural.draftCityBatched == 2)) {
+                return std::move(*img);
+            }
+            ctx->processEvents();
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        return std::nullopt;
+    };
+    auto full = settle(false);
     REQUIRE(full.has_value());
     CHECK(r.stats().procedural.draftCityReducedLights == 0);
     CHECK_FALSE(r.stats().clusterRankOrder);
@@ -864,7 +889,7 @@ TEST_CASE("Draft's city lights shade the city at ReducedLights over rank-ordered
     CHECK(r.setDraft(draft).empty());
     // the arm off: the Draft city lit as ADR-2421 left it
     r.setDraftCityLights(false);
-    auto plain = r.renderToImage(s, t, W, H);
+    auto plain = settle(true);
     REQUIRE(plain.has_value());
     CHECK(r.stats().procedural.draftCityObjects == 2);
     CHECK(r.stats().procedural.draftCityReducedLights == 0);
@@ -872,7 +897,7 @@ TEST_CASE("Draft's city lights shade the city at ReducedLights over rank-ordered
 
     // on (the default): both spheres at ReducedLights, the lists best first, and the picture changed by the cap
     r.setDraftCityLights(true);
-    auto lit = r.renderToImage(s, t, W, H);
+    auto lit = settle(true);
     REQUIRE(lit.has_value());
     CHECK(r.stats().procedural.draftCityReducedLights == 2);
     CHECK(r.stats().clusterRankOrder);
@@ -886,7 +911,7 @@ TEST_CASE("Draft's city lights shade the city at ReducedLights over rank-ordered
 
     // Full: no tier, index order, and the frame drawn before Draft
     r.setDraft({});
-    auto back = r.renderToImage(s, t, W, H);
+    auto back = settle(false);
     REQUIRE(back.has_value());
     CHECK(r.stats().procedural.draftCityReducedLights == 0);
     CHECK_FALSE(r.stats().clusterRankOrder);
