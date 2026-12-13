@@ -848,14 +848,21 @@ void DemoDriver::buildC2() {
                 r.capture("09-compare-2-vs-1.png");
                 const ws::Iteration* it2 = create.model().log().find(st.iteration2);
                 const std::optional<app::JournalOutcome> outcome = it2 != nullptr ? create.outcomeOf(*it2) : std::nullopt;
-                const std::vector<ws::AgentChip> chips =
-                    outcome ? ws::agentChips(ws::groupAffected(outcome->affected)) : std::vector<ws::AgentChip>{};
-                const std::string say = fmt::format("note \"too white\" pinned on {}; iteration {} compares A:#{} \"{}\" with "
-                                                    "B:#{} \"{}\"; its changes: {}",
-                                                    st.noteJob, it2 != nullptr ? it2->n : 0, ca->n, ca->title, cb->n, cb->title,
-                                                    chipsText(chips));
-                (chipCount(chips, "art") > 0 || chipCount(chips, "engine") > 0) ? r.pass("9", say)
-                                                                                 : r.fail("9", say + " (no agent attributed)");
+                const std::vector<ws::ChangeGroup> groups =
+                    outcome ? ws::groupAffected(outcome->affected) : std::vector<ws::ChangeGroup>{};
+                const std::vector<ws::AgentChip> chips = ws::agentChips(groups);
+                const ws::AttributionTally tally = ws::attributionTally(groups);
+                // ADR-2620: the revision may change only what the orchestrator did (the art agent's file stayed outside the
+                // project when its import was refused), and chips then do not show at all. The product's rule is that what
+                // changed is named: at least one change, none unattributed.
+                const std::string say =
+                    fmt::format("note \"too white\" pinned on {}; iteration {} compares A:#{} \"{}\" with B:#{} \"{}\"; "
+                                "its changes: {} ({} change(s), {} unattributed)",
+                                st.noteJob, it2 != nullptr ? it2->n : 0, ca->n, ca->title, cb->n, cb->title,
+                                chips.empty() && tally.rows > 0 ? std::string("all by the Orchestrator") : chipsText(chips),
+                                tally.rows, tally.unattributed);
+                (tally.rows > 0 && tally.unattributed == 0) ? r.pass("9", say)
+                                                           : r.fail("9", say + " (a change with no agent named, or no change)");
                 return true;
             }
             if (r.now() - st.stageAt > scaled(300.0)) {

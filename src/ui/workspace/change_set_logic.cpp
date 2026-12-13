@@ -272,6 +272,20 @@ std::vector<AgentChip> agentChips(const std::vector<ChangeGroup>& groups) {
     return out;
 }
 
+AttributionTally attributionTally(const std::vector<ChangeGroup>& groups) {
+    AttributionTally t;
+    for (const ChangeGroup& g : groups) {
+        for (const ChangeRow& r : g.rows) {
+            ++t.rows;
+            if (r.actors.empty() || std::any_of(r.actors.begin(), r.actors.end(),
+                                                [](const std::string& a) { return a == "unattributed"; })) {
+                ++t.unattributed;
+            }
+        }
+    }
+    return t;
+}
+
 std::vector<ChangeGroup> filterByAgent(const std::vector<ChangeGroup>& groups, std::string_view role) {
     if (role.empty()) {
         return groups;

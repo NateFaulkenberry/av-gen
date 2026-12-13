@@ -58,6 +58,15 @@ struct AgentChip {
     std::size_t count = 0;
 };
 [[nodiscard]] std::vector<AgentChip> agentChips(const std::vector<ChangeGroup>& groups);
+
+// ADR-2620: how many rows the groups hold and how many of them no agent is named for (no actor, or "unattributed").
+// `agentChips` stays empty when only the orchestrator named changes, so it cannot tell "nothing changed" from "all of it is
+// the orchestrator's"; this can.
+struct AttributionTally {
+    std::size_t rows = 0;
+    std::size_t unattributed = 0;
+};
+[[nodiscard]] AttributionTally attributionTally(const std::vector<ChangeGroup>& groups);
 // The groups holding only the rows `role` named ("" keeps every row). A group with no row left is dropped; the summary
 // of a filtered group counts its rows ("3 changes"); an unfiltered group keeps the engine's summary.
 [[nodiscard]] std::vector<ChangeGroup> filterByAgent(const std::vector<ChangeGroup>& groups, std::string_view role);
