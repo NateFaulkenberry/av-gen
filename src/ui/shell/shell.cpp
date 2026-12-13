@@ -85,10 +85,12 @@ std::string accountButtonText(const AccountMenu& m) {
     return std::string(kit::icon::kDot) + " " + m.label + "  " + m.state + "  " + kit::icon::kChevronDown;
 }
 
-// A bar's single line, vertically centred.
+// A bar's single line, vertically centred, its text on the controls' baseline (polish audit R1: a line that starts
+// with text sat 3 pt above the buttons after it).
 void centreLine(float barHeight) {
     const float y = (barHeight - ImGui::GetFrameHeight()) * 0.5f;
     ImGui::SetCursorPosY(std::max(0.0f, y));
+    ImGui::AlignTextToFramePadding();
 }
 
 } // namespace
@@ -136,17 +138,62 @@ void StudioShell::draw(ShellHost& host, const FrameFacts& frame) {
     drawPalette(host);
 }
 
+namespace {
+constexpr const char* kSettingsNested = "settings";
+constexpr ImVec2 kSettingsSize(640.0f, 560.0f);
+} // namespace
+
 void StudioShell::drawSettings(ShellHost& host) {
     if (!settingsOpen_ || !host.drawSettings) {
+        modals_.unnest(kSettingsNested);
         return;
+    }
+    // ADR-2661: opened from a dialog, Settings is drawn inside that dialog's scope (ModalPolicy::nest, run by
+    // kit::endDialog), so it is on top of it and takes the input. Drawn here instead it would sit behind the dialog's
+    // dim, unclickable: the owner's New Project bug (2026-12-13).
+    if (settingsOverModal_) {
+        const bool nested = modals_.nest(kSettingsNested, [this, draw = host.drawSettings] {
+            const char* id = "Settings###studio-settings-nested";
+            if (!ImGui::IsPopupOpen(id)) {
+                ImGui::OpenPopup(id);
+            }
+            const ImGuiViewport* vp = ImGui::GetMainViewport();
+            ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+            ImGui::SetNextWindowSize(kSettingsSize, ImGuiCond_Appearing);
+            bool open = true;
+            if (ImGui::BeginPopupModal(id, &open, ImGuiWindowFlags_NoSavedSettings)) {
+                draw();
+                if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) &&
+                    ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) {
+                    open = false;
+                }
+                if (!open) {
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::EndPopup();
+            }
+            if (!open) {
+                settingsOpen_ = false;
+                settingsOverModal_ = false;
+                modals_.unnest(kSettingsNested);
+            }
+        });
+        if (nested) {
+            return;
+        }
+        settingsOverModal_ = false; // the dialog it was opened from has closed: Settings carries on as a window
     }
     // A window of the shell's, not a docked panel: Settings is reachable from every workspace, never only Advanced.
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f),
                             ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(560.0f, 520.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(kSettingsSize, ImGuiCond_FirstUseEver);
     if (ImGui::Begin("Settings###studio-settings", &settingsOpen_, ImGuiWindowFlags_NoDocking |
                                                                          ImGuiWindowFlags_NoCollapse)) {
+        // Over every workspace surface (Home brings itself forward each frame): Settings is never behind the page.
+        if (ImGui::IsWindowAppearing()) {
+            ImGui::SetWindowFocus();
+        }
         host.drawSettings();
     }
     ImGui::End();
@@ -517,7 +564,7 @@ void StudioShell::drawBannerStrip(ShellHost& host) {
             for (std::size_t a = 0; a < b.actions.size(); ++a) {
                 ImGui::SameLine();
                 ImGui::PushID(static_cast<int>(a));
-                if (ImGui::SmallButton(b.actions[a].label.c_str()) && b.actions[a].run) {
+                if (ImGui::Button(b.actions[a].label.c_str()) && b.actions[a].run) { // one control height (R4)
                     b.actions[a].run();
                 }
                 ImGui::PopID();
@@ -665,7 +712,8 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
 
     ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 8.0f, ImGui::GetWindowWidth() - rightWidth));
     ImGui::PushStyleColor(ImGuiCol_Button, static_cast<ImU32>(0)); // the bar shows through: text, not a block
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, 0.0f));
+    // Narrow, but the frame's own vertical padding: the text then sits on the bar's baseline (it sat 3 pt high).
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, kit::metrics().framePadY));
     if (ImGui::Button(bell.c_str())) {
         toggleNotifications();
     }
@@ -831,10 +879,13 @@ void StudioShell::drawToasts(ShellHost& host) {
         ImGui::SetNextWindowSizeConstraints(ImVec2(280.0f, 0.0f), ImVec2(360.0f, 200.0f));
         ImGui::PushStyleVar(ImGuiStyleVar_Alpha, alpha);
         ImGui::PushStyleColor(ImGuiCol_WindowBg, p.raised);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kit::metrics().inset, kit::metrics().inset));
         const std::string name = "##toast" + std::to_string(n.id);
         ImGui::Begin(name.c_str(), nullptr,
                      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
                          ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDocking);
+        ImGui::PopStyleVar();
+        ImGui::AlignTextToFramePadding(); // the title row shares the close button's baseline
         ImGui::PushStyleColor(ImGuiCol_Text, severityColour(n.severity));
         ImGui::TextUnformatted(severityIcon(n.severity));
         ImGui::PopStyleColor();
@@ -843,12 +894,17 @@ void StudioShell::drawToasts(ShellHost& host) {
             kit::StrongScope strong;
             ImGui::TextUnformatted(n.title.c_str());
         }
-        ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - 28.0f));
-        ImGui::PushStyleColor(ImGuiCol_Button, static_cast<ImU32>(0)); // the bar shows through: text, not a block
-        if (ImGui::SmallButton(kit::icon::kClose)) {
+        const float closeWidth = ImGui::GetFrameHeight();
+        ImGui::SameLine(std::max(ImGui::GetCursorPosX(),
+                                 ImGui::GetWindowWidth() - kit::metrics().inset - closeWidth));
+        ImGui::PushStyleColor(ImGuiCol_Button, static_cast<ImU32>(0)); // the toast shows through: a glyph, not a block
+        if (ImGui::Button(kit::icon::kClose, ImVec2(closeWidth, 0.0f))) {
             dismiss = n.id;
         }
         ImGui::PopStyleColor();
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Dismiss");
+        }
         if (!n.body.empty()) {
             ImGui::PushTextWrapPos(330.0f);
             ImGui::PushStyleColor(ImGuiCol_Text, p.textMuted);
@@ -887,13 +943,13 @@ void StudioShell::drawNotificationCentre(ShellHost& host) {
                      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking |
                          ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize)) {
         ImGui::BeginDisabled(store.notifications.unread() == 0);
-        if (ImGui::SmallButton("Mark all read")) {
+        if (ImGui::Button("Mark All Read")) {
             store.markAllRead();
         }
         ImGui::EndDisabled();
         ImGui::SameLine();
         ImGui::BeginDisabled(store.notifications.history.empty());
-        if (ImGui::SmallButton("Clear")) {
+        if (ImGui::Button("Clear")) {
             store.clearNotifications();
         }
         ImGui::EndDisabled();
@@ -916,7 +972,7 @@ void StudioShell::drawNotificationCentre(ShellHost& host) {
             }
             if (!n.source.empty()) {
                 ImGui::SameLine();
-                ImGui::PushStyleColor(ImGuiCol_Text, p.textDisabled);
+                ImGui::PushStyleColor(ImGuiCol_Text, p.textMuted);
                 ImGui::TextUnformatted(n.source.c_str());
                 ImGui::PopStyleColor();
             }

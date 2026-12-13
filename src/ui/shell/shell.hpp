@@ -116,7 +116,12 @@ public:
         paletteWanted_ = true;
         paletteInitial_ = std::move(query);
     }
-    void openSettings() { settingsOpen_ = true; }
+    // ADR-2661: Settings opened while a dialog is up (a sheet's link to it) is nested over that dialog, so it is on top
+    // and usable; otherwise it is the shell's own window.
+    void openSettings() {
+        settingsOpen_ = true;
+        settingsOverModal_ = modals_.any();
+    }
     void toggleNotifications() { notificationsOpen_ = !notificationsOpen_; }
     // Opens the project bar's account menu on the next frame (a capture photographs it this way).
     void openAccountMenu() { accountMenuWanted_ = true; }
@@ -175,6 +180,7 @@ private:
     std::string menuWanted_;
     bool agentTipForced_ = false;
     bool settingsOpen_ = false;
+    bool settingsOverModal_ = false;
     bool resetWanted_ = false;
     bool rebuildAdvanced_ = false;
     bool firstFrame_ = true;

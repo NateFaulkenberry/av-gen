@@ -57,10 +57,8 @@ public:
     std::string settingsFile; // shown in Advanced so a person can find it
     // Persists the settings file. Called after any change, so there is no Save button to forget.
     std::function<void()> onChanged;
-    // ADR-2276: the projects folder (a native folder picker, owned by the host) and manual-only mode.
-    std::function<void()> onChooseProjectsFolder;
+    // ADR-2276: manual-only mode. (ADR-2660: there is no projects folder setting; New Project asks where.)
     std::function<void(bool)> onManualOnlyChanged;
-    std::string defaultProjectsFolder; // shown when the setting is empty
     // ADR-2451: why the art agent has no Blender tools ("" when it has them); read each frame the Agents section shows.
     std::function<std::string()> artLaneNote;
 

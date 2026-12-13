@@ -63,7 +63,7 @@ struct Studio {
         edits.attach(&engine);
         host = std::make_unique<api::LocalHost>(engine);
         us::OperatorRoots roots;
-        roots.projectsFolder = home;
+        roots.granted = {home};
         auto made = us::OperatorSession::create(*host, engine, edits, us::operatorSessionOptions(roots));
         REQUIRE(made.has_value());
         op = std::move(*made);

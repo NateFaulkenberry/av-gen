@@ -54,13 +54,6 @@ public:
             const std::string path = c.arguments.value("path", std::string{});
             owner_->openingName_ = stemOf(path);
         }
-        if (c.tool == tool::project_create) {
-            // The default projects folder is made on demand (it is the operator session's write root from start-up).
-            const fs::path file = c.arguments.value("path", std::string{});
-            if (file.parent_path().parent_path() == owner_->settings_.projectsLocation) {
-                (void)session::ensureFolder(owner_->settings_.projectsLocation);
-            }
-        }
         std::weak_ptr<bool> alive = owner_->alive_;
         session::CallSpec spec;
         spec.onDone = [alive, done = std::move(done)](const api::CallResult& r) {
@@ -153,11 +146,43 @@ bool ProjectController::start(std::unique_ptr<ProjectFlow> flow, const char* wha
     return runner_.run(std::move(flow));
 }
 
+bool ProjectController::allow(const fs::path& folder, const char* what) {
+    if (folder.empty() || !hooks_.allowFolder) {
+        return true; // the flow says "Choose where to keep the project" itself
+    }
+    const std::string refused = hooks_.allowFolder(folder);
+    if (refused.empty()) {
+        return true;
+    }
+    FlowFailure f;
+    f.kind = FailureKind::CreateFailed;
+    f.title = std::string("Couldn't ") + what + " there";
+    f.error = ToolError{"PERMISSION_DENIED", refused, "Choose another folder", json{{"path", folder.string()}}};
+    f.path = folder;
+    failure_ = f;
+    return false;
+}
+
 bool ProjectController::newProject(NewProjectRequest request) {
-    if (request.location.empty()) {
-        request.location = settings_.projectsLocation;
+    if (runner_.busy() || !allow(request.location, "create the project")) {
+        return false;
     }
     return start(makeNewProjectFlow(std::move(request), sessionFacts(), hooks_.exists), "new");
+}
+
+fs::path ProjectController::suggestedLocation() const {
+    for (const app::RecentEntry& e : recent_->entries()) {
+        if (isExample(e.path)) {
+            continue;
+        }
+        // <location>/<Name>/<Name>.json: the location is the project folder's parent.
+        const fs::path location = e.path.parent_path().parent_path();
+        std::error_code ec;
+        if (!location.empty() && fs::is_directory(location, ec)) {
+            return location;
+        }
+    }
+    return {};
 }
 
 bool ProjectController::open(const fs::path& file, bool example) {
@@ -188,8 +213,10 @@ bool ProjectController::save() {
 }
 
 bool ProjectController::saveAs(const fs::path& location, const std::string& name) {
-    return start(makeSaveAsFlow(location.empty() ? settings_.projectsLocation : location, name, hooks_.exists),
-                 "saveAs");
+    if (runner_.busy() || !allow(location, "save the project")) {
+        return false;
+    }
+    return start(makeSaveAsFlow(location, name, hooks_.exists), "saveAs");
 }
 
 bool ProjectController::importFiles(ImportRequest request) {
@@ -244,6 +271,11 @@ bool ProjectController::removeRecent(const fs::path& file) {
 void ProjectController::answer(Answer a) {
     if (!ask_ || !answerTo_) {
         return;
+    }
+    // Save a Copy: the copy's folder (<location>/<Name>/<Name>.json) is where the person chose.
+    if (a.choice == Choice::SaveACopy && !a.target.empty() &&
+        !allow(a.target.parent_path().parent_path(), "save the copy")) {
+        a = Answer{Choice::Cancel, {}};
     }
     ask_.reset();
     auto to = std::move(answerTo_);
@@ -502,7 +534,6 @@ HomeModel ProjectController::home(ExampleFilter filter) const {
     HomeOptions o;
     o.now = hooks_.now();
     o.home = settings_.home;
-    o.projectsLocation = settings_.projectsLocation;
     o.filter = filter;
     o.manualOnly = settings_.manualOnly;
     return buildHome(recent_->entries(), examples_, o);

@@ -46,41 +46,36 @@ double baseOf(app::Engine& e, const char* path) { return static_cast<double>(e.p
 
 // ---- the operator session and gestures -------------------------------------------------------------------------------
 
-TEST_CASE("The operator session: Studio's kind and name, the default projects folder, the open project's folder",
-          "[ui][session][operator]") {
-    CHECK(us::defaultProjectsFolder(fs::path("/home/someone")) == fs::path("/home/someone/Documents/AV Gen"));
-    CHECK(us::defaultProjectsFolder(fs::path()).empty());
+TEST_CASE("The operator session: Studio's kind and name, no default projects folder, a chosen folder granted",
+          "[ui][session][operator][adr2662]") {
     us::OperatorRoots roots;
-    roots.projectsFolder = "/tmp/avgen-projects-here";
     roots.readRoots = {"/tmp"};
     const api::SessionOptions o = us::operatorSessionOptions(roots);
     CHECK(o.client.kind == api::ClientKind::Studio);
     CHECK(o.client.name == "avgen-studio-ui");
     CHECK(o.permissions.openProjectFolder);
-    REQUIRE(o.permissions.writeRoots.size() == 1);
-    CHECK(o.permissions.writeRoots[0] == fs::path("/tmp/avgen-projects-here"));
+    CHECK(o.permissions.writeRoots.empty()); // owner 2026-12-13: no folder projects silently go into
     CHECK(o.policy == api::HostPolicy::Live);
 
-    // Created on demand: the folder need not exist for the session to name it.
-    const fs::path home = fs::temp_directory_path() / ("avgen-op-home-" + std::to_string(::getpid()));
-    fs::remove_all(home);
-    const fs::path folder = us::defaultProjectsFolder(home);
-    CHECK_FALSE(fs::exists(folder));
+    // A project goes where the person chose: the chosen folder is granted, then project.create writes there.
+    const fs::path chosen = fs::temp_directory_path() / ("avgen-op-chosen-" + std::to_string(::getpid()));
+    fs::remove_all(chosen);
     app::Engine engine(app::EngineMode::Offline);
     app::EditSystem edits;
     edits.attach(&engine);
     api::LocalHost host(engine);
-    roots.projectsFolder = folder;
     roots.readRoots.clear();
     auto op = us::OperatorSession::create(host, engine, edits, us::operatorSessionOptions(roots));
     REQUIRE(op.has_value());
     (*op)->session().pump();
-    CHECK(fs::exists(folder) == false);
-    REQUIRE(us::ensureFolder(folder).has_value());
-    const auto created = (*op)->session().call("project.create", json{{"path", (folder / "tide" / "tide.json").string()}});
+    const json args{{"path", (chosen / "tide" / "tide.json").string()}};
+    CHECK_FALSE((*op)->session().call("project.create", args).success); // not granted: refused
+    REQUIRE(us::ensureFolder(chosen).has_value());
+    REQUIRE((*op)->session().grantWriteRoot(chosen).has_value());
+    const auto created = (*op)->session().call("project.create", args);
     INFO(created.summary << (created.error ? created.error->message : ""));
     CHECK(created.success);
-    fs::remove_all(home);
+    fs::remove_all(chosen);
 }
 
 TEST_CASE("Two Studio sessions on one host keep ONE undo history", "[ui][session][operator][edits]") {

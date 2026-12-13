@@ -32,7 +32,7 @@ namespace {
 
 struct Rig {
     fs::path root = fs::temp_directory_path() / ("avgen-a1-controller-" + std::to_string(::getpid()));
-    fs::path projects = root / "Documents" / "AV Gen";
+    fs::path projects = root / "Shows"; // the folder the person chose (ADR-2660: there is no default)
     app::Engine engine{app::EngineMode::Offline};
     app::EditSystem edits;
     std::unique_ptr<api::LocalHost> host;
@@ -44,13 +44,14 @@ struct Rig {
     std::vector<fs::path> current;
     std::string otherActor;
     std::int64_t clock = 1764250000;
+    int grants = 0;
 
     explicit Rig(std::vector<app::ExampleInfo> examples = {}) {
         fs::remove_all(root);
         edits.attach(&engine);
         host = std::make_unique<api::LocalHost>(engine);
-        us::OperatorRoots roots;
-        roots.projectsFolder = projects;
+        fs::create_directories(projects);
+        us::OperatorRoots roots; // nothing granted: the controller grants the chosen folder (ADR-2662)
         roots.readRoots = {root, fs::path(AVGEN_SOURCE_DIR) / "examples"};
         auto made = us::OperatorSession::create(*host, engine, edits, us::operatorSessionOptions(roots));
         REQUIRE(made.has_value());
@@ -61,8 +62,13 @@ struct Rig {
         hooks.becameCurrent = [this](const fs::path& p) { current.push_back(p); };
         hooks.otherActor = [this] { return otherActor; };
         hooks.now = [this] { return clock; };
+        hooks.allowFolder = [this](const fs::path& folder) {
+            ++grants;
+            const auto r = op->session().grantWriteRoot(folder);
+            return r ? std::string() : r.error().message;
+        };
         controller = std::make_unique<ProjectController>(*client, store, recent, std::move(examples),
-                                                         ProjectSettings{root, projects, false}, std::move(hooks));
+                                                         ProjectSettings{root, false}, std::move(hooks));
         frame();
     }
     ~Rig() {
@@ -100,13 +106,22 @@ fs::path helixScene() { return fs::path(AVGEN_SOURCE_DIR) / "examples" / "helix"
 
 } // namespace
 
-TEST_CASE("New project in the default folder: a folder of its own, Recent, and it lands in Create",
-          "[studio][controller]") {
+TEST_CASE("New project in the folder the person chose: a folder of its own, Recent, and it lands in Create",
+          "[studio][controller][adr2660]") {
     Rig rig;
     CHECK(rig.controller->appState().phase == AppPhase::Home);
+    CHECK(rig.controller->suggestedLocation().empty()); // nothing in Recent: no folder is offered
     NewProjectRequest r;
     r.name = "Tide Garden";
-    REQUIRE(rig.controller->newProject(r)); // the location defaults to the projects folder
+    REQUIRE(rig.controller->newProject(r)); // no location: the flow refuses it, nothing created
+    REQUIRE(rig.settle());
+    REQUIRE(rig.controller->failure().has_value());
+    CHECK(rig.controller->failure()->kind == FailureKind::InvalidRequest);
+    CHECK(rig.grants == 0);
+    rig.controller->dismissFailure();
+    r.location = rig.projects;
+    REQUIRE(rig.controller->newProject(r));
+    CHECK(rig.grants == 1);
     REQUIRE(rig.settle());
     INFO((rig.controller->failure() ? rig.controller->failure()->error.message : std::string()));
     REQUIRE_FALSE(rig.controller->failure().has_value());
@@ -123,6 +138,8 @@ TEST_CASE("New project in the default folder: a folder of its own, Recent, and i
     CHECK(rig.recent.entries().front().lastOpened == rig.clock);
     REQUIRE(rig.current.size() == 1);
     CHECK(rig.controller->appState().phase == AppPhase::Project);
+    // The next New Project starts in the folder this one went into.
+    CHECK(rig.controller->suggestedLocation() == rig.projects);
 
     // The workspace it is left in is remembered for its next landing.
     (void)rig.store.setWorkspace(ui::shell::WorkspaceId::Inspect);
@@ -172,6 +189,7 @@ TEST_CASE("A failed open is the Open-failed sheet over the project that stays op
     Rig rig;
     NewProjectRequest r;
     r.name = "Keep";
+    r.location = rig.projects;
     REQUIRE(rig.controller->newProject(r));
     REQUIRE(rig.settle());
     REQUIRE(rig.until([&] { return rig.store.session.projectOpen(); }));
@@ -275,6 +293,7 @@ TEST_CASE("Check again: project.refresh_assets updates the banner without a revi
     Rig rig;
     NewProjectRequest r;
     r.name = "Tide Garden";
+    r.location = rig.projects;
     REQUIRE(rig.controller->newProject(r));
     REQUIRE(rig.settle());
     REQUIRE(rig.until([&] { return rig.store.session.projectOpen(); }));

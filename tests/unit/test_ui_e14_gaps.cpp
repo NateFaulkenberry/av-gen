@@ -67,8 +67,8 @@ struct Rig {
     us::SessionClient& makeClient() {
         edits.attach(&engine);
         us::OperatorRoots roots;
-        roots.projectsFolder = root / "work";
-        fs::create_directories(roots.projectsFolder);
+        roots.granted = {root / "work"};
+        fs::create_directories(roots.granted.front());
         auto made = us::OperatorSession::create(host, engine, edits, us::operatorSessionOptions(roots));
         REQUIRE(made.has_value());
         op = std::move(*made);

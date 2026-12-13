@@ -10,12 +10,12 @@
 // over the SAME `app::EditSystem`, so there is one undo history: Cmd+Z takes back the last thing that happened,
 // whoever did it.
 //
-// Permissions (fixed at creation, only ever narrowed):
-//   - writes: the open project's folder (the rule `openProjectFolder`, which follows every open) and the default
-//     projects folder `~/Documents/AV Gen`, which exists only once something is created in it (created on demand);
+// Permissions (fixed at creation; widened only by the person's own grant):
+//   - writes: the open project's folder (the rule `openProjectFolder`, which follows every open) and each folder the
+//     person chose in a native dialog (New Project's and Save As's location: `api::Session::grantWriteRoot`, ADR-2662).
+//     There is no default projects folder (owner, 2026-12-13): a project lives where the person puts it;
 //   - reads: what the assistant may read (the examples, the shipped assets, Desktop and Downloads) plus the above;
 //   - subprocess (the performance tools) and live control as Studio allows them.
-// Writing to a folder the person picked in a dialog needs an engine grant (U-2, programme 113) and is not here.
 //
 // The person's session is exempt from the engine's live policy; the UI gates the operator's controls during a show
 // from the catalogue's tiers instead (availability.cpp).
@@ -37,18 +37,14 @@ class EditSystem;
 namespace avgen::ui::session {
 
 inline constexpr std::string_view kOperatorClientName = "avgen-studio-ui";
-inline constexpr std::string_view kDefaultProjectsFolderName = "AV Gen";
-
-// `<home>/Documents/AV Gen`; empty when there is no home.
-[[nodiscard]] std::filesystem::path defaultProjectsFolder(const std::filesystem::path& home);
-// The same, from `HOME`.
-[[nodiscard]] std::filesystem::path defaultProjectsFolder();
-// Makes the folder when it is missing (New Project's first use). Returns it.
+// Makes a folder when it is missing. Returns it.
 [[nodiscard]] Result<std::filesystem::path> ensureFolder(const std::filesystem::path& folder);
 
 struct OperatorRoots {
     std::vector<std::filesystem::path> readRoots;  // absolute
-    std::filesystem::path projectsFolder;          // absolute; may not exist yet; empty: none
+    // Folders the person has already chosen (each becomes a write root, as a grant would make it). Empty in Studio at
+    // start; a test or a scripted run names its own working folder here.
+    std::vector<std::filesystem::path> granted;    // absolute
     bool liveControl = false;
     bool subprocess = true;
 };

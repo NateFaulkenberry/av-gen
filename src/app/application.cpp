@@ -12,6 +12,7 @@
 #include "ui/shell/command_table.hpp"
 #include "ui/shell/keys.hpp"
 #include "ui/workspace/create_claude.hpp"
+#include "ui/kit/layout.hpp"
 #include "ui/kit/tokens.hpp"
 #include "control/midi_rig.hpp"
 #include "control/osc.hpp"
@@ -1651,14 +1652,10 @@ void Application::applyClaudeSettings() {
 
 void Application::initOperatorSession(const std::vector<std::filesystem::path>& readRoots) {
     // ADR-2268 (decision O1): the person's session, beside the assistant's, on the same host and the same history.
-    // Writes: the open project's folder and the default projects folder (made when something is first created in
-    // it). A folder the person picks in a dialog needs the engine's grant (U-2) and is not writable yet.
+    // Writes: the open project's folder, and each folder the person chooses for a new project (the grant, ADR-2662).
+    // There is no default projects folder (ADR-2660).
     ui::session::OperatorRoots roots;
     roots.readRoots = readRoots;
-    std::error_code ec;
-    if (const std::filesystem::path projects = ui::session::defaultProjectsFolder(); !projects.empty()) {
-        roots.projectsFolder = std::filesystem::absolute(projects, ec).lexically_normal();
-    }
     roots.liveControl = liveControlAllowed_;
     // ADR-2364: the store first, whatever happens to the session below. It holds THE selection, which the control
     // panel's world editor (made after this, with the window) binds to by reference.
@@ -1684,8 +1681,7 @@ void Application::initOperatorSession(const std::vector<std::filesystem::path>& 
         log::error("studio: {} tool id(s) the UI names are not in this engine's registry (first: {})", missing.size(),
                    missing.front());
     }
-    log::info("studio: operator session '{}' ready; projects folder {}", ui::session::kOperatorClientName,
-              roots.projectsFolder.empty() ? std::string("(none)") : roots.projectsFolder.string());
+    log::info("studio: operator session '{}' ready", ui::session::kOperatorClientName);
 }
 
 void Application::serviceOperatorSession() {
@@ -2669,21 +2665,20 @@ void Application::drawCameraModals() {
         ImGui::OpenPopup("Discard the director's cut?");
         askDiscardCut_ = false;
     }
-    if (ImGui::BeginPopupModal("Discard the director's cut?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextUnformatted("This deletes the cut: the camera moves, and the timing that world\n"
-                               "effects such as the hero pulse follow. Enable Auto-director makes a\n"
-                               "new cut, but not the same one.");
-        if (ImGui::Button("Discard")) {
-            if (panel_ != nullptr && panel_->onDiscardDirectorsCut) {
-                panel_->onDiscardDirectorsCut();
-            }
-            ImGui::CloseCurrentPopup();
+    // ADR-2663: the kit's dialog: Keep It (Cancel) then Discard on the right; Escape keeps it.
+    if (ui::kit::beginDialog(nullptr, "", "Discard the director's cut?", false, 460.0f)) {
+        ui::kit::muted("This deletes the cut: the camera moves, and the timing that world effects such as the hero pulse "
+                       "follow. Enable Auto-director makes a new cut, but not the same one.",
+                       true);
+        const ui::kit::DialogButton buttons[] = {
+            {"Keep It", ui::kit::ButtonRole::Cancel, ui::session::Gate::ok()},
+            {"Discard", ui::kit::ButtonRole::Primary, ui::session::Gate::ok()},
+        };
+        const int pressed = ui::kit::dialogFooter(buttons);
+        if (pressed == 1 && panel_ != nullptr && panel_->onDiscardDirectorsCut) {
+            panel_->onDiscardDirectorsCut();
         }
-        ImGui::SameLine();
-        if (ImGui::Button("Keep it")) {
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndPopup();
+        ui::kit::endDialog(nullptr, "", pressed >= 0);
     }
 }
 
@@ -3498,9 +3493,6 @@ void Application::initProjectExperience() {
     if (const char* home = std::getenv("HOME"); home != nullptr) {
         settings.home = home;
     }
-    settings.projectsLocation = settings_.studio.projectsLocation.empty()
-                                    ? ui::session::defaultProjectsFolder()
-                                    : std::filesystem::path(settings_.studio.projectsLocation);
     settings.manualOnly = settings_.studio.manualOnly;
     ui::studio::ProjectHooks hooks;
     hooks.becameCurrent = [this](const std::filesystem::path& path) {
@@ -3509,6 +3501,19 @@ void Application::initProjectExperience() {
         refreshWindowTitle();
     };
     hooks.beforeWrite = [this] { storeOutputsToProject(); };
+    // ADR-2662: the folder the person chose in New Project's (or Save As's) native chooser becomes writable for the
+    // person's session, and only theirs.
+    hooks.allowFolder = [this](const std::filesystem::path& folder) -> std::string {
+        if (operator_ == nullptr) {
+            return "Studio has no session to write with";
+        }
+        std::error_code ec;
+        const std::filesystem::path absolute = std::filesystem::absolute(folder, ec).lexically_normal();
+        if (auto r = operator_->session().grantWriteRoot(absolute); !r) {
+            return r.error().message;
+        }
+        return {};
+    };
     hooks.currentOpenRecord = [this] {
         ui::studio::OpenRecord rec;
         rec.warnings = engine_->projectWarnings();
@@ -3609,22 +3614,10 @@ void Application::initProjectExperience() {
     panel_->onOpenRecent = [this](const std::filesystem::path& path) { (void)projectUi_->openRecent(path); };
     panel_->onOpenExample = [this](const ExampleInfo& ex) { (void)projectUi_->open(ex.file, true); };
 
-    panel_->settings.defaultProjectsFolder = ui::session::defaultProjectsFolder().string();
     panel_->settings.onManualOnlyChanged = [this](bool on) {
         if (projectUi_ != nullptr) {
             projectUi_->setManualOnly(on);
         }
-    };
-    panel_->settings.onChooseProjectsFolder = [this] {
-        window_->chooseFolderDialog([this](std::string folder) {
-            if (folder.empty()) {
-                return;
-            }
-            settings_.studio.projectsLocation = folder;
-            saveSettings();
-            log::info("studio: new projects go in {} (only {} is writable in this build)", folder,
-                      ui::session::defaultProjectsFolder().string());
-        });
     };
 }
 
@@ -3638,6 +3631,9 @@ ui::studio::SurfaceHost Application::projectSurfaceHost() {
     };
     host.pickImportFile = [this](std::function<void(std::string)> done) {
         window_->openFileDialog(platform::Window::DialogKind::Any, std::move(done));
+    };
+    host.pickFolder = [this](const std::filesystem::path& startIn, std::function<void(std::string)> done) {
+        window_->chooseFolderDialog(std::move(done), startIn.string());
     };
     host.revealInFinder = [](const std::filesystem::path& folder) {
         (void)SDL_OpenURL(("file://" + folder.string()).c_str());
@@ -3661,10 +3657,6 @@ void Application::drawProjectExperience() {
     if (projectUi_ == nullptr || store_ == nullptr || window_ == nullptr) {
         return;
     }
-    // The new projects folder follows the setting (a change applies to the next New project).
-    projectUi_->setProjectsLocation(settings_.studio.projectsLocation.empty()
-                                        ? ui::session::defaultProjectsFolder()
-                                        : std::filesystem::path(settings_.studio.projectsLocation));
     ui::studio::drawProjectSurfaces(*projectUi_, *store_, projectSurfaces_, projectSurfaceHost());
 }
 
@@ -4300,22 +4292,10 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             }
             session.permissions.readRoots = roots;
             log::info("ai: {} content root(s) readable", roots.size());
-            // Where an assistant may make a project by name: the preferences directory rather than
-            // anywhere the model names, so one bad argument makes a folder here instead of writing across
-            // the machine. With no preferences directory there is no write root beyond the open project's
-            // folder, and the name-based project tools refuse with what to change.
-            if (!prefs.empty()) {
-                const std::filesystem::path projects = prefs / "projects";
-                std::error_code projectsEc;
-                std::filesystem::create_directories(projects, projectsEc);
-                if (!projectsEc) {
-                    session.permissions.writeRoots.push_back(std::filesystem::absolute(projects, projectsEc));
-                    log::info("ai: projects folder {}", projects.string());
-                } else {
-                    log::warn("ai: cannot use a projects folder at {}: {}", projects.string(),
-                              projectsEc.message());
-                }
-            }
+            // ADR-2660: no projects folder for the assistant either. It works in the open project (the
+            // openProjectFolder rule); a project is made by the person, in the folder they choose. A bare-name
+            // project.create from it is refused with what to pass instead (api::noRootsRefusal), never written into a
+            // folder nobody chose (it used to be <preferences>/projects).
             initControlPlane(std::move(session));
             initOperatorSession(roots);
         }

@@ -36,14 +36,12 @@ SessionFacts openProject(bool dirty = false) {
     return s;
 }
 
-const fs::path kLocation = "/home/someone/Documents/AV Gen";
+const fs::path kLocation = "/home/someone/Desktop/Shows"; // wherever the person chose
 const fs::path kTideFile = kLocation / "Tide Garden" / "Tide Garden.json";
 
 } // namespace
 
 TEST_CASE("Project names and where new projects go", "[studio][flows]") {
-    CHECK(defaultProjectsLocation("/home/someone") == fs::path("/home/someone/Documents/AV Gen"));
-    CHECK(defaultProjectsLocation("/home/someone", "/Volumes/Work/Shows") == fs::path("/Volumes/Work/Shows"));
     CHECK(projectFileFor(kLocation, "  Tide Garden ") == kTideFile);
     CHECK(projectNameProblem("Tide Garden").empty());
     CHECK(projectNameProblem("   ") == "Give the project a name");

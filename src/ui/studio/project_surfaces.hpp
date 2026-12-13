@@ -29,9 +29,11 @@ struct SurfaceHost {
     std::function<void(std::function<void(std::string)>)> pickProjectFile;
     std::function<void(std::function<void(std::string)>)> pickAudioFile;
     std::function<void(std::function<void(std::string)>)> pickImportFile;
+    // ADR-2660: the native folder chooser (New Project's and Save As's location), starting in the given folder.
+    std::function<void(const std::filesystem::path&, std::function<void(std::string)>)> pickFolder;
     std::function<void(const std::filesystem::path&)> revealInFinder;
     std::function<void(const std::string&)> copyText;
-    std::function<void()> openSettings;
+    std::function<void()> openSettings; // from inside a sheet it opens nested over the sheet (ADR-2661)
     std::function<void()> openHelp;
     std::function<void()> continueWithoutProject; // the shell's scratch mode: Advanced on the built-in scene
     kit::ModalPolicy* modals = nullptr;
@@ -50,6 +52,11 @@ struct SurfaceState {
     bool copySheet = false; // Save a copy: the name for the copy
     std::array<char, 128> copyName{};
     bool saveAsSheet = false;
+    // ADR-2660: the folder the new project (or the copy) goes in, as the person chose it. Seeded from the controller's
+    // suggestion each time a sheet opens; empty until chosen when there is none.
+    std::filesystem::path location;
+    bool locationSeeded = false;
+    bool focusName = false; // the name field takes the keyboard when a sheet opens
 };
 
 // The project banners (example, read-only, scratch, degraded) as rows for the shell's banner strip.
