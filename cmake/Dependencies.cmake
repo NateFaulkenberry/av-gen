@@ -336,10 +336,13 @@ add_library(imgui STATIC EXCLUDE_FROM_ALL
     "${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp"
     "${imgui_SOURCE_DIR}/backends/imgui_impl_wgpu.cpp"
     "${implot_SOURCE_DIR}/implot.cpp"
-    "${implot_SOURCE_DIR}/implot_items.cpp")
+    "${implot_SOURCE_DIR}/implot_items.cpp"
+    # ADR-2690: Dear ImGui's test-engine hook points, forwarded to the Studio E2E suite's item registry. Off at run time
+    # (GImGui->TestEngineHookItems) unless `avgen --e2e` turns it on.
+    "${CMAKE_SOURCE_DIR}/src/imgui_hooks/e2e_hooks.cpp")
 target_include_directories(imgui SYSTEM PUBLIC "${imgui_SOURCE_DIR}" "${imgui_SOURCE_DIR}/backends" "${implot_SOURCE_DIR}")
 # ImPlot v1.0 still uses ImDrawList overloads that IMGUI_DISABLE_OBSOLETE_FUNCTIONS deletes.
-target_compile_definitions(imgui PUBLIC IMGUI_IMPL_WEBGPU_BACKEND_DAWN)
+target_compile_definitions(imgui PUBLIC IMGUI_IMPL_WEBGPU_BACKEND_DAWN IMGUI_ENABLE_TEST_ENGINE)
 target_link_libraries(imgui PUBLIC SDL3::SDL3-static dawn::webgpu_dawn)
 target_compile_features(imgui PUBLIC cxx_std_20)
 if(APPLE)

@@ -143,7 +143,15 @@ public:
     // `startIn`: the folder the chooser opens in ("" = the system's choice).
     void chooseFolderDialog(std::function<void(std::string)> onChosen, const std::string& startIn = {});
 
+    // ADR-2692: the Studio E2E suite answers the native dialogs itself (a scripted run cannot click in an OS sheet).
+    // Set, every open/save/folder dialog is answered by it instead of the OS: the path it returns (empty = Cancel) is
+    // delivered through the same queue and on the same later frame as a person's choice. `what` is "open", "save" or
+    // "folder". Unset in a person's Studio.
+    std::function<std::string(const char* what)> scriptedDialog;
+
 private:
+    // Delivers a scripted answer through the dialog callback, as SDL would.
+    void answerScripted(const char* what);
     Window() = default;
     void updateSize();
     void handleEvent(const SDL_Event& event);

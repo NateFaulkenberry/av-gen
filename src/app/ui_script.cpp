@@ -42,7 +42,7 @@ struct ArmName {
     std::string_view name;
     UiScriptArm arm;
 };
-constexpr std::array<ArmName, 27> kArms{{
+constexpr std::array<ArmName, 28> kArms{{
     {"hover", UiScriptArm::Hover},
     {"sliders", UiScriptArm::Sliders},
     {"panels", UiScriptArm::Panels},
@@ -70,6 +70,7 @@ constexpr std::array<ArmName, 27> kArms{{
     {"golive", UiScriptArm::GoLive}, // ADR-2446: the live sweep; starts a show, not in "all"
     {"c2demo", UiScriptArm::C2Demo},   // ADR-2520: the C2 acceptance demo; talks to Claude, not in "all"
     {"journey", UiScriptArm::Journey}, // ADR-2520: J1 end to end; talks to Claude, not in "all"
+    {"e2e", UiScriptArm::E2E},         // ADR-2690: the Studio E2E suite; writes projects, not in "all"
 }};
 
 // Pushes a motion event as though the device had produced it. SDL routes it to the window under
@@ -144,7 +145,7 @@ std::optional<UiScriptArm> parseUiScript(std::string_view spec) {
         UiScriptArm all = UiScriptArm::None;
         for (const ArmName& a : kArms) {
             if (a.arm != UiScriptArm::Midi && a.arm != UiScriptArm::Gesture && a.arm != UiScriptArm::GoLive &&
-                a.arm != UiScriptArm::C2Demo && a.arm != UiScriptArm::Journey) { // MIDI opens devices and Gesture writes the project: never part of a benchmark
+                a.arm != UiScriptArm::C2Demo && a.arm != UiScriptArm::Journey && a.arm != UiScriptArm::E2E) { // MIDI opens devices and Gesture writes the project: never part of a benchmark
                 all = all | a.arm;
             }
         }
@@ -388,6 +389,9 @@ void UiScript::step(Engine& engine, ui::ControlPanel* panel, platform::Window& w
     }
     if ((has(arms_, UiScriptArm::C2Demo) || has(arms_, UiScriptArm::Journey)) && demoStep_) {
         demoStep_();
+    }
+    if (has(arms_, UiScriptArm::E2E) && e2eStep_) {
+        e2eStep_();
     }
 
     if (has(arms_, UiScriptArm::Click)) {

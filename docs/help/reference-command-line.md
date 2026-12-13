@@ -99,6 +99,9 @@ render one frame: `--render out/ --range t:t+1/fps`, or `render.capture` through
 | `--canvas-size <w>x<h>` | pin the editor canvas's render target to exactly this many pixels, whatever the window and the panels; the picture is letterboxed into the canvas, and the window opens on the main display. For measurement: the run's last log line, `phase2: final canvas`, reports the render target, whether it was pinned, the window's pixels and the display (ADR-2363) |
 | `--stress <seed>` | apply random slider-like actions every frame |
 | `--ui-script <arms>` | drive the editor repeatably: `hover`, `sliders`, `panels`, `select`, `scrub`, `camera`, `tabs`, `viewpoint` (take the editor viewpoint, drag, play and seek; fails if anything but the drag moves the frame), `golive` (start a show, run every command and ask every tool; fails if any edits the show; not in `all`), or `idle` or `all` |
+| `--e2e <filter>` | run the Studio E2E suite: scripted pointer and keyboard input through Studio, checked against what each interaction did. `<filter>` is a comma list of categories, test ids and tags (`smoke`, `all`). Use `tools/studio-e2e/run.sh`, which sets up the scratch home, preferences and GPU lock |
+| `--e2e-out <dir>` | where `--e2e` writes `report.md`, `report.json`, captures and inventories (default `./studio-e2e-out`) |
+| `--e2e-list`, `--e2e-count <filter> <home\|project>`, `--e2e-merge <dir>` | list the E2E tests; count what a filter selects in one Studio process; merge the processes' reports into one (exit 8 on a failure) |
 | `--frames <n>` | exit after n frames. Headless, `--frames 0` draws none (ADR-2166; before, 0 meant the default 120) |
 | `--log <level>` | `trace`, `debug`, `info`, `warn`, `error` |
 
@@ -186,6 +189,12 @@ not be created.
 | `AVGEN_EXAMPLES_DIR` | prepended to the examples search path |
 | `AVGEN_NAV_CACHE` | where built navigation meshes are cached, keyed by a hash of the geometry and the settings (ADR-2221; default `~/Library/Caches/avgen/navmesh`). Deleting the directory only costs the next build |
 | `AVGEN_FAKE_CLAUDE` | `--ai-script` only: the test build's stand-in for Claude Code that plays the script (default: `tests/avgen_fake_claude` in the build folder). It needs no account and sends nothing anywhere |
+| `AVGEN_E2E_GROUP` | `--e2e` only: `home` or `project`, the Studio process this is (which tests it runs). Set by `tools/studio-e2e/run.sh` |
+| `AVGEN_E2E_REPO` | `--e2e` only: the repository, for the fixtures a test copies |
+| `AVGEN_E2E_VISUAL` | `--e2e` only: `1` compares the captures with the local baselines |
+| `AVGEN_E2E_ACCEPT` | `--e2e` only: `1` takes this run's captures as the baselines (never automatic) |
+| `AVGEN_E2E_BASELINES` | `--e2e` only: the baselines folder (default `~/Library/Caches/avgen-studio-e2e/baselines`; never committed) |
+| `AVGEN_E2E_TRACE` | `--e2e` only: set to anything to log one line a frame of focus, popup and input state (finding why a scripted gesture did nothing) |
 | `AVGEN_HELP_DIR` | where this Help system looks for its content first |
 | `AVGEN_PERFORM_PREVIEW_TIMING` | measurement only: time the Perform output preview's pass on the GPU and, after 600 frames in Perform, log its CPU, GPU and total cost and the frame interval. The budget never latches in this mode (ADR-2424) |
 | `AVGEN_PERFORM_PREVIEW_OFF` | measurement only: Perform does not refresh its output preview, so the same run gives the frame interval without it (ADR-2424) |

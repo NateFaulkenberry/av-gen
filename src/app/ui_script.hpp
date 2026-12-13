@@ -155,6 +155,9 @@ enum class UiScriptArm : std::uint32_t {
     // they send requests to Claude, write the project and open an output window.
     C2Demo = 1u << 25,
     Journey = 1u << 26,
+    // ADR-2690: the Studio E2E suite (`--e2e <filter>`, app/e2e/studio_e2e.hpp). The host owns it. Not in "all": it
+    // creates and saves projects in its own scratch folder.
+    E2E = 1u << 27,
 };
 
 [[nodiscard]] constexpr UiScriptArm operator|(UiScriptArm a, UiScriptArm b) {
@@ -193,6 +196,7 @@ public:
     void setGestureStep(std::function<void()> step) { gestureStep_ = std::move(step); }
     void setGoLiveStep(std::function<void()> step) { goLiveStep_ = std::move(step); }
     void setDemoStep(std::function<void()> step) { demoStep_ = std::move(step); }
+    void setE2eStep(std::function<void()> step) { e2eStep_ = std::move(step); }
     void report(bool ok, const std::string& what, const char* arm = "gesture") {
         editLog_.push_back(std::string(arm) + ": " + (ok ? "PASS " : "FAIL ") + what);
         failedChecks_ += ok ? 0 : 1;
@@ -252,6 +256,7 @@ private:
     std::function<void()> gestureStep_;
     std::function<void()> goLiveStep_;
     std::function<void()> demoStep_;
+    std::function<void()> e2eStep_;
     std::vector<std::string> editLog_;
     std::size_t sliceShotsBefore_ = 0;
     std::size_t editNodesBefore_ = 0;

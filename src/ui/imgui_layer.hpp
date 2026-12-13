@@ -9,6 +9,7 @@
 #include <webgpu/webgpu_cpp.h>
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -64,6 +65,10 @@ public:
     // Whether the ini file already existed when the context was made. False means a first run, and
     // the shell has to build its default dock tree rather than trust an empty one.
     [[nodiscard]] bool hadSavedLayout() const { return hadSavedLayout_; }
+
+    // ADR-2691: run between the platform backend's NewFrame and ImGui::NewFrame (the E2E suite re-asserts its scripted
+    // pointer here). Unset in a person's Studio.
+    std::function<void()> afterBackendFrame;
 
 private:
     ImGuiLayer() = default;

@@ -1,0 +1,440 @@
+// Studio E2E: project workflows, as a person runs them from Home (spec category J). Create a project in a folder the OS
+// dialog "chose", edit it, save, close, find it in Recent, reopen it; names Studio must refuse; a name already taken;
+// the unsaved-changes question's three answers. Every step checks the project on disk or the session, not the pixels.
+//
+// These run in the Home process, in order; each leaves Studio at Home with no project open.
+
+#include "app/e2e/tests_common.hpp"
+
+#include "app/application.hpp"
+#include "ui/studio/store.hpp"
+
+#include <fmt/format.h>
+#include <nlohmann/json.hpp>
+
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+
+namespace avgen::app::e2e {
+
+namespace fs = std::filesystem;
+
+namespace {
+
+constexpr const char* kAsk = "Question##studio-ask";
+constexpr const char* kProblem = "Problem##studio-failure";
+constexpr const char* kShowName = "E2E Show";
+
+// Projects go in the scratch HOME's Desktop: inside the folders Studio may always write, so these tests do not depend
+// on the open-grant defect (regress.open-outside-desktop covers that).
+fs::path projectsFolder() {
+    const char* home = std::getenv("HOME");
+    return fs::path(home != nullptr ? home : "/nonexistent") / "Desktop" / "E2E Projects";
+}
+
+StepResult atHome(Driver& d) {
+    if (d.projectOpen()) {
+        return StepResult::skip("a project is open: this test starts at Home");
+    }
+    if (!d.windowOpen(kHome)) {
+        return StepResult::running("waiting for Home");
+    }
+    return StepResult::done();
+}
+
+// New Project..., a name, a folder through Choose... (the OS dialog answered), An empty world.
+void fillNewProject(T& t, const std::string& name) {
+    t.click("New Project...", exactly(kHome, "New Project..."))
+        .waitFor("the sheet is up", [](Driver& d) { return d.windowOpen(kNewProject); }, "New Project", 3.0)
+        .type("name", byId(kNewProject, "##name"), name)
+        .step("the folder (the OS dialog's answer)",
+              [](Driver& d) {
+                  std::error_code ec;
+                  fs::create_directories(projectsFolder(), ec);
+                  d.answerNextDialog(projectsFolder().string());
+                  return StepResult::done();
+              })
+        .click("Choose... (location)", byId(kNewProject, "Choose...##location"))
+        .frames("the answer arrives", 4)
+        .click("An empty world", exactly(kNewProject, "An empty world"));
+}
+
+std::optional<std::string> fileHas(const fs::path& file, const std::string& what) {
+    std::ifstream in(file);
+    if (!in) {
+        return fmt::format("{} is not on disk", file.string());
+    }
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (text.find(what) == std::string::npos) {
+        return fmt::format("{} does not contain {}", file.filename().string(), what);
+    }
+    return std::nullopt;
+}
+
+StepResult closeProject(Driver& d) { return openMenuItem(d, "File", "Close Project"); }
+
+// Whatever happened, the next Home test starts at Home: close a project this one left open, without saving.
+void backHome(T& t) {
+    t.cleanup("close the project if one is open",
+              [](Driver& d) {
+                  if (d.phase() == 0 && !d.projectOpen()) {
+                      return StepResult::done();
+                  }
+                  return closeProject(d);
+              })
+        .cleanup("let it ask", [](Driver& d) { return d.wait(6); })
+        .cleanup("Don't Save if asked",
+                 [](Driver& d) {
+                     if (d.phase() == 0 && !d.present(exactly(kAsk, "Don't Save"))) {
+                         return StepResult::done();
+                     }
+                     return d.click(exactly(kAsk, "Don't Save"));
+                 })
+        .cleanup("Home", [](Driver& d) { return d.wait(10); });
+}
+
+} // namespace
+
+void addProjectTests(std::vector<TestDef>& out) {
+    {
+        T t("project.create-save-reopen", "project", "New project: create, edit, save, close, reopen from Recent");
+        t.home()
+            .screen("Home, New Project, Overview")
+            .component("New Project sheet, Save, Close Project, Recent")
+            .expect("the project is written where chosen; an edit is dirty until Cmd+S writes it; Close returns Home; "
+                    "the project is in Recent and opens again with the edit")
+            .tag("smoke")
+            .tag("last")
+            .step("Home", atHome, 20.0);
+        fillNewProject(t, kShowName);
+        t.check("Create is enabled",
+                 [](Driver& d) -> std::optional<std::string> {
+                     const Item* c = d.find(exactly(kNewProject, "Create"));
+                     if (c == nullptr) {
+                         return std::string("no Create button on the sheet");
+                     }
+                     if (c->disabled) {
+                         return std::string("Create is disabled with a name and a folder chosen");
+                     }
+                     return std::nullopt;
+                 })
+            .click("Create", exactly(kNewProject, "Create"))
+            .step("the project opens",
+                  [](Driver& d) {
+                      if (d.windowOpen(kProblem)) {
+                          return StepResult::fail("a Problem sheet came up instead of the new project");
+                      }
+                      return d.projectOpen() ? StepResult::done(d.projectFile().string())
+                                             : StepResult::running("waiting for the new project");
+                  },
+                  30.0)
+            .check("written where chosen",
+                   [](Driver& d) -> std::optional<std::string> {
+                       const fs::path want = projectsFolder() / kShowName / (std::string(kShowName) + ".json");
+                       std::error_code ec;
+                       if (!fs::exists(want, ec)) {
+                           return fmt::format("no {} on disk (the session says {})", want.string(),
+                                              d.projectFile().string());
+                       }
+                       if (fs::weakly_canonical(d.projectFile(), ec) != fs::weakly_canonical(want, ec)) {
+                           return fmt::format("the open project is {}, not {}", d.projectFile().string(), want.string());
+                       }
+                       d.vars["file"] = want.string();
+                       return std::nullopt;
+                   })
+            .check("not dirty when new", [](Driver& d) -> std::optional<std::string> {
+                if (d.store().session.dirty()) {
+                    return std::string("a project just created says it has unsaved changes");
+                }
+                return std::nullopt;
+            })
+            .step("an edit (field of view 41.25, through the engine)",
+                  [](Driver& d) {
+                      std::string err;
+                      (void)d.callTool("parameter.set", {{"path", "camera/fov"}, {"value", 41.25}}, &err);
+                      return err.empty() ? StepResult::done() : StepResult::fail("parameter.set refused: " + err);
+                  })
+            .waitFor("dirty", [](Driver& d) { return d.store().session.dirty(); }, "the project to say it is edited", 5.0)
+            .key("Cmd+S", "Cmd+S")
+            .waitFor("saved", [](Driver& d) { return !d.store().session.dirty(); }, "Save to finish", 10.0)
+            .check("the edit is on disk", [](Driver& d) { return fileHas(d.vars["file"], "41.25"); })
+            .step("File > Close Project", closeProject)
+            .waitFor("Home", [](Driver& d) { return !d.projectOpen() && d.windowOpen(kHome); }, "Home", 10.0)
+            .check("no question (it was saved)", [](Driver& d) -> std::optional<std::string> {
+                if (d.windowOpen(kAsk)) {
+                    return std::string("closing a saved project asked about unsaved changes");
+                }
+                return std::nullopt;
+            })
+            .capture("project-home-recent")
+            .click("reopen from Recent (the newest row)", byId(kHome, "##recent"))
+            .waitFor("open again", [](Driver& d) { return d.projectOpen(); }, "the project to open from Recent", 30.0)
+            .check("the same project, with the edit",
+                   [](Driver& d) -> std::optional<std::string> {
+                       std::error_code ec;
+                       if (fs::weakly_canonical(d.projectFile(), ec) != fs::weakly_canonical(d.vars["file"], ec)) {
+                           return fmt::format("Recent opened {}, not {}", d.projectFile().string(), d.vars["file"]);
+                       }
+                       std::string err;
+                       const auto v = d.callTool("parameter.get", {{"paths", nlohmann::json::array({"camera/fov"})}}, &err);
+                       const std::string s = v.dump();
+                       if (s.find("41.25") == std::string::npos) {
+                           return fmt::format("after reopening, camera/fov reads {} (saved 41.25){}", s,
+                                              err.empty() ? "" : " -- " + err);
+                       }
+                       return std::nullopt;
+                   })
+            .step("close", closeProject)
+            .waitFor("Home again", [](Driver& d) { return !d.projectOpen(); }, "Home", 10.0);
+        backHome(t);
+        out.push_back(t.take());
+    }
+
+    {
+        T t("project.name-taken", "project", "New Project with a name already used in that folder asks for another");
+        t.home()
+            .screen("Home, New Project")
+            .component("New Project sheet, name collision")
+            .expect("Create with a taken name does not overwrite the existing project; Studio says the name is taken")
+            .tag("last")
+            .step("Home", atHome, 20.0)
+            .step("the earlier project is there",
+                  [](Driver& d) {
+                      const fs::path f = projectsFolder() / kShowName / (std::string(kShowName) + ".json");
+                      std::error_code ec;
+                      if (!fs::exists(f, ec)) {
+                          return StepResult::skip("needs project.create-save-reopen's project");
+                      }
+                      d.vars["file"] = f.string();
+                      d.setNum("mtime", static_cast<double>(fs::last_write_time(f, ec).time_since_epoch().count()));
+                      return StepResult::done();
+                  });
+        fillNewProject(t, kShowName);
+        t.click("Create", exactly(kNewProject, "Create"))
+            .frames("Studio answers", 20)
+            .step("Studio says the name is taken",
+                  [](Driver& d) {
+                      if (d.projectOpen()) {
+                          return StepResult::fail("Studio opened a project for a name that is taken");
+                      }
+                      if (d.windowOpen(kAsk) || d.windowOpen(kNewProject) || d.windowOpen(kProblem)) {
+                          return StepResult::done();
+                      }
+                      return StepResult::running("waiting for a question, the sheet or a problem");
+                  },
+                  10.0)
+            .capture("project-name-taken")
+            .check("the existing project is untouched",
+                   [](Driver& d) -> std::optional<std::string> {
+                       std::error_code ec;
+                       const double now = static_cast<double>(
+                           fs::last_write_time(d.vars["file"], ec).time_since_epoch().count());
+                       if (now != d.num("mtime")) {
+                           return std::string("the existing project's file was rewritten");
+                       }
+                       return std::nullopt;
+                   })
+            .step("back out (Cancel / Escape until Home)",
+                  [](Driver& d) {
+                      if (!d.anyModal()) {
+                          return StepResult::done();
+                      }
+                      if (d.present(exactly("", "Cancel"))) {
+                          return d.click(exactly("", "Cancel"));
+                      }
+                      return d.key("Escape");
+                  })
+            .waitFor("nothing up", [](Driver& d) { return !d.anyModal(); }, "the dialogs to close", 5.0);
+        backHome(t);
+        out.push_back(t.take());
+    }
+
+    {
+        T t("project.invalid-names", "project", "New Project refuses names it cannot use, and says why");
+        t.home()
+            .screen("Home, New Project")
+            .component("New Project sheet, name field, Create gate")
+            .expect("Create stays disabled for an empty name, a leading dot, / \\ :, and over 120 characters")
+            .tag("inputs")
+            .step("Home", atHome, 20.0)
+            .click("New Project...", exactly(kHome, "New Project..."))
+            .waitFor("the sheet is up", [](Driver& d) { return d.windowOpen(kNewProject); }, "New Project", 3.0)
+            .step("a folder",
+                  [](Driver& d) {
+                      std::error_code ec;
+                      fs::create_directories(projectsFolder(), ec);
+                      d.answerNextDialog(projectsFolder().string());
+                      return StepResult::done();
+                  })
+            .click("Choose... (location)", byId(kNewProject, "Choose...##location"));
+        const std::vector<std::pair<std::string, std::string>> bad{
+            {"empty", ""},          {"spaces", "   "},   {"leading dot", ".hidden"},
+            {"slash", "a/b"},       {"colon", "a:b"},    {"backslash", "a\\b"},
+            {"too long", std::string(130, 'x')},
+        };
+        for (const auto& [what, name] : bad) {
+            t.type("name: " + what, byId(kNewProject, "##name"), name)
+                .frames("gate", 2)
+                .check("Create is disabled for " + what, [what](Driver& d) -> std::optional<std::string> {
+                    const Item* c = d.find(exactly(kNewProject, "Create"));
+                    if (c == nullptr) {
+                        return std::string("no Create button");
+                    }
+                    if (!c->disabled) {
+                        return fmt::format("Create is enabled for a name that is {}", what);
+                    }
+                    return std::nullopt;
+                });
+        }
+        t.type("a good name", byId(kNewProject, "##name"), "Fine Name")
+            .frames("gate", 2)
+            .check("Create is enabled for a good name", [](Driver& d) -> std::optional<std::string> {
+                const Item* c = d.find(exactly(kNewProject, "Create"));
+                if (c == nullptr || c->disabled) {
+                    return std::string("Create is not enabled for \"Fine Name\" with a folder chosen");
+                }
+                return std::nullopt;
+            })
+            .click("Cancel", exactly(kNewProject, "Cancel"))
+            .waitFor("closed", [](Driver& d) { return !d.windowOpen(kNewProject); }, "the sheet to close", 3.0)
+            .check("nothing was created", [](Driver& d) -> std::optional<std::string> {
+                std::error_code ec;
+                if (fs::exists(projectsFolder() / "Fine Name", ec)) {
+                    return std::string("Cancel still created \"Fine Name\"");
+                }
+                return std::nullopt;
+            });
+        backHome(t);
+        out.push_back(t.take());
+    }
+
+    {
+        // The unsaved-changes question's other answers (Cancel is dialogs.unsaved-prompt).
+        T t("project.unsaved-dont-save", "project", "Close with unsaved changes: Don't Save closes without writing");
+        t.home()
+            .screen("Unsaved changes")
+            .component("Close Project, unsaved-changes dialog")
+            .expect("Don't Save closes the project and leaves the file on disk as it was")
+            .tag("last")
+            .step("Home", atHome, 20.0)
+            .step("the earlier project is there",
+                  [](Driver& d) {
+                      const fs::path f = projectsFolder() / kShowName / (std::string(kShowName) + ".json");
+                      std::error_code ec;
+                      if (!fs::exists(f, ec)) {
+                          return StepResult::skip("needs project.create-save-reopen's project");
+                      }
+                      d.vars["file"] = f.string();
+                      return StepResult::done();
+                  })
+            .click("open it from Recent (the newest row)", byId(kHome, "##recent"))
+            .waitFor("open", [](Driver& d) { return d.projectOpen(); }, "the project to open", 30.0)
+            .step("an edit (field of view 52.75)",
+                  [](Driver& d) {
+                      std::string err;
+                      (void)d.callTool("parameter.set", {{"path", "camera/fov"}, {"value", 52.75}}, &err);
+                      return err.empty() ? StepResult::done() : StepResult::fail("parameter.set refused: " + err);
+                  })
+            .waitFor("dirty", [](Driver& d) { return d.store().session.dirty(); }, "the edit to show", 5.0)
+            .step("File > Close Project", closeProject)
+            .waitFor("the question", [](Driver& d) { return d.windowOpen(kAsk); }, "the unsaved-changes question", 5.0)
+            .click("Don't Save", exactly(kAsk, "Don't Save"))
+            .waitFor("Home", [](Driver& d) { return !d.projectOpen(); }, "the project to close", 10.0)
+            .check("the file was not written", [](Driver& d) -> std::optional<std::string> {
+                if (!fileHas(d.vars["file"], "52.75")) {
+                    return std::string("Don't Save wrote the edit to disk");
+                }
+                return std::nullopt;
+            });
+        backHome(t);
+        out.push_back(t.take());
+    }
+
+    {
+        T t("project.unsaved-save", "project", "Close with unsaved changes: Save writes, then closes");
+        t.home()
+            .screen("Unsaved changes")
+            .component("Close Project, unsaved-changes dialog")
+            .expect("Save writes the edit to the project's file and closes it")
+            .tag("last")
+            .step("Home", atHome, 20.0)
+            .step("the earlier project is there",
+                  [](Driver& d) {
+                      const fs::path f = projectsFolder() / kShowName / (std::string(kShowName) + ".json");
+                      std::error_code ec;
+                      if (!fs::exists(f, ec)) {
+                          return StepResult::skip("needs project.create-save-reopen's project");
+                      }
+                      d.vars["file"] = f.string();
+                      return StepResult::done();
+                  })
+            .click("open it from Recent (the newest row)", byId(kHome, "##recent"))
+            .waitFor("open", [](Driver& d) { return d.projectOpen(); }, "the project to open", 30.0)
+            .step("an edit (field of view 63.5)",
+                  [](Driver& d) {
+                      std::string err;
+                      (void)d.callTool("parameter.set", {{"path", "camera/fov"}, {"value", 63.5}}, &err);
+                      return err.empty() ? StepResult::done() : StepResult::fail("parameter.set refused: " + err);
+                  })
+            .waitFor("dirty", [](Driver& d) { return d.store().session.dirty(); }, "the edit to show", 5.0)
+            .key("Cmd+Shift+W (Close Project)", "Cmd+Shift+W")
+            .waitFor("the question", [](Driver& d) { return d.windowOpen(kAsk); }, "the unsaved-changes question", 5.0)
+            .click("Save", exactly(kAsk, "Save"))
+            .waitFor("Home", [](Driver& d) { return !d.projectOpen(); }, "the project to save and close", 15.0)
+            .check("the edit is on disk", [](Driver& d) { return fileHas(d.vars["file"], "63.5"); });
+        backHome(t);
+        out.push_back(t.take());
+    }
+
+    {
+        T t("project.missing-recent", "project", "A Recent project whose file is gone says so, and Locate/Remove work");
+        t.home()
+            .screen("Home > Recent")
+            .component("Recent list, missing file")
+            .expect("a recent project that was moved away shows as missing with Locate... and Remove; Remove takes it off "
+                    "the list")
+            .tag("edge")
+            .tag("last")
+            .step("Home", atHome, 20.0)
+            .step("move the project away",
+                  [](Driver& d) {
+                      const fs::path dir = projectsFolder() / kShowName;
+                      std::error_code ec;
+                      if (!fs::exists(dir, ec)) {
+                          return StepResult::skip("needs project.create-save-reopen's project");
+                      }
+                      fs::rename(dir, projectsFolder() / "E2E Show (moved)", ec);
+                      return ec ? StepResult::fail("could not move it: " + ec.message()) : StepResult::done();
+                  })
+            .frames("Home notices", 90)
+            .capture("project-missing-recent")
+            .check("Home marks it missing (Locate... and Remove)", [](Driver& d) -> std::optional<std::string> {
+                if (!d.present(exactly(kHome, "Locate...")) || !d.present(exactly(kHome, "Remove"))) {
+                    return std::string("the moved project's row has no Locate... / Remove (is it marked missing?)");
+                }
+                return std::nullopt;
+            })
+            .click("Remove it from Recent", exactly(kHome, "Remove"))
+            .frames("Home redraws", 6)
+            .check("gone from Recent", [](Driver& d) -> std::optional<std::string> {
+                if (d.present(exactly(kHome, "Remove"))) {
+                    return std::string("Remove left the missing project in Recent");
+                }
+                if (d.projectOpen()) {
+                    return std::string("Remove opened a project");
+                }
+                return std::nullopt;
+            })
+            .step("put it back",
+                  [](Driver& d) {
+                      std::error_code ec;
+                      fs::rename(projectsFolder() / "E2E Show (moved)", projectsFolder() / kShowName, ec);
+                      return StepResult::done();
+                  });
+        backHome(t);
+        out.push_back(t.take());
+    }
+}
+
+} // namespace avgen::app::e2e

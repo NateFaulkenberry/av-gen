@@ -1,0 +1,128 @@
+// Studio E2E: panels and layout (spec category I). Each workspace at the default size, at a small window and at a
+// large one: nothing labelled is cut off at a panel's right edge (a panel that scrolls sideways is exempt), no two
+// controls overlap, and the screenshots are kept for the visual comparison. Reset This Workspace puts the panels back.
+
+#include "app/e2e/tests_common.hpp"
+
+#include "app/application.hpp"
+
+#include <fmt/format.h>
+#include <imgui.h>
+#include <imgui_internal.h>
+
+namespace avgen::app::e2e {
+
+namespace {
+
+std::optional<std::string> describeClipping(Driver& d, const std::string& where) {
+    const auto cut = d.clipped("");
+    if (cut.empty()) {
+        return std::nullopt;
+    }
+    std::string list;
+    for (std::size_t i = 0; i < cut.size() && i < 8; ++i) {
+        list += fmt::format("{}\"{}\" in {} ({:.0f} pt hidden)", i ? "; " : "", cut[i].label,
+                            std::string(ui::e2e::shownLabel(cut[i].window)), cut[i].hidden);
+    }
+    return fmt::format("{}: {} control(s) cut off at a panel's edge: {}{}", where, cut.size(), list,
+                       cut.size() > 8 ? "; ..." : "");
+}
+
+// Two enabled controls in one window whose rectangles overlap (a control drawn over another takes its clicks).
+std::optional<std::string> describeOverlaps(Driver& d, const std::string& where) {
+    std::vector<ui::e2e::LayoutItem> layout;
+    for (const Item& it : d.items().items()) {
+        // A window's own item (labelled with the window's name) spans the whole window: everything is "over" it.
+        if (it.labelled && it.reachable() && !it.disabled && it.label != it.window) {
+            layout.push_back({it.shown(), it.window, it.rect, it.clip});
+        }
+    }
+    const auto over = ui::e2e::overlappingItems(layout, 24.0f);
+    if (over.empty()) {
+        return std::nullopt;
+    }
+    std::string list;
+    for (std::size_t i = 0; i < over.size() && i < 6; ++i) {
+        list += fmt::format("{}\"{}\" over \"{}\"", i ? "; " : "", over[i].a, over[i].b);
+    }
+    return fmt::format("{}: {} overlapping control pair(s): {}", where, over.size(), list);
+}
+
+void addSizeTest(std::vector<TestDef>& out, const std::string& id, const std::string& title, int w, int h,
+                 const std::vector<std::string>& tags) {
+    for (const WorkspaceName& ws : switcherWorkspaces()) {
+        const std::string label = ws.label;
+        const std::string key = ws.key;
+        T t(fmt::format("layout.{}-{}", id, key), "layout", fmt::format("{} at {}: {}", label, title, "nothing cut off"));
+        t.screen(label).component("every panel").expect(fmt::format(
+            "at {}x{} every labelled control in {} is fully inside its panel, and no two controls overlap", w, h, label));
+        t.tag("visual");
+        for (const auto& tg : tags) {
+            t.tag(tg);
+        }
+        t.step("project", needProject, 20.0);
+        if (w > 0) {
+            t.step(fmt::format("window {}x{}", w, h), [w, h](Driver& d) { return d.resizeWindow(w, h); });
+        }
+        t.step("go to " + label, [label, key](Driver& d) { return goToWorkspace(d, label, key); })
+            .frames("settle", 30)
+            .capture(fmt::format("layout-{}-{}", id, key))
+            .check("nothing cut off", [label](Driver& d) {
+                return describeClipping(d, fmt::format("{} at {:.0f}x{:.0f}", label, d.windowWidth(), d.windowHeight()));
+            })
+            .check("nothing overlaps", [label](Driver& d) { return describeOverlaps(d, label); })
+            .check("no error logged", noErrorsLogged);
+        out.push_back(t.take());
+    }
+}
+
+} // namespace
+
+void addLayoutTests(std::vector<TestDef>& out) {
+    addSizeTest(out, "default", "the default size", 0, 0, {});
+    addSizeTest(out, "small", "the smallest window", 1280, 800, {}); // the window refuses to be narrower than 1280
+    addSizeTest(out, "large", "a large window", 1920, 1080, {});
+
+    out.push_back(T("layout.reset-workspace", "layout", "View > Reset This Workspace puts every panel back")
+                      .screen("Edit")
+                      .component("View menu, dock layout")
+                      .expect("after Reset This Workspace, Edit's panels are all shown again and nothing is logged as an "
+                              "error")
+                      .step("project", needProject, 20.0)
+                      .step("go to Edit", [](Driver& d) { return goToWorkspace(d, "Edit", "edit"); })
+                      .frames("settle", 10)
+                      .step("View > Reset This Workspace",
+                            [](Driver& d) { return openMenuItem(d, "View", "Reset This Workspace"); })
+                      .frames("relayout", 20)
+                      .check("Edit's panels are there",
+                             [](Driver& d) -> std::optional<std::string> {
+                                 for (const char* w : {"###edit.outline", "###edit.inspector", "###edit.canvas"}) {
+                                     if (!d.windowOpen(w)) {
+                                         return fmt::format("after Reset This Workspace, {} is not shown", w);
+                                     }
+                                 }
+                                 return std::nullopt;
+                             })
+                      .check("no error logged", noErrorsLogged)
+                      .take());
+
+    out.push_back(T("layout.resize-rapidly", "layout", "Resizing the window repeatedly keeps Studio responsive")
+                      .screen("Overview")
+                      .component("window, dock layout")
+                      .expect("eight resizes between small and large leave the switcher working and log no error")
+                      .tag("edge")
+                      .step("project", needProject, 20.0)
+                      .step("1300x760", [](Driver& d) { return d.resizeWindow(1300, 760); })
+                      .step("1700x1000", [](Driver& d) { return d.resizeWindow(1700, 1000); })
+                      .step("1280x720", [](Driver& d) { return d.resizeWindow(1280, 720); })
+                      .step("1500x950", [](Driver& d) { return d.resizeWindow(1500, 950); })
+                      .step("1350x800", [](Driver& d) { return d.resizeWindow(1350, 800); })
+                      .step("1800x1050", [](Driver& d) { return d.resizeWindow(1800, 1050); })
+                      .step("1280x800", [](Driver& d) { return d.resizeWindow(1280, 800); })
+                      .step("1440x900", [](Driver& d) { return d.resizeWindow(1440, 900); })
+                      .step("the switcher still works", [](Driver& d) { return goToWorkspace(d, "Render", "render"); })
+                      .check("no error logged", noErrorsLogged)
+                      .take());
+}
+
+} // namespace avgen::app::e2e

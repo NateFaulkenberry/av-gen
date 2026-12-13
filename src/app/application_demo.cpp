@@ -8,6 +8,7 @@
 
 #include "app/application.hpp"
 #include "app/demo_driver.hpp"
+#include "app/e2e/studio_e2e.hpp"
 
 #include "ai/control_plane.hpp"
 #include "ui/shell/command_table.hpp"
@@ -1485,6 +1486,34 @@ void Application::bindDemoArm() {
             const int failures = demo_->run().failures();
             uiScript_.report(failures == 0,
                              fmt::format("{} step(s) failed or did not run", failures), demo_->run().arm().c_str());
+        }
+    });
+}
+
+// ADR-2690: `--e2e <filter>`, the Studio E2E suite (app/e2e/studio_e2e.hpp), hosted the way the demo is.
+void Application::bindE2eArm() {
+    const auto arms = parseUiScript(options_.uiScript);
+    if (!arms || !has(*arms, UiScriptArm::E2E)) {
+        return;
+    }
+    std::filesystem::path out = options_.e2eOut.value_or(std::filesystem::path());
+    if (out.empty()) {
+        std::error_code ec;
+        out = std::filesystem::current_path(ec) / "studio-e2e-out";
+    }
+    e2e_ = std::make_unique<e2e::Driver>(*this, options_.e2eFilter.empty() ? std::string("smoke") : options_.e2eFilter, out);
+    uiScript_.setE2eStep([this] {
+        if (e2e_ == nullptr || demoQuit_) {
+            return;
+        }
+        e2e_->step();
+        if (!demoCapture_) {
+            demoCapture_ = e2e_->takeCapture();
+        }
+        if (e2e_->done() && !demoCapture_) {
+            demoQuit_ = true;
+            const int failures = e2e_->failures();
+            uiScript_.report(failures == 0, fmt::format("{} test(s) failed", failures), "studio-e2e");
         }
     });
 }

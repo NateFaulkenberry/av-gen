@@ -1,0 +1,42 @@
+{
+  "turns": [
+    {
+      "text": "Taking a still of the scene so there is a result to review.",
+      "toolCalls": [
+        {
+          "id": "e1",
+          "name": "render.capture",
+          "arguments": {
+            "path": "renders/e2e-still.png",
+            "time": 1.0,
+            "history": "seek",
+            "width": 480,
+            "height": 270
+          }
+        }
+      ]
+    },
+    {
+      "text": "The still is in Results."
+    },
+    {
+      "text": "Taking a second still for the revision.",
+      "toolCalls": [
+        {
+          "id": "e2",
+          "name": "render.capture",
+          "arguments": {
+            "path": "renders/e2e-still-2.png",
+            "time": 2.0,
+            "history": "seek",
+            "width": 480,
+            "height": 270
+          }
+        }
+      ]
+    },
+    {
+      "text": "Done: the second still is in Results."
+    }
+  ]
+}
