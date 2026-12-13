@@ -15,7 +15,6 @@
 //   - the last watch's observation is passed to the tools after it;
 //   - one ToolStarted and one ToolCompleted / ToolFailed activity per call, attributed to the connection's role,
 //     and the change log merged;
-//   - TaskLimits' tool-call cap: a call past it is refused, noted once, and the budget handler told.
 // What changed: the transaction closes when the ControlPlane says the iteration ended (`close`: commit on a success
 // `result`, roll back on Stop or failure), and a lifecycle tool's `ifDirty` is no longer forced to `discard` (Q5).
 //
@@ -32,7 +31,7 @@
 //
 // The art lane (ADR-2419): the art agent's Blender tools (`blender.*`, ai/art_lane) run on a SECOND worker, in arrival
 // order, so a three-minute Blender run does not block the engine agent's calls. Everything above applies to both lanes:
-// holds, decisions, budgets (one count across both), cancel and attribution. A show that starts while a Blender run is
+// holds, decisions, cancel and attribution. A show that starts while a Blender run is
 // going cuts it off (its process group is killed) and the call is refused as held; a Blender tool is refused while a show
 // holds the task, read or not. The files a run produced go into its result (`produced[]`) and its delegation's record.
 
@@ -71,7 +70,7 @@ public:
     [[nodiscard]] api::AttachCallHook hook();
 
     // An iteration starts: calls from now on belong to `task`. Any thread.
-    void begin(std::shared_ptr<AgentTask> task, TaskLimits limits);
+    void begin(std::shared_ptr<AgentTask> task);
     // The model's turn, for the activities' `iteration`.
     void setTurn(int turn) { turn_.store(turn, std::memory_order_relaxed); }
     // ADR-2413: the ledger the stream feeds; the runner joins each call's tool_use id to it and counts calls by role, and
@@ -116,15 +115,12 @@ public:
     // one it offers (`why` says which). Any thread.
     [[nodiscard]] std::optional<Decision> pendingDecision() const;
     [[nodiscard]] bool answerDecision(const std::string& id, const std::string& option, std::string* why = nullptr);
-    // The task's holds so far, in seconds: the time budgets do not run while a task waits for a person.
+    // The task's holds so far, in seconds.
     [[nodiscard]] double heldSeconds() const;
     // Called (on the runner's worker) when a decision closes: the journal's record. Never under a runner lock.
     void setDecisionSink(std::function<void(const DecisionRecord&)> sink);
     // Re-derives the task's state from the holds (after a resume from a pause, say).
     void refreshHold();
-
-    // Called (on the worker) when a cap is reached, once per iteration, with "tool" or "time".
-    void setBudgetHandler(std::function<void(const std::string& which)> handler);
 
     // The person's decision on a task in AwaitingApproval (ADR-757), as Orchestrator::approve/reject did. Host
     // thread: approving installs the plan inside one transaction (one undo) and verifies it, or rolls back.
@@ -182,10 +178,7 @@ private:
     bool closing_ = false;
     std::shared_ptr<AgentTask> task_;
     std::shared_ptr<DelegationLedger> ledger_;
-    TaskLimits limits_;
     std::vector<std::string> cutOff_;
-    std::function<void(const std::string&)> budget_;
-    bool budgetFired_ = false;
 
     // U-4 (under `mutex_`)
     bool showHeld_ = false;

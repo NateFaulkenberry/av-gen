@@ -9,7 +9,7 @@
 //          --mcp-config <run>/mcp.json --strict-mcp-config --setting-sources user
 //          --tools "Read,Task" --allowedTools "mcp__avgen__*,Read(<project>/**)"
 //          --permission-mode dontAsk --permission-prompts none
-//          --append-system-prompt <AV Gen's role text> --add-dir <project> [--max-turns N]
+//          --append-system-prompt <AV Gen's role text> --add-dir <project> (no --max-turns: ADR-2652)
 //          --session-id <uuid> | --resume <absolute transcript path>
 //
 // with the project folder as its working directory, in a process group of its own, and the environment
@@ -74,7 +74,6 @@ struct ClaudeSessionConfig {
     std::string projectKey;                // CLAUDE_CODE_PROJECT_DIR_NAME
     std::string model;                     // --model, when set
     std::string effort;                    // --effort, when set
-    int maxTurns = 0;                      // --max-turns, when > 0
     std::string roleText;                  // --append-system-prompt
     std::filesystem::path relayExecutable; // the mcp.json command: Studio's own executable
     std::vector<std::string> relayArguments{"mcp", "--attach"}; // the socket path is appended

@@ -14,8 +14,8 @@
 //                  "maxSeconds": 240 } ] }
 //
 // What launches Claude Code is Studio's own path: ControlPlane::setClaude with `claude` found as Settings > Claude finds
-// it, the active account's own CLAUDE_CONFIG_DIR under the preferences, the shared transcripts folder, the model, effort
-// and limits from settings.json; the relay is the attach helper (`api::runAttachRelay`, what `avgen mcp --attach` runs).
+// it, the active account's own CLAUDE_CONFIG_DIR under the preferences, the shared transcripts folder, the model and
+// effort from settings.json; the relay is the attach helper (`api::runAttachRelay`, what `avgen mcp --attach` runs).
 // This file never opens, reads or passes a credential: Claude Code reads its own account folder.
 //
 // Per step the timeline holds, with seconds since Send: each state change, each new or changed thread row (what the thread
@@ -147,7 +147,6 @@ TEST_CASE("Create on the real Claude Code, driven without a person", "[.create-l
     auto sink = std::make_unique<app::EditHistoryTransactionSink>(engine, edits, plane.transactionSink());
     plane.setTransactionSink(sink.get());
     plane.setClaude(std::move(setup));
-    plane.setLimits(ai::TaskLimits{c.limits.maxIterations, c.limits.maxToolCalls, c.limits.maxSeconds});
     plane.setRelay(AVGEN_ATTACH_HELPER, {"mcp", "--attach"});
     REQUIRE(plane.configured());
 

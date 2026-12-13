@@ -160,16 +160,13 @@ TEST_CASE("Claude accounts: the preferences never hold anything token-like", "[a
     // An exact allowlist, not "any key": C0.1's three, the three U-20 adds (ADR-2322) and the art lane's two tool paths
     // (ADR-2419).
     CHECK(keys ==
-          std::vector<std::string>{"accounts", "activeAccount", "agents", "effort", "executable", "limits", "model"});
+          std::vector<std::string>{"accounts", "activeAccount", "agents", "effort", "executable", "model"});
     {
         std::vector<std::string> agentKeys;
         for (const auto& [k, v] : doc.at("claude").at("agents").items()) agentKeys.push_back(k);
         CHECK(agentKeys == std::vector<std::string>{"art", "atOnce", "blender", "blenderMcp", "engine"});
     }
     {
-        std::vector<std::string> limitKeys;
-        for (const auto& [k, v] : doc.at("claude").at("limits").items()) limitKeys.push_back(k);
-        CHECK(limitKeys == std::vector<std::string>{"maxIterations", "maxSeconds", "maxToolCalls"});
         CHECK(doc.at("claude").at("model").is_string());
         CHECK(doc.at("claude").at("effort").is_string());
     }

@@ -14,11 +14,10 @@
 // not roll anything back: it is information the agent recovers from. A usage limit does not either: the iteration is
 // Paused with its transaction still open, and the person decides (resume on another account, keep, or undo).
 //
-// ## Budgets
+// ## No run caps
 //
-// Section 55: the agent must never silently make unlimited modifications. Tool calls and wall time are capped by the
-// ToolRunner and the ControlPlane; model turns by Claude Code's --max-turns. Hitting a cap ends the iteration with a
-// report of what was done.
+// ADR-2652: a run has no time, tool-call or turn cap (AV Agent's rule). The person ends a run with Stop; a usage limit
+// pauses it. Nothing stops a run on a timer.
 
 #include "ai/tool_api.hpp"
 #include "ai/tool_context.hpp"
@@ -192,26 +191,6 @@ struct TaskHold {
     [[nodiscard]] nlohmann::json toJson() const;
 };
 [[nodiscard]] const char* taskHoldReasonName(TaskHold::Reason reason);
-
-struct TaskLimits {
-    int maxIterations = 25;   // model turns: Claude Code's --max-turns
-    int maxToolCalls = kDefaultToolCalls;
-    double maxSeconds = kDefaultSeconds;
-
-    // ADR-2451 (the C2 plan, section 6.5): the DEFAULT caps rise with agents on: 64 tool calls become 120, and, while the art
-    // agent can run, 300 s become 20 minutes (Blender runs are long). A cap set to anything else, lower or higher, by a person
-    // or a test, is kept as given. Time held for a decision or a show is not counted, as before.
-    static constexpr int kDefaultToolCalls = 64;
-    static constexpr double kDefaultSeconds = 300.0;
-    static constexpr int kAgentToolCalls = 120;
-    static constexpr double kArtSeconds = 1200.0;
-    [[nodiscard]] TaskLimits forAgents(bool agentsOn, bool artOn) const {
-        TaskLimits out = *this;
-        if (agentsOn && out.maxToolCalls == kDefaultToolCalls) out.maxToolCalls = kAgentToolCalls;
-        if (agentsOn && artOn && out.maxSeconds == kDefaultSeconds) out.maxSeconds = kArtSeconds;
-        return out;
-    }
-};
 
 struct TaskOutcome {
     bool success = false;

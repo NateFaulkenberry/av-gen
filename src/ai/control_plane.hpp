@@ -105,16 +105,13 @@ public:
     void setRelay(std::filesystem::path executable, std::vector<std::string> arguments = {"mcp", "--attach"});
     // ADR-2452: Studio's skills plugin folder (studio_plugin.hpp), resolved by the app; empty: no skills.
     void setStudioPluginDir(std::filesystem::path dir);
-    void setLimits(TaskLimits limits);
-    // What the next iteration is held to: the configured caps, raised while agents are on (`TaskLimits::forAgents`).
-    [[nodiscard]] TaskLimits limits() const;
     // U-4 (ADR-2391): whether the assistant may call the project lifecycle tools. Off by default (plan J7): the person
     // opens, closes and saves. On, the engine's refusal to discard unsaved work or write over a file is a decision the
     // person answers, never a default. Applies to the next message.
     void setAgentMayChangeProject(bool allowed);
     // ADR-2413 and ADR-2451: the delegated roles (the `engine` and `art` Claude Code subagents): each one's switch, model and
     // effort, and how many may run at once. On by default; with both off the child launches exactly as it did before
-    // delegation. Applies to the next message. `limits()` follows it: more tool calls with agents on, more time with art.
+    // delegation. Applies to the next message.
     void setAgents(AgentPlan plan);
     // The delegated roles as the next launch will define them (empty: no delegation), and each one's model by role name.
     [[nodiscard]] std::vector<AgentRole> agentRolesNow() const;
@@ -238,12 +235,11 @@ private:
     std::shared_ptr<ArtLane> artLane_ = std::make_shared<ArtLane>();
     std::unique_ptr<ToolRunner> runner_;
 
-    mutable std::mutex configMutex_; // setup_, relay_, limits_, project_, resume_
+    mutable std::mutex configMutex_; // setup_, relay_, project_, resume_
     ClaudeSetup setup_;
     std::filesystem::path relay_;
     std::filesystem::path pluginDir_; // ADR-2452
     std::vector<std::string> relayArguments_{"mcp", "--attach"};
-    TaskLimits limits_;
     std::filesystem::path project_;
     std::filesystem::path scratch_;
     std::string resume_;

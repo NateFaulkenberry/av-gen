@@ -113,7 +113,6 @@ TEST_CASE("Studio's claude command line: stream-json, isolation flags, the tool 
     c.projectKey = ai::claudeProjectKey(c.projectDir);
     c.model = "opus";
     c.effort = "high";
-    c.maxTurns = 12;
     c.roleText = "You are operating AV Gen";
     const auto argv = ai::claudeArguments(c, "/run/mcp.json", "11111111-1111-4111-8111-111111111111", std::nullopt);
     const auto at = [&](const std::string& flag) -> std::string {
@@ -136,7 +135,7 @@ TEST_CASE("Studio's claude command line: stream-json, isolation flags, the tool 
     CHECK(at("--permission-prompts") == "none");
     CHECK(at("--append-system-prompt") == "You are operating AV Gen");
     CHECK(at("--add-dir") == "/Users/someone/Projects/Tide");
-    CHECK(at("--max-turns") == "12");
+    CHECK_FALSE(present("--max-turns")); // ADR-2652: no turn cap
     CHECK(at("--session-id") == "11111111-1111-4111-8111-111111111111");
     CHECK_FALSE(present("--resume"));
     CHECK_FALSE(present("--bare")); // bare mode never reads the account's login
