@@ -3102,19 +3102,20 @@ void Application::runNotesDemo(const std::string& which) {
         }
         return;
     }
+    // One step at a time: a note's snap answers before the next gesture asks the one viewport pick again.
     if (which != "viewport" || store_->workspace.current != ui::shell::WorkspaceId::Inspect || n.composing() ||
-        shellFrames_ < notesDemoAt_ + 12) {
+        n.snapPending() || shellFrames_ < notesDemoAt_ + 12) {
         return;
     }
     notesDemoAt_ = shellFrames_;
     switch (notesDemoStage_++) {
     case 0:
         log::info("notes-demo: a pin on a meter bar");
-        n.scriptGesture(0.145, 0.25, 0.145, 0.25, "too white on the kick", false);
+        n.scriptGesture(0.145, 0.25, 0.145, 0.25, "too white on the kick");
         break;
     case 1:
         log::info("notes-demo: a box in the upper left");
-        n.scriptGesture(0.03, 0.08, 0.31, 0.46, "this area should stay darker", false);
+        n.scriptGesture(0.03, 0.08, 0.31, 0.46, "this area should stay darker");
         break;
     case 2:
         log::info("notes-demo: a time note at the playhead");
@@ -6644,7 +6645,12 @@ void Application::handleInputEvent(const SDL_Event& event) {
                 !imgui_->wantsTextInput() && !imgui_->itemActive()) {
                 return;
             }
-            if (event.type == SDL_EVENT_KEY_DOWN && !imgui_->wantsTextInput() &&
+            // ADR-2650: over Create's result viewer, Delete, Backspace and F are the notes' and the viewer's (remove the
+            // selected note, fit); the world editor must not also delete or frame the selected node.
+            const bool viewerKeys = create_ != nullptr && store_ != nullptr &&
+                                    store_->workspace.current == ui::shell::WorkspaceId::Create &&
+                                    create_->viewer().hovered();
+            if (event.type == SDL_EVENT_KEY_DOWN && !imgui_->wantsTextInput() && !viewerKeys &&
                 !imgui_->itemActive() && handleEditorShortcut(event)) {
                 return;
             }

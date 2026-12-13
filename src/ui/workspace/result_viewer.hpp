@@ -10,8 +10,9 @@
 //     rectangle of the WHOLE image, which may extend past the pane when zoomed. `toImagePoint` / `fromImagePoint`
 //     (result_viewer_logic.hpp) turn a screen point into the image's 0..1 coordinates and back, so a note stored in
 //     image coordinates stays on its detail through every mode, zoom and pan.
-//   - `claimsInput` is asked each frame; while it answers true a note tool owns the pointer: the viewer does not pan,
-//     zoom by drag or move the divider (the wheel and Space still work).
+//   - ADR-2650: the left button on the picture is the notes' (a click pins, a drag boxes); each pane says so in
+//     `ViewerPane::marking`. The viewer keeps the left button only on the wipe's divider; the right or middle button
+//     pans, the wheel zooms, F fits and 1 is 1:1 (a double-click no longer fits: its first click is a pin).
 //   - `panes()` is what the last `draw` showed, for hit tests in the notes' own input handling (the pane under the
 //     pointer, and whether that image is A or B).
 //   - `state().a` / `.b` name the shown results; `showMoment` (logic) opens the newest iteration against the previous
@@ -38,6 +39,7 @@ struct ViewerPane {
     std::uint32_t sourceWidth = 0;  // the file's own pixel size (0 until its image is ready)
     std::uint32_t sourceHeight = 0;
     bool ready = false;           // the image is drawn (false: loading, or it failed)
+    bool marking = false;         // a left press on the picture this frame is the notes' (not the divider's)
 };
 
 class ResultViewer {
@@ -45,13 +47,12 @@ public:
     kit::ImageCache* images = nullptr; // the viewer's cache; null: the pictures stay placeholders
     // The notes' hook (see the top of this file).
     std::function<void(ImDrawList&, const ViewerPane&)> overlay;
-    std::function<bool()> claimsInput;
-    // Drawn at the end of the toolbar's last line: the notes' Note button (ADR-2360 amendment).
-    std::function<void()> toolbarExtra;
 
     [[nodiscard]] ViewerState& state() { return state_; }
     [[nodiscard]] const ViewerState& state() const { return state_; }
     [[nodiscard]] const std::vector<ViewerPane>& panes() const { return panes_; }
+    // The pointer was over the viewer's stage in the last `draw` (the notes' keys, Delete and Esc, are the viewer's then).
+    [[nodiscard]] bool hovered() const { return hovered_; }
     // A project switch: forget the pair and the view.
     void reset() { state_ = {}; panes_.clear(); }
 
@@ -61,6 +62,7 @@ public:
 
 private:
     void drawToolbar(const std::vector<ResultGroup>& groups, float width);
+    void oneToOneView();
     void drawPane(ImDrawList& dl, const ViewRect& pane, const ViewRect& visible, const ResultCard* card, char role,
                   bool rightAlign);
     void picker(const char* id, const char* label, const std::vector<ResultGroup>& groups, const std::string& current,
@@ -68,7 +70,10 @@ private:
 
     ViewerState state_;
     std::vector<ViewerPane> panes_;
+    bool hovered_ = false;
+    bool marking_ = false;
     enum class Drag : std::uint8_t { None, Pan, Divider } drag_ = Drag::None;
+    int dragButton_ = 0; // the ImGuiMouseButton the drag is on
 };
 
 } // namespace avgen::ui::workspace

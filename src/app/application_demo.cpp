@@ -797,7 +797,8 @@ void DemoDriver::buildC2() {
                 return false;
             }
             if (st.stage == 0) {
-                if (create.model().notes().openCount() <= st.notesBefore) {
+                // The note is added at once (ADR-2650); its node follows: the briefing wants it, so wait for it.
+                if (create.model().notes().openCount() <= st.notesBefore || create.notes().snapPending()) {
                     return false;
                 }
                 r.capture("09-box-note.png");
@@ -1178,7 +1179,7 @@ void DemoDriver::buildJourney() {
                 st.noteJob = fmt::format("\"{}\" by {}", card->title, card->author.empty() ? "?" : card->author);
                 return false;
             }
-            if (create.model().notes().openCount() <= st.notesBefore) {
+            if (create.model().notes().openCount() <= st.notesBefore || create.notes().snapPending()) {
                 return false;
             }
             r.capture("05-region-note.png");

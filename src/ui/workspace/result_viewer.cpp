@@ -3,6 +3,7 @@
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/widgets.hpp"
 #include "ui/theme.hpp"
+#include "ui/workspace/notes_compose_logic.hpp"
 
 #include <fmt/format.h>
 
@@ -95,11 +96,15 @@ void ResultViewer::drawToolbar(const std::vector<ResultGroup>& groups, float wid
     if (ImGui::Button("Fit")) {
         state_.view = {};
     }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Fit the picture (F)");
+    }
     ImGui::SameLine();
-    if (ImGui::Button("1:1") && !panes_.empty() && panes_.front().sourceWidth > 0) {
-        const ViewerPane& a = panes_.front();
-        state_.view = oneToOne(a.pane, a.image.w / std::max(state_.view.zoom, 0.0001f),
-                               a.image.h / std::max(state_.view.zoom, 0.0001f), static_cast<float>(a.sourceWidth));
+    if (ImGui::Button("1:1")) {
+        oneToOneView();
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("One picture pixel to one screen pixel (1)");
     }
     ImGui::SameLine();
     kit::monoText(fmt::format("{:.0f}%", state_.view.zoom * 100.0f), palette().textMuted);
@@ -116,10 +121,25 @@ void ResultViewer::drawToolbar(const std::vector<ResultGroup>& groups, float wid
     }
     ImGui::SameLine();
     picker("##b", "B", groups, state_.b, false);
-    if (toolbarExtra) {
-        ImGui::SameLine();
-        toolbarExtra();
+    // ADR-2650: how to note, where the person looks for it (there is no Note button to find).
+    const char* hint = "Click to pin a note \xc2\xb7 drag to box \xc2\xb7 right-drag pans";
+    ImGui::SameLine();
+    if (ImGui::GetContentRegionAvail().x < ImGui::CalcTextSize(hint).x) {
+        ImGui::NewLine();
     }
+    ImGui::AlignTextToFramePadding();
+    ImGui::PushStyleColor(ImGuiCol_Text, palette().textMuted);
+    ImGui::TextUnformatted(hint);
+    ImGui::PopStyleColor();
+}
+
+void ResultViewer::oneToOneView() {
+    if (panes_.empty() || panes_.front().sourceWidth == 0) {
+        return;
+    }
+    const ViewerPane& a = panes_.front();
+    state_.view = oneToOne(a.pane, a.image.w / std::max(state_.view.zoom, 0.0001f),
+                           a.image.h / std::max(state_.view.zoom, 0.0001f), static_cast<float>(a.sourceWidth));
 }
 
 void ResultViewer::drawPane(ImDrawList& dl, const ViewRect& pane, const ViewRect& visible, const ResultCard* card,
@@ -129,6 +149,7 @@ void ResultViewer::drawPane(ImDrawList& dl, const ViewRect& pane, const ViewRect
     info.role = role;
     info.card = card;
     info.pane = visible;
+    info.marking = marking_;
     if (card == nullptr) {
         panes_.push_back(info);
         return;
@@ -197,6 +218,8 @@ void ResultViewer::drawPane(ImDrawList& dl, const ViewRect& pane, const ViewRect
 
 void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size, const std::string& note) {
     const Palette& p = palette();
+    hovered_ = false;
+    marking_ = false;
     reconcile(state_, groups);
     if (!ImGui::BeginChild("##viewer", size, ImGuiChildFlags_None,
                            ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
@@ -212,9 +235,10 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size, con
     const ImVec2 at = ImGui::GetCursorScreenPos();
     const ImVec2 avail = ImGui::GetContentRegionAvail();
     ImGui::InvisibleButton("##stage", ImVec2(std::max(avail.x, 8.0f), std::max(avail.y, 8.0f)),
-                           ImGuiButtonFlags_MouseButtonLeft);
+                           ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight |
+                               ImGuiButtonFlags_MouseButtonMiddle);
     const bool hovered = ImGui::IsItemHovered();
-    const bool claimed = claimsInput && claimsInput();
+    hovered_ = hovered;
     ImDrawList& dl = *ImGui::GetWindowDrawList();
     const ViewRect stage{at.x, at.y, std::max(avail.x, 8.0f), std::max(avail.y, 8.0f)};
     dl.AddRectFilled(toIm(stage.x, stage.y), toIm(stage.x + stage.w, stage.y + stage.h), p.ground, 4.0f);
@@ -258,8 +282,10 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size, con
         card = mode == ViewMode::Flip && state_.flipB ? b : a;
         return mode == ViewMode::SideBySide ? left : stage;
     };
+    // ADR-2650: the left button marks (the notes'), except on the wipe's divider; the right and middle buttons pan.
+    const bool wipe = mode == ViewMode::Wipe;
     if (hovered) {
-        if (mode == ViewMode::Wipe && !claimed && std::abs(io.MousePos.x - divX) <= 8.0f) {
+        if (wipe && viewerPress(PointerButton::Left, true, io.MousePos.x, divX, false) == ViewerPress::Divider) {
             ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
         }
         if (io.MouseWheel != 0.0f) {
@@ -269,14 +295,24 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size, con
             state_.view = zoomAt(state_.view, pane, sz.x, sz.y, io.MousePos.x, io.MousePos.y,
                                  std::pow(1.15f, io.MouseWheel));
         }
-        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !claimed) {
-            state_.view = {};
+        if (!io.WantTextInput && !io.KeyCtrl && !io.KeySuper && !io.KeyAlt) {
+            if (ImGui::IsKeyPressed(ImGuiKey_F, false) && viewerKey(NoteKey::F, false, false) == KeyAction::Fit) {
+                state_.view = {};
+            }
+            if (ImGui::IsKeyPressed(ImGuiKey_1, false) && viewerKey(NoteKey::One, false, false) == KeyAction::OneToOne) {
+                oneToOneView();
+            }
         }
     }
-    if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !claimed) {
-        drag_ = mode == ViewMode::Wipe && std::abs(io.MousePos.x - divX) <= 8.0f ? Drag::Divider : Drag::Pan;
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
+        drag_ = viewerPress(PointerButton::Left, wipe, io.MousePos.x, divX, false) == ViewerPress::Divider ? Drag::Divider
+                                                                                                         : Drag::None;
+        dragButton_ = ImGuiMouseButton_Left;
+    } else if (ImGui::IsItemClicked(ImGuiMouseButton_Right) || ImGui::IsItemClicked(ImGuiMouseButton_Middle)) {
+        drag_ = Drag::Pan;
+        dragButton_ = ImGui::IsItemClicked(ImGuiMouseButton_Right) ? ImGuiMouseButton_Right : ImGuiMouseButton_Middle;
     }
-    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) || claimed) {
+    if (drag_ != Drag::None && !ImGui::IsMouseDown(dragButton_)) {
         drag_ = Drag::None;
     }
     if (drag_ == Drag::Divider) {
@@ -287,6 +323,9 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size, con
         const ImVec2 sz = sizeOf(card);
         state_.view = panBy(state_.view, pane, sz.x, sz.y, io.MouseDelta.x, io.MouseDelta.y);
     }
+    // The notes may take a left press this frame unless it is the divider's (or a pan is under way).
+    marking_ = hovered && drag_ == Drag::None &&
+               viewerPress(PointerButton::Left, wipe, io.MousePos.x, divX, false) == ViewerPress::Mark;
     // Space flips (never while typing into a field).
     if (mode == ViewMode::Flip && (hovered || ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows)) &&
         !io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Space, false)) {
