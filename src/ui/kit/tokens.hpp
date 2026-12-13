@@ -84,6 +84,7 @@ struct Metrics {
     float dialogButtonMinWidth = 88.0f; // every dialog button at least this wide, so a row of them reads as a row
     float dialogButtonPadX = 16.0f;     // a dialog button's text inset (a toolbar button keeps framePadX)
     float formLabelColumn = 96.0f;      // a dialog form's label column (labels right-aligned in it)
+    float formMinControl = 120.0f;      // ADR-2672: narrower than the column plus this, a form row puts its label above
     float framePadX = 6.0f;
     float framePadY = 3.0f;
     float itemSpacingX = 8.0f;

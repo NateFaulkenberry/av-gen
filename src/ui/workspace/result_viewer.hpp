@@ -59,17 +59,19 @@ public:
     // A project switch: forget the pair and the view.
     void reset() { state_ = {}; panes_.clear(); }
 
-    // Draws into the current window at the cursor, `size` big. `groups` are the rail's groups as drawn now; `note` is an
-    // optional line under the toolbar (why there are no review frames).
-    void draw(const std::vector<ResultGroup>& groups, ImVec2 size, const std::string& note = {});
+    // The viewer's controls, on the caller's line (ADR-2671): the mode, the A and B pickers while comparing, and the zoom
+    // button right-aligned, `reserveRight` points short of the region's right edge (room the caller keeps there).
+    void drawControls(const std::vector<ResultGroup>& groups);
+    float reserveRight = 0.0f;
+    // Draws the picture into the current window at the cursor, `size` big. `groups` are the rail's groups as drawn now.
+    void draw(const std::vector<ResultGroup>& groups, ImVec2 size);
 
 private:
-    void drawToolbar(const std::vector<ResultGroup>& groups, float width);
     void oneToOneView();
     void drawPane(ImDrawList& dl, const ViewRect& pane, const ViewRect& visible, const ResultCard* card, char role,
                   bool rightAlign);
-    void picker(const char* id, const char* label, const std::vector<ResultGroup>& groups, const std::string& current,
-                bool isA);
+    void picker(const char* id, char role, const std::vector<ResultGroup>& groups, const std::string& current,
+                float width);
 
     ViewerState state_;
     std::vector<ViewerPane> panes_;

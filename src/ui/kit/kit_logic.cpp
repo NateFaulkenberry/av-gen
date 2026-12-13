@@ -208,4 +208,52 @@ FooterPlacement footerLayout(const std::vector<ButtonRole>& roles, const std::ve
     return out;
 }
 
+
+// ---- responsive form rows (ADR-2672) --------------------------------------------------------------------------------
+
+FormRowLayout formRowLayout(float available, float column, float labelText, float want, float minControl, float spacing) {
+    FormRowLayout out;
+    available = std::max(available, 1.0f);
+    out.stacked = available < column + spacing + minControl;
+    if (out.stacked) {
+        out.labelWidth = available;
+        out.controlX = 0.0f;
+    } else {
+        out.labelWidth = column;
+        out.controlX = column + spacing;
+    }
+    const float room = std::max(available - out.controlX, 1.0f);
+    out.controlWidth = std::max(1.0f, want < 0.0f ? room : std::min(want, room));
+    out.labelClipped = labelText > out.labelWidth + 0.5f;
+    return out;
+}
+
+std::string ellipsize(std::string_view text, float maxWidth, const std::function<float(std::string_view)>& measure) {
+    if (measure(text) <= maxWidth) {
+        return std::string(text);
+    }
+    static constexpr std::string_view kDots = "...";
+    const float dots = measure(kDots);
+    std::size_t n = text.size();
+    while (n > 0) {
+        // Step back one UTF-8 character: past any continuation bytes, then the lead byte.
+        --n;
+        while (n > 0 && (static_cast<unsigned char>(text[n]) & 0xC0) == 0x80) {
+            --n;
+        }
+        if (measure(text.substr(0, n)) + dots <= maxWidth) {
+            break;
+        }
+    }
+    std::string out(text.substr(0, n));
+    while (!out.empty() && out.back() == ' ') {
+        out.pop_back();
+    }
+    return out + std::string(kDots);
+}
+
+bool fitsOnLine(float lastEnd, float spacing, float width, float lineEnd) {
+    return lastEnd + spacing + width <= lineEnd + 0.5f;
+}
+
 } // namespace avgen::ui::kit

@@ -45,6 +45,31 @@ void formLabel(std::string_view text, float column, float controlWidth = -1.0f);
 // Indents the next item to a form's control column (a hint, a checkbox, under the field above).
 void formIndent(float column);
 
+// ---- responsive rows (ADR-2672) ---------------------------------------------------------------------------------------
+// Every form row degrades the same way when its panel is dragged narrow: side by side while there is room for the label
+// column and `minControl` of control, else the label goes ABOVE the control and the control takes the full width. A
+// label wider than its space is ellipsized and named in a tooltip; a control is never wider than its room.
+//
+// A form row: the muted `text` in a `column`-wide label column (left-aligned), then the cursor where the control goes,
+// its width set (`controlWidth` < 0 fills the row). Returns true when the row is stacked.
+bool formRow(std::string_view text, float controlWidth = -1.0f, float column = -1.0f, float minControl = -1.0f);
+// A further line of the last form row (a second control, a checkbox under the first): indents to its control column
+// when the row is side by side; `controlWidth` as in formRow.
+void formNext(float controlWidth = -1.0f);
+// Puts the next item, `width` wide, on the current line when it fits before the region's right edge, else on the next
+// line (indented to the last form row's control column). Call after an item, in place of SameLine.
+void flow(float width);
+// Puts the next item, `width` wide, against the region's right edge (`reserve` points short of it) on the current line
+// when the line has room, else at the start of the next line.
+void sameLineRight(float width, float reserve = 0.0f);
+// The width of a plain button for `label`.
+[[nodiscard]] float buttonWidth(const char* label);
+// `want` points, or what is left of the line when less (never under `minimum`).
+[[nodiscard]] float fit(float want, float minimum = 40.0f);
+// One line of text cut with "..." to the room left on the line; the full text in a tooltip when it was cut. `colour` 0:
+// the text colour.
+void fitText(std::string_view text, ImU32 colour = 0);
+
 // A button in the dialog style: at least the tokens' minimum width and padded. `primary` is filled with the accent.
 bool dialogButton(const char* label, bool primary = false, const session::Gate& gate = session::Gate::ok());
 

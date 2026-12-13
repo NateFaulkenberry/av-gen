@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace avgen::ui::kit {
@@ -114,5 +115,32 @@ struct FooterPlacement {
 // neighbours. When the row does not fit, everything packs from the left and the caller's region scrolls or clips.
 [[nodiscard]] FooterPlacement footerLayout(const std::vector<ButtonRole>& roles, const std::vector<float>& natural,
                                            float available, float gap, float minWidth);
+
+
+// ---- responsive form rows (ADR-2672) --------------------------------------------------------------------------------
+
+// Where a form row's label and control go in `available` points. Side by side while the region holds the label column,
+// the spacing and at least `minControl` of control; otherwise STACKED: the label on its own line, the control under it
+// at the region's full width. The control is `want` wide (< 0: fill), never wider than its room and at least 1 pt.
+// `labelClipped`: the label's natural width (`labelText`) does not fit its space (the drawing half ellipsizes it and
+// names it in a tooltip).
+struct FormRowLayout {
+    bool stacked = false;
+    float labelWidth = 0.0f;   // the space the label has
+    float controlX = 0.0f;     // the control's left, from the row's left
+    float controlWidth = 0.0f;
+    bool labelClipped = false;
+};
+[[nodiscard]] FormRowLayout formRowLayout(float available, float column, float labelText, float want, float minControl,
+                                          float spacing);
+
+// `text` cut to fit `maxWidth` with "..." on the end, at a UTF-8 character boundary; `text` itself when it fits. Measured
+// by `measure` (the drawing half passes the font's).
+[[nodiscard]] std::string ellipsize(std::string_view text, float maxWidth,
+                                    const std::function<float(std::string_view)>& measure);
+
+// Whether an item `width` wide fits after the last item on a line that ends at `lineEnd` (screen x), the last item ending
+// at `lastEnd`, `spacing` between: the drawing half then puts it on the same line, else on the next.
+[[nodiscard]] bool fitsOnLine(float lastEnd, float spacing, float width, float lineEnd);
 
 } // namespace avgen::ui::kit

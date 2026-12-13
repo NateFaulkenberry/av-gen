@@ -112,7 +112,7 @@ TEST_CASE("No new SmallButton in a Studio surface: the allowlist only shrinks", 
     // polish pass. When a count goes DOWN, lower it here; it may never go up, and a file not listed has none.
     const std::map<std::string, int> allowed = {
         {"create_workspace.cpp", 2}, {"edit_timeline_tab.cpp", 1}, {"modulation_tab.cpp", 9},
-        {"edit_workspace.cpp", 1},   {"edit_inspector.cpp", 7},    {"notes_panel.cpp", 13},
+        {"edit_workspace.cpp", 1},   {"edit_inspector.cpp", 7},    {"notes_panel.cpp", 9},
         {"show_setup_workspace.cpp", 1}, {"inspect_workspace.cpp", 3},
         {"draft_controls.cpp", 6},   {"property_row.cpp", 1},
     };

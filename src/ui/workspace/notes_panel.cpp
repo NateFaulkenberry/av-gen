@@ -623,6 +623,14 @@ void NotesController::drawRow(const Note& n, float width) {
     (void)lineH;
 }
 
+void NotesController::beginTimeNote() {
+    NoteDraft d;
+    d.kind = "time";
+    d.source = "viewport";
+    d.time = now();
+    beginField(std::move(d), Surface::List);
+}
+
 void NotesController::drawSection(float maxHeight) {
     if (model == nullptr || model->store == nullptr || !model->store->session.projectOpen()) {
         return;
@@ -630,59 +638,74 @@ void NotesController::drawSection(float maxHeight) {
     const Palette& p = palette();
     const NotesModel& notes = model->notes();
     const std::size_t openCount = notes.openCount();
-    ImGui::AlignTextToFramePadding();
-    {
-        kit::StrongScope strong;
-        ImGui::TextUnformatted("Notes");
+    std::size_t resolved = 0;
+    for (const Note* n : notes.live()) {
+        resolved += n->status == "resolved" ? 1 : 0;
     }
+    const bool listField = field_ && field_->surface == Surface::List && !field_->script;
+    // ADR-2671: no notes, no section. The picture teaches how to make the first one; Time note is in the panel's menu.
+    if (notes.live().empty() && !listField && model->addressed().empty()) {
+        return;
+    }
+    kit::gap(kit::Gap::Group);
+    // The header: what there is, then the actions on the right, Request revision the primary one while notes are open.
+    kit::row();
+    kit::strong("Notes");
     ImGui::SameLine();
     muted(openCount == 0 ? std::string("none open") : fmt::format("{} open", openCount));
-    // The buttons, right-aligned on the header line.
-    const session::Gate gate = host.revisionGate ? host.revisionGate() : session::Gate::ok();
-    const float rightEdge = ImGui::GetWindowContentRegionMax().x;
-    ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 8.0f, rightEdge - 330.0f));
-    if (ImGui::SmallButton("Time note")) {
-        NoteDraft d;
-        d.kind = "time";
-        d.source = "viewport";
-        d.time = now();
-        beginField(std::move(d), Surface::List);
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const auto buttonW = [&](const char* label) { return ImGui::CalcTextSize(label).x + style.FramePadding.x * 2.0f; };
+    const float revisionW = std::max(kit::metrics().dialogButtonMinWidth,
+                                     ImGui::CalcTextSize("Request revision").x + kit::metrics().dialogButtonPadX * 2.0f);
+    const float resolvedW = ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize("Resolved").x;
+    float total = buttonW("Time note");
+    total += resolved > 0 ? resolvedW + style.ItemSpacing.x : 0.0f;
+    total += openCount > 0 ? revisionW + style.ItemSpacing.x : 0.0f;
+    // Right-aligned on the header's line when they fit; a narrow region wraps them (ADR-2672).
+    kit::sameLineRight(total);
+    bool firstAction = true;
+    if (resolved > 0) {
+        ImGui::Checkbox("Resolved", &showResolved_);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Show the resolved notes too");
+        }
+        firstAction = false;
+    }
+    if (!firstAction) {
+        kit::flow(buttonW("Time note"));
+    }
+    if (ImGui::Button("Time note")) {
+        beginTimeNote();
     }
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("A note on a moment of the timeline, at the playhead: type, then Enter.");
     }
-    ImGui::SameLine();
-    ImGui::Checkbox("Resolved", &showResolved_);
-    ImGui::SameLine();
-    {
-        ImGui::BeginDisabled(!gate.enabled());
-        ImGui::PushStyleColor(ImGuiCol_Button, p.accent);
-        ImGui::PushStyleColor(ImGuiCol_Text, p.ground);
-        if (ImGui::SmallButton("Request revision") && host.requestRevision) {
+    if (openCount > 0) {
+        kit::flow(revisionW);
+        const session::Gate gate = host.revisionGate ? host.revisionGate() : session::Gate::ok();
+        if (kit::dialogButton("Request revision", true, gate) && host.requestRevision) {
             host.requestRevision();
         }
-        ImGui::PopStyleColor(2);
-        ImGui::EndDisabled();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-            ImGui::SetTooltip("%s", gate.enabled() ? "Start the next iteration with the open notes in its briefing. What "
-                                                    "you typed in the message box goes with it."
-                                                  : gate.reason.c_str());
+        if (gate.enabled() && ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Start the next iteration with the open notes in its briefing. What you typed in the "
+                              "message box goes with it.");
         }
     }
     // What the last iteration addressed.
     for (const CreateModel::Addressed& a : model->addressed()) {
         ImGui::PushID(a.iteration.c_str());
+        kit::row();
         ImGui::PushStyleColor(ImGuiCol_Text, p.success);
         ImGui::TextUnformatted(fmt::format("Iteration #{} was sent {} note{}.", a.n, a.notes.size(),
                                            a.notes.size() == 1 ? "" : "s")
                                    .c_str());
         ImGui::PopStyleColor();
         ImGui::SameLine();
-        if (ImGui::SmallButton(a.notes.size() == 1 ? "Resolve it" : "Resolve them")) {
+        if (ImGui::Button(a.notes.size() == 1 ? "Resolve it" : "Resolve them")) {
             model->record(model->notes().resolveSentWith(a.iteration));
         }
         ImGui::SameLine();
-        if (ImGui::SmallButton("Keep open")) {
+        if (ImGui::Button("Keep open")) {
             model->record(model->notes().reopenSentWith(a.iteration));
         }
         ImGui::PopID();
@@ -690,22 +713,19 @@ void NotesController::drawSection(float maxHeight) {
     drawListField();
     const std::vector<const Note*> rows = shown();
     if (rows.empty()) {
-        muted(openCount == 0 && notes.all().empty()
-                  ? "Click or drag on a result in the viewer to note it, type, Enter. Then Request revision."
-                  : "Nothing to show.",
-              true);
-        ImGui::Separator();
+        if (!notes.live().empty()) {
+            muted("Every note is resolved. Tick Resolved to see them.", true);
+        }
         return;
     }
     const float width = ImGui::GetContentRegionAvail().x;
-    const float height = std::min(maxHeight, 48.0f + 66.0f * static_cast<float>(rows.size()));
+    const float height = std::min(maxHeight, 8.0f + 66.0f * static_cast<float>(rows.size()));
     if (ImGui::BeginChild("notes-list", ImVec2(0.0f, height), ImGuiChildFlags_None)) {
         for (const Note* n : rows) {
             drawRow(*n, width - 4.0f);
         }
     }
     ImGui::EndChild();
-    ImGui::Separator();
 }
 
 // ---- results ---------------------------------------------------------------------------------------------------------
@@ -783,6 +803,27 @@ void NotesController::drawViewerPane(ImDrawList& dl, const ViewerPane& pane) {
             if (const Note* n = model->notes().find(r.clicked)) {
                 beginEdit(*n, Surface::Pane);
             }
+        }
+    }
+    // ADR-2671: how to note is taught on the picture, not in a paragraph above it: while the pointer is on a result with
+    // no notes (or always, until the project has its first note), a quiet hint at the picture's foot.
+    // Once: on the pane under the pointer, or on A while nothing is hovered (a wipe or side by side has two panes).
+    const bool pointerHere = pane.hovered && pane.pane.contains(m.x, m.y);
+    if (mine.empty() && !field_ && !paneTool_.dragging() &&
+        (pointerHere || (!pane.hovered && pane.role == 'A' && model->notes().live().empty()))) {
+        const char* hint = "Click to pin a note  \xc2\xb7  drag to box one";
+        const ImVec2 sz = ImGui::CalcTextSize(hint);
+        const float padX = 8.0f;
+        const float padY = 4.0f;
+        const float w = sz.x + padX * 2.0f;
+        const float h = sz.y + padY * 2.0f;
+        if (w + 16.0f < pane.pane.w && h * 3.0f < pane.pane.h) {
+            const float x = pane.pane.x + (pane.pane.w - w) * 0.5f;
+            const float y = pane.pane.y + pane.pane.h - h * 2.0f - 14.0f; // above the facts caption
+            ImVec4 ground = ImGui::ColorConvertU32ToFloat4(palette().ground);
+            ground.w *= 0.78f;
+            dl.AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h), ImGui::ColorConvertFloat4ToU32(ground), h * 0.5f);
+            dl.AddText(ImVec2(x + padX, y + padY), palette().textMuted, hint);
         }
     }
     // The gesture: a click pins, a drag boxes. It belongs to the pane it started on, so the other pane leaves it alone.
