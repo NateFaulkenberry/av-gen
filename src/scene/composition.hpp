@@ -1181,6 +1181,9 @@ public:
     // the loader, the editor and the tests all have to agree on the derivation, and because the
     // rule must be checkable without a composition.
     [[nodiscard]] static std::string authoredLightId(const AuthoredLight& light);
+    // ADR-2681: a default light's every field (all but `name`), spelled as a scene file spells them: the defaults
+    // the API's key lookup reports for `/lights/*`.
+    [[nodiscard]] static nlohmann::json authoredLightDefaultsJson();
     // An id not already in `taken`, derived from `name` and suffixed when it collides. What the
     // editor mints for a new or a duplicated light.
     [[nodiscard]] static std::string uniqueAuthoredLightId(std::string_view name,

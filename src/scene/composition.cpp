@@ -499,7 +499,7 @@ Result<Composition::AuthoredLight> authoredLightFromJson(const json& e, std::str
     return out;
 }
 
-json authoredLightToJson(const Composition::AuthoredLight& a) {
+json authoredLightToJson(const Composition::AuthoredLight& a, bool everyField = false) {
     // `name` and `type` always, because they are the light's identity and a file that has to be
     // read by a person should say what kind of light it is even when it is the default kind.
     // Everything else only when it is not the default, so a scene round-trips to what it authored
@@ -518,33 +518,33 @@ json authoredLightToJson(const Composition::AuthoredLight& a) {
     if (!a.node.empty()) {
         e["node"] = a.node;
     }
-    if (l.role != def.role) e["role"] = lightRoleName(l.role);
-    if (l.position != def.position) e["position"] = vecToJson(l.position);
-    if (l.direction != def.direction) e["direction"] = vecToJson(l.direction);
-    if (l.up != def.up) e["up"] = vecToJson(l.up);
-    if (l.color != def.color) e["color"] = vecToJson(l.color);
-    if (l.intensity != def.intensity) e["intensity"] = l.intensity;
-    if (l.temperature != def.temperature) e["temperature"] = l.temperature;
-    if (l.tint != def.tint) e["tint"] = l.tint;
-    if (l.range != def.range) e["range"] = l.range;
-    if (l.innerConeAngle != def.innerConeAngle) e["innerCone"] = glm::degrees(l.innerConeAngle);
-    if (l.outerConeAngle != def.outerConeAngle) e["outerCone"] = glm::degrees(l.outerConeAngle);
-    if (l.width != def.width) e["width"] = l.width;
-    if (l.height != def.height) e["height"] = l.height;
-    if (l.radius != def.radius) e["radius"] = l.radius;
-    if (l.castsShadow != def.castsShadow) e["castsShadow"] = l.castsShadow;
-    if (l.contactShadow != def.contactShadow) e["contactShadow"] = l.contactShadow;
-    if (l.shadowStrength != def.shadowStrength) e["shadowStrength"] = l.shadowStrength;
-    if (l.shadowBias != def.shadowBias) e["shadowBias"] = l.shadowBias;
-    if (l.softness != def.softness) e["softness"] = l.softness;
-    if (l.volumetricStrength != def.volumetricStrength) e["volumetric"] = l.volumetricStrength;
-    if (l.volumetricShadow != def.volumetricShadow) e["volumetricShadow"] = l.volumetricShadow; // ADR-2214
-    if (l.flicker != def.flicker) e["flicker"] = l.flicker;
-    if (l.flickerRate != def.flickerRate) e["flickerRate"] = l.flickerRate;
-    if (l.angularRadius != def.angularRadius) e["angularRadius"] = glm::degrees(l.angularRadius); // ADR-2491
-    if (l.diffuseOnly != def.diffuseOnly) e["diffuseOnly"] = l.diffuseOnly;
-    if (l.specularOnly != def.specularOnly) e["specularOnly"] = l.specularOnly;
-    if (l.enabled != def.enabled) e["enabled"] = l.enabled;
+    if (everyField || l.role != def.role) e["role"] = lightRoleName(l.role);
+    if (everyField || l.position != def.position) e["position"] = vecToJson(l.position);
+    if (everyField || l.direction != def.direction) e["direction"] = vecToJson(l.direction);
+    if (everyField || l.up != def.up) e["up"] = vecToJson(l.up);
+    if (everyField || l.color != def.color) e["color"] = vecToJson(l.color);
+    if (everyField || l.intensity != def.intensity) e["intensity"] = l.intensity;
+    if (everyField || l.temperature != def.temperature) e["temperature"] = l.temperature;
+    if (everyField || l.tint != def.tint) e["tint"] = l.tint;
+    if (everyField || l.range != def.range) e["range"] = l.range;
+    if (everyField || l.innerConeAngle != def.innerConeAngle) e["innerCone"] = glm::degrees(l.innerConeAngle);
+    if (everyField || l.outerConeAngle != def.outerConeAngle) e["outerCone"] = glm::degrees(l.outerConeAngle);
+    if (everyField || l.width != def.width) e["width"] = l.width;
+    if (everyField || l.height != def.height) e["height"] = l.height;
+    if (everyField || l.radius != def.radius) e["radius"] = l.radius;
+    if (everyField || l.castsShadow != def.castsShadow) e["castsShadow"] = l.castsShadow;
+    if (everyField || l.contactShadow != def.contactShadow) e["contactShadow"] = l.contactShadow;
+    if (everyField || l.shadowStrength != def.shadowStrength) e["shadowStrength"] = l.shadowStrength;
+    if (everyField || l.shadowBias != def.shadowBias) e["shadowBias"] = l.shadowBias;
+    if (everyField || l.softness != def.softness) e["softness"] = l.softness;
+    if (everyField || l.volumetricStrength != def.volumetricStrength) e["volumetric"] = l.volumetricStrength;
+    if (everyField || l.volumetricShadow != def.volumetricShadow) e["volumetricShadow"] = l.volumetricShadow; // ADR-2214
+    if (everyField || l.flicker != def.flicker) e["flicker"] = l.flicker;
+    if (everyField || l.flickerRate != def.flickerRate) e["flickerRate"] = l.flickerRate;
+    if (everyField || l.angularRadius != def.angularRadius) e["angularRadius"] = glm::degrees(l.angularRadius); // ADR-2491
+    if (everyField || l.diffuseOnly != def.diffuseOnly) e["diffuseOnly"] = l.diffuseOnly;
+    if (everyField || l.specularOnly != def.specularOnly) e["specularOnly"] = l.specularOnly;
+    if (everyField || l.enabled != def.enabled) e["enabled"] = l.enabled;
     return e;
 }
 
@@ -16073,7 +16073,14 @@ Result<std::vector<Composition::AuthoredLight>> authoredLightsFromJson(const nlo
     return out;
 }
 
-nlohmann::json Composition::authoredLightsRestJson() const {
+nlohmann::// ADR-2681: every field of a default light, as a file would spell it, for the API's key lookup (`document.schema`).
+json Composition::authoredLightDefaultsJson() {
+    json e = authoredLightToJson(AuthoredLight{}, true);
+    e.erase("name");
+    return e;
+}
+
+json Composition::authoredLightsRestJson() const {
     nlohmann::json out = nlohmann::json::array();
     for (const AuthoredLight& a : authoredLightsRest_) {
         out.push_back(authoredLightToJson(a));

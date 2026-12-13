@@ -29,6 +29,12 @@
 //                  "hangOnLimit": "hang" | "ignoreTerm" } ] }    // after a limit, never end by itself (and
 //                                                               // with ignoreTerm, survive SIGTERM)
 //
+// ADR-2684: a call may read what an earlier call returned, as a model reads a refusal and writes the next patch. Any
+// string in a call's `arguments` (a key or a value) of the form "${<call id>:<json pointer>}" is replaced by the value
+// at that pointer in the earlier call's envelope (success, result, error: {code, message, details}): a value that is
+// the whole placeholder becomes the JSON value there, a key or a string around it gets its text. An unresolved
+// placeholder stays as written (the call then fails the way a wrong guess would).
+//
 // Subagents (ADR-2413, C2 Piece 2). `--agents <file>` is read as Claude Code reads it (refused, exit 2, when an agent's
 // `tools` is not an array or its definition lacks `mcpServers`). A turn may hand work to an agent:
 //   "delegations": [ { "id": "toolu_A", "agent": "art", "description": "...", "prompt": "...",
@@ -85,6 +91,59 @@ void onSigint(int) { gInterrupted.store(true); }
 std::string envOr(const char* name, std::string fallback = {}) {
     const char* v = std::getenv(name);
     return v != nullptr ? std::string(v) : std::move(fallback);
+}
+
+
+// ADR-2684: "${c1:/error/details/findings/0/didYouMean/0}" -> what call c1's envelope holds there.
+std::optional<json> lookupPlaceholder(const std::string& s, const std::map<std::string, json>& results) {
+    if (!s.starts_with("${") || !s.ends_with("}")) {
+        return std::nullopt;
+    }
+    const std::string body = s.substr(2, s.size() - 3);
+    const std::size_t colon = body.find(':');
+    if (colon == std::string::npos) {
+        return std::nullopt;
+    }
+    const auto it = results.find(body.substr(0, colon));
+    if (it == results.end()) {
+        return std::nullopt;
+    }
+    try {
+        const json::json_pointer p(body.substr(colon + 1));
+        if (it->second.contains(p)) {
+            return it->second.at(p);
+        }
+    } catch (const json::exception&) {
+    }
+    return std::nullopt;
+}
+
+json substitute(const json& v, const std::map<std::string, json>& results) {
+    if (v.is_string()) {
+        if (auto found = lookupPlaceholder(v.get<std::string>(), results)) {
+            return *found;
+        }
+        return v;
+    }
+    if (v.is_array()) {
+        json out = json::array();
+        for (const json& e : v) {
+            out.push_back(substitute(e, results));
+        }
+        return out;
+    }
+    if (v.is_object()) {
+        json out = json::object();
+        for (const auto& [k, e] : v.items()) {
+            std::string key = k;
+            if (auto found = lookupPlaceholder(k, results); found && found->is_string()) {
+                key = found->get<std::string>();
+            }
+            out[key] = substitute(e, results);
+        }
+        return out;
+    }
+    return v;
 }
 
 std::mutex gLogMutex;
@@ -670,6 +729,7 @@ int main(int argc, char** argv) {
 
     LineReader input{STDIN_FILENO};
     long toolUseCounter = 0;
+    std::map<std::string, json> callResults; // ADR-2684: what each main-thread call returned, by id
     for (;;) {
         auto line = input.next(200);
         if (!line) {
@@ -829,8 +889,9 @@ int main(int argc, char** argv) {
                 finalText = t;
             }
             std::vector<std::pair<std::string, json>> uses; // id, call
-            for (const json& c : calls) {
+            for (json c : calls) {
                 const std::string id = c.value("id", "toolu_" + std::to_string(++toolUseCounter));
+                c["arguments"] = substitute(c.value("arguments", json::object()), callResults); // ADR-2684
                 blocks.push_back(json{{"type", "tool_use"},
                                       {"id", id},
                                       {"name", "mcp__avgen__" + mcpName(c.value("name", ""))},
@@ -933,7 +994,8 @@ int main(int argc, char** argv) {
                     structured = r.value("structuredContent", json());
                 }
                 logLine(json{{"event", "tool_result"}, {"id", id}, {"name", c.value("name", "")}, {"isError", isError},
-                             {"content", structured}});
+                             {"arguments", c.value("arguments", json::object())}, {"content", structured}});
+                callResults[id] = structured;
                 emit(json{{"type", "user"},
                           {"message", json{{"role", "user"},
                                            {"content", json::array({json{{"type", "tool_result"},
