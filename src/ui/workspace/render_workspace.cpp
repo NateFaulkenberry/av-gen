@@ -2,6 +2,7 @@
 
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
+#include "ui/kit/layout.hpp"
 #include "ui/edit/render_edit_logic.hpp"
 #include "ui/kit/widgets.hpp"
 #include "ui/session/tool_ids.gen.hpp"
@@ -727,6 +728,7 @@ void RenderWorkspace::drawJobs() {
     }
     for (const QueuedRender& q : queue_.entries()) {
         ImGui::PushID(static_cast<int>(q.id));
+        ImGui::AlignTextToFramePadding(); // the row's text on its Remove button's baseline
         ImGui::PushStyleColor(ImGuiCol_Text, p.waiting);
         ImGui::TextUnformatted(kit::icon::kHeld);
         ImGui::PopStyleColor();
@@ -735,7 +737,7 @@ void RenderWorkspace::drawJobs() {
         ImGui::SameLine();
         muted(queue_.running() ? "queued (waits for the previous)" : "queued (press Run queue)", false);
         ImGui::SameLine();
-        if (ImGui::SmallButton("Remove")) {
+        if (ImGui::Button("Remove")) {
             queue_.remove(q.id);
             ImGui::PopID();
             break;
@@ -798,6 +800,7 @@ void RenderWorkspace::drawOutputs() {
 void RenderWorkspace::drawCard(const ResultCard& card) {
     const Palette& p = palette();
     ImGui::PushID(card.job.c_str());
+    ImGui::AlignTextToFramePadding(); // the title on its chip's line
     ImGui::TextUnformatted(card.title.c_str());
     const std::string standing = standingLabel(card);
     if (!standing.empty()) {
@@ -813,14 +816,14 @@ void RenderWorkspace::drawCard(const ResultCard& card) {
           false);
     const std::string file = revealFile(card);
     ImGui::BeginDisabled(file.empty() || !card.present);
-    if (ImGui::SmallButton("Reveal") && host.reveal) {
+    if (ImGui::Button("Show in Finder") && host.reveal) {
         host.reveal(file);
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
     const bool review = canReview(card);
     ImGui::BeginDisabled(!review);
-    if (ImGui::SmallButton("Review in Create") && host.review) {
+    if (ImGui::Button("Review in Create") && host.review) {
         host.review(reviewPairFor(cards_, card));
     }
     ImGui::EndDisabled();
@@ -828,10 +831,10 @@ void RenderWorkspace::drawCard(const ResultCard& card) {
         ImGui::SetTooltip("Review compares stills. A video, or a result whose file is gone, cannot be reviewed.");
     }
     ImGui::SameLine();
-    if (ImGui::SmallButton("Copy path") && host.copy) {
+    if (ImGui::Button("Copy Path") && host.copy) {
         host.copy(file);
     }
-    ImGui::Dummy(ImVec2(0.0f, 4.0f));
+    kit::gap(kit::Gap::Group);
     ImGui::PopID();
 }
 

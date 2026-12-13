@@ -11,6 +11,8 @@
 #include "ui/ui_logic.hpp"
 
 #include <fmt/format.h>
+#include "ui/kit/layout.hpp"
+
 #include <imgui.h>
 
 #include <algorithm>
@@ -646,19 +648,21 @@ void MidiPanel::drawAssignments(app::Engine& engine) {
     if (ImGui::Button("Reset scene mappings")) {
         ImGui::OpenPopup("Reset this scene's MIDI mappings?");
     }
-    if (ImGui::BeginPopupModal("Reset this scene's MIDI mappings?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextUnformatted("Removes your scene mappings for this scene and switches every default back on.");
-        ImGui::TextUnformatted("Project mappings and the rig stay. Undo by not saving.");
-        if (ImGui::Button("Reset")) {
+    // ADR-2663: the kit's dialog: padding, Cancel then Reset on the right, Return and Escape.
+    if (kit::beginDialog(nullptr, "", "Reset this scene's MIDI mappings?", false, 440.0f)) {
+        kit::muted("Removes your scene mappings for this scene and switches every default back on. Project mappings "
+                   "and the rig stay. Undo by not saving.",
+                   true);
+        const kit::DialogButton buttons[] = {
+            {"Cancel", kit::ButtonRole::Cancel, session::Gate::ok()},
+            {"Reset", kit::ButtonRole::Primary, session::Gate::ok()},
+        };
+        const int pressed = kit::dialogFooter(buttons);
+        if (pressed == 1) {
             control::resetSceneMidiMappings(map, hub.sceneKey());
             hub.mappingsChanged();
-            ImGui::CloseCurrentPopup();
         }
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel")) {
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndPopup();
+        kit::endDialog(nullptr, "", pressed >= 0);
     }
 
     const auto resolved = control::resolveMidiMappings(map, hub.sceneKey());

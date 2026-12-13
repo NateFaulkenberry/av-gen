@@ -2,6 +2,7 @@
 
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
+#include "ui/kit/layout.hpp"
 #include "ui/kit/widgets.hpp"
 #include "ui/session/tool_ids.gen.hpp"
 #include "ui/theme.hpp"
@@ -519,16 +520,8 @@ void PerformWorkspace::drawSheets() {
 
 void PerformWorkspace::drawGoLiveSheet() {
     const bool up = sheetWanted_ && !gate_.finished() && gate_.state() != studio::GoLiveState::Idle;
-    if (up && !ImGui::IsPopupOpen(kGoLiveSheet)) {
-        if (host.modals != nullptr && !host.modals->request(kGoLiveModal)) {
-            return;
-        }
-        ImGui::OpenPopup(kGoLiveSheet);
-    }
-    ImGui::SetNextWindowSize(ImVec2(520.0f, 0.0f), ImGuiCond_Appearing);
-    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (!ImGui::BeginPopupModal(kGoLiveSheet, nullptr,
-                                ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) {
+    // ADR-2663: the kit's dialog (padding, the button row in macOS order, Return and Escape).
+    if (!kit::beginDialog(host.modals, kGoLiveModal, kGoLiveSheet, up, 520.0f)) {
         return;
     }
     studio::GoLiveAction chosen = studio::GoLiveAction::Cancel;
@@ -546,93 +539,83 @@ void PerformWorkspace::drawGoLiveSheet() {
         ImGui::TextUnformatted(row.state == studio::GoLiveRowState::Ok ? kit::icon::kSuccess : kit::icon::kWarning);
         ImGui::PopStyleColor();
         ImGui::SameLine();
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 460.0f);
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 440.0f);
         ImGui::TextUnformatted(row.text.c_str());
         ImGui::PopTextWrapPos();
-        for (const studio::GoLiveAction a : row.actions) {
+        if (!row.actions.empty()) {
             ImGui::Indent(20.0f);
-            if (ImGui::Button(actionLabel(a))) {
-                chosen = a;
-                any = true;
-            }
-            if (a == studio::GoLiveAction::StopUndo && gate_.undoMayStallAudience() && ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("A show is already on an output: undoing changes the world and the audience may see a stall.");
+            bool first = true;
+            for (const studio::GoLiveAction a : row.actions) {
+                if (!first) {
+                    ImGui::SameLine(); // a row's actions side by side, not stacked
+                }
+                first = false;
+                if (ImGui::Button(actionLabel(a))) {
+                    chosen = a;
+                    any = true;
+                }
+                if (a == studio::GoLiveAction::StopUndo && gate_.undoMayStallAudience() && ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("A show is already on an output: undoing changes the world and the audience may see a stall.");
+                }
             }
             ImGui::Unindent(20.0f);
         }
         ImGui::PopID();
     }
+    ImGui::EndDisabled();
     if (gate_.state() == studio::GoLiveState::Refused) {
         ImGui::PushStyleColor(ImGuiCol_Text, p.error);
         ImGui::TextWrapped("%s", gate_.refusal().c_str());
         ImGui::PopStyleColor();
     }
-    ImGui::Separator();
-    ImGui::BeginDisabled(!gate_.canConfirm());
-    if (ImGui::Button("Go live")) {
-        chosen = studio::GoLiveAction::Confirm;
-        any = true;
+    const session::Gate busyGate = busy ? session::Gate{session::GateState::Disabled, "Checking...", {}} : session::Gate::ok();
+    const session::Gate confirmGate =
+        busy ? busyGate
+             : (gate_.canConfirm() ? session::Gate::ok()
+                                   : session::Gate{session::GateState::Disabled, "Resolve the blockers above first", {}});
+    const kit::DialogButton buttons[] = {
+        {"Cancel", kit::ButtonRole::Cancel, busyGate},
+        {"Go Live", kit::ButtonRole::Primary, confirmGate},
+    };
+    switch (kit::dialogFooter(buttons)) {
+    case 0: chosen = studio::GoLiveAction::Cancel; any = true; break;
+    case 1: chosen = studio::GoLiveAction::Confirm; any = true; break;
+    default: break;
     }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (ImGui::Button("Cancel")) {
-        chosen = studio::GoLiveAction::Cancel;
-        any = true;
-    }
-    ImGui::EndDisabled();
     const bool done = !up;
     if (any) {
         perform(gate_.choose(chosen));
     }
-    if (done || gate_.finished()) {
-        ImGui::CloseCurrentPopup();
-        if (host.modals != nullptr) {
-            host.modals->release(kGoLiveModal);
-        }
+    const bool close = done || gate_.finished();
+    if (close) {
         sheetWanted_ = false;
     }
-    ImGui::EndPopup();
+    kit::endDialog(host.modals, kGoLiveModal, close);
 }
 
 void PerformWorkspace::drawQuestion() {
     if (!question_) {
         return;
     }
-    if (!ImGui::IsPopupOpen(kQuestionSheet)) {
-        if (host.modals != nullptr && !host.modals->request(kQuestionModal)) {
-            return;
-        }
-        ImGui::OpenPopup(kQuestionSheet);
-    }
-    ImGui::SetNextWindowSize(ImVec2(460.0f, 0.0f), ImGuiCond_Appearing);
-    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (!ImGui::BeginPopupModal(kQuestionSheet, nullptr,
-                                ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) {
+    if (!kit::beginDialog(host.modals, kQuestionModal, kQuestionSheet, true, 460.0f)) {
         return;
     }
-    heading(question_->title);
-    muted("You moved these while the show ran. They did not mark the project unsaved.");
+    kit::title(question_->title);
+    kit::muted("You moved these while the show ran. They did not mark the project unsaved.", true);
     for (const std::string& line : question_->lines) {
         ImGui::BulletText("%s", line.c_str());
     }
-    ImGui::Spacing();
     bool close = false;
-    if (ImGui::Button("Keep these values")) {
-        keepRides();
-        close = true;
+    const kit::DialogButton buttons[] = {
+        {"Put Them Back", kit::ButtonRole::Secondary, session::Gate::ok()},
+        {"Keep These Values", kit::ButtonRole::Primary, session::Gate::ok()},
+    };
+    switch (kit::dialogFooter(buttons)) {
+    case 0: putRidesBack(); close = true; break;
+    case 1: keepRides(); close = true; break;
+    default: break;
     }
-    ImGui::SameLine();
-    if (ImGui::Button("Put them back")) {
-        putRidesBack();
-        close = true;
-    }
-    if (close) {
-        ImGui::CloseCurrentPopup();
-        if (host.modals != nullptr) {
-            host.modals->release(kQuestionModal);
-        }
-    }
-    ImGui::EndPopup();
+    kit::endDialog(host.modals, kQuestionModal, close);
 }
 
 } // namespace avgen::ui::workspace
