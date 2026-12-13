@@ -3,6 +3,7 @@
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
 #include "ui/kit/layout.hpp"
+#include "ui/kit/tokens.hpp"
 #include "ui/edit/render_edit_logic.hpp"
 #include "ui/kit/widgets.hpp"
 #include "ui/session/tool_ids.gen.hpp"
@@ -41,11 +42,13 @@ void heading(std::string_view text) {
     ImGui::TextUnformatted(text.data(), text.data() + text.size());
 }
 
-// A label in a fixed first column, then the control on the same line.
-constexpr float kLabelColumn = 84.0f;
+// A label in a fixed first column, then the control on the same line. The label sits on the controls' text baseline
+// (it comes first on the line, so ImGui would otherwise draw it 3 pt high: plan R1).
+float labelColumn() { return ImGui::GetStyle().WindowPadding.x + kit::metrics().formLabelColumn; }
 void label(const char* text) {
+    ImGui::AlignTextToFramePadding();
     muted(text, false);
-    ImGui::SameLine(kLabelColumn);
+    ImGui::SameLine(labelColumn());
 }
 
 bool beginRegion(const char* name) {
@@ -471,7 +474,7 @@ void RenderWorkspace::drawProjectRows(const ProjectRenderFacts& f) {
                               "machine back while a render goes.");
         }
     }
-    fields_.drawNote(now, kLabelColumn); // no empty label here: it would leave the next row on this line
+    fields_.drawNote(now, labelColumn()); // no empty label here: it would leave the next row on this line
 }
 
 // How this window looks at a render: the editor's, not the project's (no document patch, no history entry).
@@ -678,24 +681,25 @@ void RenderWorkspace::drawSettings() {
         }
     }
 
-    ImGui::Dummy(ImVec2(0.0f, 4.0f));
+    kit::gap(kit::Gap::Group);
     ImGui::Separator();
+    kit::gap(kit::Gap::Group);
     drawProjectRows(f);
-    ImGui::Dummy(ImVec2(0.0f, 2.0f));
+    kit::gap(kit::Gap::Group);
     drawPreviewRows();
 
-    ImGui::Dummy(ImVec2(0.0f, 6.0f));
+    kit::gap(kit::Gap::Section);
     const session::Gate gate = store_->availability.gate(session::tool::render_start);
-    if (kit::gatedButton("Render", gate)) {
+    if (kit::dialogButton("Render", true, gate)) {
         renderNow();
     }
     ImGui::SameLine();
-    if (kit::gatedButton("Add to queue", gate)) {
+    if (kit::dialogButton("Add to Queue", false, gate)) {
         addToQueue();
     }
     ImGui::SameLine();
     ImGui::BeginDisabled(queue_.empty());
-    if (ImGui::Button(queue_.running() ? "Pause queue" : fmt::format("Run queue ({})", queue_.entries().size()).c_str())) {
+    if (kit::dialogButton(queue_.running() ? "Pause Queue" : fmt::format("Run Queue ({})", queue_.entries().size()).c_str())) {
         if (queue_.running()) {
             queue_.pause();
         } else {

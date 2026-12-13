@@ -683,7 +683,7 @@ std::vector<shell::ShellBanner> projectBanners(ProjectController& c, StudioStore
         case BannerKind::Degraded:
         case BannerKind::Warnings:
             if (b.kind == BannerKind::Degraded) {
-                row.actions.push_back({"Check again", [&c] { (void)c.refreshAssets(); }});
+                row.actions.push_back({"Check Again", [&c] { (void)c.refreshAssets(); }});
             }
             row.actions.push_back({"Review", [&store] { (void)store.setWorkspace(shell::WorkspaceId::Overview); }});
             row.actions.push_back({"Dismiss", [&c] { c.dismissDegraded(); }});

@@ -122,7 +122,7 @@ void EditWorkspace::drawEffectsSection(const edit::Owner& subject, kit::Property
                 }
                 ImGui::PopID();
             }
-            if (kit::gatedButton("Add effect...", gate)) {
+            if (kit::gatedButton("Add Effect...", gate)) {
                 ImGui::OpenPopup("##addeffect");
             }
             if (ImGui::BeginPopup("##addeffect")) {
