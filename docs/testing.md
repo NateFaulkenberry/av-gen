@@ -1350,13 +1350,13 @@ tools/studio-e2e/run.sh visual --accept  # take this run's screenshots as the ba
 tools/studio-e2e/run.sh list             # every test, its category and tags
 ```
 
-Categories: startup, nav, buttons, dropdowns, menus, dialogs, overlays, inputs, layout, project, scene, assets,
-inspector, render, edge, regress, inventory. Tags: smoke, home, regress, visual, edge.
+Categories: startup, nav, menus, dialogs, overlays, dropdowns, inputs, layout, project, scene, assets, render, edge,
+regress, inventory. Tags: smoke, home, regress, visual, edge, last.
 
 - **Read `report.md`** in the output folder (default `build/release/studio-e2e/<timestamp>/`). It opens with the
   totals, then every failure: screen, component, expected, actual, the failed step, the reproduction steps, a
-  `FAIL-<id>.png` and the warn/error log lines. Then timings (outliers over budget) and the controls tested or not,
-  with the reason.
+  `FAIL-<id>.png` and the warn/error log lines. Then every test with its steps, the screens covered, and the timed
+  interactions (an OUTLIER is over its budget). `inventory/*.tsv` lists every labelled control on each screen.
 - **Exit 0 means nothing failed.** A test marked `knownDefect("<branch>")` (a fix in flight elsewhere) reports
   EXPECTED FAIL and does not fail the run. When it starts passing it reports UNEXPECTED PASS, which does fail the
   run: take the mark off.
