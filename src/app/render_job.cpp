@@ -146,6 +146,20 @@ Result<void> RenderJob::start() {
     }
     end_ = settings_.resolvedEnd(engine_->durationSeconds(), engine_->timeline().durationSeconds());
     total_ = settings_.frameCount(end_);
+    if (settings_.resume) { // ADR-2701: go on where the folder stops
+        auto first = settings_.resumeInto(output_, end_);
+        if (!first) {
+            return std::unexpected(first.error());
+        }
+        if (*first == total_) {
+            return avgen::fail("--resume: all {} frame(s) of the range are in {}; nothing to render", total_, output_.string());
+        }
+        total_ = settings_.frameCount(end_);
+        if (*first > 0) {
+            log::info("render: --resume: {} frame(s) already in {}; starting at frame {} ({:.4f}s)", *first, output_.string(),
+                      *first, settings_.startSeconds);
+        }
+    }
 
     // ADR-186: the distance reductions this render is under. Told to the *engine*, not the
     // renderer, because two of the three live in the simulation rather than in a pass -- the rig
@@ -1280,7 +1294,7 @@ Result<void> RenderJob::renderDiscarded(bool simulateOnly) {
     if (!rendered) {
         return rendered;
     }
-    wgpu::CommandBuffer commands = encoder.Finish();
+    wgpu::CommandBuffer commands = context_.finishStamped(encoder, "history frame tail"); // ADR-2700
     context_.submit(commands);
     discardedInFlight_.push_back(context_.queue().OnSubmittedWorkDone(
         wgpu::CallbackMode::WaitAnyOnly, [](wgpu::QueueWorkDoneStatus, wgpu::StringView) {}));

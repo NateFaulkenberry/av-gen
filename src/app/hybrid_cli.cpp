@@ -142,30 +142,18 @@ int runHybridCommand(const AppOptions& options, const std::filesystem::path& exe
     const std::uint64_t rangeFrames = settings.frameCount(rangeEnd);
     std::uint64_t firstFrame = 0;
     if (options.resume) {
-        if (settings.output == RenderOutput::Video) {
-            log::error("hybrid: --resume needs a png or exr sequence (a video cannot be appended to); render the frames, "
-                       "then encode them");
-            return 2;
-        }
         const std::filesystem::path dir =
             (settings.outputPath.is_absolute() ? settings.outputPath : base / settings.outputPath).lexically_normal();
-        // A frame file is published by a rename (assets::writePng / writeExr), so one that exists is whole.
-        while (firstFrame < rangeFrames && std::filesystem::exists(settings.frameFile(dir, firstFrame))) ++firstFrame;
+        auto first = settings.resumeInto(dir, rangeEnd); // ADR-2701: shared with --render
+        if (!first) {
+            log::error("hybrid: {}", first.error().message);
+            return 2;
+        }
+        firstFrame = *first;
         if (firstFrame == rangeFrames) {
             log::info("hybrid: --resume: all {} frame(s) of the range are in {}; nothing to render", rangeFrames,
                       dir.string());
             return 0;
-        }
-        if (firstFrame > 0) {
-            const FrameRange whole{settings.startSeconds, rangeEnd, settings.fps};
-            settings.startSeconds = whole.timeOf(firstFrame);
-            settings.endSeconds = rangeEnd;
-            settings.firstFrameNumber = firstFrame;
-            if (settings.frameCount(rangeEnd) != rangeFrames - firstFrame) {
-                log::error("hybrid: --resume: the rest of the range from frame {} is {} frame(s), expected {}", firstFrame,
-                           settings.frameCount(rangeEnd), rangeFrames - firstFrame);
-                return 2;
-            }
         }
         log::info("hybrid: --resume: {} of {} frame(s) already in {}; starting at frame {} ({:.4f}s)", firstFrame,
                   rangeFrames, dir.string(), firstFrame, settings.startSeconds);
@@ -235,11 +223,11 @@ int runHybridCommand(const AppOptions& options, const std::filesystem::path& exe
     const RenderProgress p = job->progress();
     if (!p.error.empty()) {
         log::error("hybrid: {}", p.error);
-        return 4;
+        return backend.context().errorCount() != 0 ? 5 : 4; // ADR-2701: 5 is "the GPU failed": a re-run can resume
     }
     if (backend.context().errorCount() != 0) {
         log::error("hybrid: {} GPU validation error(s) during the render", backend.context().errorCount());
-        return 4;
+        return 5;
     }
     log::info("hybrid: {} frame(s) written to {}, sequence hash {:016x}; tracing {:.1f}s (denoising {:.1f}s)",
               p.framesWritten, job->outputPath().string(), p.sequenceHash, tracer.progress().traceSeconds,

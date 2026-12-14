@@ -194,9 +194,10 @@ std::string usageText() {
            "                      default when the build has it and the project's pathtrace block\n"
            "                      does not say)\n"
            "  --no-pt-denoise     do not denoise (a raw --hybrid in a build with the denoiser)\n"
-           "  --resume            --hybrid to a png/exr sequence: skip the frames already in the folder and\n"
-           "                      start at the first missing one, numbered as in the whole range (a\n"
-           "                      stopped long render goes on where it stopped)\n"
+           "  --resume            --render or --hybrid to a png/exr sequence: skip the frames already in the\n"
+           "                      folder and start at the first missing one, numbered as in the whole\n"
+           "                      range (a stopped long render goes on where it stopped)\n"
+           "  --no-supervise      with a sequence render, do not re-run on a GPU failure (ADR-2701)\n"
            "  --pt-probe          report directional albedo above 1 (ADR-352); does not alter the image\n"
            "  --pt-rebuild-bvh    rebuild the whole BVH every frame of a traced range instead of only\n"
            "                      what changed (ADR-583's control arm); does not alter the image\n"
@@ -801,6 +802,8 @@ Result<AppOptions> parseArgsImpl(int argc, char** argv) {
             options.ptDenoise = true;
         } else if (arg == "--resume") {
             options.resume = true;
+        } else if (arg == "--no-supervise") {
+            options.noSupervise = true;
         } else if (arg == "--no-pt-denoise") {
             options.ptDenoise = false; // ADR-2490: a raw hybrid in a build that would denoise by default
         } else if (arg == "--pt-aovs") {
@@ -9037,6 +9040,7 @@ RenderSettings Application::renderSettingsFromOptions() const {
     // ADR-521: and the warm-up, for the same reason. See RenderSettings::particleWarmUpFrames.
     s.particleWarmUpFrames = options_.particleWarmUpFrames;
     s.preRoll = !options_.noPreRoll; // ADR-2235
+    s.resume = options_.resume;      // ADR-2701
     s.simCheckpointMb = options_.simCheckpointMb; // ADR-1119, for the same reason
     // `--tier` used to reach the interactive renderer and stop there, so `--render out --tier
     // realtime` -- the fast proof everyone wants before committing an hour to a sequence -- still

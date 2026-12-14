@@ -24,6 +24,8 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/app/transport.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/recent_files.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/render_settings.cpp"
+    # ADR-2701: re-runs a sequence render with --resume after a GPU failure; spawns a child, no GPU of its own.
+    "${CMAKE_SOURCE_DIR}/src/app/render_supervisor.cpp"
     # The frame-range driver (ADR-383): the range arithmetic, the frame loop, the hash chain and
     # the bounded writer pool, with no GPU and no renderer in any of it. On this list for the
     # reason `output_preview.cpp` is -- a sequence that is a frame short, or hashes out of order,

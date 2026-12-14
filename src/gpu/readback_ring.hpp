@@ -9,6 +9,7 @@
 // GPU with the CPU-side hashing and encoding; readTexture8()/readTextureF16() stay for tests.
 
 #include "core/error.hpp"
+#include "gpu/context.hpp"
 #include "gpu/readback.hpp"
 
 #include <webgpu/webgpu_cpp.h>
@@ -77,6 +78,7 @@ private:
         Format format = Format::Rgba8;
         std::uint64_t index = 0;
         std::uint64_t stamp = 0; // ADR-2131: the token the frame's command buffer copies in after the pixels
+        Context::LedgerClaim ledger; // ADR-2700: the tokens every earlier buffer of the frame copied into the ledger
         wgpu::Future future{};
         bool inFlight = false;
         bool mapped = false;

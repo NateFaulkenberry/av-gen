@@ -106,6 +106,9 @@ struct RenderSettings {
     // every render but a resumed one, which starts part-way into its range and keeps the range's numbering. Not
     // persisted: it describes one run, not the project.
     std::uint64_t firstFrameNumber = 0;
+    // ADR-2701: start at the first frame the output folder lacks (a png/exr sequence). `--resume`; one run's request, not
+    // the project's, so not persisted. `RenderJob::start` (and `--hybrid`, before its job) turns it into the range.
+    bool resume = false;
     std::string codec = "h264";        // video codec id (see assets/video_writer.hpp)
     std::string backend = "auto";      // "auto" | "native" | "ffmpeg"
     int quality = 80;                  // 0..100
@@ -221,6 +224,11 @@ struct RenderSettings {
     // delegate to it and are kept because every existing caller and test uses them.
     [[nodiscard]] FrameRange frameRange() const;
     [[nodiscard]] std::uint64_t frameCount(double resolvedEndSeconds) const;
+    // ADR-2701: the number of leading frames of the range (start..resolvedEnd) already in `dir` (a frame file is published by
+    // a rename, so one that exists is whole). When some are, the settings now start at the first missing frame, keep the
+    // range's numbering (`firstFrameNumber`) and `resume` is spent. Fails for a video, which cannot be appended to, and
+    // when the rest of the range does not come out at the expected count.
+    [[nodiscard]] Result<std::uint64_t> resumeInto(const std::filesystem::path& dir, double resolvedEndSeconds);
     [[nodiscard]] double resolvedEnd(double audioSeconds, double timelineSeconds) const;
     // Output file for frame `index` of a sequence.
     [[nodiscard]] std::filesystem::path frameFile(const std::filesystem::path& dir, std::uint64_t index) const;

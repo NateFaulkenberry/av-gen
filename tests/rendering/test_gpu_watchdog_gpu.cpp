@@ -152,3 +152,43 @@ TEST_CASE("a command buffer the GPU never ran fails its execution stamp", "[gpu]
     CHECK(ctx->errorCount() == 1);
     ctx->clearErrors();
 }
+
+// ADR-2700: a frame is several command buffers; a hang discards one of them (a middle one, as the Neon Dreams film showed)
+// and the frame's last buffer still runs, stamps and reads back. The ledger is the stamps of every buffer.
+TEST_CASE("the ledger names the command buffer of a frame the GPU did not run", "[gpu][adr2700]") {
+    auto ctx = makeContext();
+    wgpu::BufferDescriptor bd{};
+    bd.label = "ledger-test";
+    bd.size = gpu::Context::kLedgerClaimBytes;
+    bd.usage = wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::CopySrc;
+    const wgpu::Buffer dst = ctx->device().CreateBuffer(&bd);
+
+    const auto frame = [&](bool dropMiddle) {
+        wgpu::CommandEncoder a = ctx->device().CreateCommandEncoder();
+        wgpu::CommandBuffer first = ctx->finishStamped(a, "first");
+        wgpu::CommandEncoder b = ctx->device().CreateCommandEncoder();
+        wgpu::CommandBuffer middle = ctx->finishStamped(b, "middle");
+        wgpu::CommandEncoder c = ctx->device().CreateCommandEncoder();
+        wgpu::CommandBuffer last = ctx->finishStamped(c, "last");
+        ctx->submit(first);
+        if (!dropMiddle) {
+            ctx->submit(middle);
+        }
+        ctx->submit(last);
+        ctx->waitForQueue();
+        wgpu::CommandEncoder claimer = ctx->device().CreateCommandEncoder();
+        const gpu::Context::LedgerClaim claim = ctx->claimLedger(claimer, dst, 0);
+        wgpu::CommandBuffer commands = claimer.Finish();
+        ctx->queue().Submit(1, &commands);
+        ctx->waitForQueue();
+        auto landed = gpu::readBuffer(*ctx, dst, 0, claim.tokens.size() * gpu::Context::kExecutionStampBytes);
+        REQUIRE(landed.has_value());
+        REQUIRE(claim.tokens.size() == 3);
+        return gpu::Context::checkLedger(claim, landed->data());
+    };
+    CHECK(frame(false).empty());
+    CHECK(frame(true) == "middle");
+    CHECK(frame(false).empty()); // the next frame is its own claim: the dropped buffer's slot is not carried over
+    CHECK(ctx->verifyLedgerNow().empty());
+    CHECK(ctx->errorCount() == 0);
+}

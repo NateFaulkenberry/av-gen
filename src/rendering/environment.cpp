@@ -217,7 +217,7 @@ Result<void> EnvironmentProcessor::ensureBrdf(const EnvironmentSettings& setting
     EnvUniforms u{};
     u.sampleCount = settings.brdfSamples;
     runPass(encoder, brdfPipeline_, brdf_.view, makeBindGroup(nullptr, nullptr), u, 0);
-    wgpu::CommandBuffer commands = encoder.Finish();
+    wgpu::CommandBuffer commands = context_.finishStamped(encoder, "environment brdf");
     context_.submit(commands);
     return {};
 }
@@ -258,7 +258,7 @@ void EnvironmentProcessor::runBlocking(SkyJob& job) {
     wgpu::CommandEncoder encoder = context_.device().CreateCommandEncoder();
     for (; job.next < job.passes.size(); ++job.next) {
         if (slot >= kUniformSlots) {
-            wgpu::CommandBuffer commands = encoder.Finish();
+            wgpu::CommandBuffer commands = context_.finishStamped(encoder, "environment sky batch");
             context_.submit(commands);
             context_.waitForQueue();
             encoder = context_.device().CreateCommandEncoder();
@@ -266,7 +266,7 @@ void EnvironmentProcessor::runBlocking(SkyJob& job) {
         }
         encodePass(encoder, job.passes[job.next], slot++);
     }
-    wgpu::CommandBuffer commands = encoder.Finish();
+    wgpu::CommandBuffer commands = context_.finishStamped(encoder, "environment sky");
     context_.submit(commands);
     context_.waitForQueue();
 }
@@ -357,7 +357,7 @@ Result<IblResources> EnvironmentProcessor::process(const scene::TextureData& equ
     for (std::uint32_t mip = 0; mip < cubeMips; ++mip) {
         for (std::uint32_t face = 0; face < 6; ++face) {
             if (slot >= kUniformSlots) {
-                wgpu::CommandBuffer commands = encoder.Finish();
+                wgpu::CommandBuffer commands = context_.finishStamped(encoder, "environment cube batch");
                 context_.submit(commands);
                 context_.waitForQueue();
                 encoder = context_.device().CreateCommandEncoder();
@@ -371,7 +371,7 @@ Result<IblResources> EnvironmentProcessor::process(const scene::TextureData& equ
         }
     }
     {
-        wgpu::CommandBuffer commands = encoder.Finish();
+        wgpu::CommandBuffer commands = context_.finishStamped(encoder, "environment cube");
         context_.submit(commands);
         context_.waitForQueue();
     }
@@ -484,7 +484,7 @@ bool EnvironmentProcessor::advanceSky(SkyJob& job, double budget) {
         if (slot >= kUniformSlots) {
             // No wait: the uniform writes for the next batch are ordered after this submission on
             // the queue timeline, so the passes already submitted read the values they were given.
-            wgpu::CommandBuffer commands = encoder.Finish();
+            wgpu::CommandBuffer commands = context_.finishStamped(encoder, "environment sky batch");
             context_.submit(commands);
             encoder = context_.device().CreateCommandEncoder();
             slot = 0;
@@ -493,7 +493,7 @@ bool EnvironmentProcessor::advanceSky(SkyJob& job, double budget) {
         encodePass(encoder, job.passes[job.next], slot++);
         ++job.next;
     }
-    wgpu::CommandBuffer commands = encoder.Finish();
+    wgpu::CommandBuffer commands = context_.finishStamped(encoder, "environment sky step");
     context_.submit(commands);
     if (job.next < job.passes.size()) {
         return false;

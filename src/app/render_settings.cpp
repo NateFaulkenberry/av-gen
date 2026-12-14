@@ -202,6 +202,30 @@ Result<std::vector<std::string>> RenderSettings::aovList() const {
     return out;
 }
 
+Result<std::uint64_t> RenderSettings::resumeInto(const std::filesystem::path& dir, double rangeEnd) {
+    resume = false;
+    if (output == RenderOutput::Video) {
+        return fail("--resume needs a png or exr sequence (a video cannot be appended to); render the frames, then encode them");
+    }
+    const std::uint64_t rangeFrames = frameCount(rangeEnd);
+    std::uint64_t first = 0;
+    while (first < rangeFrames && std::filesystem::exists(frameFile(dir, first))) {
+        ++first;
+    }
+    if (first == 0 || first == rangeFrames) {
+        return first;
+    }
+    const FrameRange whole{startSeconds, rangeEnd, fps};
+    startSeconds = whole.timeOf(first);
+    endSeconds = rangeEnd;
+    firstFrameNumber += first;
+    if (frameCount(rangeEnd) != rangeFrames - first) {
+        return fail("--resume: the rest of the range from frame {} is {} frame(s), expected {}", first,
+                    frameCount(rangeEnd), rangeFrames - first);
+    }
+    return first;
+}
+
 std::filesystem::path RenderSettings::aovFile(const std::filesystem::path& dir, std::uint64_t index,
                                               std::string_view aov) const {
     // Built from the *frame* name so an AOV sorts next to the beauty frame it belongs to, whatever
