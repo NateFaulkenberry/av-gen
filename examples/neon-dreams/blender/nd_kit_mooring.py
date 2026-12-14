@@ -687,9 +687,23 @@ def deck_kit():
         for k in range(3):
             x = -8.0 + k * 8.0
             A.m("metal").box((x, sy, 0.9), (0.06, 0.06, 1.8)); lamp(A.m("lantern"), (x, sy, 1.9), 0.14, 0.75, 0.2 + 0.25 * k + (0.1 if sy > 0 else 0.0))
-    for sy in (-1, 1):                               # A-frame legs splay outward and are lost in the cloud
-        A.m("metal").beam((0, sy * 2.2, -0.9), (0, sy * 6.5, -70.0), 0.42)
-        A.m("metal").beam((0, sy * 2.6, -8.0), (0, -sy * 3.0, -22.0), 0.14)
+    # A-frame legs splay outward and are lost in the cloud. A leg's axis runs from |y| 2.2 at z -0.9 to |y| 6.5 at z -70;
+    # leg_y(z) is that axis's |y| at height z. The legs used to stop at z -0.9, 0.5 m under the slab's underside (z -0.4),
+    # and the X braces' lower ends stopped 0.3 m short of the far leg: owner, "the legs are not actually connected to
+    # the dock, and there are some gaps where wood crossings should meet the legs". Now each leg runs on up its own line
+    # into the slab (head at z -0.25: 0.15 m into the 0.4 m slab, never through the boards on top) and each X brace runs
+    # on along its own line until both ends sit on a leg's axis, buried in the leg.
+    leg_y = lambda z: 2.2 + (6.5 - 2.2) * (z + 0.9) / (-70.0 + 0.9)
+    head = -0.25
+
+    def on_leg(p, q, side):                          # where the line p -> q (y, z) crosses the axis of the leg on `side`
+        d = (q[0] - p[0]) / (q[1] - p[1]); b = (6.5 - 2.2) / (-70.0 + 0.9); a = 2.2 + 0.9 * b
+        z = (p[0] - d * p[1] - side * a) / (side * b - d)
+        return (0, p[0] + d * (z - p[1]), z)
+    for sy in (-1, 1):
+        A.m("metal").beam((0, sy * leg_y(head), head), (0, sy * 6.5, -70.0), 0.42)
+        p, q = (sy * 2.6, -8.0), (-sy * 3.0, -22.0)
+        A.m("metal").beam(on_leg(p, q, sy), on_leg(p, q, -sy), 0.14)
     for z in (-12.0, -30.0, -52.0):
         w_ = 2.2 + (-z) / 70.0 * 4.3
         A.m("metal").beam((0, -w_, z), (0, w_, z), 0.18)
