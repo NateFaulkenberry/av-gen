@@ -52,7 +52,7 @@ TEST_CASE("a render that fails another way is not run again, and one that makes 
     fs::remove_all(dir);
     fs::create_directories(dir / "frames");
     CHECK(runScript("exit 7", dir / "frames") == 7);
-    CHECK(runScript("exit 5", dir / "frames") == 5); // three exits of 5 with nothing new on disk
+    CHECK(runScript("exit 5", dir / "frames") == 5); // eight exits of 5 with nothing new on disk
     CHECK_FALSE(runScript("exit 5", dir / "frames", true).has_value()); // --no-supervise: the caller renders itself
     fs::remove_all(dir);
 }
