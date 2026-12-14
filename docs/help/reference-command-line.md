@@ -220,6 +220,11 @@ not be created.
 | `AVGEN_PIPELINE_TIMING` | log every pipeline's creation time |
 | `AVGEN_FRAME_INPUT_HASH` | a path: write one JSON line per rendered frame with a hash of every buffer the renderer uploaded, per upload site, so two renders that differ can be compared input by input; costs nothing when unset |
 | `AVGEN_SUBMIT_WAIT` | any value: wait for the queue to drain after every command-buffer submission the renderer makes (the debug arm of ADR-2640, for telling a missing dependency between two submissions from a CPU-side cause); unset, a submission is exactly `Queue::Submit` |
+| `AVGEN_NO_LEDGER` | any value: finish command buffers without the execution stamp ADR-2700 adds to each, as before it (a measurement arm; a hang that discards one buffer of a frame then goes unseen) |
+| `AVGEN_LEDGER_EAGER` | any value: after every submission wait for the queue and read that buffer's stamp at once, logging `[ledger] buffer 'X' did NOT run` with the time it ran (a diagnostic: it names the first buffer the GPU discards) |
+| `AVGEN_SUPERVISED` | set by a sequence render's supervisor for the render it starts (ADR-2701); a render that sees it does not supervise itself |
+| `AVGEN_MAX_GPU_RESTARTS` | the supervisor's limit on re-runs after a GPU failure (default 30) |
+| `AVGEN_GPU_RESTART_PAUSE` | seconds the supervisor waits before a re-run (default 15, the GPU finishes its own restart first) |
 | `AVGEN_TEXTURE_SHARING` | `off`: every asset uploads its own copy of each image it references, as before ADR-2110 (the measurement arm); by default an image file is one texture however many assets reference it |
 | `AVGEN_PIPELINE_CACHE` | `off` (or `0`): run without the persistent pipeline cache; `<dir>`: keep it there instead of `~/Library/Caches/avgen/pipeline-cache` (ADR-1811). Startup only: it never changes a frame |
 | `AVGEN_SHADOW_STATS` | log the shadow views every thirtieth frame |
