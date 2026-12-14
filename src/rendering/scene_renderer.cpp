@@ -3380,7 +3380,7 @@ void SceneRenderer::splitSubmission(wgpu::CommandEncoder& encoder, const char* e
     if (!splitSubmissions_) {
         return;
     }
-    wgpu::CommandBuffer commands = encoder.Finish();
+    wgpu::CommandBuffer commands = context_.finishStamped(encoder, endedSegment);
     // AVGEN_SEGMENT_TIMING=1: wait for each buffer and say how long the GPU took over it (the queue is empty at
     // submit, so submit-to-drain is that buffer's own time). Diagnostic only; it adds a wait per split.
     static const bool timing = std::getenv("AVGEN_SEGMENT_TIMING") != nullptr;
@@ -6518,7 +6518,7 @@ Result<wgpu::Texture> SceneRenderer::renderSubmitted(const scene::Scene& scene, 
     }
     const std::uint64_t stamp = context_.encodeExecutionStamp(encoder, executionStamp_, 0);
     auto mark = std::chrono::steady_clock::now();
-    wgpu::CommandBuffer commands = encoder.Finish();
+    wgpu::CommandBuffer commands = context_.finishStamped(encoder, "frame tail"); // ADR-2700
     stats_.cpu.finishMs = elapsed(mark);
     mark = std::chrono::steady_clock::now();
     context_.submit(commands);
@@ -6543,6 +6543,11 @@ Result<wgpu::Texture> SceneRenderer::renderSubmitted(const scene::Scene& scene, 
             context_.reportNotExecuted("renderer frame");
             return fail("the GPU did not run the frame's commands (ADR-2131): {}", context_.lastError());
         }
+    }
+    // ADR-2700: and every earlier buffer of the frame, which a hang can discard while this one runs
+    if (const std::string missing = context_.verifyLedgerNow(); !missing.empty()) {
+        context_.reportNotExecuted(fmt::format("renderer frame, buffer(s) [{}]", missing));
+        return fail("the GPU did not run all of the frame's commands (ADR-2700): {}", context_.lastError());
     }
     return texture;
 }

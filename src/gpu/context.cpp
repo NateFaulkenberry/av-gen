@@ -2,6 +2,7 @@
 
 #include "core/log.hpp"
 #include "gpu/blob_cache.hpp"
+#include "gpu/readback.hpp"
 #include "gpu/surface.hpp"
 
 #include <fmt/format.h>
@@ -9,6 +10,7 @@
 #include <sys/sysctl.h>
 
 #include <algorithm>
+#include <chrono>
 #include <array>
 #include <cstdlib>
 #include <string>
@@ -383,16 +385,128 @@ std::uint64_t Context::encodeExecutionStamp(wgpu::CommandEncoder& encoder, const
 void Context::reportNotExecuted(std::string_view what) {
     ++errorCount_;
     lastError_ = fmt::format(
-        "{}: the GPU did not run the commands (macOS aborts a command buffer that runs past its GPU watchdog, then "
-        "ignores the process's later submissions; Console shows kIOGPUCommandBufferCallbackErrorTimeout)",
+        "{}: the GPU did not run the commands (a GPU hang or a watchdog abort: macOS discards the command buffer, and "
+        "after a second one ignores the process's later submissions; Console shows kIOGPUCommandBufferCallbackErrorHang "
+        "or ...Timeout)",
         what);
     log::error("[gpu] {}", lastError_);
 }
 
+wgpu::CommandBuffer Context::finishStamped(wgpu::CommandEncoder& encoder, std::string_view label) {
+    static const bool off = std::getenv("AVGEN_NO_LEDGER") != nullptr; // the measurement arm: what the frames were before
+    if (off) {
+        return encoder.Finish();
+    }
+    std::lock_guard lock(ledgerMutex_);
+    if (ledgerNext_ >= kLedgerSlots) {
+        ++ledgerUnverified_; // never in practice: a frame is a dozen buffers and a claim empties the ledger
+        return encoder.Finish();
+    }
+    if (!ledger_) {
+        wgpu::BufferDescriptor bd{};
+        bd.label = "execution-ledger";
+        bd.size = static_cast<std::uint64_t>(kLedgerSlots) * kExecutionStampBytes;
+        bd.usage = wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::CopyDst;
+        ledger_ = device_.CreateBuffer(&bd);
+    }
+    const std::uint64_t token =
+        encodeExecutionStamp(encoder, ledger_, static_cast<std::uint64_t>(ledgerNext_) * kExecutionStampBytes);
+    ledgerTokens_.push_back(token);
+    ledgerLabels_.emplace_back(label);
+    ++ledgerNext_;
+    return encoder.Finish();
+}
+
+Context::LedgerClaim Context::claimLedger(wgpu::CommandEncoder& encoder, const wgpu::Buffer& dst,
+                                          std::uint64_t dstOffset) {
+    std::lock_guard lock(ledgerMutex_);
+    LedgerClaim claim;
+    const std::uint32_t outstanding = ledgerNext_ - ledgerClaimed_;
+    const std::uint32_t n = std::min(outstanding, kLedgerClaimMax);
+    if (n == 0) {
+        return claim;
+    }
+    // The stamps were written by earlier buffers of this queue, which run before the one this copy is in.
+    encoder.CopyBufferToBuffer(ledger_, static_cast<std::uint64_t>(ledgerClaimed_) * kExecutionStampBytes, dst, dstOffset,
+                               static_cast<std::uint64_t>(n) * kExecutionStampBytes);
+    claim.tokens.assign(ledgerTokens_.begin() + ledgerClaimed_, ledgerTokens_.begin() + ledgerClaimed_ + n);
+    claim.labels.assign(ledgerLabels_.begin() + ledgerClaimed_, ledgerLabels_.begin() + ledgerClaimed_ + n);
+    ledgerClaimed_ += n;
+    if (ledgerClaimed_ == ledgerNext_) { // all claimed: the slots are free again (queue order protects the copy above)
+        ledgerClaimed_ = ledgerNext_ = 0;
+        ledgerTokens_.clear();
+        ledgerLabels_.clear();
+    }
+    return claim;
+}
+
+std::string Context::checkLedger(const LedgerClaim& claim, const std::uint8_t* landed) {
+    std::string missing;
+    for (std::size_t i = 0; i < claim.tokens.size(); ++i) {
+        std::uint64_t value = 0;
+        std::memcpy(&value, landed + i * kExecutionStampBytes, sizeof value);
+        if (value != claim.tokens[i]) {
+            missing += (missing.empty() ? "" : ", ") + claim.labels[i];
+        }
+    }
+    return missing;
+}
+
+std::string Context::verifyLedgerNow() {
+    wgpu::BufferDescriptor bd{};
+    bd.label = "execution-ledger-check";
+    bd.size = kLedgerClaimBytes;
+    bd.usage = wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::CopyDst;
+    wgpu::Buffer scratch = device_.CreateBuffer(&bd);
+    wgpu::CommandEncoder encoder = device_.CreateCommandEncoder();
+    LedgerClaim claim = claimLedger(encoder, scratch, 0);
+    if (claim.tokens.empty()) {
+        return {};
+    }
+    wgpu::CommandBuffer commands = encoder.Finish();
+    queue_.Submit(1, &commands);
+    waitForQueue();
+    auto landed = readBuffer(*this, scratch, 0, claim.tokens.size() * kExecutionStampBytes);
+    if (!landed) {
+        return "ledger read-back failed: " + landed.error().message;
+    }
+    return checkLedger(claim, landed->data());
+}
+
 void Context::submit(wgpu::CommandBuffer& commands) {
     static const bool waitEach = std::getenv("AVGEN_SUBMIT_WAIT") != nullptr;
+    // ADR-2700, a diagnostic: wait for every buffer and read ITS stamp straight away, so the first buffer the GPU
+    // discards is named with how long it ran (a later check only sees that something did not run, and after one discard
+    // macOS ignores everything behind it).
+    static const bool eager = std::getenv("AVGEN_LEDGER_EAGER") != nullptr;
+    const auto began = std::chrono::steady_clock::now();
     queue_.Submit(1, &commands);
-    if (waitEach) {
+    if (eager) {
+        waitForQueue();
+        std::string label;
+        std::uint64_t token = 0, slot = 0;
+        {
+            std::lock_guard lock(ledgerMutex_);
+            if (!ledgerTokens_.empty() && ledgerNext_ > 0) {
+                label = ledgerLabels_.back();
+                token = ledgerTokens_.back();
+                slot = ledgerNext_ - 1;
+            }
+        }
+        if (token != 0) {
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+            auto landed = readBuffer(*this, ledger_, slot * kExecutionStampBytes, kExecutionStampBytes);
+            std::uint64_t value = 0;
+            if (landed) {
+                std::memcpy(&value, landed->data(), sizeof value);
+            }
+            if (value != token) {
+                log::error("[ledger] buffer '{}' did NOT run ({:.0f} ms from submit to drain)", label, ms);
+            } else if (ms > 400.0) {
+                log::warn("[ledger] buffer '{}' ran, {:.0f} ms from submit to drain", label, ms);
+            }
+        }
+    } else if (waitEach) {
         waitForQueue();
     }
 }

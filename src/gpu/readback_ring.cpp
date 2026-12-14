@@ -12,7 +12,8 @@ namespace avgen::gpu {
 
 namespace {
 
-constexpr std::uint64_t kStampBytes = 256; // keeps the buffer a whole number of 256-byte rows
+constexpr std::uint64_t kLedgerOffset = 256; // ADR-2700: the ledger's copy follows the frame's own stamp
+constexpr std::uint64_t kStampBytes = kLedgerOffset + Context::kLedgerClaimBytes; // a whole number of 256-byte rows
 
 std::uint32_t bytesPerPixel(ReadbackRing::Format format) {
     // Rgba8, Rg16Float, R32Float and R32Uint are all four bytes; only RGBA16Float is eight.
@@ -99,6 +100,8 @@ Result<void> ReadbackRing::record(std::size_t index, wgpu::CommandEncoder& encod
     encoder.CopyTextureToBuffer(&source, &destination, &extent);
     // ADR-2131: in the frame's own command buffer, after its passes -- the token lands only if the GPU ran them
     slot.stamp = context_.encodeExecutionStamp(encoder, slot.buffer, size);
+    // ADR-2700: and the stamps of the frame's earlier buffers, which this one runs after
+    slot.ledger = context_.claimLedger(encoder, slot.buffer, size + kLedgerOffset);
     wgpu::CommandBuffer commands = encoder.Finish();
     context_.submit(commands);
 
@@ -149,9 +152,19 @@ ReadbackRing::Frame ReadbackRing::extract(Slot& slot) {
     std::uint64_t landed = 0;
     std::memcpy(&landed, data + slot.size, sizeof landed);
     if (landed != slot.stamp) {
+        // The ledger copy is in this same buffer, so it did not run either: which earlier buffers ran is not known.
         slot.failed = true;
         slot.message = "the GPU did not run the frame's commands";
-        context_.reportNotExecuted(fmt::format("readback ring, frame {}", slot.index));
+        context_.reportNotExecuted(fmt::format("readback ring, frame {}: the frame's last buffer (of {} stamped)",
+                                               slot.index, slot.ledger.tokens.size() + 1));
+        return frame;
+    }
+    // ADR-2700: the last buffer ran; did all the others? A hang discards one and leaves the rest.
+    if (const std::string missing = Context::checkLedger(slot.ledger, data + slot.size + kLedgerOffset); !missing.empty()) {
+        slot.failed = true;
+        slot.message = "the GPU did not run all of the frame's commands";
+        context_.reportNotExecuted(fmt::format("readback ring, frame {}: buffer(s) [{}] of {} stamped", slot.index, missing,
+                                               slot.ledger.tokens.size() + 1));
         return frame;
     }
     const std::size_t pixels = static_cast<std::size_t>(slot.width) * slot.height;

@@ -355,6 +355,7 @@ struct AppOptions {
     std::optional<bool> ptAovs;
     std::optional<bool> ptProbe;
     bool ptRebuildBvh = false;
+    bool noSupervise = false;    // ADR-2701: do not re-run a sequence render after a GPU failure
     bool resume = false;         // ADR-2492: --hybrid to an image sequence starts at the first frame not on disk   // ADR-583's control arm: no BVH reuse across a traced range
     std::optional<std::filesystem::path> queue;
     std::optional<double> rangeStart, rangeEnd;

@@ -8,6 +8,7 @@
 #include "app/offline_render.hpp"
 #include "app/pathtrace_cli.hpp"
 #include "app/hybrid_cli.hpp"
+#include "app/render_supervisor.hpp"
 #include "app/reactivity_cli.hpp"
 #include "app/route_audit_cli.hpp"
 #include "app/sonic_trace_cli.hpp"
@@ -171,6 +172,13 @@ int main(int argc, char** argv) {
         return 0;
     }
     avgen::log::init(options->logLevel);
+    // ADR-2701: a sequence render re-runs itself with --resume after a GPU failure (exit 5).
+    if (const auto supervised = avgen::app::superviseSequenceRender(
+            {options->render, options->hybrid, options->project, options->renderOutput, options->queue.has_value(),
+             options->noSupervise, options->resume},
+            argc, argv)) {
+        return *supervised;
+    }
     if (options->inputMeter) {
         return avgen::app::runInputMeter(*options->inputMeter, options->inputMeterSeconds);
     }

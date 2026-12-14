@@ -680,7 +680,7 @@ void Simulation::update(wgpu::CommandEncoder& encoder, const scene::Scene& scene
             any = true;
         }
         if (any) {
-            wgpu::CommandBuffer commands = pre.Finish();
+            wgpu::CommandBuffer commands = im.context.finishStamped(pre, "simulation pre");
             im.context.submit(commands);
         }
     }
@@ -880,7 +880,7 @@ void Simulation::update(wgpu::CommandEncoder& encoder, const scene::Scene& scene
             gpu::writeBuffer(queue, im.stepBlocks, 0, im.blockStaging.data(), static_cast<std::size_t>(chunk) * kStepBlockStride);
             wgpu::CommandEncoder ahead = im.context.device().CreateCommandEncoder();
             encodeSteps(ahead, w, chunk, first, "simulate-catch-up", nullptr);
-            wgpu::CommandBuffer commands = ahead.Finish();
+            wgpu::CommandBuffer commands = im.context.finishStamped(ahead, "simulation catch-up");
             im.context.submit(commands);
             // Wait for each chunk before queueing the next. Measured: a fresh `--render` of the Mycelium
             // regression scene at 32 s queued ~6 s of catch-up GPU work in eight chunks with no sync, and

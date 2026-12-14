@@ -12,8 +12,10 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace avgen::gpu {
 
@@ -104,6 +106,27 @@ public:
     static constexpr std::uint64_t kExecutionStampBytes = 8;
     [[nodiscard]] bool deviceLost() const { return deviceLost_; }
 
+    // ---- ADR-2700: the ledger -- did EVERY command buffer of the frame run? ----
+    // The stamp above proves the buffer it ends. A frame is several buffers (ADR-2445), and a GPU hang
+    // (kIOGPUCommandBufferCallbackErrorHang, a GPU restart) discards the one that was running -- often a middle one -- while
+    // the frame's last buffer still runs, stamps and reads back: a half-drawn frame written with no error.
+    // `finishStamped` is `encoder.Finish()` with a stamp as the buffer's last command, recorded in the ledger under
+    // `label`. `claimLedger` is called once, when the frame's final buffer is encoded: it copies every stamp recorded since
+    // the last claim into `dst` at `dstOffset` (at most kLedgerClaimMax, 8 bytes each) and returns what to expect there.
+    // `checkLedger` compares the copies; a mismatch names the buffer and is `reportNotExecuted`.
+    struct LedgerClaim {
+        std::vector<std::uint64_t> tokens;
+        std::vector<std::string> labels;
+    };
+    static constexpr std::uint32_t kLedgerClaimMax = 256;
+    static constexpr std::uint64_t kLedgerClaimBytes = kLedgerClaimMax * kExecutionStampBytes;
+    [[nodiscard]] wgpu::CommandBuffer finishStamped(wgpu::CommandEncoder& encoder, std::string_view label);
+    [[nodiscard]] LedgerClaim claimLedger(wgpu::CommandEncoder& encoder, const wgpu::Buffer& dst, std::uint64_t dstOffset);
+    // The first buffer that did not run, or empty. `landed` holds what was read back at the claim's offset.
+    [[nodiscard]] static std::string checkLedger(const LedgerClaim& claim, const std::uint8_t* landed);
+    // Claims and reads back everything outstanding now (waits for the queue). The one-frame paths use it.
+    [[nodiscard]] std::string verifyLedgerNow();
+
     static std::string toString(wgpu::StringView view);
 
     // ADR-1811: the persistent blob cache, or nullptr when none was asked for (or it could not be opened).
@@ -127,6 +150,15 @@ private:
     // ADR-2131: the stamps' source, a ring of 8-byte slots so an encoder still unsubmitted keeps its own token
     wgpu::Buffer stampSource_;
     std::uint64_t nextStamp_ = 0;
+    // ADR-2700: the ledger's slots, one per buffer since the last claim
+    static constexpr std::uint32_t kLedgerSlots = 4096;
+    wgpu::Buffer ledger_;
+    std::mutex ledgerMutex_;
+    std::uint32_t ledgerClaimed_ = 0; // slots [ledgerClaimed_, ledgerNext_) are recorded and not yet claimed
+    std::uint32_t ledgerNext_ = 0;
+    std::vector<std::uint64_t> ledgerTokens_;
+    std::vector<std::string> ledgerLabels_;
+    std::uint64_t ledgerUnverified_ = 0; // buffers submitted with no room in the ledger
 };
 
 } // namespace avgen::gpu

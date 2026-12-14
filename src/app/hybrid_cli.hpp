@@ -20,7 +20,8 @@ namespace avgen::app {
 
 struct AppOptions;
 
-// Exit codes: 0 written; 2 no project, an unreadable project or an invalid request; 4 the render failed; 3 the GPU
+// Exit codes: 0 written; 2 no project, an unreadable project or an invalid request; 4 the render failed; 5 the render
+// failed because the GPU did not run its commands (ADR-2701: `--resume` goes on from the first missing frame); 3 the GPU
 // lock was not acquired within AVGEN_GPU_LOCK_TIMEOUT seconds.
 int runHybridCommand(const AppOptions& options, const std::filesystem::path& executable);
 
