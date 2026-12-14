@@ -57,6 +57,7 @@ std::optional<int> superviseSequenceRender(const SupervisedRun& options, int arg
     const bool alreadyResuming = options.resume;
     int restarts = 0;
     int idle = 0;
+    constexpr int kMaxIdle = 8;
     for (int attempt = 0;; ++attempt) {
         std::vector<std::string> args(argv, argv + argc);
         if (attempt > 0 && !alreadyResuming) {
@@ -90,11 +91,12 @@ std::optional<int> superviseSequenceRender(const SupervisedRun& options, int arg
         idle = after > before ? 0 : idle + 1;
         log::warn("supervisor: the GPU failed during the render (exit {}); {} file(s) in {} (+{}); restart {} of {}", code,
                   after, dir.string(), after > before ? after - before : 0, restarts, maxRestarts);
-        if (restarts > maxRestarts || idle >= 3) {
-            log::error("supervisor: giving up ({})", idle >= 3 ? "three restarts in a row wrote no new frame" : "restart limit");
+        if (restarts > maxRestarts || idle >= kMaxIdle) {
+            log::error("supervisor: giving up ({})", idle >= kMaxIdle ? "eight restarts in a row wrote no new frame" : "restart limit");
             return code;
         }
-        std::this_thread::sleep_for(std::chrono::seconds(pauseSeconds));
+        // A restart that wrote nothing failed in the history replay; the longer the run of them, the longer the GPU rests.
+        std::this_thread::sleep_for(std::chrono::seconds(pauseSeconds * (1 + idle)));
     }
 }
 

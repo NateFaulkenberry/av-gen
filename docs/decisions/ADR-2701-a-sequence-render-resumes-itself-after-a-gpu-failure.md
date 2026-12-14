@@ -23,7 +23,8 @@ discard macOS ignores the process's later submissions (kIOGPUCommandBufferCallba
    (`app/render_supervisor.cpp`): the process that was started touches no GPU and takes no lock; it spawns itself with
    `AVGEN_SUPERVISED=1` as the render. A child that exits 5 (the GPU did not run the frame's commands; `--hybrid` now
    returns 5 as well, it returned 4) is started again with `--resume` after `AVGEN_GPU_RESTART_PAUSE` seconds (15, the GPU's
-   own restart finishes first). Any other exit code is returned as is. It gives up after three restarts that wrote no new
+   own restart finishes first). Any other exit code is returned as is. Each restart that wrote no new frame (the history replay itself was hit) doubles, triples, ... the pause. It gives up after
+   eight restarts in a row that wrote no new
    frame, or `AVGEN_MAX_GPU_RESTARTS` (30). It logs every restart. `--no-supervise` renders in the one process as before; a
    video render is not supervised.
 3. The lock: under `tools/gpu-lock.sh` the wrapper holds it for the supervisor and its children (children see the ancestor
