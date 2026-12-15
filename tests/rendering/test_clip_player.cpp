@@ -6,7 +6,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
+#include <vector>
 #include <cmath>
 #include <filesystem>
 #include <thread>
@@ -121,5 +123,56 @@ TEST_CASE("Clip player: playing to the end stops on the last frame", "[video][cl
     }));
     CHECK(player.shownFrame() == 11);
     CHECK(testing::isClipColour(sink->centre.data(), 11));
+    std::filesystem::remove(file);
+}
+
+TEST_CASE("Clip player: a 1080p clip plays at its frame rate without dropping frames it can show", "[video][clip-player][clip-perf]") {
+    const auto file = scratch("perf1080").replace_extension(".mp4");
+    constexpr std::size_t kFrames = 90;
+    REQUIRE(testing::writeClip(file, 1920, 1080, kFrames, 30.0));
+    struct TimedSink final : ui::kit::TextureSink {
+        std::uint64_t create(std::uint32_t, std::uint32_t) override { return 5; }
+        void write(std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, const std::uint8_t*) override {
+            times.push_back(std::chrono::steady_clock::now());
+        }
+        std::vector<std::chrono::steady_clock::time_point> times;
+    };
+    TimedSink* sink = nullptr;
+    ui::kit::ClipPlayer player(file, [&sink] {
+        auto s = std::make_unique<TimedSink>();
+        sink = s.get();
+        return std::unique_ptr<ui::kit::TextureSink>(std::move(s));
+    });
+    using Clock = std::chrono::steady_clock;
+    const auto t0 = Clock::now();
+    const auto seconds = [&] { return std::chrono::duration<double>(Clock::now() - t0).count(); };
+    // Open and show frame 0.
+    while (!player.settled() && seconds() < 10.0) {
+        player.pump(seconds());
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    REQUIRE(player.settled());
+    // Play for two seconds of the real clock at 60 Hz pumps (a monitor's rhythm).
+    player.play();
+    const auto playStart = Clock::now();
+    const std::size_t before = sink->times.size();
+    while (player.playing() && seconds() < 12.0) {
+        player.pump(seconds());
+        std::this_thread::sleep_for(std::chrono::milliseconds(16));
+    }
+    const double played = std::chrono::duration<double>(Clock::now() - playStart).count();
+    const std::size_t shown = sink->times.size() - before;
+    double worstGap = 0.0;
+    for (std::size_t i = before + 1; i < sink->times.size(); ++i) {
+        worstGap = std::max(worstGap, std::chrono::duration<double>(sink->times[i] - sink->times[i - 1]).count());
+    }
+    INFO("1080p, " << kFrames << " frames at 30 fps: played in " << played << " s, " << shown
+                   << " frames shown, worst gap between uploads " << worstGap * 1000.0 << " ms");
+    WARN("clip-perf: played " << played << " s for " << kFrames / 30.0 << " s of clip; " << shown << " of " << kFrames - 1
+                              << " frames shown; worst gap " << worstGap * 1000.0 << " ms");
+    CHECK(player.shownFrame() == kFrames - 1);                    // it reached the end
+    CHECK(played < kFrames / 30.0 + 0.5);                         // never slower than the clip's own length
+    CHECK(shown >= (kFrames - 1) * 9 / 10);                       // at least nine frames in ten were shown
+    CHECK(worstGap < 0.12);                                       // no pause longer than about three and a half frames
     std::filesystem::remove(file);
 }
