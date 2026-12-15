@@ -6680,7 +6680,9 @@ namespace {
         y = event.motion.y;
         return true;
     case SDL_EVENT_MOUSE_WHEEL:
-        SDL_GetMouseState(&x, &y);
+        // The wheel event carries the pointer position it happened at (an injected event's, in the E2E suite).
+        x = event.wheel.mouse_x;
+        y = event.wheel.mouse_y;
         return true;
     default:
         return false; // keys and everything else: not a pointer event, so not the canvas's to claim

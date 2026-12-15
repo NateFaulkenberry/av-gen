@@ -179,8 +179,9 @@ void InspectWorkspace::buildLayout(ImGuiID dockspace) {
     ImGui::DockBuilderDockWindow(kOutlineWindow, left);
     ImGui::DockBuilderDockWindow(kInspectorWindow, right);
     ImGui::DockBuilderDockWindow(kCanvasWindowName, centre);
-    ImGui::DockBuilderDockWindow(kAssetsWindow, bottom);
+    // The tab docked last is the one that comes to the front, so Assets is docked after Stems.
     ImGui::DockBuilderDockWindow(kStemsWindow, bottom);
+    ImGui::DockBuilderDockWindow(kAssetsWindow, bottom);
     // The tab group opens on Assets (a fresh layout and a reset); a tab the person chose later is saved with the layout
     // and wins, because this runs only when the layout is built.
     if (ImGuiDockNode* group = ImGui::DockBuilderGetNode(bottom); group != nullptr) {
@@ -343,7 +344,7 @@ bool InspectWorkspace::drawViewportOverlay(const CanvasRect& image) {
     bool* clean = host.cleanView ? host.cleanView() : nullptr;
     if (clean != nullptr) {
         ImGui::PushStyleColor(ImGuiCol_Button, *clean ? palette().selected : palette().raised);
-        if (ImGui::Button("Clean view  H")) {
+        if (ImGui::Button("Clean  H")) {
             *clean = !*clean;
         }
         ImGui::PopStyleColor();
@@ -356,8 +357,7 @@ bool InspectWorkspace::drawViewportOverlay(const CanvasRect& image) {
     // The movement keys, one line along the bottom edge; the x puts it away (the Keys button brings it back).
     bool onTip = false;
     if (tipShown_) {
-        const char* text = "Arrows move  \xc2\xb7  Q/E down/up  \xc2\xb7  Shift faster, Alt slower  \xc2\xb7  Right-drag look  \xc2\xb7  "
-                           "Scroll zoom  \xc2\xb7  F frame, Shift+F all  \xc2\xb7  H clean view";
+        const char* text = "Arrows move  \xc2\xb7  Q/E down/up  \xc2\xb7  Shift/Alt speed  \xc2\xb7  Right-drag look  \xc2\xb7  Scroll zoom  \xc2\xb7  F frame  \xc2\xb7  H clean";
         const ImVec2 size = ImGui::CalcTextSize(text);
         const float pad = 6.0f;
         const ImVec2 a(image.x + 8.0f, image.y + image.height - size.y - pad * 2.0f - 8.0f);
