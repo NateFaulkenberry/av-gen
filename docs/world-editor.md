@@ -160,6 +160,28 @@ mouse until you release, even if the cursor crosses a panel — otherwise an orb
 In **Place** mode the left button paints instead, and while the pointer is over a gizmo handle it
 drags that handle. The other buttons are always the camera's, so you can look around in any mode.
 
+### The Inspect workspace's viewport
+
+Inspect looks at the project through a free viewpoint of its own: it never follows the project's shot camera
+(an orbiting shot does not turn the Inspect view), and a project always opens on it. To see what a shot camera
+sees, select the camera in the outline and press **Look through it**; **Escape**, or starting to fly or drag,
+returns to the free viewpoint at the camera's pose.
+
+| Input | What it does |
+|---|---|
+| **Up / Down** | Fly forward / back (only while the pointer is over the viewport, or it has focus) |
+| **Left / Right** | Fly left / right |
+| **E / Q** | Fly up / down |
+| **Shift** / **Alt** held | Faster / slower |
+| **Right drag** | Look around |
+| **Middle drag**, **Alt + left drag** | Pan / orbit |
+| **Scroll** (or two-finger swipe) over the viewport | Dolly in and out; panels and lists keep their own scrolling |
+| **Click** an object (viewport or outline) | Select it and glide the camera to frame it |
+| **F** / **Shift + F** | Frame the selection / frame everything |
+| **H** | Clean view: no names, icons, outlines or highlights, and clicks do not select |
+
+The arrow keys only fly the camera over the viewport; in lists and text fields they keep their normal job.
+
 Panning is scaled by distance, so a drag moves the same amount of *picture* whether you are two
 metres from your subject or two hundred.
 

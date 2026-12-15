@@ -78,6 +78,16 @@ The ones that act on a selection do nothing, and stay available to everything el
 
 See [The world editor](help://gaps/world-editor).
 
+## Inspect (the viewport)
+
+| Keys | Does |
+|---|---|
+| `↑` `↓` `←` `→` | fly forward, back, left, right (over the viewport only) |
+| `Q`, `E` | fly down, up |
+| `Shift`, `Alt` held | faster, slower |
+| `H` | clean view: no names, icons or highlights, and clicks do not select |
+| `Escape` | leave "Look through" a camera |
+
 ## Sequencer
 
 **No keyboard shortcuts.** Every interaction is a mouse gesture on the strip or a control in the inspector. See
