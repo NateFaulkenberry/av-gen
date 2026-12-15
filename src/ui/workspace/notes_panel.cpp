@@ -550,7 +550,7 @@ void NotesController::drawRow(const Note& n, float width) {
     // Actions.
     ImGui::SetCursorScreenPos(ImVec2(textX, ImGui::GetCursorScreenPos().y + 2.0f));
     if (n.outputFrame) {
-        if (ImGui::SmallButton("Go to frame") && host.seekClip) {
+        if (ImGui::Button("Go to frame") && host.seekClip) {
             host.seekClip(n.outputJob, static_cast<std::uint64_t>(std::max<std::int64_t>(0, *n.outputFrame)));
             selected_ = n.id;
         }
