@@ -221,6 +221,8 @@ not be created.
 | `AVGEN_FRAME_INPUT_HASH` | a path: write one JSON line per rendered frame with a hash of every buffer the renderer uploaded, per upload site, so two renders that differ can be compared input by input; costs nothing when unset |
 | `AVGEN_SUBMIT_WAIT` | any value: wait for the queue to drain after every command-buffer submission the renderer makes (the debug arm of ADR-2640, for telling a missing dependency between two submissions from a CPU-side cause); unset, a submission is exactly `Queue::Submit` |
 | `AVGEN_NO_LEDGER` | any value: finish command buffers without the execution stamp ADR-2700 adds to each, as before it (a measurement arm; a hang that discards one buffer of a frame then goes unseen) |
+| `AVGEN_CLOUD_BAND_UNITS` | a number: the offline cloud march's band budget, in march units, in place of the tier's 2^27 (a measurement arm, ADR-2710) |
+| `AVGEN_NO_BAND_TARGET` | any value: the offline cloud march is cut by the work budget alone and the pipeline warm-up is not split, as before ADR-2710 (a measurement arm; the render is then exposed to the GPU hangs it removes) |
 | `AVGEN_LEDGER_EAGER` | any value: after every submission wait for the queue and read that buffer's stamp at once, logging `[ledger] buffer 'X' did NOT run` with the time it ran (a diagnostic: it names the first buffer the GPU discards) |
 | `AVGEN_SUPERVISED` | set by a sequence render's supervisor for the render it starts (ADR-2701); a render that sees it does not supervise itself |
 | `AVGEN_MAX_GPU_RESTARTS` | the supervisor's limit on re-runs after a GPU failure (default 30) |

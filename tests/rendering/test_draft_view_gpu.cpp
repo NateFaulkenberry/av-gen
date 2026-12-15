@@ -983,6 +983,42 @@ TEST_CASE("A frame split across command buffers is the frame a single buffer dra
     CHECK(ctx->errorCount() == 0);
 }
 
+TEST_CASE("a march cut to a time is the march cut to a budget (ADR-2710)", "[gpu][renderer][clouds][adr2710]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    constexpr std::uint32_t W = 192, H = 108;
+    const scene::Scene s = cloudScene();
+    FrameTime t{};
+    t.renderTime = 1.0;
+    t.frameIndex = 30;
+    rendering::SceneRenderer budget(*ctx, shaders);
+    REQUIRE(budget.init().has_value());
+    budget.setSplitSubmissions(true);
+    budget.clouds().setMarchBandTargetMs(0.0); // the budget alone
+    rendering::SceneRenderer timed(*ctx, shaders);
+    REQUIRE(timed.init().has_value());
+    timed.setSplitSubmissions(true);
+    CHECK(timed.clouds().marchBandMs() == 0.0);
+    auto a = budget.renderToImage(s, t, W, H);
+    auto b = timed.renderToImage(s, t, W, H);
+    REQUIRE(a.has_value());
+    REQUIRE(b.has_value());
+    CHECK(gpu::hashImage(*b) == gpu::hashImage(*a));
+    CHECK(timed.clouds().lastMarchBands() >= budget.clouds().lastMarchBands());
+    CHECK(timed.clouds().marchBandMs() > 0.0); // a band was timed
+    // a target no band can meet cuts the next frame to as many bands as the march has rows, and the picture is the same
+    timed.clouds().setMarchBandTargetMs(1.0e-6);
+    t.renderTime += 1.0 / 30.0;
+    ++t.frameIndex;
+    auto a2 = budget.renderToImage(s, t, W, H);
+    auto b2 = timed.renderToImage(s, t, W, H);
+    REQUIRE(a2.has_value());
+    REQUIRE(b2.has_value());
+    CHECK(timed.clouds().lastMarchBands() == H / 2);
+    CHECK(gpu::hashImage(*b2) == gpu::hashImage(*a2));
+    CHECK(ctx->errorCount() == 0);
+}
+
 TEST_CASE("an offline march is cut finer than a live one (ADR-2445)", "[renderer][clouds][adr2445]") {
     using rendering::cloudMarchBands;
     // a 960x540 march of 128 steps and 6 taps (a cold or pre-roll frame): one band at the default budget, four at the
