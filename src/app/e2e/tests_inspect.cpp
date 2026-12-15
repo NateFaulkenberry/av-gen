@@ -186,7 +186,11 @@ StepResult goInspect(Driver& d) { return goToWorkspace(d, "Inspect", "inspect");
 // Steps that leave one scene note made with the Note tool on an object the camera was framed on: the object's row in
 // vars["row"], the note's id in vars["noteId"].
 T& withSceneNote(T& t) {
-    t.step("an object row", pickFramableRow)
+    t.step("no notes from an earlier case, the Note tool off", [](Driver& d) {
+            d.clearNotes();
+            return StepResult::done();
+        })
+        .step("an object row", pickFramableRow)
         .step("click it", [](Driver& d) { return d.click(byId(kOutline, d.vars["row"])); })
         .frames("the camera arrives", 60)
         .step("point at the picture", [](Driver& d) {
@@ -812,6 +816,10 @@ void addInspectTests(std::vector<TestDef>& out) {
                 }
                 return std::nullopt;
             })
+            .cleanup("notes cleared", [](Driver& d) {
+                d.clearNotes();
+                return StepResult::done();
+            })
             .take());
 
     out.push_back(
@@ -846,6 +854,10 @@ void addInspectTests(std::vector<TestDef>& out) {
                 return std::nullopt;
             })
             .check("the camera framed its object", [](Driver& d) { return framedOn(d, d.newestSceneNote().node); })
+            .cleanup("notes cleared", [](Driver& d) {
+                d.clearNotes();
+                return StepResult::done();
+            })
             .take());
 
     out.push_back(
@@ -876,6 +888,10 @@ void addInspectTests(std::vector<TestDef>& out) {
                         p.target[2], n.world[0], n.world[1], n.world[2]);
                 }
                 return std::nullopt;
+            })
+            .cleanup("notes cleared", [](Driver& d) {
+                d.clearNotes();
+                return StepResult::done();
             })
             .take());
 
@@ -913,6 +929,7 @@ void addInspectTests(std::vector<TestDef>& out) {
             })
             .cleanup("clean view off", [](Driver& d) {
                 d.setCleanView(false);
+                d.clearNotes();
                 return StepResult::done();
             })
             .take());
