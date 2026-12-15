@@ -110,6 +110,7 @@ public:
     // `update` keeps the model's reads current while Edit is the workspace too.
     void syncOutlineSelection(); // a selection made elsewhere is revealed in the outline
     void drawOutlinePanel() { drawOutline(); }
+    bool hostedInEdit = false; // set by the Edit workspace while it draws this toolbar over its own canvas
     bool drawViewportOverlay(const CanvasRect& image); // true while the pointer is on the toolbar or a note
     void noteVisible(const Visible& v) { visible_ = v; }
     // The bottom tab the outline asked for (its "Audio stems" row), once.
@@ -131,6 +132,7 @@ public:
 private:
     void buildLayout(ImGuiID dockspace);
     void keepViewportInCentre();
+    int assetsFrontFrames_ = 0; // frames left in which Assets is asked to be the front tab after a layout build
     void drawOutline();
     void drawOutlineRows();
     void drawRigMenu(const scene::CameraRig& rig);

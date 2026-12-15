@@ -269,7 +269,12 @@ void EditWorkspace::draw(ImGuiID dockspace, bool rebuildLayout) {
     // The canvas first, so the world is submitted whatever a panel does afterwards. The gizmo is the world editor's: Edit
     // is the workspace where it is not read-only.
     if (host.drawCanvas) {
-        host.drawCanvas([this](const CanvasRect& image) { return inspect_->drawViewportOverlay(image); });
+        host.drawCanvas([this](const CanvasRect& image) {
+            inspect_->hostedInEdit = true;
+            const bool over = inspect_->drawViewportOverlay(image);
+            inspect_->hostedInEdit = false;
+            return over;
+        });
     }
     bool shown = false;
     if (beginRegion(kOutlineWindow, &shown)) {
