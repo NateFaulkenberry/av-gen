@@ -266,15 +266,18 @@ void addInspectTests(std::vector<TestDef>& out) {
                       return d.clickAt((*at)[0], (*at)[1]);
                   })
             .frames("the pick, then the glide", 80)
-            .check("it is selected",
+            .check("something under the click is selected",
                    [](Driver& d) -> std::optional<std::string> {
-                       const std::string name = nodeOfRow(d.vars["row"]);
-                       if (!d.store().workspace.project.selection.contains(name)) {
-                           return fmt::format("clicking \"{}\" in the viewport did not select it", name);
+                       // The click lands on whatever is nearest the camera at that pixel (a label may sit in front of
+                       // its frame), so the test asks for a selection, not for one particular node.
+                       const auto& ref = d.store().workspace.project.selection.primaryRef();
+                       if (ref.kind != ui::SelectionRef::Kind::Node || ref.name.empty()) {
+                           return std::string("a click on an object in the viewport selected nothing");
                        }
+                       d.vars["picked"] = ref.name;
                        return std::nullopt;
                    })
-            .check("the camera framed it", [](Driver& d) { return framedOn(d, nodeOfRow(d.vars["row"])); })
+            .check("the camera framed it", [](Driver& d) { return framedOn(d, d.vars["picked"]); })
             .take());
 
     out.push_back(
@@ -500,6 +503,14 @@ void addInspectTests(std::vector<TestDef>& out) {
                 return StepResult::done();
             })
             .frames("settle", 30)
+            .check("the project opens on the free viewpoint", [](Driver& d) -> std::optional<std::string> {
+                if (d.viewportMode() != "editor") {
+                    return fmt::format("after a project opened the viewport is on the \"{}\" view, which follows the "
+                                       "project's shot camera, not Inspect's own free camera",
+                                       d.viewportMode());
+                }
+                return std::nullopt;
+            })
             .step("note the viewport", [](Driver& d) {
                 const auto p = d.viewportPose();
                 for (int i = 0; i < 3; ++i) {
