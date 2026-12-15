@@ -532,6 +532,18 @@ TEST_CASE("The MCP client: a cancel kills the server's whole process group, the 
     std::thread runner([&] {
         r = lane.call("blender.run", json{{"code", "blender 30000 " + pids.string() + "\n"}}, [&] { return stop.load(); });
     });
+    // A REQUIRE below that fails must unwind through a joined thread: a joinable std::thread in a destructor is
+    // std::terminate, which turned one failed assertion into a SIGABRT that took the shard's other cases with it.
+    const struct Joined {
+        std::atomic<bool>& stop;
+        std::thread& t;
+        ~Joined() {
+            stop.store(true);
+            if (t.joinable()) {
+                t.join();
+            }
+        }
+    } joined{stop, runner};
     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds{20};
     while (!fs::exists(pids) && std::chrono::steady_clock::now() < until) {
         std::this_thread::sleep_for(std::chrono::milliseconds{10});
