@@ -251,6 +251,32 @@ void registerSessionTools(ai::ToolRegistry& registry) {
                                       : session->transactionStatus(args.value("id", std::string{}));
         });
 
+    add(registry, "project.changes", "What this request changed that stays",
+        "What the current request has changed so far that STAYS in the project after it ends: each parameter whose value "
+        "differs from the start of the request (with its value before and after), routes and nodes added, removed or "
+        "changed, and the timeline, presets or sequence when they differ -- measured from the project, not from what "
+        "calls reported. Files a render wrote are not state and are not listed. Call it before your closing reply when "
+        "you changed anything, and say what it lists: what changed, that it stays after any render, and how to undo it "
+        "(undoing the request puts it all back; you can also set it back). Empty when nothing was changed.",
+        schema::object({}), sessionAnnotations(true),
+        schema::object({{"count", schema::integer("How many changes")},
+                        {"changes", schema::array(schema::object({{"kind", schema::string("parameter, route, node, "
+                                                                                          "timeline, presets or sequence")},
+                                                                    {"target", schema::string("The path or name")},
+                                                                    {"before", anything("The value before the request, "
+                                                                                        "for a parameter")},
+                                                                    {"after", anything("The value now, for a parameter")},
+                                                                    {"text", schema::string("One line to say it by: "
+                                                                                            "\"camera/orbitSpeed 0 -> "
+                                                                                            "0.3142\"")}},
+                                                                   {"kind", "target", "text"}),
+                                                  "Each change")}},
+                       {"count", "changes"}),
+        [](const json&, ai::ToolContext& ctx) -> ai::ToolResult {
+            Session* session = ctx.session();
+            return session == nullptr ? noSession("project.changes") : session->persistentChanges();
+        });
+
     // ---- ADR-2154 ---------------------------------------------------------------------------------------
 
     ai::ToolAnnotations diff = sessionAnnotations(true);

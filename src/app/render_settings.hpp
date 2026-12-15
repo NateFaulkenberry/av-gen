@@ -6,6 +6,7 @@
 
 #include "core/error.hpp"
 #include "rendering/draft.hpp"
+#include "scene/camera_move.hpp"
 #include "scene/detail_limits.hpp"
 
 #include <nlohmann/json_fwd.hpp>
@@ -54,20 +55,26 @@ struct RenderOutputSpelling {
 //            for the whole run whatever the director does: the camera's own pose and lens, evaluated every frame,
 //            so a keyed or following camera still moves. An unknown name is an error that lists the names.
 //   Pose  -- a fixed eye and aim (a lab case's `camera {eye, aim}`); `fovDegrees` 0 keeps the film's field of view.
+//   Move  -- ADR-2770: a camera move that belongs to this render alone (an orbit, or a keyed path of eye/aim/fov), in
+//            seconds from the range's first frame. It drives the same editor viewpoint a Pose does, a pose per frame, so
+//            the project and the scene are never touched. It has no command-line spelling: the API's render request and
+//            its provenance carry it.
 //
 // Applied through the composition's viewport view (ADR-391's Through and Editor), which a job's fresh engine
 // otherwise never sets: so the film is still the only thing a render sees unless the render names a camera.
 struct RenderCamera {
-    enum class Kind : std::uint8_t { Film, Named, Pose };
+    enum class Kind : std::uint8_t { Film, Named, Pose, Move };
     Kind kind = Kind::Film;
     std::string name;
     float eye[3] = {0.0f, 0.0f, 0.0f};
     float aim[3] = {0.0f, 0.0f, 0.0f};
     float fovDegrees = 0.0f;
+    scene::CameraMove move; // Kind::Move
 
     [[nodiscard]] bool film() const { return kind == Kind::Film; }
     [[nodiscard]] static RenderCamera named(std::string cameraName);
     [[nodiscard]] static RenderCamera pose(const float eyeXyz[3], const float aimXyz[3], float fov = 0.0f);
+    [[nodiscard]] static RenderCamera moving(scene::CameraMove move);
     friend bool operator==(const RenderCamera&, const RenderCamera&) = default;
 };
 // "film", "camera 'Valley Wide'", "pose eye (1, 2, 3) aim (0, 1, 0)".

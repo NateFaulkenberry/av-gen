@@ -18,6 +18,8 @@
 // that does.
 
 #include "ai/control_plane.hpp"
+#include "ai/transaction.hpp"
+#include "api/engine_host.hpp"
 #include "app/claude_accounts.hpp"
 #include "app/engine.hpp"
 #include "app/job_system.hpp"
@@ -636,4 +638,159 @@ TEST_CASE("A route the assistant adds reaches the outcome as a route, not as not
     CHECK(outcome.affected.at("routes").at("added")[0].at("source") == "audio.bass");
     CHECK(outcome.affected.at("routes").at("added")[0].at("target") == "scene/volumeDensity");
     CHECK(outcome.changedTargets.empty()); // the old flat list said nothing changed
+}
+
+// ---- ADR-2770 / ADR-2771: a one-off render changes nothing; what does change is named -------------------------------
+
+namespace {
+
+// A GPU half that does no GPU work: it takes the request and ends at once. What these tests look at is what a scripted
+// turn did to the project, not the frames.
+class NullJob final : public api::GpuRenderJob {
+public:
+    explicit NullJob(api::RenderRequest q) : q_(std::move(q)) {}
+    Result<void> start(const api::CompileWaitFn&) override { return {}; }
+    bool step(double) override { return true; }
+    void cancel() override {}
+    api::GpuJobProgress progress() const override { return {}; }
+    api::GpuJobOutcome outcome() const override { return {}; }
+
+private:
+    api::RenderRequest q_;
+};
+
+class NullBackend final : public api::RenderBackend {
+public:
+    explicit NullBackend(std::vector<api::RenderRequest>& seen) : seen_(&seen) {}
+    Result<void> ensureDevice() override { return {}; }
+    bool deviceCreated() const override { return true; }
+    Result<std::unique_ptr<api::GpuRenderJob>> create(const api::RenderRequest& q) override {
+        seen_->push_back(q);
+        return std::unique_ptr<api::GpuRenderJob>(std::make_unique<NullJob>(q));
+    }
+
+private:
+    std::vector<api::RenderRequest>* seen_;
+};
+
+// A control plane over a host that can accept a render job, with the helix scene loaded and a folder it may write in.
+struct RenderingSession {
+    std::filesystem::path folder;
+    std::vector<api::RenderRequest> seen;
+    std::unique_ptr<api::EngineHost> host;
+    app::JobSystem jobs{2};
+    fake::Rig rig;
+    std::unique_ptr<ai::ControlPlane> plane;
+
+    RenderingSession() {
+        folder = std::filesystem::weakly_canonical(rig.root);
+        api::EngineHostOptions o;
+        o.renderBackend = [this] { return std::make_unique<NullBackend>(seen); };
+        o.gpuLockPath = folder / "avgen-gpu.lock";
+        host = std::make_unique<api::EngineHost>(std::move(o));
+        REQUIRE(host->engine().loadComposition(helixScene()).has_value());
+        api::SessionOptions options = ai::studioSessionOptions();
+        options.permissions.readRoots = {folder};
+        options.permissions.writeRoots = {folder};
+        plane = std::make_unique<ai::ControlPlane>(*host, &jobs, std::move(options));
+        rig.apply(*plane);
+    }
+    bool runToCompletion(const std::shared_ptr<ai::AgentTask>& task, double timeoutSeconds = 20.0) {
+        REQUIRE(task != nullptr);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::duration<double>(timeoutSeconds);
+        while (!task->finished()) {
+            plane->pump();
+            if (std::chrono::steady_clock::now() > deadline) {
+                return false;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+        plane->pump();
+        return true;
+    }
+};
+
+} // namespace
+
+TEST_CASE("A video of the camera circling something is a render-only move: the project is left exactly as it was",
+          "[integration][ai][adr2770]") {
+    RenderingSession s;
+    app::Engine& engine = s.host->engine();
+    const std::string before = ai::SnapshotStore::captureDocument(engine).dump();
+    const std::uint64_t revision = engine.revisions().project;
+    const bool dirty = engine.revisions().dirty();
+
+    const json move{{"type", "orbit"}, {"pivot", {0.0, 4.2, 0.0}}, {"distance", 12.0}, {"height", 2.0}, {"laps", 1}};
+    s.rig.script({
+        turn("Rendering the orbit as a render-only camera move.",
+             {call("c1", "render.start",
+                   json{{"range", "0:20"},
+                        {"output", "video"},
+                        {"path", (s.folder / "tree_orbit_20s.mp4").string()},
+                        {"camera", {{"move", move}}}})}),
+        turn("The 20 second orbit is rendering to tree_orbit_20s.mp4. Your project is unchanged."),
+    });
+    auto task = s.plane->submit("make me a 20 second video of the camera circling the tree");
+    REQUIRE(s.runToCompletion(task));
+    REQUIRE(task->state() == ai::TaskState::Completed);
+
+    const json queued = s.rig.resultOf("c1");
+    INFO(queued.dump(2));
+    CHECK(queued.at("success") == true);
+    CHECK(queued.at("result").at("camera").at("source") == "move");
+
+    // Nothing about the project moved: the document, the revisions, the dirty flag.
+    CHECK(ai::SnapshotStore::captureDocument(engine).dump() == before);
+    CHECK(engine.revisions().project == revision);
+    CHECK(engine.revisions().dirty() == dirty);
+    const ai::TaskOutcome outcome = task->outcome();
+    CHECK(outcome.changedTargets.empty());
+    CHECK(outcome.persistentChanges.empty());
+    CHECK(outcome.summary.find("What stays") == std::string::npos); // no footer: nothing stays
+    // The model was told, in its instructions, to reach for the move and what a persistent change owes the person.
+    const std::string role = fake::Rig::flag(s.rig.argv(), "--append-system-prompt");
+    CHECK(role.find("camera: {move:") != std::string::npos);
+    CHECK(role.find("project.changes") != std::string::npos);
+    CHECK(role.find("Say what stays") != std::string::npos);
+}
+
+TEST_CASE("A request that sets a project parameter ends with a reply that names it, with its values",
+          "[integration][ai][adr2771]") {
+    RenderingSession s;
+    app::Engine& engine = s.host->engine();
+    const auto* orbit = engine.params().find("camera/orbitSpeed");
+    REQUIRE(orbit != nullptr);
+    const double was = static_cast<double>(orbit->baseComponent(0));
+
+    // The incident, replayed: the model sets the orbit speed for one clip and closes without mentioning that it stays.
+    s.rig.script({
+        turn("Setting the camera to orbit for the video.",
+             {call("c1", "parameter.set", json{{"path", "camera/orbitSpeed"}, {"value", 0.31416}})}),
+        turn("Checking what stays.", {call("c2", "project.changes", json::object())}),
+        turn("Done: the video is rendering."),
+    });
+    auto task = s.plane->submit("make me a 20 second video of the camera circling the tree");
+    REQUIRE(s.runToCompletion(task));
+    REQUIRE(task->state() == ai::TaskState::Completed);
+
+    // The model can ask what stays, and the answer is measured from the project.
+    const json asked = s.rig.resultOf("c2");
+    INFO(asked.dump(2));
+    REQUIRE(asked.at("success") == true);
+    REQUIRE(asked.at("result").at("count") == 1);
+    CHECK(asked.at("result").at("changes")[0].at("target") == "camera/orbitSpeed");
+    CHECK(asked.at("result").at("changes")[0].at("before").get<double>() == was);
+    CHECK_THAT(asked.at("result").at("changes")[0].at("after").get<double>(), WithinAbs(0.31416, 1e-4));
+
+    // The outcome carries the list, and the reply cannot leave it out: the summary ends with it.
+    const ai::TaskOutcome outcome = task->outcome();
+    REQUIRE(outcome.persistentChanges.size() == 1);
+    CHECK(outcome.persistentChanges[0].at("target") == "camera/orbitSpeed");
+    CHECK(outcome.summary.find("Done: the video is rendering.") == 0);
+    CHECK(outcome.summary.find("What stays in the project after this request") != std::string::npos);
+    CHECK(outcome.summary.find("camera/orbitSpeed") != std::string::npos);
+    CHECK(outcome.summary.find("0.3142") != std::string::npos);
+    CHECK(outcome.summary.find("undo the request") != std::string::npos);
+    // The same turn through the journal's record: the whole affected block, with the values.
+    CHECK(outcome.affected.at("values")[0].at("target") == "camera/orbitSpeed");
 }

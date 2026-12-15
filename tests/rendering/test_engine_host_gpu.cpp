@@ -24,6 +24,7 @@
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <chrono>
@@ -214,6 +215,54 @@ TEST_CASE("engine host: a render right after parameter.set, unsaved, shows the c
     CHECK(after != before);
     CHECK(pixelsDiffering(rig.root / "before.png", rig.root / "after.png") > 100);
     CHECK(*sha256File(rig.root / "jobs.json") == onDisk); // nothing saved
+}
+
+TEST_CASE("engine host: a camera move renders each frame through that frame's pose and leaves the project alone",
+          "[gpu][api][jobs][adr2770]") {
+    GpuRig rig("camera_move");
+    // The film's own camera is animated by the timeline; a move must override it for the render and touch nothing.
+    const std::string onDisk = *sha256File(rig.root / "jobs.json");
+    const json revisionsBefore = rig.require("session.info", json::object()).result.at("revisions");
+    const json documentBefore = rig.require("document.get", json{{"document", "project"}}).result.at("hash");
+
+    const json move{{"type", "orbit"}, {"pivot", {0.0, 0.0, 0.0}}, {"distance", 6.0}, {"height", 1.5}, {"laps", 1}};
+    const json seq = rig.run("render.start", json{{"range", "0:1"}, {"fps", 4}, {"width", 160}, {"height", 90},
+                                                   {"output", "png"}, {"path", "orbit"}, {"camera", {{"move", move}}}});
+    INFO(seq.dump());
+    REQUIRE(seq.at("state") == "succeeded");
+    REQUIRE(seq.at("outputs").size() == 4);
+    CHECK(seq.at("result").at("camera").at("source") == "move");
+
+    // Frame k of the move is the frame a fixed pose at that frame's angle draws: a quarter lap per frame, from +Z.
+    for (int k = 0; k < 4; ++k) {
+        const double a = k * M_PI / 2.0;
+        const json capture = rig.run("render.capture",
+                                     json{{"frame", k}, {"fps", 4}, {"width", 160}, {"height", 90},
+                                          {"path", fmt::format("pose{}.png", k)},
+                                          {"camera", {{"eye", {6.0 * std::sin(a), 1.5, 6.0 * std::cos(a)}},
+                                                      {"aim", {0.0, 0.0, 0.0}}}}});
+        REQUIRE(capture.at("state") == "succeeded");
+        INFO("frame " << k);
+        CHECK(pixelsDiffering(rig.root / "orbit" / fmt::format("frame_{:06d}.png", k),
+                              rig.root / fmt::format("pose{}.png", k)) <= 4);
+    }
+    // ... and the four frames are four different views (the camera really moved), unlike the film's own sweep seen
+    // from one pose.
+    CHECK(pixelsDiffering(rig.root / "orbit" / "frame_000000.png", rig.root / "orbit" / "frame_000002.png") > 500);
+
+    // A re-render from the manifest's own request is the same sequence, hash for hash.
+    std::ifstream in(rig.root / "orbit" / "avgen-render.json");
+    const json manifest = json::parse(in);
+    const json again = rig.run("render.start", json{{"range", "0:1"}, {"fps", 4}, {"width", 160}, {"height", 90},
+                                                     {"output", "png"}, {"path", "orbit-again"},
+                                                     {"camera", {{"move", manifest.at("request").at("camera").at("move")}}}});
+    REQUIRE(again.at("state") == "succeeded");
+    CHECK(again.at("result").at("frameHashes") == seq.at("result").at("frameHashes"));
+
+    // The project: nothing written, nothing newer, byte-identical.
+    CHECK(*sha256File(rig.root / "jobs.json") == onDisk);
+    CHECK(rig.require("session.info", json::object()).result.at("revisions") == revisionsBefore);
+    CHECK(rig.require("document.get", json{{"document", "project"}}).result.at("hash") == documentBefore);
 }
 
 TEST_CASE("engine host: a cancel mid-sequence keeps and lists the frames written; out-of-root output does no GPU work",

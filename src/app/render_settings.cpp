@@ -66,10 +66,18 @@ RenderCamera RenderCamera::pose(const float eyeXyz[3], const float aimXyz[3], fl
     return c;
 }
 
+RenderCamera RenderCamera::moving(scene::CameraMove move) {
+    RenderCamera c;
+    c.kind = Kind::Move;
+    c.move = std::move(move);
+    return c;
+}
+
 std::string describeRenderCamera(const RenderCamera& c) {
     switch (c.kind) {
     case RenderCamera::Kind::Film: return "film";
     case RenderCamera::Kind::Named: return fmt::format("camera '{}'", c.name);
+    case RenderCamera::Kind::Move: return fmt::format("move: {}", scene::describeCameraMove(c.move));
     case RenderCamera::Kind::Pose:
         return fmt::format("pose eye ({:g}, {:g}, {:g}) aim ({:g}, {:g}, {:g}){}", c.eye[0], c.eye[1], c.eye[2], c.aim[0],
                            c.aim[1], c.aim[2], c.fovDegrees > 0.0f ? fmt::format(" fov {:g}", c.fovDegrees) : "");
@@ -110,6 +118,7 @@ Result<RenderCamera> parseCameraPose(std::string_view text) {
 std::string renderCameraFlags(const RenderCamera& c) {
     switch (c.kind) {
     case RenderCamera::Kind::Film: return {};
+    case RenderCamera::Kind::Move: return {}; // no flag spells a move; the render request's provenance does
     case RenderCamera::Kind::Named: {
         const bool plain = std::all_of(c.name.begin(), c.name.end(), [](unsigned char ch) {
             return std::isalnum(ch) != 0 || ch == '-' || ch == '_' || ch == '.';

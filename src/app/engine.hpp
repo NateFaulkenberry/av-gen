@@ -529,7 +529,10 @@ public:
     // follows something; Pose pins a fixed eye and aim (`ViewportCamera::Editor`); Film restores the director's answer.
     // Refused, changing nothing, when there is no composition or the name matches no camera -- and the error lists
     // the names that exist, because "camera not found" is half an answer.
-    [[nodiscard]] Result<void> pinCamera(const RenderCamera& camera);
+    // ADR-2770: a Move is evaluated every frame (at the start of `update`) at `time - rangeStartSeconds` of a range
+    // `rangeDurationSeconds` long and set as the editor viewpoint, so it needs those two; the other kinds ignore them.
+    [[nodiscard]] Result<void> pinCamera(const RenderCamera& camera, double rangeStartSeconds = 0.0,
+                                         double rangeDurationSeconds = 0.0);
     // Every camera's display name, the main camera first. Empty without a composition.
     [[nodiscard]] std::vector<std::string> cameraNames() const;
 
@@ -1882,6 +1885,14 @@ private:
     // ADR-1020: the Sonic Garden's setup (character spec, notes, timbre track) and the audio it analysed.
     std::shared_ptr<sonic::SonicSetup> sonic_;
     std::optional<LiveQualityStrategy> liveQualityStrategy_; // ADR-1084
+    // ADR-2770: a render's own camera move, pinned by `pinCamera`: where the range starts and how long it is, which
+    // `updateImpl` turns into the editor viewpoint for each frame. Engine state only; never saved with a project.
+    struct CameraMoveRun {
+        scene::CameraMove move;
+        double startSeconds = 0.0;
+        double durationSeconds = 0.0;
+    };
+    std::optional<CameraMoveRun> cameraMove_;
     // ADR-2397: the per-block writers and installers `projectDocument`, `loadProject` and the block API share.
     [[nodiscard]] nlohmann::json liveBlockJson() const;
     [[nodiscard]] nlohmann::json transportBlockJson() const;

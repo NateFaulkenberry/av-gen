@@ -3,6 +3,7 @@
 
 #include "ai/director_tools.hpp"
 #include "ai/engine_tools.hpp"
+#include "ai/persistent_changes.hpp"
 #include "api/version.hpp"
 #include "app/engine.hpp"
 #include "assets/asset_registry.hpp"
@@ -1235,6 +1236,19 @@ ai::ToolResult Session::transactionStatus(const std::string& id) const {
                                        fmt::format("the open one is '{}'", explicit_->id), json{{"field", "id"}});
     }
     return ai::ToolResult::ok(transactionJson(*explicit_), fmt::format("{} open", explicit_->id));
+}
+
+ai::ToolResult Session::persistentChanges() {
+    json changes = json::array();
+    if (explicit_ && !explicit_->valuesScope) {
+        changes = ai::persistentChanges(
+            ai::SnapshotStore::affected(explicit_->before, ai::SnapshotStore::captureDocument(host_->engine())));
+    }
+    const std::size_t count = changes.size();
+    return ai::ToolResult::ok(
+        json{{"count", count}, {"changes", std::move(changes)}},
+        count == 0 ? std::string("this request has changed nothing that stays in the project")
+                   : fmt::format("{} change(s) that stay in the project", count));
 }
 
 // ---- discovery -----------------------------------------------------------------------------------------------

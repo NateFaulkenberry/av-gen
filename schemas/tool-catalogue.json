@@ -8537,6 +8537,86 @@
         "destructive": false,
         "deterministic": false,
         "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "safe",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "What the current request has changed so far that STAYS in the project after it ends: each parameter whose value differs from the start of the request (with its value before and after), routes and nodes added, removed or changed, and the timeline, presets or sequence when they differ -- measured from the project, not from what calls reported. Files a render wrote are not state and are not listed. Call it before your closing reply when you changed anything, and say what it lists: what changed, that it stays after any render, and how to undo it (undoing the request puts it all back; you can also set it back). Empty when nothing was changed.",
+      "domain": "project",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "mcpName": "project_changes",
+      "name": "project.changes",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "changes": {
+            "description": "Each change",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "after": {
+                  "description": "The value now, for a parameter"
+                },
+                "before": {
+                  "description": "The value before the request, for a parameter"
+                },
+                "kind": {
+                  "description": "parameter, route, node, timeline, presets or sequence",
+                  "type": "string"
+                },
+                "target": {
+                  "description": "The path or name",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "One line to say it by: \"camera/orbitSpeed 0 -> 0.3142\"",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "target",
+                "text"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "count": {
+            "description": "How many changes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "changes"
+        ],
+        "type": "object"
+      },
+      "since": 1,
+      "title": "What this request changed that stays"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "read",
         "expensive": true,
         "idempotent": false,
         "liveShow": "never",
@@ -8973,7 +9053,7 @@
         "supportsProgress": true,
         "undoable": false
       },
-      "description": "Render one frame of the project as it is in this session -- unsaved edits included; nothing is saved -- to a PNG (or EXR, by the path's extension), through the same offline render path a sequence uses, so the frame hash equals that frame's hash in a render.start sequence. Give `frame` (at `fps`) or `time` (seconds); neither is time 0. `history: play` (the default) first renders and discards every frame from 0, so the frame has the history a play-through had (cost grows with the time); `seek` jumps there, which is fast but may differ slightly on stateful content (envelopes, simulations). Returns a job id at once: job.wait for the result (frame hash, file sha256, timing). The size, rate and tier default to the project's render settings. `renderer: \"hybrid\"` traces the opaque surfaces on the CPU (render.renderers, render.coverage).",
+      "description": "Render one frame of the project as it is in this session -- unsaved edits included; nothing is saved -- to a PNG (or EXR, by the path's extension), through the same offline render path a sequence uses, so the frame hash equals that frame's hash in a render.start sequence. Give `frame` (at `fps`) or `time` (seconds); neither is time 0. `history: play` (the default) first renders and discards every frame from 0, so the frame has the history a play-through had (cost grows with the time); `seek` jumps there, which is fast but may differ slightly on stateful content (envelopes, simulations). Returns a job id at once: job.wait for the result (frame hash, file sha256, timing). The size, rate and tier default to the project's render settings. `renderer: \"hybrid\"` traces the opaque surfaces on the CPU (render.renderers, render.coverage). `camera` looks through a fixed pose or an authored camera for this frame only; the project is not changed.",
       "domain": "render",
       "inputSchema": {
         "additionalProperties": false,
@@ -8987,6 +9067,153 @@
                   "viewport"
                 ],
                 "type": "string"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "move": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "degrees": {
+                            "description": "How far it turns over the whole render; default 360 (one lap). A render of 20 s with 360 is one lap in 20 s and loops seamlessly",
+                            "minimum": 0.0,
+                            "type": "number"
+                          },
+                          "direction": {
+                            "description": "counterclockwise (default; seen from above) or clockwise",
+                            "enum": [
+                              "counterclockwise",
+                              "clockwise"
+                            ],
+                            "type": "string"
+                          },
+                          "distance": {
+                            "description": "Horizontal radius of the circle, metres",
+                            "minimum": 0.001,
+                            "type": "number"
+                          },
+                          "fovDegrees": {
+                            "description": "Vertical field of view; 0 or absent keeps the film's",
+                            "maximum": 179.0,
+                            "minimum": 0.0,
+                            "type": "number"
+                          },
+                          "height": {
+                            "description": "How far the eye is above (negative: below) the pivot, metres; default 0",
+                            "type": "number"
+                          },
+                          "laps": {
+                            "description": "Instead of degrees: laps over the whole render (1 = 360 degrees)",
+                            "minimum": 0.0,
+                            "type": "number"
+                          },
+                          "pivot": {
+                            "description": "The point the camera circles and looks at, in world metres (e.g. the tree's trunk base plus its height to the crown)",
+                            "items": {
+                              "type": "number"
+                            },
+                            "maxItems": 3,
+                            "minItems": 3,
+                            "type": "array"
+                          },
+                          "startAngleDegrees": {
+                            "description": "Where the orbit starts: 0 is on the pivot's +Z side (the default camera's side), 90 on its +X side; default 0",
+                            "type": "number"
+                          },
+                          "type": {
+                            "description": "orbit",
+                            "enum": [
+                              "orbit"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "pivot",
+                          "distance"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "interpolation": {
+                            "description": "smooth (default; a spline through the keys) or linear",
+                            "enum": [
+                              "smooth",
+                              "linear"
+                            ],
+                            "type": "string"
+                          },
+                          "keys": {
+                            "description": "At least two; the camera holds the first before it and the last after it",
+                            "items": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "aim": {
+                                  "description": "What it looks at",
+                                  "items": {
+                                    "type": "number"
+                                  },
+                                  "maxItems": 3,
+                                  "minItems": 3,
+                                  "type": "array"
+                                },
+                                "eye": {
+                                  "description": "Where the camera is",
+                                  "items": {
+                                    "type": "number"
+                                  },
+                                  "maxItems": 3,
+                                  "minItems": 3,
+                                  "type": "array"
+                                },
+                                "fovDegrees": {
+                                  "description": "Field of view at this key; 0 or absent keeps the film's",
+                                  "maximum": 179.0,
+                                  "minimum": 0.0,
+                                  "type": "number"
+                                },
+                                "time": {
+                                  "description": "Seconds from the render's first frame; keys must increase",
+                                  "minimum": 0.0,
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "time",
+                                "eye",
+                                "aim"
+                              ],
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "type": {
+                            "description": "path",
+                            "enum": [
+                              "path"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "keys"
+                        ],
+                        "type": "object"
+                      }
+                    ],
+                    "description": "A camera move for THIS render only: the project, the scene and every parameter stay exactly as they are, nothing becomes unsaved, and the move is recorded in the render's .avgen-render.json so the clip can be re-rendered exactly. Use it for \"a video of the camera circling X\", a fly-by or a push-in -- never change camera parameters (camera/orbitSpeed and so on) to make a one-off clip, because that stays in the project"
+                  }
+                },
+                "required": [
+                  "move"
+                ],
+                "type": "object"
               },
               {
                 "additionalProperties": false,
@@ -9036,7 +9263,7 @@
                 "type": "object"
               }
             ],
-            "description": "What the render looks through (default shot). A pose or a name is held for every frame of the range"
+            "description": "What the render looks through (default shot). A pose or a name is held for every frame of the range; a `move` (an orbit around a point, or a keyed path) moves through the range and belongs to this render alone"
           },
           "fps": {
             "description": "Frames per second (default: the project's render fps)",
@@ -9154,7 +9381,7 @@
         "additionalProperties": true,
         "properties": {
           "camera": {
-            "description": "ADR-2206: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}"
+            "description": "ADR-2206: {source: shot | viewport | named | pose | move, name?, pose?: {eye, aim, fovDegrees}, move?: the camera.move that was given, normalised}"
           },
           "end": {
             "description": "Range end, seconds (exclusive)",
@@ -9236,7 +9463,7 @@
                 "description": "A render: {file (null when never saved), revision, sceneRevision, dirty} at submit"
               },
               "render": {
-                "description": "{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}, final (false for a Draft render), renderer}"
+                "description": "{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose | move, name?, pose?: {eye, aim, fovDegrees}, move?}, final (false for a Draft render), renderer}"
               },
               "session": {
                 "description": "{uid, client {kind, name, version}}"
@@ -9326,7 +9553,7 @@
         "supportsProgress": true,
         "undoable": false
       },
-      "description": "Render a range of the project as it is in this session (unsaved edits included; nothing is saved) to a PNG or EXR sequence in a folder (frame_000000.png, numbered from the range's first frame) or to a video file. `range` is \"start:end\" in seconds, end exclusive, as --range is. Every frame is hashed in order as it is read back, before any encoder, so a video and a PNG sequence of one range report the same frame hashes. `history` as render.capture: play (the default) renders and discards the frames before a range that does not start at 0. Returns a job id at once; job.wait for the result, job.cancel to stop (the frames written so far are kept and listed). `renderer: \"hybrid\"` traces the opaque surfaces of every frame on the CPU (render.renderers, render.coverage).",
+      "description": "Render a range of the project as it is in this session (unsaved edits included; nothing is saved) to a PNG or EXR sequence in a folder (frame_000000.png, numbered from the range's first frame) or to a video file. `range` is \"start:end\" in seconds, end exclusive, as --range is. Every frame is hashed in order as it is read back, before any encoder, so a video and a PNG sequence of one range report the same frame hashes. `history` as render.capture: play (the default) renders and discards the frames before a range that does not start at 0. Returns a job id at once; job.wait for the result, job.cancel to stop (the frames written so far are kept and listed). `renderer: \"hybrid\"` traces the opaque surfaces of every frame on the CPU (render.renderers, render.coverage). For a video of the camera moving -- circling something, a fly-by -- pass `camera: {move: {...}}`: the move belongs to this render alone and the project is left exactly as it is (nothing changes, nothing becomes unsaved), so do not set camera parameters for a one-off clip.",
       "domain": "render",
       "inputSchema": {
         "additionalProperties": false,
@@ -9340,6 +9567,153 @@
                   "viewport"
                 ],
                 "type": "string"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "move": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "degrees": {
+                            "description": "How far it turns over the whole render; default 360 (one lap). A render of 20 s with 360 is one lap in 20 s and loops seamlessly",
+                            "minimum": 0.0,
+                            "type": "number"
+                          },
+                          "direction": {
+                            "description": "counterclockwise (default; seen from above) or clockwise",
+                            "enum": [
+                              "counterclockwise",
+                              "clockwise"
+                            ],
+                            "type": "string"
+                          },
+                          "distance": {
+                            "description": "Horizontal radius of the circle, metres",
+                            "minimum": 0.001,
+                            "type": "number"
+                          },
+                          "fovDegrees": {
+                            "description": "Vertical field of view; 0 or absent keeps the film's",
+                            "maximum": 179.0,
+                            "minimum": 0.0,
+                            "type": "number"
+                          },
+                          "height": {
+                            "description": "How far the eye is above (negative: below) the pivot, metres; default 0",
+                            "type": "number"
+                          },
+                          "laps": {
+                            "description": "Instead of degrees: laps over the whole render (1 = 360 degrees)",
+                            "minimum": 0.0,
+                            "type": "number"
+                          },
+                          "pivot": {
+                            "description": "The point the camera circles and looks at, in world metres (e.g. the tree's trunk base plus its height to the crown)",
+                            "items": {
+                              "type": "number"
+                            },
+                            "maxItems": 3,
+                            "minItems": 3,
+                            "type": "array"
+                          },
+                          "startAngleDegrees": {
+                            "description": "Where the orbit starts: 0 is on the pivot's +Z side (the default camera's side), 90 on its +X side; default 0",
+                            "type": "number"
+                          },
+                          "type": {
+                            "description": "orbit",
+                            "enum": [
+                              "orbit"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "pivot",
+                          "distance"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "interpolation": {
+                            "description": "smooth (default; a spline through the keys) or linear",
+                            "enum": [
+                              "smooth",
+                              "linear"
+                            ],
+                            "type": "string"
+                          },
+                          "keys": {
+                            "description": "At least two; the camera holds the first before it and the last after it",
+                            "items": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "aim": {
+                                  "description": "What it looks at",
+                                  "items": {
+                                    "type": "number"
+                                  },
+                                  "maxItems": 3,
+                                  "minItems": 3,
+                                  "type": "array"
+                                },
+                                "eye": {
+                                  "description": "Where the camera is",
+                                  "items": {
+                                    "type": "number"
+                                  },
+                                  "maxItems": 3,
+                                  "minItems": 3,
+                                  "type": "array"
+                                },
+                                "fovDegrees": {
+                                  "description": "Field of view at this key; 0 or absent keeps the film's",
+                                  "maximum": 179.0,
+                                  "minimum": 0.0,
+                                  "type": "number"
+                                },
+                                "time": {
+                                  "description": "Seconds from the render's first frame; keys must increase",
+                                  "minimum": 0.0,
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "time",
+                                "eye",
+                                "aim"
+                              ],
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "type": {
+                            "description": "path",
+                            "enum": [
+                              "path"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "keys"
+                        ],
+                        "type": "object"
+                      }
+                    ],
+                    "description": "A camera move for THIS render only: the project, the scene and every parameter stay exactly as they are, nothing becomes unsaved, and the move is recorded in the render's .avgen-render.json so the clip can be re-rendered exactly. Use it for \"a video of the camera circling X\", a fly-by or a push-in -- never change camera parameters (camera/orbitSpeed and so on) to make a one-off clip, because that stays in the project"
+                  }
+                },
+                "required": [
+                  "move"
+                ],
+                "type": "object"
               },
               {
                 "additionalProperties": false,
@@ -9389,7 +9763,7 @@
                 "type": "object"
               }
             ],
-            "description": "What the render looks through (default shot). A pose or a name is held for every frame of the range"
+            "description": "What the render looks through (default shot). A pose or a name is held for every frame of the range; a `move` (an orbit around a point, or a keyed path) moves through the range and belongs to this render alone"
           },
           "fps": {
             "description": "Frames per second (default: the project's render fps)",
@@ -9512,7 +9886,7 @@
         "additionalProperties": true,
         "properties": {
           "camera": {
-            "description": "ADR-2206: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}"
+            "description": "ADR-2206: {source: shot | viewport | named | pose | move, name?, pose?: {eye, aim, fovDegrees}, move?: the camera.move that was given, normalised}"
           },
           "end": {
             "description": "Range end, seconds (exclusive)",
@@ -9594,7 +9968,7 @@
                 "description": "A render: {file (null when never saved), revision, sceneRevision, dirty} at submit"
               },
               "render": {
-                "description": "{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}, final (false for a Draft render), renderer}"
+                "description": "{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose | move, name?, pose?: {eye, aim, fovDegrees}, move?}, final (false for a Draft render), renderer}"
               },
               "session": {
                 "description": "{uid, client {kind, name, version}}"
@@ -9771,7 +10145,7 @@
                 "description": "A render: {file (null when never saved), revision, sceneRevision, dirty} at submit"
               },
               "render": {
-                "description": "{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}, final (false for a Draft render), renderer}"
+                "description": "{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose | move, name?, pose?: {eye, aim, fovDegrees}, move?}, final (false for a Draft render), renderer}"
               },
               "session": {
                 "description": "{uid, client {kind, name, version}}"
@@ -9793,7 +10167,7 @@
             "description": "The normalised request: time range, size, fps, format, history, output path"
           },
           "result": {
-            "description": "When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
+            "description": "When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
           },
           "state": {
             "description": "Where it is in its life",
@@ -9952,7 +10326,7 @@
                 "description": "A render: {file (null when never saved), revision, sceneRevision, dirty} at submit"
               },
               "render": {
-                "description": "{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}, final (false for a Draft render), renderer}"
+                "description": "{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose | move, name?, pose?: {eye, aim, fovDegrees}, move?}, final (false for a Draft render), renderer}"
               },
               "session": {
                 "description": "{uid, client {kind, name, version}}"
@@ -9974,7 +10348,7 @@
             "description": "The normalised request: time range, size, fps, format, history, output path"
           },
           "result": {
-            "description": "When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
+            "description": "When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
           },
           "state": {
             "description": "Where it is in its life",
@@ -10133,7 +10507,7 @@
                 "description": "A render: {file (null when never saved), revision, sceneRevision, dirty} at submit"
               },
               "render": {
-                "description": "{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}, final (false for a Draft render), renderer}"
+                "description": "{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose | move, name?, pose?: {eye, aim, fovDegrees}, move?}, final (false for a Draft render), renderer}"
               },
               "session": {
                 "description": "{uid, client {kind, name, version}}"
@@ -10155,7 +10529,7 @@
             "description": "The normalised request: time range, size, fps, format, history, output path"
           },
           "result": {
-            "description": "When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
+            "description": "When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
           },
           "state": {
             "description": "Where it is in its life",
@@ -10431,7 +10805,7 @@
                       "description": "A render: {file (null when never saved), revision, sceneRevision, dirty} at submit"
                     },
                     "render": {
-                      "description": "{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}, final (false for a Draft render), renderer}"
+                      "description": "{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose | move, name?, pose?: {eye, aim, fovDegrees}, move?}, final (false for a Draft render), renderer}"
                     },
                     "session": {
                       "description": "{uid, client {kind, name, version}}"
@@ -10453,7 +10827,7 @@
                   "description": "The normalised request: time range, size, fps, format, history, output path"
                 },
                 "result": {
-                  "description": "When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
+                  "description": "When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
                 },
                 "state": {
                   "description": "Where it is in its life",

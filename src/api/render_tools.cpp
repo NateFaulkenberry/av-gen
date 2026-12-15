@@ -32,6 +32,7 @@
 #include "core/time.hpp"
 #include "pathtrace/denoise.hpp"
 #include "pathtrace/snapshot.hpp"
+#include "scene/camera_move.hpp"
 #include "scene/composition.hpp"
 
 #include <fmt/format.h>
@@ -138,7 +139,7 @@ json jobRecordSchema(bool withTimedOut) {
         {"outputs", schema::array(anything("{path, frame?, bytes, sha256}"),
                                   "The files written, partial ones too when it failed or was cancelled")},
         {"result", anything("When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, "
-                            "gpuErrors, view {mode, features[]}, camera {source, name?, pose?}, final, renderer, trace "
+                            "gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace "
                             "(hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, "
                             "denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for "
                             "the first traced frame}; null for raster); null before")},
@@ -171,7 +172,7 @@ json provenanceSchema() {
          {"snapshot", anything("{path, sha256, bytes}: the project copy the job loaded (the path lives with the "
                                "session)")},
          {"render", anything("{tier (the effective one), tierSource: project | request, history, view: full | draft, "
-                             "camera: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}, "
+                             "camera: {source: shot | viewport | named | pose | move, name?, pose?: {eye, aim, fovDegrees}, move?}, "
                              "final (false for a Draft render), renderer}")}},
         {"engine", "session"}, true); // a CPU job (ADR-2440) has no project snapshot, documents or render block
 }
@@ -213,7 +214,7 @@ json submittedSchema() {
          {"preRoll", schema::boolean("history: seek -- whether the range is pre-rolled (false: skipped on request)")},
          {"path", schema::string("Where the output goes (absolute)")},
          {"view", schema::string("ADR-2206: the view it draws", {"full", "draft"})},
-         {"camera", anything("ADR-2206: {source: shot | viewport | named | pose, name?, pose?: {eye, aim, fovDegrees}}")},
+         {"camera", anything("ADR-2206: {source: shot | viewport | named | pose | move, name?, pose?: {eye, aim, fovDegrees}, move?: the camera.move that was given, normalised}")},
          {"final", schema::boolean("ADR-2206: false for a Draft render -- never a deliverable")},
          {"provenance", provenanceSchema()}},
         {"job", "state", "kind", "frames", "path", "provenance"}, true);
@@ -340,11 +341,58 @@ json traceJson(const RenderRequest& request) {
 // otherwise), the snapshot, the record and the submission.
 // ---- ADR-2206: camera and view on render.capture / render.start ------------------------------------------------
 
+json vec3Number(const char* what) { return typing::vec3(what); }
+
+// ADR-2770: the camera MOVE that belongs to one render.
+json cameraMoveSchema() {
+    json orbit = schema::object(
+        {{"type", schema::string("orbit", {"orbit"})},
+         {"pivot", vec3Number("The point the camera circles and looks at, in world metres (e.g. the tree's trunk "
+                              "base plus its height to the crown)")},
+         {"distance", schema::number("Horizontal radius of the circle, metres", 0.001)},
+         {"height", schema::number("How far the eye is above (negative: below) the pivot, metres; default 0")},
+         {"startAngleDegrees", schema::number("Where the orbit starts: 0 is on the pivot's +Z side (the default "
+                                              "camera's side), 90 on its +X side; default 0")},
+         {"degrees", schema::number("How far it turns over the whole render; default 360 (one lap). A render of "
+                                    "20 s with 360 is one lap in 20 s and loops seamlessly",
+                                    0.0)},
+         {"laps", schema::number("Instead of degrees: laps over the whole render (1 = 360 degrees)", 0.0)},
+         {"direction", schema::string("counterclockwise (default; seen from above) or clockwise",
+                                      {"counterclockwise", "clockwise"})},
+         {"fovDegrees", schema::number("Vertical field of view; 0 or absent keeps the film's", 0.0, 179.0)}},
+        {"type", "pivot", "distance"});
+    json path = schema::object(
+        {{"type", schema::string("path", {"path"})},
+         {"interpolation", schema::string("smooth (default; a spline through the keys) or linear",
+                                          {"smooth", "linear"})},
+         {"keys", schema::array(schema::object({{"time", schema::number("Seconds from the render's first frame; keys "
+                                                                          "must increase",
+                                                                          0.0)},
+                                                 {"eye", vec3Number("Where the camera is")},
+                                                 {"aim", vec3Number("What it looks at")},
+                                                 {"fovDegrees", schema::number("Field of view at this key; 0 or "
+                                                                               "absent keeps the film's",
+                                                                               0.0, 179.0)}},
+                                                {"time", "eye", "aim"}),
+                                "At least two; the camera holds the first before it and the last after it")}},
+        {"type", "keys"});
+    return schema::object(
+        {{"move", typing::anyOf({orbit, path},
+                                "A camera move for THIS render only: the project, the scene and every parameter stay "
+                                "exactly as they are, nothing becomes unsaved, and the move is recorded in the render's "
+                                ".avgen-render.json so the clip can be re-rendered exactly. Use it for \"a video of "
+                                "the camera circling X\", a fly-by or a push-in -- never change camera parameters "
+                                "(camera/orbitSpeed and so on) to make a one-off clip, because that stays in the "
+                                "project")}},
+        {"move"});
+}
+
 json cameraInputSchema() {
     return typing::anyOf(
         {schema::string("shot (the film's director; the default) or viewport (the pose the host's viewport is drawing "
                         "now, held for the whole render)",
                         {"shot", "viewport"}),
+         cameraMoveSchema(),
          schema::object({{"name", schema::string("An authored camera (cameraDirection.cameras), by display name or "
                                                  "slug; pinned for the whole render")}},
                         {"name"}),
@@ -353,7 +401,8 @@ json cameraInputSchema() {
                          {"fovDegrees", schema::number("Vertical field of view; 0 or absent keeps the film's", 0.0,
                                                        179.0)}},
                         {"eye", "aim"})},
-        "What the render looks through (default shot). A pose or a name is held for every frame of the range");
+        "What the render looks through (default shot). A pose or a name is held for every frame of the range; a "
+        "`move` (an orbit around a point, or a keyed path) moves through the range and belongs to this render alone");
 }
 
 json viewInputSchema() {
@@ -383,6 +432,18 @@ std::optional<ToolResult> cameraAndView(const json& args, ai::ToolContext& ctx, 
         }
         request.camera = app::RenderCamera::pose(pose->eye, pose->aim, pose->fovDegrees);
         request.cameraSource = "viewport";
+        return std::nullopt;
+    }
+    if (c.contains("move")) {
+        auto move = scene::cameraMoveFromJson(c.at("move"));
+        if (!move) {
+            return ToolResult::failure(ToolErrorCode::InvalidArguments, move.error().message,
+                                       "an orbit needs {type: \"orbit\", pivot, distance}; a path needs {type: "
+                                       "\"path\", keys: [{time, eye, aim}, ...]}",
+                                       json{{"field", "camera.move"}});
+        }
+        request.camera = app::RenderCamera::moving(std::move(*move));
+        request.cameraSource = "move";
         return std::nullopt;
     }
     if (c.contains("name")) {
@@ -436,6 +497,8 @@ json renderCameraJson(const RenderRequest& q) {
     json camera{{"source", q.cameraSource}};
     if (q.camera.kind == app::RenderCamera::Kind::Named) {
         camera["name"] = q.camera.name;
+    } else if (q.camera.kind == app::RenderCamera::Kind::Move) {
+        camera["move"] = scene::cameraMoveToJson(q.camera.move); // ADR-2770: a valid `camera.move` argument as it stands
     } else if (q.camera.kind == app::RenderCamera::Kind::Pose) {
         camera["pose"] = json{{"eye", {q.camera.eye[0], q.camera.eye[1], q.camera.eye[2]}},
                               {"aim", {q.camera.aim[0], q.camera.aim[1], q.camera.aim[2]}},
@@ -860,7 +923,8 @@ void registerRenderTools(ai::ToolRegistry& registry) {
         "has the history a play-through had (cost grows with the time); `seek` jumps there, which is fast but may "
         "differ slightly on stateful content (envelopes, simulations). Returns a job id at once: job.wait for the "
         "result (frame hash, file sha256, timing). The size, rate and tier default to the project's render settings. "
-        "`renderer: \"hybrid\"` traces the opaque surfaces on the CPU (render.renderers, render.coverage).",
+        "`renderer: \"hybrid\"` traces the opaque surfaces on the CPU (render.renderers, render.coverage). `camera` "
+        "looks through a fixed pose or an authored camera for this frame only; the project is not changed.",
         schema::object({{"frame", schema::integer("The frame index at `fps` (frame / fps seconds)", 0.0)},
                         {"time", schema::number("Seconds; used when `frame` is not given", 0.0)},
                         {"fps", schema::number("Frames per second (default: the project's render fps)", 0.001)},
@@ -925,7 +989,9 @@ void registerRenderTools(ai::ToolRegistry& registry) {
         "`history` as render.capture: play (the default) renders and discards the frames before a range that does "
         "not start at 0. Returns a job id at once; job.wait for the result, job.cancel to stop (the frames written so "
         "far are kept and listed). `renderer: \"hybrid\"` traces the opaque surfaces of every frame on the CPU "
-        "(render.renderers, render.coverage).",
+        "(render.renderers, render.coverage). For a video of the camera moving -- circling something, a fly-by -- pass "
+        "`camera: {move: {...}}`: the move belongs to this render alone and the project is left exactly as it is "
+        "(nothing changes, nothing becomes unsaved), so do not set camera parameters for a one-off clip.",
         schema::object({{"range", schema::string("\"start:end\" in seconds, end exclusive, e.g. \"0:4\"")},
                         {"fps", schema::number("Frames per second (default: the project's render fps)", 0.001)},
                         {"width", schema::integer("Pixels (default: the project's render width)", 1.0, 16384.0)},

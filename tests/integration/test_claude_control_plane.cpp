@@ -173,7 +173,7 @@ TEST_CASE("A usage limit pauses the iteration with its transaction open; resumed
     const ai::TaskOutcome outcome = task->outcome();
     CHECK(outcome.success);
     CHECK(outcome.toolCalls == 2);
-    CHECK(outcome.summary == "Bigger and brighter.");
+    CHECK(outcome.summary.rfind("Bigger and brighter.", 0) == 0); // ADR-2771: then the list of what stays
     // One iteration, one undo, across both accounts.
     REQUIRE(r.edits.history().undoSize() == 1);
     CHECK(r.edits.history().undoLabel() == "make it bigger and brighter");
@@ -253,7 +253,7 @@ TEST_CASE("After the child closes, the next request resumes the conversation fro
     r.plane.claudeSession()->closeInput();
     auto second = r.plane.submit("two");
     REQUIRE(r.runUntil(second, ai::TaskState::Completed));
-    CHECK(second->outcome().summary == "Two.");
+    CHECK(second->outcome().summary.rfind("Two.", 0) == 0);
     CHECK(r.plane.conversation().claudeSession == session);
     const auto starts = r.rig.records("start");
     REQUIRE(starts.size() == 2);
@@ -275,7 +275,7 @@ TEST_CASE("A conversation begun before any project is open is adopted by the pro
                   fake::Turn{"Second.", {setParam("c2", "orb/scale", 2.5)}}, fake::Turn{"Two."}});
     auto first = r.plane.submit("one");
     REQUIRE(r.runUntil(first, ai::TaskState::Completed));
-    CHECK(first->outcome().summary == "One.");
+    CHECK(first->outcome().summary.rfind("One.", 0) == 0);
     const std::string session = r.plane.conversation().claudeSession;
     REQUIRE_FALSE(session.empty());
     // Create adopts the project the first request made (no journal session for it yet).
@@ -285,7 +285,7 @@ TEST_CASE("A conversation begun before any project is open is adopted by the pro
     auto second = r.plane.submit("two");
     REQUIRE(r.runUntil(second, ai::TaskState::Completed));
     // The second iteration continues the script -- it is not iteration 1 replayed by a fresh conversation.
-    CHECK(second->outcome().summary == "Two.");
+    CHECK(second->outcome().summary.rfind("Two.", 0) == 0);
     CHECK(r.plane.conversation().claudeSession == session);
     const auto starts = r.rig.records("start");
     REQUIRE(starts.size() == 2);

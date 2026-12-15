@@ -404,6 +404,9 @@ public:
     [[nodiscard]] ai::ToolResult commitTransaction(const std::string& id);
     [[nodiscard]] ai::ToolResult rollbackTransaction(const std::string& id);
     [[nodiscard]] ai::ToolResult transactionStatus(const std::string& id) const;
+    // ADR-2771: what the open transaction has changed so far that stays in the project (project.changes), measured
+    // from the engine against the document at begin.
+    [[nodiscard]] ai::ToolResult persistentChanges();
     [[nodiscard]] nlohmann::json info(const nlohmann::json& toolNames);
     // ADR-2154: {policy, effective, offered[], renderTime}, and the host's choice of a parked policy.
     [[nodiscard]] nlohmann::json timePolicyJson();

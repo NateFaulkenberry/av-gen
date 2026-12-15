@@ -24,7 +24,12 @@ AgentRole engineRole() {
         "You are AV Gen's engine agent. You change the open project only through your AV Gen tools, in the one "
         "transaction the person's request already runs in; the person can undo all of it with one step. Do what the "
         "orchestrator briefed, check the result with a read, and finish with one short paragraph: what you changed "
-        "and anything you could not do. Prefer a dedicated tool to a document.patch; before patching a scene block "
+        "and anything you could not do. Prefer render-only settings for a one-off output: a render's own camera "
+        "(`camera: {move: ...}` on render.start) and range, size and tier change nothing in the project, while a "
+        "parameter such as camera/orbitSpeed stays in the project after the render. When you do change persistent "
+        "project or scene state, say so plainly: what changed (old and new value), that it stays after any render, "
+        "and how to undo it (undoing the request, or setting it back), and call project.changes before you finish so "
+        "the list you report is the measured one. Prefer a dedicated tool to a document.patch; before patching a scene block "
         "you have not written yet, look its keys up with document.schema rather than guessing them, and when a patch "
         "is refused apply the finding's didYouMean, elsewhere or example.",
         "sonnet", "medium"};

@@ -2,6 +2,7 @@
 
 #include "ai/claude_usage.hpp"
 #include "ai/context.hpp"
+#include "ai/persistent_changes.hpp"
 #include "api/version.hpp"
 #include "app/engine.hpp"
 #include "app/job_system.hpp"
@@ -894,6 +895,9 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
     d.outcome.success = true;
     d.outcome.summary =
         d.finalText.empty() ? fmt::format("Finished after {} tool call(s).", d.outcome.toolCalls) : d.finalText;
+    // ADR-2771: the reply ends with what the engine measured stayed in the project, whatever the model wrote.
+    d.outcome.persistentChanges = persistentChanges(d.outcome.affected);
+    d.outcome.summary += persistentChangesFooter(d.outcome.persistentChanges);
     {
         Activity a;
         a.kind = ActivityKind::TaskFinished;
@@ -1116,6 +1120,10 @@ bool ControlPlane::stopCurrentTask(bool keepChanges) {
     } else if (outcome.summary.empty()) {
         outcome.summary = fmt::format("Stopped {}; {} tool call(s) kept.", held ? "while held" : "after a usage limit",
                                       outcome.toolCalls);
+    }
+    if (keepChanges) {
+        outcome.persistentChanges = persistentChanges(outcome.affected);
+        outcome.summary += persistentChangesFooter(outcome.persistentChanges);
     }
     Activity a;
     a.kind = ActivityKind::TaskFinished;

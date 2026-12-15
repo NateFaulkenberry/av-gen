@@ -4,6 +4,7 @@
 // Everything here runs in a temporary lock directory, never against the real ${TMPDIR}/avgen-gpu.lock: the CPU suite
 // sets TMPDIR per process (support/per_process_tmpdir.cpp) and every lock below names its own folder besides.
 
+#include "ai/transaction.hpp"
 #include "api/engine_host.hpp"
 #include "api/gpu_lock.hpp"
 #include "api/jobs.hpp"
@@ -13,6 +14,7 @@
 #include "api/version.hpp"
 #include "app/engine.hpp"
 #include "core/hash.hpp"
+#include "scene/camera_move.hpp"
 #include "pathtrace/denoise.hpp"
 #include "support/temp_dir.hpp"
 
@@ -1657,6 +1659,87 @@ TEST_CASE("render.capture and render.start name their camera and view; a Draft r
         (void)rig.host->stepJobs();
     }
     CHECK(rig.stats.created == created);
+}
+
+// ---- ADR-2770: a camera move that belongs to one render ------------------------------------------------------------
+
+TEST_CASE("a render with a camera move leaves the project byte-identical and clean, and records the move",
+          "[api][jobs][adr2770]") {
+    Rig rig("camera_move");
+    app::Engine& engine = rig.host->engine();
+    // An unsaved change first, so "clean" is not what a fresh project is: dirty must stay exactly as it was.
+    REQUIRE(rig.call("parameter.set", json{{"path", "camera/fov"}, {"value", 47.0}}).success);
+    const std::string documentBefore = ai::SnapshotStore::captureDocument(engine).dump();
+    const json infoBefore = rig.call("session.info").result.at("revisions");
+
+    const json move{{"type", "orbit"}, {"pivot", {0.0, 4.2, 0.0}}, {"distance", 12.0}, {"height", 2.0}, {"laps", 1}};
+    const api::CallResult started = rig.call("render.start", json{{"range", "0:20"},
+                                                                    {"fps", 1},
+                                                                    {"output", "png"},
+                                                                    {"path", "renders/tree_orbit_20s"},
+                                                                    {"camera", {{"move", move}}}});
+    INFO(started.toWire().dump());
+    REQUIRE(started.success);
+    CHECK(started.result.at("camera").at("source") == "move");
+    const json normalised = started.result.at("camera").at("move");
+    CHECK(normalised.at("type") == "orbit");
+    CHECK(normalised.at("degrees") == 360.0);
+    CHECK(normalised.at("pivot") == json::array({0.0, 4.2, 0.0})); // as typed, not as a float widened
+    CHECK(normalised.at("direction") == "counterclockwise");
+    const json done = rig.wait(*started.job);
+    REQUIRE(done.at("state") == "succeeded");
+
+    // the backend was handed the move; the render's own engine applies it
+    REQUIRE(rig.stats.last.camera.kind == app::RenderCamera::Kind::Move);
+    CHECK(rig.stats.last.cameraSource == "move");
+    CHECK(rig.stats.last.camera.move.distance == 12.0f);
+    CHECK(rig.stats.last.camera.move.sweepDegrees == 360.0f);
+
+    // the session's project: byte-identical, and nothing became unsaved or newer
+    CHECK(ai::SnapshotStore::captureDocument(engine).dump() == documentBefore);
+    CHECK(rig.call("session.info").result.at("revisions") == infoBefore);
+    CHECK(done.at("result").at("camera") == started.result.at("camera"));
+
+    // provenance round-trips: the manifest beside the output carries a move that parses back to the one rendered, and
+    // submitting that very request again renders the same move
+    std::ifstream in(rig.root / "proj" / "renders" / "tree_orbit_20s" / "avgen-render.json");
+    const json manifest = json::parse(in);
+    CHECK(manifest.at("request").at("camera") == started.result.at("camera"));
+    CHECK(manifest.at("provenance").at("render").at("camera") == started.result.at("camera"));
+    const auto parsed = scene::cameraMoveFromJson(manifest.at("request").at("camera").at("move"));
+    REQUIRE(parsed.has_value());
+    CHECK(*parsed == rig.stats.last.camera.move);
+    const api::CallResult again = rig.call("render.capture", json{{"frame", 5},
+                                                                    {"fps", 1},
+                                                                    {"path", "again.png"},
+                                                                    {"camera", {{"move", manifest.at("request").at("camera").at("move")}}}});
+    REQUIRE(again.success);
+    REQUIRE(rig.wait(*again.job).at("state") == "succeeded");
+    CHECK(rig.stats.last.camera.move == *parsed);
+
+    // a path move, and a refused one that queues nothing
+    const json path{{"type", "path"},
+                    {"interpolation", "linear"},
+                    {"keys", json::array({{{"time", 0.0}, {"eye", {0, 2, 10}}, {"aim", {0, 1, 0}}},
+                                          {{"time", 2.0}, {"eye", {6, 2, 6}}, {"aim", {0, 1, 0}}, {"fovDegrees", 35}}})}};
+    const api::CallResult p = rig.call("render.capture", json{{"frame", 0}, {"path", "p.png"}, {"camera", {{"move", path}}}});
+    INFO(p.toWire().dump());
+    REQUIRE(p.success);
+    CHECK(p.result.at("camera").at("move").at("keys").size() == 2);
+    REQUIRE(rig.wait(*p.job).at("state") == "succeeded");
+    const int created = rig.stats.created;
+    const api::CallResult bad = rig.call("render.capture", json{{"frame", 0},
+                                                                  {"path", "bad.png"},
+                                                                  {"camera", {{"move", {{"type", "orbit"}, {"pivot", {0, 0, 0}}, {"distance", 5}, {"degrees", 90}, {"laps", 1}}}}}});
+    CHECK_FALSE(bad.success);
+    REQUIRE(bad.error);
+    CHECK(bad.error->code == ai::ToolErrorCode::InvalidArguments);
+    CHECK(bad.error->details.at("field") == "camera.move");
+    for (int i = 0; i < 4; ++i) {
+        (void)rig.host->stepJobs();
+    }
+    CHECK(rig.stats.created == created);
+    CHECK(ai::SnapshotStore::captureDocument(engine).dump() == documentBefore);
 }
 
 // ---- ADR-2341: renderer "hybrid" through the API -------------------------------------------------------------------
