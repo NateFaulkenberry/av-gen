@@ -13,6 +13,7 @@
 
 #include "ui/editor_layout.hpp"
 #include "ui/workspace/notes_model.hpp"
+#include "ui/workspace/result_viewer_logic.hpp"
 
 #include <imgui.h>
 
@@ -47,6 +48,10 @@ NotesOverlayResult drawNotesOverlay(ImDrawList* list, const CanvasRect& image, c
 
 // The Note tool's gesture on a picture. `active` is the tool being on; while it is, the owner keeps the left button
 // from the scene (camera, picking).
+// The mark of a note still being written (its field is open): a region as the saved note draws it (accent outline and the
+// 0.12 fill), a pin as its point. Clipped to the picture; `visible` (when w > 0) clips further to the pane's visible part.
+void drawDraftMark(ImDrawList* list, const CanvasRect& image, const NoteDraft& draft, const ViewRect& visible = {});
+
 class NoteTool {
 public:
     bool active = false;

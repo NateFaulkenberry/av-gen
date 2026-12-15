@@ -129,6 +129,31 @@ NotesOverlayResult drawNotesOverlay(ImDrawList* list, const CanvasRect& image, c
     return out;
 }
 
+void drawDraftMark(ImDrawList* list, const CanvasRect& image, const NoteDraft& d, const ViewRect& visible) {
+    if (list == nullptr || !image.valid() || (d.kind != "region" && d.kind != "pin")) {
+        return;
+    }
+    const Palette& p = palette();
+    list->PushClipRect(ImVec2(image.x, image.y), ImVec2(image.x + image.width, image.y + image.height), true);
+    if (visible.w > 0.0f) {
+        list->PushClipRect(ImVec2(visible.x, visible.y), ImVec2(visible.x + visible.w, visible.y + visible.h), true);
+    }
+    if (d.kind == "region") {
+        const ImVec2 a0 = at(image, d.x, d.y);
+        const ImVec2 b0 = at(image, d.x2, d.y2);
+        list->AddRectFilled(a0, b0, withAlpha(p.accent, 0.12f));
+        list->AddRect(a0, b0, p.accent, 0.0f, 0, 2.0f);
+    } else {
+        const ImVec2 c = at(image, d.x, d.y);
+        list->AddCircleFilled(c, 3.5f, p.accent);
+        list->AddCircle(c, 8.0f, p.accent, 0, 2.0f);
+    }
+    if (visible.w > 0.0f) {
+        list->PopClipRect();
+    }
+    list->PopClipRect();
+}
+
 std::optional<NoteDraft> NoteTool::update(const CanvasRect& image, bool hovered, const std::string& source,
                                           std::optional<double> time) {
     if (!active || !image.valid()) {

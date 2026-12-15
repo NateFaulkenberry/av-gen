@@ -17,6 +17,7 @@
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/image_cache.hpp"
 #include "ui/studio/store.hpp"
+#include "ui/theme.hpp"
 #include "ui/workspace/create_logic.hpp"
 #include "ui/workspace/create_results_logic.hpp"
 #include "ui/workspace/notes_panel.hpp"
@@ -349,4 +350,110 @@ TEST_CASE("Viewport Note mode: a real click pins and a real drag boxes", "[ui][n
     h.key(ImGuiKey_Enter);
     REQUIRE(model.notes().live().size() == 2);
     CHECK(model.notes().live().back()->kind == "region");
+}
+
+namespace {
+
+// Whether this frame's draw data holds an accent-coloured vertex within `tol` points of `p`: the box's outline corner.
+bool accentVertexNear(ImVec2 p, float tol = 3.0f) {
+    const ImDrawData* data = ImGui::GetDrawData();
+    if (data == nullptr) {
+        return false;
+    }
+    for (int i = 0; i < data->CmdListsCount; ++i) {
+        for (const ImDrawVert& v : data->CmdLists[i]->VtxBuffer) {
+            if (v.col == palette().accent && std::abs(v.pos.x - p.x) <= tol && std::abs(v.pos.y - p.y) <= tol) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+TEST_CASE("Review panel: a dragged box stays on the picture while its note is being written",
+          "[ui][notes][review-panel][real-input]") {
+    Harness h;
+    REQUIRE(h.fontsOk);
+    const auto dir = scratch("draft-box");
+    {
+        std::vector<std::uint8_t> rgba(320 * 180 * 4, 128);
+        REQUIRE(assets::writePng(dir / "still.png", 320, 180, rgba).has_value());
+    }
+    kit::ImageCache cache(std::make_unique<NullSink>());
+    ResultCard card;
+    card.job = "job-1";
+    card.title = "rock";
+    card.image = (dir / "still.png").string();
+    card.present = true;
+    card.kind = ResultKind::Still;
+    ResultGroup group;
+    group.title = "Iteration 1";
+    group.cards.push_back(card);
+    const std::vector<ResultGroup> groups{group};
+    (void)cache.get(card.image);
+    REQUIRE(cache.waitIdle(std::chrono::milliseconds(5000)));
+    cache.pump();
+    studio::StudioStore store;
+    CreateModel model("s-draft-box");
+    model.store = &store;
+    store.applyInfo(openProject(dir));
+    model.update(std::chrono::system_clock::now());
+    NotesController notes;
+    notes.model = &model;
+    ResultViewer viewer;
+    viewer.images = &cache;
+    viewer.overlay = [&notes](ImDrawList& dl, const ViewerPane& pane) { notes.drawViewerPane(dl, pane); };
+    h.body = [&] {
+        cache.pump();
+        notes.update();
+        viewer.drawControls(groups);
+        viewer.draw(groups, ImVec2(0.0f, 520.0f));
+        notes.drawViewerField(viewer);
+        notes.drawSection(200.0f);
+    };
+    h.frames(3);
+    REQUIRE(viewer.panes().size() == 1);
+    const ViewRect picture = viewer.panes().front().image;
+    const ImVec2 corner0 = at(picture, 0.20f, 0.20f);
+    const ImVec2 corner1 = at(picture, 0.60f, 0.60f);
+
+    h.move(corner0);
+    h.press();
+    for (int i = 1; i <= 6; ++i) {
+        const float k = static_cast<float>(i) / 6.0f;
+        h.move(at(picture, 0.20f + 0.40f * k, 0.20f + 0.40f * k));
+    }
+    h.release();
+    REQUIRE(notes.composing());
+    // The box is on the picture on every frame the field is open, not only while the pointer is down.
+    for (int i = 0; i < 5; ++i) {
+        h.frame();
+        CHECK(accentVertexNear(corner0));
+        CHECK(accentVertexNear(corner1));
+    }
+    h.type("move the tree left");
+    h.key(ImGuiKey_Enter);
+    REQUIRE(model.notes().live().size() == 1);
+    h.frames(2);
+    CHECK(accentVertexNear(corner0)); // the saved note's own box takes over
+
+    // A second box, cancelled with Escape: gone.
+    h.move(at(picture, 0.70f, 0.70f));
+    h.press();
+    for (int i = 1; i <= 6; ++i) {
+        const float k = static_cast<float>(i) / 6.0f;
+        h.move(at(picture, 0.70f + 0.20f * k, 0.70f + 0.20f * k));
+    }
+    h.release();
+    REQUIRE(notes.composing());
+    h.frame();
+    CHECK(accentVertexNear(at(picture, 0.70f, 0.70f)));
+    h.frames(2);
+    h.key(ImGuiKey_Escape);
+    CHECK_FALSE(notes.composing());
+    h.frames(2);
+    CHECK_FALSE(accentVertexNear(at(picture, 0.70f, 0.70f)));
+    std::filesystem::remove_all(dir);
 }
