@@ -30,6 +30,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -59,6 +60,10 @@ struct InspectHost {
     // picture (true while the pointer is on one of them, so the scene does not take the click). Create owns the notes.
     std::function<void()> notesToolbar;
     std::function<bool(const CanvasRect&)> notesOverlay;
+    // Whether the transport is playing (the stem meters show what is heard: nothing while it is stopped or paused).
+    std::function<bool()> transportPlaying;
+    // The clean view's switch (no helpers drawn, no selecting in the picture), kept in the user's preferences.
+    std::function<bool*()> cleanView;
     // The canvas's size in pixels (for render.probe's pixel rectangle).
     std::function<std::pair<int, int>()> canvasPixels;
 };
@@ -125,6 +130,7 @@ public:
 
 private:
     void buildLayout(ImGuiID dockspace);
+    void keepViewportInCentre();
     void drawOutline();
     void drawOutlineRows();
     void drawRigMenu(const scene::CameraRig& rig);
@@ -152,6 +158,8 @@ private:
     std::string assetKind_; // empty: every kind
     std::optional<Bottom> bottomWanted_;
     std::string status_;
+    bool tipShown_ = true; // the movement-keys line over the viewport
+    std::map<std::string, double, std::less<>> meters_; // what each stem bar shows now (smoothed)
 };
 
 } // namespace avgen::ui::inspect

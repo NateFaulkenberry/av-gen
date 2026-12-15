@@ -1001,6 +1001,18 @@ private:
     std::uint64_t liveDropSerial_ = 0;
 
     ViewportGesture viewportGesture_ = ViewportGesture::None;
+    // ADR-2750: Inspect's own movement. The arrow keys and Q/E fly the viewport (held keys, read each frame), and a
+    // frame request glides there instead of jumping.
+    std::uint8_t flyKeys_ = 0;
+    float flySpeed_ = 0.0f; // metres per second; 0: chosen from the scene the first time it is needed
+    CameraGlide viewportGlide_;
+    std::chrono::steady_clock::time_point lastMotionTick_{};
+    bool flyKeyEvent(const SDL_Event& event);      // true when the event was a fly key and is consumed
+    bool viewportKeysLive() const;                  // the viewport is hovered or focused in Inspect
+    void serviceViewportMotion();                   // once a frame: held fly keys, then any glide
+    void glideViewportTo(const CameraPose& pose);
+    void frameSelectionNow(bool all);               // F, Shift+F, and a pick or outline click in Inspect
+    float sceneRadius() const;
     glm::vec2 viewportLastMouse_{0.0f};
     glm::vec2 viewportDragTotal_{0.0f};   // how far this drag has travelled, to tell a click from a drag
     // A click asks a question about the frame that was on screen when it happened, so it is

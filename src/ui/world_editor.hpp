@@ -224,6 +224,10 @@ public:
     // ADR-2364: the editor edits THE selection, which it does not own: the Studio store's
     // (`StudioStore::workspace.project.selection`), shared with the World panel, Inspect and the viewport pick.
     explicit WorldEditor(Selection& selection) : selection(selection) {}
+    // ADR-2751: Inspect's clean view. While on, the viewport draws none of the editor's helpers (names, light and camera
+    // markers, selection outlines, hover highlights) and a click or drag on the picture selects nothing; the camera
+    // controls are untouched.
+    bool cleanView = false;
 
     // ADR-2365: the Inspect workspace never writes to the project. While set (Studio sets it each frame from the
     // current workspace), the editor still picks, box-selects and outlines the selection, but offers no gizmo and no

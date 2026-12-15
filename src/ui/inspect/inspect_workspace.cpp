@@ -200,11 +200,37 @@ void InspectWorkspace::syncOutlineSelection() {
     }
 }
 
+// The viewport is the one panel that must always be showing: a panel dropped onto its tab strip would tab the viewport
+// behind it and the picture would stop. Its node takes no panels over it (they split beside it instead), and a panel
+// that is already sharing the node (a saved layout, or a drop before this rule was set) goes to the bottom group.
+void InspectWorkspace::keepViewportInCentre() {
+    ImGuiWindow* canvas = ImGui::FindWindowByName(kCanvasWindowName);
+    if (canvas == nullptr || canvas->DockNode == nullptr) {
+        return;
+    }
+    ImGuiDockNode* centre = canvas->DockNode;
+    centre->SetLocalFlags(centre->LocalFlags | ImGuiDockNodeFlags_NoTabBar | ImGuiDockNodeFlags_NoDockingOverMe);
+    if (centre->Windows.Size <= 1) {
+        return;
+    }
+    ImGuiID home = 0;
+    if (const ImGuiWindow* assets = ImGui::FindWindowByName(kAssetsWindow); assets != nullptr) {
+        home = assets->DockNode != nullptr ? assets->DockNode->ID : assets->DockId;
+    }
+    for (int i = centre->Windows.Size - 1; i >= 0; --i) {
+        ImGuiWindow* w = centre->Windows[i];
+        if (w != nullptr && w != canvas && home != 0 && home != centre->ID) {
+            ImGui::DockBuilderDockWindow(w->Name, home);
+        }
+    }
+}
+
 void InspectWorkspace::draw(ImGuiID dockspace, bool rebuildLayout) {
     const ImGuiDockNode* node = ImGui::DockBuilderGetNode(dockspace);
     if (rebuildLayout || node == nullptr || (node->IsLeafNode() && node->Windows.Size == 0)) {
         buildLayout(dockspace);
     }
+    keepViewportInCentre();
     store_->syncSelection();
     syncOutlineSelection();
     // F and Shift-F are the application's viewport keys (handleEditorShortcut), the same call as the buttons.
@@ -248,7 +274,8 @@ void InspectWorkspace::draw(ImGuiID dockspace, bool rebuildLayout) {
 
 bool InspectWorkspace::drawViewportOverlay(const CanvasRect& image) {
     // "Where in frame?": the probe's rectangle over the picture, for the node it was asked about.
-    if (const auto& p = model_.probe(); p && p->known && p->onScreen) {
+    const bool* cleanNow = host.cleanView ? host.cleanView() : nullptr;
+    if (const auto& p = model_.probe(); p && p->known && p->onScreen && !(cleanNow != nullptr && *cleanNow)) {
         const SelectionRef& primary = store_->workspace.project.selection.primaryRef();
         if (primary.name == model_.probeNode()) {
             ImDrawList* list = ImGui::GetWindowDrawList();
@@ -312,12 +339,43 @@ bool InspectWorkspace::drawViewportOverlay(const CanvasRect& image) {
     if (host.notesToolbar) {
         host.notesToolbar();
     }
+    ImGui::SameLine();
+    bool* clean = host.cleanView ? host.cleanView() : nullptr;
+    if (clean != nullptr) {
+        ImGui::PushStyleColor(ImGuiCol_Button, *clean ? palette().selected : palette().raised);
+        if (ImGui::Button("Clean view  H")) {
+            *clean = !*clean;
+        }
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+    }
+    if (ImGui::Button("Keys")) {
+        tipShown_ = !tipShown_;
+    }
     ImGui::PopStyleColor();
+    // The movement keys, one line along the bottom edge; the x puts it away (the Keys button brings it back).
+    bool onTip = false;
+    if (tipShown_) {
+        const char* text = "Arrows move  \xc2\xb7  Q/E down/up  \xc2\xb7  Shift faster, Alt slower  \xc2\xb7  Right-drag look  \xc2\xb7  "
+                           "Scroll zoom  \xc2\xb7  F frame, Shift+F all  \xc2\xb7  H clean view";
+        const ImVec2 size = ImGui::CalcTextSize(text);
+        const float pad = 6.0f;
+        const ImVec2 a(image.x + 8.0f, image.y + image.height - size.y - pad * 2.0f - 8.0f);
+        const ImVec2 b(a.x + size.x + pad * 2.0f + 22.0f, a.y + size.y + pad * 2.0f);
+        ImDrawList* list = ImGui::GetWindowDrawList();
+        list->AddRectFilled(a, b, palette().panel, 4.0f);
+        list->AddText(ImVec2(a.x + pad, a.y + pad), palette().textMuted, text);
+        ImGui::SetCursorScreenPos(ImVec2(b.x - 22.0f, a.y + 2.0f));
+        if (ImGui::Button("x##keys-tip", ImVec2(20.0f, 0.0f))) {
+            tipShown_ = false;
+        }
+        onTip = ImGui::IsItemHovered();
+    }
     // D2: the badge row, below the toolbar's line.
     const bool onBadges =
         draft != nullptr && draft->drawBadges(image, image.y + 8.0f + ImGui::GetFrameHeight() + 6.0f);
     const bool onToolbar =
-        ImGui::IsAnyItemHovered() || ImGui::IsPopupOpen("inspect-viewpoint") || onBadges || onStill;
+        onTip || ImGui::IsAnyItemHovered() || ImGui::IsPopupOpen("inspect-viewpoint") || onBadges || onStill;
     // C1: the notes over the picture (after the toolbar, so its hover is known).
     const bool onNote = host.notesOverlay && host.notesOverlay(image);
     return onToolbar || onNote;
@@ -397,6 +455,9 @@ void InspectWorkspace::drawOutline() {
             const SelectionRef ref{SelectionRef::Kind::Light, l.name};
             if (ImGui::Selectable((l.name + "##light").c_str(), store_->workspace.project.selection.contains(ref))) {
                 selectFromOutline(*store_, ref, modifierNow());
+                if (host.frame) {
+                    host.frame(false);
+                }
             }
         }
         ImGui::TreePop();
@@ -426,6 +487,9 @@ void InspectWorkspace::drawOutline() {
             const SelectionRef ref{SelectionRef::Kind::Camera, rig.name};
             if (ImGui::Selectable((rig.name + "##camera").c_str(), store_->workspace.project.selection.contains(ref))) {
                 selectFromOutline(*store_, ref, modifierNow());
+                if (host.frame) {
+                    host.frame(false);
+                }
             }
             if (rig.id != scene::kMainCamera && ImGui::BeginPopupContextItem(("##camera.menu." + rig.name).c_str())) {
                 drawRigMenu(rig);
@@ -596,8 +660,8 @@ void InspectWorkspace::drawOutlineRows() {
             }
             if (ImGui::Selectable((label + "##row").c_str(), selected, ImGuiSelectableFlags_AllowDoubleClick)) {
                 selectFromOutline(*store_, ref, modifierNow());
-                if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && host.frame) {
-                    host.frame(false);
+                if (host.frame) {
+                    host.frame(false); // a click brings it into focus: the camera glides to frame the selection
                 }
             }
             if (!n.visible) {
@@ -1109,9 +1173,13 @@ void InspectWorkspace::drawStems() {
         ImGui::TableNextColumn();
         muted(s.role);
         ImGui::TableNextColumn();
+        // What is heard from this stem now: its loudness through its gain while the transport plays; nothing otherwise.
         const auto it = levels.find(s.key);
-        const float level = it != levels.end() ? static_cast<float>(std::clamp(it->second, 0.0, 1.0)) : 0.0f;
-        ImGui::ProgressBar(level, ImVec2(-1.0f, ImGui::GetTextLineHeight()), it != levels.end() ? "" : "--");
+        double& shown = meters_[s.key];
+        shown = advanceMeter(shown, it != levels.end() ? meterFromRms(it->second, s.gainDb) : 0.0,
+                             static_cast<double>(ImGui::GetIO().DeltaTime), host.transportPlaying && host.transportPlaying());
+        ImGui::ProgressBar(static_cast<float>(shown), ImVec2(-1.0f, ImGui::GetTextLineHeight()),
+                           it != levels.end() ? "" : "--");
         ImGui::TableNextColumn();
         ImGui::TextUnformatted(fmt::format("{:.1f} s", s.durationSeconds).c_str());
         ImGui::TableNextColumn();

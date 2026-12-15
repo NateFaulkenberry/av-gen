@@ -1945,6 +1945,8 @@ void Application::initInspectWorkspace() {
             panel_->onViewportView(view);
         }
     };
+    h.cleanView = [this]() -> bool* { return panel_ != nullptr ? &panel_->editor.cleanView : nullptr; };
+    h.transportPlaying = [this] { return engine_ != nullptr && engine_->isPlaying(); };
     h.frame = [this](bool all) {
         if (all) {
             frameAllRequested_ = true;
@@ -3906,6 +3908,7 @@ void Application::saveSettings() {
         // for the same reason the render scale is: ImGui writes these flags directly and there is
         // no hook to set a dirty bit in.
         settings_.preview = panel_->preview;
+        settings_.viewportCleanView = panel_->editor.cleanView;
         // ADR-320/ADR-225. Same shape and same reason as the two above: the Render panel writes
         // this bool through directly, so it is read back here rather than hooked at the widget.
         //
@@ -4413,6 +4416,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         }
         panel_->preview = settings_.preview;
         renderPreview_.enabled = settings_.renderFramePreview || options_.renderPreview; // ADR-320
+        panel_->editor.cleanView = settings_.viewportCleanView;
         // The flag outranks the remembered state, and only when it was given: a benchmark arm has
         // to be able to say which mode it is measuring without depending on how this machine's
         // settings file happens to be left.
@@ -5491,10 +5495,13 @@ void Application::resetProjectViewState(rendering::DebugViewOptions overlays, bo
     viewportGesture_ = ViewportGesture::None;
     // Camera ids are per composition and small integers, so "look through camera 2" would look through a different
     // camera of the new project. The Editor/Film choice is the person's and is kept.
-    if (viewportView_.mode == scene::ViewportCamera::Through) {
-        viewportView_.mode = scene::ViewportCamera::Editor;
-    }
+    // A project opens on the free viewpoint: a project that orbits its shot camera (camera/orbitSpeed) must not turn
+    // the Inspect view with it. The shot camera is looked through on purpose, from the outline.
+    viewportView_.mode = scene::ViewportCamera::Editor;
     viewportView_.camera = scene::kNoCamera;
+    flyKeys_ = 0;
+    flySpeed_ = 0.0f;
+    viewportGlide_.cancel();
     // The selected object's recorded path (the `transformTrail` overlay) and the renderer's per-object diagnosis.
     transformHistory_.setSubject({});
     transformHistory_.clear();
@@ -6452,6 +6459,7 @@ void Application::handleViewportEvent(const SDL_Event& event) {
             core::interactions().beginFromInput(core::Interaction::CameraOrbit);
             core::interactions().markCommand();
         }
+        viewportGlide_.cancel();
         ensureFreeCamera();
         setViewportPose(applyDrag(viewportPose(), viewportGesture_, delta, ViewportControlSettings{},
                                   engine_->scene().camera.up));
@@ -6464,7 +6472,8 @@ void Application::handleViewportEvent(const SDL_Event& event) {
         // A left button that went down and up without travelling is a click, not a tiny orbit.
         // Shift no longer disqualifies it: shift-click is how a selection is added to, and it only
         // means "pan" while the button is being *dragged*.
-        if (wasLeft && !moved && !editorOwnsLeft) {
+        if (wasLeft && !moved && !editorOwnsLeft && !(panel_ != nullptr && panel_->editor.cleanView && store_ != nullptr &&
+                                                  store_->workspace.current == ui::shell::WorkspaceId::Inspect)) {
             const ui::CanvasPixel pixel = ui::canvasPixelFor(canvas_, event.button.x, event.button.y,
                                                              scale(), renderWidth_, renderHeight_);
             viewportPickPixel_ = glm::uvec2(pixel.x, pixel.y);
@@ -6476,6 +6485,7 @@ void Application::handleViewportEvent(const SDL_Event& event) {
         break;
     }
     case SDL_EVENT_MOUSE_WHEEL: {
+        viewportGlide_.cancel();
         ensureFreeCamera();
         setViewportPose(applyDolly(viewportPose(), event.wheel.y, ViewportControlSettings{}));
         break;
@@ -6483,6 +6493,152 @@ void Application::handleViewportEvent(const SDL_Event& event) {
     default:
         break;
     }
+}
+
+
+// ---- Inspect's own movement (ADR-2750) ---------------------------------------------------------------------------
+
+bool Application::viewportKeysLive() const {
+    return store_ != nullptr && store_->workspace.current == ui::shell::WorkspaceId::Inspect && canvas_.valid() &&
+           (canvas_.hovered || canvas_.focused);
+}
+
+float Application::sceneRadius() const {
+    if (engine_ == nullptr || engine_->composition() == nullptr) {
+        return 10.0f;
+    }
+    scene::Composition& comp = *engine_->composition();
+    std::vector<std::string> roots;
+    for (const auto& n : comp.nodes()) {
+        if (n && n->parent.empty()) {
+            roots.push_back(n->name);
+        }
+    }
+    const scene::WorldBounds bounds = ui::selectionBounds(comp, roots);
+    return bounds.valid ? std::max(bounds.radius(), 1.0f) : 10.0f;
+}
+
+// The fly keys: Up/Down forward and back, Left/Right left and right, E up, Q down. Held keys are read once a frame by
+// `serviceViewportMotion`. A key goes to the camera only while the viewport is hovered or focused in Inspect and no text
+// field, widget or popup has the keyboard; everywhere else the arrows keep their own jobs (lists, the transport).
+bool Application::flyKeyEvent(const SDL_Event& event) {
+    if (event.type != SDL_EVENT_KEY_DOWN && event.type != SDL_EVENT_KEY_UP) {
+        return false;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE && !event.key.repeat && store_ != nullptr &&
+        store_->workspace.current == ui::shell::WorkspaceId::Inspect && viewportView_.mode == scene::ViewportCamera::Through &&
+        !imgui_->wantsTextInput() && !imgui_->itemActive() && !imgui_->popupOpen()) {
+        // Escape leaves "look through a camera": the free viewpoint starts from where the camera is.
+        setViewportPose(viewportPose());
+        return true;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_H && !event.key.repeat && panel_ != nullptr &&
+        (SDL_GetModState() & (SDL_KMOD_GUI | SDL_KMOD_CTRL | SDL_KMOD_ALT)) == 0 && !imgui_->wantsTextInput() &&
+        !imgui_->itemActive() && !imgui_->popupOpen() && viewportKeysLive()) {
+        panel_->editor.cleanView = !panel_->editor.cleanView; // H: the clean view
+        return true;
+    }
+    std::uint8_t bit = 0;
+    switch (event.key.key) {
+    case SDLK_UP: bit = kFlyForward; break;
+    case SDLK_DOWN: bit = kFlyBack; break;
+    case SDLK_LEFT: bit = kFlyLeft; break;
+    case SDLK_RIGHT: bit = kFlyRight; break;
+    case SDLK_E: bit = kFlyUp; break;
+    case SDLK_Q: bit = kFlyDown; break;
+    default: return false;
+    }
+    if (event.type == SDL_EVENT_KEY_UP) {
+        const bool held = (flyKeys_ & bit) != 0;
+        flyKeys_ = static_cast<std::uint8_t>(flyKeys_ & ~bit);
+        static_cast<void>(held);
+        return false; // the release is always shown to ImGui as well, so it never sees a key stuck down
+    }
+    const SDL_Keymod mods = SDL_GetModState();
+    if ((mods & (SDL_KMOD_GUI | SDL_KMOD_CTRL)) != 0 || imgui_->wantsTextInput() || imgui_->itemActive() ||
+        imgui_->popupOpen() || !viewportKeysLive()) {
+        return false;
+    }
+    flyKeys_ = static_cast<std::uint8_t>(flyKeys_ | bit);
+    viewportGlide_.cancel();
+    return true;
+}
+
+void Application::glideViewportTo(const CameraPose& pose) {
+    ensureFreeCamera();
+    viewportGlide_.start(viewportPose(), pose, 0.45f);
+}
+
+void Application::serviceViewportMotion() {
+    const auto now = std::chrono::steady_clock::now();
+    const float dt = lastMotionTick_.time_since_epoch().count() == 0
+                         ? 0.0f
+                         : std::min(std::chrono::duration<float>(now - lastMotionTick_).count(), 0.1f);
+    lastMotionTick_ = now;
+    if (engine_ == nullptr) {
+        return;
+    }
+    if (flyKeys_ != 0 && !viewportKeysLive()) {
+        flyKeys_ = 0; // the pointer left, or the workspace changed, with a key held
+    }
+    if (flyKeys_ != 0) {
+        if (flySpeed_ <= 0.0f) {
+            flySpeed_ = defaultFlySpeed(sceneRadius());
+        }
+        const SDL_Keymod mods = SDL_GetModState();
+        ensureFreeCamera();
+        setViewportPose(applyFly(viewportPose(), flyKeys_, flySpeed_, dt, (mods & SDL_KMOD_SHIFT) != 0,
+                                 (mods & SDL_KMOD_ALT) != 0, FlySettings{}, engine_->scene().camera.up));
+        return;
+    }
+    if (viewportGlide_.active) {
+        setViewportPose(viewportGlide_.advance(dt));
+    }
+}
+
+void Application::frameSelectionNow(bool all) {
+    if (engine_ == nullptr || panel_ == nullptr || engine_->composition() == nullptr) {
+        return;
+    }
+    scene::Composition& comp = *engine_->composition();
+    scene::WorldBounds bounds;
+    if (all) {
+        std::vector<std::string> roots;
+        for (const auto& n : comp.nodes()) {
+            if (n && n->parent.empty()) {
+                roots.push_back(n->name);
+            }
+        }
+        bounds = ui::selectionBounds(comp, roots);
+    } else {
+        bounds = ui::selectionBounds(comp, panel_->editor.selection.nodes());
+        // A light or a camera has no mesh: frame the place it stands, a couple of metres across.
+        const auto point = [&bounds](glm::vec3 p) {
+            bounds.include(p - glm::vec3(1.0f));
+            bounds.include(p + glm::vec3(1.0f));
+        };
+        for (const ui::SelectionRef& ref : panel_->editor.selection.refs()) {
+            if (ref.kind == ui::SelectionRef::Kind::Light) {
+                for (const scene::Composition::AuthoredLight& a : comp.authoredLights()) {
+                    if (a.light.name == ref.name) {
+                        point(a.light.position);
+                    }
+                }
+            } else if (ref.kind == ui::SelectionRef::Kind::Camera) {
+                for (const scene::CameraRig& rig : comp.cameraDirection().cameras) {
+                    if (rig.name == ref.name) {
+                        point(rig.position);
+                    }
+                }
+            }
+        }
+    }
+    if (!bounds.valid) {
+        return;
+    }
+    glideViewportTo(frameSphere(viewportPose(), bounds.centre(), std::max(bounds.radius(), 0.5f),
+                                engine_->scene().camera.effectiveFovY()));
+    log::info("viewport: framing {}", all ? "everything" : "the selection");
 }
 
 
@@ -6600,6 +6756,10 @@ void Application::handleInputEvent(const SDL_Event& event) {
             // field had focus at the time -- and the field then deactivated mid-press, swallowing
             // the release would leave ImGui believing the key is still held, and nav would repeat
             // forever. A release for a press it never saw is harmless; the reverse is a stuck key.
+            if (!(store_ != nullptr && store_->workspace.current == ui::shell::WorkspaceId::Perform) &&
+                flyKeyEvent(event)) {
+                return;
+            }
             const bool arrowForTransport =
                 event.type == SDL_EVENT_KEY_DOWN &&
                 ui::transportOwnsArrowKey(event.key.key == SDLK_LEFT || event.key.key == SDLK_RIGHT ||
@@ -7742,6 +7902,8 @@ int Application::runLive() {
             }
         }
 
+        serviceViewportMotion();
+
         if (options_.stressSeed != 0) {
             for (int i = 0; i < 3; ++i) {
                 stressStep(*engine_, stressRng, static_cast<std::uint64_t>(framesRendered));
@@ -7876,6 +8038,7 @@ int Application::runLive() {
         // so there is no hook to set a dirty bit in and the honest thing is to compare.
         if (panel_ != nullptr && !settingsPath_.empty()) {
             const bool moved = !(panel_->preview == settings_.preview) ||
+                               panel_->editor.cleanView != settings_.viewportCleanView ||
                                (!options_.renderPreview &&
                                 renderPreview_.enabled != settings_.renderFramePreview);
             const double now = ImGui::GetTime();
@@ -8488,40 +8651,15 @@ int Application::runLive() {
             // scripted or headless caller still has one place to arm a brush from.
             placementAssetId_ = panel_->editor.brushAssetId;
             placement_ = panel_->editor.brush;
-            // What the Edit panel asked for: look at what is selected.
+            // What the Edit panel asked for: look at what is selected (ADR-2750: a glide, and lights and cameras count).
             if (panel_->editPanel.frameSelectionRequested) {
                 panel_->editPanel.frameSelectionRequested = false;
-                if (auto* composition = engine_->composition()) {
-                    const scene::WorldBounds bounds =
-                        ui::selectionBounds(*composition, panel_->editor.selection.nodes());
-                    if (bounds.valid) {
-                        ensureFreeCamera();
-                        setViewportPose(frameSphere(viewportPose(), bounds.centre(),
-                                                    std::max(bounds.radius(), 0.5f),
-                                                    engine_->scene().camera.effectiveFovY()));
-                        log::info("viewport: framed {} object(s)", panel_->editor.selection.size());
-                    }
-                }
+                frameSelectionNow(false);
             }
             // ADR-2365: Shift-F, or Inspect's "Frame all": everything with bounds.
             if (frameAllRequested_) {
                 frameAllRequested_ = false;
-                if (auto* composition = engine_->composition()) {
-                    std::vector<std::string> all;
-                    all.reserve(composition->nodes().size());
-                    for (const auto& n : composition->nodes()) {
-                        if (n && n->parent.empty()) {
-                            all.push_back(n->name);
-                        }
-                    }
-                    const scene::WorldBounds bounds = ui::selectionBounds(*composition, all);
-                    if (bounds.valid) {
-                        ensureFreeCamera();
-                        setViewportPose(frameSphere(viewportPose(), bounds.centre(), std::max(bounds.radius(), 0.5f),
-                                                    engine_->scene().camera.effectiveFovY()));
-                        log::info("viewport: framed all ({} root object(s))", all.size());
-                    }
-                }
+                frameSelectionNow(true);
             }
             // "Frame it" on a hero. The panel asks and the viewport answers, because the camera
             // belongs to the viewport: a panel that moved the camera itself would be a second thing
@@ -8546,7 +8684,14 @@ int Application::runLive() {
         // actually clicked on rather than the frame before it.
         {
             core::PhaseProfiler::Scope scope(prof, kPhPick);
+            const bool pickWasPending = viewportPickPending_ && !viewportPickForNote_;
             serviceViewportPick();
+            // ADR-2750: in Inspect a click on an object brings it into focus: the camera glides to frame it.
+            if (pickWasPending && panel_ != nullptr && store_ != nullptr &&
+                store_->workspace.current == ui::shell::WorkspaceId::Inspect &&
+                !panel_->editor.selection.refs().empty()) {
+                frameSelectionNow(false);
+            }
         }
         const auto workEnd = std::chrono::steady_clock::now();
         const auto presentStart = workEnd;

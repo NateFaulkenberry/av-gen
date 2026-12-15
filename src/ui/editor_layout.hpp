@@ -43,6 +43,8 @@ struct CanvasRect {
     // canvas is an ImGui window now, so WantCaptureMouse is true whenever the pointer is on the
     // world.
     bool hovered = false;
+    // The canvas window has the keyboard focus (a click on the picture gives it): the fly keys are the picture's then.
+    bool focused = false;
 
     [[nodiscard]] bool valid() const { return width >= 1.0f && height >= 1.0f; }
     // Where a point in window coordinates falls inside the canvas, in canvas points.

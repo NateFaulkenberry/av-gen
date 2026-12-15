@@ -100,6 +100,8 @@ struct AppSettings {
     // `canvasRenderScale` is: opening someone else's project must not change how you are watching
     // your own render.
     bool renderFramePreview = false;
+    // ADR-2751: Inspect's clean view (no helpers drawn, no selecting in the picture); how a person looks, so theirs.
+    bool viewportCleanView = false;
     // ADR-364: while an offline render or a path trace is running, stop drawing the world into the
     // viewport. On by default, because that is what a person doing a final render wants and the
     // brief asks for it as a hard requirement -- but reachable in one click, because the opposite

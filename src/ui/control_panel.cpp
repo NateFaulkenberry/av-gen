@@ -240,8 +240,11 @@ void ControlPanel::drawInspectCanvas(app::Engine& engine, ImGuiID node,
             }
             const CanvasRect image = frame.valid() ? frame.asCanvasRect(rect.hovered) : rect;
             const float aspect = image.width / std::max(image.height, 1.0f);
-            editor.update(engine, worldBuilder.library(), engine.scene().camera, aspect, editorInputFromImGui(image));
-            drawViewportOverlay(editor, engine.scene().camera, image, aspect);
+            // ADR-2751: Inspect's clean view draws and answers nothing of the editor (Edit's canvas is not Inspect's).
+            if (!(editor.cleanView && windowName == nullptr)) {
+                editor.update(engine, worldBuilder.library(), engine.scene().camera, aspect, editorInputFromImGui(image));
+                drawViewportOverlay(editor, engine.scene().camera, image, aspect);
+            }
             if (overlay) {
                 overChrome = overlay(image);
             }
