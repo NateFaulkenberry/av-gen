@@ -272,8 +272,34 @@ TEST_CASE("Stems and their live levels parse from their tools", "[ui][inspect][s
                                           {{"name", "stem.bass.rms"}, {"isEvent", false}, {"value", 0.2}},
                                           {{"name", "stem.bass.level"}, {"isEvent", false}, {"value", 0.7}},
                                           {{"name", "stem.pad.rms"}, {"isEvent", false}, {"value", 0.1}}}}});
-    CHECK(levels.at("bass") == 0.7); // the level signal wins
-    CHECK(levels.at("pad") == 0.1);  // else the first continuous one
+    CHECK(levels.at("bass") == 0.2); // the absolute loudness, not the level measured against its own loudness
+    CHECK(levels.at("pad") == 0.1);
+    CHECK(levels.size() == 2);       // an onset or a band is not a level
+}
+
+TEST_CASE("Stem meters are truthful: nothing when stopped or silent, something when loud, and they settle",
+          "[ui][inspect][stems][meters]") {
+    CHECK(meterFromRms(0.0, 0.0) == 0.0);
+    CHECK(meterFromRms(0.0004, 0.0) < 0.05);          // a silent passage reads near empty
+    CHECK(meterFromRms(0.3, 0.0) > 0.5);              // a loud one reads well above it
+    CHECK(meterFromRms(0.3, -12.0) < meterFromRms(0.3, 0.0)); // post-gain
+    // Stopped: whatever was shown decays to exactly 0 and stays there.
+    double shown = 0.8;
+    for (int i = 0; i < 120; ++i) {
+        shown = advanceMeter(shown, meterFromRms(0.5, 0.0), 1.0 / 60.0, false);
+    }
+    CHECK(shown == 0.0);
+    for (int i = 0; i < 30; ++i) {
+        shown = advanceMeter(shown, 0.9, 1.0 / 60.0, false);
+        CHECK(shown == 0.0);
+    }
+    // Playing a loud section: above 0; a silent one: back to near 0.
+    shown = advanceMeter(shown, meterFromRms(0.3, 0.0), 1.0 / 60.0, true);
+    CHECK(shown > 0.5);
+    for (int i = 0; i < 120; ++i) {
+        shown = advanceMeter(shown, meterFromRms(0.0, 0.0), 1.0 / 60.0, true);
+    }
+    CHECK(shown < 0.01);
 }
 
 TEST_CASE("Go to's @ and # rows come from find_nodes and asset.search", "[ui][inspect][goto]") {
