@@ -80,5 +80,6 @@ void addRegressTests(std::vector<TestDef>& out);
 void addInventoryTests(std::vector<TestDef>& out);
 void addEdgeTests(std::vector<TestDef>& out);
 void addDropdownTests(std::vector<TestDef>& out);
+void addInspectTests(std::vector<TestDef>& out);
 
 } // namespace avgen::app::e2e

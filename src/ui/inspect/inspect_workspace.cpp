@@ -181,6 +181,11 @@ void InspectWorkspace::buildLayout(ImGuiID dockspace) {
     ImGui::DockBuilderDockWindow(kCanvasWindowName, centre);
     ImGui::DockBuilderDockWindow(kAssetsWindow, bottom);
     ImGui::DockBuilderDockWindow(kStemsWindow, bottom);
+    // The tab group opens on Assets (a fresh layout and a reset); a tab the person chose later is saved with the layout
+    // and wins, because this runs only when the layout is built.
+    if (ImGuiDockNode* group = ImGui::DockBuilderGetNode(bottom); group != nullptr) {
+        group->SelectedTabId = ImHashStr(kAssetsWindow);
+    }
     ImGui::DockBuilderFinish(dockspace);
 }
 
