@@ -410,6 +410,9 @@ bool NotesController::drawViewport(const CanvasRect& image) {
         }
     }
     const NotesOverlayResult r = drawNotesOverlay(ImGui::GetWindowDrawList(), image, mine, model->notes(), o);
+    if (field_ && field_->surface == Surface::Viewport && !field_->script && !composer_.editing()) {
+        drawDraftMark(ImGui::GetWindowDrawList(), image, composer_.draft());
+    }
     if (!r.clicked.empty() && !viewportTool_.dragging()) {
         selected_ = r.clicked;
         if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
@@ -804,6 +807,12 @@ void NotesController::drawViewerPane(ImDrawList& dl, const ViewerPane& pane) {
                 beginEdit(*n, Surface::Pane);
             }
         }
+    }
+    // The mark of the note being written stays on the picture while its field is open (it is the saved note's own look, so
+    // saving hands it over with no gap).
+    if (field_ && field_->surface == Surface::Pane && !field_->script && !composer_.editing() &&
+        composer_.draft().outputJob == card.job) {
+        drawDraftMark(&dl, rect, composer_.draft(), pane.pane);
     }
     // ADR-2671: how to note is taught on the picture, not in a paragraph above it: while the pointer is on a result with
     // no notes (or always, until the project has its first note), a quiet hint at the picture's foot.
