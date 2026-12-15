@@ -261,9 +261,13 @@ struct StemFacts {
     std::vector<std::string> diagnostics; // "warning: ..."
 };
 [[nodiscard]] std::vector<StemFacts> parseStems(const nlohmann::json& result);
-// `signal.list {query: "stem."}`: each stem's live level (its `stem.<key>.level` signal, else its first non-event
-// signal), keyed by stem key.
+// `signal.list {query: "stem."}`: each stem's loudness at the playhead (its `stem.<key>.rms`), keyed by stem key.
 [[nodiscard]] std::map<std::string, double, std::less<>> stemLevels(const nlohmann::json& signalList);
+// The meter's position 0..1 for an RMS heard through the stem's gain: -60 dB empty, 0 dB full.
+[[nodiscard]] double meterFromRms(double rms, double gainDb);
+// One step of a meter bar: what is shown now, what is heard, the frame time and whether the transport is playing. Nothing is
+// heard unless it plays; a rise shows at once, a fall decays and ends at exactly 0.
+[[nodiscard]] double advanceMeter(double shown, double heard, double dt, bool playing);
 
 // ---- Go to Anything: @ nodes and # assets (A3 section 7, A4's palette) ----------------------------------------
 

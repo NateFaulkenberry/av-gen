@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <system_error>
 
 namespace avgen::ui::inspect {
@@ -689,33 +690,41 @@ std::vector<StemFacts> parseStems(const json& result) {
 }
 
 std::map<std::string, double, std::less<>> stemLevels(const json& signalList) {
+    // Each stem's absolute loudness at the playhead: `stem.<key>.rms`. Not `level`, which is measured against the stem's
+    // own loudness (a quiet passage of a quiet stem reads full), and not "the first signal there is" (an onset strength
+    // or a band moves when nothing is audible).
     std::map<std::string, double, std::less<>> levels;
-    std::map<std::string, double, std::less<>> fallback;
     for (const json& s : arrayAt(signalList, "signals")) {
         const std::string name = str(s, "name");
-        if (!name.starts_with("stem.") || boolean(s, "isEvent", false)) {
+        if (!name.starts_with("stem.") || boolean(s, "isEvent", false) || !name.ends_with(".rms")) {
             continue;
         }
-        const std::string rest = name.substr(5);
-        const auto dot = rest.rfind('.');
-        if (dot == std::string::npos) {
-            continue;
-        }
-        const std::string key = rest.substr(0, dot);
-        const std::string field = rest.substr(dot + 1);
-        const double value = num<double>(s, "value").value_or(0.0);
-        if (field == "level") {
-            levels[key] = value;
-        } else if (!fallback.contains(key)) {
-            fallback[key] = value;
-        }
-    }
-    for (const auto& [key, value] : fallback) {
-        if (!levels.contains(key)) {
-            levels[key] = value;
+        const std::string key = name.substr(5, name.size() - 5 - 4);
+        if (!key.empty()) {
+            levels[key] = num<double>(s, "value").value_or(0.0);
         }
     }
     return levels;
+}
+
+double meterFromRms(double rms, double gainDb) {
+    const double gain = std::pow(10.0, gainDb / 20.0);
+    const double linear = std::max(rms, 0.0) * gain;
+    if (linear <= 1e-6) {
+        return 0.0;
+    }
+    const double db = 20.0 * std::log10(linear);
+    return std::clamp((db + 60.0) / 60.0, 0.0, 1.0); // -60 dB is empty, full scale is full
+}
+
+double advanceMeter(double shown, double heard, double dt, bool playing) {
+    const double target = playing ? std::clamp(heard, 0.0, 1.0) : 0.0;
+    if (target >= shown) {
+        return target; // a rise is shown at once
+    }
+    // A fall decays smoothly (about 0.2 s per e-fold) and settles at exactly empty.
+    const double next = shown * std::exp(-std::max(dt, 0.0) / 0.2);
+    return next < 0.004 || target >= next ? target : next;
 }
 
 // ---- Go to Anything --------------------------------------------------------------------------------------------
