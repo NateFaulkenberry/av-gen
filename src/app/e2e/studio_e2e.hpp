@@ -248,6 +248,8 @@ public:
     [[nodiscard]] SceneNote newestSceneNote();
     [[nodiscard]] std::optional<std::array<float, 2>> screenPointOfWorld(const std::array<double, 3>& world);
     [[nodiscard]] int noteMarksDrawn();
+    // A clean slate for a notes case: the Note tool off, the clean view off, every live note deleted.
+    void clearNotes();
     // Arranging a viewport state a test starts from: "editor" (the free viewpoint) or "film" (the project's own camera).
     void setViewportMode(const std::string& mode);
     // What Studio does when a project has just been opened (selection, histories, the view choice's reset).

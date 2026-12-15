@@ -947,6 +947,23 @@ std::optional<std::array<float, 2>> Driver::screenPointOfWorld(const std::array<
                                 app_.canvas_.y + static_cast<float>((*p)[1]) * app_.canvas_.height};
 }
 
+void Driver::clearNotes() {
+    if (app_.create_ == nullptr) {
+        return;
+    }
+    app_.create_->notes().setToolActive(false);
+    if (app_.panel_ != nullptr) {
+        app_.panel_->editor.cleanView = false;
+    }
+    std::vector<std::string> ids;
+    for (const auto* n : app_.create_->model().notes().live()) {
+        ids.push_back(n->id);
+    }
+    for (const std::string& id : ids) {
+        app_.create_->model().record(app_.create_->model().notes().remove(id));
+    }
+}
+
 int Driver::noteMarksDrawn() { return app_.create_ != nullptr ? app_.create_->notes().marksDrawn() : -1; }
 
 bool Driver::cleanViewOn() const { return app_.panel_ != nullptr && app_.panel_->editor.cleanView; }
