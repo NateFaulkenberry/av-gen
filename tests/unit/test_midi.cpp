@@ -50,6 +50,28 @@ std::string testSourceName(const char* base) {
 // and in seconds under a parallel suite; every wait exits as soon as it is satisfied.
 constexpr int kMidiWaitSteps = 2000;
 
+// The hosted macOS runner's CoreMIDI sometimes refuses a client or a port (the MIDI server is not up).
+// That is the machine, not the code: the device cases SKIP on it. Any other open() failure (a bad
+// filter, say) is still ours and still fails the case.
+bool midiServerUnavailable(const Result<void>& opened) {
+    if (opened.has_value()) {
+        return false;
+    }
+    const std::string& m = opened.error().message;
+    return m.find("CoreMIDI client unavailable") != std::string::npos ||
+           m.find("cannot create CoreMIDI input port") != std::string::npos;
+}
+
+// Opens `filter` on `input`, or SKIPs when the OS MIDI server cannot provide a client or port.
+#define OPEN_OR_SKIP(input, filter)                                                          \
+    do {                                                                                     \
+        const auto openResult_ = (input).open(filter);                                       \
+        if (midiServerUnavailable(openResult_)) {                                            \
+            SKIP("the OS MIDI server is unavailable here: " << openResult_.error().message); \
+        }                                                                                    \
+        REQUIRE(openResult_.has_value());                                                    \
+    } while (false)
+
 void sleepMs(int ms) {
     std::this_thread::sleep_for(std::chrono::milliseconds(ms));
 }
@@ -359,8 +381,7 @@ TEST_CASE("MidiInput receives from a virtual source through the OS", "[control][
     CHECK(listed);
 
     MidiInput input;
-    auto opened = input.open(name);
-    REQUIRE(opened.has_value());
+    OPEN_OR_SKIP(input, name);
     CHECK(input.isOpen());
     const auto connected = input.connectedSources();
     REQUIRE(connected.size() == 1);
@@ -422,7 +443,7 @@ TEST_CASE("MidiInput with a wildcard filter auto-connects sources that appear la
         SKIP("no MIDI backend on this platform");
     }
     MidiInput input;
-    REQUIRE(input.open("*").has_value());
+    OPEN_OR_SKIP(input, "*");
     CHECK(input.isOpen());
 
     const std::string name = testSourceName("avgen-test-hotplug");
@@ -571,9 +592,9 @@ TEST_CASE("MidiInput survives open, drain and destroy while a source is streamin
         if (round % 3 == 2) {
             // Wildcard: the connection is also built by the hot-plug path on the client thread
             // for any source that appears, and every current source is connected here.
-            REQUIRE(input.open("*").has_value());
+            OPEN_OR_SKIP(input, "*");
         } else {
-            REQUIRE(input.open(name).has_value());
+            OPEN_OR_SKIP(input, name);
         }
         std::vector<MidiMessage> got;
         for (int i = 0; i < 400 && got.empty(); ++i) {
