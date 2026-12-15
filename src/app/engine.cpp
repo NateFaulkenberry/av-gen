@@ -1066,8 +1066,9 @@ std::vector<std::string> Engine::cameraNames() const {
     return out;
 }
 
-Result<void> Engine::pinCamera(const RenderCamera& camera) {
+Result<void> Engine::pinCamera(const RenderCamera& camera, double rangeStartSeconds, double rangeDurationSeconds) {
     scene::Composition* comp = composition();
+    cameraMove_.reset();
     if (camera.film()) {
         if (comp != nullptr) {
             comp->setViewportView({});
@@ -1077,6 +1078,14 @@ Result<void> Engine::pinCamera(const RenderCamera& camera) {
     if (comp == nullptr) {
         return fail("{} needs a composition: this scene has one camera and no named ones",
                     describeRenderCamera(camera));
+    }
+    if (camera.kind == RenderCamera::Kind::Move) {
+        // The first frame's pose now (the editor viewpoint is seeded, so a frame drawn before the first update is
+        // already in the move), the rest per frame in updateImpl.
+        cameraMove_ = CameraMoveRun{camera.move, rangeStartSeconds, std::max(0.0, rangeDurationSeconds)};
+        comp->setEditorCamera(scene::evaluateCameraMove(camera.move, 0.0, cameraMove_->durationSeconds));
+        comp->setViewportView({scene::ViewportCamera::Editor, scene::kNoCamera});
+        return {};
     }
     if (camera.kind == RenderCamera::Kind::Pose) {
         scene::CameraPose pose;
@@ -5643,6 +5652,13 @@ void Engine::updateDrivers(const FrameTime& time) { updateImpl(time, true); }
 void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
     const auto start = std::chrono::steady_clock::now();
     bool newFrame = false;
+    if (cameraMove_) {
+        // ADR-2770: this frame's pose of the render's own camera move, before the composition draws through it.
+        if (scene::Composition* comp = composition(); comp != nullptr) {
+            comp->setEditorCamera(scene::evaluateCameraMove(
+                cameraMove_->move, time.renderTime - cameraMove_->startSeconds, cameraMove_->durationSeconds));
+        }
+    }
     if (liveSonic_.running()) {
         // ADR-1025: the live clock's reading for this frame, taken before the MIDI is drained, so every message
         // drained this frame is at or before the instant the frame publishes.

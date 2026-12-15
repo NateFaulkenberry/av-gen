@@ -210,6 +210,10 @@ struct TaskOutcome {
     // U-8 (ADR-2281): the committed transaction's whole `affected` block as the engine reported it -- parameters, nodes,
     // routes, files and `jobs` (the job ids the transaction started). Null when nothing was committed.
     nlohmann::json affected;
+    // ADR-2771: what the committed request changed that stays in the project, as `persistentChanges(affected)` lists it
+    // ({kind, target, before?, after?, text} each); `summary` ends with the same lines, so a reply cannot leave them
+    // out. An empty array when nothing stays (a render, a question).
+    nlohmann::json persistentChanges = nlohmann::json::array();
     // ADR-2413: per role ("avgen" = the orchestrator, "engine", "art"): {toolCalls, changedTargets, jobs,
     // tokens {in, out, cached}, seconds}. Copied from the engine's attribution and the stream; the UI computes nothing.
     // Null when the iteration ran without delegation support.

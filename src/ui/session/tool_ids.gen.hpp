@@ -108,6 +108,7 @@ inline constexpr ToolId transaction_begin{.name = "transaction.begin", .domain =
 inline constexpr ToolId transaction_commit{.name = "transaction.commit", .domain = "transaction", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 3};
 inline constexpr ToolId transaction_rollback{.name = "transaction.rollback", .domain = "transaction", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 3};
 inline constexpr ToolId transaction_status{.name = "transaction.status", .domain = "transaction", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 3};
+inline constexpr ToolId project_changes{.name = "project.changes", .domain = "project", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 1};
 inline constexpr ToolId project_diff_saved{.name = "project.diff_saved", .domain = "project", .execClass = ExecClass::Read, .readOnly = true, .expensive = true, .hasOutputSchema = true, .since = 1, .liveShow = LiveTier::Never, .liveShowWhy = "it serialises the whole document"};
 inline constexpr ToolId transport_get_policy{.name = "transport.get_policy", .domain = "transport", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 1};
 inline constexpr ToolId transport_set_policy{.name = "transport.set_policy", .domain = "transport", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 1};
@@ -148,7 +149,7 @@ inline constexpr ToolId project_validate{.name = "project.validate", .domain = "
 inline constexpr ToolId project_validate_start{.name = "project.validate_start", .domain = "project", .execClass = ExecClass::Job, .readOnly = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 2, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
 
 // Every tool, in catalogue order.
-inline constexpr std::array<ToolId, 134> kAll{
+inline constexpr std::array<ToolId, 135> kAll{
     capability_list,
     capability_list_tools,
     project_get_state,
@@ -245,6 +246,7 @@ inline constexpr std::array<ToolId, 134> kAll{
     transaction_commit,
     transaction_rollback,
     transaction_status,
+    project_changes,
     project_diff_saved,
     transport_get_policy,
     transport_set_policy,

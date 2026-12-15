@@ -164,7 +164,7 @@ struct RenderRequest {
     std::string tier;                     // empty: the project's
     RenderHistory history = RenderHistory::Play;
     // ADR-2206: what the render looks through and which view it draws. Both ride on the request, never in the
-    // snapshot. `cameraSource` is how the caller named the camera: shot, viewport, named or pose.
+    // snapshot. `cameraSource` is how the caller named the camera: shot, viewport, named, pose or move (ADR-2770: a camera move that belongs to this render).
     app::RenderCamera camera;
     std::string cameraSource = "shot";
     rendering::ViewMode view = rendering::ViewMode::Full;
@@ -173,7 +173,7 @@ struct RenderRequest {
     bool preRoll = true;                  // ADR-2235: false skips the seek path's pre-roll (quick previews; recorded)
 };
 
-// ADR-2206: {source, name?, pose?} -- how a render request named its camera (api/render_tools.cpp).
+// ADR-2206: {source, name?, pose?, move?} -- how a render request named its camera (api/render_tools.cpp).
 [[nodiscard]] nlohmann::json renderCameraJson(const RenderRequest& request);
 
 struct GpuJobProgress {

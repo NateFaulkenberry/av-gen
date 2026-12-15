@@ -263,6 +263,23 @@ nlohmann::json SnapshotStore::affected(const nlohmann::json& before, const nlohm
         diffMaps(bm, am, [](const std::string& k, const nlohmann::json&) { return nlohmann::json(k); },
                  parameters["added"], parameters["removed"], parameters["changed"]);
     }
+    // ADR-2771: the reading of each parameter that changed, before and after, so what a request left behind can be said
+    // in values ("camera/orbitSpeed 0 -> 0.314") and not only by name. Capped: a sweep that moves hundreds of values
+    // still names every path in `parameters`, and the first 200 here.
+    nlohmann::json values = nlohmann::json::array();
+    {
+        const nlohmann::json& b = member(before, "parameters");
+        const nlohmann::json& a = member(after, "parameters");
+        for (const auto& path : parameters["changed"]) {
+            if (values.size() >= 200) {
+                break;
+            }
+            const std::string key = path.get<std::string>();
+            values.push_back(nlohmann::json{{"target", key},
+                                            {"before", b.is_object() && b.contains(key) ? b.at(key) : nlohmann::json()},
+                                            {"after", a.is_object() && a.contains(key) ? a.at(key) : nlohmann::json()}});
+        }
+    }
     nlohmann::json routes{{"added", nlohmann::json::array()},
                           {"removed", nlohmann::json::array()},
                           {"changed", nlohmann::json::array()}};
@@ -280,6 +297,7 @@ nlohmann::json SnapshotStore::affected(const nlohmann::json& before, const nlohm
     };
     return nlohmann::json{{"domains", std::move(domains)},
                           {"parameters", std::move(parameters)},
+                          {"values", std::move(values)},
                           {"routes", std::move(routes)},
                           {"nodes", std::move(nodes)},
                           {"scene",
