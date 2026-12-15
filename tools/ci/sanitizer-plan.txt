@@ -85,3 +85,11 @@ heavy-3 | lights | Every one of the film's five aliens turns its head, and the a
 # before it ends. Their code runs under ASan in lighter cases; see ci.md for what that does not cover.
 skip | 1122 s in Release on the runner; killed after 311 min under ASan (36241405408), before it ended | the farm animals travel the way they are drawn facing, at the speed their clips say
 skip | 512 s in Release (two 150 s films); killed after 299 min under ASan (36321265640), before it ended | The film's five characters all walk, at more than one seed
+# The three example sweeps (added 2026-12-15 after the 2026-12-14 run, where rest-b and heavy-2 each lost a shard to them):
+# each loads every shipped example, ~270 scenes or projects. 122 s, 175 s and 326 s in Release on a loaded developer Mac;
+# 2459 s (the first) in Release on the hosted runner, which is ~40 h at ASan's 56x. The loader code they walk runs under
+# ASan in every other case that opens a scene; what a skip loses is the breadth over the shipped examples, which the Release
+# run (CPU tests) still gates.
+skip | 122-326 s in Release locally, 2459 s on the hosted runner (49441118641); killed at the 330 min ceiling under ASan (49175439753) | Every shipped scene writes back every top-level key it was read with, stably
+skip | 326 s in Release locally; killed at the 330 min ceiling under ASan (49175439753) | D5: project.validate finds no error in any shipped example project
+skip | 175 s in Release locally; killed at the 330 min ceiling under ASan (49175439753) | Every example in the index exists and loads
