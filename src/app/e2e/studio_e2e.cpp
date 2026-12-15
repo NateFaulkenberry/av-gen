@@ -921,6 +921,34 @@ void Driver::setViewportMode(const std::string& mode) {
 
 void Driver::projectJustOpened() { app_.resetProjectViewState(rendering::DebugViewOptions{}, false); }
 
+Driver::SceneNote Driver::newestSceneNote() {
+    SceneNote out;
+    if (app_.create_ == nullptr) {
+        return out;
+    }
+    for (const auto* n : app_.create_->model().notes().live()) {
+        ++out.live;
+        if (n->world) {
+            out.ok = true;
+            out.id = n->id;
+            out.node = n->node;
+            out.world = *n->world;
+        }
+    }
+    return out;
+}
+
+std::optional<std::array<float, 2>> Driver::screenPointOfWorld(const std::array<double, 3>& world) {
+    const auto p = app_.sceneProject(world);
+    if (!p || !app_.canvas_.valid()) {
+        return std::nullopt;
+    }
+    return std::array<float, 2>{app_.canvas_.x + static_cast<float>((*p)[0]) * app_.canvas_.width,
+                                app_.canvas_.y + static_cast<float>((*p)[1]) * app_.canvas_.height};
+}
+
+int Driver::noteMarksDrawn() { return app_.create_ != nullptr ? app_.create_->notes().marksDrawn() : -1; }
+
 bool Driver::cleanViewOn() const { return app_.panel_ != nullptr && app_.panel_->editor.cleanView; }
 void Driver::setCleanView(bool on) {
     if (app_.panel_ != nullptr) {

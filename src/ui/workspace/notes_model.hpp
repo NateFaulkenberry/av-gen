@@ -20,6 +20,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -48,6 +49,7 @@ struct NoteDraft {
     std::optional<bool> outputCurrent;
     std::optional<std::int64_t> outputFrame;   // a note on a clip frame (ADR-2730): the frame...
     std::optional<double> outputClipTime;      // ...and how far into the clip it is, in seconds
+    std::optional<std::array<double, 3>> world; // a note on the 3D scene (Inspect): the world point it marks
 };
 
 // A press at (x0, y0) and a release at (x1, y1), both normalised (clamped into 0..1 here): a pin when the pointer

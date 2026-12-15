@@ -239,6 +239,15 @@ CreateWorkspace::CreateWorkspace(std::string runToken) : model_(std::move(runTok
             pickViewport(u, v);
         }
     };
+    h.sceneMode = [this] { return sceneMode && sceneMode(); };
+    h.sceneAt = [this](double u, double v) { return sceneAt ? sceneAt(u, v) : std::nullopt; };
+    h.sceneProject = [this](const std::array<double, 3>& w) { return sceneProject ? sceneProject(w) : std::nullopt; };
+    h.frameScene = [this](const std::array<double, 3>& w, const std::string& node) {
+        if (frameScene) {
+            frameScene(w, node);
+        }
+    };
+    h.hideMarks = [this] { return hideMarks && hideMarks(); };
     h.requestRevision = [this] { requestRevision(); };
     h.revisionGate = [this] { return revisionGate(composerFacts(), model_.notes().openCount()); };
 }

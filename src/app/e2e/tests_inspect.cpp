@@ -183,6 +183,41 @@ StepResult goInspect(Driver& d) { return goToWorkspace(d, "Inspect", "inspect");
 
 } // namespace
 
+// Steps that leave one scene note made with the Note tool on an object the camera was framed on: the object's row in
+// vars["row"], the note's id in vars["noteId"].
+T& withSceneNote(T& t) {
+    t.step("an object row", pickFramableRow)
+        .step("click it", [](Driver& d) { return d.click(byId(kOutline, d.vars["row"])); })
+        .frames("the camera arrives", 60)
+        .step("point at the picture", [](Driver& d) {
+            const auto c = d.canvasCentre();
+            return d.moveTo(c[0], c[1]);
+        })
+        .key("the Note tool (N)", "N")
+        .frames("tool on", 4)
+        .step("click the object with the Note tool", [](Driver& d) {
+            const auto at = d.screenPointOf(nodeOfRow(d.vars["row"]));
+            if (!at) {
+                return StepResult::fail("the object is not in the picture to put a note on");
+            }
+            return d.clickAt((*at)[0], (*at)[1]);
+        })
+        .frames("the field opens", 6)
+        .step("type the note", [](Driver& d) { return d.typeText("move this left"); })
+        .key("Enter adds it", "Enter")
+        .frames("the note is added", 10)
+        .check("a scene note was made", [](Driver& d) -> std::optional<std::string> {
+            const Driver::SceneNote n = d.newestSceneNote();
+            if (!n.ok) {
+                return fmt::format("the note has no world anchor ({} live note(s)): it is a mark on the screen, not on the scene",
+                                   n.live);
+            }
+            d.vars["noteId"] = n.id;
+            return std::nullopt;
+        });
+    return t;
+}
+
 void addInspectTests(std::vector<TestDef>& out) {
     out.push_back(T("inspect.assets-tab-first", "inspect", "Inspect opens with the Assets tab in front, not Stems")
                       .screen("Inspect > bottom tab group")
@@ -720,6 +755,130 @@ void addInspectTests(std::vector<TestDef>& out) {
                     return std::string("a click on the object selected nothing");
                 }
                 return std::nullopt;
+            })
+            .cleanup("clean view off", [](Driver& d) {
+                d.setCleanView(false);
+                return StepResult::done();
+            })
+            .take());
+    out.push_back(
+        withSceneNote(T("inspect.scene-note-anchors", "inspect", "A note made on an object marks a place in the scene and stays on it as the camera moves")
+            .screen("Inspect > Viewport")
+            .component("notes, viewport")
+            .expect("a note made on an object with the Note tool is anchored to a world point on that object, it shows in "
+                    "the picture there, and when the camera moves its pin moves with the place")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("go to Inspect", goInspect)
+            .step("free viewpoint", [](Driver& d) {
+                d.setViewportMode("editor");
+                return StepResult::done();
+            })
+            .frames("settle", 20))
+            .check("the anchor lies on the object it names", [](Driver& d) -> std::optional<std::string> {
+                const Driver::SceneNote n = d.newestSceneNote();
+                if (n.node.empty()) {
+                    return std::string("the note snapped to no object though it was made on one");
+                }
+                const Driver::Sphere sp = d.nodeSphere(n.node);
+                const std::array<float, 3> w{static_cast<float>(n.world[0]), static_cast<float>(n.world[1]),
+                                             static_cast<float>(n.world[2])};
+                if (!sp.ok || distance3(w, sp.centre) > sp.radius * 1.2f + 0.05f) {
+                    return fmt::format("the anchor is not on \"{}\" ({:.2f} m from its centre, radius {:.2f})", n.node,
+                                       sp.ok ? distance3(w, sp.centre) : -1.0f, sp.radius);
+                }
+                return std::nullopt;
+            })
+            .check("its pin is in the picture", [](Driver& d) -> std::optional<std::string> {
+                const auto at = d.screenPointOfWorld(d.newestSceneNote().world);
+                if (!at || d.noteMarksDrawn() < 1) {
+                    return std::string("the note's pin is not drawn over the picture");
+                }
+                d.setNum("px", (*at)[0]);
+                d.setNum("py", (*at)[1]);
+                return std::nullopt;
+            })
+            .step("fly sideways", [](Driver& d) { return d.holdKey("Right", 10); })
+            .frames("settle", 6)
+            .check("the pin moved with the scene", [](Driver& d) -> std::optional<std::string> {
+                const auto at = d.screenPointOfWorld(d.newestSceneNote().world);
+                if (!at) {
+                    return std::string("after the camera moved the note's place is out of the picture");
+                }
+                const float moved = std::abs((*at)[0] - static_cast<float>(d.num("px"))) +
+                                    std::abs((*at)[1] - static_cast<float>(d.num("py")));
+                if (moved < 3.0f) {
+                    return std::string("the camera moved but the note's pin stayed where it was on the screen");
+                }
+                return std::nullopt;
+            })
+            .take());
+
+    out.push_back(
+        withSceneNote(T("inspect.scene-note-click-frames", "inspect", "Clicking a note's pin brings its place into view")
+            .screen("Inspect > Viewport")
+            .component("notes, viewport camera")
+            .expect("with the camera moved away, a click on the note's pin selects the note and the camera glides to frame "
+                    "the object it is on")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("go to Inspect", goInspect)
+            .step("free viewpoint", [](Driver& d) {
+                d.setViewportMode("editor");
+                return StepResult::done();
+            })
+            .frames("settle", 20))
+            .step("fly back a little", [](Driver& d) { return d.holdKey("Down", 6); })
+            .frames("settle", 6)
+            .step("click the pin", [](Driver& d) {
+                const auto at = d.screenPointOfWorld(d.newestSceneNote().world);
+                if (!at) {
+                    return StepResult::fail("the note's pin is not in the picture to click");
+                }
+                // The disc sits above the point it marks.
+                return d.clickAt((*at)[0], (*at)[1] - 17.0f);
+            })
+            .frames("the glide", 80)
+            .check("the note is selected", [](Driver& d) -> std::optional<std::string> {
+                if (d.create() == nullptr || d.create()->notes().selected() != d.vars["noteId"]) {
+                    return std::string("a click on the pin did not select the note");
+                }
+                return std::nullopt;
+            })
+            .check("the camera framed its object", [](Driver& d) { return framedOn(d, d.newestSceneNote().node); })
+            .take());
+
+    out.push_back(
+        withSceneNote(T("inspect.scene-note-clean-view", "inspect", "The clean view hides note pins")
+            .screen("Inspect > Viewport")
+            .component("notes, clean view")
+            .expect("with a note in view, H takes its pin off the picture, and H again brings it back")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("go to Inspect", goInspect)
+            .step("free viewpoint", [](Driver& d) {
+                d.setViewportMode("editor");
+                return StepResult::done();
+            })
+            .frames("settle", 20))
+            .check("the pin is drawn", [](Driver& d) -> std::optional<std::string> {
+                return d.noteMarksDrawn() >= 1 ? std::nullopt : std::optional<std::string>("the note's pin is not drawn");
+            })
+            .key("H", "H")
+            .frames("settle", 6)
+            .check("no pin in clean view", [](Driver& d) -> std::optional<std::string> {
+                if (!d.cleanViewOn()) {
+                    return std::string("H did not turn the clean view on");
+                }
+                if (d.noteMarksDrawn() != 0) {
+                    return fmt::format("clean view still draws {} note mark(s)", d.noteMarksDrawn());
+                }
+                return std::nullopt;
+            })
+            .key("H again", "H")
+            .frames("settle", 6)
+            .check("the pin is back", [](Driver& d) -> std::optional<std::string> {
+                return d.noteMarksDrawn() >= 1 ? std::nullopt : std::optional<std::string>("the pin did not come back");
             })
             .cleanup("clean view off", [](Driver& d) {
                 d.setCleanView(false);

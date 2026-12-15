@@ -1013,6 +1013,11 @@ private:
     bool viewportKeysLive() const;                  // the viewport is hovered or focused in Inspect
     void serviceViewportMotion();                   // once a frame: held fly keys, then any glide
     void glideViewportTo(const CameraPose& pose);
+    // Inspect's 3D notes (ADR-2753): what is under a point of the picture, where a world point is on it, and the glide
+    // that brings a place into view.
+    [[nodiscard]] std::optional<ui::workspace::SceneHit> sceneHitAt(double u, double v);
+    [[nodiscard]] std::optional<std::array<double, 2>> sceneProject(const std::array<double, 3>& world) const;
+    void frameScenePlace(const std::array<double, 3>& world, const std::string& node);
     void frameSelectionNow(bool all);               // F, Shift+F, and a pick or outline click in Inspect
     float sceneRadius() const;
     glm::vec2 viewportLastMouse_{0.0f};
