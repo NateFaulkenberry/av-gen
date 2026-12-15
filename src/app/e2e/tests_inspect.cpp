@@ -828,7 +828,7 @@ void addInspectTests(std::vector<TestDef>& out) {
                 return StepResult::done();
             })
             .frames("settle", 20))
-            .step("fly back a little", [](Driver& d) { return d.holdKey("Down", 6); })
+            .step("fly aside", [](Driver& d) { return d.holdKey("Right", 14); })
             .frames("settle", 6)
             .step("click the pin", [](Driver& d) {
                 const auto at = d.screenPointOfWorld(d.newestSceneNote().world);
@@ -846,6 +846,37 @@ void addInspectTests(std::vector<TestDef>& out) {
                 return std::nullopt;
             })
             .check("the camera framed its object", [](Driver& d) { return framedOn(d, d.newestSceneNote().node); })
+            .take());
+
+    out.push_back(
+        withSceneNote(T("inspect.scene-note-stays-when-flying-back", "inspect", "A note's pin stays in the picture when the camera backs away")
+            .screen("Inspect > Viewport")
+            .component("notes, viewport")
+            .expect("a note on the object the camera is framed on is still in the picture, drawn, after the camera flies "
+                    "back from it")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("go to Inspect", goInspect)
+            .step("free viewpoint", [](Driver& d) {
+                d.setViewportMode("editor");
+                return StepResult::done();
+            })
+            .frames("settle", 20))
+            .step("fly back (Down)", [](Driver& d) { return d.holdKey("Down", 6); })
+            .frames("settle", 6)
+            .check("the pin is still in the picture", [](Driver& d) -> std::optional<std::string> {
+                const Driver::SceneNote n = d.newestSceneNote();
+                const auto at = d.screenPointOfWorld(n.world);
+                const Driver::Pose p = d.viewportPose();
+                if (!at || d.noteMarksDrawn() < 1) {
+                    return fmt::format(
+                        "after flying back the pin is not drawn (marks {}, projected {}): eye ({:.2f}, {:.2f}, {:.2f}), "
+                        "target ({:.2f}, {:.2f}, {:.2f}), world ({:.2f}, {:.2f}, {:.2f})",
+                        d.noteMarksDrawn(), at ? "yes" : "no", p.eye[0], p.eye[1], p.eye[2], p.target[0], p.target[1],
+                        p.target[2], n.world[0], n.world[1], n.world[2]);
+                }
+                return std::nullopt;
+            })
             .take());
 
     out.push_back(
