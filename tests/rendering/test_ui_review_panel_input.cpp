@@ -13,7 +13,9 @@
 // In this binary because it needs the interface fonts (avgen_platform). A headless ImGui context, no window, no GPU:
 // the image cache writes to a sink that only hands back a texture id.
 
+#include "app/workspace_journal.hpp"
 #include "assets/image.hpp"
+#include "support/clip_fixture.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/image_cache.hpp"
 #include "ui/studio/store.hpp"
@@ -22,6 +24,7 @@
 #include "ui/workspace/create_results_logic.hpp"
 #include "ui/workspace/notes_panel.hpp"
 #include "ui/workspace/notes_viewer_logic.hpp"
+#include "ui/workspace/result_card.hpp"
 #include "ui/workspace/result_viewer.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -30,6 +33,8 @@
 #include <imgui_internal.h>
 
 #include <chrono>
+#include <cmath>
+#include <thread>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -456,4 +461,328 @@ TEST_CASE("Review panel: a dragged box stays on the picture while its note is be
     h.frames(2);
     CHECK_FALSE(accentVertexNear(at(picture, 0.70f, 0.70f)));
     std::filesystem::remove_all(dir);
+}
+
+// ---- clips in the viewer (ADR-2730) ----------------------------------------------------------------------------------
+
+namespace {
+
+// A clip texture that remembers the colour at the centre of the last frame written to it: what the viewer shows.
+struct ClipSink final : kit::TextureSink {
+    std::uint64_t create(std::uint32_t, std::uint32_t) override { return 9; }
+    void write(std::uint32_t, std::uint32_t, std::uint32_t w, std::uint32_t h, const std::uint8_t* rgba) override {
+        const std::size_t at = ((static_cast<std::size_t>(h) / 2) * w + w / 2) * 4;
+        centre.assign(rgba + at, rgba + at + 4);
+        ++writes;
+    }
+    std::vector<std::uint8_t> centre;
+    int writes = 0;
+};
+
+struct ClipRig {
+    Harness h;
+    std::filesystem::path dir = scratch("clip");
+    kit::ImageCache cache{std::make_unique<NullSink>()};
+    std::vector<ResultGroup> groups;
+    std::vector<ImVec2> cardMin, cardMax;
+    studio::StudioStore store;
+    CreateModel model{"s-clip"};
+    NotesController notes;
+    ResultViewer viewer;
+    ClipSink* sink = nullptr;
+    static constexpr std::size_t kFrames = 12;
+
+    ClipRig() {
+        REQUIRE(h.fontsOk);
+        REQUIRE(testing::writeClip(dir / "tree.mp4", 96, 54, kFrames, 30.0));
+        {
+            std::vector<std::uint8_t> rgba(160 * 90 * 4, 128);
+            REQUIRE(assets::writePng(dir / "still.png", 160, 90, rgba).has_value());
+        }
+        ResultCard still;
+        still.job = "job-still";
+        still.title = "still";
+        still.image = (dir / "still.png").string();
+        still.iteration = "it1";
+        still.n = 1;
+        ResultCard clip;
+        clip.job = "job-clip";
+        clip.title = "tree_orbit";
+        clip.kind = ResultKind::Clip;
+        clip.video = (dir / "tree.mp4").string();
+        clip.iteration = "it1";
+        clip.n = 1;
+        ResultGroup g;
+        g.title = "Iteration 1";
+        g.iteration = "it1";
+        g.n = 1;
+        g.cards = {still, clip};
+        groups = {g};
+        model.store = &store;
+        store.applyInfo(openProject(dir));
+        model.update(std::chrono::system_clock::now());
+        notes.model = &model;
+        notes.host.seekClip = [this](const std::string& job, std::uint64_t f) { viewer.seekClip(job, f); };
+        viewer.images = &cache;
+        viewer.overlay = [this](ImDrawList& dl, const ViewerPane& pane) { notes.drawViewerPane(dl, pane); };
+        viewer.clipSink = [this]() -> std::unique_ptr<kit::TextureSink> {
+            auto s = std::make_unique<ClipSink>();
+            sink = s.get();
+            return s;
+        };
+        viewer.noteFrames = [this](const ResultCard& c) {
+            std::vector<std::uint64_t> out;
+            for (const Note* n : model.notes().live()) {
+                if (n->outputFrame && onResult(*n, c.job)) {
+                    out.push_back(static_cast<std::uint64_t>(*n->outputFrame));
+                }
+            }
+            return out;
+        };
+        h.body = [this] {
+            cache.pump();
+            notes.update();
+            viewer.drawControls(groups);
+            viewer.draw(groups, ImVec2(0.0f, 480.0f));
+            notes.drawViewerField(viewer);
+            notes.drawSection(160.0f);
+            // The rail, as Create draws it: the same card, clicked the same way.
+            cardMin.clear();
+            cardMax.clear();
+            ResultCardEnv env{&cache, &viewer.state(), &notes};
+            for (std::size_t i = 0; i < groups[0].cards.size(); ++i) {
+                ImGui::PushID(groups[0].cards[i].job.c_str());
+                if (i > 0) {
+                    ImGui::SameLine();
+                }
+                drawResultCard(groups[0].cards[i], 150.0f, env);
+                cardMin.push_back(ImGui::GetItemRectMin());
+                cardMax.push_back(ImGui::GetItemRectMax());
+                ImGui::PopID();
+            }
+        };
+        (void)cache.get(groups[0].cards[0].image);
+        REQUIRE(cache.waitIdle(std::chrono::milliseconds(5000)));
+        (void)cache.get(groups[0].cards[1].video, "");
+        REQUIRE(cache.waitIdle(std::chrono::milliseconds(8000)));
+        h.frames(3);
+    }
+    ~ClipRig() { std::filesystem::remove_all(dir); }
+
+    ImVec2 centreOf(std::size_t card) const {
+        return ImVec2((cardMin[card].x + cardMax[card].x) * 0.5f, (cardMin[card].y + cardMax[card].y) * 0.5f);
+    }
+    // Frames until the clip's picture is its playhead's frame (the decode runs on its own thread).
+    bool settle() {
+        for (int i = 0; i < 4000; ++i) {
+            h.frame();
+            if (viewer.clip() != nullptr && viewer.clip()->settled() && !viewer.clip()->playing()) {
+                h.frame();
+                return true;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return false;
+    }
+    kit::ClipPlayer& player() { return *viewer.clip(); }
+    // The picture on the clip's texture is frame `i`.
+    bool shows(std::uint64_t i) const {
+        return sink != nullptr && sink->centre.size() == 4 && testing::isClipColour(sink->centre.data(), i);
+    }
+    ImVec2 onStage(float u, float v) const { return at(viewer.panes().front().pane, u, v); }
+    ImVec2 inRect(const ViewRect& r, float u) const { return ImVec2(r.x + r.w * u, r.y + r.h * 0.5f); }
+};
+
+} // namespace
+
+TEST_CASE("Clip viewer: a real click on the card opens the clip; play, pause, step, drag and keys show the right frame",
+          "[ui][review-panel][clip-player][real-input]") {
+    ClipRig r;
+    // The default pair is the still; clicking the clip's card shows the clip as A.
+    REQUIRE(r.viewer.state().a == "job-still");
+    CHECK(r.viewer.clip() == nullptr);
+    r.h.click(r.centreOf(1));
+    REQUIRE(r.viewer.state().a == "job-clip");
+    REQUIRE(r.settle());
+    REQUIRE(r.viewer.clip() != nullptr);
+    CHECK(r.player().frames() == ClipRig::kFrames);
+    CHECK(r.player().frame() == 0);
+    CHECK(r.shows(0));
+    REQUIRE(r.viewer.panes().size() == 1);
+    CHECK(r.viewer.panes().front().ready);
+    CHECK(r.viewer.panes().front().clip);
+
+    // Step forward and back with the bar's buttons.
+    r.h.click(r.inRect(r.viewer.transportRects().forward, 0.5f));
+    REQUIRE(r.settle());
+    CHECK(r.player().frame() == 1);
+    CHECK(r.shows(1));
+    r.h.click(r.inRect(r.viewer.transportRects().forward, 0.5f));
+    REQUIRE(r.settle());
+    CHECK(r.shows(2));
+    r.h.click(r.inRect(r.viewer.transportRects().back, 0.5f));
+    REQUIRE(r.settle());
+    CHECK(r.player().frame() == 1);
+    CHECK(r.shows(1));
+
+    // Play with the button, then pause with it: the picture is the frame the playhead stopped on.
+    r.h.click(r.inRect(r.viewer.transportRects().play, 0.5f));
+    CHECK(r.player().playing());
+    for (int i = 0; i < 4000 && r.player().frame() < 4; ++i) {
+        r.h.frame();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    CHECK(r.player().frame() >= 4);
+    r.h.click(r.inRect(r.viewer.transportRects().play, 0.5f));
+    CHECK_FALSE(r.player().playing());
+    REQUIRE(r.settle());
+    const std::uint64_t stopped = r.player().frame();
+    CHECK(r.shows(stopped));
+
+    // Grab the slider and drag to the middle: the clip shows each frame it passes, and ends on the one under the pointer.
+    const ViewRect scrub = r.viewer.transportRects().scrub;
+    REQUIRE(scrub.w > 50.0f);
+    r.h.move(r.inRect(scrub, 0.02f));
+    r.h.press();
+    for (int i = 1; i <= 8; ++i) {
+        r.h.move(r.inRect(scrub, 0.02f + 0.48f * static_cast<float>(i) / 8.0f));
+    }
+    r.h.release();
+    REQUIRE(r.settle());
+    CHECK((r.player().frame() == 5 || r.player().frame() == 6));
+    CHECK(r.shows(r.player().frame()));
+
+    // Keys, with the pointer over the picture: Space plays and pauses, Left and Right step a frame.
+    r.h.move(r.onStage(0.5f, 0.5f));
+    r.h.frames(2);
+    CHECK(r.viewer.clipKeys());
+    const std::uint64_t before = r.player().frame();
+    r.h.key(ImGuiKey_RightArrow);
+    REQUIRE(r.settle());
+    CHECK(r.player().frame() == before + 1);
+    CHECK(r.shows(before + 1));
+    r.h.key(ImGuiKey_LeftArrow);
+    r.h.key(ImGuiKey_LeftArrow);
+    REQUIRE(r.settle());
+    CHECK(r.player().frame() == before - 1);
+    CHECK(r.shows(before - 1));
+    r.h.key(ImGuiKey_Space);
+    CHECK(r.player().playing());
+    r.h.key(ImGuiKey_Space);
+    CHECK_FALSE(r.player().playing());
+    REQUIRE(r.settle());
+    CHECK(r.shows(r.player().frame()));
+}
+
+TEST_CASE("Clip viewer: a note belongs to its frame, lists with its time, seeks back, and survives a reload",
+          "[ui][notes][review-panel][clip-player][real-input]") {
+    ClipRig r;
+    r.h.click(r.centreOf(1));
+    REQUIRE(r.settle());
+    // Frame 3, then a pin on the picture, typed and entered.
+    for (int i = 0; i < 3; ++i) {
+        r.h.click(r.inRect(r.viewer.transportRects().forward, 0.5f));
+    }
+    REQUIRE(r.settle());
+    REQUIRE(r.player().frame() == 3);
+    const ImVec2 where = r.onStage(0.5f, 0.5f);
+    const ViewRect picture = r.viewer.panes().front().image;
+    const ImVec2 pin = at(picture, 0.30f, 0.60f);
+    (void)where;
+    r.h.click(pin);
+    REQUIRE(r.notes.composing());
+    r.h.frames(2);
+    r.h.type("tree flickers here");
+    r.h.key(ImGuiKey_Enter);
+    REQUIRE(r.model.notes().live().size() == 1);
+    const Note* n = r.model.notes().live().front();
+    CHECK(n->outputJob == "job-clip");
+    REQUIRE(n->outputFrame.has_value());
+    CHECK(*n->outputFrame == 3);
+    REQUIRE(n->outputClipTime.has_value());
+    CHECK(std::abs(*n->outputClipTime - 3.0 / 30.0) < 1e-6);
+    const std::string id = n->id;
+    r.h.frames(2);
+    CHECK(accentVertexNear(pin, 4.0f)); // on its frame
+
+    // Away: the note is not drawn. Back: it is.
+    r.h.move(r.onStage(0.9f, 0.1f));
+    r.h.key(ImGuiKey_RightArrow);
+    REQUIRE(r.settle());
+    CHECK(r.player().frame() == 4);
+    CHECK_FALSE(accentVertexNear(pin, 4.0f));
+    r.h.key(ImGuiKey_LeftArrow);
+    REQUIRE(r.settle());
+    CHECK(r.player().frame() == 3);
+    r.h.frames(2);
+    CHECK(accentVertexNear(pin, 4.0f));
+
+    // It lists with its frame and time.
+    CHECK(momentLabel(*n).find("frame 3") != std::string::npos);
+
+    // Seek away, then click the listed note: the playhead goes to its frame.
+    r.h.move(r.onStage(0.9f, 0.1f));
+    for (int i = 0; i < 4; ++i) {
+        r.h.key(ImGuiKey_RightArrow);
+    }
+    REQUIRE(r.settle());
+    CHECK(r.player().frame() == 7);
+    ImGuiWindow* list = nullptr;
+    for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows) {
+        if (std::string(w->Name).find("notes-list") != std::string::npos) {
+            list = w;
+        }
+    }
+    REQUIRE(list != nullptr);
+    r.h.click(ImVec2(list->Pos.x + 12.0f, list->Pos.y + 20.0f));
+    REQUIRE(r.settle());
+    CHECK(r.player().frame() == 3);
+    CHECK(r.shows(3));
+
+    // Persisted: the journal holds the frame, and a fresh model reads it back.
+    const auto journal = app::readJournal(app::journalPath(r.dir));
+    REQUIRE(journal.has_value());
+    REQUIRE(journal->notes.size() == 1);
+    CHECK(journal->notes.front().outputFrame == std::optional<std::int64_t>(3));
+    studio::StudioStore store2;
+    CreateModel again("s-clip-reload");
+    again.store = &store2;
+    store2.applyInfo(openProject(r.dir));
+    again.update(std::chrono::system_clock::now());
+    REQUIRE(again.notes().live().size() == 1);
+    CHECK(again.notes().find(id) != nullptr);
+    CHECK(again.notes().find(id)->outputFrame == std::optional<std::int64_t>(3));
+    CHECK(again.notes().find(id)->text == "tree flickers here");
+}
+
+TEST_CASE("Clip viewer: a box dragged on a clip frame stays on the picture while its note is being written",
+          "[ui][notes][review-panel][clip-player][real-input]") {
+    ClipRig r;
+    r.h.click(r.centreOf(1));
+    REQUIRE(r.settle());
+    r.h.click(r.inRect(r.viewer.transportRects().forward, 0.5f));
+    REQUIRE(r.settle());
+    const ViewRect picture = r.viewer.panes().front().image;
+    const ImVec2 c0 = at(picture, 0.20f, 0.20f);
+    const ImVec2 c1 = at(picture, 0.60f, 0.60f);
+    r.h.move(c0);
+    r.h.press();
+    for (int i = 1; i <= 6; ++i) {
+        const float k = static_cast<float>(i) / 6.0f;
+        r.h.move(at(picture, 0.20f + 0.40f * k, 0.20f + 0.40f * k));
+    }
+    r.h.release();
+    REQUIRE(r.notes.composing());
+    for (int i = 0; i < 5; ++i) {
+        r.h.frame();
+        CHECK(accentVertexNear(c0));
+        CHECK(accentVertexNear(c1));
+    }
+    r.h.type("brighter");
+    r.h.key(ImGuiKey_Enter);
+    REQUIRE(r.model.notes().live().size() == 1);
+    CHECK(r.model.notes().live().front()->kind == "region");
+    CHECK(r.model.notes().live().front()->outputFrame == std::optional<std::int64_t>(1));
+    r.h.frames(2);
+    CHECK(accentVertexNear(c0)); // handed over to the saved note
 }

@@ -70,7 +70,8 @@ struct ViewerState {
     std::string defaultFor; // the newest iteration the default was made for
 };
 
-// The results the viewer can show: present stills with an image, in the groups' order (newest iteration first).
+// The results the viewer can show: present stills with an image and present clips that are a video file, in the groups'
+// order (newest iteration first). The default pair is still made of stills.
 [[nodiscard]] std::vector<const ResultCard*> pickable(const std::vector<ResultGroup>& groups);
 [[nodiscard]] const ResultCard* findCard(const std::vector<ResultGroup>& groups, std::string_view job);
 // The card points into the groups: a temporary's would dangle at the end of the statement (ADR-2600).

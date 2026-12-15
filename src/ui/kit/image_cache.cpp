@@ -1,6 +1,7 @@
 #include "ui/kit/image_cache.hpp"
 
 #include "assets/image.hpp"
+#include "assets/video_reader.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -235,16 +236,31 @@ void ImageCache::worker() {
         }
         Decoded d;
         d.key = std::move(job.first);
-        auto image = assets::loadImage(job.second, true);
-        if (!image) {
-            d.error = image.error().message;
-        } else if (image->bytesPerPixel() != 4 || !image->valid()) {
-            d.error = "not an 8-bit image";
+        if (assets::isVideoFile(job.second)) {
+            // A video's poster: the frame a third of the way in (the first is often black, a fade or a title).
+            auto reader = assets::openVideoReader(job.second);
+            if (!reader) {
+                d.error = reader.error().message;
+            } else if (auto frame = assets::readVideoFrame(**reader, (*reader)->info().frames / 3); !frame) {
+                d.error = frame.error().message;
+            } else {
+                d.sourceWidth = frame->width;
+                d.sourceHeight = frame->height;
+                d.pixels = fitWithin(frame->rgba.data(), frame->width, frame->height, options_.slotWidth,
+                                     options_.slotHeight);
+            }
         } else {
-            d.sourceWidth = image->width;
-            d.sourceHeight = image->height;
-            d.pixels = fitWithin(image->data.data(), image->width, image->height, options_.slotWidth,
-                                 options_.slotHeight);
+            auto image = assets::loadImage(job.second, true);
+            if (!image) {
+                d.error = image.error().message;
+            } else if (image->bytesPerPixel() != 4 || !image->valid()) {
+                d.error = "not an 8-bit image";
+            } else {
+                d.sourceWidth = image->width;
+                d.sourceHeight = image->height;
+                d.pixels = fitWithin(image->data.data(), image->width, image->height, options_.slotWidth,
+                                     options_.slotHeight);
+            }
         }
         {
             std::lock_guard lock(mutex_);

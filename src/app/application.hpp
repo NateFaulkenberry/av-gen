@@ -60,6 +60,7 @@
 #include "ui/studio/write_guard.hpp"
 #include "ui/shell/commands.hpp"
 #include "ui/kit/image_cache.hpp"
+#include "ui/kit/image_cache_gpu.hpp"
 #include "ui/shell/shell.hpp"
 #include "ui/shell/usage_meter_logic.hpp"
 #include "ui/workspace/create_workspace.hpp"
@@ -787,6 +788,7 @@ private:
     ui::shell::StudioShell shell_;
     // ADR-2360: the kit's one image and texture cache (Create's result thumbnails); reset before the device.
     std::unique_ptr<ui::kit::ImageCache> imageCache_;
+    std::shared_ptr<ui::kit::GpuTexturePool> clipTextures_; // ADR-2730: the clip player's textures
     std::unique_ptr<ui::kit::ImageCache> viewerImageCache_; // C1: large slots for the result viewer's pictures
     // ADR-2278 (A2): the Create workspace; reset before the store and the control plane it points at.
     std::unique_ptr<ui::workspace::CreateWorkspace> create_;

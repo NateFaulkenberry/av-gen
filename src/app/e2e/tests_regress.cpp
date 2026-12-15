@@ -152,6 +152,154 @@ void addRegressTests(std::vector<TestDef>& out) {
             .key("Escape leaves the field", "Escape")
             .take());
 
+    // ADR-2730: a clip plays and is noted in Create's viewer like a still. Everything by pointer and keyboard.
+    out.push_back(
+        T("regress.clip-review", "regress", "a rendered clip plays, steps, scrubs and takes a note on its frame in Create's viewer")
+            .screen("Create > Results viewer")
+            .component("result viewer, clip player, notes")
+            .expect("clicking a clip card shows it in the viewer; play and pause, a frame step, the slider and Space/Left/Right "
+                    "move the playhead and the picture follows; a note made on a frame shows only on that frame")
+            .tag("regress")
+            .step("project", needProject, 20.0)
+            .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .step("a still, then a clip (render.capture, render.start into the project)",
+                  [](Driver& d) {
+                      std::string err;
+                      (void)d.callTool("render.capture", {{"path", "renders/e2e-clip-still.png"},
+                                                          {"time", 1.0},
+                                                          {"history", "seek"},
+                                                          {"width", 320},
+                                                          {"height", 180}},
+                                       &err);
+                      if (!err.empty()) {
+                          return StepResult::fail("render.capture refused: " + err);
+                      }
+                      return StepResult::done();
+                  },
+                  60.0)
+            .waitFor("the viewer shows the still",
+                     [](Driver& d) { return d.create() != nullptr && !d.create()->viewer().state().a.empty(); },
+                     "a result in the viewer", 40.0)
+            .step("render a one-second clip",
+                  [](Driver& d) {
+                      std::string err;
+                      const auto r = d.callTool("render.start", {{"range", "0:1"},
+                                                                 {"fps", 12},
+                                                                 {"width", 256},
+                                                                 {"height", 144},
+                                                                 {"output", "video"},
+                                                                 {"path", "renders/e2e-clip.mp4"},
+                                                                 {"history", "seek"}},
+                                                &err);
+                      if (!err.empty()) {
+                          return StepResult::fail("render.start refused: " + err);
+                      }
+                      d.vars["clipJob"] = r.value("job", std::string{});
+                      return StepResult::done();
+                  },
+                  60.0)
+            .waitFor("Results lists both",
+                     [](Driver& d) { return d.present(byId("###create.results", "##card")) && d.find(withIndex(byId("###create.results", "##card"), 1)) != nullptr; },
+                     "two cards in the rail (the rail is listed again within 15 s)", 90.0)
+            .click("click the clip's card", withIndex(byId("###create.results", "##card"), 0))
+            .waitFor("the clip is the viewer's A",
+                     [](Driver& d) {
+                         return d.create() != nullptr && !d.create()->viewer().state().a.empty() &&
+                                d.create()->viewer().clip() != nullptr && d.create()->viewer().clip()->frames() == 12 &&
+                                d.create()->viewer().clip()->settled();
+                     },
+                     "the clip shown, its first frame decoded (is the clip's card the first in the rail?)", 30.0)
+            .capture("clip-paused")
+            .click("step forward", byId("###create.results", "##clip-forward"))
+            .waitFor("frame 1 shown",
+                     [](Driver& d) { auto* c = d.create()->viewer().clip(); return c != nullptr && c->frame() == 1 && c->settled(); },
+                     "the playhead on frame 1 with its picture", 10.0)
+            .click("play", byId("###create.results", "##clip-play"))
+            .waitFor("it advances",
+                     [](Driver& d) { auto* c = d.create()->viewer().clip(); return c != nullptr && c->frame() >= 4; },
+                     "the playhead moving", 10.0)
+            .click("pause", byId("###create.results", "##clip-play"))
+            .check("paused", [](Driver& d) -> std::optional<std::string> {
+                auto* c = d.create()->viewer().clip();
+                return c != nullptr && !c->playing() ? std::nullopt : std::optional<std::string>("the play button did not pause");
+            })
+            .step("drag the slider to its middle",
+                  [](Driver& d) {
+                      const ui::workspace::ViewRect r = d.create()->viewer().transportRects().scrub;
+                      if (r.w < 20.0f) {
+                          return StepResult::fail("the slider is not drawn");
+                      }
+                      return d.drag(r.x + 2.0f, r.y + r.h * 0.5f, r.x + r.w * 0.5f, r.y + r.h * 0.5f, 10);
+                  },
+                  10.0)
+            .waitFor("the picture is the slider's frame",
+                     [](Driver& d) {
+                         auto* c = d.create()->viewer().clip();
+                         return c != nullptr && c->settled() && c->frame() >= c->frames() / 2 - 1 && c->frame() <= c->frames() / 2 + 1;
+                     },
+                     "the playhead near the middle", 10.0)
+            .capture("clip-mid-scrub")
+            .step("pointer over the picture",
+                  [](Driver& d) {
+                      const auto& panes = d.create()->viewer().panes();
+                      if (panes.empty()) {
+                          return StepResult::fail("no pane");
+                      }
+                      d.setNum("_clipFrame", static_cast<double>(d.create()->viewer().clip()->frame()));
+                      return d.moveTo(panes.front().pane.x + panes.front().pane.w * 0.9f, panes.front().pane.y + 20.0f);
+                  })
+            .key("Right steps a frame", "Right")
+            .waitFor("frame + 1",
+                     [](Driver& d) { auto* c = d.create()->viewer().clip(); return c != nullptr && c->settled() && static_cast<double>(c->frame()) == d.num("_clipFrame") + 1.0; },
+                     "Right moved the playhead one frame", 10.0)
+            .key("Left steps back", "Left")
+            .waitFor("frame back",
+                     [](Driver& d) { auto* c = d.create()->viewer().clip(); return c != nullptr && c->settled() && static_cast<double>(c->frame()) == d.num("_clipFrame"); },
+                     "Left moved it back", 10.0)
+            .key("Space plays", "Space")
+            .waitFor("playing",
+                     [](Driver& d) { auto* c = d.create()->viewer().clip(); return c != nullptr && c->playing(); },
+                     "Space started the clip", 10.0)
+            .key("Space pauses", "Space")
+            .waitFor("paused again",
+                     [](Driver& d) { auto* c = d.create()->viewer().clip(); return c != nullptr && !c->playing(); },
+                     "Space did not pause", 10.0)
+            .step("seek to frame 2 (the first frames are cheap to step to)",
+                  [](Driver& d) {
+                      d.create()->viewer().clip()->seek(2);
+                      return StepResult::done();
+                  })
+            .waitFor("frame 2 shown",
+                     [](Driver& d) { auto* c = d.create()->viewer().clip(); return c != nullptr && c->settled() && c->frame() == 2; },
+                     "the playhead on frame 2", 10.0)
+            .step("click the picture to pin a note",
+                  [](Driver& d) {
+                      const auto& panes = d.create()->viewer().panes();
+                      if (panes.empty() || !panes.front().ready) {
+                          return StepResult::fail("no picture");
+                      }
+                      const auto& im = panes.front().image;
+                      return d.clickAt(im.x + im.w * 0.4f, im.y + im.h * 0.5f);
+                  })
+            .frames("let the field open", 6)
+            .step("type the words",
+                  [](Driver& d) { return d.create()->notes().composing() ? d.typeText("flicker on this frame") : StepResult::fail("no note field opened on the clip"); })
+            .key("Enter adds it", "Enter")
+            .frames("settle", 6)
+            .capture("clip-note-shown")
+            .check("the note holds the frame", [](Driver& d) -> std::optional<std::string> {
+                const auto live = d.create()->model().notes().live();
+                if (live.size() != 1) {
+                    return fmt::format("{} notes, expected 1", live.size());
+                }
+                if (!live.front()->outputFrame || *live.front()->outputFrame != 2) {
+                    return std::string("the note does not carry the clip's frame 2");
+                }
+                return std::nullopt;
+            })
+            .cleanup("Escape", [](Driver& d) { return d.key("Escape"); })
+            .take());
+
     // 4. Render's form rows clipped when the panels were narrow (the window small, or the dock splitters pulled in).
     out.push_back(
         T("regress.render-narrow-rows", "regress", "Render's settings rows fit when the panel is pulled narrow")

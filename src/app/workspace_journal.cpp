@@ -339,6 +339,12 @@ nlohmann::json noteRecord(const JournalNote& n) {
         if (n.outputCurrent) {
             o["current"] = *n.outputCurrent;
         }
+        if (n.outputFrame) {
+            o["frame"] = *n.outputFrame;
+        }
+        if (n.outputClipTime) {
+            o["clipTime"] = *n.outputClipTime;
+        }
         a["output"] = std::move(o);
     }
     j["anchor"] = std::move(a);
@@ -386,6 +392,10 @@ std::optional<JournalNote> parseNote(const nlohmann::json& j) {
             if (const auto c = o->find("current"); c != o->end() && c->is_boolean()) {
                 n.outputCurrent = c->get<bool>();
             }
+            if (const auto f = o->find("frame"); f != o->end() && f->is_number_integer()) {
+                n.outputFrame = f->get<std::int64_t>();
+            }
+            n.outputClipTime = numberOpt(*o, "clipTime");
         }
     }
     n.node = stringOr(j, "node");

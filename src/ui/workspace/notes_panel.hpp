@@ -47,6 +47,8 @@ struct NotesHost {
     std::function<bool(const std::string& node)> nodeExists; // null: every node exists
     std::function<void(const std::string& node)> openInInspect; // select it, reveal it, show Inspect (D1's openNote)
     std::function<void(double seconds)> seekTo;                // move the transport
+    // ADR-2730: show the clip `job` with its playhead on `frame` (a listed clip note's go-to).
+    std::function<void(const std::string& job, std::uint64_t frame)> seekClip;
     std::function<double()> playhead;                          // the transport's position, seconds
     std::function<std::string()> selectedNode;                 // the one selected node, "" for none
     // Ask the viewport's id target which node is under (u, v), 0..1 of the picture. The answer comes back through
@@ -122,6 +124,8 @@ private:
         std::string job, file, sha, title;
         bool current = false;
         std::optional<double> time;
+        std::optional<std::int64_t> frame; // a clip's frame (ADR-2730)
+        std::optional<double> clipTime;
         double aspect = 0.0; // the picture's width over height when known (a viewer pane knows it); 0: look it up
     };
     enum class Surface : std::uint8_t { Viewport, Pane, List };

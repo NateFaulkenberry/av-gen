@@ -21,7 +21,8 @@ if(APPLE)
     # Native video export (AVFoundation) is Objective-C++; the portable stub is for other platforms.
     file(GLOB_RECURSE AVGEN_CORE_OBJCXX_SOURCES CONFIGURE_DEPENDS assets/*.mm comp/*.mm)
     list(APPEND AVGEN_CORE_SOURCES ${AVGEN_CORE_OBJCXX_SOURCES})
-    list(REMOVE_ITEM AVGEN_CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/assets/video_writer_native_stub.cpp")
+    list(REMOVE_ITEM AVGEN_CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/assets/video_writer_native_stub.cpp"
+                                        "${CMAKE_CURRENT_SOURCE_DIR}/assets/video_reader_native_stub.cpp")
     # Fonts: CoreText on macOS (ADR-083); the stub is for platforms with no type engine.
     list(REMOVE_ITEM AVGEN_CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/comp/font_stub.cpp")
     # MIDI: CoreMIDI on macOS; the stub is for other platforms.
