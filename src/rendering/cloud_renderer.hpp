@@ -70,6 +70,8 @@ inline constexpr std::uint64_t kCloudMarchUnitsPerSubmit = 1ull << 30;
 // not 2^26, because every extra band costs the march 36-54% more GPU time; it keeps a cold 960x540 march in four bands and
 // lets a steady frame's 480x270 march run as one (~100 ms), which is what the Neon Dreams bench frame is.
 inline constexpr std::uint64_t kCloudMarchUnitsPerSubmitOffline = 1ull << 27;
+// ADR-2710: and an offline march's slowest band is held to this many milliseconds of wall time, whatever the work it holds
+inline constexpr double kCloudMarchBandTargetMs = 25.0;
 [[nodiscard]] std::uint32_t cloudMarchBands(std::uint32_t marchWidth, std::uint32_t marchHeight, int steps,
                                             int lightSteps, std::uint64_t unitsPerSubmit = kCloudMarchUnitsPerSubmit);
 
@@ -103,6 +105,11 @@ public:
     [[nodiscard]] bool lastMarchSkipped() const { return lastMarchSkipped_; }
     [[nodiscard]] std::uint64_t marchUnitsPerSubmit() const { return unitsPerSubmit_; }
     void setMarchUnitsPerSubmit(std::uint64_t units) { unitsPerSubmit_ = units; }
+    // ADR-2710: with a target above zero the march is cut into as many bands as keep its slowest band under that many
+    // milliseconds of wall time, learned from the bands of the frames before (the count only ever rises above the
+    // budget's own). Zero (the default, and every live renderer) is the budget alone. The picture does not depend on it.
+    void setMarchBandTargetMs(double ms) { bandTargetMs_ = ms; }
+    [[nodiscard]] double marchBandMs() const { return lastBandMaxMs_; }
     // ADR-2581: what the volume composite reads to keep the air from being drawn over cloud it lies behind. The
     // composited colour (premultiplied, alpha = coverage) and the march depth (R = the cloud's transmittance-weighted
     // ray distance in metres, 0 where there is none), both at the march's resolution. Valid only when `drawn()`: it
@@ -155,6 +162,9 @@ private:
     std::array<wgpu::TextureView, 2> historyView_{};
     std::uint32_t lastMarchBands_ = 0;
     std::uint64_t unitsPerSubmit_ = kCloudMarchUnitsPerSubmit;
+    double bandTargetMs_ = 0.0;      // ADR-2710
+    std::vector<float> rowMs_;       // ADR-2710: the learned cost of each march row, in milliseconds
+    double lastBandMaxMs_ = 0.0;
     int historyIndex_ = 0;     // the one written last frame
     bool historyValid_ = false;
     glm::mat4 lastViewProj_{1.0f};

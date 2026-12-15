@@ -968,6 +968,7 @@ public:
     void setSplitSubmissions(bool on) {
         splitSubmissions_ = on;
         clouds_->setMarchUnitsPerSubmit(on ? kCloudMarchUnitsPerSubmitOffline : kCloudMarchUnitsPerSubmit);
+        clouds_->setMarchBandTargetMs(on && std::getenv("AVGEN_NO_BAND_TARGET") == nullptr ? kCloudMarchBandTargetMs : 0.0); // ADR-2710
     }
     [[nodiscard]] std::uint32_t frameSubmissions() const { return frameSubmissions_; }
     // ADR-2235 (sim-only pre-roll): `render` runs only what feeds the particle compute -- the field block (fields and the

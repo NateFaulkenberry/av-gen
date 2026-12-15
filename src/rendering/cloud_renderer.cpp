@@ -982,22 +982,86 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
                viewEntry(3, noiseView_), samplerEntryOf(4, repeatSampler_), bufferEntry(5, lobes_),
                bufferEntry(6, bins_)});
     // ADR-2202: the stand-in is one fragment per pixel, so it is never banded
-    const std::uint32_t bands = standIn ? 1u : cloudMarchBands(mw, mh, mq.steps, mq.lightSteps, unitsPerSubmit_);
+    // AVGEN_CLOUD_BAND_UNITS=n: the band budget, in march units, in place of the tier's (a measurement arm)
+    static const std::uint64_t diagUnits = [] {
+        const char* v = std::getenv("AVGEN_CLOUD_BAND_UNITS");
+        return v != nullptr ? static_cast<std::uint64_t>(std::strtoull(v, nullptr, 10)) : 0ull;
+    }();
+    const std::uint64_t budget = diagUnits != 0 ? diagUnits : unitsPerSubmit_;
+    std::uint32_t bands = standIn ? 1u : cloudMarchBands(mw, mh, mq.steps, mq.lightSteps, budget);
+    const std::uint64_t marchUnits = static_cast<std::uint64_t>(mw) * mh * static_cast<std::uint64_t>(std::max(mq.steps, 1)) *
+                                     static_cast<std::uint64_t>(1 + std::max(mq.lightSteps, 0));
+    // ADR-2710: a band is also cut to a time, not only to a budget of work. The rows through the clouds' far reach cost
+    // many times the average, so a band of average work can run for 100 ms or more, and the OS kills a command buffer
+    // that holds the GPU that long while anything else (the display, another process) is waiting for it. The edges are
+    // placed so each band's predicted time is the target: the cost of every row is learned from the bands of the
+    // frames before (the camera moves a little in a frame, so the last frame's cost by row predicts this one's).
+    const bool timed = bandTargetMs_ > 0.0 && !standIn;
+    std::vector<std::uint32_t> edges; // timed: band b is rows [edges[b], edges[b + 1])
+    if (timed) {
+        if (rowMs_.size() != mh) { // no profile for this height yet: an even cost per row, from a budget of 2^24 units
+            const double first = std::max(1.0, std::ceil(static_cast<double>(marchUnits) / static_cast<double>(1ull << 24)));
+            rowMs_.assign(mh, static_cast<float>(bandTargetMs_ * first / static_cast<double>(std::max(mh, 1u))));
+        }
+        edges.push_back(0);
+        double filled = 0.0;
+        for (std::uint32_t y = 0; y < mh; ++y) {
+            if (filled > 0.0 && filled + rowMs_[y] > bandTargetMs_) {
+                edges.push_back(y);
+                filled = 0.0;
+            }
+            filled += rowMs_[y];
+        }
+        edges.push_back(mh);
+        // never fewer bands than the work budget asks for
+        while (edges.size() - 1 < bands && edges.size() - 1 < mh) {
+            std::size_t widest = 0;
+            for (std::size_t i = 0; i + 1 < edges.size(); ++i) {
+                if (edges[i + 1] - edges[i] > edges[widest + 1] - edges[widest]) {
+                    widest = i;
+                }
+            }
+            if (edges[widest + 1] - edges[widest] < 2) {
+                break;
+            }
+            edges.insert(edges.begin() + static_cast<std::ptrdiff_t>(widest) + 1, (edges[widest] + edges[widest + 1]) / 2);
+        }
+        bands = static_cast<std::uint32_t>(edges.size() - 1);
+    }
     lastMarchBands_ = bands;
-    if (bands <= 1) {
+    if (bands <= 1 && !timed) {
         pass("clouds", {marchColorView_, marchDepthView_}, false, standIn ? standIn_ : march_, marchGroup);
     } else {
+        double slowest = 0.0;
         for (std::uint32_t b = 0; b < bands; ++b) {
-            if (b > 0) {
-                wgpu::CommandBuffer done = context_->finishStamped(*f.encoder, fmt::format("clouds march band {}/{}", b, bands));
+            const auto y0 = timed ? edges[b] : static_cast<std::uint32_t>(static_cast<std::uint64_t>(mh) * b / bands);
+            const auto y1 = timed ? edges[b + 1] : static_cast<std::uint32_t>(static_cast<std::uint64_t>(mh) * (b + 1) / bands);
+            pass("clouds", {marchColorView_, marchDepthView_}, b > 0, march_, marchGroup, y0, y1);
+            if (b + 1 < bands || timed) {
+                // this band is the encoder's last work since the split before it: submit it and wait, so the next
+                // starts on an idle queue (and, timed, so its wall time is the band's own)
+                const auto mark = std::chrono::steady_clock::now();
+                wgpu::CommandBuffer done = context_->finishStamped(*f.encoder, fmt::format("clouds march band {}/{}", b + 1, bands));
                 context_->submit(done);
                 context_->waitForQueue();
+                const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - mark).count();
+                slowest = std::max(slowest, ms);
                 *f.encoder = device.CreateCommandEncoder(); // the caller's encoder: the frame goes on in this one
+                if (timed) {
+                    // the measured time keeps the band's rows in the shape they had, and rises at once or falls slowly
+                    double had = 0.0;
+                    for (std::uint32_t y = y0; y < y1; ++y) {
+                        had += rowMs_[y];
+                    }
+                    for (std::uint32_t y = y0; y < y1; ++y) {
+                        const double share = had > 0.0 ? rowMs_[y] / had : 1.0 / static_cast<double>(y1 - y0);
+                        const double now = ms * share;
+                        rowMs_[y] = static_cast<float>(now > rowMs_[y] ? now : 0.7 * rowMs_[y] + 0.3 * now);
+                    }
+                }
             }
-            const auto y0 = static_cast<std::uint32_t>(static_cast<std::uint64_t>(mh) * b / bands);
-            const auto y1 = static_cast<std::uint32_t>(static_cast<std::uint64_t>(mh) * (b + 1) / bands);
-            pass("clouds", {marchColorView_, marchDepthView_}, b > 0, march_, marchGroup, y0, y1);
         }
+        lastBandMaxMs_ = timed ? slowest : lastBandMaxMs_;
     }
 
     if (timing) {

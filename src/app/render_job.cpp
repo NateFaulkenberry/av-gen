@@ -203,6 +203,7 @@ Result<void> RenderJob::start() {
     // 2026-09-09 investigation).
     if (std::getenv("AVGEN_NO_WARMUP") == nullptr) {
         rendering::SceneRenderer warm(context_, shaders_);
+        warm.setSplitSubmissions(std::getenv("AVGEN_NO_BAND_TARGET") == nullptr); // ADR-2710: its frames were one command buffer of 1 s or more, the longest the job submits
         if (auto r = warm.init(); !r) {
             return r;
         }
