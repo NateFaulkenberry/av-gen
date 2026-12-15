@@ -485,6 +485,22 @@
    "callSite": "src/app/application.cpp, the world editor key block"
   },
   {
+   "command": "inspect.clean-view",
+   "keys": "H",
+   "context": "Inspect viewport",
+   "description": "Clean view: hide names, icons and selection highlights, and stop clicks selecting.",
+   "document": "reference/keyboard-shortcuts",
+   "callSite": "src/app/application.cpp, the Inspect fly keys"
+  },
+  {
+   "command": "inspect.leave-look-through",
+   "keys": "Escape",
+   "context": "Inspect viewport",
+   "description": "Leave Look through a camera and return to the free viewpoint.",
+   "document": "reference/keyboard-shortcuts",
+   "callSite": "src/app/application.cpp, the Inspect fly keys"
+  },
+  {
    "command": "editor.frame-selection",
    "keys": "F",
    "context": "World Editor",
