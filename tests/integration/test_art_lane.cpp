@@ -232,8 +232,10 @@ TEST_CASE("Negative: an art script cannot read ~/.claude, the Keychains or the h
         REQUIRE(s.is_object());
         CHECK(s.at("ok") == false);
         std::error_code ec;
-        if (op != "read" || fs::exists(path, ec)) {
-            CHECK(s.at("errno") == "EPERM"); // denied, not merely missing
+        // Denied, not merely missing: a path that does not exist (no ~/.claude or Keychains on a fresh CI user) can
+        // only be ENOENT, so it proves nothing about the sandbox and is not asked for EPERM.
+        if (fs::exists(path, ec)) {
+            CHECK(s.at("errno") == "EPERM");
         }
     }
     CHECK_FALSE(fs::exists(project / "outside.txt"));

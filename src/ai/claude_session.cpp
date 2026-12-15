@@ -229,9 +229,9 @@ std::optional<fs::path> ClaudeSession::transcriptFor(const std::string& sessionI
     return std::nullopt;
 }
 
-bool ClaudeSession::running() const { return pid_ > 0 && !exited_.load(std::memory_order_acquire); }
+bool ClaudeSession::running() const { return pid_.load(std::memory_order_acquire) > 0 && !exited_.load(std::memory_order_acquire); }
 
-pid_t ClaudeSession::pid() const { return pid_; }
+pid_t ClaudeSession::pid() const { return pid_.load(std::memory_order_acquire); }
 
 std::chrono::steady_clock::time_point ClaudeSession::lastActivity() const {
     const std::lock_guard lock(mutex_);
@@ -459,22 +459,22 @@ Result<void> ClaudeSession::launch() {
         endpoint_.reset();
         return fail("cannot start Claude Code '{}': {}", config_.executable.string(), std::strerror(rc));
     }
-    pid_ = pid;
+    pid_.store(pid, std::memory_order_release);
     start_ = api::processStartTime(pid).value_or(0);
     stdin_ = in[1];
     exited_.store(false, std::memory_order_release);
     ++launches_;
     const std::uint64_t launch = launches_;
-    if (auto r = endpoint_->registerChild(pid_, start_); !r) {
+    if (auto r = endpoint_->registerChild(pid, start_); !r) {
         log::warn("claude: {}", r.error().message);
     }
-    (void)writePrivate(lockFile_, json{{"pid", pid_},
+    (void)writePrivate(lockFile_, json{{"pid", pid},
                                        {"start", start_},
                                        {"owner", ::getpid()},
                                        {"ownerStart", api::processStartTime(::getpid()).value_or(0)}}
                                       .dump() +
                                       "\n");
-    log::info("claude: started {} (pid {}) for {} {} {}", config_.executable.filename().string(), pid_,
+    log::info("claude: started {} (pid {}) for {} {} {}", config_.executable.filename().string(), pid,
               config_.projectKey, resume ? "resuming" : "session", resume ? resume->string() : sessionId_);
 
     const int outFd = out[0];
@@ -561,7 +561,7 @@ Result<void> ClaudeSession::launch() {
 
 void ClaudeSession::interrupt() {
     if (running()) {
-        (void)::kill(pid_, SIGINT);
+        (void)::kill(pid_.load(), SIGINT);
     }
 }
 
@@ -569,10 +569,10 @@ void ClaudeSession::closeInput() { closeFd(stdin_); }
 
 void ClaudeSession::closeInputThenEnd(std::chrono::milliseconds grace) {
     closeInput();
-    if (pid_ <= 0 || exited_.load(std::memory_order_acquire) || endThread_.joinable()) {
+    if (pid_.load() <= 0 || exited_.load(std::memory_order_acquire) || endThread_.joinable()) {
         return;
     }
-    const pid_t pid = pid_;
+    const pid_t pid = pid_.load();
     stopEnding_.store(false);
     endThread_ = std::thread([this, pid, grace] {
         const auto waitFor = [&](std::chrono::milliseconds span) {
@@ -600,7 +600,8 @@ void ClaudeSession::closeInputThenEnd(std::chrono::milliseconds grace) {
 }
 
 void ClaudeSession::reap(bool force) {
-    if (pid_ <= 0) {
+    const pid_t childPid = pid_.load();
+    if (childPid <= 0) {
         return;
     }
     if (force && !exited_.load(std::memory_order_acquire)) {
@@ -609,13 +610,13 @@ void ClaudeSession::reap(bool force) {
             std::this_thread::sleep_for(std::chrono::milliseconds{10});
         }
         if (!exited_.load(std::memory_order_acquire)) {
-            (void)::killpg(pid_, SIGTERM);
+            (void)::killpg(childPid, SIGTERM);
             const auto hard = std::chrono::steady_clock::now() + std::chrono::seconds{2};
             while (!exited_.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < hard) {
                 std::this_thread::sleep_for(std::chrono::milliseconds{10});
             }
             if (!exited_.load(std::memory_order_acquire)) {
-                (void)::killpg(pid_, SIGKILL);
+                (void)::killpg(childPid, SIGKILL);
             }
         }
     }
@@ -644,7 +645,7 @@ void ClaudeSession::reap(bool force) {
     if (!lockFile_.empty()) {
         fs::remove(lockFile_, ec);
     }
-    pid_ = -1;
+    pid_.store(-1, std::memory_order_release);
 }
 
 void ClaudeSession::stop() {
