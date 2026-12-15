@@ -118,10 +118,19 @@ jobs:
             echo "::error title=Non-system dylib linked::$leaks"
             exit 1
           fi
+      - name: Package the test helpers and install rules
+        # avgen_tests spawns helper programs and reads the build tree's cmake_install.cmake files by absolute paths
+        # baked in at build time; the test jobs are other VMs (tools/ci/test-support.sh says which files).
+        run: tools/ci/test-support.sh pack release "$RESULTS/support/test-support.tar"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: bin-release
           path: ${{ env.RESULTS }}/bin
+          retention-days: 1
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: test-support-release
+          path: ${{ env.RESULTS }}/support
           retention-days: 1
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
@@ -143,6 +152,12 @@ jobs:
         with:
           name: bin-release
           path: build/release/bin
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: test-support-release
+          path: ${{ runner.temp }}/support
+      - name: Unpack the test helpers and install rules
+        run: tools/ci/test-support.sh unpack "$RUNNER_TEMP/support/test-support.tar"
       - uses: ./.github/actions/test-inputs
         with:
           bin: build/release/bin
@@ -238,6 +253,12 @@ jobs:
         with:
           name: bin-release
           path: build/release/bin
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: test-support-release
+          path: ${{ runner.temp }}/support
+      - name: Unpack the test helpers and install rules
+        run: tools/ci/test-support.sh unpack "$RUNNER_TEMP/support/test-support.tar"
       - name: Link the private test assets
         # Cloned into $RUNNER_TEMP, outside the checkout, then per-file symlinks into gitignored
         # assets/ paths. Not actions/cache, not an artifact: the VM is discarded after the job.

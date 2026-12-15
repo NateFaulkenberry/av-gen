@@ -194,7 +194,8 @@ private:
     std::optional<std::filesystem::path> knownTranscript_;
 
     std::unique_ptr<api::AttachEndpoint> endpoint_;
-    pid_t pid_ = -1;
+    // Written by the worker that launches or reaps the child, read by the main thread (running(), pid()).
+    std::atomic<pid_t> pid_{-1};
     api::ProcessStartTime start_ = 0;
     int stdin_ = -1;
     std::atomic<bool> exited_{true};

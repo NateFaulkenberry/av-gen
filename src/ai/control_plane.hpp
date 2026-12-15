@@ -39,6 +39,7 @@
 #include <chrono>
 #include <filesystem>
 #include <functional>
+#include <atomic>
 #include <map>
 #include <memory>
 #include <optional>
@@ -259,6 +260,9 @@ private:
     // The drive of the current task while it is between jobs (Paused). One task at a time, so at most one.
     std::mutex driveMutex_;
     std::map<const AgentTask*, std::shared_ptr<Drive>> drives_;
+    // Job bodies still inside this plane. A task is `finished()` before its job body has left runIteration (which
+    // still takes driveMutex_ to erase the drive), so shutdown waits on this, not on the task, before members go.
+    std::atomic<int> bodiesInside_{0};
 };
 
 } // namespace avgen::ai

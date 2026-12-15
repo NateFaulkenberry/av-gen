@@ -388,6 +388,11 @@ std::shared_ptr<AgentTask> ControlPlane::start(std::shared_ptr<AgentTask> task, 
     // The iteration is driven inside this body, on a worker: the only things it reaches on the main thread are the
     // session's queue and the Claude child's pipes.
     request.body = [this, task, resume](app::JobContext& jobCtx) -> Result<void> {
+        bodiesInside_.fetch_add(1, std::memory_order_acq_rel);
+        const struct Leave {
+            std::atomic<int>& n;
+            ~Leave() { n.fetch_sub(1, std::memory_order_acq_rel); }
+        } leave{bodiesInside_};
         jobCtx.setStages({"Preparing", "Thinking", "Working", "Validating"});
         jobCtx.beginStage(0);
         std::atomic<bool> watching{true};
@@ -1274,6 +1279,13 @@ void ControlPlane::shutdown() {
         }
         if (!running->finished()) {
             log::error("ai: task {} did not stop within 15s of shutdown", running->id());
+        }
+    }
+    // The task finishing is not the job body returning: the body still erases its drive and joins its watcher.
+    {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{15};
+        while (bodiesInside_.load(std::memory_order_acquire) > 0 && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds{2});
         }
     }
     const std::lock_guard lock(claudeMutex_);
