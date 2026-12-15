@@ -141,6 +141,8 @@ std::optional<nlohmann::json> NotesModel::add(const NoteDraft& d, std::string_vi
     n.outputFile = d.outputFile;
     n.outputSha = d.outputSha;
     n.outputCurrent = d.outputCurrent;
+    n.outputFrame = d.outputFrame;
+    n.outputClipTime = d.outputClipTime;
     n.x = clamp01(d.x);
     n.y = clamp01(d.y);
     n.x2 = clamp01(d.x2);
@@ -263,6 +265,10 @@ const char* kindLabel(std::string_view kind) {
 }
 
 std::string momentLabel(const Note& n) {
+    if (n.outputFrame) {
+        return n.outputClipTime ? fmt::format("frame {} ({:.2f} s into the clip)", *n.outputFrame, *n.outputClipTime)
+                                : fmt::format("frame {}", *n.outputFrame);
+    }
     if (!n.time) {
         return {};
     }

@@ -43,6 +43,11 @@ inline Query byId(std::string window, std::string fullLabel) {
     return q;
 }
 
+inline Query withIndex(Query q, int index) {
+    q.index = index;
+    return q;
+}
+
 // The six workspaces of the switcher, with the key the store uses.
 struct WorkspaceName {
     const char* label; // on the switcher

@@ -2,7 +2,11 @@
 
 // The result viewer's window half (C1; ADR-2360): draws `ResultViewer`'s state (result_viewer_logic.hpp) into the
 // current ImGui window. Single, A|B wipe (a draggable divider), side by side and flip (Space), with one zoom and pan
-// shared by A and B (wheel zooms at the cursor, drag pans, double-click fits). Stills only; a clip shows in the rail.
+// shared by A and B (wheel zooms at the cursor, drag pans, double-click fits). A clip (a result that is a video file)
+// shows in the same panes, with a transport bar under the stage (ADR-2730): play and pause, a frame back and forward,
+// and a slider that scrubs. Space plays and pauses, Left and Right step a frame (Shift: ten), while the pointer is over
+// the viewer or the Results panel has the keyboard; in Flip mode Space keeps flipping and the button plays. With two
+// clips shown, the second follows the first's frame.
 //
 // THE NOTES' HOOK. Notes are pinned to what the viewer shows, drawn over each image it shows:
 //   - `overlay` is called once per pane, after the image and before the viewer's own captions, with a `ViewerPane`:
@@ -20,12 +24,15 @@
 //
 // Image textures come from a kit ImageCache sized for the viewer (large slots), never one texture per image.
 
+#include "ui/kit/clip_player.hpp"
 #include "ui/kit/image_cache.hpp"
 #include "ui/workspace/result_viewer_logic.hpp"
 
 #include <imgui.h>
 
 #include <functional>
+#include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -43,11 +50,27 @@ struct ViewerPane {
     // The pointer is on the viewer's stage. Asked of the stage item, not the window: the stage is a button, so it is the
     // ACTIVE item from the frame it is pressed, and `IsWindowHovered()` answers false then (ADR-2670).
     bool hovered = false;
+    // A clip's frame (ADR-2730): the picture is frame `clipFrame` of `clipFrames` at `clipFps`. Notes made on it carry
+    // that frame, and show only while it is the playhead's.
+    bool clip = false;
+    std::uint64_t clipFrame = 0;
+    std::uint64_t clipFrames = 0;
+    double clipFps = 0.0;
+};
+
+// Where the clip transport's controls were drawn (screen rectangles; w == 0 for a control not drawn). For the real-input
+// tests and the E2E driver, which click where a person would.
+struct TransportRects {
+    ViewRect back, play, forward, scrub;
 };
 
 class ResultViewer {
 public:
     kit::ImageCache* images = nullptr; // the viewer's cache; null: the pictures stay placeholders
+    // Makes the texture a clip is shown through (one per clip, the clip's size); null: clips stay placeholders.
+    std::function<std::unique_ptr<kit::TextureSink>()> clipSink;
+    // The frames the notes on a clip are on, for the slider's ticks.
+    std::function<std::vector<std::uint64_t>(const ResultCard&)> noteFrames;
     // The notes' hook (see the top of this file).
     std::function<void(ImDrawList&, const ViewerPane&)> overlay;
 
@@ -56,8 +79,20 @@ public:
     [[nodiscard]] const std::vector<ViewerPane>& panes() const { return panes_; }
     // The pointer was over the viewer's stage in the last `draw` (the notes' keys, Delete and Esc, are the viewer's then).
     [[nodiscard]] bool hovered() const { return hovered_; }
-    // A project switch: forget the pair and the view.
-    void reset() { state_ = {}; panes_.clear(); }
+    // A project switch: forget the pair, the view and the clips.
+    void reset() {
+        state_ = {};
+        panes_.clear();
+        players_.clear();
+        pendingSeek_.clear();
+    }
+    // The clip the transport drives: A's, or B's when only B is a clip (null when no clip is shown).
+    [[nodiscard]] kit::ClipPlayer* clip() const;
+    // A clip is shown and its keys (Space, Left, Right) are the viewer's now (the app's transport leaves them).
+    [[nodiscard]] bool clipKeys() const { return clipKeys_; }
+    [[nodiscard]] const TransportRects& transportRects() const { return transportRects_; }
+    // Shows `job` as A and puts its playhead on `frame` (the notes' go-to). Applied once the clip has opened.
+    void seekClip(const std::string& job, std::uint64_t frame);
 
     // The viewer's controls, on the caller's line (ADR-2671): the mode, the A and B pickers while comparing, and the zoom
     // button right-aligned, `reserveRight` points short of the region's right edge (room the caller keeps there).
@@ -68,6 +103,10 @@ public:
 
 private:
     void oneToOneView();
+    kit::ClipPlayer* playerFor(const ResultCard& card);
+    void drawTransport(kit::ClipPlayer& player, const ResultCard& card, float width);
+    // The card the transport drives for the mode now shown: A, or the one the flip shows, or B when A is not a clip.
+    const ResultCard* activeClipCard(const ResultCard* a, const ResultCard* b, ViewMode mode) const;
     void drawPane(ImDrawList& dl, const ViewRect& pane, const ViewRect& visible, const ResultCard* card, char role,
                   bool rightAlign);
     void picker(const char* id, char role, const std::vector<ResultGroup>& groups, const std::string& current,
@@ -75,6 +114,14 @@ private:
 
     ViewerState state_;
     std::vector<ViewerPane> panes_;
+    std::map<std::string, std::unique_ptr<kit::ClipPlayer>> players_; // by video file
+    std::map<std::string, std::uint64_t> pendingSeek_;                 // by video file: a go-to waiting for its clip to open
+    const ResultCard* clipCard_ = nullptr; // valid only while drawing: the cards belong to the caller's frame
+    std::string clipVideo_;                // the clip shown, kept past the frame
+    bool clipKeys_ = false;
+    TransportRects transportRects_;
+    bool scrubbing_ = false;
+    bool scrubResume_ = false;
     bool hovered_ = false;
     bool marking_ = false;
     enum class Drag : std::uint8_t { None, Pan, Divider } drag_ = Drag::None;

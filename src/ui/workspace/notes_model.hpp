@@ -46,6 +46,8 @@ struct NoteDraft {
     std::string outputFile;
     std::string outputSha;
     std::optional<bool> outputCurrent;
+    std::optional<std::int64_t> outputFrame;   // a note on a clip frame (ADR-2730): the frame...
+    std::optional<double> outputClipTime;      // ...and how far into the clip it is, in seconds
 };
 
 // A press at (x0, y0) and a release at (x1, y1), both normalised (clamped into 0..1 here): a pin when the pointer

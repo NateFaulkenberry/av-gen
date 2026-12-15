@@ -1518,6 +1518,7 @@ Application::~Application() {
     create_.reset();
     imageCache_.reset(); // ADR-2360: its texture before the device; its decode thread joined
     viewerImageCache_.reset();
+    clipTextures_.reset();
     projectUi_.reset(); // ADR-2272: it calls through the operator's client
     gizmoSession_.reset(); // ADR-2423: an open drag is rolled back through the client, before the client goes
     operatorPoller_.reset();
@@ -3404,6 +3405,14 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     if (create_ != nullptr) {
         create_->images = imageCache_.get();
         create_->viewerImages = viewerImageCache_.get();
+        if (clipTextures_ == nullptr && context_ != nullptr) {
+            clipTextures_ = ui::kit::makeGpuTexturePool(*context_);
+        }
+        if (!create_->clipSink) {
+            create_->clipSink = [this]() -> std::unique_ptr<ui::kit::TextureSink> {
+                return clipTextures_ != nullptr ? clipTextures_->acquire() : nullptr;
+            };
+        }
         create_->update(); // every frame, whichever workspace shows: the journal, the agents slice, the project reset
         host.drawWorkspace = [this](ui::shell::WorkspaceId id, ImGuiID dockspace, bool rebuild) {
             if (id == ui::shell::WorkspaceId::Create) {
@@ -6762,8 +6771,13 @@ void Application::handleInputEvent(const SDL_Event& event) {
                 flyKeyEvent(event)) {
                 return;
             }
+            // ADR-2730: with a clip playing in Create's result viewer, Space and the arrows are the clip's (play and
+            // pause, a frame back and forward); the editor's transport leaves them, and the arrows reach ImGui.
+            const bool clipOwnsKeys = create_ != nullptr && store_ != nullptr &&
+                                      store_->workspace.current == ui::shell::WorkspaceId::Create &&
+                                      create_->viewer().clipKeys();
             const bool arrowForTransport =
-                event.type == SDL_EVENT_KEY_DOWN &&
+                event.type == SDL_EVENT_KEY_DOWN && !clipOwnsKeys &&
                 ui::transportOwnsArrowKey(event.key.key == SDLK_LEFT || event.key.key == SDLK_RIGHT ||
                                               event.key.key == SDLK_UP || event.key.key == SDLK_DOWN,
                                           (SDL_GetModState() & (SDL_KMOD_GUI | SDL_KMOD_CTRL)) != 0,
@@ -6833,7 +6847,7 @@ void Application::handleInputEvent(const SDL_Event& event) {
             // selected note, fit); the world editor must not also delete or frame the selected node.
             const bool viewerKeys = create_ != nullptr && store_ != nullptr &&
                                     store_->workspace.current == ui::shell::WorkspaceId::Create &&
-                                    create_->viewer().hovered();
+                                    (create_->viewer().hovered() || create_->viewer().clipKeys());
             if (event.type == SDL_EVENT_KEY_DOWN && !imgui_->wantsTextInput() && !viewerKeys &&
                 !imgui_->itemActive() && handleEditorShortcut(event)) {
                 return;
@@ -6842,6 +6856,8 @@ void Application::handleInputEvent(const SDL_Event& event) {
             // by frame, which is the gesture frame stepping exists for -- so they are tested before
             // the non-repeat block below rather than inside it.
             if (event.type == SDL_EVENT_KEY_DOWN && !imgui_->wantsTextInput() && !imgui_->itemActive() &&
+                !(clipOwnsKeys && (event.key.key == SDLK_SPACE || event.key.key == SDLK_LEFT ||
+                                   event.key.key == SDLK_RIGHT)) &&
                 handleTransportShortcut(event)) {
                 return;
             }

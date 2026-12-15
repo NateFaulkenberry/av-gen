@@ -549,7 +549,13 @@ void NotesController::drawRow(const Note& n, float width) {
 
     // Actions.
     ImGui::SetCursorScreenPos(ImVec2(textX, ImGui::GetCursorScreenPos().y + 2.0f));
-    if (n.time) {
+    if (n.outputFrame) {
+        if (ImGui::SmallButton("Go to frame") && host.seekClip) {
+            host.seekClip(n.outputJob, static_cast<std::uint64_t>(std::max<std::int64_t>(0, *n.outputFrame)));
+            selected_ = n.id;
+        }
+        ImGui::SameLine();
+    } else if (n.time) {
         if (ImGui::SmallButton("Go to time") && host.seekTo) {
             host.seekTo(*n.time);
             selected_ = n.id;
@@ -621,6 +627,9 @@ void NotesController::drawRow(const Note& n, float width) {
     // A click on the row (not on a button) selects it.
     if (ImGui::IsMouseHoveringRect(a, b) && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered()) {
         selected_ = n.id;
+        if (n.outputFrame && host.seekClip) { // a clip note: the click puts the playhead on its frame (ADR-2730)
+            host.seekClip(n.outputJob, static_cast<std::uint64_t>(std::max<std::int64_t>(0, *n.outputFrame)));
+        }
     }
     ImGui::PopID();
     (void)lineH;
@@ -784,9 +793,11 @@ void NotesController::drawViewerPane(ImDrawList& dl, const ViewerPane& pane) {
     // and the window reads as not hovered, so a click on the picture was never seen.
     const bool overPicture = pane.hovered && pointerOnPicture(pane.pane, pane.image, m.x, m.y);
     // The notes first, so a press on one selects it rather than starting a mark.
+    // A clip's notes show while the playhead is on the frame they were made on (ADR-2730).
     std::vector<const Note*> mine;
     for (const Note* n : shown()) {
-        if (onResult(*n, card.job)) {
+        if (onResult(*n, card.job) &&
+            (!pane.clip || !n->outputFrame || static_cast<std::uint64_t>(*n->outputFrame) == pane.clipFrame)) {
             mine.push_back(n);
         }
     }
@@ -811,7 +822,9 @@ void NotesController::drawViewerPane(ImDrawList& dl, const ViewerPane& pane) {
     // The mark of the note being written stays on the picture while its field is open (it is the saved note's own look, so
     // saving hands it over with no gap).
     if (field_ && field_->surface == Surface::Pane && !field_->script && !composer_.editing() &&
-        composer_.draft().outputJob == card.job) {
+        composer_.draft().outputJob == card.job &&
+        (!pane.clip || (composer_.draft().outputFrame &&
+                        static_cast<std::uint64_t>(*composer_.draft().outputFrame) == pane.clipFrame))) {
         drawDraftMark(&dl, rect, composer_.draft(), pane.pane);
     }
     // ADR-2671: how to note is taught on the picture, not in a paragraph above it: while the pointer is on a result with
@@ -840,6 +853,16 @@ void NotesController::drawViewerPane(ImDrawList& dl, const ViewerPane& pane) {
     if (paneOwner_ == 0 || paneOwner_ == pane.role) {
         const bool over = pane.marking && overPicture && r.hovered.empty();
         ResultView target = viewFor(card);
+        if (pane.clip) {
+            // A clip: the frame under the playhead, and the project moment it shows (the clip's start plus its time).
+            target.file = card.video;
+            target.sha.clear();
+            target.frame = static_cast<std::int64_t>(pane.clipFrame);
+            target.clipTime = pane.clipFps > 0.0 ? static_cast<double>(pane.clipFrame) / pane.clipFps : 0.0;
+            if (target.time) {
+                *target.time += *target.clipTime;
+            }
+        }
         if (pane.sourceWidth > 0 && pane.sourceHeight > 0) {
             target.aspect = static_cast<double>(pane.sourceWidth) / static_cast<double>(pane.sourceHeight);
         }
@@ -849,6 +872,8 @@ void NotesController::drawViewerPane(ImDrawList& dl, const ViewerPane& pane) {
             draft->outputFile = target.file;
             draft->outputSha = target.sha;
             draft->outputCurrent = target.current;
+            draft->outputFrame = target.frame;
+            draft->outputClipTime = target.clipTime;
             beginField(std::move(*draft), Surface::Pane, &target);
         }
         paneOwner_ = paneTool_.dragging() ? pane.role : char(0);

@@ -62,6 +62,7 @@ class SessionClient;
 
 namespace avgen::ui::kit {
 class ImageCache;
+class TextureSink;
 } // namespace avgen::ui::kit
 
 namespace avgen::ui::workspace {
@@ -76,6 +77,8 @@ public:
     session::SessionClient* client = nullptr; // the operator session: `output.list` for the Results
     kit::ImageCache* images = nullptr;        // the kit's one image cache: the result thumbnails
     kit::ImageCache* viewerImages = nullptr;  // C1: a cache with large slots for the result viewer's pictures
+    // ADR-2730: makes the texture a clip plays through (null: clips show a placeholder).
+    std::function<std::unique_ptr<kit::TextureSink>()> clipSink;
     std::function<shell::GateContext()> gates; // the shell's gate context, now
     std::function<void()> openSettings;        // Settings, on the assistant's section
     // C1 (ADR-2281): the change-set card's node rows. `nodeExists` asks the live scene (rows for a node that is gone read

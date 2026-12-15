@@ -162,6 +162,10 @@ struct JournalNote {
     std::string outputFile;
     std::string outputSha;
     std::optional<bool> outputCurrent; // whether the result showed the scene as it was
+    // ADR-2730: a note on a clip frame says which frame of the clip it was made on, and how far into the clip that is
+    // (`time` stays the project moment, as for any result). It shows only while the playhead is on that frame.
+    std::optional<std::int64_t> outputFrame;
+    std::optional<double> outputClipTime;
     double x = 0.0, y = 0.0, x2 = 0.0, y2 = 0.0;
     std::optional<double> time;
     std::optional<double> timeEnd;

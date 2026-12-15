@@ -115,7 +115,8 @@ std::vector<const ResultCard*> pickable(const std::vector<ResultGroup>& groups) 
     std::vector<const ResultCard*> out;
     for (const ResultGroup& g : groups) {
         for (const ResultCard& c : g.cards) {
-            if (c.kind == ResultKind::Still && !c.image.empty() && c.present) {
+            if ((c.kind == ResultKind::Still && !c.image.empty() && c.present) ||
+                (c.kind == ResultKind::Clip && !c.video.empty() && c.present)) { // ADR-2730: a clip plays in the viewer
                 out.push_back(&c);
             }
         }

@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <set>
 
 namespace avgen::ui::workspace {
 
@@ -41,7 +42,56 @@ void caption(ImDrawList& dl, const ViewRect& pane, const std::string& text, ImU3
     dl.AddText(toIm(x + padX, y + padY), colour, text.c_str());
 }
 
+bool isClipCard(const ResultCard& c) { return c.kind == ResultKind::Clip && !c.video.empty() && c.present; }
+
+// "0:03.20": minutes, then seconds to the hundredth.
+std::string clockText(double seconds) {
+    const double s = std::max(0.0, seconds);
+    const int minutes = static_cast<int>(s / 60.0);
+    return fmt::format("{}:{:05.2f}", minutes, s - minutes * 60.0);
+}
+
 } // namespace
+
+kit::ClipPlayer* ResultViewer::playerFor(const ResultCard& card) {
+    if (!clipSink || !isClipCard(card)) {
+        return nullptr;
+    }
+    auto it = players_.find(card.video);
+    if (it == players_.end()) {
+        it = players_.emplace(card.video, std::make_unique<kit::ClipPlayer>(card.video, clipSink)).first;
+    }
+    return it->second.get();
+}
+
+kit::ClipPlayer* ResultViewer::clip() const {
+    if (clipVideo_.empty()) {
+        return nullptr;
+    }
+    const auto it = players_.find(clipVideo_);
+    return it == players_.end() ? nullptr : it->second.get();
+}
+
+void ResultViewer::seekClip(const std::string& job, std::uint64_t frame) {
+    if (state_.a != job) {
+        pickA(state_, job);
+    }
+    pendingSeek_[job] = frame;
+}
+
+const ResultCard* ResultViewer::activeClipCard(const ResultCard* a, const ResultCard* b, ViewMode mode) const {
+    if (mode == ViewMode::Flip) {
+        const ResultCard* shown = state_.flipB ? b : a;
+        return shown != nullptr && isClipCard(*shown) ? shown : nullptr;
+    }
+    if (a != nullptr && isClipCard(*a)) {
+        return a;
+    }
+    if (mode != ViewMode::Single && b != nullptr && isClipCard(*b)) {
+        return b;
+    }
+    return nullptr;
+}
 
 void ResultViewer::picker(const char* id, char role, const std::vector<ResultGroup>& groups, const std::string& current,
                           float width) {
@@ -170,7 +220,26 @@ void ResultViewer::drawPane(ImDrawList& dl, const ViewRect& pane, const ViewRect
         return;
     }
     kit::ImageCache::Image img;
-    if (images != nullptr && !card->image.empty() && card->present) {
+    kit::ClipPlayer* player = playerFor(*card);
+    if (player != nullptr) {
+        // A clip: its one texture holds the playhead's frame (ADR-2730).
+        img.sourceWidth = player->width();
+        img.sourceHeight = player->height();
+        img.error = player->error();
+        if (player->hasPicture()) {
+            img.texture = player->texture();
+            img.u0 = 0.0f;
+            img.v0 = 0.0f;
+            img.u1 = 1.0f;
+            img.v1 = 1.0f;
+            img.width = player->width();
+            img.height = player->height();
+        }
+        info.clip = true;
+        info.clipFrame = player->hasPicture() ? player->shownFrame() : player->frame();
+        info.clipFrames = player->frames();
+        info.clipFps = player->fps();
+    } else if (images != nullptr && !card->image.empty() && card->present && card->kind == ResultKind::Still) {
         img = images->get(card->image, card->imageHash);
     }
     info.sourceWidth = img.sourceWidth;
@@ -181,7 +250,7 @@ void ResultViewer::drawPane(ImDrawList& dl, const ViewRect& pane, const ViewRect
     } else if (!img.error.empty()) {
         message = img.error;
     } else if (!img.ready()) {
-        message = "Loading...";
+        message = isClipCard(*card) && player == nullptr ? "This clip cannot be played here." : "Loading...";
     }
     if (img.ready()) {
         info.ready = true;
@@ -216,6 +285,9 @@ void ResultViewer::drawPane(ImDrawList& dl, const ViewRect& pane, const ViewRect
     if (img.sourceWidth > 0) {
         facts = fmt::format("{}x{}", img.sourceWidth, img.sourceHeight);
     }
+    if (info.clip && info.clipFps > 0.0) {
+        facts += fmt::format("  \xc2\xb7  {:.3g} fps", info.clipFps);
+    }
     for (const std::string& f : {card->tier, card->history, shortHash(card->imageHash)}) {
         if (!f.empty()) {
             facts += (facts.empty() ? "" : "  \xc2\xb7  ") + f;
@@ -235,6 +307,9 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
     const Palette& p = palette();
     hovered_ = false;
     marking_ = false;
+    clipKeys_ = false;
+    clipCard_ = nullptr;
+    transportRects_ = {};
     reconcile(state_, groups);
     if (!ImGui::BeginChild("##viewer", size, ImGuiChildFlags_None,
                            ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
@@ -242,7 +317,40 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
         return;
     }
     const ImVec2 at = ImGui::GetCursorScreenPos();
-    const ImVec2 avail = ImGui::GetContentRegionAvail();
+    ImVec2 avail = ImGui::GetContentRegionAvail();
+    const ResultCard* a = findCard(groups, state_.a);
+    const ResultCard* b = findCard(groups, state_.b);
+    // ADR-2730: a clip shown: its players run (one pump a frame), and its transport takes a bar under the stage.
+    clipCard_ = a == nullptr ? nullptr : activeClipCard(a, b, effectiveMode(state_));
+    clipVideo_ = clipCard_ != nullptr ? clipCard_->video : std::string();
+    kit::ClipPlayer* active = nullptr;
+    for (const ResultCard* c : {a, b}) {
+        if (c == nullptr) {
+            continue;
+        }
+        if (kit::ClipPlayer* pl = playerFor(*c)) {
+            pl->pump(ImGui::GetTime());
+            if (const auto it = pendingSeek_.find(c->job); it != pendingSeek_.end() && pl->opened()) {
+                pl->seek(it->second);
+                pendingSeek_.erase(it);
+            }
+            if (c == clipCard_) {
+                active = pl;
+            } else if (active != nullptr && pl->opened() && pl->frame() != active->frame()) {
+                pl->seek(active->frame()); // a second clip follows the first's frame
+            }
+        }
+    }
+    // The player of a clip no longer in the pair is let go (its decode thread and queue with it).
+    for (auto it = players_.begin(); it != players_.end();) {
+        const bool used = (a != nullptr && a->video == it->first) || (b != nullptr && b->video == it->first);
+        it = used ? std::next(it) : players_.erase(it);
+    }
+    if (active == nullptr && clipCard_ != nullptr) {
+        active = clip();
+    }
+    const float barH = active != nullptr ? ImGui::GetFrameHeight() + 6.0f : 0.0f;
+    avail.y = std::max(avail.y - barH, 8.0f);
     ImGui::InvisibleButton("##stage", ImVec2(std::max(avail.x, 8.0f), std::max(avail.y, 8.0f)),
                            ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight |
                                ImGuiButtonFlags_MouseButtonMiddle);
@@ -252,8 +360,6 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
     const ViewRect stage{at.x, at.y, std::max(avail.x, 8.0f), std::max(avail.y, 8.0f)};
     dl.AddRectFilled(toIm(stage.x, stage.y), toIm(stage.x + stage.w, stage.y + stage.h), p.ground, 4.0f);
 
-    const ResultCard* a = findCard(groups, state_.a);
-    const ResultCard* b = findCard(groups, state_.b);
     panes_.clear();
     if (a == nullptr) {
         const char* text = "No stills yet. Review frames and renders appear here as they finish.";
@@ -275,6 +381,12 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
     const ImGuiIO& io = ImGui::GetIO();
     const float divX = stage.x + stage.w * state_.wipe;
     const auto sizeOf = [&](const ResultCard* c) {
+        if (c != nullptr && isClipCard(*c)) {
+            if (const auto it = players_.find(c->video); it != players_.end() && it->second->hasPicture()) {
+                return ImVec2(static_cast<float>(it->second->width()), static_cast<float>(it->second->height()));
+            }
+            return ImVec2(16.0f, 9.0f);
+        }
         if (images != nullptr && c != nullptr && !c->image.empty() && c->present) {
             const kit::ImageCache::Image i = images->get(c->image, c->imageHash);
             if (i.ready()) {
@@ -335,7 +447,7 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
     // The notes may take a left press this frame unless it is the divider's (or a pan is under way).
     marking_ = hovered && drag_ == Drag::None &&
                viewerPress(PointerButton::Left, wipe, io.MousePos.x, divX, false) == ViewerPress::Mark;
-    // Space flips (never while typing into a field).
+    // Space flips (never while typing into a field). With a clip shown, Space plays and pauses instead, except in Flip.
     if (mode == ViewMode::Flip && (hovered || ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows)) &&
         !io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Space, false)) {
         toggleFlip(state_);
@@ -369,12 +481,141 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
         break;
     }
     }
+    // ---- the clip's transport (ADR-2730) ----
+    if (active != nullptr && clipCard_ != nullptr) {
+        drawTransport(*active, *clipCard_, stage.w);
+        // Keys: while the pointer is over the viewer (the stage or its bar), or the panel has the keyboard. The app's
+        // own transport leaves Space and the arrows to the clip then (`clipKeys`).
+        const bool overViewer = hovered || ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
+        clipKeys_ = (overViewer || ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) && !io.WantTextInput &&
+                    !io.KeyCtrl && !io.KeySuper && !io.KeyAlt && active->opened();
+        if (clipKeys_) {
+            const int jump = io.KeyShift ? 10 : 1;
+            if (ImGui::IsKeyPressed(ImGuiKey_Space, false) && mode != ViewMode::Flip) {
+                active->toggle();
+            }
+            if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, true)) {
+                active->step(-jump);
+            }
+            if (ImGui::IsKeyPressed(ImGuiKey_RightArrow, true)) {
+                active->step(jump);
+            }
+        }
+    }
     if (mode == ViewMode::Flip) {
         const char* hint = "Space flips A and B";
         const ImVec2 sz = ImGui::CalcTextSize(hint);
         dl.AddText(toIm(stage.x + stage.w - sz.x - 8.0f, stage.y + stage.h - sz.y - 8.0f), p.textMuted, hint);
     }
     ImGui::EndChild();
+}
+
+} // namespace avgen::ui::workspace
+
+namespace avgen::ui::workspace {
+
+void ResultViewer::drawTransport(kit::ClipPlayer& pl, const ResultCard& card, float width) {
+    const Palette& p = palette();
+    ImDrawList& dl = *ImGui::GetWindowDrawList();
+    const float h = ImGui::GetFrameHeight();
+    ImGui::Dummy(ImVec2(0.0f, 2.0f));
+    enum class Icon { Back, Play, Pause, Forward };
+    const auto button = [&](const char* id, Icon icon, const char* tip, ViewRect& where) {
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const bool clicked = ImGui::InvisibleButton(id, ImVec2(h, h));
+        where = ViewRect{at.x, at.y, h, h};
+        const bool hot = ImGui::IsItemHovered();
+        dl.AddRectFilled(at, ImVec2(at.x + h, at.y + h), ImGui::IsItemActive() ? p.accent : hot ? p.borderStrong : p.control,
+                         4.0f);
+        const ImU32 ink = ImGui::IsItemActive() ? p.ground : p.text;
+        const float cx = at.x + h * 0.5f;
+        const float cy = at.y + h * 0.5f;
+        const float r = h * 0.2f;
+        const auto triangle = [&](float x) { dl.AddTriangleFilled(ImVec2(x - r, cy - r * 1.3f), ImVec2(x - r, cy + r * 1.3f), ImVec2(x + r * 1.1f, cy), ink); };
+        const auto leftTriangle = [&](float x) { dl.AddTriangleFilled(ImVec2(x + r, cy - r * 1.3f), ImVec2(x + r, cy + r * 1.3f), ImVec2(x - r * 1.1f, cy), ink); };
+        switch (icon) {
+        case Icon::Back:
+            dl.AddRectFilled(ImVec2(cx - r * 1.5f, cy - r * 1.3f), ImVec2(cx - r * 0.9f, cy + r * 1.3f), ink);
+            leftTriangle(cx + r * 0.5f);
+            break;
+        case Icon::Forward:
+            dl.AddRectFilled(ImVec2(cx + r * 0.9f, cy - r * 1.3f), ImVec2(cx + r * 1.5f, cy + r * 1.3f), ink);
+            triangle(cx - r * 0.5f);
+            break;
+        case Icon::Play: triangle(cx); break;
+        case Icon::Pause:
+            dl.AddRectFilled(ImVec2(cx - r * 1.1f, cy - r * 1.3f), ImVec2(cx - r * 0.3f, cy + r * 1.3f), ink);
+            dl.AddRectFilled(ImVec2(cx + r * 0.3f, cy - r * 1.3f), ImVec2(cx + r * 1.1f, cy + r * 1.3f), ink);
+            break;
+        }
+        if (hot) {
+            ImGui::SetTooltip("%s", tip);
+        }
+        return clicked;
+    };
+    const bool ready = pl.opened();
+    ImGui::BeginDisabled(!ready);
+    if (button("##clip-back", Icon::Back, "Back one frame (Left; Shift: ten)", transportRects_.back)) {
+        pl.step(-1);
+    }
+    ImGui::SameLine(0.0f, 4.0f);
+    if (button("##clip-play", pl.playing() ? Icon::Pause : Icon::Play, "Play or pause (Space)", transportRects_.play)) {
+        pl.toggle();
+    }
+    ImGui::SameLine(0.0f, 4.0f);
+    if (button("##clip-forward", Icon::Forward, "Forward one frame (Right; Shift: ten)", transportRects_.forward)) {
+        pl.step(1);
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine(0.0f, 8.0f);
+    const std::string label =
+        ready ? fmt::format("{} / {}  \xc2\xb7  frame {} / {}", clockText(pl.seconds()), clockText(pl.durationSeconds()),
+                            pl.frame() + 1, pl.frames())
+              : std::string("Opening...");
+    const std::string widest = "00:00.00 / 00:00.00  \xc2\xb7  frame 000000 / 000000";
+    const float labelW = std::max(ImGui::CalcTextSize(label.c_str()).x, ImGui::CalcTextSize(widest.c_str()).x);
+    const float trackW = std::max(40.0f, ImGui::GetContentRegionAvail().x - labelW - ImGui::GetStyle().ItemSpacing.x * 2.0f);
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    ImGui::InvisibleButton("##clip-scrub", ImVec2(trackW, h));
+    transportRects_.scrub = ViewRect{at.x, at.y, trackW, h};
+    const std::uint64_t last = pl.frames() > 0 ? pl.frames() - 1 : 0;
+    if (ready && ImGui::IsItemActivated()) {
+        scrubbing_ = true;
+        scrubResume_ = pl.playing();
+        pl.pause();
+    }
+    if (ready && scrubbing_ && ImGui::IsItemActive()) {
+        const float u = std::clamp((ImGui::GetIO().MousePos.x - at.x) / trackW, 0.0f, 1.0f);
+        const auto frame = static_cast<std::uint64_t>(std::llround(u * static_cast<float>(last)));
+        if (frame != pl.frame()) {
+            pl.seek(frame);
+        }
+    }
+    if (scrubbing_ && !ImGui::IsItemActive()) {
+        scrubbing_ = false;
+        if (scrubResume_) {
+            pl.play();
+        }
+    }
+    const float cy = at.y + h * 0.5f;
+    dl.AddRectFilled(ImVec2(at.x, cy - 2.0f), ImVec2(at.x + trackW, cy + 2.0f), p.control, 2.0f);
+    const float frac = last > 0 ? static_cast<float>(pl.frame()) / static_cast<float>(last) : 0.0f;
+    const float tx = at.x + trackW * frac;
+    dl.AddRectFilled(ImVec2(at.x, cy - 2.0f), ImVec2(tx, cy + 2.0f), p.accent, 2.0f);
+    if (noteFrames && last > 0) {
+        for (const std::uint64_t f : noteFrames(card)) {
+            const float nx = at.x + trackW * static_cast<float>(f) / static_cast<float>(last);
+            dl.AddRectFilled(ImVec2(nx - 1.0f, at.y + 2.0f), ImVec2(nx + 1.0f, at.y + h - 2.0f), p.warning);
+        }
+    }
+    dl.AddCircleFilled(ImVec2(tx, cy), ImGui::IsItemActive() ? 7.0f : 6.0f, p.text);
+    if (ImGui::IsItemHovered() || ImGui::IsItemActive()) {
+        ImGui::SetTooltip("Drag to scrub through the clip");
+    }
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(label.c_str());
+    (void)width;
 }
 
 } // namespace avgen::ui::workspace
