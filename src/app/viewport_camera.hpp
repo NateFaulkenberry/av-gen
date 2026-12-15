@@ -20,6 +20,8 @@
 
 #include <glm/glm.hpp>
 
+#include <cstdint>
+
 namespace avgen::app {
 
 // Where the camera is and what it is looking at. The pair the parameters already hold.
@@ -67,5 +69,62 @@ struct ViewportControlSettings {
 // by "focus on selection": the direction is the user's, the distance is arithmetic.
 [[nodiscard]] CameraPose frameSphere(const CameraPose& pose, glm::vec3 center, float radius,
                                      float verticalFovRadians);
+
+// ---- flying from the keyboard, and gliding to a framed view (ADR-2750) ----------------------------------------------
+//
+// Still only maths. Held keys and a time step go in, a pose comes out; the application owns which keys are held and
+// when (it ignores them while a text field has the keyboard) and what the speed is.
+
+// The held fly keys, as a bit set: Up/Down arrows forward and back, Left/Right arrows left and right, E/Q up and down.
+enum FlyKey : std::uint8_t {
+    kFlyForward = 1u << 0,
+    kFlyBack = 1u << 1,
+    kFlyLeft = 1u << 2,
+    kFlyRight = 1u << 3,
+    kFlyUp = 1u << 4,
+    kFlyDown = 1u << 5,
+};
+
+struct FlySettings {
+    float minSpeed = 0.25f;     // metres per second
+    float maxSpeed = 2000.0f;
+    float boost = 4.0f;         // Shift
+    float slow = 0.25f;         // Alt
+};
+
+// Moves eye and target together for `dt` seconds at `speed` metres per second. Forward follows the look direction
+// (including its pitch, as a fly-through does), left and right slide across it, up and down follow the world's up.
+// Opposite keys cancel; diagonals are not faster than straight lines.
+[[nodiscard]] CameraPose applyFly(const CameraPose& pose, std::uint8_t keys, float speed, float dt, bool boost,
+                                  bool slow, const FlySettings& settings, glm::vec3 up = glm::vec3(0.0f, 1.0f, 0.0f));
+
+// A starting speed that suits a scene whose contents span `sceneRadius` metres: a tenth of the radius per second, kept
+// to 1..60 so a toy scene is not glacial and a continent is not instant (the wheel adjusts it either way).
+[[nodiscard]] float defaultFlySpeed(float sceneRadius);
+
+// A move from one pose to another that eases in and out. `advance` returns the pose `dt` seconds on and goes inactive
+// when it arrives.
+struct CameraGlide {
+    bool active = false;
+    CameraPose from;
+    CameraPose to;
+    float duration = 0.45f;
+    float elapsed = 0.0f;
+
+    void start(const CameraPose& a, const CameraPose& b, float seconds = 0.45f);
+    void cancel() { active = false; }
+    [[nodiscard]] CameraPose advance(float dt);
+};
+
+// 0..1 in, 0..1 out: slow, fast, slow.
+[[nodiscard]] float easeInOut(float t);
+
+// Where a camera at `pose` sees `centre` in the frame: the centre's place across the picture in units of half the picture's height (x right, y up), and the sphere's share of the picture's height (0..1+). `behind` when it is not in front of the camera.
+struct FramedView {
+    glm::vec2 ndc{0.0f};
+    float heightShare = 0.0f;
+    bool behind = false;
+};
+[[nodiscard]] FramedView viewOfSphere(const CameraPose& pose, glm::vec3 centre, float radius, float verticalFovRadians);
 
 } // namespace avgen::app
