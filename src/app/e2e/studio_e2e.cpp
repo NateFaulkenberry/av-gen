@@ -6,6 +6,10 @@
 #include "assets/image.hpp"
 #include "core/log.hpp"
 #include "platform/window.hpp"
+#include "gpu/readback.hpp"
+#include "params/parameter.hpp"
+#include "scene/composition.hpp"
+#include "ui/control_panel.hpp"
 #include "ui/imgui_layer.hpp"
 #include "ui/session/operator_session.hpp"
 #include "ui/shell/workspaces.hpp"
@@ -448,6 +452,14 @@ void Driver::feed(const Input& in) {
         e.key.mod = static_cast<SDL_Keymod>(in.mods);
         e.key.down = in.down;
         break;
+    case Input::Kind::Wheel:
+        e.type = SDL_EVENT_MOUSE_WHEEL;
+        e.wheel.timestamp = SDL_GetTicksNS();
+        e.wheel.windowID = win;
+        e.wheel.y = in.y;
+        e.wheel.mouse_x = pointerX_;
+        e.wheel.mouse_y = pointerY_;
+        break;
     case Input::Kind::Text:
         e.type = SDL_EVENT_TEXT_INPUT;
         e.text.timestamp = SDL_GetTicksNS();
@@ -693,6 +705,260 @@ StepResult Driver::key(const std::string& chord) {
         return StepResult::running("pressing " + chord);
     }
     return gesture("pressing keys");
+}
+
+StepResult Driver::holdKey(const std::string& chord, int frames) {
+    if (phase_ == 0) {
+        const Chord c = parseChord(chord);
+        if (c.key == 0) {
+            return StepResult::fail(fmt::format("the test names a key this driver does not know: '{}'", chord));
+        }
+        Input down;
+        down.kind = Input::Kind::Key;
+        down.key = static_cast<int>(c.key);
+        down.mods = c.mods;
+        Input up = down;
+        up.down = false;
+        pushFrame({down});
+        for (int i = 0; i < frames; ++i) {
+            pushFrame({});
+        }
+        pushFrame({up});
+        pushFrame({});
+        phase_ = 1;
+        return StepResult::running("holding " + chord);
+    }
+    return gesture("holding keys");
+}
+
+StepResult Driver::scroll(float x, float y, float notches, int events) {
+    if (phase_ == 0) {
+        Input m;
+        m.kind = Input::Kind::Move;
+        m.x = x;
+        m.y = y;
+        pushFrame({m});
+        pushFrame({});
+        for (int i = 0; i < events; ++i) {
+            Input w;
+            w.kind = Input::Kind::Wheel;
+            w.y = notches / static_cast<float>(std::max(events, 1));
+            pushFrame({w});
+        }
+        pushFrame({});
+        phase_ = 1;
+        return StepResult::running("scrolling");
+    }
+    return gesture("scrolling");
+}
+
+StepResult Driver::dragRight(float x0, float y0, float x1, float y1, int steps) {
+    if (phase_ == 0) {
+        Input m;
+        m.kind = Input::Kind::Move;
+        m.x = x0;
+        m.y = y0;
+        pushFrame({m});
+        Input d;
+        d.kind = Input::Kind::Down;
+        d.button = 1;
+        pushFrame({d});
+        for (int i = 1; i <= steps; ++i) {
+            const float t = static_cast<float>(i) / static_cast<float>(steps);
+            Input s;
+            s.kind = Input::Kind::Move;
+            s.x = x0 + (x1 - x0) * t;
+            s.y = y0 + (y1 - y0) * t;
+            pushFrame({s});
+        }
+        Input u;
+        u.kind = Input::Kind::Up;
+        u.button = 1;
+        pushFrame({u});
+        pushFrame({});
+        phase_ = 1;
+        return StepResult::running("dragging with the right button");
+    }
+    return gesture("dragging");
+}
+
+Driver::Sphere Driver::nodeSphere(const std::string& name) {
+    Sphere out;
+    if (app_.engine_ == nullptr || app_.engine_->composition() == nullptr) {
+        return out;
+    }
+    const scene::WorldBounds b = app_.engine_->composition()->nodeBounds(name);
+    if (!b.valid) {
+        return out;
+    }
+    const glm::vec3 c = b.centre();
+    out.ok = true;
+    out.centre = {c.x, c.y, c.z};
+    out.radius = b.radius();
+    return out;
+}
+
+std::optional<std::array<float, 2>> Driver::screenPointOf(const std::string& name) {
+    const Sphere s = nodeSphere(name);
+    if (!s.ok || !app_.canvas_.valid() || app_.renderHeight_ == 0) {
+        return std::nullopt;
+    }
+    const scene::Camera& cam = app_.engine_->scene().camera;
+    const float aspect = static_cast<float>(app_.renderWidth_) / static_cast<float>(app_.renderHeight_);
+    const glm::vec4 clip = cam.projection(aspect) * cam.view() * glm::vec4(s.centre[0], s.centre[1], s.centre[2], 1.0f);
+    if (clip.w <= 1e-4f) {
+        return std::nullopt;
+    }
+    const glm::vec2 ndc(clip.x / clip.w, clip.y / clip.w);
+    if (std::abs(ndc.x) > 0.95f || std::abs(ndc.y) > 0.95f) {
+        return std::nullopt;
+    }
+    return std::array<float, 2>{app_.canvas_.x + (ndc.x * 0.5f + 0.5f) * app_.canvas_.width,
+                                app_.canvas_.y + (0.5f - ndc.y * 0.5f) * app_.canvas_.height};
+}
+
+std::array<float, 2> Driver::canvasCentre() const {
+    return {app_.canvas_.x + app_.canvas_.width * 0.5f, app_.canvas_.y + app_.canvas_.height * 0.5f};
+}
+
+Driver::RigPose Driver::rigPose(const std::string& name) {
+    RigPose out;
+    if (app_.engine_ == nullptr || app_.engine_->composition() == nullptr) {
+        return out;
+    }
+    for (const scene::CameraRig& r : app_.engine_->composition()->cameraDirection().cameras) {
+        if (r.name == name) {
+            out.ok = true;
+            out.eye = {r.position.x, r.position.y, r.position.z};
+            out.target = {r.target.x, r.target.y, r.target.z};
+            out.fovDegrees = r.fovDegrees;
+        }
+    }
+    return out;
+}
+
+std::string Driver::viewportMode() {
+    const scene::ViewportView v = app_.viewportView_;
+    if (v.showsFilm()) {
+        return "film";
+    }
+    if (v.mode == scene::ViewportCamera::Editor) {
+        return "editor";
+    }
+    if (app_.engine_ != nullptr && app_.engine_->composition() != nullptr) {
+        if (const scene::CameraRig* r = app_.engine_->composition()->cameraDirection().find(v.camera)) {
+            return "through:" + r->name;
+        }
+    }
+    return "through:?";
+}
+
+float Driver::viewportFovDegrees() {
+    return app_.engine_ != nullptr ? glm::degrees(app_.engine_->scene().camera.fovYRadians) : 0.0f;
+}
+
+bool Driver::setProjectParam(const std::string& path, float value) {
+    if (app_.engine_ == nullptr) {
+        return false;
+    }
+    if (auto* p = app_.engine_->params().find(path)) {
+        if (auto* f = dynamic_cast<params::Parameter<float>*>(p)) {
+            f->setBase(value);
+            return true;
+        }
+        if (auto* i = dynamic_cast<params::Parameter<int>*>(p)) {
+            i->setBase(static_cast<int>(value));
+            return true;
+        }
+    }
+    return false;
+}
+
+void Driver::setPlaying(bool play) {
+    if (app_.engine_ != nullptr && app_.engine_->isPlaying() != play) {
+        app_.engine_->togglePlay();
+    }
+}
+
+long Driver::canvasPixelsChanged(const std::filesystem::path& a, const std::filesystem::path& b) {
+    if (!app_.canvas_.valid()) {
+        return -1;
+    }
+    const auto ia = assets::loadImage(a, false);
+    const auto ib = assets::loadImage(b, false);
+    if (!ia || !ib || ia->width != ib->width || ia->height != ib->height || ia->width == 0) {
+        return -1;
+    }
+    const float scale = static_cast<float>(ia->width) / std::max(windowWidth(), 1.0f);
+    // Below the toolbar's line, so its own button changing look is not counted.
+    const int x0 = std::max(0, static_cast<int>(app_.canvas_.x * scale));
+    const int x1 = std::min(static_cast<int>(ia->width), static_cast<int>((app_.canvas_.x + app_.canvas_.width) * scale));
+    const int y0 = std::max(0, static_cast<int>((app_.canvas_.y + 60.0f) * scale));
+    const int y1 = std::min(static_cast<int>(ia->height),
+                            static_cast<int>((app_.canvas_.y + app_.canvas_.height - 50.0f) * scale));
+    long changed = 0;
+    for (int y = y0; y < y1; ++y) {
+        for (int x = x0; x < x1; ++x) {
+            const std::size_t i = (static_cast<std::size_t>(y) * ia->width + static_cast<std::size_t>(x)) * 4;
+            int diff = 0;
+            for (int c = 0; c < 3; ++c) {
+                diff += std::abs(static_cast<int>(ia->data[i + static_cast<std::size_t>(c)]) -
+                                 static_cast<int>(ib->data[i + static_cast<std::size_t>(c)]));
+            }
+            if (diff > 24) {
+                ++changed;
+            }
+        }
+    }
+    return changed;
+}
+
+void Driver::setViewportMode(const std::string& mode) {
+    app_.viewportView_ = mode == "film" ? scene::ViewportView{scene::ViewportCamera::Film, scene::kNoCamera}
+                                        : scene::ViewportView{scene::ViewportCamera::Editor, scene::kNoCamera};
+    app_.applyViewportView();
+}
+
+void Driver::projectJustOpened() { app_.resetProjectViewState(rendering::DebugViewOptions{}, false); }
+
+bool Driver::cleanViewOn() const { return app_.panel_ != nullptr && app_.panel_->editor.cleanView; }
+void Driver::setCleanView(bool on) {
+    if (app_.panel_ != nullptr) {
+        app_.panel_->editor.cleanView = on;
+    }
+}
+
+Driver::Pose Driver::viewportPose() const {
+    const CameraPose p = app_.viewportPose();
+    return {{p.eye.x, p.eye.y, p.eye.z}, {p.target.x, p.target.y, p.target.z}};
+}
+
+Driver::PictureStats Driver::pictureStats() {
+    PictureStats out;
+    if (app_.context_ == nullptr || !app_.finalTexture_ || app_.finalWidth_ == 0) {
+        return out;
+    }
+    auto image = gpu::readTexture8(*app_.context_, app_.finalTexture_, app_.finalWidth_, app_.finalHeight_, true);
+    if (!image) {
+        return out;
+    }
+    std::uint64_t h = 1469598103934665603ull;
+    double sum = 0.0;
+    const std::size_t n = static_cast<std::size_t>(image->width) * image->height;
+    for (std::size_t i = 0; i < n; ++i) {
+        const std::uint8_t* px = image->rgba.data() + i * 4;
+        sum += (px[0] + px[1] + px[2]) / (3.0 * 255.0);
+        if (i % 7 == 0) {
+            h = (h ^ px[0] ^ (static_cast<std::uint64_t>(px[1]) << 8) ^ (static_cast<std::uint64_t>(px[2]) << 16)) *
+                1099511628211ull;
+        }
+    }
+    out.ok = true;
+    out.mean = n > 0 ? sum / static_cast<double>(n) : 0.0;
+    out.hash = h;
+    out.width = image->width;
+    out.height = image->height;
+    return out;
 }
 
 StepResult Driver::typeText(const std::string& text) {

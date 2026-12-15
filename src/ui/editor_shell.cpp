@@ -286,6 +286,7 @@ CanvasRect drawCanvasWindow(std::uint64_t texture, std::uint32_t centreNode,
         // What decides whether a mouse event is the scene's. Asked here, while the canvas is the
         // current window, so that a panel, a popup or a menu over the canvas answers false.
         rect.hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
+        rect.focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows);
         if (overlay) {
             overlay(rect, frame);
         }

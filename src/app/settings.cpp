@@ -62,6 +62,7 @@ json AppSettings::toJson() const {
                           {"liveAntialias", liveAntialias ? "fxaa" : "off"},
                           {"appearance", appearanceThemeName(appearance)},
                           {"renderFramePreview", renderFramePreview},
+                          {"viewportCleanView", viewportCleanView},
                           {"suspendViewportDuringRender", suspendViewportDuringRender}};
     doc["outputPreview"] = json{
         {"mode", ui::previewViewModeName(preview.mode)},
@@ -178,6 +179,7 @@ Result<AppSettings> AppSettings::fromJson(const json& doc) {
             out.liveAntialias = name == "fxaa";
         }
         out.renderFramePreview = general->value("renderFramePreview", out.renderFramePreview);
+        out.viewportCleanView = general->value("viewportCleanView", out.viewportCleanView);
         out.suspendViewportDuringRender =
             general->value("suspendViewportDuringRender", out.suspendViewportDuringRender);
         if (const auto appearance = general->find("appearance"); appearance != general->end()) {

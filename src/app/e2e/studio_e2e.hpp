@@ -24,6 +24,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <deque>
@@ -160,6 +161,12 @@ public:
     StepResult moveTo(float x, float y);
     StepResult type(const Query& q, const std::string& text, bool replace);
     StepResult typeText(const std::string& text); // into whatever has keyboard focus
+    // A key held down for `frames` frames, then released (a fly key; Studio sees a press, the frames, a release).
+    StepResult holdKey(const std::string& chord, int frames);
+    // The wheel (or a two-finger scroll) over (x, y): `notches` positive scrolls up (zooms in over the viewport).
+    StepResult scroll(float x, float y, float notches, int events = 4);
+    // A drag with the right button, as a person looks around.
+    StepResult dragRight(float x0, float y0, float x1, float y1, int steps = 8);
     StepResult key(const std::string& chord);
     StepResult drag(float x0, float y0, float x1, float y1, int steps = 8);
     StepResult wait(int frames);
@@ -195,6 +202,55 @@ public:
     [[nodiscard]] const std::filesystem::path& outDir() const { return outDir_; }
     [[nodiscard]] float windowWidth() const;
     [[nodiscard]] float windowHeight() const;
+    // The viewport's eye and target now (the editor viewpoint, or the film's camera when it shows that).
+    struct Pose {
+        std::array<float, 3> eye{};
+        std::array<float, 3> target{};
+    };
+    [[nodiscard]] Pose viewportPose() const;
+    // A scene node's bounding sphere (world space); ok is false for an unknown node.
+    struct Sphere {
+        bool ok = false;
+        std::array<float, 3> centre{};
+        float radius = 0.0f;
+    };
+    [[nodiscard]] Sphere nodeSphere(const std::string& name);
+    // Where the node's centre is on screen (window points), if it is in front of the camera and inside the canvas.
+    [[nodiscard]] std::optional<std::array<float, 2>> screenPointOf(const std::string& name);
+    // Sets a project parameter's base value the way a scripted edit would (a test arranging a project, not under test), and
+    // starts or stops the transport.
+    bool setProjectParam(const std::string& path, float value);
+    void setPlaying(bool play);
+    // An authored camera's pose and lens (what looking through it must show), by its outline name.
+    struct RigPose {
+        bool ok = false;
+        std::array<float, 3> eye{};
+        std::array<float, 3> target{};
+        float fovDegrees = 0.0f;
+    };
+    [[nodiscard]] RigPose rigPose(const std::string& name);
+    // What the viewport looks through: "editor", "film" or "through:<name>"; and the lens the picture is drawn with.
+    [[nodiscard]] std::string viewportMode();
+    [[nodiscard]] float viewportFovDegrees();
+    // Pixels that differ between two captures inside the canvas (the toolbar's own line and the tip excluded). -1 when a
+    // capture cannot be read.
+    [[nodiscard]] long canvasPixelsChanged(const std::filesystem::path& a, const std::filesystem::path& b);
+    [[nodiscard]] bool cleanViewOn() const;
+    void setCleanView(bool on);
+    // Arranging a viewport state a test starts from: "editor" (the free viewpoint) or "film" (the project's own camera).
+    void setViewportMode(const std::string& mode);
+    // What Studio does when a project has just been opened (selection, histories, the view choice's reset).
+    void projectJustOpened();
+    // The canvas's centre, window points (the viewport's own rectangle).
+    [[nodiscard]] std::array<float, 2> canvasCentre() const;
+    // What the canvas picture shows: mean brightness 0..1 and a hash of its pixels, read back from the world render.
+    struct PictureStats {
+        bool ok = false;
+        double mean = 0.0;
+        std::uint64_t hash = 0;
+        std::uint32_t width = 0, height = 0;
+    };
+    [[nodiscard]] PictureStats pictureStats();
     // Log lines (warn and error) since the test began.
     [[nodiscard]] const std::vector<std::string>& logLines() const { return testLog_; }
 
@@ -216,7 +272,7 @@ public:
 
 private:
     struct Input {
-        enum class Kind : std::uint8_t { Move, Down, Up, Key, Text, Wait } kind = Kind::Wait;
+        enum class Kind : std::uint8_t { Move, Down, Up, Key, Text, Wait, Wheel } kind = Kind::Wait;
         float x = 0, y = 0;
         int button = 0;
         int clicks = 1;

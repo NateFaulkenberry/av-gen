@@ -346,7 +346,7 @@ void drawViewportOverlay(const WorldEditor& editor, const scene::Camera& camera,
 
     // ---- what is selected ----
     for (const EditorVisuals::SelectedBox& selected : visuals.selectionBoxes) {
-        painter.box(selected.bounds, kSelection, 1.6f);
+        painter.box(selected.bounds, kSelection, 2.6f);
         // The name goes at the top of the box, not the centre: the centre is inside the object and
         // this is the one label that must stay legible over anything.
         char text[160];
