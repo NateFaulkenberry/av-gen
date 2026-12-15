@@ -53,7 +53,12 @@ StepResult pickFramableRow(Driver& d) {
         if (seen[l] != 1) {
             continue;
         }
-        const Driver::Sphere s = d.nodeSphere(nodeOfRow(l));
+        const std::string node = nodeOfRow(l);
+        // Not a text label: a click at its centre can fall between two letters, which are all that can be picked.
+        if (node.size() > 5 && node.compare(node.size() - 5, 5, "Label") == 0) {
+            continue;
+        }
+        const Driver::Sphere s = d.nodeSphere(node);
         if (!s.ok || s.radius < 0.05f) {
             continue;
         }

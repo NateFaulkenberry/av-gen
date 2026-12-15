@@ -188,6 +188,9 @@ void InspectWorkspace::buildLayout(ImGuiID dockspace) {
         group->SelectedTabId = ImHashStr(kAssetsWindow);
     }
     ImGui::DockBuilderFinish(dockspace);
+    // Docking brings the tab docked last (or none) to the front, so Assets is also focused by name for the first
+    // frames after the layout is built.
+    assetsFrontFrames_ = 4;
 }
 
 void InspectWorkspace::syncOutlineSelection() {
@@ -251,8 +254,11 @@ void InspectWorkspace::draw(ImGuiID dockspace, bool rebuildLayout) {
         drawInspector();
     }
     ImGui::End();
-    if (bottomWanted_ == Bottom::Assets) {
+    if (bottomWanted_ == Bottom::Assets || (assetsFrontFrames_ > 0 && bottomWanted_ != Bottom::Stems)) {
         ImGui::SetNextWindowFocus();
+    }
+    if (assetsFrontFrames_ > 0) {
+        --assetsFrontFrames_;
     }
     if (beginRegion(kAssetsWindow, &shown)) {
         v.assets = shown;
@@ -340,8 +346,11 @@ bool InspectWorkspace::drawViewportOverlay(const CanvasRect& image) {
     if (host.notesToolbar) {
         host.notesToolbar();
     }
-    ImGui::SameLine();
-    bool* clean = host.cleanView ? host.cleanView() : nullptr;
+    // The clean view and the movement keys are Inspect's (the Edit workspace borrows this toolbar).
+    bool* clean = (host.cleanView && !hostedInEdit) ? host.cleanView() : nullptr;
+    if (!hostedInEdit) {
+        ImGui::SameLine();
+    }
     if (clean != nullptr) {
         ImGui::PushStyleColor(ImGuiCol_Button, *clean ? palette().selected : palette().raised);
         if (ImGui::Button("Clean  H")) {
@@ -350,13 +359,13 @@ bool InspectWorkspace::drawViewportOverlay(const CanvasRect& image) {
         ImGui::PopStyleColor();
         ImGui::SameLine();
     }
-    if (ImGui::Button("Keys")) {
+    if (!hostedInEdit && ImGui::Button("Keys")) {
         tipShown_ = !tipShown_;
     }
     ImGui::PopStyleColor();
     // The movement keys, one line along the bottom edge; the x puts it away (the Keys button brings it back).
     bool onTip = false;
-    if (tipShown_) {
+    if (tipShown_ && !hostedInEdit) {
         const char* text = "Arrows move  \xc2\xb7  Q/E down/up  \xc2\xb7  Shift/Alt speed  \xc2\xb7  Right-drag look  \xc2\xb7  Scroll zoom  \xc2\xb7  F frame  \xc2\xb7  H clean";
         const ImVec2 size = ImGui::CalcTextSize(text);
         const float pad = 6.0f;
