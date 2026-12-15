@@ -132,4 +132,88 @@ CameraPose frameSphere(const CameraPose& pose, glm::vec3 center, float radius,
     return out;
 }
 
+CameraPose applyFly(const CameraPose& pose, std::uint8_t keys, float speed, float dt, bool boost, bool slow,
+                    const FlySettings& settings, glm::vec3 up) {
+    CameraPose out = pose;
+    up = safeNormalize(up, glm::vec3(0.0f, 1.0f, 0.0f));
+    const float forwardAxis = ((keys & kFlyForward) != 0 ? 1.0f : 0.0f) - ((keys & kFlyBack) != 0 ? 1.0f : 0.0f);
+    const float rightAxis = ((keys & kFlyRight) != 0 ? 1.0f : 0.0f) - ((keys & kFlyLeft) != 0 ? 1.0f : 0.0f);
+    const float upAxis = ((keys & kFlyUp) != 0 ? 1.0f : 0.0f) - ((keys & kFlyDown) != 0 ? 1.0f : 0.0f);
+    if (forwardAxis == 0.0f && rightAxis == 0.0f && upAxis == 0.0f) {
+        return out;
+    }
+    const glm::vec3 forward = safeNormalize(pose.target - pose.eye, glm::vec3(0.0f, 0.0f, -1.0f));
+    glm::vec3 right;
+    glm::vec3 viewUp;
+    basis(forward, up, right, viewUp);
+    glm::vec3 move = forward * forwardAxis + right * rightAxis + up * upAxis;
+    const float length = glm::length(move);
+    if (length < 1e-6f) {
+        return out;
+    }
+    float rate = std::clamp(speed, settings.minSpeed, settings.maxSpeed);
+    if (boost) {
+        rate *= settings.boost;
+    }
+    if (slow) {
+        rate *= settings.slow;
+    }
+    move *= rate * std::max(dt, 0.0f) / length;
+    out.eye += move;
+    out.target += move;
+    return out;
+}
+
+float defaultFlySpeed(float sceneRadius) {
+    return std::clamp(sceneRadius * 0.1f, 1.0f, 60.0f);
+}
+
+float easeInOut(float t) {
+    t = std::clamp(t, 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+void CameraGlide::start(const CameraPose& a, const CameraPose& b, float seconds) {
+    from = a;
+    to = b;
+    duration = std::max(seconds, 1e-3f);
+    elapsed = 0.0f;
+    active = true;
+}
+
+CameraPose CameraGlide::advance(float dt) {
+    if (!active) {
+        return to;
+    }
+    elapsed += std::max(dt, 0.0f);
+    const float t = std::min(elapsed / duration, 1.0f);
+    if (t >= 1.0f) {
+        active = false;
+        return to;
+    }
+    const float k = easeInOut(t);
+    CameraPose out;
+    out.eye = glm::mix(from.eye, to.eye, k);
+    out.target = glm::mix(from.target, to.target, k);
+    return out;
+}
+
+FramedView viewOfSphere(const CameraPose& pose, glm::vec3 centre, float radius, float verticalFovRadians) {
+    FramedView out;
+    const glm::vec3 forward = safeNormalize(pose.target - pose.eye, glm::vec3(0.0f, 0.0f, -1.0f));
+    glm::vec3 right;
+    glm::vec3 viewUp;
+    basis(forward, glm::vec3(0.0f, 1.0f, 0.0f), right, viewUp);
+    const glm::vec3 rel = centre - pose.eye;
+    const float depth = glm::dot(rel, forward);
+    if (depth <= 1e-4f) {
+        out.behind = true;
+        return out;
+    }
+    const float halfHeight = depth * std::tan(std::clamp(verticalFovRadians, 0.05f, 3.0f) * 0.5f);
+    out.ndc = glm::vec2(glm::dot(rel, right) / halfHeight, glm::dot(rel, viewUp) / halfHeight);
+    out.heightShare = radius / halfHeight;
+    return out;
+}
+
 } // namespace avgen::app
