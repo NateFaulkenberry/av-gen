@@ -43,7 +43,23 @@ class ImageCache;
 namespace avgen::ui::workspace {
 
 // What the notes need from Studio. All Studio-owned; the engine is reached only through the session client.
+// Inspect's 3D notes: what is under a point of the picture.
+struct SceneHit {
+    std::array<double, 3> world{};
+    std::string node; // the object under the point, or empty
+};
+
 struct NotesHost {
+    // Only the Inspect viewport answers these (null elsewhere: a note there is a 2D mark on the picture).
+    // What is under (u, v), 0..1 of the picture: the world point and the object.
+    std::function<bool()> sceneMode; // true while the viewport shown is Inspect's
+    std::function<std::optional<SceneHit>(double u, double v)> sceneAt;
+    // Where a world point is on the picture, 0..1; nothing when it is behind the camera or outside the picture.
+    std::function<std::optional<std::array<double, 2>>(const std::array<double, 3>& world)> sceneProject;
+    // Bring a scene note's place into view (the camera glides to it).
+    std::function<void(const std::array<double, 3>& world, const std::string& node)> frameScene;
+    // Clean view: the marks over the picture are not drawn.
+    std::function<bool()> hideMarks;
     std::function<bool(const std::string& node)> nodeExists; // null: every node exists
     std::function<void(const std::string& node)> openInInspect; // select it, reveal it, show Inspect (D1's openNote)
     std::function<void(double seconds)> seekTo;                // move the transport
@@ -73,6 +89,8 @@ public:
     // ---- the viewport ----------------------------------------------------------------------------------------------
     [[nodiscard]] bool toolActive() const { return viewportTool_.active; }
     void setToolActive(bool on) { viewportTool_.active = on; }
+    // How many marks the viewport drew last frame (the E2E suite asks; the clean view draws none).
+    [[nodiscard]] int marksDrawn() const { return marksDrawn_; }
     // The toolbar's Note button (inside the viewport's overlay, on the toolbar's line).
     void drawToolbar();
     // The pins over the viewport picture, the tool (N toggles it) and the field. True while the pointer is on a note or
@@ -171,6 +189,8 @@ private:
     NoteTool paneTool_;       // the viewer's gesture: always on (ADR-2650)
     char paneOwner_ = 0;      // the viewer pane ('A' or 'B') a gesture started on; 0: none
     InlineComposer composer_;
+    int marksDrawn_ = 0;
+    std::vector<Note> sceneMarks_; // this frame's scene notes, placed on the picture
     std::optional<Field> field_;
     std::vector<LateSnap> lateSnaps_;
     std::string viewportPickFor_; // the added note the viewport's pick answers for; "" for none

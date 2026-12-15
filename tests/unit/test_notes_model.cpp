@@ -475,3 +475,39 @@ TEST_CASE("A revision that did not finish gives its notes back", "[ui][notes][cr
     // ...and that is what a reopen reads too.
     CHECK(app::readJournal(app::journalPath(folder))->notes.front().status == "open");
 }
+
+TEST_CASE("A scene note keeps its world anchor through the journal and tells the agent where it is", "[notes][inspect]") {
+    using namespace avgen::ui::workspace;
+    NotesModel model;
+    NoteDraft d;
+    d.kind = "pin";
+    d.source = "scene";
+    d.text = "move this left";
+    d.node = "Boat";
+    d.world = std::array<double, 3>{1.5, -2.0, 30.25};
+    d.x = 0.4;
+    d.y = 0.6;
+    const auto record = model.add(d, "s1", "", "2026-12-15T00:00:00Z");
+    REQUIRE(record.has_value());
+    REQUIRE(record->at("anchor").contains("world"));
+    // The journal's record is the whole of it: a reopen folds it back to the same place.
+    const auto back = avgen::app::parseNote(*record);
+    REQUIRE(back.has_value());
+    REQUIRE(back->world.has_value());
+    CHECK((*back->world)[0] == 1.5);
+    CHECK((*back->world)[1] == -2.0);
+    CHECK((*back->world)[2] == 30.25);
+    CHECK(back->node == "Boat");
+    // A note with no world has none after the round trip either.
+    NoteDraft plain;
+    plain.text = "x";
+    const auto plainRecord = model.add(plain, "s1", "", "2026-12-15T00:00:00Z");
+    REQUIRE(plainRecord.has_value());
+    CHECK_FALSE(plainRecord->at("anchor").contains("world"));
+    CHECK_FALSE(avgen::app::parseNote(*plainRecord)->world.has_value());
+    // The revision briefing says where in the scene, not "a spot on the screen".
+    const std::string briefing = revisionBriefing({model.find(back->id)}, BriefingFacts{});
+    CHECK(briefing.find("world position (1.50, -2.00, 30.25)") != std::string::npos);
+    CHECK(briefing.find("not tied to any camera") != std::string::npos);
+    CHECK(whereLabel(*model.find(back->id)) == "scene");
+}

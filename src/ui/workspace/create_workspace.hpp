@@ -38,12 +38,14 @@
 #include "ui/edit/pointer_editor.hpp"
 #include <imgui.h>
 
+#include <array>
 #include <chrono>
 #include <deque>
 #include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -84,6 +86,13 @@ public:
     // C1 (ADR-2281): the change-set card's node rows. `nodeExists` asks the live scene (rows for a node that is gone read
     // as removed); `revealNode` selects the node in the store's one selection and switches to Inspect.
     std::function<bool(const std::string& node)> nodeExists;
+    // Inspect's 3D notes (set by the application): whether Inspect's viewport is showing, what is under a point of it,
+    // where a world point is on it, how to bring a place into view, and whether the clean view hides marks.
+    std::function<bool()> sceneMode;
+    std::function<std::optional<SceneHit>(double u, double v)> sceneAt;
+    std::function<std::optional<std::array<double, 2>>(const std::array<double, 3>& world)> sceneProject;
+    std::function<void(const std::array<double, 3>& world, const std::string& node)> frameScene;
+    std::function<bool()> hideMarks;
     std::function<void(const std::string& node)> revealNode;
     // E-13: a change row's Edit button. `nodeIndex` is a node's place in the scene document's node list (the pointer
     // table works in indexes); `openInEdit` opens Edit on the editor the table names.

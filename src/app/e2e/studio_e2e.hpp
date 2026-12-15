@@ -237,6 +237,17 @@ public:
     [[nodiscard]] long canvasPixelsChanged(const std::filesystem::path& a, const std::filesystem::path& b);
     [[nodiscard]] bool cleanViewOn() const;
     void setCleanView(bool on);
+    // Inspect's 3D notes: the newest live note's world anchor, and where a world point is on the screen now.
+    struct SceneNote {
+        bool ok = false;
+        std::string id;
+        std::string node;
+        std::array<double, 3> world{};
+        int live = 0;
+    };
+    [[nodiscard]] SceneNote newestSceneNote();
+    [[nodiscard]] std::optional<std::array<float, 2>> screenPointOfWorld(const std::array<double, 3>& world);
+    [[nodiscard]] int noteMarksDrawn();
     // Arranging a viewport state a test starts from: "editor" (the free viewpoint) or "film" (the project's own camera).
     void setViewportMode(const std::string& mode);
     // What Studio does when a project has just been opened (selection, histories, the view choice's reset).

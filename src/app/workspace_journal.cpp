@@ -328,6 +328,9 @@ nlohmann::json noteRecord(const JournalNote& n) {
             a["y2"] = n.y2;
         }
     }
+    if (n.world) {
+        a["world"] = nlohmann::json::array({(*n.world)[0], (*n.world)[1], (*n.world)[2]});
+    }
     if (n.time) {
         a["time"] = *n.time;
     }
@@ -383,6 +386,10 @@ std::optional<JournalNote> parseNote(const nlohmann::json& j) {
         n.y = numberOr(*a, "y");
         n.x2 = numberOr(*a, "x2");
         n.y2 = numberOr(*a, "y2");
+        if (const auto w = a->find("world"); w != a->end() && w->is_array() && w->size() == 3 && (*w)[0].is_number() &&
+                                             (*w)[1].is_number() && (*w)[2].is_number()) {
+            n.world = std::array<double, 3>{(*w)[0].get<double>(), (*w)[1].get<double>(), (*w)[2].get<double>()};
+        }
         n.time = numberOpt(*a, "time");
         n.timeEnd = numberOpt(*a, "timeEnd");
         if (const auto o = a->find("output"); o != a->end() && o->is_object()) {

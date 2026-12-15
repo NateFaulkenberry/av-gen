@@ -403,26 +403,72 @@ bool NotesController::drawViewport(const CanvasRect& image) {
     o.selectedId = selected_;
     o.nodeExists = host.nodeExists;
     o.interactive = !viewportTool_.dragging();
+    const bool scene = host.sceneMode && host.sceneMode() && host.sceneAt;
+    const bool hidden = host.hideMarks && host.hideMarks();
     std::vector<const Note*> mine;
+    // Scene notes are drawn where their world point is on the picture now: a copy of the note placed there.
+    sceneMarks_.clear();
+    sceneMarks_.reserve(model->notes().all().size());
     for (const Note* n : shown()) {
-        if (onViewport(*n)) {
+        if (!onViewport(*n)) {
+            continue;
+        }
+        if (!n->world) {
             mine.push_back(n);
+            continue;
+        }
+        if (!scene || !host.sceneProject) {
+            continue; // a scene note shows in Inspect only
+        }
+        if (const auto at = host.sceneProject(*n->world)) {
+            Note m = *n;
+            m.kind = "pin";
+            m.x = (*at)[0];
+            m.y = (*at)[1];
+            m.time.reset();
+            m.timeEnd.reset();
+            sceneMarks_.push_back(std::move(m));
         }
     }
+    for (const Note& m : sceneMarks_) {
+        mine.push_back(&m);
+    }
+    if (hidden) {
+        mine.clear();
+    }
+    marksDrawn_ = static_cast<int>(mine.size());
     const NotesOverlayResult r = drawNotesOverlay(ImGui::GetWindowDrawList(), image, mine, model->notes(), o);
     if (field_ && field_->surface == Surface::Viewport && !field_->script && !composer_.editing()) {
         drawDraftMark(ImGui::GetWindowDrawList(), image, composer_.draft());
     }
     if (!r.clicked.empty() && !viewportTool_.dragging()) {
         selected_ = r.clicked;
+        if (const Note* n = model->notes().find(r.clicked); n != nullptr && n->world && host.frameScene) {
+            host.frameScene(*n->world, n->node); // a click on a scene note's pin brings its place into view
+        }
         if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
             if (const Note* n = model->notes().find(r.clicked)) {
                 beginEdit(*n, Surface::Viewport);
             }
         }
     }
-    const bool tooling = !ImGui::IsAnyItemHovered() && image.hovered && r.hovered.empty();
-    if (auto draft = viewportTool_.update(image, tooling, "viewport", t)) {
+    const bool tooling = !ImGui::IsAnyItemHovered() && image.hovered && r.hovered.empty() && !hidden;
+    if (auto draft = viewportTool_.update(image, tooling, scene ? "scene" : "viewport", t)) {
+        if (scene) {
+            // Inspect: the note marks a place in the scene, not a spot on this picture. A box marks its centre.
+            const double u = draft->kind == "region" ? (draft->x + draft->x2) * 0.5 : draft->x;
+            const double v = draft->kind == "region" ? (draft->y + draft->y2) * 0.5 : draft->y;
+            if (const auto hit = host.sceneAt(u, v)) {
+                draft->kind = "pin";
+                draft->x = u;
+                draft->y = v;
+                draft->world = hit->world;
+                draft->node = hit->node;
+                draft->time.reset(); // a place stays; it is not a moment of the film
+            } else {
+                draft->source = "viewport";
+            }
+        }
         beginField(std::move(*draft), Surface::Viewport);
     }
     bool onField = false;
@@ -627,6 +673,9 @@ void NotesController::drawRow(const Note& n, float width) {
     // A click on the row (not on a button) selects it.
     if (ImGui::IsMouseHoveringRect(a, b) && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered()) {
         selected_ = n.id;
+        if (n.world && host.frameScene) { // a scene note: the click brings its place into view
+            host.frameScene(*n.world, n.node);
+        }
         if (n.outputFrame && host.seekClip) { // a clip note: the click puts the playhead on its frame (ADR-2730)
             host.seekClip(n.outputJob, static_cast<std::uint64_t>(std::max<std::int64_t>(0, *n.outputFrame)));
         }

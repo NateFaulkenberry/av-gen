@@ -143,6 +143,7 @@ std::optional<nlohmann::json> NotesModel::add(const NoteDraft& d, std::string_vi
     n.outputCurrent = d.outputCurrent;
     n.outputFrame = d.outputFrame;
     n.outputClipTime = d.outputClipTime;
+    n.world = d.world;
     n.x = clamp01(d.x);
     n.y = clamp01(d.y);
     n.x2 = clamp01(d.x2);
@@ -283,7 +284,7 @@ std::string whereLabel(const Note& n) {
         const std::string name = std::filesystem::path(n.outputFile).filename().string();
         return name.empty() ? n.outputJob : name;
     }
-    return "viewport";
+    return n.world ? "scene" : "viewport";
 }
 
 bool visibleAt(const Note& n, double time, double window) {
@@ -396,7 +397,10 @@ std::string revisionBriefing(const std::vector<const Note*>& notes, const Briefi
         if (const std::string m = momentLabel(*n); !m.empty()) {
             line += " | at " + m;
         }
-        if (n->kind == "pin") {
+        if (n->world) {
+            line += fmt::format(" | at world position ({:.2f}, {:.2f}, {:.2f}) in the scene", (*n->world)[0],
+                                (*n->world)[1], (*n->world)[2]);
+        } else if (n->kind == "pin") {
             line += fmt::format(" | pin ({:.2f}, {:.2f})", n->x, n->y);
         } else if (n->kind == "region") {
             line += fmt::format(" | region x {:.2f}-{:.2f}, y {:.2f}-{:.2f}", n->x, n->x2, n->y, n->y2);
@@ -409,6 +413,8 @@ std::string revisionBriefing(const std::vector<const Note*>& notes, const Briefi
             if (n->outputCurrent && !*n->outputCurrent) {
                 line += ", made from an earlier state of the scene";
             }
+        } else if (n->world) {
+            line += " | a place in the scene, marked in Inspect (not tied to any camera)";
         } else {
             line += " | on the editor viewport (its camera may differ from the shot's)";
         }

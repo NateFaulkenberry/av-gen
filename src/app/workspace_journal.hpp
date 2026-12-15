@@ -53,6 +53,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -166,6 +167,9 @@ struct JournalNote {
     // (`time` stays the project moment, as for any result). It shows only while the playhead is on that frame.
     std::optional<std::int64_t> outputFrame;
     std::optional<double> outputClipTime;
+    // A note on the 3D scene (Inspect): the world point it marks. `node` (when set) is the object it was made on, and
+    // `x`, `y` are where it was on the screen when made. It shows while the point is in view.
+    std::optional<std::array<double, 3>> world;
     double x = 0.0, y = 0.0, x2 = 0.0, y2 = 0.0;
     std::optional<double> time;
     std::optional<double> timeEnd;

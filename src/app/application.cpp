@@ -1826,6 +1826,13 @@ void Application::initStudioShell() {
         }
         return std::nullopt;
     };
+    create_->sceneMode = [this] {
+        return store_ != nullptr && store_->workspace.current == ui::shell::WorkspaceId::Inspect;
+    };
+    create_->hideMarks = [this] { return panel_ != nullptr && panel_->editor.cleanView; };
+    create_->sceneAt = [this](double u, double v) { return sceneHitAt(u, v); };
+    create_->sceneProject = [this](const std::array<double, 3>& w) { return sceneProject(w); };
+    create_->frameScene = [this](const std::array<double, 3>& w, const std::string& node) { frameScenePlace(w, node); };
     create_->openInEdit = [this](const ui::edit::EditorTarget& target) { openInEdit(target); };
     create_->revealNode = [this](const std::string& node) {
         if (inspect_ != nullptr) {
@@ -6603,6 +6610,98 @@ void Application::serviceViewportMotion() {
     if (viewportGlide_.active) {
         setViewportPose(viewportGlide_.advance(dt));
     }
+}
+
+std::optional<std::array<double, 2>> Application::sceneProject(const std::array<double, 3>& world) const {
+    if (engine_ == nullptr || renderHeight_ == 0) {
+        return std::nullopt;
+    }
+    const scene::Camera& cam = engine_->scene().camera;
+    const float aspect = static_cast<float>(renderWidth_) / static_cast<float>(renderHeight_);
+    const glm::vec4 clip = cam.projection(aspect) * cam.view() *
+                           glm::vec4(static_cast<float>(world[0]), static_cast<float>(world[1]), static_cast<float>(world[2]), 1.0f);
+    if (clip.w <= 1e-4f) {
+        return std::nullopt;
+    }
+    const float x = clip.x / clip.w;
+    const float y = clip.y / clip.w;
+    if (std::abs(x) > 1.0f || std::abs(y) > 1.0f) {
+        return std::nullopt;
+    }
+    return std::array<double, 2>{static_cast<double>(x * 0.5f + 0.5f), static_cast<double>(0.5f - y * 0.5f)};
+}
+
+std::optional<ui::workspace::SceneHit> Application::sceneHitAt(double u, double v) {
+    if (engine_ == nullptr || engine_->composition() == nullptr || renderHeight_ == 0) {
+        return std::nullopt;
+    }
+    const scene::Camera& cam = engine_->scene().camera;
+    const float aspect = static_cast<float>(renderWidth_) / static_cast<float>(renderHeight_);
+    const glm::mat4 inv = glm::inverse(cam.projection(aspect) * cam.view());
+    const float nx = static_cast<float>(u) * 2.0f - 1.0f;
+    const float ny = 1.0f - static_cast<float>(v) * 2.0f;
+    const auto unproject = [&](float z) {
+        const glm::vec4 p = inv * glm::vec4(nx, ny, z, 1.0f);
+        return glm::vec3(p) / p.w;
+    };
+    const glm::vec3 origin = unproject(0.0f);
+    const glm::vec3 dir = glm::normalize(unproject(1.0f) - origin);
+    scene::Composition& comp = *engine_->composition();
+    const float world = sceneRadius();
+    ui::workspace::SceneHit hit;
+    float bestRadius = 0.0f;
+    bool found = false;
+    for (const auto& n : comp.nodes()) {
+        if (!n) {
+            continue;
+        }
+        const scene::WorldBounds b = comp.nodeBounds(n->name);
+        if (!b.valid) {
+            continue;
+        }
+        const float r = b.radius();
+        if (r <= 0.0f || r > world * 0.6f) {
+            continue; // the ground and the sky's stand-ins are under every point
+        }
+        const glm::vec3 oc = origin - b.centre();
+        const float bq = glm::dot(oc, dir);
+        const float disc = bq * bq - (glm::dot(oc, oc) - r * r);
+        if (disc < 0.0f) {
+            continue;
+        }
+        const float t = std::max(-bq - std::sqrt(disc), 0.0f);
+        if (!found || r < bestRadius) {
+            const glm::vec3 p = origin + dir * t;
+            hit.world = {p.x, p.y, p.z};
+            hit.node = n->name;
+            bestRadius = r;
+            found = true;
+        }
+    }
+    if (!found) {
+        // Nothing under the point: the place on that line the viewpoint is looking at.
+        const CameraPose pose = viewportPose();
+        const float dist = std::clamp(glm::length(pose.target - pose.eye), 1.0f, 200.0f);
+        const glm::vec3 p = origin + dir * dist;
+        hit.world = {p.x, p.y, p.z};
+    }
+    return hit;
+}
+
+void Application::frameScenePlace(const std::array<double, 3>& world, const std::string& node) {
+    if (engine_ == nullptr || engine_->composition() == nullptr) {
+        return;
+    }
+    glm::vec3 centre(static_cast<float>(world[0]), static_cast<float>(world[1]), static_cast<float>(world[2]));
+    float radius = 1.0f;
+    if (!node.empty()) {
+        const scene::WorldBounds b = engine_->composition()->nodeBounds(node);
+        if (b.valid) {
+            centre = b.centre();
+            radius = b.radius();
+        }
+    }
+    glideViewportTo(frameSphere(viewportPose(), centre, std::max(radius, 0.5f), engine_->scene().camera.effectiveFovY()));
 }
 
 void Application::frameSelectionNow(bool all) {
