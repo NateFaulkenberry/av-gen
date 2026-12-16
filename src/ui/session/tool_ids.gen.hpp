@@ -22,6 +22,9 @@ inline constexpr ToolId project_list{.name = "project.list", .domain = "project"
 inline constexpr ToolId project_create{.name = "project.create", .domain = "project", .execClass = ExecClass::Session, .mutatesSession = true, .destructive = true, .hasOutputSchema = true, .since = 3, .liveShow = LiveTier::Never, .liveShowWhy = "a project call replaces or rewrites the show's project"};
 inline constexpr ToolId project_save{.name = "project.save", .domain = "project", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 3, .liveShow = LiveTier::Never, .liveShowWhy = "a project call replaces or rewrites the show's project"};
 inline constexpr ToolId project_save_as{.name = "project.save_as", .domain = "project", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 3, .liveShow = LiveTier::Never, .liveShowWhy = "a project call replaces or rewrites the show's project"};
+inline constexpr ToolId project_localize_assets{.name = "project.localize_assets", .domain = "project", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the project points at"};
+inline constexpr ToolId project_list_fixes{.name = "project.list_fixes", .domain = "project", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
+inline constexpr ToolId project_apply_fix{.name = "project.apply_fix", .domain = "project", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes the project"};
 inline constexpr ToolId project_open{.name = "project.open", .domain = "project", .execClass = ExecClass::Session, .mutatesSession = true, .destructive = true, .hasOutputSchema = true, .since = 3, .liveShow = LiveTier::Never, .liveShowWhy = "a project call replaces or rewrites the show's project"};
 inline constexpr ToolId project_close{.name = "project.close", .domain = "project", .execClass = ExecClass::Session, .mutatesSession = true, .destructive = true, .hasOutputSchema = true, .since = 3, .liveShow = LiveTier::Never, .liveShowWhy = "a project call replaces or rewrites the show's project"};
 inline constexpr ToolId world_list_recipes{.name = "world.list_recipes", .domain = "world", .execClass = ExecClass::Read, .readOnly = true, .since = 1};
@@ -108,7 +111,6 @@ inline constexpr ToolId transaction_begin{.name = "transaction.begin", .domain =
 inline constexpr ToolId transaction_commit{.name = "transaction.commit", .domain = "transaction", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 3};
 inline constexpr ToolId transaction_rollback{.name = "transaction.rollback", .domain = "transaction", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 3};
 inline constexpr ToolId transaction_status{.name = "transaction.status", .domain = "transaction", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 3};
-inline constexpr ToolId project_changes{.name = "project.changes", .domain = "project", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 1};
 inline constexpr ToolId project_diff_saved{.name = "project.diff_saved", .domain = "project", .execClass = ExecClass::Read, .readOnly = true, .expensive = true, .hasOutputSchema = true, .since = 1, .liveShow = LiveTier::Never, .liveShowWhy = "it serialises the whole document"};
 inline constexpr ToolId transport_get_policy{.name = "transport.get_policy", .domain = "transport", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 1};
 inline constexpr ToolId transport_set_policy{.name = "transport.set_policy", .domain = "transport", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 1};
@@ -149,7 +151,7 @@ inline constexpr ToolId project_validate{.name = "project.validate", .domain = "
 inline constexpr ToolId project_validate_start{.name = "project.validate_start", .domain = "project", .execClass = ExecClass::Job, .readOnly = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 2, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
 
 // Every tool, in catalogue order.
-inline constexpr std::array<ToolId, 135> kAll{
+inline constexpr std::array<ToolId, 137> kAll{
     capability_list,
     capability_list_tools,
     project_get_state,
@@ -160,6 +162,9 @@ inline constexpr std::array<ToolId, 135> kAll{
     project_create,
     project_save,
     project_save_as,
+    project_localize_assets,
+    project_list_fixes,
+    project_apply_fix,
     project_open,
     project_close,
     world_list_recipes,
@@ -246,7 +251,6 @@ inline constexpr std::array<ToolId, 135> kAll{
     transaction_commit,
     transaction_rollback,
     transaction_status,
-    project_changes,
     project_diff_saved,
     transport_get_policy,
     transport_set_policy,

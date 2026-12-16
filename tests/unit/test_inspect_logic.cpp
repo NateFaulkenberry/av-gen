@@ -149,11 +149,8 @@ TEST_CASE("Node facts, driven-by and probe parse read-only from their tools", "[
 }
 
 TEST_CASE("The asset count is honest about the 200 cap and the project scope", "[ui][inspect][assets]") {
-    CHECK(assetCountLabel(38, 38, 38, AssetScope::All, 200) == "38 of 38");
-    CHECK(assetCountLabel(200, 200, 1842, AssetScope::All, 200) == "200 of 1,842 (refine the search)");
-    CHECK(assetCountLabel(12, 200, 1842, AssetScope::Project, 200) ==
-          "12 in this project, of the first 200 of 1,842 listed (refine the search)");
-    CHECK(assetCountLabel(4, 30, 30, AssetScope::Project, 200) == "4 in this project");
+    CHECK(assetCountLabel(4, 30, 200) == "4 in this project");
+    CHECK(assetCountLabel(200, 200, 200) == "200 in this project (the first 200: refine the search)");
     CHECK(withCommas(1234567) == "1,234,567");
     CHECK(withCommas(999) == "999");
     CHECK(byteSize(12400000) == "11.8 MB");
@@ -171,12 +168,9 @@ TEST_CASE("The asset count is honest about the 200 cap and the project scope", "
                                                   {"path", "/lib/sky.hdr"}}}},
                                                {"totalVisible", 2}});
     REQUIRE(list.rows.size() == 2);
-    CHECK(assetsInScope(list, AssetScope::Project).size() == 1);
-    CHECK(assetsInScope(list, AssetScope::All).size() == 2);
     // The asset-root fields (programme 115) are not in this build: absent, never invented.
     CHECK_FALSE(list.rows[0].scope);
     CHECK_FALSE(list.rows[0].bytes);
-    CHECK_FALSE(list.pagingKnown);
 }
 
 TEST_CASE("Asset detail lines by kind: the import summary, rig joints labelled, and not-in-this-build lines",
@@ -321,9 +315,8 @@ TEST_CASE("Go to's @ and # rows come from find_nodes and asset.search", "[ui][in
 
 TEST_CASE("With a search the count names matches, not the catalogue; a refused asset.get keeps what is known",
           "[ui][inspect][assets]") {
-    CHECK(assetCountLabel(3, 3, 2000, AssetScope::All, 200, true) == "3 match, of 2,000 visible");
-    CHECK(assetCountLabel(200, 200, 2000, AssetScope::All, 200, true) ==
-          "200 match, of 2,000 visible (the first 200: refine the search)");
+    CHECK(assetCountLabel(3, 3, 200, true) == "3 match");
+    CHECK(assetCountLabel(200, 200, 200, true) == "200 match (the first 200: refine the search)");
 
     AssetList list = parseAssetList(json{{"assets",
                                           {{{"id", "/lib/models/m.glb"},

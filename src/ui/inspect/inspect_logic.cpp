@@ -400,21 +400,7 @@ AssetList parseAssetList(const json& result) {
         }
         list.rows.push_back(std::move(row));
     }
-    if (auto total = num<std::size_t>(result, "totalVisible")) {
-        list.totalVisible = total;
-    }
-    list.pagingKnown = result.is_object() && (result.contains("nextOffset") || result.contains("next"));
     return list;
-}
-
-std::vector<const AssetRow*> assetsInScope(const AssetList& list, AssetScope scope) {
-    std::vector<const AssetRow*> out;
-    for (const AssetRow& r : list.rows) {
-        if (scope == AssetScope::All || r.source == "project") {
-            out.push_back(&r);
-        }
-    }
-    return out;
 }
 
 std::string withCommas(std::uint64_t n) {
@@ -444,33 +430,18 @@ std::string byteSize(std::uint64_t bytes) {
     return fmt::format("{:.2f} GB", b / (1024.0 * 1024.0 * 1024.0));
 }
 
-std::string assetCountLabel(std::size_t shown, std::size_t listed, std::optional<std::size_t> total, AssetScope scope,
-                            std::size_t limit, bool searching) {
-    // With a search, `totalVisible` is the whole catalogue, not the matches: say which is which.
+std::string assetCountLabel(std::size_t shown, std::size_t listed, std::size_t limit, bool searching) {
+    const bool capped = listed >= limit;
     if (searching) {
-        const std::string of = total ? fmt::format(", of {} visible", withCommas(*total)) : std::string{};
-        const std::string scoped = scope == AssetScope::Project ? " in this project" : "";
-        if (listed >= limit) {
-            return fmt::format("{} match{}{} (the first {}: refine the search)", withCommas(shown), scoped, of,
-                               withCommas(limit));
-        }
-        return fmt::format("{} match{}{}", withCommas(shown), scoped, of);
-    }
-    const bool capped = listed >= limit && total && *total > listed;
-    if (scope == AssetScope::Project) {
         if (capped) {
-            return fmt::format("{} in this project, of the first {} of {} listed (refine the search)", withCommas(shown),
-                               withCommas(listed), withCommas(*total));
+            return fmt::format("{} match (the first {}: refine the search)", withCommas(shown), withCommas(limit));
         }
-        return fmt::format("{} in this project", withCommas(shown));
+        return fmt::format("{} match", withCommas(shown));
     }
     if (capped) {
-        return fmt::format("{} of {} (refine the search)", withCommas(shown), withCommas(*total));
+        return fmt::format("{} in this project (the first {}: refine the search)", withCommas(shown), withCommas(limit));
     }
-    if (total && *total >= listed) {
-        return fmt::format("{} of {}", withCommas(shown), withCommas(std::max(*total, shown)));
-    }
-    return fmt::format("{} of {}", withCommas(shown), withCommas(listed));
+    return fmt::format("{} in this project", withCommas(shown));
 }
 
 AssetDetail parseAssetDetail(const json& result) {

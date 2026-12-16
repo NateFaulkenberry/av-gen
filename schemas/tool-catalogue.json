@@ -156,6 +156,9 @@
             "description": "Working references outside the project folder (never degrading)",
             "type": "integer"
           },
+          "fixes": {
+            "description": "The repairs on offer, as project.list_fixes lists them"
+          },
           "hasAudio": {
             "description": "The project has audio",
             "type": "boolean"
@@ -678,6 +681,198 @@
     },
     {
       "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "it changes what the project points at",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [
+          "read",
+          "write"
+        ],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Make the project self-contained: copy every file it uses from outside the project folder (the music, its clips, the stems; anything project.refresh_assets lists under external[]) into the project's audio/ folder and point every reference at the copy. The original is never moved or changed. A name the project already has with the same bytes is reused; with different bytes the copy is <stem>-<n><ext>. `files` limits it to those files (absolute, or relative to the project folder); omit it for all. One undoable edit (assets.audio, assets.stems); the project is unsaved afterwards, as after any edit. Environment maps and shader layers are not imported by this call.",
+      "domain": "project",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "files": {
+            "description": "Only these files; omit for every one",
+            "items": {
+              "description": "path",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "project_localize_assets",
+      "name": "project.localize_assets",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "copied": {
+            "description": "The files written into the project",
+            "items": {
+              "description": "path",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "files": {
+            "description": "Each file handled",
+            "items": {
+              "description": "{kind, pointer, from, to, copied}"
+            },
+            "type": "array"
+          },
+          "notImported": {
+            "description": "Files left where they are: this session may not read them",
+            "items": {
+              "description": "path",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "files",
+          "copied",
+          "notImported"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Import the files kept outside the project"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "safe",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "The warnings about this project that AV Gen can repair deterministically, each with the one repair it makes: assets_folder (create the missing assets folder), relink (a missing file that is in the project folder now: point the reference at it) and stem_offset (the stem-set check found one clear lag that lines a stem up with the mix: set its offset). A stem that matches nothing, or matches weakly, is not listed: AV Gen does not guess. Read-only.",
+      "domain": "project",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "mcpName": "project_list_fixes",
+      "name": "project.list_fixes",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "fixes": {
+            "description": "Each repair on offer; warning is the report's line it answers (may be empty)",
+            "items": {
+              "description": "{id, kind, label, warning, target, detail}"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "fixes"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "List the repairs AV Gen can make"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "it changes the project",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [
+          "read",
+          "write"
+        ],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Apply the repairs project.list_fixes offers, by id (omit `ids` for all). Each is one deterministic change and the call is one undoable edit; the project is unsaved afterwards. Nothing else is touched.",
+      "domain": "project",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "ids": {
+            "description": "The repairs to make; omit for every one",
+            "items": {
+              "description": "A fix id from project.list_fixes",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "project_apply_fix",
+      "name": "project.apply_fix",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "applied": {
+            "description": "The repairs made",
+            "items": {
+              "description": "id",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "applied"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Make a repair"
+    },
+    {
+      "annotations": {
         "destructive": true,
         "deterministic": false,
         "executionClass": "session",
@@ -958,8 +1153,8 @@
         "additionalProperties": false,
         "properties": {
           "limit": {
-            "description": "Maximum results (default 100)",
-            "maximum": 200.0,
+            "description": "Maximum results (default 40; at most 200, or 5000 with source project)",
+            "maximum": 5000.0,
             "minimum": 1.0,
             "type": "integer"
           },
@@ -5110,7 +5305,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Copy a stem (one part of the song: drums, bass, ...) into the open project's assets/audio/stems/, record it in assets/manifest.json, and analyse it beside the mix. A stem is analysis only -- never played or mixed -- and publishes its own signals, stem.<key>.* (active, rms, peak, level, onset, onsetStrength, the five bands, centroid, width, onsetLow/Mid/High), which `signals` lists as they are on the bus now; route them with modulation.create. `key` is that identity: lower-case letters, digits and _, unique in the project, and never changed by a relabel. `role` (default other) is the artist's statement of what the stem is, never inferred; role.<role>.* follows the first stem of each role. Importing the same bytes again reuses the project's copy. One undoable edit (assets.stems): a rollback or an undo takes the stem out of the list, and the copied file stays in the project's assets unless a rolled-back transaction made it and nothing names it.",
+      "description": "Copy a stem (one part of the song: drums, bass, ...) into the open project's audio/ folder, record it in assets/manifest.json, and analyse it beside the mix. A stem is analysis only -- never played or mixed -- and publishes its own signals, stem.<key>.* (active, rms, peak, level, onset, onsetStrength, the five bands, centroid, width, onsetLow/Mid/High), which `signals` lists as they are on the bus now; route them with modulation.create. `key` is that identity: lower-case letters, digits and _, unique in the project, and never changed by a relabel. `role` (default other) is the artist's statement of what the stem is, never inferred; role.<role>.* follows the first stem of each role. Importing the same bytes again reuses the project's copy. One undoable edit (assets.stems): a rollback or an undo takes the stem out of the list, and the copied file stays in the project's assets unless a rolled-back transaction made it and nothing names it.",
       "domain": "audio",
       "inputSchema": {
         "additionalProperties": false,

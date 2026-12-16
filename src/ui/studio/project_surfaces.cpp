@@ -757,22 +757,60 @@ void drawOverview(ProjectController& c, StudioStore& store, const AppState& stat
         ImGui::BulletText("%s", f.c_str());
     }
     if (!m.elsewhere.empty()) {
-        heading("Files kept elsewhere");
-        muted("These work. They are listed so you know where they are.");
-        for (const std::string& line : m.elsewhere) {
-            ImGui::BulletText("%s", line.c_str());
+        heading("Outside this project");
+        muted("The project uses these files where they are.");
+        const bool idle = !c.busy() && !c.repairing() && !state.readOnly;
+        const std::string tip = "Copies the file into the project and points the project at the copy. The original stays where it is.";
+        ImGui::BeginDisabled(!idle);
+        if (ImGui::Button("Import all")) {
+            (void)c.importOutside({});
+        }
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip("%s", tip.c_str());
+        }
+        for (const ElsewhereRow& row : m.elsewhere) {
+            ImGui::BulletText("%s", row.text.c_str());
+            if (!row.importable) {
+                continue;
+            }
+            ImGui::SameLine();
+            ImGui::PushID(row.path.c_str());
+            ImGui::BeginDisabled(!idle);
+            if (ImGui::SmallButton("Import")) {
+                (void)c.importOutside({row.path});
+            }
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                ImGui::SetTooltip("%s", tip.c_str());
+            }
+            ImGui::PopID();
         }
     }
     heading("Needs attention");
     if (m.attention.empty()) {
         muted("Nothing needs attention.");
     }
-    for (const std::string& a : m.attention) {
+    for (std::size_t i = 0; i < m.attention.size(); ++i) {
+        const std::string& a = m.attention[i];
         ImGui::PushStyleColor(ImGuiCol_Text, p.warning);
         ImGui::TextUnformatted(kit::icon::kWarning);
         ImGui::PopStyleColor();
         ImGui::SameLine();
         ImGui::TextWrapped("%s", a.c_str());
+        if (i < m.attentionFix.size() && !m.attentionFix[i].id.empty()) {
+            const OverviewFix& fix = m.attentionFix[i];
+            ImGui::PushID(fix.id.c_str());
+            ImGui::BeginDisabled(c.busy() || c.repairing() || state.readOnly);
+            if (ImGui::SmallButton(fix.label.c_str())) {
+                (void)c.applyFix(fix.id);
+            }
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && !fix.detail.empty()) {
+                ImGui::SetTooltip("%s", fix.detail.c_str());
+            }
+            ImGui::PopID();
+        }
     }
     if (c.checkResult().is_object() && !c.failure()) {
         heading("Check");

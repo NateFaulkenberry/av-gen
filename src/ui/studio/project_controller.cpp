@@ -284,6 +284,44 @@ bool ProjectController::refreshAssets() {
     return true;
 }
 
+bool ProjectController::importOutside(std::vector<std::string> files) {
+    json args = json::object();
+    if (!files.empty()) {
+        args["files"] = std::move(files);
+    }
+    return repair(tool::project_localize_assets, std::move(args), "Couldn't import into the project");
+}
+
+bool ProjectController::applyFix(const std::string& id) {
+    return repair(tool::project_apply_fix, json{{"ids", json::array({id})}}, "Couldn't make that repair");
+}
+
+bool ProjectController::repair(const session::ToolId& toolId, json args, const char* failedTitle) {
+    if (repairInFlight_ || runner_.busy() || !store_->session.projectOpen()) {
+        return false;
+    }
+    repairInFlight_ = true;
+    std::weak_ptr<bool> alive = alive_;
+    const std::string title = failedTitle;
+    session::CallSpec spec;
+    spec.onDone = [this, alive, title](const api::CallResult& r) {
+        if (!alive.lock()) {
+            return;
+        }
+        repairInFlight_ = false;
+        assetReport_ = nullptr; // the answer is older than the edit
+        stateKey_ = 0;          // project.get_state is read again
+        if (!r.success) {
+            store_->notify({.severity = Severity::Error,
+                            .title = title + (r.error ? ": " + r.error->message : std::string{}),
+                            .source = "Project"},
+                           Clock::now());
+        }
+    };
+    (void)client_->call(toolId, std::move(args), std::move(spec));
+    return true;
+}
+
 bool ProjectController::locate(const fs::path& from, const fs::path& to) {
     if (!recent_->relocate(from, to)) {
         return false;

@@ -77,6 +77,8 @@ using nlohmann::json;
 
 constexpr std::size_t kDefaultLimit = 40;
 constexpr std::size_t kMaxLimit = 200;
+// asset.list with source=project: the project's own files are never cut at the catalogue's cap.
+constexpr std::size_t kMaxProjectAssets = 5000;
 
 std::size_t limitOf(const json& args) {
     const auto raw = args.value("limit", static_cast<double>(kDefaultLimit));
@@ -752,6 +754,7 @@ json outputSchemaFor(std::string_view name) {
                     {"timelineTracks", schema::integer("Tracks")},
                     {"hasAudio", schema::boolean("The project has audio")},
                     {"revisions", any("{project, scene, savedAt, dirty}")},
+                    {"fixes", any("The repairs on offer, as project.list_fixes lists them")},
                     {"timePolicy", schema::string("The world clock's policy")},
                     // ADR-2208: the asset root (api::assetRootReport)
                     {"projectFolder", any("The project folder (absolute), or null")},
@@ -952,6 +955,57 @@ std::string percentDecode(const std::string& in) {
         }
     }
     return out;
+}
+
+bool copyIntoProject(ToolContext& ctx, const std::filesystem::path& from, const std::filesystem::path& to,
+                     std::error_code& ec);
+
+// Owner, 2026-12-14: a project never references a file outside itself. `file` is returned as it is when it is already
+// under the project folder; otherwise it is copied into assets/<subdir>/ (the same bytes already there are reused, other
+// bytes under the name go beside it as <stem>-<n><ext>, a .gltf takes its buffers and images along) and the copy is
+// returned. The copy is reported to the compensation log.
+std::expected<std::filesystem::path, ToolError> keepInProject(ToolContext& ctx, const std::filesystem::path& file,
+                                                              const char* subdir) {
+    const std::filesystem::path folder = ctx.paths().projectFolder();
+    if (folder.empty() || api::classifyReference(folder, file).scope != api::ReferenceScope::External) {
+        return file; // anything under the project folder is inside the project
+    }
+    const auto dirChecked = ctx.paths().forWrite((folder / "assets" / subdir).string());
+    if (!dirChecked) {
+        return std::unexpected(dirChecked.error());
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(*dirChecked, ec);
+    const auto hash = sha256File(file);
+    if (!hash) {
+        return std::unexpected(ToolError{ToolErrorCode::Unavailable, hash.error().message, "", nullptr});
+    }
+    std::filesystem::path target = *dirChecked / file.filename();
+    for (int n = 2; std::filesystem::exists(target, ec); ++n) {
+        if (const auto there = sha256File(target); there && *there == *hash) {
+            ctx.noteUsedFile(target);
+            return target;
+        }
+        target = *dirChecked / fmt::format("{}-{}{}", file.stem().string(), n, file.extension().string());
+    }
+    if (!copyIntoProject(ctx, file, target, ec)) {
+        return std::unexpected(ToolError{ToolErrorCode::Unavailable,
+                                         fmt::format("cannot copy '{}' into the project: {}", file.string(), ec.message()), "",
+                                         nullptr});
+    }
+    if (file.extension() == ".gltf") {
+        for (const auto& entry : std::filesystem::directory_iterator(file.parent_path(), ec)) {
+            std::string ext = entry.path().extension().string();
+            if (entry.is_regular_file(ec) && (ext == ".bin" || ext == ".png" || ext == ".jpg" || ext == ".jpeg") &&
+                ctx.paths().forRead(entry.path().string())) {
+                const auto side = target.parent_path() / entry.path().filename();
+                if (!std::filesystem::exists(side, ec)) {
+                    (void)copyIntoProject(ctx, entry.path(), side, ec);
+                }
+            }
+        }
+    }
+    return target;
 }
 
 // Every file written is reported to the session's compensation log, which deletes or restores it when the call
@@ -1355,6 +1409,13 @@ void registerProjectTools(ToolRegistry& registry) {
                 // something in this project does nothing.
                 j["warnings"] = engine.projectWarnings();
             }
+            // The repairs on offer (project.list_fixes), so one read tells Overview what to put a button on.
+            json fixes = json::array();
+            for (const auto& f : engine.projectFixes()) {
+                fixes.push_back(json{{"id", f.id}, {"kind", f.kind}, {"label", f.label}, {"warning", f.warning},
+                                     {"target", f.target}, {"detail", f.detail}});
+            }
+            j["fixes"] = std::move(fixes);
             if (!engine.timeline().unboundTargets().empty()) {
                 j["unboundTimelineTargets"] = engine.timeline().unboundTargets();
             }
@@ -1718,11 +1779,42 @@ void registerParameterTools(ToolRegistry& registry) {
             if (!copies.empty()) {
                 engine.relocateProjectFiles(fromDir, toDir);
             }
+            // Self-contained (owner, 2026-12-14): what the project still names from outside its old folder -- an example's
+            // music and models, a file on the desktop -- is copied into the new project's assets/, not linked.
+            std::vector<app::Engine::LocalizedFile> localized;
+            if (auto report = engine.localizeReferences({}, toDir, true,
+                                                        [&](const std::filesystem::path& f) {
+                                                            return ctx.paths().forRead(f.string()).has_value();
+                                                        });
+                report) {
+                for (const auto& made : report->created) {
+                    ctx.noteCreatedFile(made);
+                    copied.push_back(made.string());
+                }
+                for (const auto& left : report->skipped) {
+                    skippedLinks.push_back(left.string());
+                }
+                localized = std::move(report->files);
+            } else {
+                if (!copies.empty()) {
+                    engine.relocateProjectFiles(toDir, fromDir);
+                }
+                return ToolResult::failure(ToolErrorCode::Unavailable, report.error().message);
+            }
+            const auto undoLocalized = [&] {
+                engine.rewriteProjectFiles([&](const std::filesystem::path& p) -> std::optional<std::filesystem::path> {
+                    for (const auto& l : localized) {
+                        if (std::filesystem::path(p).lexically_normal() == l.to.lexically_normal()) return l.from;
+                    }
+                    return std::nullopt;
+                });
+            };
             if (auto r = engine.saveProject(file, app::Engine::ProjectSaveOptions{.writeScene = true,
                                                                                  .overwriteScene = overwrite});
                 !r) {
                 // The failed call's copies are removed by its compensation log: the session goes back to naming
                 // the files it named before.
+                undoLocalized();
                 if (!copies.empty()) {
                     engine.relocateProjectFiles(toDir, fromDir);
                 }
@@ -1740,6 +1832,130 @@ void registerParameterTools(ToolRegistry& registry) {
                                       : fmt::format("saved as '{}'; {} link(s) not copied (they lead outside the "
                                                     "readable folders)",
                                                     target->name, skippedLinks.size()));
+        });
+
+    addContract(registry, "project.localize_assets", "Import the files kept outside the project",
+        "Make the project self-contained: copy every file it uses from outside the project folder (the music, its clips, "
+        "the stems; anything project.refresh_assets lists under external[]) into the project's audio/ "
+        "folder and point every reference at the copy. The original is never moved or changed. A name the "
+        "project already has with the same bytes is reused; with different bytes the copy is <stem>-<n><ext>. `files` "
+        "limits it to those files (absolute, or relative to the project folder); omit it for all. One undoable edit "
+        "(assets.audio, assets.stems); the project is unsaved afterwards, as after any edit. Environment maps and shader "
+        "layers are not imported by this call.",
+        schema::object({{"files", schema::array(schema::string("path"), "Only these files; omit for every one")}}),
+        projectAudio(false, "it changes what the project points at"),
+        schema::object({{"files", schema::array(anything("{kind, pointer, from, to, copied}"), "Each file handled")},
+                        {"copied", schema::array(schema::string("path"), "The files written into the project")},
+                        {"notImported", schema::array(schema::string("path"),
+                                                      "Files left where they are: this session may not read them")}},
+                       {"files", "copied", "notImported"}, true),
+        4,
+        [](const json& args, ToolContext& ctx) -> ToolResult {
+            app::Engine& engine = ctx.engine();
+            if (engine.projectPath().empty()) {
+                return ToolResult::failure(ToolErrorCode::FailedPrecondition, "this session has no project to import into",
+                                           "use project.create first");
+            }
+            if (auto refused = ctx.paths().projectWriteRefusal()) {
+                return ToolResult::failure(std::move(*refused));
+            }
+            const std::filesystem::path folder = ctx.paths().projectFolder();
+            const auto assetsDir = ctx.paths().forWrite((folder / "assets" / "audio").string());
+            if (!assetsDir) {
+                return ToolResult::failure(assetsDir.error());
+            }
+            std::vector<std::filesystem::path> wanted;
+            if (args.contains("files") && args.at("files").is_array()) {
+                for (const json& f : args.at("files")) {
+                    if (f.is_string()) {
+                        wanted.emplace_back(f.get<std::string>());
+                    }
+                }
+            }
+            // The files this session may read: the rest are named, not copied (113's rule, as in project.save_as).
+            std::vector<std::filesystem::path> only;
+            for (const std::filesystem::path& w : wanted) {
+                only.push_back(w);
+            }
+            auto report = engine.localizeReferences(only, {}, false, [&](const std::filesystem::path& f) {
+                return ctx.paths().forRead(f.string()).has_value();
+            });
+            if (!report) {
+                return ToolResult::failure(ToolErrorCode::Unavailable, report.error().message);
+            }
+            json notImported = json::array();
+            for (const auto& f : report->skipped) {
+                notImported.push_back(f.string());
+            }
+            json files = json::array();
+            json copied = json::array();
+            for (const auto& f : report->files) {
+                files.push_back(json{{"kind", f.kind}, {"pointer", f.pointer}, {"from", f.from.string()},
+                                     {"to", f.to.string()}, {"copied", f.copied}});
+            }
+            for (const auto& made : report->created) {
+                ctx.noteCreatedFile(made);
+                copied.push_back(made.string());
+            }
+            for (const auto& f : report->files) {
+                if (!f.copied) ctx.noteUsedFile(f.to);
+            }
+            return ToolResult::ok(json{{"files", std::move(files)}, {"copied", std::move(copied)}, {"notImported", notImported}},
+                                  fmt::format("imported {} file(s) into the project", report->files.size()));
+        });
+
+    addContract(registry, "project.list_fixes", "List the repairs AV Gen can make",
+        "The warnings about this project that AV Gen can repair deterministically, each with the one repair it makes: "
+        "assets_folder (create the missing assets folder), relink (a missing file that is in the project folder now: "
+        "point the reference at it) and stem_offset (the stem-set check found one clear lag that lines a stem up with the "
+        "mix: set its offset). A stem that matches nothing, or matches weakly, is not listed: AV Gen does not guess. "
+        "Read-only.",
+        noArgs(), readOnly(),
+        schema::object({{"fixes", schema::array(anything("{id, kind, label, warning, target, detail}"),
+                                                "Each repair on offer; warning is the report's line it answers (may be empty)")}},
+                       {"fixes"}, true),
+        4,
+        [](const json&, ToolContext& ctx) -> ToolResult {
+            json fixes = json::array();
+            for (const auto& f : ctx.engine().projectFixes()) {
+                fixes.push_back(json{{"id", f.id}, {"kind", f.kind}, {"label", f.label}, {"warning", f.warning},
+                                     {"target", f.target}, {"detail", f.detail}});
+            }
+            const auto n = fixes.size();
+            return ToolResult::ok(json{{"fixes", std::move(fixes)}}, fmt::format("{} repair(s) available", n));
+        });
+
+    addContract(registry, "project.apply_fix", "Make a repair",
+        "Apply the repairs project.list_fixes offers, by id (omit `ids` for all). Each is one deterministic change and the "
+        "call is one undoable edit; the project is unsaved afterwards. Nothing else is touched.",
+        schema::object({{"ids", schema::array(schema::string("A fix id from project.list_fixes"),
+                                              "The repairs to make; omit for every one")}}),
+        projectAudio(false, "it changes the project"),
+        schema::object({{"applied", schema::array(schema::string("id"), "The repairs made")}}, {"applied"}, true),
+        4,
+        [](const json& args, ToolContext& ctx) -> ToolResult {
+            app::Engine& engine = ctx.engine();
+            if (engine.projectPath().empty()) {
+                return ToolResult::failure(ToolErrorCode::FailedPrecondition, "this session has no project");
+            }
+            if (auto refused = ctx.paths().projectWriteRefusal()) {
+                return ToolResult::failure(std::move(*refused));
+            }
+            if (const auto assets = ctx.paths().forWrite((ctx.paths().projectFolder() / "assets").string()); !assets) {
+                return ToolResult::failure(assets.error());
+            }
+            std::vector<std::string> ids;
+            if (args.contains("ids") && args.at("ids").is_array()) {
+                for (const json& id : args.at("ids")) {
+                    if (id.is_string()) ids.push_back(id.get<std::string>());
+                }
+            }
+            auto applied = engine.applyProjectFixes(ids);
+            if (!applied) {
+                return ToolResult::failure(ToolErrorCode::Unavailable, applied.error().message);
+            }
+            const auto n = applied->size();
+            return ToolResult::ok(json{{"applied", *applied}}, fmt::format("{} repair(s) made", n));
         });
 
     addContract(registry, "project.open", "Open a project",
@@ -2005,7 +2221,8 @@ void registerParameterTools(ToolRegistry& registry) {
         schema::object({{"query", schema::string("Optional name, ID or type search")},
                         {"source", schema::string("Only assets from here: project, builtin or external",
                                                   {"project", "builtin", "external"})},
-                        {"limit", schema::integer("Maximum results (default 100)", 1, kMaxLimit)}}),
+                        {"limit", schema::integer("Maximum results (default 40; at most 200, or 5000 with source project)", 1,
+                                                  kMaxProjectAssets)}}),
         needs(readOnly(), {"read"}),
         [catalogFor, recordJson](const json& args, ToolContext& ctx) -> ToolResult {
             auto catalog = catalogFor(ctx);
@@ -2017,7 +2234,11 @@ void registerParameterTools(ToolRegistry& registry) {
                     return source != assets::assetSourceName(a.source);
                 });
             }
-            const auto found = assets::searchAssets(*catalog, args.value("query", std::string{}), limitOf(args));
+            const std::size_t limit = args.value("source", std::string{}) == "project"
+                                          ? static_cast<std::size_t>(std::clamp(args.value("limit", 200.0), 1.0,
+                                                                                static_cast<double>(kMaxProjectAssets)))
+                                          : limitOf(args);
+            const auto found = assets::searchAssets(*catalog, args.value("query", std::string{}), limit);
             json out = json::array();
             for (const auto& asset : found) {
                 out.push_back(recordJson(asset));
@@ -3234,14 +3455,19 @@ void registerParameterTools(ToolRegistry& registry) {
                     return ToolResult::failure(ToolErrorCode::InvalidArguments,
                                                "a gltf node needs an asset");
                 }
-                const auto resolved = ctx.paths().forRead(asset);
-                if (!resolved) {
-                    return ToolResult::failure(resolved.error());
+                const auto readable = ctx.paths().forRead(asset);
+                if (!readable) {
+                    return ToolResult::failure(readable.error());
                 }
                 std::error_code ec;
-                if (!std::filesystem::is_regular_file(*resolved, ec)) {
+                if (!std::filesystem::is_regular_file(*readable, ec)) {
                     return ToolResult::failure(ToolErrorCode::NotFound,
-                                               fmt::format("'{}' is not a file", resolved->string()));
+                                               fmt::format("'{}' is not a file", readable->string()));
+                }
+                // A model from outside the project is copied into assets/models/ and the node names the copy.
+                auto resolved = keepInProject(ctx, *readable, "models");
+                if (!resolved) {
+                    return ToolResult::failure(resolved.error());
                 }
                 // ADR-2156: the node keeps the id when the engine's registry (anchored to the scene file's folder)
                 // reads it back as this file -- true for every project project.create made, and what keeps the
@@ -5355,7 +5581,7 @@ void registerAudioTools(ToolRegistry& registry) {
         schema::array(schema::string("name"), "role.<role>.*: the first active stem of the role publishes these");
     importStemOutput["analysisMs"] = schema::number("Host-thread time the analysis took, milliseconds");
     addContract(registry, "audio.import_stem", "Import an analysis stem",
-        "Copy a stem (one part of the song: drums, bass, ...) into the open project's assets/audio/stems/, record it "
+        "Copy a stem (one part of the song: drums, bass, ...) into the open project's audio/ folder, record it "
         "in assets/manifest.json, and analyse it beside the mix. A stem is analysis only -- never played or mixed -- "
         "and publishes its own signals, stem.<key>.* (active, rms, peak, level, onset, onsetStrength, the five bands, "
         "centroid, width, onsetLow/Mid/High), which `signals` lists as they are on the bus now; route them with "
@@ -5452,7 +5678,7 @@ void registerAudioTools(ToolRegistry& registry) {
             if (!hash) return ToolResult::failure(ToolErrorCode::Unavailable, hash.error().message);
             const auto bytes = static_cast<std::uint64_t>(std::filesystem::file_size(*source, ec));
             const std::filesystem::path projectDir = ctx.paths().projectFolder();
-            const auto stemsDir = ctx.paths().forWrite((projectDir / "assets" / "audio" / "stems").string());
+            const auto stemsDir = ctx.paths().forWrite((projectDir / "audio").string());
             if (!stemsDir) return ToolResult::failure(stemsDir.error());
             // Read before anything is written: a manifest this build cannot read is refused, never overwritten.
             auto manifest = assets::readManifest(projectDir);
@@ -5463,18 +5689,22 @@ void registerAudioTools(ToolRegistry& registry) {
 
             // The same bytes already in the project's assets: that file, and no copy (ADR-2156's identity rule).
             std::filesystem::path target;
-            for (const auto& entry : std::filesystem::recursive_directory_iterator(
-                     projectDir / "assets", std::filesystem::directory_options::skip_permission_denied, ec)) {
-                if (!entry.is_regular_file(ec)) continue;
-                if (entry.is_symlink(ec) && !ctx.paths().forRead(entry.path().string())) continue; // ADR-2208
-                const std::string filename = entry.path().filename().string();
-                if (filename == "manifest.json" || filename.starts_with(".")) continue;
-                if (std::filesystem::file_size(entry.path(), ec) != bytes) continue;
-                auto existing = sha256File(entry.path());
-                if (existing && *existing == *hash && !ctx.paths().assetIdFor(entry.path()).empty()) {
-                    target = entry.path();
-                    break;
+            for (const std::filesystem::path root : {projectDir / "assets", projectDir / "audio"}) {
+                for (const auto& entry : std::filesystem::recursive_directory_iterator(
+                         root, std::filesystem::directory_options::skip_permission_denied, ec)) {
+                    if (!entry.is_regular_file(ec)) continue;
+                    if (entry.is_symlink(ec) && !ctx.paths().forRead(entry.path().string())) continue; // ADR-2208
+                    const std::string filename = entry.path().filename().string();
+                    if (filename == "manifest.json" || filename.starts_with(".")) continue;
+                    if (std::filesystem::file_size(entry.path(), ec) != bytes) continue;
+                    auto existing = sha256File(entry.path());
+                    const bool named = root.filename() == "audio" || !ctx.paths().assetIdFor(entry.path()).empty();
+                    if (existing && *existing == *hash && named) {
+                        target = entry.path();
+                        break;
+                    }
                 }
+                if (!target.empty()) break;
             }
             const bool duplicate = !target.empty();
             if (duplicate) {
@@ -5539,7 +5769,9 @@ void registerAudioTools(ToolRegistry& registry) {
             const std::string rel = target.lexically_relative(projectDir).generic_string();
             const json clientSource = args.contains("source") ? args.at("source") : json(nullptr);
             const assets::ManifestEntry* known = manifest->findByPath(rel);
-            if (known == nullptr || manifest->corrected || (known->source.is_null() && !clientSource.is_null())) {
+            // The manifest lists what is under assets/; the audio/ folder is the project's own and has no asset id.
+            if (!ctx.paths().assetIdFor(target).empty() &&
+                (known == nullptr || manifest->corrected || (known->source.is_null() && !clientSource.is_null()))) {
                 assets::ManifestEntry e;
                 e.id = ctx.paths().assetIdFor(target);
                 e.type = "stems";

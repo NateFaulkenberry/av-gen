@@ -159,7 +159,6 @@ void InspectWorkspace::setOutlineSearch(const std::string& text) {
 void InspectWorkspace::searchAssets(const std::string& text) {
     std::snprintf(assetSearch_, sizeof(assetSearch_), "%s", text.c_str());
     model_.setAssetQuery(assetSearch_, Clock::now() - InspectModel::kSearchDebounce);
-    assetScope_ = AssetScope::All;
     bottomWanted_ = Bottom::Assets;
 }
 
@@ -588,7 +587,6 @@ void InspectWorkspace::drawOutlineRows() {
         if (!view_.search.empty() && ImGui::Button("Search Assets for It")) {
             std::snprintf(assetSearch_, sizeof(assetSearch_), "%s", view_.search.c_str());
             model_.setAssetQuery(view_.search, Clock::now());
-            assetScope_ = AssetScope::All;
             bottomWanted_ = Bottom::Assets;
         }
         return;
@@ -1035,13 +1033,6 @@ void InspectWorkspace::drawAssets() {
         kit::emptyState(kit::icon::kFolderOpen, "No project open", "Open a project to see its assets.");
         return;
     }
-    const kit::Segment scopes[] = {{"This project"}, {"All visible"}};
-    const int picked = kit::segmented("asset-scope", scopes, 2, assetScope_ == AssetScope::Project ? 0 : 1);
-    if (picked >= 0) {
-        assetScope_ = picked == 0 ? AssetScope::Project : AssetScope::All;
-    }
-    model_.setAssetProjectOnly(assetScope_ == AssetScope::Project);
-    ImGui::SameLine();
     ImGui::SetNextItemWidth(220.0f);
     if (ImGui::InputTextWithHint("##asset-search", "Search assets", assetSearch_, sizeof(assetSearch_))) {
         model_.setAssetQuery(assetSearch_, Clock::now());
@@ -1063,28 +1054,25 @@ void InspectWorkspace::drawAssets() {
     }
     ImGui::EndDisabled();
     const AssetList& list = model_.assets();
-    std::vector<const AssetRow*> rows = assetsInScope(list, assetScope_);
+    std::vector<const AssetRow*> rows;
+    for (const AssetRow& r : list.rows) {
+        rows.push_back(&r);
+    }
     if (!assetKind_.empty()) {
         std::erase_if(rows, [&](const AssetRow* r) { return r->type != assetKind_; });
     }
     ImGui::SameLine();
     muted(model_.assetsKnown()
-              ? assetCountLabel(rows.size(), list.rows.size(), list.totalVisible, assetScope_, InspectModel::kAssetLimit,
-                                !model_.assetsFor().empty())
+              ? assetCountLabel(rows.size(), list.rows.size(), InspectModel::kAssetLimit, !model_.assetsFor().empty())
               : std::string("Listing..."));
-    // What the engine does not report yet (programme 115's asset root): said, never faked.
-    if (!list.pagingKnown && list.rows.size() >= InspectModel::kAssetLimit) {
-        muted("Paging past the first 200: not in this build.");
-    }
     if (!model_.assetsError().empty()) {
         kit::errorBlock("", model_.assetsError(), "");
         return;
     }
     if (model_.assetsKnown() && rows.empty()) {
-        if (assetScope_ == AssetScope::Project && model_.assetQuery().empty()) {
+        if (model_.assetQuery().empty()) {
             kit::emptyState(kit::icon::kFolderOpen, "No assets in this project yet",
-                            "Files this scene references from outside the project show under All visible. Import "
-                            "arrives with Edit; or ask the art agent in Create.");
+                            "Import arrives with Edit; or ask the art agent in Create.");
         } else {
             muted("Nothing matches.");
         }

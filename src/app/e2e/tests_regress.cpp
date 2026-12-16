@@ -363,25 +363,24 @@ void addRegressTests(std::vector<TestDef>& out) {
                       .check("no GPU error", noErrorsLogged)
                       .take());
 
-    // 3. Inspect > Assets "This project" showed none: the project's own files were looked for in the first 200 of
+    // 3. Inspect > Assets showed none of the project's own files: the project's own files were looked for in the first 200 of
     //    every visible asset (about 2,000).
     out.push_back(
-        T("regress.inspect-assets-this-project", "regress", "Inspect > Assets lists the project's own files under This project")
+        T("regress.inspect-assets-this-project", "regress", "Inspect > Assets lists the project's own files")
             .screen("Inspect > Assets")
             .component("asset list, scope")
-            .expect("the fixture's assets/models/e2e-grass.glb is listed under This project")
+            .expect("the fixture's assets/models/e2e-grass.glb is listed")
             .tag("smoke")
             .tag("regress")
             .step("project", needProject, 20.0)
             .step("go to Inspect", [](Driver& d) { return goToWorkspace(d, "Inspect", "inspect"); })
             .step("show the Assets panel",
                   [](Driver& d) {
-                      if (d.present(in("###inspect.assets", "This project"))) {
+                      if (d.present(in("###inspect.assets", "Refresh"))) {
                           return StepResult::done();
                       }
                       return clickDockTab(d, "Assets", "###inspect.assets");
                   })
-            .click("This project", in("###inspect.assets", "This project"))
             .step("the project's model is listed",
                   [](Driver& d) {
                       if (d.present(in("###inspect.assets", "e2e-grass"))) {
@@ -389,9 +388,9 @@ void addRegressTests(std::vector<TestDef>& out) {
                       }
                       if (d.phase() < 600) { // the list is fetched off the frame; give it 10 s
                           d.setPhase(d.phase() + 1);
-                          return StepResult::running("waiting for e2e-grass under This project");
+                          return StepResult::running("waiting for e2e-grass in the Assets tab");
                       }
-                      return StepResult::fail("This project lists nothing named e2e-grass after 10 s "
+                      return StepResult::fail("the Assets tab lists nothing named e2e-grass after 10 s "
                                               "(the fixture has assets/models/e2e-grass.glb)");
                   },
                   20.0)

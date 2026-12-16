@@ -7,6 +7,7 @@
 #include "app/engine.hpp"
 
 #include <filesystem>
+#include <set>
 #include <system_error>
 
 #include <unistd.h>
@@ -113,12 +114,16 @@ json assetRootReport(const app::Engine& engine, const PathPolicy& paths) {
     json unmanaged = json::array();
     std::size_t externalCount = 0;
     std::size_t unmanagedCount = 0;
+    std::set<fs::path> listed; // one row per file: the music is the track and its clip, a stem may be both
     for (const app::Engine::FileReference& r : engine.fileReferences()) {
         std::error_code e2;
         if (!fs::exists(r.file, e2)) {
             continue; // broken: that is unresolved[]'s
         }
         const ClassifiedReference c = classifyReference(folder, r.file);
+        if (!listed.insert(fs::weakly_canonical(r.file, e2)).second) {
+            continue;
+        }
         const auto bytes = fs::is_regular_file(r.file, e2) ? json(fs::file_size(r.file, e2)) : json(nullptr);
         json entry{{"pointer", r.pointer}, {"path", c.path}, {"kind", r.kind}, {"bytes", bytes}};
         if (c.scope == ReferenceScope::External) {

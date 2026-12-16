@@ -23,15 +23,30 @@ struct OverviewAction {
     std::string reason; // why not, when disabled
 };
 
+// A repair AV Gen offers for one warning (project.list_fixes): the button's id and label and what it does.
+struct OverviewFix {
+    std::string id;     // empty: no repair for this line
+    std::string label;
+    std::string detail; // the tooltip
+};
+
+// One file the project uses from outside its folder.
+struct ElsewhereRow {
+    std::string text;       // the path
+    std::string path;       // what Import sends; empty for the "and N more" line
+    bool importable = false;
+};
+
 struct OverviewModel {
     std::string title;           // the project's name
     std::string location;        // its file, ~ for home
     std::string saveState;       // "Saved" | "Unsaved changes" | "Saving..." | "Read-only"
     std::vector<std::string> facts;     // "154 nodes", "67 routes", "No music yet", ...
     std::vector<std::string> attention; // the degraded issues, then the project's own warnings
-    // Information only, never a warning (ADR-2208): working files outside the project's assets/ folder, each line
-    // "Outside this project: <path>" or "In the project folder, not in assets/: <path>", then "and N more".
-    std::vector<std::string> elsewhere;
+    std::vector<OverviewFix> attentionFix; // one per attention line
+    // Files the project uses from outside its folder (owner, 2026-12-14), each with Import. Never a warning. Files under
+    // the project folder are inside the project, whichever sub-folder holds them.
+    std::vector<ElsewhereRow> elsewhere;
     std::string resultsNote;     // what Latest results shows in this build
     std::vector<OverviewAction> next;
 };

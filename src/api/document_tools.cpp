@@ -31,6 +31,7 @@
 #include "ai/tool_api.hpp"
 #include "ai/tool_context.hpp"
 #include "ai/transaction.hpp"
+#include "api/asset_root.hpp"
 #include "api/cpu_jobs.hpp"
 #include "api/describe.hpp"
 #include "api/patch_guidance.hpp"
@@ -1034,6 +1035,30 @@ ToolResult patchProject(const json& args, ai::ToolContext& ctx) {
         }
         blocks.push_back(json{{"key", key}, {"changed", std::move(paths)}});
         changedBlocks.emplace(key, now);
+    }
+
+    // 3b. Owner, 2026-12-14: a project is self-contained. A patch may keep a file the project already names, but it
+    // cannot name a new one from outside the project folder -- import it first (asset.import_audio,
+    // audio.import_stem, project.localize_assets) and name the copy.
+    if (const fs::path folder = ctx.paths().projectFolder(); !folder.empty() && !changedBlocks.empty()) {
+        std::vector<std::pair<std::string, std::string>> wasRefs;
+        std::vector<std::pair<std::string, std::string>> nowRefs;
+        projectAssetRefs(before, wasRefs);
+        projectAssetRefs(patched, nowRefs);
+        for (const auto& [pointer, path] : nowRefs) {
+            const bool file = pointer.starts_with("/assets/audio") || pointer.starts_with("/assets/stems");
+            if (!file || std::any_of(wasRefs.begin(), wasRefs.end(), [&](const auto& w) { return w.second == path; })) {
+                continue;
+            }
+            const fs::path given(path);
+            const auto at = given.is_absolute() ? given : folder / given;
+            if (classifyReference(folder, at).scope == ReferenceScope::External) {
+                return invalidPatch(fmt::format("'{}' is outside the project folder; a project keeps its own copies", path),
+                                    pointer, nullptr,
+                                    "import the file first (asset.import_audio, audio.import_stem or project.localize_assets) "
+                                    "and name the copy; nothing was changed");
+            }
+        }
     }
 
     if (dryRun || changedBlocks.empty()) {
