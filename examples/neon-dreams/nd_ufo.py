@@ -37,6 +37,11 @@ the band, the shorter notes of the climb, and a fast dash on each of the last fo
 the town or the cloud would hide is left without one (SKIP_BELOW). Each craft carries Glowmere Valley's spacetime
 warp (WARP, the engine's Space Warp, breathing with the stem) and releases a ripple on its note (RIPPLE, the
 engine's Shockwave, as the band's kick fronts), left where the craft was. A craft is hidden outside its crossing.
+
+2026-12-16 round 2 (owner's notes on the first clips): the warp "too strong, subtle is fine" -- it hugs the craft
+now (about 1.4 saucers wide, a saucer high; WARP_SHAPE) and bends about an eighth as far; the per-note ripple is gone
+(it could only be left behind the craft, a ring bigger than the warp). No craft in the Quay ("too busy"). The pier's
+crossings span the whole note and enter the picture a beat after it starts (DELAY); the stabs stay on their notes.
 """
 from __future__ import annotations
 
@@ -64,18 +69,19 @@ CLOUD_NOTES = [
     (54.09, 55.47, "rise"), (58.91, 60.50, "rise"),
     (63.15, 63.82, "stab"), (64.14, 64.74, "stab"), (65.26, 66.06, "stab"), (67.61, 68.29, "stab"),
 ]
-# A craft per note, crossing for about as long as the note sounds: the three-second chords of the pier and the
-# Quay a 1.6 s glide, the shorter notes of the climb 1.2 s, the four closing chord stabs a 0.75 s dash each. Each
-# enters the picture on its note's onset (a crossing is in the picture from ~10 % of its time to ~90 %) and passes
-# the middle of the frame near the note's swell, where it releases its ripple (RIPPLE).
-CROSS = {"pier": 1.6, "quay": 1.6, "rise": 1.2, "stab": 0.75}
-# The Quay (owner: "there's still some room overhead for a glimpse of UFOs to pass by in the sky"): its street is a
-# slit of sky between the buildings, with thin cloud over it -- a glimpse there counts a frame seen through cloud of
-# optical depth up to GLIMPSE["tau"] (about a third of the craft's light comes through) and up to GLIMPSE["top"] of
-# the half-height (its dome may touch the top edge), from nearer (GLIMPSE["dists"]) and by a half-size craft.
-GLIMPSE = {"quay": {"tau": 1.0, "top": 0.85, "dists": (90.0, 130.0, 180.0, 250.0), "fys": (0.3, 0.45, 0.6, 0.7),
-                    }}
-GLIMPSE_SCALE = 0.5
+# A craft per note in the sections that have one (round 2, owner: "no UFO in the quay", and none on the band's legato
+# note). Each is in the picture for the whole note (round 2: "make each crossing last the whole Cloud Diving note"):
+# from its onset plus DELAY[section] to its release. A crossing is in the picture for about IN_FRAME of its time
+# (the chord runs 1.25 half-widths past either edge), so it lasts the window over IN_FRAME and is centred on it.
+# The pier's sustained chords enter a beat late (one quarter at 85.49 BPM; the chord has swelled to its peak by
+# then); the four closing stabs stay on their onsets. The climb's craft (owner, round 2: "feels early ... enter about
+# a beat later ... and cross the sky a little faster") enters a beat late too and crosses in CROSS["rise"] s (the
+# round-2 crossing was 2.0 s), so it is in the picture for about IN_FRAME of that from its entry, past the release.
+SECTIONS = ("pier", "rise", "stab")
+BEAT = 0.7018
+DELAY = {"pier": BEAT, "rise": BEAT}
+CROSS = {"rise": 1.6}
+IN_FRAME = 0.8
 # The four closing stabs are the film's fast fly-bys: near enough to read as a dash past the lens, not a speck
 NEAR = {"stab": (200.0, 260.0, 340.0)}
 STYLE = [   # (direction, saucer diameter m, glow colour), in turn
@@ -87,45 +93,41 @@ STYLE = [   # (direction, saucer diameter m, glow colour), in turn
 def flybys(notes=CLOUD_NOTES):
     out = []
     for onset, release, sec in notes:
-        if sec not in CROSS:
+        if sec not in SECTIONS:
             continue
         d, diam, glow = STYLE[len(out) % len(STYLE)]
-        dur = CROSS[sec]
-        if sec in GLIMPSE:   # a smaller craft, nearer, in the Quay's slit of sky
-            diam = round(diam * GLIMPSE_SCALE, 1)
-        out.append({"t": round(onset + 0.4 * dur, 3), "dur": dur, "dir": d, "diam": diam, "glow": glow, "n": 1,
-                    "note": onset, "release": release, "section": sec})
+        enter = onset + DELAY.get(sec, 0.0)
+        dur = CROSS.get(sec, round((release - enter) / IN_FRAME, 3))
+        out.append({"t": round(enter + 0.5 * IN_FRAME * dur, 3), "dur": dur, "dir": d, "diam": diam, "glow": glow,
+                    "n": 1, "note": onset, "enter": round(enter, 3), "release": release, "section": sec})
     return out
 
 
 FLYBYS = flybys()
 # The bend round each craft: Glowmere Valley's "Spacetime warp" (tools/gv3/cast.py CRAFT_WARP), the engine's Space
-# Warp on the saucer -- a lens pull, a bow wave along the flight and a slow curl, the saucer itself crisp. Its
-# strength breathes with the Cloud Diving stem's level (the analysis's 30 fps envelope): WARP_FLOOR of it while the
-# craft is in the sky, the rest on the note. Against Glowmere's values: twice the strength and over twice the lens
-# pull, and the stretch along the flight 0.8 not 1.4 (at 300-500 m/s the stretch is always full, and at 1.4 the field
-# ran six saucers wide over empty sky), and less colour split (0.06). No edge glow: Glowmere's faint halo (its
-# WARP_RIM) read here as a teal smudge trailing each craft across the sky; the bend shows on what is behind the craft
-# -- the skyline, the shells, the moon, the cloud banks -- which is why the placement now keeps the craft low (LOW_SKY).
-WARP = {"strength": 1.6, "boundsScale": 2.2, "radius": 8.0, "radialWeight": 0.35, "bowWeight": 1.0,
-        "swirl": 0.1, "turbulence": 0.18, "chroma": 0.06, "rimColor": [0.55, 0.85, 1.0], "rimIntensity": 0.0,
-        "falloff": 1.6, "edgeSoftness": 0.45, "velocityStretch": 0.8, "speedForFull": 18.0,
+# Warp -- a lens pull, a bow wave along the flight and a slow curl, the saucer itself crisp. Its strength breathes with
+# the Cloud Diving stem's level (the analysis's 30 fps envelope): WARP_FLOOR of it while the craft is in the sky, the
+# rest on the note. No edge glow: Glowmere's faint halo read here as a teal smudge trailing each craft.
+# Round 2 (owner: "too strong, subtle is fine", a field about 1.4 saucers wide hugging the craft). On the saucer itself
+# the field's radius is a multiple of its bounding box's half-diagonal, at least that half-diagonal, and dead inside
+# it -- 0.72 to 0.95 diameters as the craft yaws, so the bend always began outside a 1.4-saucer ellipse. The warp's
+# owner is now a lens node (a group with nothing drawn, so the radius is WARP_SHAPE's metres): `radius` x the diameter
+# across the flight, x (1 + velocityStretch) along it -- 0.48 x 0.72 diameters from the centre, the bend peaking near
+# the hull's rim (falloff) and gone at the field's edge. The lens node rides the camera's line through the hull's
+# middle, WARP_SHAPE["behind"] diameters past it: the same place in the picture, and the hull nearer the lens than the
+# field's lens plane, so the hull is never bent. The peak bend is about an eighth of round 1's.
+WARP = {"strength": 0.7, "radius": 1.0, "radialWeight": 0.5, "bowWeight": 0.6,
+        "swirl": 0.08, "turbulence": 0.12, "chroma": 0.04, "rimColor": [0.55, 0.85, 1.0], "rimIntensity": 0.0,
+        "falloff": 0.6, "edgeSoftness": 0.45, "velocityStretch": 0.5, "speedForFull": 18.0,
         "turbulenceScale": 2.0, "turbulenceSpeed": 0.35, "rimWidth": 0.4,
         "offsetX": 0.0, "offsetY": 0.0, "offsetZ": 0.0}
+WARP_SHAPE = {"radius": 0.48, "middle": 0.13, "behind": 0.5}   # x diameter; middle: the hull's centre over its origin
 WARP_FLOOR = 0.55
 LOW_SKY = 0.25      # the placement's pull toward fy 0.4 (see place)
 SKIP_BELOW = 0.15   # a craft seen under this share of its crossing is left out (its note has no craft)
 # The warp fades out as its craft comes near the lens (none within WARP_NEAR[0] field radii of it, full from
-# WARP_NEAR[1]): a field round the lens bends the whole frame. The field's radius is boundsScale x the saucer's
-# bounding half-diagonal, ~0.72 of its diameter.
+# WARP_NEAR[1]): a field round the lens bends the whole frame.
 WARP_NEAR = (1.2, 2.5)
-# The ripple each craft releases on its note, like the band's kick fronts: the engine's Shockwave owned by the
-# craft, a ring of refraction left where the craft was when it fired (the craft flies on out of it), sized to the
-# saucer, its edge a faint trace of the craft's own glow. Fired by a sequence marker "ufo<k>" at the craft's
-# middle second (a pure function of the second, as the band's "kick" markers).
-RIPPLE = {"strength": 1.5, "reach": 2.5, "duration": 1.1, "thickness": 0.1, "rim": 0.03, "chroma": 0.05,
-          "decay": 0.6, "ramp_in": 0.05}
-RIPPLE_STAB = {"duration": 0.7}
 BELLY = {(0.35, 0.85, 1.0): "cyan", (1.0, 0.45, 0.9): "pink", (0.6, 1.0, 0.7): "green", (1.0, 0.7, 0.35): "amber"}
 BELLY_ASSET = "../meshes/vehicles/ufo_belly_%s.glb"
 BELLY_LIGHT = {"intensity": 2200.0, "range": 120.0, "below": 0.7}   # x 9000 / 0.25 diam before
@@ -192,16 +194,15 @@ def place(cam_at, f, clouds, boxes):
     """The chord's height in the picture and distance with the most of the crossing seen, the least haze, and the
     craft CLEAR_ABOVE m over the cloud tops under its path."""
     best = None
-    g = GLIMPSE.get(f["section"], {})
-    for fy in g.get("fys", (0.25, 0.32, 0.4, 0.48, 0.56, 0.64, 0.72)):   # the whole saucer in the picture
-        for dist in g.get("dists", NEAR.get(f["section"], (260.0, 340.0, 420.0, 520.0, 650.0, 800.0))):
+    for fy in (0.25, 0.32, 0.4, 0.48, 0.56, 0.64, 0.72):   # the whole saucer in the picture
+        for dist in NEAR.get(f["section"], (260.0, 340.0, 420.0, 520.0, 650.0, 800.0)):
             pts = path(cam_at, f, fy, dist)
             mid = pts[len(pts) // 2][1]
             over = min(p[1] - clouds.top_near(p[0], p[2], 40.0) for _, p in pts[::6]) if clouds else 1e9
-            s, haze, inf = score(cam_at, pts, clouds, boxes, f["diam"], g.get("tau", 0.3), g.get("top", 0.8))
+            s, haze, inf = score(cam_at, pts, clouds, boxes, f["diam"])
             # 2026-12-16: low in the sky, where the warp has the skyline, the cloud tops and the shells behind the
             # craft to bend (over the empty starfield at the top of the frame there is nothing for it to move)
-            val = (s - 0.3 * haze - (1.0 if over < CLEAR_ABOVE and not g else 0.0) - 0.0004 * dist
+            val = (s - 0.3 * haze - (1.0 if over < CLEAR_ABOVE else 0.0) - 0.0004 * dist
                    - LOW_SKY * abs(fy - 0.4))
             if best is None or val > best[0]:
                 best = (val, fy, dist, s, haze, over, inf, mid)
@@ -257,15 +258,15 @@ def _level_at(level, t):
 
 
 def build(cam_at, clouds_doc=None, layout=None, kit=None):
-    """(nodes, lights, tracks, info); info["effects"] are the scene's effects (a warp and a ripple per craft) and
-    info["markers"] the sequence markers that fire the ripples."""
+    """(nodes, lights, tracks, info); info["effects"] are the scene's effects (a warp per craft)."""
     clouds = NFW.CloudModel(clouds_doc) if clouds_doc else None
     boxes = NFW.occluders(layout, kit) if (layout and kit) else None
     level = _cloud_level()
-    nodes, lights, tracks, info, effects, markers = [], [], [], [], [], []
+    nodes, lights, tracks, info, effects = [], [], [], [], []
     for k, f in enumerate(FLYBYS):
         val, fy, dist, s, haze, over, inf, _mid = place(cam_at, f, clouds, boxes)
-        row = {"note": f["note"], "section": f["section"], "t": f["t"], "dur": f["dur"], "fy": fy,
+        row = {"note": f["note"], "enter": f["enter"], "release": f["release"], "section": f["section"],
+               "t": f["t"], "dur": f["dur"], "fy": fy,
                "dist": dist, "seen": round(s, 2), "haze": round(haze, 3),
                "over_cloud": round(float(min(over, 9999.0)), 1), "in_frame": round(inf, 2), "life": []}
         if row["seen"] < SKIP_BELOW:   # nothing of it would be seen: no craft for this note
@@ -276,7 +277,6 @@ def build(cam_at, clouds_doc=None, layout=None, kit=None):
         for j in range(f["n"]):
             name = "ufo%d%s" % (k, "abc"[j])
             core = path(cam_at, f, fy, dist, lane=j * f["diam"] * 1.4)
-            mid_t = core[len(core) // 2][0]
             pts = extend(cam_at, core, f["diam"])
             t0, t1 = pts[0][0], pts[-1][0]
             row["life"].append([t0, t1, _in_picture(cam_at, t0, pts[0][1], f["diam"]),
@@ -319,35 +319,32 @@ def build(cam_at, clouds_doc=None, layout=None, kit=None):
                 {"time": 0.0, "value": 0.0, "interp": "step"},
                 {"time": round(t0, 4), "value": BELLY_LIGHT["intensity"], "interp": "step"},
                 {"time": round(t1, 4), "value": 0.0, "interp": "step"}]))
-            # the warp round the saucer (Glowmere's), breathing with the note
-            wid = name + "_warp"
-            effects.append({"id": wid, "name": "spacetime warp %s" % name, "type": "spaceWarp",
-                            "owner": {"kind": "entity", "name": name}, "enabled": True, "order": 30 + 2 * k,
-                            "activation": "always", "timing": {"fadeIn": 0.0, "fadeOut": 0.0},
-                            "parameters": dict(WARP)})
-            field = WARP["boundsScale"] * 0.72 * f["diam"]
-            wk = []
-            for t, p in pts[::2] + [pts[-1]]:
-                lv = _level_at(level, t)
-                near = (float(np.linalg.norm(p - np.array(cam_at(t)[0], float))) / field - WARP_NEAR[0]) / (
-                    WARP_NEAR[1] - WARP_NEAR[0])
+            # the warp round the saucer (Glowmere's), breathing with the note, owned by its lens node (WARP_SHAPE)
+            lens = name + "_lens"
+            field = WARP_SHAPE["radius"] * f["diam"]
+            lk, wk = [], []
+            for t, p in pts:
+                eye = np.array(cam_at(t)[0], float)
+                mid = p + np.array([0.0, WARP_SHAPE["middle"] * f["diam"], 0.0])
+                ray = mid - eye
+                dist_lens = float(np.linalg.norm(ray))
+                at = mid + ray / (dist_lens or 1.0) * WARP_SHAPE["behind"] * f["diam"]
+                lk.append({"time": t, "value": [round(v, 2) for v in at], "interp": "linear"})
+                near = (dist_lens / field - WARP_NEAR[0]) / (WARP_NEAR[1] - WARP_NEAR[0])
                 near = min(max(near, 0.0), 1.0)
                 gate = near * near * (3.0 - 2.0 * near)
                 wk.append({"time": round(t, 4), "value": round(WARP["strength"] * gate * (
-                    WARP_FLOOR + (1.0 - WARP_FLOOR) * lv), 4), "interp": "linear"})
-            tracks.append(_track("fx/%s/strength" % wid, wk))
-            # the ripple it releases on its note, where it is at its middle second
-            rp = dict(RIPPLE, **(RIPPLE_STAB if f["section"] == "stab" else {}))
-            rid = name + "_ripple"
-            effects.append({"id": rid, "name": "gravity ripple %s" % name, "type": "shockwave",
-                            "owner": {"kind": "entity", "name": name}, "enabled": True, "order": 31 + 2 * k,
-                            "activation": "trigger", "trigger": {"source": "marker", "name": name},
-                            "timing": {"fadeIn": 0.0, "fadeOut": 0.0},
-                            "parameters": {"strength": rp["strength"], "maxRadius": round(rp["reach"] * f["diam"], 1),
-                                           "duration": rp["duration"],
-                                           "thickness": round(rp["thickness"] * f["diam"], 2), "ease": 0,
-                                           "rimColor": f["glow"], "rimEmission": rp["rim"], "chroma": rp["chroma"],
-                                           "radiusDecay": rp["decay"], "maxConcurrent": 1.0,
-                                           "rampIn": rp["ramp_in"]}})
-            markers.append({"time": round(mid_t, 4), "name": name})
-    return nodes, lights, tracks, {"flybys": info, "effects": effects, "markers": markers}
+                    WARP_FLOOR + (1.0 - WARP_FLOOR) * _level_at(level, t)), 4), "interp": "linear"})
+            lk = ([{"time": 0.0, "value": lk[0]["value"], "interp": "step"}] + lk
+                  + [{"time": round(t1 + 0.002, 4), "value": lk[-1]["value"], "interp": "step"}])
+            nodes.append({"name": lens, "kind": "group", "position": lk[0]["value"], "visible": False,
+                          "rotation": [0.0, 0.0, 0.0], "scale": [1.0, 1.0, 1.0]})
+            tracks.append(_track("nodes/%s/position" % lens, lk))
+            tracks.append(_track("nodes/%s/visible" % lens, vis))
+            wid = name + "_warp"
+            effects.append({"id": wid, "name": "spacetime warp %s" % name, "type": "spaceWarp",
+                            "owner": {"kind": "entity", "name": lens}, "enabled": True, "order": 30 + k,
+                            "activation": "always", "timing": {"fadeIn": 0.0, "fadeOut": 0.0},
+                            "parameters": dict(WARP, radius=round(field, 2))})
+            tracks.append(_track("fx/%s/strength" % wid, wk[::2] + [wk[-1]]))
+    return nodes, lights, tracks, {"flybys": info, "effects": effects}
