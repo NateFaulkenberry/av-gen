@@ -316,6 +316,12 @@ bool ProjectController::repair(const session::ToolId& toolId, json args, const c
                             .title = title + (r.error ? ": " + r.error->message : std::string{}),
                             .source = "Project"},
                            Clock::now());
+        } else if (r.result.is_object() && r.result.contains("notImported") && !r.result.at("notImported").empty()) {
+            store_->notify({.severity = Severity::Warning,
+                            .title = std::to_string(r.result.at("notImported").size()) +
+                                     " file(s) are somewhere AV Gen may not read, so they stay outside the project",
+                            .source = "Project"},
+                           Clock::now());
         }
     };
     (void)client_->call(toolId, std::move(args), std::move(spec));

@@ -125,7 +125,7 @@ void addAssetTests(std::vector<TestDef>& out) {
                 if (!std::filesystem::exists(folder / "audio" / "E2E-outside.wav")) {
                     return std::string("no copy in the project's audio folder");
                 }
-                if (!std::filesystem::exists(folder.parent_path() / "outside" / "E2E-outside.wav")) {
+                if (!std::filesystem::exists(folder.parent_path() / "project" / "home" / "Desktop" / "E2E-outside.wav")) {
                     return std::string("the original is gone: Import must copy, not move");
                 }
                 std::string error;

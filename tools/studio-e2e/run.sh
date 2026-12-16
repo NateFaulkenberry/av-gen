@@ -74,6 +74,8 @@ run_group() { # group, extra avgen args...
   local group="$1"; shift
   local D="$OUT/$group"
   rm -rf "$D"; mkdir -p "$D/home/Desktop" "$D/home/Downloads" "$D/home/Documents" "$D/prefs" "$D/tmp"
+  # The file the fixture keeps outside its project lives on the scratch Desktop, a folder Studio may read.
+  [ "$group" = project ] && [ -d "$OUT/outside" ] && cp "$OUT/outside/"* "$D/home/Desktop/"
   # The art lane's Blender is the fake; Claude is the fake (no account is ever read).
   printf '{"format":"avgen-settings","version":1,"claude":{"agents":{"blender":"%s","blenderMcp":"%s"}}}\n' \
     "$FAKE_BLENDER" "$FAKE_BLENDER" > "$D/prefs/settings.json"
@@ -105,14 +107,14 @@ if selects project; then
   cp "$ROOT/examples/audio-response-lab/audio-response-lab.json" "$ROOT/examples/audio-response-lab/audio-response-lab.scene.json" "$P/"
   # One stem kept OUTSIDE the project (a generated tone, never a real asset): Overview lists it with Import.
   mkdir -p "$OUT/outside"
-  python3 - "$OUT/outside/E2E-outside.wav" "$P/audio-response-lab.json" <<'PY'
+  python3 - "$OUT/outside/E2E-outside.wav" "$OUT/project/home/Desktop/E2E-outside.wav" "$P/audio-response-lab.json" <<'PY'
 import json, math, struct, sys, wave
-wav, project = sys.argv[1], sys.argv[2]
+wav, named, project = sys.argv[1], sys.argv[2], sys.argv[3]
 with wave.open(wav, "wb") as w:
     w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000)
     w.writeframes(b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * 110 * i / 8000))) for i in range(8000)))
 doc = json.load(open(project))
-doc.setdefault("assets", {}).setdefault("stems", []).append({"key": "e2e_outside", "label": "E2E outside", "file": {"path": wav}})
+doc.setdefault("assets", {}).setdefault("stems", []).append({"key": "e2e_outside", "label": "E2E outside", "file": {"path": named}})
 json.dump(doc, open(project, "w"), indent=2)
 PY
   [ -f "$ROOT/assets/kenney/grass.glb" ] && cp "$ROOT/assets/kenney/grass.glb" "$P/assets/models/e2e-grass.glb"
