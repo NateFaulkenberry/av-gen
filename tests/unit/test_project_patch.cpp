@@ -79,6 +79,14 @@ struct Rig {
         s = std::move(*made);
         s->pump();
         ok("project.create", json{{"path", "pp"}, {"scene", "empty"}});
+        // A patch names files the project holds (ADR-2790: one that names a file outside is refused), so the fixtures
+        // live in the project's audio/ folder.
+        const fs::path inside = write / "pp" / "audio";
+        fs::create_directories(inside);
+        fs::copy_file(wavA, inside / "a.wav");
+        fs::copy_file(wavB, inside / "b.wav");
+        wavA = inside / "a.wav";
+        wavB = inside / "b.wav";
     }
     ~Rig() {
         s.reset();

@@ -127,7 +127,7 @@ struct Rig {
         return r;
     }
     [[nodiscard]] fs::path stems() const {
-        return fs::weakly_canonical(write / "gaps" / "assets" / "audio" / "stems");
+        return fs::weakly_canonical(write / "gaps" / "audio");
     }
     [[nodiscard]] std::size_t undoSize() const { return edits.history().undoSize(); }
     bool undo() { return edits.execute(app::EditAction::Undo, engine); }

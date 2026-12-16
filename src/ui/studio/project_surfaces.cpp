@@ -777,7 +777,7 @@ void drawOverview(ProjectController& c, StudioStore& store, const AppState& stat
             ImGui::SameLine();
             ImGui::PushID(row.path.c_str());
             ImGui::BeginDisabled(!idle);
-            if (ImGui::SmallButton("Import")) {
+            if (ImGui::Button("Import")) {
                 (void)c.importOutside({row.path});
             }
             ImGui::EndDisabled();
@@ -802,7 +802,7 @@ void drawOverview(ProjectController& c, StudioStore& store, const AppState& stat
             const OverviewFix& fix = m.attentionFix[i];
             ImGui::PushID(fix.id.c_str());
             ImGui::BeginDisabled(c.busy() || c.repairing() || state.readOnly);
-            if (ImGui::SmallButton(fix.label.c_str())) {
+            if (ImGui::Button(fix.label.c_str())) {
                 (void)c.applyFix(fix.id);
             }
             ImGui::EndDisabled();

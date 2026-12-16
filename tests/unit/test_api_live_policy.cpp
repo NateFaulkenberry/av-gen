@@ -88,6 +88,8 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"asset.import", LiveShow::Never},
     {"asset.import_audio", LiveShow::Never},
     {"audio.import_stem", LiveShow::Never},
+    {"project.localize_assets", LiveShow::Never}, // ADR-2791: copies files, rewrites what the project points at
+    {"project.apply_fix", LiveShow::Never},       // ADR-2792
     {"audio.remove_stem", LiveShow::Never},
     {"sequencer.set_playhead", LiveShow::Never},
     {"transport.step", LiveShow::Never},
