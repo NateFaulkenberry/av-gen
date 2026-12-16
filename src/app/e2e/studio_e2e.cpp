@@ -838,7 +838,8 @@ Driver::RigPose Driver::rigPose(const std::string& name) {
 }
 
 std::string Driver::viewportMode() {
-    const scene::ViewportView v = app_.viewportView_;
+    // What the canvas shows, not only what was chosen: a choice the app overrules (a preview mode, an output) is the film.
+    const scene::ViewportView v = app_.effectiveViewportView();
     if (v.showsFilm()) {
         return "film";
     }
@@ -965,6 +966,13 @@ void Driver::clearNotes() {
 }
 
 int Driver::noteMarksDrawn() { return app_.create_ != nullptr ? app_.create_->notes().marksDrawn() : -1; }
+
+void Driver::setPreviewMode(const std::string& name) {
+    ui::PreviewViewMode mode = ui::PreviewViewMode::Workspace;
+    if (app_.panel_ != nullptr && ui::previewViewModeFromName(name, mode)) {
+        app_.panel_->preview.mode = mode;
+    }
+}
 
 bool Driver::cleanViewOn() const { return app_.panel_ != nullptr && app_.panel_->editor.cleanView; }
 void Driver::setCleanView(bool on) {

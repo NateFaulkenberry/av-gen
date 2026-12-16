@@ -185,9 +185,10 @@ StepResult goInspect(Driver& d) { return goToWorkspace(d, "Inspect", "inspect");
 
 // Steps that leave one scene note made with the Note tool on an object the camera was framed on: the object's row in
 // vars["row"], the note's id in vars["noteId"].
-T& withSceneNote(T& t) {
-    t.step("no notes from an earlier case, the Note tool off", [](Driver& d) {
+T& withSceneNote(T& t, bool cleanView = false) {
+    t.step("no notes from an earlier case, the Note tool off", [cleanView](Driver& d) {
             d.clearNotes();
+            d.setCleanView(cleanView); // the owner keeps the clean view on: a note is taken with it on
             return StepResult::done();
         })
         .step("an object row", pickFramableRow)
@@ -929,6 +930,157 @@ void addInspectTests(std::vector<TestDef>& out) {
             })
             .cleanup("clean view off", [](Driver& d) {
                 d.setCleanView(false);
+                d.clearNotes();
+                return StepResult::done();
+            })
+            .take());
+
+    // ---- the owner's saved state (ADR-2870, ADR-2871) -------------------------------------------------------------
+    // The cases above start from default preferences. The owner's settings keep the canvas's preview mode on Output
+    // Frame and the clean view on; with those, the fly keys, the viewpoint menu and the Note tool did nothing.
+    const auto ownerState = [](Driver& d) {
+        d.setPreviewMode("outputFrame");
+        d.setCleanView(true);
+        return StepResult::done();
+    };
+    const auto defaultState = [](Driver& d) {
+        d.setPreviewMode("workspace");
+        d.setCleanView(false);
+        d.setViewportMode("editor");
+        return StepResult::done();
+    };
+    const auto pointAtPicture = [](Driver& d) {
+        const auto c = d.canvasCentre();
+        return d.moveTo(c[0], c[1]);
+    };
+    const auto notePose = [](Driver& d) {
+        const auto p = d.viewportPose();
+        for (int i = 0; i < 3; ++i) {
+            d.setNum("e" + std::to_string(i), p.eye[static_cast<std::size_t>(i)]);
+        }
+        return StepResult::done();
+    };
+    const auto poseMoved = [](Driver& d) -> std::optional<std::string> {
+        const auto p = d.viewportPose();
+        const std::array<float, 3> before{static_cast<float>(d.num("e0")), static_cast<float>(d.num("e1")),
+                                          static_cast<float>(d.num("e2"))};
+        if (distance3(p.eye, before) < 0.05f) {
+            return fmt::format("holding an arrow key over the viewport did not move the camera (the viewport shows the "
+                               "\"{}\" view)",
+                               d.viewportMode());
+        }
+        return std::nullopt;
+    };
+
+    out.push_back(
+        T("inspect.owner-prefs-fly-keys", "inspect", "With an Output Frame preview mode and the clean view saved, the arrows still fly")
+            .screen("Inspect > Viewport")
+            .component("keyboard fly-through, preferences")
+            .expect("with the preferences the owner keeps (canvas preview mode Output Frame, clean view on), Inspect shows "
+                    "its free viewpoint and holding Up over the viewport moves it")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("go to Inspect", goInspect)
+            .step("the owner's preferences", ownerState)
+            .step("free viewpoint", [](Driver& d) {
+                d.setViewportMode("editor");
+                return StepResult::done();
+            })
+            .frames("settle", 20)
+            .check("the viewport shows the free viewpoint", [](Driver& d) -> std::optional<std::string> {
+                if (d.viewportMode() != "editor") {
+                    return fmt::format("the editor viewpoint is chosen but the viewport shows the \"{}\" view",
+                                       d.viewportMode());
+                }
+                return std::nullopt;
+            })
+            .step("point at the picture", pointAtPicture)
+            .step("note the camera", notePose)
+            .step("hold Up", [](Driver& d) { return d.holdKey("Up", 15); })
+            .frames("settle", 4)
+            .check("the camera moved", poseMoved)
+            .cleanup("default preferences", defaultState)
+            .take());
+
+    out.push_back(
+        T("inspect.owner-prefs-leave-film", "inspect", "The viewpoint menu leaves the film's camera for the free viewpoint, and goes back")
+            .screen("Inspect > Viewport toolbar")
+            .component("viewpoint menu, preferences")
+            .expect("with the owner's preferences and the viewport on the film's camera, choosing Editor viewpoint from the "
+                    "toolbar's menu shows the free viewpoint, which the arrows move; choosing Film camera shows the film "
+                    "again, where it was")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("go to Inspect", goInspect)
+            .step("the owner's preferences", ownerState)
+            .step("on the film's camera", [](Driver& d) {
+                d.setViewportMode("film");
+                return StepResult::done();
+            })
+            .frames("settle", 20)
+            .step("note the film's camera", [](Driver& d) {
+                const auto p = d.viewportPose();
+                for (int i = 0; i < 3; ++i) {
+                    d.setNum("f" + std::to_string(i), p.eye[static_cast<std::size_t>(i)]);
+                }
+                return StepResult::done();
+            })
+            .click("open the viewpoint menu", in(kCanvas, "Film"))
+            .frames("open", 4)
+            .click("Editor viewpoint", in("##Popup_", "Editor viewpoint"))
+            .frames("settle", 10)
+            .check("the viewport left the film's camera", [](Driver& d) -> std::optional<std::string> {
+                if (d.viewportMode() != "editor") {
+                    return fmt::format("after choosing Editor viewpoint the viewport still shows the \"{}\" view",
+                                       d.viewportMode());
+                }
+                return std::nullopt;
+            })
+            .step("point at the picture", pointAtPicture)
+            .step("note the camera", notePose)
+            .step("hold Right", [](Driver& d) { return d.holdKey("Right", 15); })
+            .frames("settle", 4)
+            .check("the arrows move the free viewpoint", poseMoved)
+            .click("open the viewpoint menu again", in(kCanvas, "Editor viewpoint"))
+            .frames("open", 4)
+            .click("Film camera", in("##Popup_", "Film camera"))
+            .frames("settle", 10)
+            .check("back on the film's camera, where it was", [](Driver& d) -> std::optional<std::string> {
+                if (d.viewportMode() != "film") {
+                    return fmt::format("after choosing Film camera the viewport shows the \"{}\" view", d.viewportMode());
+                }
+                const auto p = d.viewportPose();
+                const std::array<float, 3> film{static_cast<float>(d.num("f0")), static_cast<float>(d.num("f1")),
+                                                static_cast<float>(d.num("f2"))};
+                if (distance3(p.eye, film) > 0.01f) {
+                    return fmt::format("the film's camera moved {:.2f} m while the free viewpoint was flown",
+                                       distance3(p.eye, film));
+                }
+                return std::nullopt;
+            })
+            .cleanup("default preferences", defaultState)
+            .take());
+
+    out.push_back(
+        withSceneNote(T("inspect.note-in-clean-view", "inspect", "A note is taken with the clean view on")
+                          .screen("Inspect > Viewport")
+                          .component("notes, clean view")
+                          .expect("with the clean view on, the Note tool still takes a note: N, a click on an object, "
+                                  "typing and Enter add a note anchored in the scene, and the clean view stays on")
+                          .tag("real-input")
+                          .step("project", needProject, 20.0)
+                          .step("go to Inspect", goInspect)
+                          .step("free viewpoint", [](Driver& d) {
+                              d.setViewportMode("editor");
+                              return StepResult::done();
+                          })
+                          .frames("settle", 20),
+                      /*cleanView=*/true)
+            .check("the clean view is still on", [](Driver& d) -> std::optional<std::string> {
+                return d.cleanViewOn() ? std::nullopt
+                                       : std::optional<std::string>("taking the note turned the clean view off");
+            })
+            .cleanup("notes cleared, clean view off", [](Driver& d) {
                 d.clearNotes();
                 return StepResult::done();
             })

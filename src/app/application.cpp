@@ -6118,8 +6118,10 @@ scene::ViewportView Application::effectiveViewportView() const {
     if (engine_ == nullptr || engine_->composition() == nullptr) {
         return {};
     }
+    // ADR-2870: Inspect and Edit draw no output frame (drawInspectCanvas), so the preview mode is not theirs to apply. A
+    // saved Output Frame mode used to pin their canvas to the film unseen: the viewpoint menu and the fly keys did nothing.
     if (ui::viewportShowsFilm(viewportView_.showsFilm(),
-                              panel_ != nullptr && ui::modeShowsOutputFrame(panel_->preview.mode),
+                              panel_ != nullptr && !viewportKeepsFilm() && ui::modeShowsOutputFrame(panel_->preview.mode),
                               outputs_.openCount() > 0 || share_.isOpen(),
                               /*hasComposition=*/true)) {
         return {};
@@ -8236,7 +8238,7 @@ int Application::runLive() {
             panel_->viewportViewForced = !viewportView_.showsFilm() && shown.showsFilm();
             panel_->viewportViewNote.clear();
             if (panel_->viewportViewForced) {
-                if (ui::modeShowsOutputFrame(panel_->preview.mode)) {
+                if (ui::modeShowsOutputFrame(panel_->preview.mode) && !viewportKeepsFilm()) {
                     panel_->viewportViewNote = "the canvas is in " +
                                                std::string(ui::previewViewModeLabel(panel_->preview.mode)) +
                                                " mode, which shows what renders";

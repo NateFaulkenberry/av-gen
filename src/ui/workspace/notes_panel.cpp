@@ -452,7 +452,8 @@ bool NotesController::drawViewport(const CanvasRect& image) {
             }
         }
     }
-    const bool tooling = !ImGui::IsAnyItemHovered() && image.hovered && r.hovered.empty() && !hidden;
+    // ADR-2871: the clean view hides the marks already made, never the tool: a note can be taken with it on.
+    const bool tooling = !ImGui::IsAnyItemHovered() && image.hovered && r.hovered.empty();
     if (auto draft = viewportTool_.update(image, tooling, scene ? "scene" : "viewport", t)) {
         if (scene) {
             // Inspect: the note marks a place in the scene, not a spot on this picture. A box marks its centre.
