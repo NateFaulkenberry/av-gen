@@ -40,7 +40,7 @@ struct Visible {
 
 class InspectModel {
 public:
-    static constexpr std::size_t kAssetLimit = 200; // asset.list's own cap per call (E24)
+    static constexpr std::size_t kAssetLimit = 5000; // asset.list's cap for source=project
     static constexpr std::chrono::milliseconds kSearchDebounce{150};
     static constexpr std::chrono::milliseconds kLevelsEvery{100};
 
@@ -86,15 +86,6 @@ public:
     // The query the listed assets answer (they answer `assetQuery()` once this equals it and nothing is pending).
     [[nodiscard]] const std::string& assetsFor() const { return assetsFor_; }
     void refreshAssets() { assetsWanted_ = true; }
-    // ADR-2667: "This project" asks asset.list for the project's own files only (source=project), so they are not
-    // cut off by the first-200 cap over everything visible. A change asks again.
-    void setAssetProjectOnly(bool on) {
-        if (on != assetProjectOnly_) {
-            assetProjectOnly_ = on;
-            assetsWanted_ = true;
-        }
-    }
-    [[nodiscard]] bool assetProjectOnly() const { return assetProjectOnly_; }
     [[nodiscard]] const AssetList& assets() const { return assets_; }
     [[nodiscard]] bool assetsPending() const { return assetCall_.valid() && assetCall_.pending(); }
     [[nodiscard]] bool assetsKnown() const { return assetsKnown_; }
@@ -192,7 +183,6 @@ private:
     std::string assetsFor_;
     Clock::time_point assetQueryAt_{};
     bool assetsWanted_ = true;
-    bool assetProjectOnly_ = false;
     bool assetsKnown_ = false;
     session::CallHandle assetCall_;
     AssetList assets_;

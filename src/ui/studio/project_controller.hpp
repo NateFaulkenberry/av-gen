@@ -87,6 +87,13 @@ public:
     // "Check again" on the degraded banner: project.refresh_assets re-reads every reference (ADR-2208). Read-only, so
     // it is allowed while a flow runs; false when one is already in flight or no project is open.
     bool refreshAssets();
+    // Overview's "Outside this project": copy the files into the project and point it at the copies
+    // (project.localize_assets). `files` empty is every one. One undoable change, left unsaved. False while another
+    // repair is in flight or no project is open.
+    bool importOutside(std::vector<std::string> files);
+    // A Fix button: project.apply_fix for one id from project.list_fixes. One undoable change, left unsaved.
+    bool applyFix(const std::string& id);
+    [[nodiscard]] bool repairing() const { return repairInFlight_; }
     [[nodiscard]] bool refreshingAssets() const { return refreshInFlight_; }
     // Recent's Locate and Remove (Studio preferences; no Session call).
     bool locate(const std::filesystem::path& from, const std::filesystem::path& to);
@@ -170,6 +177,8 @@ private:
     nlohmann::json assetReport_ = nullptr; // project.refresh_assets's last answer, for assetKey_'s project revision
     std::uint64_t assetKey_ = 0;
     bool refreshInFlight_ = false;
+    bool repairInFlight_ = false;
+    bool repair(const session::ToolId& tool, nlohmann::json args, const char* failedTitle);
     [[nodiscard]] std::uint64_t revisionKey() const;
     nlohmann::json projectState_ = nullptr;
     std::uint64_t stateKey_ = 0; // generation x revisions the cached project.get_state belongs to

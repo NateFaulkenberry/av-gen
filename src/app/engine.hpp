@@ -284,6 +284,50 @@ public:
     // at the same relative path under `to`, where the caller has already copied those files. The decoded content is
     // the same bytes, so nothing is reloaded; the next save writes the references against the new folder.
     void relocateProjectFiles(const std::filesystem::path& from, const std::filesystem::path& to);
+    // Every in-memory file reference (as relocateProjectFiles lists them) that `moved` answers for is pointed at the
+    // answer. Nothing is reloaded: the caller promises the bytes are the same.
+    void rewriteProjectFiles(const std::function<std::optional<std::filesystem::path>(const std::filesystem::path&)>& moved);
+
+    // ---- self-contained projects (owner, 2026-12-14) ----------------------------------------------------------
+    // Copies the files the project names from outside the project folder -- the music, its clips, the stems -- into
+    // <project folder>/audio and points every reference at the copy (scene models: assets/models). COPY, never
+    // move: the original stays. A name taken by a file with the same bytes is reused; by different bytes, the copy
+    // is <stem>-<n><ext>. `only` limits it to those files (absolute, or relative to the project folder); empty is
+    // every one. `folder` is the project folder to copy into (default: the open project's), `scene` also takes the
+    // scene's node assets (Save As does; the report does not list those). A failure removes what this call copied.
+    struct LocalizedFile {
+        std::string kind;
+        std::string pointer;
+        std::filesystem::path from;
+        std::filesystem::path to;
+        bool copied = false; // false: a file with the same bytes was already there
+    };
+    struct LocalizeReport {
+        std::vector<LocalizedFile> files;
+        std::vector<std::filesystem::path> created; // the files this call wrote (for a compensation log)
+        std::vector<std::filesystem::path> skipped; // outside `canRead`: left where they are, still referenced
+    };
+    [[nodiscard]] Result<LocalizeReport> localizeReferences(const std::vector<std::filesystem::path>& only = {},
+                                                            const std::filesystem::path& folder = {},
+                                                            bool scene = false,
+                                                            const std::function<bool(const std::filesystem::path&)>& canRead = {});
+
+    // One repair AV Gen can make without a creative judgement, as `project.list_fixes` reports it. Kinds:
+    //   assets_folder  the project's assets/ folder does not exist: create it
+    //   relink         a reference to a missing file whose file is now found in the project folder (same name, size
+    //                  and hash): point the reference at it
+    //   stem_offset    the stem-set check found one clear lag that lines the stem up with the mix: set the offset
+    struct ProjectFix {
+        std::string id;      // kind:target, stable while the project does not change
+        std::string kind;
+        std::string label;   // the button
+        std::string warning; // the line this repairs, as the report shows it (empty: matched by `target`)
+        std::string target;  // the reference's path, or the stem's key
+        std::string detail;  // what applying it does, in a sentence
+    };
+    [[nodiscard]] std::vector<ProjectFix> projectFixes() const;
+    // Applies the fixes named by `ids` (empty: all). Returns the ids applied.
+    [[nodiscard]] Result<std::vector<std::string>> applyProjectFixes(const std::vector<std::string>& ids);
     // The document `saveProject` would write for `path`, without writing it. Split out so the
     // unsaved-changes comparison below is the *same function* the save is -- a second serialiser
     // written "to match" is the shape of defect this codebase keeps finding (ADR-440).

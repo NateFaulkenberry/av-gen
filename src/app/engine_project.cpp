@@ -3,6 +3,7 @@
 // relinking both directions share. Split from engine.cpp (QA pass 2); the members are declared in engine.hpp.
 
 #include "app/engine.hpp"
+#include "api/asset_root.hpp"
 #include "api/open_for_write.hpp"
 #include "api/version.hpp"
 #include "audio/capture_coreaudio.hpp"
@@ -1589,7 +1590,7 @@ void Engine::relocateProjectFiles(const std::filesystem::path& from, const std::
     if (fromDir.empty() || fromDir == toDir) {
         return;
     }
-    const auto moved = [&](const std::filesystem::path& p) -> std::optional<std::filesystem::path> {
+    rewriteProjectFiles([&](const std::filesystem::path& p) -> std::optional<std::filesystem::path> {
         if (p.empty()) {
             return std::nullopt;
         }
@@ -1598,7 +1599,14 @@ void Engine::relocateProjectFiles(const std::filesystem::path& from, const std::
             return std::nullopt;
         }
         return toDir / rel;
-    };
+    });
+    // A reference kept unresolved (ADR-2164) is written as it was read, relative to its folder: the folder moved.
+    if (normalAbsolute(kept_.dir) == fromDir) {
+        kept_.dir = toDir;
+    }
+}
+
+void Engine::rewriteProjectFiles(const std::function<std::optional<std::filesystem::path>(const std::filesystem::path&)>& moved) {
     const auto move = [&](std::filesystem::path& p) {
         if (auto m = moved(p)) {
             p = *m;
@@ -1629,10 +1637,6 @@ void Engine::relocateProjectFiles(const std::filesystem::path& from, const std::
                 comp->rebaseLightRigPath(*m);
             }
         }
-    }
-    // A reference kept unresolved (ADR-2164) is written as it was read, relative to its folder: the folder moved.
-    if (normalAbsolute(kept_.dir) == fromDir) {
-        kept_.dir = toDir;
     }
 }
 
@@ -3816,6 +3820,279 @@ Result<void> Engine::applyProjectBlocks(const std::map<std::string, nlohmann::js
         }
     }
     return {};
+}
+
+
+// ---- self-contained projects: import what lives outside, and the repairs AV Gen can make ---------------------------
+
+namespace {
+
+// `dir`/name for `source`, never over a file with other bytes: a taken name is reused when the bytes are the same,
+// else the copy is <stem>-<n><ext>. `planned` holds the destinations this call has already chosen, with their hash.
+std::filesystem::path chooseDestination(const std::filesystem::path& dir, const std::filesystem::path& source,
+                                        const std::string& hash, std::map<std::filesystem::path, std::string>& planned,
+                                        bool& existing) {
+    std::error_code ec;
+    existing = false;
+    std::filesystem::path target = dir / source.filename();
+    for (int n = 2;; ++n) {
+        if (const auto it = planned.find(target); it != planned.end()) {
+            if (it->second == hash) {
+                existing = true;
+                return target;
+            }
+        } else if (!std::filesystem::exists(target, ec)) {
+            break;
+        } else if (const auto there = sha256File(target); there && *there == hash) {
+            existing = true;
+            break;
+        }
+        target = dir / fmt::format("{}-{}{}", source.stem().string(), n, source.extension().string());
+    }
+    planned.emplace(target, hash);
+    return target;
+}
+
+} // namespace
+
+Result<Engine::LocalizeReport> Engine::localizeReferences(const std::vector<std::filesystem::path>& only,
+                                                          const std::filesystem::path& folderArg, bool scene,
+                                                          const std::function<bool(const std::filesystem::path&)>& canRead) {
+    std::error_code ec;
+    const std::filesystem::path folder =
+        !folderArg.empty() ? folderArg
+                           : (projectPath_.empty() ? std::filesystem::path{} : normalAbsolute(projectPath_).parent_path());
+    if (folder.empty()) {
+        return fail("this session has no project to import into");
+    }
+    const auto canon = [&](const std::filesystem::path& p) {
+        return std::filesystem::weakly_canonical(p.is_relative() ? folder / p : p, ec);
+    };
+    std::set<std::filesystem::path> wanted;
+    for (const auto& p : only) {
+        wanted.insert(canon(p));
+    }
+    struct Source {
+        std::filesystem::path file;
+        std::string kind;
+        std::string pointer;
+    };
+    std::vector<Source> sources;
+    std::set<std::filesystem::path> seen;
+    LocalizeReport report;
+    const auto consider = [&](const std::string& kind, const std::string& pointer, const std::filesystem::path& file) {
+        if (file.empty() || !std::filesystem::is_regular_file(file, ec)) {
+            return; // missing: the report's unresolved[], not an import
+        }
+        const auto key = canon(file);
+        if (!wanted.empty() && !wanted.contains(key)) {
+            return;
+        }
+        if (api::classifyReference(folder, file).scope != api::ReferenceScope::External) {
+            return; // under the project folder is inside the project (owner, 2026-12-14)
+        }
+        if (canRead && !canRead(file)) {
+            report.skipped.push_back(normalAbsolute(file));
+            return;
+        }
+        if (seen.insert(key).second) {
+            sources.push_back({normalAbsolute(file), kind, pointer});
+        }
+    };
+    for (const FileReference& r : fileReferences()) {
+        if (r.kind == "audio" || r.kind == "audioClip" || r.kind == "stem") { // environment and shader layers: not imported
+            consider(r.kind, r.pointer, r.file);
+        }
+    }
+    if (scene) {
+        if (const auto* comp = composition(); comp != nullptr) {
+            for (const auto& node : comp->nodes()) {
+                if (!node->asset.empty()) {
+                    consider("scene", "/scene/nodes/" + node->name, registry_.resolve(node->asset));
+                }
+            }
+            if (!comp->lightRigPath().empty()) {
+                consider("scene", "/scene/lightRig", registry_.resolve(comp->lightRigPath()));
+            }
+        }
+    }
+    if (sources.empty()) {
+        return report;
+    }
+    std::map<std::filesystem::path, std::string> planned;
+    std::map<std::filesystem::path, std::filesystem::path> mapping; // normalAbsolute(source) -> destination
+    std::vector<std::pair<std::filesystem::path, std::filesystem::path>> toCopy;
+    for (const Source& s : sources) {
+        const auto hash = sha256File(s.file);
+        if (!hash) {
+            return fail("cannot read '{}': {}", s.file.string(), hash.error().message);
+        }
+        // The project's own layout: audio (the music, its clips, the stems) in <project>/audio, models in assets/models.
+        const std::filesystem::path where = s.kind == "scene" ? std::filesystem::path("assets") / "models" : std::filesystem::path("audio");
+        bool existing = false;
+        const auto target = chooseDestination(folder / where, s.file, *hash, planned, existing);
+        mapping[s.file] = target;
+        if (!existing) {
+            toCopy.emplace_back(s.file, target);
+        }
+        report.files.push_back({s.kind, s.pointer, s.file, target, !existing});
+    }
+    for (const auto& [from, to] : toCopy) {
+        std::filesystem::create_directories(to.parent_path(), ec);
+        if (auto copied = api::copyFileAtomic(from, to); !copied) {
+            for (const auto& made : report.created) {
+                std::filesystem::remove(made, ec);
+            }
+            return fail("cannot copy '{}' into the project: {}", from.string(), copied.error().message);
+        }
+        report.created.push_back(to);
+        std::string ext = from.extension().string();
+        std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (ext == ".gltf") {
+            for (const auto& entry : std::filesystem::directory_iterator(from.parent_path(), ec)) {
+                if (entry.is_regular_file() && isGltfSidecar(entry.path())) {
+                    const auto side = to.parent_path() / entry.path().filename();
+                    if (!std::filesystem::exists(side, ec) && api::copyFileAtomic(entry.path(), side)) {
+                        report.created.push_back(side);
+                    }
+                }
+            }
+        }
+    }
+    rewriteProjectFiles([&](const std::filesystem::path& p) -> std::optional<std::filesystem::path> {
+        if (p.empty()) {
+            return std::nullopt;
+        }
+        if (const auto it = mapping.find(normalAbsolute(p)); it != mapping.end()) {
+            return it->second;
+        }
+        return std::nullopt;
+    });
+    log::info("localized {} file(s) into '{}'", report.files.size(), (folder / "assets").string());
+    return report;
+}
+
+std::vector<Engine::ProjectFix> Engine::projectFixes() const {
+    std::vector<ProjectFix> out;
+    if (projectPath_.empty()) {
+        return out;
+    }
+    const auto dir = projectBlockDir();
+    std::error_code ec;
+    if (!std::filesystem::is_directory(dir / "assets", ec)) {
+        out.push_back({"assets_folder", "assets_folder", "Create It", {}, "assets", "Creates the project's assets folder."});
+    }
+    // A reference to a missing file whose file is in the project folder now (the load relinks what it finds; this is
+    // what turned up after, an import or a move).
+    for (const UnresolvedReference& r : unresolvedReferences()) {
+        std::filesystem::path missing;
+        nlohmann::json ref;
+        if (r.kind == "stem" || r.kind == "audioClip") {
+            for (const auto& [key, value] : kept_.files) {
+                if (assetRefPath(value) == r.path) {
+                    missing = key;
+                    ref = value;
+                }
+            }
+        } else if (r.kind == "audio" && kept_.audio && !kept_.audio->is_array()) {
+            ref = *kept_.audio;
+            missing = resolveFrom(r.path, kept_.dir);
+        }
+        const auto parsed = readAssetRef(ref.is_null() ? nlohmann::json(r.path) : ref);
+        if (missing.empty() || !parsed) {
+            continue;
+        }
+        if (const auto found = findRelinkCandidate(*parsed, missing, dir)) {
+            out.push_back({"relink:" + r.kind + ":" + r.path, "relink", "Relink", {}, r.path,
+                           "Points the reference at " + relativeTo(*found, dir) + "."});
+        }
+    }
+    for (std::size_t i = 0; i < stems_.size(); ++i) {
+        if (i >= stemSet_.lagSeconds.size() || i >= stemSet_.match.size() || stemSet_.lagSeconds[i] == 0.0 ||
+            stemSet_.match[i] < 0.5f) {
+            continue; // no lag found, or no clear match: a stem of another song gets no offered fix
+        }
+        std::string warning;
+        for (const audio::StemDiagnostic& d : stems_[i].mix) {
+            if (d.severity == audio::StemSeverity::Warning && d.message.find("lines up with the mix") != std::string::npos) {
+                warning = d.message;
+            }
+        }
+        if (warning.empty()) {
+            continue;
+        }
+        const double aligned = stems_[i].source.offsetSeconds + stemSet_.lagSeconds[i];
+        out.push_back({"stem_offset:" + stems_[i].source.key, "stem_offset", "Set the Offset", std::move(warning),
+                       stems_[i].source.key, fmt::format("Sets the offset to {:.4f} s.", aligned)});
+    }
+    return out;
+}
+
+Result<std::vector<std::string>> Engine::applyProjectFixes(const std::vector<std::string>& ids) {
+    std::vector<std::string> done;
+    const auto dir = projectBlockDir();
+    for (const ProjectFix& fix : projectFixes()) {
+        if (!ids.empty() && std::find(ids.begin(), ids.end(), fix.id) == ids.end()) {
+            continue;
+        }
+        if (fix.kind == "assets_folder") {
+            std::error_code ec;
+            std::filesystem::create_directories(dir / "assets", ec);
+            if (ec) {
+                return fail("cannot create '{}': {}", (dir / "assets").string(), ec.message());
+            }
+        } else if (fix.kind == "stem_offset") {
+            std::vector<audio::StemSource> list;
+            for (std::size_t i = 0; i < stems_.size(); ++i) {
+                list.push_back(stems_[i].source);
+                if (stems_[i].source.key == fix.target) {
+                    list.back().offsetSeconds += stemSet_.lagSeconds[i];
+                }
+            }
+            setStems(std::move(list));
+        } else if (fix.kind == "relink") {
+            // The block as the document has it, with the missing reference's path replaced, applied as a block so
+            // the load's own reader decodes the file. One undoable edit: the blocks are what the edit capture holds.
+            const std::string kind = fix.id.substr(7, fix.id.find(':', 7) - 7);
+            if (kind == "stem") {
+                nlohmann::json block = projectBlock("assets.stems");
+                for (auto& item : block) {
+                    const auto ref = readAssetRef(item["file"]);
+                    if (ref && ref->path == fix.target) {
+                        if (const auto found = findRelinkCandidate(*ref, resolveFrom(ref->path, dir), dir)) {
+                            item["file"] = assetRefJson(*found, dir);
+                        }
+                    }
+                }
+                if (auto r = applyProjectBlock("assets.stems", block); !r) {
+                    return std::unexpected(r.error());
+                }
+            } else if (kind == "audio" && kept_.audio && !kept_.audio->is_array()) {
+                const auto ref = readAssetRef(*kept_.audio);
+                const auto found = ref ? findRelinkCandidate(*ref, resolveFrom(ref->path, kept_.dir), dir) : std::nullopt;
+                if (found) {
+                    if (auto r = applyProjectBlock("assets.audio", nlohmann::json{{"audio", assetRefJson(*found, dir)}}); !r) {
+                        return std::unexpected(r.error());
+                    }
+                }
+            } else if (kind == "audioClip" && kept_.audio && kept_.audio->is_array()) {
+                nlohmann::json list = *kept_.audio;
+                for (auto& item : list) {
+                    const auto ref = item.is_object() && item.contains("file") ? readAssetRef(item["file"]) : std::nullopt;
+                    if (ref && ref->path == fix.target) {
+                        if (const auto found = findRelinkCandidate(*ref, resolveFrom(ref->path, kept_.dir), dir)) {
+                            item["file"] = assetRefJson(*found, dir);
+                        }
+                    }
+                }
+                if (auto r = applyProjectBlock("assets.audio", nlohmann::json{{"audioClips", list}}); !r) {
+                    return std::unexpected(r.error());
+                }
+            }
+        }
+        done.push_back(fix.id);
+    }
+    return done;
 }
 
 } // namespace avgen::app

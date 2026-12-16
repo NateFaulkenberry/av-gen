@@ -1,5 +1,5 @@
 // Studio E2E: Inspect > Assets (spec category L). The scope switch, the search field, a click on an asset opening its
-// detail in the Inspector, and Refresh. ("This project" listing the project's own files is regress.inspect-assets-
+// detail in the Inspector, and Refresh. (the tab listing the project's own files is regress.inspect-assets-
 // this-project, a known defect until ui/114-open-grant merges.)
 
 #include "app/e2e/tests_common.hpp"
@@ -29,7 +29,7 @@ int assetRows(Driver& d) {
 }
 
 StepResult showAssets(Driver& d) {
-    if (d.present(in(kAssets, "All visible"))) {
+    if (d.present(in(kAssets, "Refresh"))) {
         return StepResult::done();
     }
     return clickDockTab(d, "Assets", "###inspect.assets");
@@ -39,17 +39,16 @@ StepResult showAssets(Driver& d) {
 
 void addAssetTests(std::vector<TestDef>& out) {
     out.push_back(
-        T("assets.search-and-open", "assets", "All visible lists assets; search narrows them; a click opens the detail")
+        T("assets.search-and-open", "assets", "The Assets tab lists the project's assets; search narrows them; a click opens the detail")
             .screen("Inspect > Assets")
-            .component("scope, search, asset rows, Inspector detail")
-            .expect("All visible lists rows; typing grass narrows the list to rows naming grass; a click on one makes it "
+            .component("search, asset rows, Inspector detail")
+            .expect("the project's own files are listed; typing grass narrows the list to rows naming grass; a click on one makes it "
                     "the Inspector's subject; clearing the search brings the rows back")
             .tag("smoke")
             .step("project", needProject, 20.0)
             .step("go to Inspect", [](Driver& d) { return goToWorkspace(d, "Inspect", "inspect"); })
             .step("show Assets", showAssets)
-            .click("All visible", in(kAssets, "All visible"))
-            .waitFor("rows", [](Driver& d) { return assetRows(d) > 0; }, "asset rows under All visible", 15.0)
+            .waitFor("rows", [](Driver& d) { return assetRows(d) > 0; }, "asset rows", 15.0)
             .step("count", [](Driver& d) {
                 d.setNum("all", assetRows(d));
                 return StepResult::done(fmt::format("{} rows shown", assetRows(d)));
@@ -101,6 +100,44 @@ void addAssetTests(std::vector<TestDef>& out) {
                      "the full list again", 10.0)
             .click("Refresh", exactly(kAssets, "Refresh"))
             .waitFor("rows after Refresh", [](Driver& d) { return assetRows(d) > 0; }, "the list after Refresh", 15.0)
+            .check("no error logged", noErrorsLogged)
+            .take());
+
+    // ADR-2790: a file the project uses from outside its folder is listed on Overview with Import; Import all copies it
+    // in (the original stays) and the section goes. The fixture names one outside stem (tools/studio-e2e/run.sh).
+    out.push_back(
+        T("assets.import-outside", "assets", "Overview's Import all copies a file kept outside the project into it")
+            .screen("Overview")
+            .component("Outside this project, Import all")
+            .expect("the section lists the outside stem; Import all copies it into the project's audio folder, leaves the "
+                    "original, marks the project unsaved and the section disappears")
+            .tag("smoke")
+            .step("project", needProject, 20.0)
+            .step("go to Overview", [](Driver& d) { return goToWorkspace(d, "Overview", "overview"); })
+            .waitFor("the section", [](Driver& d) { return d.present(exactly("###studio-overview", "Import all")); },
+                     "an Import all button (the fixture keeps a stem outside the project)", 20.0)
+            .capture("assets-import-outside")
+            .click("Import all", exactly("###studio-overview", "Import all"))
+            .waitFor("the section goes", [](Driver& d) { return !d.present(exactly("###studio-overview", "Import all")); },
+                     "Import all gone once nothing is outside", 20.0)
+            .check("copied, original kept, unsaved", [](Driver& d) -> std::optional<std::string> {
+                const auto folder = d.projectFile().parent_path();
+                if (!std::filesystem::exists(folder / "audio" / "E2E-outside.wav")) {
+                    return std::string("no copy in the project's audio folder");
+                }
+                if (!std::filesystem::exists(folder.parent_path() / "outside" / "E2E-outside.wav")) {
+                    return std::string("the original is gone: Import must copy, not move");
+                }
+                std::string error;
+                const nlohmann::json report = d.callTool("project.refresh_assets", nlohmann::json::object(), &error);
+                if (report.value("externalCount", 1) != 0) {
+                    return std::string("the project still names files outside it");
+                }
+                if (!d.store().session.revisions.dirty) {
+                    return std::string("the import did not mark the project unsaved");
+                }
+                return std::nullopt;
+            })
             .check("no error logged", noErrorsLogged)
             .take());
 }

@@ -156,7 +156,6 @@ private:
     std::size_t rowsDrawn_ = 0;
     char search_[128] = {};
     char assetSearch_[128] = {};
-    AssetScope assetScope_ = AssetScope::Project;
     std::string assetKind_; // empty: every kind
     std::optional<Bottom> bottomWanted_;
     std::string status_;

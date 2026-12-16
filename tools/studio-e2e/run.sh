@@ -103,6 +103,18 @@ if selects project; then
   P="$OUT/fixture"
   mkdir -p "$P/assets/models" "$P/assets/audio"
   cp "$ROOT/examples/audio-response-lab/audio-response-lab.json" "$ROOT/examples/audio-response-lab/audio-response-lab.scene.json" "$P/"
+  # One stem kept OUTSIDE the project (a generated tone, never a real asset): Overview lists it with Import.
+  mkdir -p "$OUT/outside"
+  python3 - "$OUT/outside/E2E-outside.wav" "$P/audio-response-lab.json" <<'PY'
+import json, math, struct, sys, wave
+wav, project = sys.argv[1], sys.argv[2]
+with wave.open(wav, "wb") as w:
+    w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000)
+    w.writeframes(b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * 110 * i / 8000))) for i in range(8000)))
+doc = json.load(open(project))
+doc.setdefault("assets", {}).setdefault("stems", []).append({"key": "e2e_outside", "label": "E2E outside", "file": {"path": wav}})
+json.dump(doc, open(project, "w"), indent=2)
+PY
   [ -f "$ROOT/assets/kenney/grass.glb" ] && cp "$ROOT/assets/kenney/grass.glb" "$P/assets/models/e2e-grass.glb"
   run_group project --project "$P/audio-response-lab.json" --workspace overview \
     --ai-script "$ROOT/tests/data/studio/e2e.ai-script.json" || FAILED=1

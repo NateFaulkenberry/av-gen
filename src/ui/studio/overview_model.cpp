@@ -45,26 +45,13 @@ OverviewModel buildOverview(const AppState& state, const json& ps, const std::fi
             m.facts.push_back(count(t->get<std::int64_t>(), "timeline track", "timeline tracks"));
         }
     }
-    if (state.externalCount && *state.externalCount > 0) {
-        m.facts.push_back(count(static_cast<std::int64_t>(*state.externalCount), "file lives outside this project",
-                                "files live outside this project"));
+    for (const AssetItem& item : state.external) {
+        const bool importable = item.kind == "audio" || item.kind == "audioClip" || item.kind == "stem";
+        m.elsewhere.push_back({item.path, item.path, importable});
     }
-    if (state.unmanagedCount && *state.unmanagedCount > 0) {
-        m.facts.push_back(count(static_cast<std::int64_t>(*state.unmanagedCount),
-                                "file is in the project folder but not in assets/",
-                                "files are in the project folder but not in assets/"));
+    if (state.externalCount && *state.externalCount > state.external.size()) {
+        m.elsewhere.push_back({"and " + std::to_string(*state.externalCount - state.external.size()) + " more", {}, false});
     }
-    const auto listed = [&m](const std::vector<AssetItem>& items, std::optional<std::size_t> total,
-                             const char* label, const char* more) {
-        for (const AssetItem& item : items) {
-            m.elsewhere.push_back(std::string(label) + ": " + item.path);
-        }
-        if (total && *total > items.size()) {
-            m.elsewhere.push_back("and " + std::to_string(*total - items.size()) + " more " + more);
-        }
-    };
-    listed(state.external, state.externalCount, "Outside this project", "outside this project");
-    listed(state.unmanaged, state.unmanagedCount, "In the project folder, not in assets/", "in the project folder");
 
     m.attention = state.issues;
     if (ps.is_object()) {
@@ -76,6 +63,27 @@ OverviewModel buildOverview(const AppState& state, const json& ps, const std::fi
                 if (line.is_string() && std::ranges::find(m.attention, line.get<std::string>()) == m.attention.end() &&
                     !coveredByUnresolved(line.get<std::string>(), state.unresolved)) {
                     m.attention.push_back(line.get<std::string>());
+                }
+            }
+        }
+    }
+    m.attentionFix.assign(m.attention.size(), OverviewFix{});
+    if (ps.is_object()) {
+        if (const auto f = ps.find("fixes"); f != ps.end() && f->is_array()) {
+            for (const json& fix : *f) {
+                const std::string id = fix.value("id", std::string{});
+                const std::string kind = fix.value("kind", std::string{});
+                const std::string warning = fix.value("warning", std::string{});
+                const std::string target = fix.value("target", std::string{});
+                for (std::size_t i = 0; i < m.attention.size(); ++i) {
+                    const std::string& line = m.attention[i];
+                    const bool hit = !warning.empty()                  ? line.find(warning) != std::string::npos
+                                     : kind == "assets_folder"         ? line.starts_with("This project's assets folder is missing")
+                                     : kind == "relink"                ? line.find(": " + target) != std::string::npos
+                                                                         : false;
+                    if (hit && m.attentionFix[i].id.empty()) {
+                        m.attentionFix[i] = {id, fix.value("label", std::string{"Fix"}), fix.value("detail", std::string{})};
+                    }
                 }
             }
         }

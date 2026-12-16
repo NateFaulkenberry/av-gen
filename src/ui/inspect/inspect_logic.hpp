@@ -163,19 +163,12 @@ struct AssetRow {
 };
 struct AssetList {
     std::vector<AssetRow> rows;
-    std::optional<std::size_t> totalVisible; // the catalogue's size (asset.list), absent for asset.search
-    bool pagingKnown = false;                // the result names a next page (115); false in this build
 };
 [[nodiscard]] AssetList parseAssetList(const nlohmann::json& result);
 
-enum class AssetScope : std::uint8_t { Project, All };
-// The rows a scope shows: "This project" is `source == project`; "All visible" is everything the session can read.
-[[nodiscard]] std::vector<const AssetRow*> assetsInScope(const AssetList& list, AssetScope scope);
-
-// The count line, honest about the 200 cap: "38 of 38", "200 of 1,842 (refine the search)", "12 in this project
-// (of 200 listed)".
-[[nodiscard]] std::string assetCountLabel(std::size_t shown, std::size_t listed, std::optional<std::size_t> total,
-                                          AssetScope scope, std::size_t limit, bool searching = false);
+// The count line for the project's own assets: "4 in this project", "3 match", and the cap when a list reaches it.
+[[nodiscard]] std::string assetCountLabel(std::size_t shown, std::size_t listed, std::size_t limit,
+                                          bool searching = false);
 // 1234567 -> "1,234,567".
 [[nodiscard]] std::string withCommas(std::uint64_t n);
 // 12400000 -> "11.8 MB".
