@@ -5559,7 +5559,6 @@
           "role",
           "offsetSeconds",
           "gainDb",
-          "id",
           "path",
           "sha256",
           "size",
@@ -5741,7 +5740,6 @@
                 "role",
                 "offsetSeconds",
                 "gainDb",
-                "id",
                 "path",
                 "analysis",
                 "signalCount"

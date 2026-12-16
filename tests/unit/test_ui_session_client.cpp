@@ -519,7 +519,7 @@ TEST_CASE("A tool this build does not have reads as Hidden, not in this build", 
     auto s = makeSession(host);
     us::AvailabilityCache cache(*s);
     (void)cache.refresh(us::parseSessionInfo(s->call("session.info").result), 1);
-    const us::Gate absent = cache.gateByName("project.localize_assets");
+    const us::Gate absent = cache.gateByName("project.no_such_tool");
     CHECK(absent.state == us::GateState::Hidden);
     CHECK(absent.reason == "not in this build");
     CHECK(cache.gateByName("parameter.get").enabled());

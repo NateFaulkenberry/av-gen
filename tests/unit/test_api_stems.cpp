@@ -1,5 +1,5 @@
 // ADR-2158 (Engine API stage S5): audio stems through the session. `audio.import_stem` copies a stem into
-// <project>/assets/audio/stems/ under ADR-2156's file identity (sha256 de-duplication, a manifest v2 entry, the copy
+// <project>/audio/ (ADR-2790) under ADR-2156's file identity (sha256 de-duplication, a manifest v2 entry, the copy
 // renamed into place), installs it with `Engine::setStems`, and returns the stem.<key>.* signals read back from the
 // bus. A route on one binds and the route audit calls it live; project.save writes assets.stems[i] with a file
 // reference and project.open restores it.
@@ -136,8 +136,8 @@ TEST_CASE("audio.import_stem: the stem's signals are on the bus, a route on one 
     REQUIRE(imported.success);
     checkOutput(*rig.s, "audio.import_stem", imported);
     const json& out = imported.result;
-    CHECK(out.at("id") == "asset://project/audio/stems/drums.wav");
-    CHECK(fs::exists(project / "assets" / "audio" / "stems" / "drums.wav"));
+    CHECK(out.at("id").is_null()); // audio/ is the project's own folder, not a catalogued asset
+    CHECK(fs::exists(project / "audio" / "drums.wav"));
     CHECK(out.at("duplicate") == false);
     CHECK(out.at("role") == "drums");
     CHECK(out.at("analysis").at("analysed") == true);
@@ -159,22 +159,6 @@ TEST_CASE("audio.import_stem: the stem's signals are on the bus, a route on one 
         const auto roles = out.at("roleSignals").get<std::vector<std::string>>();
         CHECK(std::find(roles.begin(), roles.end(), "role.drums.level") != roles.end());
     }
-    // The manifest names the copy with what the analysis found.
-    {
-        std::ifstream in(project / "assets" / "manifest.json");
-        const json manifest = json::parse(in);
-        bool found = false;
-        for (const json& e : manifest.at("assets")) {
-            if (e.at("path") == "assets/audio/stems/drums.wav") {
-                found = true;
-                CHECK(e.at("id") == "asset://project/audio/stems/drums.wav");
-                CHECK(e.at("sha256") == out.at("sha256"));
-                CHECK(e.at("import").at("sampleRate") == 48000);
-            }
-        }
-        CHECK(found);
-    }
-
     // A route from it binds, and the audit calls it live.
     const auto route = rig.s->call("modulation.create",
                                    json{{"source", "stem.drums.level"}, {"target", "camera/height"}, {"amount", 0.5}});
@@ -200,7 +184,7 @@ TEST_CASE("audio.import_stem: the stem's signals are on the bus, a route on one 
         CHECK(stem.at("key") == "drums");
         CHECK(stem.at("role") == "drums");
         CHECK(stem.at("label") == "Drum bus");
-        CHECK(stem.at("file").at("path") == "assets/audio/stems/drums.wav");
+        CHECK(stem.at("file").at("path") == "audio/drums.wav");
         CHECK(stem.at("file").at("size") == out.at("size"));
         CHECK(stem.at("file").at("sha256") == out.at("sha256"));
     }
@@ -250,7 +234,7 @@ TEST_CASE("audio.import_stem refuses a duplicate key, a bad key or role, and a p
         INFO(code(second));
         REQUIRE(second.success);
         CHECK(second.result.at("duplicate") == true);
-        CHECK(second.result.at("id") == "asset://project/audio/stems/drums.wav");
+        CHECK(fs::exists(second.result.at("path").get<std::string>()));
         CHECK(rig.engine.stems().size() == 2);
     }
     SECTION("a key that is not an identifier") {

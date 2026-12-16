@@ -3968,7 +3968,7 @@ Result<Engine::LocalizeReport> Engine::localizeReferences(const std::vector<std:
         }
         return std::nullopt;
     });
-    log::info("localized {} file(s) into '{}'", report.files.size(), (folder / "assets").string());
+    log::info("localized {} file(s) into '{}'", report.files.size(), folder.string());
     return report;
 }
 
