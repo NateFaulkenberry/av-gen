@@ -229,7 +229,7 @@ public:
         float fovDegrees = 0.0f;
     };
     [[nodiscard]] RigPose rigPose(const std::string& name);
-    // What the viewport looks through: "editor", "film" or "through:<name>"; and the lens the picture is drawn with.
+    // What the viewport shows (not only what was chosen): "editor", "film" or "through:<name>"; and the lens.
     [[nodiscard]] std::string viewportMode();
     [[nodiscard]] float viewportFovDegrees();
     // Pixels that differ between two captures inside the canvas (the toolbar's own line and the tip excluded). -1 when a
@@ -237,6 +237,8 @@ public:
     [[nodiscard]] long canvasPixelsChanged(const std::filesystem::path& a, const std::filesystem::path& b);
     [[nodiscard]] bool cleanViewOn() const;
     void setCleanView(bool on);
+    // The canvas's preview mode as a saved preference sets it: "workspace", "outputFrame" or "outputPreview".
+    void setPreviewMode(const std::string& name);
     // Inspect's 3D notes: the newest live note's world anchor, and where a world point is on the screen now.
     struct SceneNote {
         bool ok = false;
