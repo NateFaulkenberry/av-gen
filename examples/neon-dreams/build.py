@@ -1261,6 +1261,7 @@ FILM_LOOK = {"post/grade/saturation": 1.14, "post/grade/contrast": 1.06, "post/t
              "post/halation/warmth": 0.5, "post/output/grain": 0.05, "post/output/vignette": 0.22,
              "post/motionBlur/amount": 0.5, "post/motionBlur/maxRadius": 40.0}
 FW_INFO = {}
+UFO_FX = {"effects": [], "markers": []}   # nd_ufo's effects and markers, filled by scene_doc
 # ADR-2119 (owner msg 149: "clouds all around more animated ... fog layers or distortion/movement"): the billows boil in
 # place over 7 s clocks (1.2 m/s, rising and rolling along the curl field) and their tatters writhe; thin edges take
 # 35 % of the air's colour (59.6 s: the edge "too CG")
@@ -1560,6 +1561,8 @@ def scene_doc(state="uv", sky_map=None):
     nodes += u_nodes
     flyer_lights = flyer_lights + u_lights
     alien_tracks = alien_tracks + u_tracks
+    UFO_FX["effects"] = u_info.pop("effects")   # the crafts' warps and ripples (the scene's effects)
+    UFO_FX["markers"] = u_info.pop("markers")   # what fires the ripples, on the Cloud Diving notes
     FW_INFO.update(u_info)
     programs = [
         moon_program("ndMoon", [v * MOON_GAIN for v in pal("moon_disc", state)], ml, 3.0 / R, md[1] * D, R),
@@ -1608,7 +1611,8 @@ def scene_doc(state="uv", sky_map=None):
                      "order": 0, "activation": "always",
                      "parameters": {"brightness": 1.6, "density": 0.45, "magnitudeSlope": 5.5, "colorSpread": 0.35,
                                     "twinkle": 0.2, "twinkleRate": 1.0, "horizonFade": 0.5, "band": 0.25,
-                                    "bandTilt": 40.0, "daylight": 0.0}}] + bd["info"].get("effects", []),
+                                    "bandTilt": 40.0, "daylight": 0.0}}] + bd["info"].get("effects", [])
+                   + UFO_FX["effects"],
         "nodes": nodes + [{"name": "ride", "kind": "spline", "spline": {
             "name": "ride", "kind": "catmullRom", "closed": False, "tension": 0.5, "generator": "points",
             "samplesPerSegment": 4, "points": [{"position": r3(p), "roll": 0.0, "scale": 1.0} for p in dense]}}],
@@ -1993,7 +1997,9 @@ def project_doc(scene_rel, audio_dir, tracks, routes, sources):
         # iteration 10: the cast's clip cues (jetpack take-offs and landings); positions are timeline tracks above
         **({"sequence": {"name": "neon-dreams-cast", "duration": SONG, "actors": SEQUENCE_ACTORS,
                          # it12c (msg 161): the kick's onsets as markers, for the speakers' pulse triggers
-                         "markers": band()["info"].get("markers", [])}} if SEQUENCE_ACTORS else {}),
+                         # and the UFOs' (2026-12-16): one per craft, on its Cloud Diving note
+                         "markers": sorted(band()["info"].get("markers", []) + UFO_FX["markers"],
+                                           key=lambda m: m["time"])}} if SEQUENCE_ACTORS else {}),
     }
 
 
