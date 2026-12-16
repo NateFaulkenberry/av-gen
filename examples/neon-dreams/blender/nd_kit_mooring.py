@@ -679,7 +679,7 @@ def deck_kit():
     lamp(A.m("lantern"), (0, 0, 15.05), 0.12, 0.8, 0.5)
     A.meta = dict(top_y_m=12.8, footprint_m=[2.2, 3.4]); A.finish(); out.append(A)
     A = Asset("pier_span_22m")                      # the pier: instance end to end; drop and tilt the last ones for the broken spans
-    deck_box(A, (0, 0, -0.2), (22.0, 5.5, 0.4), "planks", "y"); A.m("trim").box((0, 0, -0.75), (22.0, 1.2, 0.7))
+    deck_box(A, (0, 0, -0.2), (22.0, 5.1, 0.4), "planks", "y"); A.m("trim").box((0, 0, -0.75), (22.0, 1.2, 0.7))  # 5.1 wide: the 0.2 m edge trims (below) are flush with its sides, so no two top faces share a plane (they z-fought)
     for sy in (-2.65, 2.65):
         A.m("trim").box((0, sy, -0.35), (22.0, 0.2, 0.7)); A.m("metal").box((0, sy, 1.05), (22.0, 0.05, 0.05)); A.m("metal").box((0, sy, 0.55), (22.0, 0.03, 0.03))
         for k in range(12):
