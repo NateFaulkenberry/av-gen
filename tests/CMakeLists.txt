@@ -385,7 +385,13 @@ if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
         # ADR-1100: the engine reads and writes the project's live block through these.
         "${CMAKE_SOURCE_DIR}/src/app/interactive_resolution.cpp"
         # ADR-2670: the review panel's real-input test drives Create's notes, which write the workspace journal.
-        "${CMAKE_SOURCE_DIR}/src/app/workspace_journal.cpp")
+        "${CMAKE_SOURCE_DIR}/src/app/workspace_journal.cpp"
+        # ADR-2790: the self-contained real-input test drives Overview over a real session with undo, which
+        # needs the edit system, its capture sink and the example index the Home model reads.
+        "${CMAKE_SOURCE_DIR}/src/app/edit_system.cpp"
+        "${CMAKE_SOURCE_DIR}/src/app/edit_capture.cpp"
+        "${CMAKE_SOURCE_DIR}/src/app/ai_edit_sink.cpp"
+        "${CMAKE_SOURCE_DIR}/src/app/examples.cpp")
     target_include_directories(avgen_render_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_compile_definitions(avgen_render_tests PRIVATE AVGEN_GLASS_FIXTURE_DIR="${AVGEN_GLASS_FIXTURE_DIR}") # ADR-1819
     # ADR-2520: test_demo_arms_gpu.cpp runs tools/demo/run-demo.sh against this build's app and fakes.
