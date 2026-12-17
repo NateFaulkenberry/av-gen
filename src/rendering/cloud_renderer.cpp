@@ -997,10 +997,15 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
     // placed so each band's predicted time is the target: the cost of every row is learned from the bands of the
     // frames before (the camera moves a little in a frame, so the last frame's cost by row predicts this one's).
     const bool timed = bandTargetMs_ > 0.0 && !standIn;
+    bool haveProfile = false;
     std::vector<std::uint32_t> edges; // timed: band b is rows [edges[b], edges[b + 1])
     if (timed) {
-        if (rowMs_.size() != mh) { // no profile for this height yet: an even cost per row, from a budget of 2^24 units
-            const double first = std::max(1.0, std::ceil(static_cast<double>(marchUnits) / static_cast<double>(1ull << 24)));
+        haveProfile = rowMs_.size() == mh;
+        if (rowMs_.size() != mh) {
+            // no profile for this height yet: an even cost per row, from a budget of 2^22 units (ADR-2885). The rows are not
+            // even: through dense cloud the top rows of a low, upward-looking camera cost 3x the average, and a first band of
+            // 2^24 units took 63 to 76 ms against its 25 ms target (a GPU hang one run in three at that camera).
+            const double first = std::max(1.0, std::ceil(static_cast<double>(marchUnits) / static_cast<double>(1ull << 22)));
             rowMs_.assign(mh, static_cast<float>(bandTargetMs_ * first / static_cast<double>(std::max(mh, 1u))));
         }
         edges.push_back(0);
@@ -1046,6 +1051,10 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
                 context_->waitForQueue();
                 const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - mark).count();
                 slowest = std::max(slowest, ms);
+                if (timing) {
+                    std::fprintf(stderr, "[segment]   clouds march band %u/%u rows %u-%u of %u: %.1f ms%s\n", b + 1, bands, y0, y1, mh, ms,
+                                 timed && haveProfile ? "" : " (no profile)");
+                }
                 *f.encoder = device.CreateCommandEncoder(); // the caller's encoder: the frame goes on in this one
                 if (timed) {
                     // the measured time keeps the band's rows in the shape they had, and rises at once or falls slowly
