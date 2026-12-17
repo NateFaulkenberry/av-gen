@@ -8,7 +8,7 @@
 
 using namespace avgen::app;
 
-TEST_CASE("hybrid: the render settings carry the command line's camera", "[app][hybrid][adr2881]") {
+TEST_CASE("hybrid: the render settings carry the command line's camera", "[gpu][app][hybrid][adr2881]") {
     const float eye[3] = {135.5f, 121.7f, 28.0f};
     const float aim[3] = {146.8f, 124.6f, 37.0f};
     AppOptions options;
@@ -22,7 +22,7 @@ TEST_CASE("hybrid: the render settings carry the command line's camera", "[app][
 }
 
 TEST_CASE("hybrid: the range is --range, else one frame at --pt-seconds, else the trace block's time",
-          "[app][hybrid][adr2881]") {
+          "[gpu][app][hybrid][adr2881]") {
     AppOptions options;
     options.ptSeconds = 3.0;
     RenderSettings base;

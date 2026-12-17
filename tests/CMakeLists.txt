@@ -360,6 +360,8 @@ if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
         "${CMAKE_SOURCE_DIR}/src/app/offline_render.cpp"
         # ADR-2341: the hybrid's per-frame trace, which the GPU half's hybrid jobs run.
         "${CMAKE_SOURCE_DIR}/src/app/hybrid_trace.cpp"
+        # ADR-2881: `--hybrid`'s settings (the camera among them) are built by a function in this file, which a test calls.
+        "${CMAKE_SOURCE_DIR}/src/app/hybrid_cli.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/control_hub.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/scene_states.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/profile_capture.cpp"
