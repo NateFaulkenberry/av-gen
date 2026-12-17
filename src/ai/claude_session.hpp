@@ -7,7 +7,8 @@
 //   claude -p --input-format stream-json --output-format stream-json --verbose
 //          --model <setting> --effort <setting>
 //          --mcp-config <run>/mcp.json --strict-mcp-config --setting-sources user
-//          --tools "Read,Task" --allowedTools "mcp__avgen__*,Read(<project>/**)"
+//          --tools "Read,Task,ToolSearch,WebSearch,WebFetch"
+//          --allowedTools "mcp__avgen__*,Read(<project>/**),WebSearch,WebFetch"
 //          --permission-mode dontAsk --permission-prompts none
 //          --append-system-prompt <AV Gen's role text> --add-dir <project> (no --max-turns: ADR-2652)
 //          --session-id <uuid> | --resume <absolute transcript path>

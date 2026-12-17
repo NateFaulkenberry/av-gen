@@ -72,7 +72,7 @@ struct AgentPlan {
 // (`blender.*`, ADR-2419): the art agent only. An unknown role: nothing.
 [[nodiscard]] bool roleMayCall(std::string_view role, std::string_view tool, const ToolRegistry& tools);
 
-// The `agents.json` text: `{ "<name>": { description, prompt, tools: ["mcp__avgen-<name>__*", "Read"],
+// The `agents.json` text: `{ "<name>": { description, prompt, tools: ["mcp__avgen-<name>__*", "Read", "WebSearch", "WebFetch"],
 // mcpServers: [ { "avgen-<name>": {type, command, args, env: {AVGEN_ATTACH_TICKET}} } ], model, effort } }` (no maxTurns: ADR-2652).
 // `skills` (an array of names) only for a role that has some. `tools` is a JSON ARRAY (Claude Code 2.1.330 refuses a string, found by Piece 0). `tickets` has one entry per role.
 // Empty `roles`: "{}".

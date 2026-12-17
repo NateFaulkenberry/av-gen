@@ -110,7 +110,7 @@ TEST_CASE("The claude child: Studio's argv and environment, the project folder, 
     CHECK(fake::Rig::flag(argv, "--add-dir") == project.string());
     // ADR-2413: delegation is on by default, so the agents' own servers are allowed as well (the main thread cannot see them).
     CHECK(fake::Rig::flag(argv, "--allowedTools") ==
-          "mcp__avgen__*,Read(" + project.string() + "/**),mcp__avgen-engine__*,mcp__avgen-art__*");
+          "mcp__avgen__*,Read(" + project.string() + "/**),WebSearch,WebFetch,mcp__avgen-engine__*,mcp__avgen-art__*");
     CHECK(fake::Rig::flag(argv, "--max-turns").empty()); // ADR-2652: no turn cap
     for (const std::string& a : argv) {
         CHECK(a.find("AVGEN_ATTACH_TICKET") == std::string::npos);
