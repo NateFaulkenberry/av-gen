@@ -33,6 +33,10 @@ public:
     [[nodiscard]] bool isPlaying() const;
     [[nodiscard]] bool atEnd() const;
 
+    // ADR-2885: call from the owning thread, about once a frame. If the system's default output changed since the device
+    // was opened, reopens on the new default and keeps the playhead and the playing state. True when it reopened (or tried).
+    bool followDefaultOutput();
+
     void seekFrames(std::uint64_t frame);
     void seekSeconds(double seconds);
     [[nodiscard]] std::uint64_t positionFrames() const;

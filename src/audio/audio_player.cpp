@@ -1,13 +1,17 @@
 #include "audio/audio_player.hpp"
 
 #include "audio/capture_coreaudio.hpp"
+#include "audio/default_device.hpp"
+#include "audio/default_device_ma.hpp"
 
 #include "core/log.hpp"
 
 #include <miniaudio.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -55,6 +59,10 @@ struct AudioPlayer::Impl {
     static void dataCallback(ma_device* device, void* output, const void* /*input*/, ma_uint32 frames);
     void render(float* out, std::uint32_t frames);
     void releaseDevice();
+    // ADR-2885: opens and starts the output device for the installed source, on the default device by its explicit id.
+    [[nodiscard]] Result<void> openDevice();
+    std::uint64_t seenDefaultGeneration = 0;
+    std::chrono::steady_clock::time_point lastReopenTry{};
 };
 
 void AudioPlayer::Impl::dataCallback(ma_device* device, void* output, const void* /*input*/,
@@ -145,6 +153,49 @@ void AudioPlayer::Impl::releaseDevice() {
     deviceNameCache.clear();
 }
 
+Result<void> AudioPlayer::Impl::openDevice() {
+    ma_device_config config = ma_device_config_init(ma_device_type_playback);
+    config.playback.format = ma_format_f32;
+    config.playback.channels = Impl::kOutputChannels;
+    config.sampleRate = sampleRate; // miniaudio resamples to the device's native rate
+    // ADR-1550: miniaudio sets the output device's buffer to its period (10 ms by default). When something else is
+    // running the default output -- the owner's Multi-Output, of which it is the clock -- keep the device's current
+    // buffer instead, so playing a file never reconfigures the owner's audio. 0 = miniaudio's default.
+    config.periodSizeInFrames = courteousPeriodFrames({}, 0, /*output=*/true);
+    config.dataCallback = &Impl::dataCallback;
+    config.pUserData = this;
+
+    // ADR-2885: the default output by its explicit id, so miniaudio does not track it and reinitialise the device on Core
+    // Audio's notification thread when the default changes (that raced this callback and aborted the process). A change
+    // is followed by followDefaultOutput(), on the caller's thread. The counter is read BEFORE the id is resolved, so a
+    // change in between is seen as one.
+    seenDefaultGeneration = defaultDeviceGeneration(/*output=*/true);
+    std::optional<ma_device_id> defaultId = resolveDefaultDevice(/*output=*/true);
+    if (defaultId) {
+        config.playback.pDeviceID = &*defaultId;
+    }
+    const ma_result initResult = ma_device_init(nullptr, &config, &device);
+    if (initResult != MA_SUCCESS) {
+        const std::string reason = ma_result_description(initResult);
+        deviceReady = false;
+        return fail("cannot open playback device: {}", reason);
+    }
+    deviceReady = true;
+    deviceNameCache = device.playback.name;
+
+    const ma_result startResult = ma_device_start(&device);
+    if (startResult != MA_SUCCESS) {
+        const std::string reason = ma_result_description(startResult);
+        ma_device_uninit(&device);
+        deviceReady = false;
+        return fail("cannot start playback device: {}", reason);
+    }
+    log::info("audio device '{}' opened: {} Hz requested, {} Hz native, {} ch out", deviceNameCache,
+              device.sampleRate, device.playback.internalSampleRate, device.playback.channels);
+    return {};
+}
+
+
 AudioPlayer::AudioPlayer()
     : impl_(std::make_unique<Impl>()) {}
 
@@ -173,35 +224,48 @@ Result<void> AudioPlayer::setSource(std::shared_ptr<const AudioFile> file) {
     // consumer sees start at frame 0 of the new source.
     s.stream.markDiscontinuity(0);
 
-    ma_device_config config = ma_device_config_init(ma_device_type_playback);
-    config.playback.format = ma_format_f32;
-    config.playback.channels = Impl::kOutputChannels;
-    config.sampleRate = s.sampleRate; // miniaudio resamples to the device's native rate
-    // ADR-1550: miniaudio sets the output device's buffer to its period (10 ms by default). When something else is
-    // running the default output -- the owner's Multi-Output, of which it is the clock -- keep the device's current
-    // buffer instead, so playing a file never reconfigures the owner's audio. 0 = miniaudio's default.
-    config.periodSizeInFrames = courteousPeriodFrames({}, 0, /*output=*/true);
-    config.dataCallback = &Impl::dataCallback;
-    config.pUserData = &s;
-
-    const ma_result initResult = ma_device_init(nullptr, &config, &s.device);
-    if (initResult != MA_SUCCESS) {
-        const std::string reason = ma_result_description(initResult);
+    if (auto r = s.openDevice(); !r) {
         s.releaseDevice();
-        return fail("cannot open playback device: {}", reason);
+        return r;
     }
-    s.deviceReady = true;
-    s.deviceNameCache = s.device.playback.name;
-
-    const ma_result startResult = ma_device_start(&s.device);
-    if (startResult != MA_SUCCESS) {
-        const std::string reason = ma_result_description(startResult);
-        s.releaseDevice();
-        return fail("cannot start playback device: {}", reason);
-    }
-    log::info("audio device '{}' opened: {} Hz requested, {} Hz native, {} ch out", s.deviceNameCache,
-              s.device.sampleRate, s.device.playback.internalSampleRate, s.device.playback.channels);
     return {};
+}
+
+// ADR-2885: the default output changed (a monitor plugged in, headphones, another Multi-Output): release the device and
+// open the new default through the ordinary open path, on this thread, keeping the playhead and whether it was playing.
+// The listener only counts; nothing here runs on Core Audio's thread.
+bool AudioPlayer::followDefaultOutput() {
+    Impl& s = *impl_;
+    if (!s.deviceReady || s.filePtr == nullptr) {
+        return false;
+    }
+    if (defaultDeviceGeneration(/*output=*/true) == s.seenDefaultGeneration) {
+        return false;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (now - s.lastReopenTry < std::chrono::seconds(1)) {
+        return false; // a reopen that failed is tried again once a second, not every frame
+    }
+    s.lastReopenTry = now;
+    const std::uint64_t position = s.playhead.load(std::memory_order_acquire);
+    const bool wasPlaying = s.playing.load(std::memory_order_acquire);
+    const std::string was = s.deviceNameCache;
+    s.playing.store(false, std::memory_order_release);
+    ma_device_uninit(&s.device); // stops the device; the callback cannot be running afterwards
+    s.deviceReady = false;
+    if (auto r = s.openDevice(); !r) {
+        log::warn("audio: the default output changed from '{}' and reopening failed: {}", was, r.error().message);
+        // seenDefaultGeneration is stale on purpose: the next poll tries again.
+        s.seenDefaultGeneration = defaultDeviceGeneration(/*output=*/true) - 1;
+        return true;
+    }
+    s.playhead.store(position, std::memory_order_release);
+    s.seekTarget.store(position, std::memory_order_release);
+    s.seekPending.store(true, std::memory_order_release); // the analysis stream is told where the next samples start
+    s.playing.store(wasPlaying, std::memory_order_release);
+    log::info("audio: the default output changed from '{}' to '{}'; reopened at {:.3f} s{}", was, s.deviceNameCache,
+              s.sampleRate > 0 ? static_cast<double>(position) / s.sampleRate : 0.0, wasPlaying ? ", playing" : "");
+    return true;
 }
 
 std::shared_ptr<const AudioFile> AudioPlayer::source() const {

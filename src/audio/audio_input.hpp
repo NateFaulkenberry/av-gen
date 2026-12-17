@@ -100,6 +100,9 @@ public:
     // Whether the device is still there (false after an unplug), and whether its format changed under the capture.
     [[nodiscard]] bool connected() const;
     [[nodiscard]] bool formatChanged() const;
+    // ADR-2885: reopens on the new default input when the system's default changed since this opened on it (miniaudio path
+    // only). Call from the owning thread, about once a frame. True when it reopened or tried.
+    bool followDefaultInput();
     // The open device's stable id ("" for the plain miniaudio path, which selects by name).
     [[nodiscard]] std::string deviceId() const;
 

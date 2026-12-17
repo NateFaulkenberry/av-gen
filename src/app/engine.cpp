@@ -4239,6 +4239,14 @@ void Engine::rebuildChannelAnalysis(const std::vector<std::string>& previousKeys
 }
 
 void Engine::watchInputDevice() {
+    // ADR-2885: the system's default output or input changed; reopen on our own thread (miniaudio no longer does it on
+    // Core Audio's).
+    if (player_) {
+        player_->followDefaultOutput();
+    }
+    if (input_) {
+        input_->followDefaultInput();
+    }
     // ADR-1522: the Core Audio backend's device went away or changed format. Nothing else is opened in its place
     // (the brief: never a silent substitute); the same device is reopened when it is back, checked once a second.
     if (!input_ || input_->deviceId().empty() || input_->deviceId().starts_with("synthetic:")) {
