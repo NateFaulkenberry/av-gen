@@ -100,6 +100,16 @@ Report parseReport(const json& j) {
             }
         }
     }
+    for (const char* key : {"present", "hidden"}) {
+        if (const auto it = j.find(key); it != j.end() && it->is_array()) {
+            std::vector<std::string>& into = std::string_view(key) == "present" ? r.present : r.hidden;
+            for (const json& id : *it) {
+                if (id.is_string()) {
+                    into.push_back(id.get<std::string>());
+                }
+            }
+        }
+    }
     if (const auto it = j.find("declared"); it != j.end() && it->is_array()) {
         for (const json& d : *it) {
             if (!d.is_object()) {
@@ -122,6 +132,26 @@ Report parseReport(const json& j) {
         }
     }
     return r;
+}
+
+std::vector<Layer> layerList(const Report& report) {
+    std::vector<Layer> out;
+    for (const Declared& d : report.declared) {
+        const bool hideable = std::find(d.supported.begin(), d.supported.end(), "hidden") != d.supported.end();
+        const bool has = std::find(report.present.begin(), report.present.end(), d.feature) != report.present.end();
+        if (!hideable || !has) {
+            continue;
+        }
+        const bool off = std::find(report.hidden.begin(), report.hidden.end(), d.feature) != report.hidden.end();
+        out.push_back({d.feature, d.feature == "volume" ? std::string("Fog") : d.label, !off});
+    }
+    return out;
+}
+
+std::string layersTitle(const Report& report) {
+    const std::vector<Layer> layers = layerList(report);
+    const auto off = std::count_if(layers.begin(), layers.end(), [](const Layer& l) { return !l.on; });
+    return off > 0 ? fmt::format("Layers ({} off)", off) : std::string("Layers");
 }
 
 std::vector<std::string> badgeSegments(const Report& report) {

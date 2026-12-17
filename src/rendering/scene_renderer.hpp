@@ -751,6 +751,23 @@ public:
     [[nodiscard]] DraftTreatment draftTreatment(std::string_view feature) const;
     // The state report a badge reads: the features `scene` uses whose treatment is not Full. Empty in Full.
     [[nodiscard]] std::vector<DraftFeatureState> draftState(const scene::Scene& scene) const;
+    // The Layers panel's list: the ids of the declared features `scene` actually has (in any view).
+    [[nodiscard]] std::vector<std::string> draftPresent(const scene::Scene& scene) const;
+    // The layers hidden to see the scene (the request's `hidden`, those the declarations implement).
+    [[nodiscard]] std::vector<std::string> hiddenLayers() const;
+    // The three layers the engine hides by not drawing them (nothing they simulate changes).
+    [[nodiscard]] static constexpr DraftDeclaration particlesDraftDeclaration() {
+        return {"particles", "Particles", DraftTreatment::Full, "",
+                static_cast<std::uint8_t>(draftBit(DraftTreatment::Full) | draftBit(DraftTreatment::Hidden))};
+    }
+    [[nodiscard]] static constexpr DraftDeclaration waterDraftDeclaration() {
+        return {"water", "Water", DraftTreatment::Full, "",
+                static_cast<std::uint8_t>(draftBit(DraftTreatment::Full) | draftBit(DraftTreatment::Hidden))};
+    }
+    [[nodiscard]] static constexpr DraftDeclaration atmosphericsDraftDeclaration() {
+        return {"atmospherics", "Sky effects", DraftTreatment::Full, "",
+                static_cast<std::uint8_t>(draftBit(DraftTreatment::Full) | draftBit(DraftTreatment::Hidden))};
+    }
 
     // A/B switches for attributing cost. The only trustworthy way to know what a phase costs is
     // to run the frame without it and diff the medians, so the phases the frame timeline reports

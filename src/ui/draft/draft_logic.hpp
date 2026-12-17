@@ -64,6 +64,8 @@ struct Report {
     std::vector<Row> rows;
     std::vector<Declared> declared;
     std::string clock = "ambient"; // "frozen", "ambient", "running"
+    std::vector<std::string> present; // the declared features the open scene has
+    std::vector<std::string> hidden;  // the layers turned off for looking
     friend bool operator==(const Report&, const Report&) = default;
 
     [[nodiscard]] const Row* row(const std::string& feature) const;
@@ -73,6 +75,22 @@ struct Report {
 
 // Tolerant: a missing key leaves the default, a wrong type is skipped.
 [[nodiscard]] Report parseReport(const nlohmann::json& j);
+
+// ---- the Layers panel (Inspect): what the open scene has that can be turned off to see the rest -----------------------
+
+struct Layer {
+    std::string feature; // the engine's id: "volume", "clouds"...
+    std::string label;   // the panel's word: "Fog", "Clouds"
+    bool on = true;      // drawn
+    friend bool operator==(const Layer&, const Layer&) = default;
+};
+
+// The layers to list: the declared features the scene has whose declaration implements `hidden`, in the engine's order,
+// each on unless it is in `hidden`. A feature the scene does not have is not listed, and neither is one that cannot be
+// turned off.
+[[nodiscard]] std::vector<Layer> layerList(const Report& report);
+// "Layers" or "Layers (2 off)": the panel's tab.
+[[nodiscard]] std::string layersTitle(const Report& report);
 
 // `DRAFT`, one segment per row in engine order, then `Clock: <clock>`. Empty when the report is not Draft.
 [[nodiscard]] std::vector<std::string> badgeSegments(const Report& report);

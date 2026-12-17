@@ -129,7 +129,7 @@ public:
     [[nodiscard]] static constexpr DraftDeclaration draftDeclaration() {
         return {"volume", "Volumetric fog", DraftTreatment::Reduced, "height fog only",
                 static_cast<std::uint8_t>(draftBit(DraftTreatment::Full) | draftBit(DraftTreatment::Reduced) |
-                                          draftBit(DraftTreatment::StandIn))};
+                                          draftBit(DraftTreatment::StandIn) | draftBit(DraftTreatment::Hidden))};
     }
     VolumeRenderer(gpu::Context& context, gpu::ShaderLibrary& shaders);
     ~VolumeRenderer();

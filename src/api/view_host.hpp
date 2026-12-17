@@ -33,6 +33,8 @@ struct ViewState {
     ViewReason reason = ViewReason::None;
     std::vector<rendering::DraftFeatureState> features; // only rows not at Full, only features the scene uses
     std::vector<rendering::DraftDeclaration> declared;  // every declaration
+    std::vector<std::string> present;                   // the declared features the open scene has (the Layers list)
+    std::vector<std::string> hidden;                    // the layers turned off for looking (session only)
     ViewClock clock = ViewClock::Ambient;
 
     [[nodiscard]] nlohmann::json toJson() const;
@@ -43,6 +45,9 @@ struct ViewRequest {
     rendering::ViewMode mode = rendering::ViewMode::Full;
     std::vector<std::pair<std::string, rendering::DraftTreatment>> features;
     std::optional<ViewClock> clock; // Frozen or Ambient; Running is never asked for
+    // Layers turned off for looking at the scene, in either view (session state, never the project): feature ids whose
+    // declaration implements Hidden. Refused while an audience is watching, like Draft.
+    std::vector<std::string> hidden;
 };
 
 // A camera pose a render can look through (`render.capture camera: "viewport"`).
@@ -65,15 +70,26 @@ public:
 
 // The rule both a ViewHost and the tests use: Draft is refused while an audience is watching (an output, a share,
 // performance mode); Full is always accepted. Returns the refusal, or nothing.
-[[nodiscard]] std::optional<ai::ToolError> viewModeRefusal(const ShowState& show, rendering::ViewMode requested);
+[[nodiscard]] std::optional<ai::ToolError> viewModeRefusal(const ShowState& show, rendering::ViewMode requested,
+                                                           bool layersHidden = false);
 
 // The reason to force Full with, while a show's reasons hold; None when nothing forces it.
 [[nodiscard]] ViewReason forcedViewReason(const ShowState& show);
+
+// Whether `request` needs the show checked: Draft, or any layer hidden (Full with nothing hidden is always accepted).
+[[nodiscard]] inline bool viewRequestChangesPicture(const ViewRequest& request) {
+    return request.mode == rendering::ViewMode::Draft || !request.hidden.empty();
+}
 
 // Checks each override against the declarations: an unknown feature id, or a treatment its declaration does not
 // implement, is INVALID_ARGUMENTS {field: "features.<id>"}.
 [[nodiscard]] std::optional<ai::ToolError> checkViewOverrides(
     const std::vector<rendering::DraftDeclaration>& declared,
     const std::vector<std::pair<std::string, rendering::DraftTreatment>>& features);
+
+// The same for `hidden`: an unknown id, or one whose declaration does not implement Hidden, is INVALID_ARGUMENTS
+// {field: "hidden"}.
+[[nodiscard]] std::optional<ai::ToolError> checkViewHidden(const std::vector<rendering::DraftDeclaration>& declared,
+                                                           const std::vector<std::string>& hidden);
 
 } // namespace avgen::api

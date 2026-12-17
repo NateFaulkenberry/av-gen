@@ -72,8 +72,8 @@ TEST_CASE("every heavy feature on a live renderer declares a valid Draft treatme
     rendering::SceneRenderer r(*ctx, shaders);
     REQUIRE(r.init().has_value());
     const auto decls = r.draftDeclarations();
-    // the Environments first (one each: a new one cannot compile without its declaration), then the six others (volume, volumetricLight, shadows, motionBlurDof, crowd, city)
-    REQUIRE(decls.size() == r.environments().size() + 6);
+    // the Environments first (one each: a new one cannot compile without its declaration), then the nine others (volume, volumetricLight, shadows, motionBlurDof, crowd, city, particles, water, atmospherics)
+    REQUIRE(decls.size() == r.environments().size() + 9);
     std::set<std::string> ids;
     for (std::size_t i = 0; i < decls.size(); ++i) {
         INFO("declaration " << i << ": " << std::string(decls[i].feature));
@@ -87,7 +87,7 @@ TEST_CASE("every heavy feature on a live renderer declares a valid Draft treatme
     // ADR-2203: the engine's list for checking a project's editor.draft block is exactly the declared ids
     const std::set<std::string> listed(std::begin(rendering::kDraftFeatureIds), std::end(rendering::kDraftFeatureIds));
     CHECK(listed == ids);
-    for (const char* id : {"clouds", "volume", "volumetricLight", "shadows", "motionBlurDof", "crowd", "city"}) {
+    for (const char* id : {"clouds", "volume", "volumetricLight", "shadows", "motionBlurDof", "crowd", "city", "particles", "water", "atmospherics"}) {
         CHECK(ids.count(id) == 1);
     }
     CHECK(ctx->errorCount() == 0);
@@ -119,7 +119,7 @@ TEST_CASE("Draft ceilings lower only what was asked for, and Full gives back the
     CHECK(r.draftTreatment("nosuchfeature") == rendering::DraftTreatment::Full);
 
     // an override of a feature nobody declares, and one a feature does not implement: both reported, both ignored
-    draft.overrides = {{"nosuchfeature", rendering::DraftTreatment::Hidden}, {"volume", rendering::DraftTreatment::Hidden}};
+    draft.overrides = {{"nosuchfeature", rendering::DraftTreatment::Hidden}, {"crowd", rendering::DraftTreatment::Hidden}};
     CHECK(r.setDraft(draft).size() == 2);
     CHECK(r.draftTreatment("volume") == rendering::DraftTreatment::Reduced);
 
@@ -335,6 +335,46 @@ TEST_CASE("the clouds' Draft treatments: Reduced (the default) is the cheap ladd
     CHECK(ctx->errorCount() == 0);
 }
 
+TEST_CASE("Layers: a hidden layer is not drawn in the Full view, the scene reports what it has, and clearing it gives the "
+          "frame back exactly",
+          "[gpu][renderer][draft][clouds][layers][adr2941]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    constexpr std::uint32_t W = 192, H = 108;
+    const scene::Scene s = cloudScene();
+    FrameTime t{};
+    t.renderTime = 1.0;
+    t.frameIndex = 30;
+    rendering::SceneRenderer r(*ctx, shaders);
+    REQUIRE(r.init().has_value());
+    auto full = r.renderToImage(s, t, W, H);
+    REQUIRE(full.has_value());
+    const std::vector<std::string> present = r.draftPresent(s);
+    CHECK(std::find(present.begin(), present.end(), "clouds") != present.end());
+    CHECK(std::find(present.begin(), present.end(), "water") == present.end()); // the scene has no water
+
+    rendering::DraftRequest draft; // the Full view, with the clouds turned off
+    draft.hidden = {"clouds"};
+    CHECK(r.setDraft(draft).empty());
+    CHECK(r.viewMode() == rendering::ViewMode::Full);
+    CHECK(r.draftTreatment("clouds") == rendering::DraftTreatment::Hidden);
+    CHECK(r.hiddenLayers() == std::vector<std::string>{"clouds"});
+    auto without = r.renderToImage(s, t, W, H);
+    REQUIRE(without.has_value());
+    CHECK(gpu::hashImage(*without) != gpu::hashImage(*full));
+
+    // a feature that cannot be hidden is reported and left drawn
+    draft.hidden = {"crowd"};
+    CHECK(r.setDraft(draft).size() == 1);
+    CHECK(r.draftTreatment("crowd") == rendering::DraftTreatment::Full);
+
+    r.setDraft({});
+    auto back = r.renderToImage(s, t, W, H);
+    REQUIRE(back.has_value());
+    CHECK(gpu::hashImage(*back) == gpu::hashImage(*full));
+    CHECK(ctx->errorCount() == 0);
+}
+
 TEST_CASE("Draft's clouds Reduced amortise the march: a quarter of the pixels, and a parked frame composites the cached "
           "result, re-marching one frame in eight; a moving clock always marches and Full never skips",
           "[gpu][renderer][draft][clouds][adr2380]") {
@@ -424,6 +464,7 @@ TEST_CASE("Draft's clouds Reduced amortise the march: a quarter of the pixels, a
 #include "scene/composition.hpp"
 #include "signals/signal_bus.hpp"
 
+#include <cstdlib>
 #include <fstream>
 #include <nlohmann/json.hpp>
 
@@ -1179,4 +1220,50 @@ TEST_CASE("a fade in from black under grain renders successfully (ADR-2471)", "[
     CHECK(ran.has_value());
     CHECK(job.progress().error.empty());
     fs::remove_all(dir);
+}
+
+// A survey, not a check (hidden: `avgen_render_tests "[.layers-survey]"` with AVGEN_LAYERS_SURVEY_OUT set to a file): which
+// Layers each example scene offers, as the renderer reports them for the scene at t = 0. The Layers panel lists the
+// features a scene has that implement Hidden; this is that list for every example that loads.
+TEST_CASE("survey: the Layers each example scene offers", "[.][gpu][layers-survey][adr2941]") {
+    const char* out = std::getenv("AVGEN_LAYERS_SURVEY_OUT");
+    REQUIRE(out != nullptr);
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    rendering::SceneRenderer r(*ctx, shaders);
+    REQUIRE(r.init().has_value());
+    std::set<std::string> hideable;
+    for (const auto& d : r.draftDeclarations()) {
+        if (d.supports(rendering::DraftTreatment::Hidden)) {
+            hideable.insert(std::string(d.feature));
+        }
+    }
+    const fs::path root = fs::path(AVGEN_SOURCE_DIR) / "examples";
+    std::ifstream in(root / "index.json");
+    const nlohmann::json index = nlohmann::json::parse(in);
+    std::ofstream table(out);
+    table << "| Example | Layers offered |\n|---|---|\n";
+    for (const auto& e : index.at("examples")) {
+        const std::string name = e.value("name", std::string{});
+        const fs::path project = root / e.value("project", std::string{});
+        if (e.value("project", std::string{}).empty() || !fs::exists(project)) {
+            table << "| " << name << " | (project file not in this checkout) |\n";
+            continue;
+        }
+        app::Engine engine(app::EngineMode::Offline);
+        if (!engine.loadProject(project).has_value()) {
+            table << "| " << name << " | (does not load here) |\n";
+            continue;
+        }
+        FrameTime t{};
+        engine.update(t);
+        std::string line;
+        for (const std::string& id : r.draftPresent(engine.scene())) {
+            if (hideable.count(id) != 0) {
+                line += (line.empty() ? "" : ", ") + (id == "volume" ? std::string("fog") : id);
+            }
+        }
+        table << "| " << name << " | " << (line.empty() ? "none" : line) << " |\n";
+        table.flush();
+    }
 }

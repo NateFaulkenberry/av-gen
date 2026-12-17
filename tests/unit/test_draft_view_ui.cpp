@@ -267,6 +267,29 @@ TEST_CASE("D2-1: the badge lists exactly the engine's rows, in the engine's orde
     CHECK(s.store.workspace.project.view == ui::studio::ViewChoice::Draft);
 }
 
+TEST_CASE("Layers: only the scene's hideable features are listed, each on unless it was turned off", "[ui][draft][layers]") {
+    const json j = {{"mode", "full"},
+                    {"present", {"clouds", "volume", "crowd", "water"}},
+                    {"hidden", {"clouds"}},
+                    {"declared",
+                     {{{"feature", "clouds"}, {"label", "Cloud layer"}, {"default", "reduced"}, {"supported", {"full", "reduced", "hidden"}}},
+                      {{"feature", "volume"}, {"label", "Volumetric fog"}, {"default", "reduced"}, {"supported", {"full", "reduced", "hidden"}}},
+                      {{"feature", "crowd"}, {"label", "Crowd"}, {"default", "reduced"}, {"supported", {"full", "reduced"}}},
+                      {{"feature", "shadows"}, {"label", "Shadows"}, {"default", "reduced"}, {"supported", {"full", "reduced", "hidden"}}},
+                      {{"feature", "water"}, {"label", "Water"}, {"default", "full"}, {"supported", {"full", "hidden"}}}}}};
+    const dr::Report report = dr::parseReport(j);
+    const std::vector<dr::Layer> layers = dr::layerList(report);
+    REQUIRE(layers.size() == 3); // crowd cannot be hidden, shadows are not in the scene
+    CHECK(layers[0].feature == "clouds");
+    CHECK_FALSE(layers[0].on);
+    CHECK(layers[1].feature == "volume");
+    CHECK(layers[1].label == "Fog");
+    CHECK(layers[1].on);
+    CHECK(layers[2].feature == "water");
+    CHECK(dr::layersTitle(report) == "Layers (1 off)");
+    CHECK(dr::layersTitle(dr::parseReport(json::object())) == "Layers");
+}
+
 TEST_CASE("D2-1: an override from the popover goes through view.set_mode and changes the badge row",
           "[ui][draft][d2]") {
     Studio s;
