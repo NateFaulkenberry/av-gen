@@ -67,10 +67,10 @@ TEST_CASE("A drag on the scrub bar sends one seek at a time and the newest wins"
     CHECK_FALSE(c.next(false).has_value());
 }
 
-TEST_CASE("Edit is a Primary-viewport workspace with its own dock tree", "[ui][edit][shell]") {
-    const shell::WorkspaceDef& w = shell::workspace(shell::WorkspaceId::Edit);
+TEST_CASE("Inspect is a Primary-viewport workspace with its own dock tree", "[ui][edit][shell]") {
+    const shell::WorkspaceDef& w = shell::workspace(shell::WorkspaceId::Inspect);
     CHECK(w.viewport == shell::ViewportRole::Primary);
-    CHECK(w.dockspace == "ws/edit");
-    // A new panel and a legacy panel for the same domain never share a workspace: Edit hosts none.
-    CHECK(shell::legacyPanelsIn(shell::WorkspaceId::Edit).empty());
+    CHECK(w.dockspace == "ws/inspect-2");
+    // A new panel and a legacy panel for the same domain never share a workspace: Inspect hosts none.
+    CHECK(shell::legacyPanelsIn(shell::WorkspaceId::Inspect).empty());
 }

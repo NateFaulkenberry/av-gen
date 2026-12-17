@@ -70,7 +70,7 @@
 #include "ui/workspace/render_workspace.hpp"
 #include "ui/draft/draft_controls.hpp"
 #include "ui/inspect/inspect_workspace.hpp"
-#include "ui/workspace/edit_workspace.hpp"
+#include "ui/workspace/inspect_editor.hpp"
 #include "share/texture_share.hpp"
 
 #include <webgpu/webgpu_cpp.h>
@@ -837,10 +837,11 @@ private:
     [[nodiscard]] ui::studio::PreviewView performPreviewView();
     void servicePerformPreview();
     void serviceRenderCapture(); // --capture-ui-open render-start:<start>:<end>
-    // ADR-2410 (Phase E, E-2): the Edit workspace's frame, on the same client. Reset before the client it calls through.
-    std::unique_ptr<ui::workspace::EditWorkspace> edit_;
-    void initEditWorkspace();
-    void openInEdit(const ui::edit::EditorTarget& target);
+    // The editing half of Inspect (its inspector, Problems, History, Timeline and Stems controls), on the same client.
+    // Reset before the client it calls through.
+    std::unique_ptr<ui::workspace::InspectEditor> edit_;
+    void initInspectEditor();
+    void openInInspect(const ui::edit::EditorTarget& target);
     void bindGestureArm(); // `--ui-script gesture`
     // ADR-2446 (F-11): `--ui-script golive`, the live sweep. One call per frame; the state is below.
     void bindGoLiveArm();
@@ -883,10 +884,10 @@ private:
     std::vector<double> probeFrames_;
     bool probeLogged_ = false;
     bool probeWentLive_ = false;
-    // The viewport only looks around, never moving the film's camera: Inspect, and Edit (the camera is set from its
-    // inspector, not by dragging the canvas).
+    // The viewport only looks around, never moving the film's camera: Inspect (the camera is set from its inspector,
+    // not by dragging the canvas).
     [[nodiscard]] bool viewportKeepsFilm() const;
-    // --capture-ui-open edit-demo:<tab>, and `--ui-script gesture`: real property-row drags through the workspace's own
+    // --capture-ui-open inspect-drag:<tab>, and `--ui-script gesture`: real property-row drags through the workspace's own
     // gesture, so the history shows one entry each.
     void serviceEditCapture();
     // Runs drags through the row gesture, one per call stage. Returns true while there is more to do.
@@ -899,12 +900,9 @@ private:
     std::string editDemoPath_;
     std::vector<float> editDemoBase_;
     int editDemoFrames_ = 0;
-    std::string editDemoLook_; // edit-demo:<tab>:<n>:<word>: a path word picking an Environment row, empty for a node
+    std::string editDemoLook_; // inspect-drag:<tab>:<n>:<word>: a path word picking an Environment row, empty for a node
     std::vector<double> editDemoPressMs_; // mouse-down cost of each demo drag, milliseconds
     bool editDemoUndone_ = false;
-    // ADR-2365: Inspect never writes to the project; while it is the current workspace the world editor is read-only
-    // and the viewport's navigation never reaches the film's camera.
-    [[nodiscard]] bool inspectReadOnly() const;
     std::uint64_t seenRefusedWrites_ = 0; // C1: refused edits already announced
     bool frameAllRequested_ = false; // Shift-F, or Inspect's "Frame all"
     // ADR-2368: what a capture asks Inspect to show (--capture-ui-open inspect:..., palette:...).

@@ -27,7 +27,7 @@ constexpr std::array<EditorPanel, 12> kPanels{{
     // filing system rather than a tool. It shows the controls for the mode it is in.
     {"Edit", "Edit", DockRegion::Left, true,
      "place and paint assets, select, move, group and undo",
-     "Brush placement, painting and grouping. The Edit workspace covers transforms only."},
+     "Brush placement, painting and grouping. Inspect's gizmo covers transforms only."},
     {"World", "World", DockRegion::Right, true,
      "layers, inspector, scene states, direction, macros and debug draw",
      "Scene states, direction, scenarios, macros and debug draw."},

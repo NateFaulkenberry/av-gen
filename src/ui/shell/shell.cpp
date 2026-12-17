@@ -29,7 +29,6 @@ const char* workspaceIcon(WorkspaceId id) {
     case WorkspaceId::Overview: return kit::icon::kOverview;
     case WorkspaceId::Create: return kit::icon::kCreate;
     case WorkspaceId::Inspect: return kit::icon::kInspect;
-    case WorkspaceId::Edit: return kit::icon::kEdit;
     case WorkspaceId::Render: return kit::icon::kRender;
     case WorkspaceId::Advanced: return kit::icon::kAdvanced;
     case WorkspaceId::Perform: return kit::icon::kPerform;

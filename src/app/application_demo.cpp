@@ -19,7 +19,7 @@
 #include "ui/workspace/create_decision_logic.hpp"
 #include "ui/workspace/create_usage_logic.hpp"
 #include "ui/workspace/create_workspace.hpp"
-#include "ui/workspace/edit_workspace.hpp"
+#include "ui/workspace/inspect_editor.hpp"
 #include "ui/workspace/render_workspace.hpp"
 #include "ui/inspect/inspect_workspace.hpp"
 #include "ui/studio/project_controller.hpp"
@@ -1014,7 +1014,7 @@ void DemoDriver::buildJourney() {
     r.declare("5", "results; region note");
     r.declare("6", "Inspect; ask about it");
     r.declare("7", "revision; #2 beside #1");
-    r.declare("8", "nudge in Edit");
+    r.declare("8", "nudge in Inspect");
     r.declare("9a", "render");
     r.declare("9b", "perform");
     r.declare("10", "save; relaunch offers Continue");
@@ -1308,9 +1308,9 @@ void DemoDriver::buildJourney() {
         }});
 
     r.addPhase(DemoPhase{
-        "edit nudge", scaled(120.0), {"8"}, false, "the Edit drag did not land", false,
+        "inspect nudge", scaled(120.0), {"8"}, false, "the Edit drag did not land", false,
         [&a, &st] {
-            (void)a.store_->setWorkspace(ui::shell::WorkspaceId::Edit);
+            (void)a.store_->setWorkspace(ui::shell::WorkspaceId::Inspect);
             a.store_->select({ui::SelectionRef{ui::SelectionRef::Kind::Node, st.noteJob}});
             a.editDemoStage_ = 0;
             a.editDemoDrag_ = 0;
@@ -1333,7 +1333,7 @@ void DemoDriver::buildJourney() {
             }
             const std::size_t after = a.edits_.history().undoSize();
             r.capture("08-edit-nudge.png");
-            const std::string verdict = fmt::format("a row drag in Edit on {}: {} (history {} -> {}, the same history as the "
+            const std::string verdict = fmt::format("a row drag in Inspect on {}: {} (history {} -> {}, the same history as the "
                                                     "agents' iterations: top entry \"{}\")",
                                                     st.noteJob, demoClip(say, 100), st.historyBefore, after,
                                                     a.edits_.history().undoLabel());

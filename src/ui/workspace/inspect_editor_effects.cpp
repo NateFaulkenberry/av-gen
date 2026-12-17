@@ -12,7 +12,7 @@
 #include "ui/session/tool_ids.gen.hpp"
 #include "ui/style.hpp"
 #include "ui/theme.hpp"
-#include "ui/workspace/edit_workspace.hpp"
+#include "ui/workspace/inspect_editor.hpp"
 
 #include <fmt/format.h>
 
@@ -35,7 +35,7 @@ void muted(std::string_view text) {
 
 } // namespace
 
-void EditWorkspace::applyEffectPatch(const edit::EffectPatch& patch) {
+void InspectEditor::applyEffectPatch(const edit::EffectPatch& patch) {
     if (!patch.error.empty()) {
         effectNote_.set(patch.error, false, now_);
         return;
@@ -45,7 +45,7 @@ void EditWorkspace::applyEffectPatch(const edit::EffectPatch& patch) {
     effectNote_.set(out.ok ? patch.label + ". Cmd+Z takes it back." : out.say, out.ok, now_);
 }
 
-void EditWorkspace::drawEffectsSection(const edit::Owner& subject, kit::PropertyRowEnv& env) {
+void InspectEditor::drawEffectsSection(const edit::Owner& subject, kit::PropertyRowEnv& env) {
     const std::optional<world::EffectOwner> owner = edit::effectOwnerOf(subject);
     if (!owner) {
         return;

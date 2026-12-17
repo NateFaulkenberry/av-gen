@@ -151,6 +151,12 @@ TEST_CASE("The add and remove patches are the engine's own vocabulary", "[ui][ed
     REQUIRE(add.size() == 1);
     CHECK(add[0]["path"] == "/lights/-");
     CHECK(add[0]["value"]["castsShadow"] == true);
+    // A scene with no lights has no list to append to: the first light makes it.
+    const json first = ed::addLightPatch("point", "Point Light", pos, dir, true);
+    REQUIRE(first.size() == 1);
+    CHECK(first[0]["path"] == "/lights");
+    CHECK(first[0]["value"].is_array());
+    CHECK(first[0]["value"][0]["name"] == "Point Light");
     const json lights = {{{"name", "key"}}, {{"name", "rim"}}};
     const json rm = ed::removeLightPatch(lights, "rim");
     REQUIRE(rm.size() == 2);

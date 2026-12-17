@@ -438,6 +438,14 @@ void ControlPanel::contributeCommands(shell::CommandRegistry& registry, app::Eng
     bindHelp("help.performance", "performance/diagnosis");
 }
 
+void ControlPanel::showRoute(const std::string& source, const std::string& target) {
+    world.focusRouteSource = source;
+    world.focusRouteTarget = target;
+    routesTabWanted_ = true;
+    revealPanel("Modulation");
+    ImGui::SetWindowFocus("Modulation");
+}
+
 void ControlPanel::revealPanel(std::string_view panelId) {
     layout_.setVisible(panelId, true);
     if (onRevealAdvanced) {
@@ -1382,7 +1390,9 @@ void ControlPanel::drawModulation(app::Engine& engine) {
     helpHeader("modulation/overview");
 
     if (ImGui::BeginTabBar("modtabs")) {
-        if (ImGui::BeginTabItem("Routes")) {
+        const ImGuiTabItemFlags routesFlags = routesTabWanted_ ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
+        routesTabWanted_ = false;
+        if (ImGui::BeginTabItem("Routes", nullptr, routesFlags)) {
             drawRoutesTab(engine);
             ImGui::EndTabItem();
         }
@@ -1553,7 +1563,8 @@ void ControlPanel::drawRoutesTab(app::Engine& engine) {
         // scroll it into view and mark it, then clear the request so it fires once. Matched on
         // (source, target) rather than an index, because both panels redraw from the same live list
         // and an index is stale the moment a route above it is deleted.
-        const bool focused = world.wantsRouteFocus() && route.source == world.focusRouteSource &&
+        const bool focused = world.wantsRouteFocus() &&
+                             (world.focusRouteSource.empty() || route.source == world.focusRouteSource) &&
                              route.target == world.focusRouteTarget;
         if (const float h = routeRowHeights_[i]; !focused && h > 0.0f && !ImGui::IsRectVisible(ImVec2(1.0f, h))) {
             ImGui::Dummy(ImVec2(1.0f, h));

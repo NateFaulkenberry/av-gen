@@ -336,7 +336,8 @@ InspectorSection lightSection(const std::string& id, const std::string& type, co
     return s;
 }
 
-json addLightPatch(const std::string& type, const std::string& name, const float position[3], const float direction[3]) {
+json addLightPatch(const std::string& type, const std::string& name, const float position[3], const float direction[3],
+                   bool firstLight) {
     json value = {{"name", name},
                   {"type", type},
                   {"position", {position[0], position[1], position[2]}},
@@ -357,6 +358,9 @@ json addLightPatch(const std::string& type, const std::string& name, const float
         value["intensity"] = 12.0f;
         value["width"] = 2.0f;
         value["height"] = 1.2f;
+    }
+    if (firstLight) {
+        return json::array({json{{"op", "add"}, {"path", "/lights"}, {"value", json::array({std::move(value)})}}});
     }
     return json::array({json{{"op", "add"}, {"path", "/lights/-"}, {"value", std::move(value)}}});
 }

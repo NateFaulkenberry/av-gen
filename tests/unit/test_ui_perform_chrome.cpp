@@ -66,9 +66,9 @@ TEST_CASE("F-3: Perform is in the registry and needs a project", "[ui][perform][
 
 TEST_CASE("F-3: while performance mode is on, no workspace change leaves Perform", "[ui][perform][f3][adr2416]") {
     st::StudioStore store = openStore();
-    REQUIRE(store.setWorkspace(sh::WorkspaceId::Edit));
+    REQUIRE(store.setWorkspace(sh::WorkspaceId::Inspect));
     REQUIRE(store.setWorkspace(sh::WorkspaceId::Perform));
-    REQUIRE(store.workspace.leftForPerform == sh::WorkspaceId::Edit);
+    REQUIRE(store.workspace.leftForPerform == sh::WorkspaceId::Inspect);
     store.setPerformanceMode(true);
     // A shortcut, the palette or a landing rule asking for another workspace is refused.
     CHECK_FALSE(store.setWorkspace(sh::WorkspaceId::Inspect));
@@ -80,9 +80,9 @@ TEST_CASE("F-3: while performance mode is on, no workspace change leaves Perform
     ctx.event = sh::LandingEvent::ReturnedFromPerform;
     ctx.leftForPerform = store.workspace.leftForPerform;
     const sh::WorkspaceId target = sh::defaultLanding(ctx);
-    CHECK(target == sh::WorkspaceId::Edit);
+    CHECK(target == sh::WorkspaceId::Inspect);
     CHECK(store.setWorkspace(target));
-    CHECK(store.workspace.current == sh::WorkspaceId::Edit);
+    CHECK(store.workspace.current == sh::WorkspaceId::Inspect);
 }
 
 TEST_CASE("F-3: rides are remembered, listed when they moved, and can be put back", "[ui][perform][f3][adr2416]") {

@@ -1,26 +1,18 @@
 #pragma once
 
-// The Edit workspace's frame (ADR-2410; plan Phase E, E-2): drawn into the shell's `ws/edit` dock tree.
+// The editing half of the Inspect workspace (ADR-2410 and the sections after it, folded into Inspect by ADR-2940): the
+// editable inspector (sections, search, Browse every value, Add key, MIDI Learn, the route badge), the Problems and
+// History tabs, the Timeline tab and the Stems tab's audio controls. Inspect draws the frame (its outline, viewport and
+// docked windows) and calls these into its own windows; this class owns what they read and write.
 //
-//   ┌ Outline (Inspect's) ─┐┌ Viewport ── [Editor viewpoint ▾] [Frame] ── gizmo ───────┐┌ Inspector ───────────────────┐
-//   │ search · kinds       ││                                                          ││ name · kind                  │
-//   │ ▾ Objects            ││          Studio's canvas (Primary role)                  ││ ▾ Values                     │
-//   │ Lights · Cameras     ││                                                          ││  density  ▮▮▮▯▯ 0.42 ~0.51 ◆ ⇄ ↺│
-//   │ Environment          │└──────────────────────────────────────────────────────────┘│                              │
-//   │                      │┌ ▶ ■ ⏮ ⏭  0:42.10 / 3:51  ════●════════  loop  1x  vol ──┐│                              │
-//   └──────────────────────┘└──────────────────────────────────────────────────────────┘└──────────────────────────────┘
-//   ┌ [Timeline] [Modulation] [Audio] [History] [Problems] ─────────────────────────────────────────────────────────────┐
-//   └───────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+//   Inspector  name · kind · ▸ About (Inspect's facts) · ▾ Values · Light / Camera / Environment / Effects sections
+//   Stems      main track · meters · per-stem gain, offset, role · feeds · tempo
+//   Problems   Validate and the findings, each with a Go to       History   every change, click to go back
+//   Timeline   shots, markers and keys
 //
-// The frame is the host: it reuses Inspect's outline and the one selection, it holds the one row reader and the one row
-// gesture the property rows share (ui/kit/row_session.hpp), it draws the transport strip, and it hosts the bottom tabs.
-// The inspector's sections (node, light, environment, material, camera) and the Timeline, Modulation and Audio tabs
-// arrive in later pieces; until then the inspector lists the selection's own parameters as property rows, and those
-// tabs say where the work is done today.
-//
-// Every write is a Session call: a drag is one `GestureTransaction` (one history entry), a seek is
-// `sequencer.set_playhead`, a jump in History is the edit system's. The workspace never calls the engine itself except
-// through `EditHost`, which is Studio's own transport (play, pause, stop, loop, rate, volume).
+// It holds the one row reader and the one row gesture the property rows share (ui/kit/row_session.hpp). Every write is a
+// Session call: a drag is one `GestureTransaction` (one history entry), a seek is `sequencer.set_playhead`, a jump in
+// History is the edit system's.
 
 #include "app/edit_system.hpp"
 #include "ui/edit/document_edit.hpp"
@@ -39,7 +31,6 @@
 #include "ui/session/session_client.hpp"
 #include "ui/studio/store.hpp"
 #include "ui/workspace/edit_tab_env.hpp"
-#include "ui/workspace/modulation_tab.hpp"
 
 #include <imgui.h>
 
@@ -58,21 +49,10 @@ class AudioTab;    // edit_audio_tab.hpp (E-7)
 class TimelineTab; // edit_timeline_tab.hpp (E-8)
 class DirectionSection; // edit_direction.hpp (E-14)
 
-enum class EditTab : std::uint8_t { Timeline, Modulation, Audio, History, Problems };
-[[nodiscard]] const char* editTabName(EditTab tab);
-
-// What the workspace needs from Studio. All Studio-owned; none of it is a Session call.
+// What the editor needs from Studio. All Studio-owned; none of it is a Session call.
 struct EditHost {
-    // The canvas, with `overlay` drawn over the image rectangle (the viewpoint menu, the frame buttons).
-    std::function<void(const std::function<bool(const CanvasRect&)>& overlay)> drawCanvas;
-    // Studio's own transport.
+    // Studio's own transport (the playhead a key is added at, the length the Timeline tab draws).
     std::function<edit::TransportFacts()> transport;
-    std::function<void()> play;
-    std::function<void()> pause;
-    std::function<void()> stop;
-    std::function<void(bool)> setLoop;
-    std::function<void(double)> setRate;
-    std::function<void(float)> setVolume;
     // The row menu and the history.
     std::function<void(const std::string& text)> copy;
     std::function<void(const std::string& parameterPath)> midiLearn;
@@ -80,19 +60,22 @@ struct EditHost {
     std::function<std::size_t(std::size_t depth)> jumpTo; // EditSystem::jumpTo
     // The native file dialog for an audio file; the answer (empty: cancelled) comes on a later frame (E-7).
     std::function<void(std::function<void(std::string)>)> pickAudioFile;
-    // Where Edit cannot write yet: the Advanced workspace.
+    // Where Inspect cannot write yet: the Advanced workspace.
     std::function<void()> openAdvanced;
+    // A row's route badge: Advanced > Modulation > Routes, on the route named by `source` and `target` (either may be
+    // empty: the routes tab opens at the top).
+    std::function<void(const std::string& source, const std::string& target)> openModulation;
     // G-9: Re-cut (the director cuts the film again from its saved settings), and whether it can right now.
     std::function<void()> recutDirector;
     std::function<session::Gate()> recutGate;
-    // Go to for an editor in another workspace (Inspect's Assets, Render, Advanced): switches to it.
+    // Go to for an editor in another workspace (Render, Advanced): switches to it.
     std::function<void(edit::Workspace)> openWorkspace;
 };
 
-class EditWorkspace {
+class InspectEditor final : public inspect::EditorSurface {
 public:
-    EditWorkspace(session::SessionClient& client, studio::StudioStore& store, inspect::InspectWorkspace& inspect);
-    ~EditWorkspace();
+    InspectEditor(session::SessionClient& client, studio::StudioStore& store, inspect::InspectWorkspace& inspect);
+    ~InspectEditor() override;
 
     EditHost host;
     // The one undo history and its saved marker (the person's and the assistant's edits share it).
@@ -100,12 +83,16 @@ public:
 
     // Every frame, whichever workspace shows: reads for what is visible, a project change forgets the last project's.
     void update(std::chrono::steady_clock::time_point now);
-    // The workspace body.
-    void draw(ImGuiID dockspace, bool rebuildLayout);
 
-    // Brings a bottom tab to the front.
-    void showTab(EditTab tab) { tabWanted_ = tab; }
-    [[nodiscard]] EditTab tab() const { return tab_; }
+    // inspect::EditorSurface: what Inspect's windows call into.
+    void beginFrame() override;
+    void endFrame() override;
+    void drawInspector(const std::function<void()>& about) override;
+    void drawStems() override;
+    void drawProblems() override;
+    void drawHistory() override;
+    void drawTimeline() override;
+
     // Brings one of the Timeline tab's lists to the front ("shots", "markers", "keys"): a capture asks.
     void showTimelineList(const std::string& name);
     // The `document.patch` findings (an applied or dry-run patch): shown in Problems until the next Validate.
@@ -115,7 +102,7 @@ public:
     bool validate();
     // Opens the editor `target` names, through the pointer table's answer: selects what it names in the one selection,
     // brings the bottom tab forward, or asks Studio for the other workspace. Returns the note to show ("" when it
-    // opened). The caller shows the Edit workspace.
+    // opened). The caller shows Inspect.
     std::string open(const edit::EditorTarget& target);
     [[nodiscard]] const std::string& goToNote() const { return goToNote_; }
 
@@ -128,12 +115,12 @@ public:
     [[nodiscard]] std::string firstRowPath(int n) const {
         return n >= 0 && static_cast<std::size_t>(n) < drawnRows_.size() ? drawnRows_[static_cast<std::size_t>(n)] : std::string{};
     }
+    // What the light actions last said ("Added Point Light.", or why not), for the gate log and a test.
+    [[nodiscard]] const std::string& lightNote() const { return lightNote_; }
     [[nodiscard]] std::size_t historyRows() const { return history_.rows.size(); }
 
 private:
-    void buildLayout(ImGuiID dockspace);
-    // The inspector (edit_inspector.cpp; ADR-2422, E-3).
-    void drawInspector();
+    // The inspector (inspect_editor_inspector.cpp; ADR-2422, E-3).
     void drawInspectorHeader(const edit::Owner& subject);
     void drawSearchBox();
     void drawGroupBrowser();
@@ -155,11 +142,6 @@ private:
     void startLightOp(int kind, const std::string& name, const std::string& arg);
     void setOnce(const std::string& path, float value, const std::string& label);
     [[nodiscard]] edit::Owner inspectedOwner() const;
-    void drawTransport();
-    void drawBottomTab(EditTab tab);
-    void drawHistory();
-    void drawProblems();
-    void drawNotYet(const char* what, const char* where);
     void ensureTabs();
     void applyRowAction(kit::RowAction action, const std::string& path);
     void goTo(const edit::Problem& problem);
@@ -184,9 +166,12 @@ private:
     std::vector<std::string> extraPolls_; // read but not drawn (the camera's mode)
     // A light's add, remove, rename or duplicate (document.patch, one undo entry each)
     struct LightOp {
-        int kind = 0; // 0 none, 1 remove, 2 rename, 3 duplicate
+        int kind = 0; // 0 none, 1 remove, 2 rename, 3 duplicate, 4 add
         std::string name;
         std::string arg;
+        std::string type;       // add: the kind of light
+        float position[3] = {}; // add: where, and aimed along `direction`
+        float direction[3] = {};
         session::CallHandle get; // document.get {scene}, for the index
     } lightOp_;
     std::string lightNote_;
@@ -208,10 +193,8 @@ private:
     const nlohmann::json* warningsFrom_ = nullptr;
     std::uint64_t warningsGeneration_ = 0;
 
-    // bottom tabs
-    EditTab tab_ = EditTab::Timeline;
-    std::optional<EditTab> tabWanted_;
-    ModulationTab modulation_; // E-6: the routes, a depth gesture, create and remove
+    // The first route into each target (modulation.list): what a row's route badge opens in Advanced's Modulation panel.
+    std::map<std::string, std::string, std::less<>> routeSourceOf_;
 
     // history
     edit::HistoryView history_;
@@ -223,8 +206,6 @@ private:
     session::CallHandle validateCall_;
     std::string goToNote_;
 
-    // transport
-    TransportStrip transport_;
     session::CallHandle keyCall_;
     std::string rowNote_;
 

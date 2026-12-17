@@ -26,7 +26,14 @@ TEST_CASE("The retired panels' files and symbols are gone from the tree", "[ui][
                              // ADR-2465 (G-3): Environment, Lights, and what only they used.
                              "src/ui/environment_panel.cpp", "src/ui/environment_panel.hpp", "src/ui/lights_panel.cpp",
                              "src/ui/lights_panel.hpp", "src/ui/lights_panel_logic.cpp", "src/ui/lights_panel_logic.hpp",
-                             "tests/unit/test_lights_panel.cpp", "src/ui/live_panel.cpp"}) {
+                             "tests/unit/test_lights_panel.cpp", "src/ui/live_panel.cpp",
+                             // The Edit workspace folded into Inspect (ADR-2940): its class, its Modulation tab and their logic.
+                             "src/ui/workspace/edit_workspace.cpp", "src/ui/workspace/edit_workspace.hpp",
+                             "src/ui/workspace/edit_effects.cpp", "src/ui/workspace/edit_inspector.cpp",
+                             "src/ui/workspace/modulation_tab.cpp", "src/ui/workspace/modulation_tab.hpp",
+                             "src/ui/edit/modulation_logic.cpp", "src/ui/edit/modulation_logic.hpp",
+                             "src/ui/edit/modulation_session.cpp", "src/ui/edit/modulation_session.hpp",
+                             "tests/unit/test_ui_modulation.cpp"}) {
         INFO(gone);
         CHECK_FALSE(std::filesystem::exists(root / gone));
     }
@@ -71,6 +78,11 @@ TEST_CASE("The retired panels' files and symbols are gone from the tree", "[ui][
         std::string("drawAuto") + "Director(", std::string("panel(\"Came") + "ras\"",   std::string("panel(\"Auto-dir") + "ector\"",
         std::string("slot(\"Came") + "ras\")",  std::string("slot(\"Auto-dir") + "ector\")", std::string("onMove") + "Viewport",
         std::string("camera") + "Locked",      std::string("selected") + "Camera_",     std::string("rigSlider") + "Drag_",
+        // ADR-2940: the Edit workspace folded into Inspect. No alias, no second home for its parts.
+        std::string("Edit") + "Workspace",     std::string("WorkspaceId::") + "Edit",   std::string("\"ws/") + "edit\"",
+        std::string("openIn") + "Edit",        std::string("press") + "Edit",           std::string("hostedIn") + "Edit",
+        std::string("edit") + "Handoff",       std::string("Modulation") + "Tab",       std::string("modulation_") + "tab",
+        std::string("edit_work") + "space.hpp", std::string("Workspace::") + "Edit",
         std::string("camera") + "Problem_",    std::string("director") + "Summary =",   std::string("panel_->select") + "Camera",
     };
     int files = 0;

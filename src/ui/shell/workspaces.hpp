@@ -4,7 +4,7 @@
 //
 // Studio is in exactly one place at a time:
 //   - HOME is a state, not a workspace: what Studio shows while `session.info.project.state` is "none".
-//   - The six development WORKSPACES -- Overview, Create, Inspect, Edit, Render, Advanced -- are named panel sets over
+//   - The five development WORKSPACES -- Overview, Create, Inspect, Render, Advanced -- are named panel sets over
 //     one open project. Switching one changes only Studio's panels and the viewport's role: no engine call, no undo,
 //     one frame. Each has its own dock tree (`dockspace`), kept alive while another is shown.
 //   - SHOW SETUP (ADR-2426) is a page: the development side of a show. It is not in the switcher; the Perform button's
@@ -27,13 +27,13 @@
 
 namespace avgen::ui::shell {
 
-enum class WorkspaceId : std::uint8_t { Home, Overview, Create, Inspect, Edit, Render, Advanced, Setup, Perform };
+enum class WorkspaceId : std::uint8_t { Home, Overview, Create, Inspect, Render, Advanced, Setup, Perform };
 
 // What the one shared viewport is for in a workspace (plan section 3's table).
 enum class ViewportRole : std::uint8_t {
     None,          // no 3D canvas (Home, Overview)
     Secondary,     // a pausable preview tile (Create)
-    Primary,       // the canvas (Inspect, Edit, Advanced)
+    Primary,       // the canvas (Inspect, Advanced)
     Framed,        // the output frame, always Full (Render)
     OutputPreview, // a downscaled copy of the live target (Perform)
 };
@@ -57,7 +57,7 @@ struct WorkspaceDef {
     std::string_view owner;     // "A1": who fills it (for the registry test and the inventory)
 };
 
-// Every place, in switcher order: Home, the six workspaces, Show setup, Perform.
+// Every place, in switcher order: Home, the five workspaces, Show setup, Perform.
 [[nodiscard]] std::span<const WorkspaceDef> workspaces();
 [[nodiscard]] const WorkspaceDef& workspace(WorkspaceId id);
 [[nodiscard]] const WorkspaceDef* findWorkspace(std::string_view key);
@@ -94,7 +94,7 @@ struct LandingContext {
 // A rule returns the workspace to land in, or nullopt to use the default.
 using LandingRule = std::function<std::optional<WorkspaceId>(const LandingContext&)>;
 
-// Plan section 3: a new project lands in Create (Edit in manual-only mode); an existing one in its last workspace,
+// Plan section 3: a new project lands in Create (Inspect in manual-only mode); an existing one in its last workspace,
 // else Overview; returning from Perform lands where the person left; closing goes Home.
 [[nodiscard]] WorkspaceId defaultLanding(const LandingContext& ctx);
 

@@ -843,8 +843,6 @@ void drawOverview(ProjectController& c, StudioStore& store, const AppState& stat
         }
         if (a.id == "inspect") {
             (void)store.setWorkspace(shell::WorkspaceId::Inspect);
-        } else if (a.id == "edit") {
-            (void)store.setWorkspace(shell::WorkspaceId::Edit);
         } else if (a.id == "render") {
             (void)store.setWorkspace(shell::WorkspaceId::Render);
         } else if (a.id == "describe") {

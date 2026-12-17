@@ -16,8 +16,8 @@ namespace fs = std::filesystem;
 
 const std::vector<WorkspaceName>& switcherWorkspaces() {
     static const std::vector<WorkspaceName> all{{"Overview", "overview", "1"}, {"Create", "create", "2"},
-                                                {"Inspect", "inspect", "3"},   {"Edit", "edit", "4"},
-                                                {"Render", "render", "5"},     {"Advanced", "advanced", "6"}};
+                                                {"Inspect", "inspect", "3"},   {"Render", "render", "4"},
+                                                {"Advanced", "advanced", "5"}};
     return all;
 }
 

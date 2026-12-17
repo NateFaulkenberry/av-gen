@@ -144,7 +144,7 @@ void SettingsPanel::drawGeneral() {
                 onChanged();
             }
         }
-        hint("Create leaves the workspace bar, and new projects open in Edit.");
+        hint("Create leaves the workspace bar, and new projects open in Inspect.");
     }
     sectionHeading("Workspace", "Editor layout");
     mutedWrapped(

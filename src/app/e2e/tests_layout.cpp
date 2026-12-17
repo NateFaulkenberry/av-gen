@@ -98,19 +98,19 @@ void addLayoutTests(std::vector<TestDef>& out) {
     addSizeTest(out, "large", "a large window", 1920, 1080, {});
 
     out.push_back(T("layout.reset-workspace", "layout", "View > Reset This Workspace puts every panel back")
-                      .screen("Edit")
+                      .screen("Inspect")
                       .component("View menu, dock layout")
-                      .expect("after Reset This Workspace, Edit's panels are all shown again and nothing is logged as an "
+                      .expect("after Reset This Workspace, Inspect's panels are all shown again and nothing is logged as an "
                               "error")
                       .step("project", needProject, 20.0)
-                      .step("go to Edit", [](Driver& d) { return goToWorkspace(d, "Edit", "edit"); })
+                      .step("go to Inspect", [](Driver& d) { return goToWorkspace(d, "Inspect", "inspect"); })
                       .frames("settle", 10)
                       .step("View > Reset This Workspace",
                             [](Driver& d) { return openMenuItem(d, "View", "Reset This Workspace"); })
                       .frames("relayout", 20)
-                      .check("Edit's panels are there",
+                      .check("Inspect's panels are there",
                              [](Driver& d) -> std::optional<std::string> {
-                                 for (const char* w : {"###edit.outline", "###edit.inspector", "###edit.canvas"}) {
+                                 for (const char* w : {"###inspect.outline", "###inspect.inspector", "###inspect.canvas"}) {
                                      if (!d.windowOpen(w)) {
                                          return fmt::format("after Reset This Workspace, {} is not shown", w);
                                      }

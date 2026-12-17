@@ -88,16 +88,16 @@ TEST_CASE("Workspaces: Home only with no project, the last workspace remembered,
     StudioStore s;
     s.applyInfo(info(""));
     CHECK(s.workspace.current == WorkspaceId::Home);
-    CHECK_FALSE(s.setWorkspace(WorkspaceId::Edit)); // nothing open
+    CHECK_FALSE(s.setWorkspace(WorkspaceId::Inspect)); // nothing open
     s.applyInfo(info("/p/a.json"));
     CHECK_FALSE(s.setWorkspace(WorkspaceId::Home)); // Home is where Studio is when nothing is open
-    REQUIRE(s.setWorkspace(WorkspaceId::Edit));
-    CHECK(s.prefs.lastWorkspaceByProject.at("/p/a.json") == WorkspaceId::Edit);
+    REQUIRE(s.setWorkspace(WorkspaceId::Inspect));
+    CHECK(s.prefs.lastWorkspaceByProject.at("/p/a.json") == WorkspaceId::Inspect);
     REQUIRE(s.setWorkspace(WorkspaceId::Perform));
     REQUIRE(s.workspace.leftForPerform.has_value());
-    CHECK(*s.workspace.leftForPerform == WorkspaceId::Edit);
-    CHECK(s.prefs.lastWorkspaceByProject.at("/p/a.json") == WorkspaceId::Edit); // a mode is not a workspace to land in
-    REQUIRE(s.setWorkspace(WorkspaceId::Edit));
+    CHECK(*s.workspace.leftForPerform == WorkspaceId::Inspect);
+    CHECK(s.prefs.lastWorkspaceByProject.at("/p/a.json") == WorkspaceId::Inspect); // a mode is not a workspace to land in
+    REQUIRE(s.setWorkspace(WorkspaceId::Inspect));
     CHECK_FALSE(s.workspace.leftForPerform.has_value());
     s.applyInfo(info("")); // closed from anywhere: Home
     CHECK(s.workspace.current == WorkspaceId::Home);
@@ -147,7 +147,7 @@ TEST_CASE("Scratch work may use Advanced only; workspace changes are reported", 
     CHECK_FALSE(s.setWorkspace(WorkspaceId::Advanced));
     s.setScratch(true);
     CHECK(s.setWorkspace(WorkspaceId::Advanced));
-    CHECK_FALSE(s.setWorkspace(WorkspaceId::Edit)); // every other workspace needs a project
+    CHECK_FALSE(s.setWorkspace(WorkspaceId::Inspect)); // every other workspace needs a project
     s.applyInfo(info("", 2)); // a poll with still no project keeps scratch work where it is
     CHECK(s.workspace.current == WorkspaceId::Advanced);
     s.setScratch(false);

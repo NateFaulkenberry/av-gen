@@ -749,7 +749,7 @@ std::string landingWorkspace(const LandingInput& in) {
         return *in.returningFrom;
     }
     if (in.created) {
-        return in.manualOnly ? kWorkspaceEdit : kWorkspaceCreate;
+        return in.manualOnly ? kWorkspaceInspect : kWorkspaceCreate;
     }
     if (in.lastWorkspace && !in.lastWorkspace->empty()) {
         if (in.manualOnly && *in.lastWorkspace == kWorkspaceCreate) {

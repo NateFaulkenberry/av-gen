@@ -33,17 +33,17 @@ Command cmd(std::string id, std::vector<std::string> keys, Scope scope = Scope::
 }
 } // namespace
 
-TEST_CASE("The workspace set: Home, six workspaces in order, Show setup, Perform; each with its own dock tree",
+TEST_CASE("The workspace set: Home, five workspaces in order, Show setup, Perform; each with its own dock tree",
           "[ui][shell]") {
     const auto ws = workspaces();
-    REQUIRE(ws.size() == 9);
-    CHECK(ws[7].id == WorkspaceId::Setup); // ADR-2426: a page, not in the switcher
-    CHECK(ws[7].kind == WorkspaceKind::Page);
+    REQUIRE(ws.size() == 8);
+    CHECK(ws[6].id == WorkspaceId::Setup); // ADR-2426: a page, not in the switcher
+    CHECK(ws[6].kind == WorkspaceKind::Page);
     CHECK(ws.front().id == WorkspaceId::Home);
     CHECK(ws.front().kind == WorkspaceKind::State);
     CHECK(ws.back().id == WorkspaceId::Perform);
     CHECK(ws.back().kind == WorkspaceKind::Mode);
-    const std::vector<std::string_view> order = {"overview", "create", "inspect", "edit", "render", "advanced"};
+    const std::vector<std::string_view> order = {"overview", "create", "inspect", "render", "advanced"};
     std::set<std::string_view> docks;
     std::set<int> digits;
     for (std::size_t i = 0; i < order.size(); ++i) {
@@ -51,7 +51,7 @@ TEST_CASE("The workspace set: Home, six workspaces in order, Show setup, Perform
         INFO(w.key);
         CHECK(w.key == order[i]);
         CHECK(w.kind == WorkspaceKind::Workspace);
-        CHECK(w.shortcutDigit == static_cast<int>(i + 1)); // Cmd+1..Cmd+6
+        CHECK(w.shortcutDigit == static_cast<int>(i + 1)); // Cmd+1..Cmd+5
         CHECK(docks.insert(w.dockspace).second);
         CHECK_FALSE(w.emptyTitle.empty());
         CHECK_FALSE(w.emptyBody.empty());
@@ -74,10 +74,10 @@ TEST_CASE("Advanced hosts every legacy panel; no other workspace hosts any", "[u
 
 TEST_CASE("Workspace availability: no project, a show, manual-only, Perform needs a project", "[ui][shell]") {
     WorkspaceContext none;
-    CHECK_FALSE(workspaceAvailability(WorkspaceId::Edit, none).enabled);
+    CHECK_FALSE(workspaceAvailability(WorkspaceId::Inspect, none).enabled);
     CHECK(workspaceAvailability(WorkspaceId::Home, none).enabled);
     WorkspaceContext open{.projectOpen = true};
-    CHECK(workspaceAvailability(WorkspaceId::Edit, open).enabled);
+    CHECK(workspaceAvailability(WorkspaceId::Inspect, open).enabled);
     CHECK_FALSE(workspaceAvailability(WorkspaceId::Home, open).enabled);
     // ADR-2416 (F-3): Perform is in the registry; it needs a project to show.
     CHECK(workspaceAvailability(WorkspaceId::Perform, open).enabled);
@@ -93,14 +93,14 @@ TEST_CASE("Workspace availability: no project, a show, manual-only, Perform need
 
 TEST_CASE("Landing follows plan section 3, and A1's rule can take over", "[ui][shell][landing]") {
     CHECK(defaultLanding({.event = LandingEvent::NewProject}) == WorkspaceId::Create);
-    CHECK(defaultLanding({.event = LandingEvent::NewProject, .manualOnly = true}) == WorkspaceId::Edit);
+    CHECK(defaultLanding({.event = LandingEvent::NewProject, .manualOnly = true}) == WorkspaceId::Inspect);
     CHECK(defaultLanding({.event = LandingEvent::OpenedExisting}) == WorkspaceId::Overview);
     CHECK(defaultLanding({.event = LandingEvent::OpenedExisting, .lastForProject = WorkspaceId::Render}) ==
           WorkspaceId::Render);
     CHECK(defaultLanding({.event = LandingEvent::OpenedExisting, .lastForProject = WorkspaceId::Perform}) ==
           WorkspaceId::Overview); // never lands in a mode
-    CHECK(defaultLanding({.event = LandingEvent::ReturnedFromPerform, .leftForPerform = WorkspaceId::Edit}) ==
-          WorkspaceId::Edit);
+    CHECK(defaultLanding({.event = LandingEvent::ReturnedFromPerform, .leftForPerform = WorkspaceId::Inspect}) ==
+          WorkspaceId::Inspect);
     CHECK(defaultLanding({.event = LandingEvent::ProjectClosed}) == WorkspaceId::Home);
     LandingRules rules;
     CHECK(rules.land({.event = LandingEvent::NewProject}) == WorkspaceId::Create);
@@ -259,7 +259,7 @@ TEST_CASE("Studio's command table registers with no overlapping chord and no glo
     CHECK(keyOf(cmd::kSaveProject) == "Cmd+S");
     CHECK(keyOf(cmd::kUndo) == "Cmd+Z");
     CHECK(keyOf(workspaceCommandId("overview").c_str()) == "Cmd+1");
-    CHECK(keyOf(workspaceCommandId("advanced").c_str()) == "Cmd+6");
+    CHECK(keyOf(workspaceCommandId("advanced").c_str()) == "Cmd+5");
     // The bare dialog keys are gone: nothing in the table binds O, S or E.
     for (const char* k : {"O", "S", "E"}) {
         CHECK(r.resolve(*KeyChord::parse(k), FocusState{}) == nullptr);

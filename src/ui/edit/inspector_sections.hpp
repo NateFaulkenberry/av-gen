@@ -102,9 +102,10 @@ struct Owner {
 // The intensity's unit is per kind: lux for a sun, candela for a point or spot, nits for an area.
 [[nodiscard]] std::string intensityLabel(const std::string& type);
 
-// `document.patch` operations that add a light of `type` named `name` at `position` aimed along `direction`.
+// `document.patch` operations that add a light of `type` named `name` at `position` aimed along `direction`. A scene
+// with no lights has no `lights` list to append to (`firstLight`): the patch then makes the list with this light in it.
 [[nodiscard]] nlohmann::json addLightPatch(const std::string& type, const std::string& name, const float position[3],
-                                           const float direction[3]);
+                                           const float direction[3], bool firstLight = false);
 // Operations that remove the light named `name` from `/lights` of the scene document `lights` (the array), guarded by a
 // `test` on its name so a stale index changes nothing. Empty when no such light is in the array.
 [[nodiscard]] nlohmann::json removeLightPatch(const nlohmann::json& lights, const std::string& name);

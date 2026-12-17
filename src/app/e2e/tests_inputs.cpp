@@ -13,7 +13,7 @@ namespace avgen::app::e2e {
 
 namespace {
 
-constexpr const char* kInspector = "###edit.inspector";
+constexpr const char* kInspector = "###inspect.inspector";
 constexpr const char* kPath = "camera/fov";
 
 std::string engineValue(Driver& d) {
@@ -54,14 +54,14 @@ StepResult clickSliderAt(Driver& d, float fraction) {
 void addInputTests(std::vector<TestDef>& out) {
     out.push_back(
         T("inputs.inspector-slider-reaches-engine", "inputs", "An Inspector slider moved with the pointer changes the engine")
-            .screen("Edit > Inspector")
+            .screen("Inspect > Inspector")
             .component("Inspector search, value slider, Undo")
             .expect("searching camera/fov shows its slider; a click near its right end raises the engine's value; "
                     "the project is edited; Cmd+Z restores the engine's value")
             .tag("smoke")
             .tag("undo")
             .step("project", needProject, 20.0)
-            .step("go to Edit", [](Driver& d) { return goToWorkspace(d, "Edit", "edit"); })
+            .step("go to Inspect", [](Driver& d) { return goToWorkspace(d, "Inspect", "inspect"); })
             .frames("settle", 10)
             .step("the engine's value before", [](Driver& d) {
                 d.vars["before"] = engineValue(d);

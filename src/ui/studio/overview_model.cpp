@@ -94,7 +94,6 @@ OverviewModel buildOverview(const AppState& state, const json& ps, const std::fi
         m.next.push_back({"describe", "Describe a Change...", true, {}});
     }
     m.next.push_back({"inspect", "Inspect", true, {}});
-    m.next.push_back({"edit", "Edit", true, {}});
     m.next.push_back({"render", "Render...", true, {}});
     m.next.push_back({"perform", "Perform...", false, "Perform is not available"});
     m.next.push_back({"save", "Save", state.save.enabled, state.save.reason});
