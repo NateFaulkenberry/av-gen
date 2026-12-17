@@ -132,6 +132,44 @@ CameraPose frameSphere(const CameraPose& pose, glm::vec3 center, float radius,
     return out;
 }
 
+std::optional<float> raySphereEntry(glm::vec3 origin, glm::vec3 dir, glm::vec3 centre, float radius) {
+    const glm::vec3 oc = origin - centre;
+    const float bq = glm::dot(oc, dir);
+    const float disc = bq * bq - (glm::dot(oc, oc) - radius * radius);
+    if (disc < 0.0f) {
+        return std::nullopt;
+    }
+    const float root = std::sqrt(disc);
+    if (-bq + root < 0.0f) {
+        return std::nullopt; // both crossings are behind the origin
+    }
+    return std::max(-bq - root, 0.0f);
+}
+
+CameraPose frameObject(const CameraPose& pose, glm::vec3 center, float radius, float verticalFovRadians,
+                       float baseHeight, const glm::vec3* front, glm::vec3 up) {
+    up = safeNormalize(up, glm::vec3(0.0f, 1.0f, 0.0f));
+    const auto flat = [&up](glm::vec3 v) { return v - up * glm::dot(v, up); };
+    glm::vec3 heading = front != nullptr ? flat(*front) : glm::vec3(0.0f);
+    if (glm::dot(heading, heading) < 1e-4f) {
+        heading = flat(pose.eye - pose.target); // the camera's own side of it
+    }
+    heading = safeNormalize(heading, glm::vec3(0.0f, 0.0f, 1.0f));
+    constexpr float kElevation = 0.2618f; // 15 degrees down onto it
+    const float fov = std::clamp(verticalFovRadians, 0.05f, 3.0f);
+    const float distance = std::max(radius / std::tan(fov * 0.5f), 1e-3f) * 1.25f;
+    CameraPose out;
+    out.target = center;
+    out.eye = center + (heading * std::cos(kElevation) + up * std::sin(kElevation)) * distance;
+    // Above the surface the object stands on: its base, and a little.
+    const float floor = baseHeight + std::max(0.5f, radius * 0.25f);
+    const float height = glm::dot(out.eye, up);
+    if (height < floor) {
+        out.eye += up * (floor - height);
+    }
+    return out;
+}
+
 CameraPose applyFly(const CameraPose& pose, std::uint8_t keys, float speed, float dt, bool boost, bool slow,
                     const FlySettings& settings, glm::vec3 up) {
     CameraPose out = pose;

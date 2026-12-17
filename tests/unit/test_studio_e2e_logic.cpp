@@ -114,3 +114,24 @@ TEST_CASE("e2e report: an expected failure is green, an unexpected pass is not",
     CHECK(merged.results.size() == 6);
     CHECK(merged.failures() == 2);
 }
+
+TEST_CASE("a timing is an outlier only when it is over budget and a frame in it stalled (ADR-2893)", "[studio][e2e]") {
+    Report r;
+    // Fourteen scripted pointer frames at the app's ordinary 15 ms: slow in total, nothing stalled.
+    r.timings.push_back({"t", "menu then item", 216.0, 14, 200.0, 15.4});
+    // One long frame inside a short step: a stall.
+    r.timings.push_back({"t", "stalled", 260.0, 4, 200.0, 190.0});
+    // A one-frame step is its own worst frame.
+    r.timings.push_back({"t", "one frame", 230.0, 1, 200.0, 230.0});
+    const std::string md = reportMarkdown(r);
+    const auto line = [&](const std::string& what) {
+        const auto at = md.find(what);
+        return md.substr(at, md.find('\n', at) - at);
+    };
+    CHECK(line("menu then item").find("OUTLIER") == std::string::npos);
+    CHECK(line("stalled").find("OUTLIER") != std::string::npos);
+    CHECK(line("one frame").find("OUTLIER") != std::string::npos);
+    const Report back = mergeReports({r});
+    REQUIRE(back.timings.size() == 3);
+    CHECK(back.timings[0].worstFrameMs > 0.0);
+}

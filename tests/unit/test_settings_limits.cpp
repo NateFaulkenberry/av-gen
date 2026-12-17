@@ -64,7 +64,7 @@ TEST_CASE("Agent settings: an unusable value falls back, the cap is clamped, a r
 }
 
 TEST_CASE("Agent settings: names Studio passes to claude are checked", "[app][claude][agents][adr2451]") {
-    for (const char* ok : {"opus", "sonnet", "haiku", "claude-sonnet-4-5", "opus[1m]"}) CHECK(cl::validModelName(ok));
+    for (const char* ok : {"fable", "opus", "sonnet", "haiku", "claude-sonnet-4-5", "opus[1m]"}) CHECK(cl::validModelName(ok));
     for (const char* bad : {"", "a b", "--model", "x;y", "a/b"}) CHECK_FALSE(cl::validModelName(bad));
     for (std::string_view e : cl::kAgentEfforts) CHECK(cl::validEffort(e));
     CHECK_FALSE(cl::validEffort("ultra"));

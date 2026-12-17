@@ -24,6 +24,7 @@
 
 #include "app/edit_system.hpp"
 #include "ui/edit/document_edit.hpp"
+#include "ui/workspace/transport_strip.hpp"
 #include "ui/edit/effects_logic.hpp"
 #include "ui/edit/handoff_logic.hpp"
 #include "ui/edit/history_model.hpp"
@@ -223,11 +224,7 @@ private:
     std::string goToNote_;
 
     // transport
-    edit::SeekCoalescer seeks_;
-    session::CallHandle seekCall_;
-    bool scrubbing_ = false;
-    double scrubSeconds_ = 0.0;
-    std::string transportNote_;
+    TransportStrip transport_;
     session::CallHandle keyCall_;
     std::string rowNote_;
 

@@ -280,12 +280,26 @@ class CoreMidiInput;
 class ClientHost {
 public:
     static ClientHost& instance() {
-        static ClientHost* host = new ClientHost(); // intentionally leaked: the client is never disposed
+        static ClientHost* host = make(); // intentionally leaked: the client is never disposed
         return *host;
     }
 
-    [[nodiscard]] MIDIClientRef client() const { return client_; }
-    [[nodiscard]] OSStatus creationStatus() const { return status_; }
+    // The client, or 0. A failed creation is tried again when its backoff is over (ADR-2890), so a MIDI service
+    // that was down at launch is picked up by the next open or device-list refresh.
+    [[nodiscard]] MIDIClientRef client() {
+        if (client_.load() == 0) {
+            attempt();
+        }
+        return client_.load();
+    }
+    [[nodiscard]] OSStatus creationStatus() const { return status_.load(); }
+
+    // The device-list refresh's nudge: retries a failed client; never creates one that was never asked for.
+    static void retryIfFailed() {
+        if (ClientHost* host = existing().load(); host != nullptr) {
+            (void)host->client();
+        }
+    }
 
     void addListener(CoreMidiInput* input) {
         const std::lock_guard lock(listenersMutex_);
@@ -297,17 +311,48 @@ public:
     }
 
 private:
-    ClientHost() {
+    static std::atomic<ClientHost*>& existing() {
+        static std::atomic<ClientHost*> p{nullptr};
+        return p;
+    }
+    static ClientHost* make() {
+        auto* host = new ClientHost();
+        host->attempt();
+        existing().store(host);
+        return host;
+    }
+    ClientHost() = default;
+
+    // One creation attempt on its own run-loop thread, if the backoff allows one. Callers wait for the answer.
+    void attempt() {
+        const std::lock_guard attemptLock(attemptMutex_);
+        if (client_.load() != 0 || !retry_.due(nowNs())) {
+            return;
+        }
+        {
+            const std::lock_guard lock(readyMutex_);
+            ready_ = false;
+        }
         std::thread([this] { runLoopThread(); }).detach();
         std::unique_lock lock(readyMutex_);
         readyCv_.wait(lock, [this] { return ready_; });
+        if (client_.load() != 0) {
+            if (retry_.failures() > 0) {
+                log::info("MIDI service is available now");
+            }
+            retry_.succeeded();
+        } else {
+            retry_.failed(nowNs());
+        }
     }
 
     void runLoopThread();
     void onNotification(const MIDINotification* message);
 
-    MIDIClientRef client_ = 0;
-    OSStatus status_ = noErr;
+    std::atomic<MIDIClientRef> client_{0};
+    std::atomic<OSStatus> status_{noErr};
+    std::mutex attemptMutex_;
+    detail::MidiClientRetry retry_;
     std::mutex readyMutex_;
     std::condition_variable readyCv_;
     bool ready_ = false;
@@ -570,8 +615,8 @@ void ClientHost::runLoopThread() {
                                                   ^(const MIDINotification* message) { onNotification(message); });
     {
         const std::lock_guard lock(readyMutex_);
-        client_ = st == noErr ? client : 0;
-        status_ = st;
+        client_.store(st == noErr ? client : 0);
+        status_.store(st);
         ready_ = true;
     }
     readyCv_.notify_all();
@@ -694,6 +739,7 @@ std::unique_ptr<MidiVirtualSourceBackend> makeMidiVirtualSourceBackend() {
 } // namespace detail
 
 std::vector<MidiDeviceInfo> listMidiInputs() {
+    ClientHost::retryIfFailed();
     std::vector<MidiDeviceInfo> devices;
     const ItemCount count = MIDIGetNumberOfSources();
     for (ItemCount i = 0; i < count; ++i) {

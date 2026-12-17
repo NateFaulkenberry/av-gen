@@ -11266,6 +11266,10 @@ void Composition::applyParameters() {
 
     if (brightness_ != nullptr) {
         scene_.environment.brightness = brightness_->value();
+        if (viewingFromEditor()) {
+            // ADR-2892: a fade to black is the film's; the editor viewpoint never dims below the authored level.
+            scene_.environment.brightness = std::max(scene_.environment.brightness, brightness_->base());
+        }
     }
     scene_.environment.stylized = stylized_ != nullptr ? stylized_->value() : stylizedSetting_;
     if (addedKeyLight_ && !scene_.lights.empty() && keyLight_ != nullptr) {

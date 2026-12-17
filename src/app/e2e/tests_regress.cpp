@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <sstream>
 #include <filesystem>
 
 namespace avgen::app::e2e {
@@ -46,6 +47,31 @@ std::string tinyGlb() {
 void writeFile(const std::filesystem::path& file, const std::string& bytes) {
     std::filesystem::create_directories(file.parent_path());
     std::ofstream(file, std::ios::binary) << bytes;
+}
+
+// Settings' combos carry no label of their own: the Model column's are the unlabelled controls under the "Model" header,
+// top to bottom (Orchestrator, Engine agent, Art agent).
+std::pair<float, float> modelComboAt(Driver& d, int row) {
+    float headerX = 0.0f;
+    float headerY = 0.0f;
+    for (const Item& it : d.items().items()) {
+        if (it.window.find("settings-content") != std::string::npos && it.shown() == "Model") {
+            headerX = it.rect.x0;
+            headerY = it.rect.y1;
+        }
+    }
+    std::vector<const Item*> found;
+    for (const Item& it : d.items().items()) {
+        if (it.window.find("settings-content") != std::string::npos && !it.labelled && it.reachable() &&
+            std::abs(it.rect.x0 - headerX) < 6.0f && it.rect.y0 > headerY) {
+            found.push_back(&it);
+        }
+    }
+    std::sort(found.begin(), found.end(), [](const Item* a, const Item* b) { return a->rect.y0 < b->rect.y0; });
+    if (headerX == 0.0f || static_cast<int>(found.size()) <= row) {
+        return {-1.0f, -1.0f};
+    }
+    return {found[static_cast<std::size_t>(row)]->centre().x, found[static_cast<std::size_t>(row)]->centre().y};
 }
 
 std::string fakeClaudeLog(Driver& d) {
@@ -572,6 +598,94 @@ void addRegressTests(std::vector<TestDef>& out) {
                        return std::string("no person message in the thread carries the attachments");
                    })
             .take());
+
+    // Settings > Claude > Agents offered only Opus, Sonnet and Haiku (kAgentModels predates Fable). Choose Fable on all
+    // three rows with the pointer; it must be saved and reach `claude --model` and the agents file the fake Claude gets.
+    {
+        T t("regress.settings-fable-model", "regress", "Settings > Claude > Agents offers Fable on every row, and it reaches claude");
+        t.screen("Settings > Claude > Agents")
+            .component("model combos")
+            .expect("each of the Orchestrator, Engine agent and Art agent rows lists Fable; choosing it is saved in the "
+                    "settings (orchestrator, engine and art) and the next message gives the engine and art agents fable in the agents file")
+            .tag("regress")
+            .tag("real-input")
+            .tag("last")
+            .step("project", needProject, 20.0)
+            .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .key("Cmd+,", "Cmd+,")
+            .waitFor("Settings is shown", [](Driver& d) { return d.windowOpen(kSettings); }, "Settings", 3.0)
+            .click("Claude", exactly(kSettings, "Claude"))
+            .frames("the page", 6)
+            .step("scroll to the Agents table",
+                  [](Driver& d) {
+                      ImGuiWindow* w = ImGui::FindWindowByName("Settings###studio-settings");
+                      if (w == nullptr) {
+                          return StepResult::fail("Settings has no window");
+                      }
+                      return d.scroll(w->Pos.x + w->Size.x * 0.7f, w->Pos.y + w->Size.y * 0.6f, -8.0f, 6);
+                  },
+                  15.0)
+            .frames("settled", 4);
+        for (int row = 0; row < 3; ++row) {
+            t.step("model combo " + std::to_string(row), [row](Driver& d) {
+                const auto [x, y] = modelComboAt(d, row);
+                return x < 0.0f ? StepResult::fail("the Model column's combo is not on screen") : d.clickAt(x, y);
+            })
+                .frames("the list opens", 3)
+                .check("Fable is listed",
+                       [](Driver& d) -> std::optional<std::string> {
+                           return d.present(in("##Combo_", "Fable")) ? std::nullopt
+                                                                      : std::optional<std::string>("the model list has no Fable");
+                       })
+                .click("Fable", exactly("##Combo_", "Fable"))
+                .frames("applies", 4);
+        }
+        t.step("Settings is saved",
+               [](Driver& d) {
+                   const char* dir = std::getenv("AVGEN_PREFS_DIR");
+                   std::ifstream in(std::filesystem::path(dir != nullptr ? dir : "/nonexistent") / "settings.json");
+                   const nlohmann::json doc = nlohmann::json::parse(in, nullptr, false);
+                   if (doc.is_discarded()) {
+                       return d.phase() < 300 ? (d.setPhase(d.phase() + 1), StepResult::running("waiting for settings.json"))
+                                              : StepResult::fail("no readable settings.json in the preferences folder");
+                   }
+                   const auto& c = doc.value("claude", nlohmann::json::object());
+                   const auto& a = c.value("agents", nlohmann::json::object());
+                   const bool all = c.value("model", "") == "fable" && a.value("engine", nlohmann::json::object()).value("model", "") == "fable" &&
+                                    a.value("art", nlohmann::json::object()).value("model", "") == "fable";
+                   if (all) {
+                       return StepResult::done();
+                   }
+                   return d.phase() < 300 ? (d.setPhase(d.phase() + 1), StepResult::running("waiting for fable in settings.json"))
+                                          : StepResult::fail("settings.json does not hold fable for the orchestrator, engine and art rows: " + doc.dump());
+               },
+               15.0)
+            .key("close Settings", "Escape")
+            .frames("closed", 4)
+            .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .type("a message", byId(kThreadWindow, "##message"), "hello fable")
+            .click("Send", exactly(kThreadWindow, "Send"))
+            .waitFor("claude was started",
+                     [](Driver& d) { return fakeClaudeLog(d).find("hello fable") != std::string::npos; },
+                     "the orchestrator to receive the message", 30.0)
+            .check("fable in the agents file", [](Driver& d) -> std::optional<std::string> {
+                // The orchestrator's own `--model` is not reachable here: an --ai-script run keeps its stand-in's setup.
+                std::istringstream lines(fakeClaudeLog(d));
+                std::string line;
+                while (std::getline(lines, line)) {
+                    const nlohmann::json r = nlohmann::json::parse(line, nullptr, false);
+                    if (!r.is_discarded() && r.value("event", "") == "agents" && r.contains("definitions")) {
+                        const auto& defs = r["definitions"];
+                        if (defs.contains("engine") && defs["engine"].value("model", "") == "fable" && defs.contains("art") &&
+                            defs["art"].value("model", "") == "fable") {
+                            return std::nullopt;
+                        }
+                    }
+                }
+                return std::string("the agents file does not give the engine and art agents the model fable");
+            });
+        out.push_back(t.take());
+    }
 }
 
 } // namespace avgen::app::e2e

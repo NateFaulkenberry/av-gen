@@ -1365,6 +1365,11 @@ public:
     // read and look exactly like a dead input; the editor viewpoint moves.
     void setViewportView(ViewportView view);
     [[nodiscard]] const ViewportView& viewportView() const { return viewportView_; }
+    // ADR-2892: the frame on screen is the editor's own viewpoint (Inspect's free camera), as of the last update. That
+    // view is for looking at the world, so it does not take the film's output fades (see `Engine::liftFilmFades`).
+    [[nodiscard]] bool viewingFromEditor() const {
+        return viewportOwnsFrame_ && viewportView_.mode == ViewportCamera::Editor;
+    }
     // Where the editor's own viewpoint is. Read by the editor to move it, and by nothing else.
     //
     // Seeded from the film the first frame `Editor` is in effect and never before, so switching to

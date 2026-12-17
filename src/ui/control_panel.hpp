@@ -123,6 +123,9 @@ public:
     bool viewportViewForced = false;
     std::string viewportViewNote;
     std::function<void(scene::ViewportView)> onViewportView;
+    // ADR-2898: set by the workspace whose canvas is being drawn. In Inspect a left-drag with Cmd held turns the camera, so
+    // the world editor must not take it as a box.
+    bool cmdDragLooks = false;
     std::function<void()> onOpenAudio;
     std::function<void()> onOpenScene;
     std::function<void()> onOpenEnvironment;

@@ -1365,3 +1365,12 @@ confirm the citation you are about to change is your own.
 | [2884](ADR-2884-kit-meshes-no-top-faces-in-one-plane.md) | Four more Neon Dreams kit meshes had two top faces in one plane (`deck_quay_6m`, `terrace_step_6m`, `speaker_stack`, `mooring_gallery_slab`); fixed at the generator and regenerated, and the test scans every committed kit mesh by overlap area. |
 | [2885](ADR-2885-the-first-cloud-march-frame-is-cut-thin.md) | The first cloud-march frame of a renderer is cut into bands four times thinner (no learned row costs yet): a low upward camera had a 63-76 ms first band and hung the GPU one run in three; `AVGEN_SEGMENT_TIMING` prints each band. |
 | [2886](ADR-2886-the-default-audio-device-is-followed-on-our-thread.md) | A change of the default audio device no longer aborts avgen: devices open by explicit id so miniaudio does not reinitialise them on Core Audio's thread, and the engine follows the change itself, keeping the playhead. |
+| [2890](ADR-2890-the-midi-client-is-created-again-after-a-failure-with-a-bounded-backof.md) | The MIDI client is created again after a failure, with a bounded backoff. |
+| [2891](ADR-2891-fable-is-a-model-choice-for-the-orchestrator-the-engine-agent-and-the.md) | Fable is a model choice for the orchestrator, the engine agent and the art agent. |
+| [2892](ADR-2892-inspect-s-free-viewpoint-never-takes-the-film-s-fade-to-black.md) | Inspect's free viewpoint never takes the film's fade to black. |
+| [2893](ADR-2893-a-studio-e2e-interaction-timing-is-an-outlier-only-when-a-frame-stalle.md) | A Studio E2E interaction timing is an outlier only when a frame stalled. |
+| [2894](ADR-2894-clicking-an-outline-row-frames-the-object-centred-and-from-above-a-not.md) | Clicking an outline row frames the object centred and from above; a note's pick ray ignores spheres behind the camera. |
+| [2895](ADR-2895-inspect-docks-the-transport-strip-edit-has.md) | Inspect docks the transport strip Edit has. |
+| [2896](ADR-2896-project-missing-recent-opens-a-project-of-its-own.md) | project.missing-recent opens a project of its own. |
+| [2897](ADR-2897-the-note-button-is-a-full-height-toolbar-button.md) | The Note button is a full-height toolbar button. |
+| [2898](ADR-2898-in-inspect-cmd-left-drag-turns-the-camera-in-place.md) | In Inspect, Cmd + left-drag turns the camera in place. |

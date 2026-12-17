@@ -21,6 +21,7 @@
 #include <glm/glm.hpp>
 
 #include <cstdint>
+#include <optional>
 
 namespace avgen::app {
 
@@ -69,6 +70,18 @@ struct ViewportControlSettings {
 // by "focus on selection": the direction is the user's, the distance is arithmetic.
 [[nodiscard]] CameraPose frameSphere(const CameraPose& pose, glm::vec3 center, float radius,
                                      float verticalFovRadians);
+
+// ADR-2894: where the ray `origin + t * dir` (dir unit length) first enters the sphere, t >= 0; nullopt when it misses or
+// the sphere lies wholly behind the origin (a ray is half a line: a sphere behind the camera on its line is not hit).
+// A camera inside the sphere enters at t = 0.
+[[nodiscard]] std::optional<float> raySphereEntry(glm::vec3 origin, glm::vec3 dir, glm::vec3 centre, float radius);
+
+// ADR-2894: frames one object cleanly for a click on its row (or its note): centred, filling the frame at `fov`, seen
+// from a gentle angle above it (about 15 degrees down) and never from below its `baseHeight`. The heading is the
+// object's front (`front`, horizontal part) when it has one, else the camera's current heading, so a camera that was
+// under a deck looking up does not stay there.
+[[nodiscard]] CameraPose frameObject(const CameraPose& pose, glm::vec3 center, float radius, float verticalFovRadians,
+                                     float baseHeight, const glm::vec3* front, glm::vec3 up = glm::vec3(0.0f, 1.0f, 0.0f));
 
 // ---- flying from the keyboard, and gliding to a framed view (ADR-2750) ----------------------------------------------
 //

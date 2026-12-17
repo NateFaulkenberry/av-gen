@@ -636,3 +636,34 @@ TEST_CASE("the device table: reconnection, duplicate ids, and a name fallback up
     CHECK(inbox.devices().size() == 3);
 }
 
+
+TEST_CASE("a failed MIDI client creation is retried with a doubling, bounded backoff (ADR-2890)", "[control][midi]") {
+    using detail::MidiClientRetry;
+    MidiClientRetry retry;
+    std::uint64_t now = 1'000'000'000ULL;
+    CHECK(retry.due(now)); // never tried
+
+    retry.failed(now);
+    CHECK_FALSE(retry.due(now));                                   // not at once
+    CHECK_FALSE(retry.due(now + MidiClientRetry::kFirstWaitNs - 1));
+    CHECK(retry.due(now + MidiClientRetry::kFirstWaitNs));        // the next refresh after the wait
+
+    now += MidiClientRetry::kFirstWaitNs;
+    retry.failed(now);
+    CHECK_FALSE(retry.due(now + MidiClientRetry::kFirstWaitNs));   // the wait doubled
+    CHECK(retry.due(now + 2 * MidiClientRetry::kFirstWaitNs));
+
+    // The wait is capped and the attempts are bounded: after kMaxAttempts failures it stops asking.
+    for (int i = retry.failures(); i < MidiClientRetry::kMaxAttempts; ++i) {
+        now += MidiClientRetry::kMaxWaitNs;
+        REQUIRE(retry.due(now));
+        retry.failed(now);
+    }
+    CHECK_FALSE(retry.due(now + 100 * MidiClientRetry::kMaxWaitNs));
+
+    // A success clears it: a later failure starts from the short wait again.
+    retry.succeeded();
+    CHECK(retry.due(now));
+    retry.failed(now);
+    CHECK(retry.due(now + MidiClientRetry::kFirstWaitNs));
+}

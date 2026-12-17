@@ -30,6 +30,8 @@
 #include "params/parameter.hpp"
 #include "world/hero.hpp"
 #include "app/engine.hpp"
+#include "app/viewport_camera.hpp"
+#include <catch2/catch_approx.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -449,4 +451,28 @@ TEST_CASE("Restoring the scene document keeps the editor's viewpoint", "[viewpor
                                               << shown.position.z);
     CHECK(shown.position == pose.position);
     CHECK(shown.target == pose.target);
+}
+
+TEST_CASE("a note's pick ray is half a line: a sphere behind the camera is not hit, and frames come from above (ADR-2894)",
+          "[viewport][camera]") {
+    using namespace avgen::app;
+    const glm::vec3 origin(0.0f, 10.0f, 0.0f);
+    const glm::vec3 forward(0.0f, 0.0f, -1.0f);
+    // In front: entered at its near surface.
+    const auto ahead = raySphereEntry(origin, forward, glm::vec3(0.0f, 10.0f, -20.0f), 2.0f);
+    REQUIRE(ahead.has_value());
+    CHECK(*ahead == Catch::Approx(18.0f));
+    // Behind the camera on the same line: no hit (this used to anchor a note at the camera, 500 m from its object).
+    CHECK_FALSE(raySphereEntry(origin, forward, glm::vec3(0.0f, 10.0f, 500.0f), 1.1f).has_value());
+    // Camera inside: enters at once.
+    CHECK(*raySphereEntry(origin, forward, glm::vec3(0.0f, 10.0f, 0.0f), 5.0f) == 0.0f);
+
+    // From below the object, looking up: framing puts the eye above the object's base, looking down at it.
+    CameraPose below;
+    below.eye = glm::vec3(8.0f, 1.0f, 8.0f);
+    below.target = glm::vec3(0.0f, 6.0f, 0.0f);
+    const CameraPose framed = frameObject(below, glm::vec3(0.0f, 6.0f, 0.0f), 2.0f, 1.0f, 4.0f, nullptr);
+    CHECK(framed.eye.y > framed.target.y);
+    CHECK(framed.eye.y > 4.0f);
+    CHECK(glm::length(glm::vec2(framed.eye.x, framed.eye.z)) > 1.0f);
 }
