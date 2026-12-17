@@ -56,7 +56,7 @@ struct AccountRecord {
 };
 
 // ADR-2451 (C2 Piece 6): one delegated agent's switch, model and effort (Settings > Claude > Agents). `model` is an alias
-// Claude Code resolves ("opus", "sonnet", "haiku") or a full model name; `effort` is one of `kAgentEfforts`.
+// Claude Code resolves ("fable", "opus", "sonnet", "haiku") or a full model name; `effort` is one of `kAgentEfforts`.
 struct AgentChoice {
     bool enabled = true;
     std::string model;
@@ -66,7 +66,7 @@ struct AgentChoice {
 
 // The aliases and effort levels Settings offers, in order. A model Settings does not list (a full name typed into the
 // settings file) is kept as it is.
-inline constexpr std::array<std::string_view, 3> kAgentModels{"opus", "sonnet", "haiku"};
+inline constexpr std::array<std::string_view, 4> kAgentModels{"fable", "opus", "sonnet", "haiku"};
 inline constexpr std::array<std::string_view, 5> kAgentEfforts{"low", "medium", "high", "xhigh", "max"};
 // Agents at once: Claude Code's CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS (plan section 6.5).
 inline constexpr int kAgentsAtOnceMin = 1;

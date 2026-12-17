@@ -1930,6 +1930,7 @@ void Application::initInspectWorkspace() {
     ui::inspect::InspectHost& h = inspect_->host;
     h.openInEdit = [this](const ui::edit::EditorTarget& target) { openInEdit(target); };
     h.drawCanvas = [this](ImGuiID node, const std::function<bool(const ui::CanvasRect&)>& overlay) {
+        panel_->cmdDragLooks = true; // ADR-2898: in Inspect, Cmd + left-drag is the camera's, not the editor's box
         panel_->drawInspectCanvas(*engine_, node, overlay);
     };
     // The viewpoint is Studio's own (ADR-391): no Session call, never camera.set.
@@ -2724,6 +2725,7 @@ void Application::initEditWorkspace() {
     edit_->edits = &edits_;
     ui::workspace::EditHost& h = edit_->host;
     h.drawCanvas = [this](const std::function<bool(const ui::CanvasRect&)>& overlay) {
+        panel_->cmdDragLooks = false;
         panel_->drawInspectCanvas(*engine_, 0, overlay, "Viewport###edit.canvas");
     };
     h.transport = [this] {
@@ -2750,6 +2752,8 @@ void Application::initEditWorkspace() {
     };
     h.setRate = [this](double rate) { (void)engine_->transport().setRate(rate); };
     h.setVolume = [this](float v) { engine_->setVolume(v); };
+    // ADR-2895: Inspect docks the same transport strip under its viewport, on the same hooks.
+    inspect_->host.transportHooks = {h.transport, h.play, h.pause, h.stop, h.setLoop, h.setRate, h.setVolume};
     h.copy = [](const std::string& text) { ImGui::SetClipboardText(text.c_str()); };
     h.midiLearn = [this](const std::string& path) { panel_->midi.learnFor(*engine_, path); };
     h.midiAvailable = [] { return true; };
@@ -6456,6 +6460,15 @@ void Application::handleViewportEvent(const SDL_Event& event) {
             announceAutomation();
             break;
         case ui::ViewportIntent::EditorPointer:
+            // ADR-2898. In Inspect, Cmd + the left button turns the camera in place, as the right button does (a
+            // trackpad has no comfortable right-drag). Shift stays selection (click adds, drag draws an additive box).
+            // It acts on motion only: a Cmd-click that never travels does what it did before (nothing is bound to it).
+            if (event.button.button == SDL_BUTTON_LEFT && (mods & SDL_KMOD_GUI) != 0 && (mods & SDL_KMOD_ALT) == 0 &&
+                !editorOwnsLeft && store_ != nullptr && store_->workspace.current == ui::shell::WorkspaceId::Inspect) {
+                viewportGesture_ = ViewportGesture::Look;
+                announceAutomation();
+            }
+            break;
         case ui::ViewportIntent::None:
             break; // the editor's, or nothing's
         }
@@ -6676,15 +6689,12 @@ std::optional<ui::workspace::SceneHit> Application::sceneHitAt(double u, double 
         if (r <= 0.0f || r > world * 0.6f) {
             continue; // the ground and the sky's stand-ins are under every point
         }
-        const glm::vec3 oc = origin - b.centre();
-        const float bq = glm::dot(oc, dir);
-        const float disc = bq * bq - (glm::dot(oc, oc) - r * r);
-        if (disc < 0.0f) {
+        const std::optional<float> entry = raySphereEntry(origin, dir, b.centre(), r);
+        if (!entry) {
             continue;
         }
-        const float t = std::max(-bq - std::sqrt(disc), 0.0f);
         if (!found || r < bestRadius) {
-            const glm::vec3 p = origin + dir * t;
+            const glm::vec3 p = origin + dir * *entry;
             hit.world = {p.x, p.y, p.z};
             hit.node = n->name;
             bestRadius = r;
@@ -6701,20 +6711,45 @@ std::optional<ui::workspace::SceneHit> Application::sceneHitAt(double u, double 
     return hit;
 }
 
+namespace {
+// The node's own front (its rotation's +Z, as glTF faces), or null when it is not turned (nothing says which way it faces).
+const glm::vec3* objectFront(scene::Composition& comp, const std::string& name, glm::vec3& storage) {
+    for (const auto& n : comp.nodes()) {
+        if (n && n->name == name) {
+            const glm::quat q = comp.nodeWorldTransform(*n).rotation;
+            if (std::abs(glm::dot(q, glm::quat(1.0f, 0.0f, 0.0f, 0.0f))) > 0.9999f) {
+                return nullptr;
+            }
+            storage = q * glm::vec3(0.0f, 0.0f, 1.0f);
+            return &storage;
+        }
+    }
+    return nullptr;
+}
+} // namespace
+
 void Application::frameScenePlace(const std::array<double, 3>& world, const std::string& node) {
     if (engine_ == nullptr || engine_->composition() == nullptr) {
         return;
     }
     glm::vec3 centre(static_cast<float>(world[0]), static_cast<float>(world[1]), static_cast<float>(world[2]));
     float radius = 1.0f;
+    float baseY = centre.y - 1.0f;
+    glm::vec3 front(0.0f);
+    const glm::vec3* frontPtr = nullptr;
     if (!node.empty()) {
         const scene::WorldBounds b = engine_->composition()->nodeBounds(node);
         if (b.valid) {
             centre = b.centre();
             radius = b.radius();
+            baseY = b.min.y;
+            frontPtr = objectFront(*engine_->composition(), node, front);
         }
+    } else {
+        radius = 1.0f;
     }
-    glideViewportTo(frameSphere(viewportPose(), centre, std::max(radius, 0.5f), engine_->scene().camera.effectiveFovY()));
+    glideViewportTo(frameObject(viewportPose(), centre, std::max(radius, 0.5f), engine_->scene().camera.effectiveFovY(),
+                                baseY, frontPtr, engine_->scene().camera.up));
 }
 
 void Application::frameSelectionNow(bool all) {
@@ -6757,8 +6792,19 @@ void Application::frameSelectionNow(bool all) {
     if (!bounds.valid) {
         return;
     }
-    glideViewportTo(frameSphere(viewportPose(), bounds.centre(), std::max(bounds.radius(), 0.5f),
-                                engine_->scene().camera.effectiveFovY()));
+    if (all) {
+        glideViewportTo(frameSphere(viewportPose(), bounds.centre(), std::max(bounds.radius(), 0.5f),
+                                    engine_->scene().camera.effectiveFovY()));
+    } else {
+        glm::vec3 front(0.0f);
+        const auto& nodes = panel_->editor.selection.nodes();
+        const glm::vec3* frontPtr = nodes.size() == 1 && panel_->editor.selection.refs().size() == 1
+                                        ? objectFront(comp, nodes.front(), front)
+                                        : nullptr;
+        glideViewportTo(frameObject(viewportPose(), bounds.centre(), std::max(bounds.radius(), 0.5f),
+                                    engine_->scene().camera.effectiveFovY(), bounds.min.y, frontPtr,
+                                    engine_->scene().camera.up));
+    }
     log::info("viewport: framing {}", all ? "everything" : "the selection");
 }
 

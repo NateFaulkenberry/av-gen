@@ -169,6 +169,8 @@ public:
     StepResult dragRight(float x0, float y0, float x1, float y1, int steps = 8);
     StepResult key(const std::string& chord);
     StepResult drag(float x0, float y0, float x1, float y1, int steps = 8);
+    // The same with Cmd held through the press, the travel (none when steps is 0: a click) and the release.
+    StepResult cmdDrag(float x0, float y0, float x1, float y1, int steps = 8);
     // A file dragged from the desktop and dropped on the window: the OS's drop event, as SDL delivers it.
     StepResult dropFile(const std::filesystem::path& file);
     StepResult wait(int frames);
@@ -210,6 +212,17 @@ public:
         std::array<float, 3> target{};
     };
     [[nodiscard]] Pose viewportPose() const;
+    // The transport as the engine has it (what the strip under the viewport drives).
+    struct TransportNow {
+        bool playing = false;
+        double position = 0.0;
+        double duration = 0.0;
+        double rate = 1.0;
+        bool loop = false;
+    };
+    [[nodiscard]] TransportNow transportNow() const;
+    void setTransportRate(double rate);
+    void setViewportPose(const Pose& pose); // the free viewpoint put here at once (a setup, not an input under test)
     // A scene node's bounding sphere (world space); ok is false for an unknown node.
     struct Sphere {
         bool ok = false;
@@ -282,7 +295,7 @@ public:
     // A capture into the output folder ("nav-render.png"); compared with the local baseline when the run is visual.
     void capture(const std::string& name);
     void coverage(std::string screen, std::string kind, std::string label, std::string status);
-    void timing(std::string what, double ms, int frames, double budgetMs);
+    void timing(std::string what, double ms, int frames, double budgetMs, double worstFrameMs = -1.0);
     void note(const std::string& line); // into the test's reproduction steps
     [[nodiscard]] int phase() const { return phase_; }
     void setPhase(int p) { phase_ = p; }
@@ -335,6 +348,8 @@ private:
     std::chrono::steady_clock::time_point testBegan_;
     std::chrono::steady_clock::time_point stepBegan_;
     int stepFrames_ = 0;
+    double stepWorstFrameMs_ = 0.0;
+    std::chrono::steady_clock::time_point lastStepAt_;
     std::deque<std::vector<Input>> queue_;
     float pointerX_ = -1.0f;
     float pointerY_ = -1.0f;

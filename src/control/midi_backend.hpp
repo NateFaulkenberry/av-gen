@@ -92,6 +92,40 @@ public:
 std::unique_ptr<MidiInputBackend> makeMidiInputBackend(MidiInbox& inbox);
 std::unique_ptr<MidiVirtualSourceBackend> makeMidiVirtualSourceBackend();
 
+// ADR-2890: when to try the system MIDI service again after creating the process-wide client failed. A
+// failed attempt used to be final until restart. Attempts are spaced by a doubling wait (capped) and there are
+// a bounded number of them, so a machine with no MIDI service costs a handful of cheap calls, not a loop.
+// Pure: the caller supplies the clock, so a test can step it.
+class MidiClientRetry {
+public:
+    static constexpr std::uint64_t kFirstWaitNs = 2'000'000'000ULL;
+    static constexpr std::uint64_t kMaxWaitNs = 60'000'000'000ULL;
+    static constexpr int kMaxAttempts = 12;
+
+    // True when the client has not failed, or the wait since the last failure is over and attempts remain.
+    [[nodiscard]] bool due(std::uint64_t nowNs) const {
+        if (failures_ == 0) {
+            return true;
+        }
+        return failures_ < kMaxAttempts && nowNs >= nextNs_;
+    }
+    void failed(std::uint64_t nowNs) {
+        std::uint64_t wait = kFirstWaitNs;
+        for (int i = 1; i < failures_ && wait < kMaxWaitNs; ++i) {
+            wait *= 2;
+        }
+        wait = wait < kMaxWaitNs ? wait : kMaxWaitNs;
+        ++failures_;
+        nextNs_ = nowNs + wait;
+    }
+    void succeeded() { failures_ = 0; }
+    [[nodiscard]] int failures() const { return failures_; }
+
+private:
+    int failures_ = 0;
+    std::uint64_t nextNs_ = 0;
+};
+
 // Case-insensitive "name contains filter"; "" and "*" match everything.
 [[nodiscard]] bool midiFilterMatches(const std::string& filter, const std::string& name);
 [[nodiscard]] bool midiFilterIsWildcard(const std::string& filter);

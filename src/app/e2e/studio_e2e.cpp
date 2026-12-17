@@ -291,9 +291,9 @@ void Driver::coverage(std::string screen, std::string kind, std::string label, s
     report_.coverage.push_back({std::move(screen), std::move(kind), std::move(label), std::move(status)});
 }
 
-void Driver::timing(std::string what, double ms, int frames, double budgetMs) {
+void Driver::timing(std::string what, double ms, int frames, double budgetMs, double worstFrameMs) {
     const std::string test = test_ < tests_.size() ? tests_[test_].id : std::string();
-    report_.timings.push_back({test, std::move(what), ms, frames, budgetMs});
+    report_.timings.push_back({test, std::move(what), ms, frames, budgetMs, worstFrameMs < 0.0 ? ms : worstFrameMs});
 }
 
 void Driver::note(const std::string& line) { testSteps_.push_back(line); }
@@ -690,6 +690,43 @@ StepResult Driver::drag(float x0, float y0, float x1, float y1, int steps) {
     return gesture("dragging");
 }
 
+StepResult Driver::cmdDrag(float x0, float y0, float x1, float y1, int steps) {
+    if (phase_ == 0) {
+        Input m;
+        m.kind = Input::Kind::Move;
+        m.x = x0;
+        m.y = y0;
+        pushFrame({m});
+        Input shift;
+        shift.kind = Input::Kind::Key;
+        shift.key = SDLK_LGUI;
+        shift.mods = SDL_KMOD_GUI;
+        pushFrame({shift});
+        Input d;
+        d.kind = Input::Kind::Down;
+        pushFrame({d});
+        for (int i = 1; i <= steps; ++i) {
+            const float t = static_cast<float>(i) / static_cast<float>(steps);
+            Input s;
+            s.kind = Input::Kind::Move;
+            s.x = x0 + (x1 - x0) * t;
+            s.y = y0 + (y1 - y0) * t;
+            pushFrame({s});
+        }
+        Input u;
+        u.kind = Input::Kind::Up;
+        pushFrame({u});
+        Input release = shift;
+        release.down = false;
+        release.mods = 0;
+        pushFrame({release});
+        pushFrame({});
+        phase_ = 1;
+        return StepResult::running("dragging");
+    }
+    return gesture("dragging");
+}
+
 StepResult Driver::key(const std::string& chord) {
     if (phase_ == 0) {
         const Chord c = parseChord(chord);
@@ -1002,6 +1039,21 @@ Driver::Pose Driver::viewportPose() const {
     return {{p.eye.x, p.eye.y, p.eye.z}, {p.target.x, p.target.y, p.target.z}};
 }
 
+Driver::TransportNow Driver::transportNow() const {
+    const TransportSnapshot s = app_.engine_->transport().snapshot();
+    return {s.playing(), s.positionSeconds, s.durationSeconds, s.rate, s.loop.enabled};
+}
+
+void Driver::setTransportRate(double rate) { (void)app_.engine_->transport().setRate(rate); }
+
+void Driver::setViewportPose(const Pose& pose) {
+    app_.ensureFreeCamera();
+    CameraPose p;
+    p.eye = {pose.eye[0], pose.eye[1], pose.eye[2]};
+    p.target = {pose.target[0], pose.target[1], pose.target[2]};
+    app_.setViewportPose(p);
+}
+
 Driver::PictureStats Driver::pictureStats() {
     PictureStats out;
     if (app_.context_ == nullptr || !app_.finalTexture_ || app_.finalWidth_ == 0) {
@@ -1267,10 +1319,16 @@ void Driver::runStep() {
         return;
     }
     const Step& s = t.steps[step_];
+    const auto frameAt = std::chrono::steady_clock::now();
     if (phase_ == 0 && stepFrames_ == 0) {
-        stepBegan_ = std::chrono::steady_clock::now();
+        stepBegan_ = frameAt;
+        stepWorstFrameMs_ = 0.0;
         testSteps_.push_back(s.name);
     }
+    if (stepFrames_ > 0) {
+        stepWorstFrameMs_ = std::max(stepWorstFrameMs_, std::chrono::duration<double, std::milli>(frameAt - lastStepAt_).count());
+    }
+    lastStepAt_ = frameAt;
     ++stepFrames_;
     const StepResult r = s.fn(*this);
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - stepBegan_).count();
@@ -1294,7 +1352,7 @@ void Driver::runStep() {
         return;
     }
     if (s.budgetMs > 0.0) {
-        timing(s.name, seconds * 1000.0, stepFrames_, s.budgetMs);
+        timing(s.name, seconds * 1000.0, stepFrames_, s.budgetMs, stepFrames_ > 1 ? stepWorstFrameMs_ : -1.0);
     }
     if (!r.message.empty()) {
         testSteps_.back() += " -> " + r.message;

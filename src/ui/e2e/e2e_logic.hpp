@@ -117,8 +117,13 @@ struct Timing {
     std::string what;   // "open Settings", "switch to Render"
     double ms = 0.0;
     int frames = 0;
-    double budgetMs = 0.0; // an outlier when over
+    double budgetMs = 0.0; // an outlier when over, and when a frame in it stalled
+    // The longest single frame inside the step. A step that is several scripted pointer moves (a menu opened and an item
+    // clicked) lasts frames x the frame time whatever the application does; only a stalled frame (more than
+    // kStallFrameMs) makes it an outlier. One-frame steps are their own worst frame, so they are judged as before.
+    double worstFrameMs = 0.0;
 };
+inline constexpr double kStallFrameMs = 50.0;
 struct ElementCoverage {
     std::string screen;
     std::string kind;   // "button", "menu item", "combo", "input", ...

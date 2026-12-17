@@ -691,7 +691,10 @@ void ControlPanel::drawViewportEditor(app::Engine& engine, const CanvasRect& rec
     // In Workspace mode the frame *is* the window, so nothing about the old behaviour changes.
     const CanvasRect image = frame.valid() ? frame.asCanvasRect(rect.hovered) : rect;
     const float aspect = image.width / std::max(image.height, 1.0f);
-    const EditorInput input = editorInputFromImGui(image);
+    EditorInput input = editorInputFromImGui(image);
+    if (cmdDragLooks && ImGui::GetIO().KeySuper && input.leftDown) {
+        input.cameraDrag = true;
+    }
     editor.update(engine, worldBuilder.library(), engine.scene().camera, aspect, input);
     // AVGEN_EDITOR_TRACE=1 prints the editor's per-frame inputs and what it made of them. The
     // editor's wiring is the half of it that no unit test reaches and that this machine cannot

@@ -26,6 +26,7 @@ constexpr const char* kInspectorWindow = "Inspector###inspect.inspector";
 constexpr const char* kAssetsWindow = "Assets###inspect.assets";
 constexpr const char* kStemsWindow = "Stems###inspect.stems";
 constexpr const char* kCanvasWindowName = "Viewport###inspect.canvas";
+constexpr const char* kTransportWindow = "Transport###inspect.transport";
 
 using Subject = studio::InspectedSubject;
 
@@ -74,9 +75,9 @@ void sectionGap() {
     ImGui::Dummy(ImVec2(0.0f, 2.0f));
 }
 
-bool beginRegion(const char* name, bool* visible) {
+bool beginRegion(const char* name, bool* visible, ImGuiDockNodeFlags extra = 0) {
     ImGuiWindowClass cls;
-    cls.DockNodeFlagsOverrideSet = ImGuiDockNodeFlags_NoWindowMenuButton;
+    cls.DockNodeFlagsOverrideSet = ImGuiDockNodeFlags_NoWindowMenuButton | extra;
     ImGui::SetNextWindowClass(&cls);
     const bool open = ImGui::Begin(name, nullptr, ImGuiWindowFlags_NoCollapse);
     if (visible != nullptr) {
@@ -116,7 +117,7 @@ const char* viewLabel(const scene::ViewportView& v, const std::vector<scene::Cam
 } // namespace
 
 InspectWorkspace::InspectWorkspace(session::SessionClient& client, studio::StudioStore& store)
-    : model_(client, store), store_(&store), client_(&client) {}
+    : model_(client, store), store_(&store), client_(&client), strip_(std::make_unique<workspace::TransportStrip>(client, store)) {}
 
 void InspectWorkspace::update(Clock::time_point now) {
     ++frame_;
@@ -175,6 +176,9 @@ void InspectWorkspace::buildLayout(ImGuiID dockspace) {
     ImGui::DockBuilderSplitNode(centre, ImGuiDir_Left, 0.20f, &left, &centre);
     ImGui::DockBuilderSplitNode(centre, ImGuiDir_Right, 0.28f, &right, &centre);
     ImGui::DockBuilderSplitNode(centre, ImGuiDir_Down, 0.30f, &bottom, &centre);
+    ImGuiID strip = 0;
+    ImGui::DockBuilderSplitNode(centre, ImGuiDir_Down, 0.07f, &strip, &centre);
+    ImGui::DockBuilderDockWindow(kTransportWindow, strip);
     ImGui::DockBuilderDockWindow(kOutlineWindow, left);
     ImGui::DockBuilderDockWindow(kInspectorWindow, right);
     ImGui::DockBuilderDockWindow(kCanvasWindowName, centre);
@@ -230,7 +234,12 @@ void InspectWorkspace::keepViewportInCentre() {
 
 void InspectWorkspace::draw(ImGuiID dockspace, bool rebuildLayout) {
     const ImGuiDockNode* node = ImGui::DockBuilderGetNode(dockspace);
-    if (rebuildLayout || node == nullptr || (node->IsLeafNode() && node->Windows.Size == 0)) {
+    // A layout saved before the transport strip existed has no place for it: rebuilt once, so the strip is docked under
+    // the viewport rather than floating.
+    const bool stripUnplaced = !stripSeen_ && ImGui::FindWindowByName(kTransportWindow) == nullptr &&
+                               ImGui::FindWindowSettingsByID(ImHashStr(kTransportWindow)) == nullptr;
+    stripSeen_ = true;
+    if (rebuildLayout || stripUnplaced || node == nullptr || (node->IsLeafNode() && node->Windows.Size == 0)) {
         buildLayout(dockspace);
     }
     keepViewportInCentre();
@@ -270,6 +279,10 @@ void InspectWorkspace::draw(ImGuiID dockspace, bool rebuildLayout) {
     if (beginRegion(kStemsWindow, &shown)) {
         v.stems = shown;
         drawStems();
+    }
+    ImGui::End();
+    if (beginRegion(kTransportWindow, &shown, ImGuiDockNodeFlags_NoTabBar | ImGuiDockNodeFlags_NoResize)) {
+        strip_->draw(host.transportHooks);
     }
     ImGui::End();
     bottomWanted_.reset();
@@ -365,7 +378,7 @@ bool InspectWorkspace::drawViewportOverlay(const CanvasRect& image) {
     // The movement keys, one line along the bottom edge; the x puts it away (the Keys button brings it back).
     bool onTip = false;
     if (tipShown_ && !hostedInEdit) {
-        const char* text = "Arrows move  \xc2\xb7  Q/E down/up  \xc2\xb7  Shift/Alt speed  \xc2\xb7  Right-drag look  \xc2\xb7  Scroll zoom  \xc2\xb7  F frame  \xc2\xb7  H clean";
+        const char* text = "Arrows move  \xc2\xb7  Q/E down/up  \xc2\xb7  Shift/Alt speed  \xc2\xb7  Cmd/right-drag look  \xc2\xb7  Scroll zoom  \xc2\xb7  F frame  \xc2\xb7  H clean";
         const ImVec2 size = ImGui::CalcTextSize(text);
         const float pad = 6.0f;
         const ImVec2 a(image.x + 8.0f, image.y + image.height - size.y - pad * 2.0f - 8.0f);

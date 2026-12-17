@@ -388,6 +388,9 @@ void addProjectTests(std::vector<TestDef>& out) {
     }
 
     {
+        // Self-contained: it opens a project of its own (a copy of the Audio Response Lab example in this test's own
+        // folder) so it does not need project.create-save-reopen's project or the order the tests run in, and a missing
+        // row some other test left in Recent cannot be the one it removes (it counts the Remove buttons).
         T t("project.missing-recent", "project", "A Recent project whose file is gone says so, and Locate/Remove work");
         t.home()
             .screen("Home > Recent")
@@ -397,39 +400,66 @@ void addProjectTests(std::vector<TestDef>& out) {
             .tag("edge")
             .tag("last")
             .step("Home", atHome, 20.0)
-            .step("move the project away",
+            .step("a project of its own to open",
                   [](Driver& d) {
-                      const fs::path dir = projectsFolder() / kShowName;
-                      std::error_code ec;
-                      if (!fs::exists(dir, ec)) {
-                          return StepResult::skip("needs project.create-save-reopen's project");
+                      const char* repo = std::getenv("AVGEN_E2E_REPO");
+                      if (repo == nullptr || *repo == 0) {
+                          return StepResult::skip("AVGEN_E2E_REPO is not set (tools/studio-e2e/run.sh sets it)");
                       }
-                      fs::rename(dir, projectsFolder() / "E2E Show (moved)", ec);
+                      const fs::path from = fs::path(repo) / "examples" / "audio-response-lab";
+                      const fs::path to = d.scratch() / "Missing Row" / "Soon Gone";
+                      std::error_code ec;
+                      fs::remove_all(d.scratch() / "Missing Row", ec);
+                      fs::create_directories(to, ec);
+                      for (const char* f : {"audio-response-lab.json", "audio-response-lab.scene.json"}) {
+                          fs::copy_file(from / f, to / f, fs::copy_options::overwrite_existing, ec);
+                          if (ec) {
+                              return StepResult::fail("could not copy the fixture: " + ec.message());
+                          }
+                      }
+                      d.vars["dir"] = to.string();
+                      d.answerNextDialog((to / "audio-response-lab.json").string());
+                      return StepResult::done();
+                  })
+            .click("Open...", exactly(kHome, "Open..."))
+            .waitFor("open", [](Driver& d) { return d.projectOpen(); }, "the project to open", 30.0)
+            .step("File > Close Project", closeProject)
+            .waitFor("Home", [](Driver& d) { return !d.projectOpen() && d.windowOpen(kHome); }, "Home", 10.0)
+            .step("how many rows are missing now, then move the project away",
+                  [](Driver& d) {
+                      d.setNum("missingBefore", static_cast<double>(d.items().findAll(exactly(kHome, "Remove")).size()));
+                      std::error_code ec;
+                      fs::rename(d.vars["dir"], d.vars["dir"] + " (moved)", ec);
                       return ec ? StepResult::fail("could not move it: " + ec.message()) : StepResult::done();
                   })
-            .frames("Home notices", 90)
+            .frames("Home notices", 30)
             .capture("project-missing-recent")
             .check("Home marks it missing (Locate... and Remove)", [](Driver& d) -> std::optional<std::string> {
-                if (!d.present(exactly(kHome, "Locate...")) || !d.present(exactly(kHome, "Remove"))) {
-                    return std::string("the moved project's row has no Locate... / Remove (is it marked missing?)");
+                const auto removes = d.items().findAll(exactly(kHome, "Remove")).size();
+                if (static_cast<double>(removes) != d.num("missingBefore") + 1.0 || !d.present(exactly(kHome, "Locate..."))) {
+                    return fmt::format("{} Remove button(s) after the move, {} before: the moved project's row is not marked "
+                                       "missing with Locate... / Remove",
+                                       removes, d.num("missingBefore"));
                 }
                 return std::nullopt;
             })
             .click("Remove it from Recent", exactly(kHome, "Remove"))
             .frames("Home redraws", 6)
             .check("gone from Recent", [](Driver& d) -> std::optional<std::string> {
-                if (d.present(exactly(kHome, "Remove"))) {
-                    return std::string("Remove left the missing project in Recent");
+                const auto removes = d.items().findAll(exactly(kHome, "Remove")).size();
+                if (static_cast<double>(removes) != d.num("missingBefore")) {
+                    return fmt::format("{} Remove button(s) after Remove, expected {}: it left the missing project in Recent",
+                                       removes, d.num("missingBefore"));
                 }
                 if (d.projectOpen()) {
                     return std::string("Remove opened a project");
                 }
                 return std::nullopt;
             })
-            .step("put it back",
+            .step("put it back (for the folder's sake)",
                   [](Driver& d) {
                       std::error_code ec;
-                      fs::rename(projectsFolder() / "E2E Show (moved)", projectsFolder() / kShowName, ec);
+                      fs::rename(d.vars["dir"] + " (moved)", d.vars["dir"], ec);
                       return StepResult::done();
                   });
         backHome(t);

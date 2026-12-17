@@ -18,6 +18,7 @@
 #include "ui/draft/draft_controls.hpp"
 #include "ui/edit/handoff_logic.hpp"
 #include "ui/editor_layout.hpp"
+#include "ui/workspace/transport_strip.hpp"
 #include "ui/inspect/inspect_model.hpp"
 #include "scene/camera_rig.hpp"
 
@@ -66,6 +67,8 @@ struct InspectHost {
     std::function<bool*()> cleanView;
     // The canvas's size in pixels (for render.probe's pixel rectangle).
     std::function<std::pair<int, int>()> canvasPixels;
+    // ADR-2895: Studio's transport for the strip docked under the viewport (the same one Edit draws).
+    workspace::TransportHooks transportHooks;
 };
 
 class InspectWorkspace {
@@ -76,6 +79,8 @@ public:
     InspectWorkspace(session::SessionClient& client, studio::StudioStore& store);
     // G-9: the outline's camera menu says what it did or why it could not here, beside the Cameras header.
     std::string cameraNote_;
+    std::unique_ptr<workspace::TransportStrip> strip_; // ADR-2895
+    bool stripSeen_ = false;
     void addCameraAtViewpoint(); // Camera > Add camera at the viewpoint, and the outline's menu
 
     InspectHost host;

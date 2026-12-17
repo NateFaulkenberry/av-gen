@@ -301,13 +301,13 @@ std::string reportMarkdown(const Report& r) {
     }
 
     if (!r.timings.empty()) {
-        out += "## Timings\n\n| Test | Interaction | ms | frames | budget ms | |\n|---|---|---|---|---|---|\n";
+        out += "## Timings\n\n| Test | Interaction | ms | frames | worst frame ms | budget ms | |\n|---|---|---|---|---|---|---|\n";
         std::vector<Timing> sorted = r.timings;
         std::sort(sorted.begin(), sorted.end(), [](const Timing& a, const Timing& b) { return a.ms > b.ms; });
         for (const Timing& t : sorted) {
-            const bool outlier = t.budgetMs > 0.0 && t.ms > t.budgetMs;
-            out += fmt::format("| `{}` | {} | {:.1f} | {} | {:.0f} | {} |\n", t.test, mdCell(t.what), t.ms, t.frames,
-                               t.budgetMs, outlier ? "**OUTLIER**" : "");
+            const bool outlier = t.budgetMs > 0.0 && t.ms > t.budgetMs && t.worstFrameMs > kStallFrameMs;
+            out += fmt::format("| `{}` | {} | {:.1f} | {} | {:.1f} | {:.0f} | {} |\n", t.test, mdCell(t.what), t.ms,
+                               t.frames, t.worstFrameMs, t.budgetMs, outlier ? "**OUTLIER**" : "");
         }
         out += "\n";
     }
@@ -354,7 +354,7 @@ std::string reportJson(const Report& r) {
     j["timings"] = json::array();
     for (const Timing& t : r.timings) {
         j["timings"].push_back({{"test", t.test}, {"what", t.what}, {"ms", t.ms}, {"frames", t.frames},
-                                {"budgetMs", t.budgetMs}});
+                                {"budgetMs", t.budgetMs}, {"worstFrameMs", t.worstFrameMs}});
     }
     j["coverage"] = json::array();
     for (const ElementCoverage& c : r.coverage) {
@@ -396,7 +396,7 @@ std::optional<Report> reportFromJson(std::string_view text) {
     }
     for (const json& t : j.value("timings", json::array())) {
         r.timings.push_back(Timing{t.value("test", ""), t.value("what", ""), t.value("ms", 0.0), t.value("frames", 0),
-                                   t.value("budgetMs", 0.0)});
+                                   t.value("budgetMs", 0.0), t.value("worstFrameMs", 0.0)});
     }
     for (const json& c : j.value("coverage", json::array())) {
         r.coverage.push_back(

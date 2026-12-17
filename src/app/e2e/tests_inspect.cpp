@@ -20,6 +20,7 @@ constexpr const char* kAssetsPanel = "###inspect.assets";
 constexpr const char* kStemsPanel = "###inspect.stems";
 constexpr const char* kOutline = "###inspect.outline";
 constexpr const char* kCanvas = "###inspect.canvas";
+constexpr const char* kInspectTransport = "###inspect.transport";
 
 float distance3(const std::array<float, 3>& a, const std::array<float, 3>& b) {
     const float x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2];
@@ -1083,6 +1084,362 @@ void addInspectTests(std::vector<TestDef>& out) {
             .cleanup("notes cleared, clean view off", [](Driver& d) {
                 d.clearNotes();
                 return StepResult::done();
+            })
+            .take());
+
+    // ADR-2892. Inspect's free viewpoint renders through the film's keyed output grade, so a film that fades in from
+    // black showed nothing at 0:00. The viewpoint is for looking at the world: it must never take the film's fade.
+    // The film view of the same frame stays black (that is the film).
+    out.push_back(
+        T("inspect.editor-viewpoint-ignores-film-fade", "inspect", "The free viewpoint shows the world while the film is fading in from black")
+            .screen("Inspect > Viewport")
+            .component("viewport, output grade")
+            .expect("with post/grade/gain keyed 0 at the playhead (a fade-in), the free viewpoint still shows a lit picture "
+                    "and the film view of the same frame is black")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("a fade-in keyed on the output grade, playhead at 0", [](Driver& d) {
+                std::string err;
+                (void)d.callTool("sequencer.add_keyframe", {{"target", "post/grade/gain"}, {"time", 0.0}, {"value", {0.0, 0.0, 0.0}}}, &err);
+                if (!err.empty()) {
+                    return StepResult::fail("could not key the grade: " + err);
+                }
+                (void)d.callTool("sequencer.add_keyframe", {{"target", "post/grade/gain"}, {"time", 600.0}, {"value", {1.0, 1.0, 1.0}}}, &err);
+                (void)d.callTool("sequencer.set_playhead", {{"seconds", 0.0}}, &err);
+                return err.empty() ? StepResult::done() : StepResult::fail("keying failed: " + err);
+            })
+            .step("go to Inspect", goInspect)
+            .step("film viewpoint", [](Driver& d) {
+                d.setViewportMode("film");
+                return StepResult::done();
+            })
+            .frames("render", 30)
+            .check("the film is black at 0:00 (the fade is in effect)", [](Driver& d) -> std::optional<std::string> {
+                const auto s = d.pictureStats();
+                if (!s.ok || s.mean > 0.002) {
+                    return fmt::format("the film view is not black at the start of a fade-in (mean {:.4f})", s.mean);
+                }
+                return std::nullopt;
+            })
+            .step("free viewpoint", [](Driver& d) {
+                d.setViewportMode("editor");
+                return StepResult::done();
+            })
+            .frames("render", 30)
+            .check("the world is visible from the free viewpoint", [](Driver& d) -> std::optional<std::string> {
+                const auto s = d.pictureStats();
+                if (!s.ok || s.mean < 0.002) {
+                    return fmt::format("the free viewpoint is black during the film's fade-in (mean {:.4f})", s.mean);
+                }
+                return std::nullopt;
+            })
+            .cleanup("take the fade off", [](Driver& d) {
+                std::string err;
+                (void)d.callTool("sequencer.remove_track", {{"target", "post/grade/gain"}}, &err);
+                d.setViewportMode("film");
+                return StepResult::done();
+            })
+            .take());
+
+    // ADR-2897. The Note button was a small button, shorter than the rest of the toolbar.
+    out.push_back(
+        T("inspect.note-button-height", "inspect", "The Note button is as tall as the other toolbar buttons")
+            .screen("Inspect > Viewport toolbar")
+            .component("toolbar")
+            .expect("Note, Frame and Clean are the same height")
+            .tag("layout")
+            .step("project", needProject, 20.0)
+            .step("go to Inspect", goInspect)
+            .frames("settle", 20)
+            .check("same height", [](Driver& d) -> std::optional<std::string> {
+                const Item* note = d.find(in(kCanvas, "Note"));
+                const Item* frame = d.find(in(kCanvas, "Frame All"));
+                if (note == nullptr || frame == nullptr) {
+                    return std::string("the toolbar has no Note or Frame All button");
+                }
+                const float a = note->rect.y1 - note->rect.y0;
+                const float b = frame->rect.y1 - frame->rect.y0;
+                if (std::abs(a - b) > 0.5f) {
+                    return fmt::format("Note is {:.1f} px tall; Frame All is {:.1f}", a, b);
+                }
+                return std::nullopt;
+            })
+            .take());
+
+    // ADR-2894. A click on an outline row glided to the object but kept the camera's heading and height, so a camera that
+    // stood below the object looked up at it from under its deck. It now frames the object centred, from above.
+    out.push_back(
+        T("inspect.outline-click-frames-cleanly", "inspect", "A click on an outline row frames the object centred and from above, even from below it")
+            .screen("Inspect > Outline, Viewport")
+            .component("outline row, viewport camera")
+            .expect("after a click on an object's row the object is at the centre of the picture, the camera is above the "
+                    "object's base and looks down onto it, whatever side and height the camera started from")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("go to Inspect", goInspect)
+            .step("free viewpoint", [](Driver& d) {
+                d.setViewportMode("editor");
+                return StepResult::done();
+            })
+            .frames("settle", 20)
+            .step("an object row", pickFramableRow)
+            .step("put the camera below the object, looking up at it", [](Driver& d) {
+                const Driver::Sphere s = d.nodeSphere(nodeOfRow(d.vars["row"]));
+                if (!s.ok) {
+                    return StepResult::fail("the node has no bounds");
+                }
+                const float r = std::max(s.radius, 0.5f);
+                Driver::Pose p;
+                p.eye = {s.centre[0] + r * 3.0f, s.centre[1] - r * 1.5f - 1.0f, s.centre[2] + r * 3.0f};
+                p.target = s.centre;
+                d.setViewportPose(p);
+                return StepResult::done();
+            })
+            .frames("settle", 10)
+            .step("click the row", [](Driver& d) { return d.click(byId(kOutline, d.vars["row"])); })
+            .frames("the camera arrives", 80)
+            .check("the object is at the centre of the picture", [](Driver& d) -> std::optional<std::string> {
+                const auto at = d.screenPointOf(nodeOfRow(d.vars["row"]));
+                if (!at) {
+                    return std::string("the object is not in the picture after the click");
+                }
+                const auto c = d.canvasCentre();
+                if (std::abs((*at)[0] - c[0]) > 40.0f || std::abs((*at)[1] - c[1]) > 40.0f) {
+                    return fmt::format("the object is at ({:.0f}, {:.0f}) in the picture; its centre is ({:.0f}, {:.0f})",
+                                       (*at)[0], (*at)[1], c[0], c[1]);
+                }
+                return std::nullopt;
+            })
+            .check("the camera is above the object's base, looking down onto it", [](Driver& d) -> std::optional<std::string> {
+                const Driver::Sphere s = d.nodeSphere(nodeOfRow(d.vars["row"]));
+                const auto p = d.viewportPose();
+                if (p.eye[1] < s.centre[1] - s.radius) {
+                    return fmt::format("the camera is at height {:.2f}, below the object's base {:.2f}", p.eye[1], s.centre[1] - s.radius);
+                }
+                if (p.target[1] >= p.eye[1]) {
+                    return std::string("the camera looks level or up at the object, not down onto it");
+                }
+                return std::nullopt;
+            })
+            .take());
+
+    // ADR-2895. Inspect docks the transport strip Edit has under its viewport (one function draws both): play, scrub and
+    // rate with the pointer, also in the clean view.
+    out.push_back(
+        T("inspect.transport-strip", "inspect", "Inspect has Edit's transport strip under the viewport: play, scrub, rate, in the clean view too")
+            .screen("Inspect > Transport")
+            .component("transport strip")
+            .expect("Play starts the transport, a drag on the scrub bar moves the playhead, the rate menu changes the speed; "
+                    "all of it with the clean view on")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("go to Inspect", goInspect)
+            .step("clean view on, transport stopped at 0", [](Driver& d) {
+                d.setCleanView(true);
+                std::string err;
+                // The fixture has no length of its own: a key at 0 and at 60 s (the field of view, left as it is) gives it one.
+                (void)d.callTool("sequencer.add_keyframe", {{"target", "camera/fov"}, {"time", 0.0}}, &err);
+                (void)d.callTool("sequencer.add_keyframe", {{"target", "camera/fov"}, {"time", 60.0}}, &err);
+                (void)d.callTool("sequencer.set_playhead", {{"seconds", 0.0}}, &err);
+                return StepResult::done();
+            })
+            .frames("settle", 20)
+            .click("Play", byId(kInspectTransport, "##play"))
+            .frames("plays", 10)
+            .check("the transport is playing", [](Driver& d) -> std::optional<std::string> {
+                return d.transportNow().playing ? std::nullopt : std::optional<std::string>("Play did not start the transport");
+            })
+            .click("Pause", byId(kInspectTransport, "##pause"))
+            .frames("pauses", 6)
+            .step("drag the scrub bar to the middle", [](Driver& d) {
+                const Item* bar = d.find(byId(kInspectTransport, "##scrub"));
+                if (bar == nullptr) {
+                    return StepResult::fail("the strip has no scrub bar");
+                }
+                const float y = (bar->rect.y0 + bar->rect.y1) * 0.5f;
+                return d.drag(bar->rect.x0 + 4.0f, y, (bar->rect.x0 + bar->rect.x1) * 0.5f, y, 10);
+            })
+            .frames("the seek lands", 40)
+            .check("the playhead moved with the drag", [](Driver& d) -> std::optional<std::string> {
+                const auto t = d.transportNow();
+                if (t.duration <= 0.0) {
+                    return std::string("the project has no length to scrub");
+                }
+                if (t.position < t.duration * 0.25 || t.position > t.duration * 0.75) {
+                    return fmt::format("after dragging to the middle the playhead is at {:.2f} s of {:.2f}", t.position, t.duration);
+                }
+                return std::nullopt;
+            })
+            .step("open the rate menu", [](Driver& d) {
+                const Item* loop = d.find(byId(kInspectTransport, "##loop"));
+                if (loop == nullptr) {
+                    return StepResult::fail("the strip has no loop button");
+                }
+                for (const Item& it : d.items().items()) {
+                    if (it.window.find("inspect.transport") != std::string::npos && !it.labelled && it.reachable() &&
+                        it.rect.x0 > loop->rect.x1 && it.rect.x1 - it.rect.x0 < 90.0f) {
+                        return d.clickAt(it.centre().x, it.centre().y);
+                    }
+                }
+                return StepResult::fail("the strip has no rate menu");
+            })
+            .frames("opens", 3)
+            .click("2x", exactly("##Combo_", "2x"))
+            .frames("applies", 4)
+            .check("the speed is 2x", [](Driver& d) -> std::optional<std::string> {
+                return std::abs(d.transportNow().rate - 2.0) < 1e-6 ? std::nullopt
+                                                                    : std::optional<std::string>("the rate menu did not set 2x");
+            })
+            .cleanup("back to normal", [](Driver& d) {
+                d.setCleanView(false);
+                std::string err;
+                (void)d.callTool("sequencer.set_playhead", {{"seconds", 0.0}}, &err);
+                (void)d.callTool("sequencer.remove_track", {{"target", "camera/fov"}}, &err);
+                d.setTransportRate(1.0);
+                return StepResult::done();
+            })
+            .take());
+
+    // ADR-2898. Cmd + left-drag turns the free camera in place, as the right button does (a trackpad has no comfortable
+    // right-drag); a Cmd-click that never travels does nothing; the right button still turns it; a plain drag still box-selects.
+    {
+        struct Case {
+            const char* id;
+            const char* title;
+            bool clean;
+            bool right;
+            bool click; // press and release without travel
+        };
+        for (const Case c : {Case{"inspect.cmd-drag-looks", "Cmd + left-drag turns the free camera in place", false, false, false},
+                             Case{"inspect.cmd-drag-looks-clean", "Cmd + left-drag turns the free camera in the clean view", true, false, false},
+                             Case{"inspect.right-drag-still-looks", "A right-drag still turns the free camera", false, true, false},
+                             Case{"inspect.cmd-click-does-nothing", "A Cmd-click without travel leaves the camera alone", false, false, true}}) {
+            out.push_back(
+                T(c.id, "inspect", c.title)
+                    .screen("Inspect > Viewport")
+                    .component("viewport camera")
+                    .expect("the gesture turns the camera about its own position (or, for a click, leaves it alone) and stays on the free viewpoint")
+                    .tag("real-input")
+                    .step("project", needProject, 20.0)
+                    .step("go to Inspect", goInspect)
+                    .step("free viewpoint", [c](Driver& d) {
+                        d.setViewportMode("editor");
+                        d.setCleanView(c.clean);
+                        d.store().clearSelection();
+                        return StepResult::done();
+                    })
+                    .frames("settle", 20)
+                    .step("the heading before", [](Driver& d) {
+                        const auto p = d.viewportPose();
+                        d.setNum("yaw0", std::atan2(p.target[0] - p.eye[0], p.target[2] - p.eye[2]));
+                        d.setNum("ex", p.eye[0]);
+                        d.setNum("ey", p.eye[1]);
+                        d.setNum("ez", p.eye[2]);
+                        return StepResult::done();
+                    })
+                    .step("the gesture", [c](Driver& d) {
+                        const auto ctr = d.canvasCentre();
+                        const float y = ctr[1] + 80.0f;
+                        if (c.right) {
+                            return d.dragRight(ctr[0] - 60.0f, y, ctr[0] + 140.0f, y, 12);
+                        }
+                        return d.cmdDrag(ctr[0] - 60.0f, y, c.click ? ctr[0] - 60.0f : ctr[0] + 140.0f, y, c.click ? 0 : 12);
+                    })
+                    .frames("settle", 10)
+                    .check("the camera did what the gesture asks", [c](Driver& d) -> std::optional<std::string> {
+                        const auto p = d.viewportPose();
+                        const double turned = std::abs(std::atan2(p.target[0] - p.eye[0], p.target[2] - p.eye[2]) - d.num("yaw0"));
+                        if (c.click) {
+                            return turned < 0.001 ? std::nullopt : std::optional<std::string>("a Cmd-click that never travelled turned the camera");
+                        }
+                        if (turned < 0.05) {
+                            return std::string("the drag did not turn the camera");
+                        }
+                        if (std::abs(p.eye[0] - d.num("ex")) + std::abs(p.eye[1] - d.num("ey")) + std::abs(p.eye[2] - d.num("ez")) > 0.01) {
+                            return std::string("the drag moved the camera's position; it should turn about it");
+                        }
+                        if (d.viewportMode() != "editor") {
+                            return fmt::format("the viewpoint is '{}', not the free camera", d.viewportMode());
+                        }
+                        return std::nullopt;
+                    })
+                    .cleanup("clean view off", [](Driver& d) {
+                        d.setCleanView(false);
+                        return StepResult::done();
+                    })
+                    .take());
+        }
+    }
+
+    out.push_back(
+        T("inspect.plain-drag-box-selects", "inspect", "A plain drag over an object in Inspect still box-selects it")
+            .screen("Inspect > Viewport")
+            .component("viewport selection")
+            .expect("a left-drag (no modifier) round an object selects it and leaves the camera alone")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("go to Inspect", goInspect)
+            .step("free viewpoint, clean view off", [](Driver& d) {
+                d.setViewportMode("editor");
+                d.setCleanView(false);
+                return StepResult::done();
+            })
+            .frames("settle", 20)
+            .step("an object row", pickFramableRow)
+            .step("click it (frames it)", [](Driver& d) { return d.click(byId(kOutline, d.vars["row"])); })
+            .frames("the camera arrives", 80)
+            .step("clear the selection", [](Driver& d) {
+                d.store().clearSelection();
+                const auto p = d.viewportPose();
+                d.setNum("yaw0", std::atan2(p.target[0] - p.eye[0], p.target[2] - p.eye[2]));
+                return StepResult::done();
+            })
+            .frames("settle", 6)
+            .step("drag a box round it", [](Driver& d) {
+                const auto at = d.screenPointOf(nodeOfRow(d.vars["row"]));
+                if (!at) {
+                    return StepResult::fail("the object is not in the picture");
+                }
+                return d.drag((*at)[0] - 60.0f, (*at)[1] - 60.0f, (*at)[0] + 60.0f, (*at)[1] + 60.0f, 10);
+            })
+            .frames("the box lands", 20)
+            .check("it is selected and the camera did not turn", [](Driver& d) -> std::optional<std::string> {
+                if (d.store().workspace.project.selection.empty()) {
+                    return std::string("a plain drag round the object selected nothing");
+                }
+                const auto p = d.viewportPose();
+                if (std::abs(std::atan2(p.target[0] - p.eye[0], p.target[2] - p.eye[2]) - d.num("yaw0")) > 0.001) {
+                    return std::string("a plain drag turned the camera");
+                }
+                return std::nullopt;
+            })
+            .take());
+
+    // Advanced's viewports are unchanged: the right button still turns the camera there.
+    out.push_back(
+        T("inspect.advanced-right-drag-looks", "inspect", "In Advanced, a right-drag in the viewport still turns the camera")
+            .screen("Advanced > Viewport")
+            .component("viewport camera")
+            .expect("a right-drag over the Advanced viewport changes the camera's heading")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("go to Advanced", [](Driver& d) { return goToWorkspace(d, "Advanced", "advanced"); })
+            .frames("settle", 30)
+            .step("the heading before", [](Driver& d) {
+                const auto p = d.viewportPose();
+                d.setNum("yaw0", std::atan2(p.target[0] - p.eye[0], p.target[2] - p.eye[2]));
+                return StepResult::done();
+            })
+            .step("right-drag", [](Driver& d) {
+                const auto ctr = d.canvasCentre();
+                return d.dragRight(ctr[0] - 60.0f, ctr[1] + 60.0f, ctr[0] + 140.0f, ctr[1] + 60.0f, 12);
+            })
+            .frames("settle", 10)
+            .check("the camera turned", [](Driver& d) -> std::optional<std::string> {
+                const auto p = d.viewportPose();
+                return std::abs(std::atan2(p.target[0] - p.eye[0], p.target[2] - p.eye[2]) - d.num("yaw0")) > 0.05
+                           ? std::nullopt
+                           : std::optional<std::string>("a right-drag in Advanced did not turn the camera");
             })
             .take());
 }

@@ -5913,6 +5913,21 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
     // exposure before bloom (ADR-039). With the defaults the exposure scale is exactly 1 and the
     // lens does not touch the field of view, so scenes authored before this render unchanged.
     scene::applyCameraParameters(cameraParams_, lens_, exposure_, focus_);
+    // ADR-2892: Inspect's free viewpoint is for looking at the world, so it never takes the film's fade to black.
+    // A keyed or routed grade gain / exposure that has gone below its authored level is lifted back to that level; the
+    // film camera and every render are untouched (this runs only while the editor's own viewpoint is on screen).
+    if (const scene::Composition* comp = composition(); comp != nullptr && comp->viewingFromEditor()) {
+        const auto lift = [](const auto* param, auto& value) { value = glm::max(value, param->base()); };
+        if (postParams_.gain != nullptr) {
+            lift(postParams_.gain, post_.gain);
+        }
+        if (cameraParams_.compensation != nullptr) {
+            exposure_.compensation = std::max(exposure_.compensation, cameraParams_.compensation->base());
+        }
+        if (cameraParams_.iso != nullptr) {
+            exposure_.iso = std::max(exposure_.iso, cameraParams_.iso->base());
+        }
+    }
     // ADR-245: a camera's optical identity. When the camera that has the frame states a focal
     // length, the frame is on that lens -- which is what makes "Valley Wide is a 24 mm camera" true
     // of the depth of field and the circle of confusion and not only of the field of view. A camera

@@ -370,7 +370,7 @@ void NotesController::drawToolbar() {
         ImGui::PushStyleColor(ImGuiCol_Button, p.accent);
         ImGui::PushStyleColor(ImGuiCol_Text, p.ground);
     }
-    if (ImGui::SmallButton("Note  N")) {
+    if (ImGui::Button("Note  N")) {
         viewportTool_.active = !on;
     }
     if (on) {
