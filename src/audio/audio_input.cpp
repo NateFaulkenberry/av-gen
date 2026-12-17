@@ -1,6 +1,8 @@
 #include "audio/audio_input.hpp"
 
 #include "audio/capture_coreaudio.hpp"
+#include "audio/default_device.hpp"
+#include "audio/default_device_ma.hpp"
 #include "core/log.hpp"
 
 #include <miniaudio.h>
@@ -131,6 +133,11 @@ struct AudioInput::Impl {
 
     ma_device device{};
     bool deviceReady = false;
+    // ADR-2885: opened on the default device (by its explicit id), so a change of the default is followed on our thread.
+    bool onDefaultDevice = false;
+    std::uint32_t requestedRate = 0;
+    std::uint64_t seenDefaultGeneration = 0;
+    std::chrono::steady_clock::time_point lastReopenTry{};
     std::string deviceNameCache;
     std::uint32_t sampleRate = 0;
     std::uint32_t channels = 0;
@@ -423,6 +430,7 @@ void AudioInput::Impl::release() {
         ma_device_uninit(&device); // stops the device; the callback cannot be running afterwards
         deviceReady = false;
     }
+    onDefaultDevice = false;
     taps.clear();
     deviceIdCache.clear();
     for (auto& p : channelPeaks) {
@@ -485,6 +493,18 @@ Result<void> AudioInput::open(const std::string& deviceName, std::uint32_t sampl
     config.dataCallback = &Impl::dataCallback;
     config.pUserData = &s;
 
+    // ADR-2885: the default input by its explicit id, so miniaudio does not track it and reinitialise the device on Core
+    // Audio's notification thread when the default changes (see audio/default_device.hpp). The counter is read first.
+    s.onDefaultDevice = !selected;
+    s.requestedRate = sampleRate;
+    s.seenDefaultGeneration = defaultDeviceGeneration(/*output=*/false);
+    std::optional<ma_device_id> defaultId;
+    if (!selected) {
+        defaultId = resolveDefaultDevice(/*output=*/false);
+        if (defaultId) {
+            config.capture.pDeviceID = &*defaultId;
+        }
+    }
     const ma_result initResult = ma_device_init(nullptr, &config, &s.device);
     if (initResult != MA_SUCCESS) {
         const std::string reason = ma_result_description(initResult);
@@ -519,6 +539,33 @@ Result<void> AudioInput::open(const std::string& deviceName, std::uint32_t sampl
               s.sampleRate, s.device.capture.internalSampleRate, s.channels,
               s.device.capture.internalPeriodSizeInFrames);
     return {};
+}
+
+// ADR-2885: the default input changed: reopen on the new default through open(), on this thread. The sources set on the
+// input and the gain are kept (open rebuilds the taps); the frame count and the analysis stream restart, as for any open.
+bool AudioInput::followDefaultInput() {
+    Impl& s = *impl_;
+    if (!s.deviceReady || !s.onDefaultDevice) {
+        return false;
+    }
+    if (defaultDeviceGeneration(/*output=*/false) == s.seenDefaultGeneration) {
+        return false;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (now - s.lastReopenTry < std::chrono::seconds(1)) {
+        return false;
+    }
+    s.lastReopenTry = now;
+    const std::string was = s.deviceNameCache;
+    const std::uint32_t rate = s.requestedRate;
+    if (auto r = open("", rate); !r) {
+        log::warn("audio input: the default input changed from '{}' and reopening failed: {}", was, r.error().message);
+        s.seenDefaultGeneration = defaultDeviceGeneration(/*output=*/false) - 1; // try again in a second
+        return true;
+    }
+    s.lastReopenTry = now;
+    log::info("audio input: the default input changed from '{}' to '{}'", was, s.deviceNameCache);
+    return true;
 }
 
 void AudioInput::close() {
