@@ -638,3 +638,48 @@ TEST_CASE("Stop is offered in every state an iteration is not finished, includin
         CHECK_FALSE(stopGate(f).enabled());
     }
 }
+
+// Attached files: a safe name, never over an existing file, a copy not a link, and the line the orchestrator reads.
+TEST_CASE("attachment names are safe and readable", "[create][attach]") {
+    using avgen::ui::workspace::attachmentFileName;
+    CHECK(attachmentFileName("mood board.png") == "mood board.png");
+    CHECK(attachmentFileName("../../etc/passwd") == "_.._etc_passwd");
+    CHECK(attachmentFileName("a/b\\c:d.txt") == "a_b_c_d.txt");
+    CHECK(attachmentFileName("..") == "attachment");
+    CHECK(attachmentFileName("") == "attachment");
+    CHECK(attachmentFileName(".hidden") == "hidden");
+    CHECK(attachmentFileName("name.") == "name");
+}
+
+TEST_CASE("a copied reference never overwrites and is a real copy", "[create][attach]") {
+    namespace fs = std::filesystem;
+    using namespace avgen::ui::workspace;
+    const fs::path root = fs::temp_directory_path() / ("avgen-attach-" + std::to_string(::getpid()));
+    fs::remove_all(root);
+    fs::create_directories(root / "outside");
+    fs::create_directories(root / "project");
+    {
+        std::ofstream(root / "outside" / "ref.png", std::ios::binary) << "bytes";
+    }
+    std::string error;
+    const fs::path first = copyReference(root / "outside" / "ref.png", root / "project", error);
+    const fs::path second = copyReference(root / "outside" / "ref.png", root / "project", error);
+    const fs::path third = copyReference(root / "outside" / "ref.png", root / "project", error);
+    CHECK(first == root / "project" / "references" / "ref.png");
+    CHECK(second == root / "project" / "references" / "ref-2.png");
+    CHECK(third == root / "project" / "references" / "ref-3.png");
+    CHECK_FALSE(fs::is_symlink(first));
+    CHECK(fs::file_size(first) == 5);
+    // A missing source says so and makes nothing.
+    CHECK(copyReference(root / "outside" / "gone.png", root / "project", error).empty());
+    CHECK_FALSE(error.empty());
+    fs::remove_all(root);
+}
+
+TEST_CASE("the orchestrator is told the attached paths", "[create][attach]") {
+    using avgen::ui::workspace::withAttachments;
+    CHECK(withAttachments("make it dusk", {}) == "make it dusk");
+    CHECK(withAttachments("make it dusk", {"references/a.png", "assets/models/b.glb"}) ==
+          "make it dusk\n\nAttached: references/a.png, assets/models/b.glb");
+    CHECK(withAttachments("", {"references/a.png"}) == "Attached: references/a.png");
+}

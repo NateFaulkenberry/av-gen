@@ -80,7 +80,7 @@ run_group() { # group, extra avgen args...
   printf '{"format":"avgen-settings","version":1,"claude":{"agents":{"blender":"%s","blenderMcp":"%s"}}}\n' \
     "$FAKE_BLENDER" "$FAKE_BLENDER" > "$D/prefs/settings.json"
   local t0=$SECONDS
-  env HOME="$D/home" AVGEN_PREFS_DIR="$D/prefs" TMPDIR="$E2E_TMP/" AVGEN_FAKE_CLAUDE="$FAKE_CLAUDE" \
+  env HOME="$D/home" AVGEN_PREFS_DIR="$D/prefs" TMPDIR="$E2E_TMP/" AVGEN_FAKE_CLAUDE="$FAKE_CLAUDE" AVGEN_FAKE_CLAUDE_LOG="$D/fake-claude.jsonl" \
       AVGEN_E2E_GROUP="$group" AVGEN_E2E_VISUAL="$VISUAL" AVGEN_E2E_ACCEPT="$ACCEPT" AVGEN_E2E_REPO="$ROOT" \
       "$APP" --size "$SIZE" --e2e "$FILTER" --e2e-out "$D" "$@" > "$D/studio.log" 2>&1
   local rc=$?

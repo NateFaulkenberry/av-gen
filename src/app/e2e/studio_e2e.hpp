@@ -169,6 +169,8 @@ public:
     StepResult dragRight(float x0, float y0, float x1, float y1, int steps = 8);
     StepResult key(const std::string& chord);
     StepResult drag(float x0, float y0, float x1, float y1, int steps = 8);
+    // A file dragged from the desktop and dropped on the window: the OS's drop event, as SDL delivers it.
+    StepResult dropFile(const std::filesystem::path& file);
     StepResult wait(int frames);
     StepResult resizeWindow(int w, int h);
     // Several of the above, one after another, inside one step.
@@ -341,6 +343,7 @@ private:
     int homeW_ = 0; // the window's size when the run began (a test that resizes it is put back)
     int homeH_ = 0;
     std::deque<std::string> dialogAnswers_;
+    std::string dropPath_; // the path a pushed drop event points at, until the window has read it
     int dialogsAsked_ = 0;
     std::vector<std::string> testLog_;
     std::vector<std::string> testSteps_;

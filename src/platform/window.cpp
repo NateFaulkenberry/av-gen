@@ -259,7 +259,7 @@ void Window::pumpEvents(const std::function<void(const SDL_Event&)>& sink) {
         if (event.type == dialogState().eventType && event.type != 0) {
             // Whichever window opened the dialog gets the result (one dialog at a time).
             for (Window* w : live) {
-                if (w->pendingDialog_) {
+                if (w->pendingDialog_ || w->pendingFilesDialog_) {
                     w->handleEvent(event);
                     break;
                 }
@@ -312,6 +312,16 @@ void Window::handleEvent(const SDL_Event& event) {
             auto callback = std::move(pendingDialog_);
             pendingDialog_ = nullptr;
             callback(cancelled || results.empty() ? std::string{} : results.front());
+        } else if (event.type == dialogState().eventType && pendingFilesDialog_) {
+            std::vector<std::string> results;
+            {
+                auto& state = dialogState();
+                std::lock_guard lock(state.mutex);
+                results = state.cancelled ? std::vector<std::string>{} : state.results;
+            }
+            auto callback = std::move(pendingFilesDialog_);
+            pendingFilesDialog_ = nullptr;
+            callback(std::move(results));
         }
         break;
     }
@@ -424,6 +434,20 @@ void Window::openFileDialog(DialogKind kind, std::function<void(std::string)> on
     SDL_ShowOpenFileDialog(dialogCallback, &dialogState(), window_, filters, 2, nullptr, false);
 }
 
+void Window::openFilesDialog(std::function<void(std::vector<std::string>)> onChosen) {
+    if (pendingDialog_ || pendingFilesDialog_) {
+        log::warn("a file dialog is already open");
+        return;
+    }
+    pendingFilesDialog_ = std::move(onChosen);
+    static const SDL_DialogFileFilter allFilters[] = {{"All files", "*"}};
+    if (scriptedDialog) {
+        answerScripted("open");
+        return;
+    }
+    SDL_ShowOpenFileDialog(dialogCallback, &dialogState(), window_, allFilters, 1, nullptr, true);
+}
+
 void Window::saveFileDialog(SaveKind kind, std::function<void(std::string)> onChosen) {
     if (pendingDialog_) {
         log::warn("a file dialog is already open");
@@ -470,9 +494,22 @@ void Window::chooseFolderDialog(std::function<void(std::string)> onChosen, const
 }
 
 void Window::answerScripted(const char* what) {
+    // One answer, or several joined by newlines for a dialog that takes many files.
     const std::string chosen = scriptedDialog(what);
-    const char* list[2] = {chosen.c_str(), nullptr};
-    dialogCallback(&dialogState(), chosen.empty() ? nullptr : list, 0);
+    std::vector<std::string> parts;
+    for (std::size_t at = 0; !chosen.empty() && at <= chosen.size();) {
+        const std::size_t end = std::min(chosen.find('\n', at), chosen.size());
+        if (end > at) {
+            parts.push_back(chosen.substr(at, end - at));
+        }
+        at = end + 1;
+    }
+    std::vector<const char*> list;
+    for (const std::string& part : parts) {
+        list.push_back(part.c_str());
+    }
+    list.push_back(nullptr);
+    dialogCallback(&dialogState(), parts.empty() ? nullptr : list.data(), 0);
 }
 
 } // namespace avgen::platform

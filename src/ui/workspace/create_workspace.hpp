@@ -110,6 +110,8 @@ public:
     std::function<double()> playhead;
     std::function<std::string()> selectedNode;
     std::function<void(double u, double v)> pickViewport;
+    // The native multi-file picker (Application): calls back with every path chosen, none on Cancel.
+    std::function<void(std::function<void(std::vector<std::string>)>)> pickFiles;
 
     explicit CreateWorkspace(std::string runToken);
 
@@ -165,11 +167,25 @@ public:
     void closeDetails() { detailsOpen_ = false; }
     [[nodiscard]] bool detailsOpen() const { return detailsOpen_; }
     [[nodiscard]] const std::string& statusLine() const { return status_; }
+
+    // Files attached to the next message. A model or audio file goes in through the project's import tools (assets/models,
+    // audio); anything else is copied into the project's references/. Each shows as a chip until the message is sent.
+    // False when nothing could be attached (no project folder yet).
+    bool attachFiles(const std::vector<std::string>& paths);
+    // Whether a dropped file would be taken as an attachment: a project with a folder is open.
+    [[nodiscard]] bool canAttach() const;
+    // The chips, as project-relative paths (empty while a file is still being imported).
+    [[nodiscard]] std::vector<std::string> attachments() const;
     [[nodiscard]] std::optional<app::JournalOutcome> outcomeOf(const Iteration& it) const;
     void expandDelegations(bool on) { expandAll_ = on; }
 
 private:
-    [[nodiscard]] ComposerFacts composerFacts() const { return model_.composerFacts(draft_[0] != '\0'); }
+    [[nodiscard]] ComposerFacts composerFacts() const {
+        return model_.composerFacts(draft_[0] != '\0' || !attached_.empty());
+    }
+    [[nodiscard]] std::string sendBody() const; // the draft with the attached files named
+    void drawAttachments();
+    void removeAttachment(std::size_t index);
     [[nodiscard]] const Iteration* selected() const;
     [[nodiscard]] std::string accountLabel(const std::string& id) const;
     [[nodiscard]] std::optional<claude::Pause> currentPause() const;
@@ -207,6 +223,14 @@ private:
     bool focusComposer_ = false;
     bool detailsOpen_ = false;
     std::string status_;
+    struct Attached {
+        std::string name;                // what the chip says
+        std::string relative;            // project-relative, "/" separators; empty while an import runs
+        std::filesystem::path copy;      // a references/ copy this chip made (removing the chip removes it)
+        std::uint64_t id = 0;
+    };
+    std::vector<Attached> attached_;
+    std::uint64_t nextAttachId_ = 1;
     // ADR-2451: the weekly guard's prompt ("" = none), what it holds back, and Send anyway's one-shot pass.
     std::string weeklyPrompt_;
     bool weeklyPromptRevision_ = false;

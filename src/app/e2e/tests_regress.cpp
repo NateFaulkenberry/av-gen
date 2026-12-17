@@ -7,16 +7,52 @@
 #include "app/application.hpp"
 #include "ui/inspect/inspect_workspace.hpp"
 #include "ui/shell/shell.hpp"
+#include "ui/kit/icons.hpp"
 #include "ui/workspace/create_workspace.hpp"
 
 #include <fmt/format.h>
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <algorithm>
 #include <cstdlib>
+#include <cstring>
+#include <fstream>
 #include <filesystem>
 
 namespace avgen::app::e2e {
+
+namespace {
+constexpr const char* kThreadWindow = "###create.thread"; // Create's conversation, and the composer under it
+
+// A one-triangle GLB, generated: the smallest model asset.import will load.
+std::string tinyGlb() {
+    std::string json =
+        R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],)"
+        R"("meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],)"
+        R"("accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}],)"
+        R"("bufferViews":[{"buffer":0,"byteLength":36}],"buffers":[{"byteLength":36}]})";
+    while (json.size() % 4 != 0) {
+        json += ' ';
+    }
+    const float tri[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+    const auto u32 = [](std::uint32_t v) { return std::string(reinterpret_cast<const char*>(&v), 4); };
+    std::string out = "glTF" + u32(2) + u32(static_cast<std::uint32_t>(12 + 8 + json.size() + 8 + sizeof tri));
+    out += u32(static_cast<std::uint32_t>(json.size())) + "JSON" + json;
+    out += u32(sizeof tri) + std::string("BIN\0", 4) + std::string(reinterpret_cast<const char*>(tri), sizeof tri);
+    return out;
+}
+
+void writeFile(const std::filesystem::path& file, const std::string& bytes) {
+    std::filesystem::create_directories(file.parent_path());
+    std::ofstream(file, std::ios::binary) << bytes;
+}
+
+std::string fakeClaudeLog(Driver& d) {
+    std::ifstream in(d.outDir() / "fake-claude.jsonl");
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+} // namespace
 
 namespace {
 
@@ -447,6 +483,94 @@ void addRegressTests(std::vector<TestDef>& out) {
             .capture("regress-open-outside")
             .step("close it (Home again for what follows)", [](Driver& d) { return openMenuItem(d, "File", "Close Project"); })
             .waitFor("Home", [](Driver& d) { return !d.projectOpen(); }, "the project to close", 10.0)
+            .take());
+
+    // Create's Attach button and a file dropped on the window: a model joins the project's assets, anything else is copied
+    // into references/, the chips show and can be removed, and the orchestrator is told the project-relative paths.
+    out.push_back(
+        T("regress.create-attach", "regress", "Create's Attach button and a dropped file hand files to the orchestrator")
+            .screen("Create > composer")
+            .component("Attach button, attachment chips, Send")
+            .expect("Attach copies files into the project (a model into assets/models, the rest into references/) and shows a chip "
+                    "each; a dropped file does the same; the chip's x removes it; Send tells the orchestrator the paths")
+            .tag("regress")
+            .tag("last")
+            .step("project", needProject, 20.0)
+            .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .step("files to attach, and the dialog's answer",
+                  [](Driver& d) {
+                      const char* home = std::getenv("HOME"); // the scratch Desktop: a folder the session may read
+                      const std::filesystem::path dir = std::filesystem::path(home != nullptr ? home : "/nonexistent") / "Desktop" / "attach-fixture";
+                      writeFile(dir / "mood board.png", std::string("\x89PNG\r\n\x1a\n", 8) + "tiny");
+                      writeFile(dir / "notes.txt", "a note");
+                      writeFile(dir / "ship.glb", tinyGlb());
+                      writeFile(dir / "dropped.pdf", "%PDF-1.4 tiny");
+                      d.answerNextDialog((dir / "mood board.png").string() + "\n" + (dir / "notes.txt").string() + "\n" +
+                                         (dir / "ship.glb").string());
+                      return StepResult::done();
+                  })
+            .click("Attach", exactly(kThreadWindow, "Attach"))
+            .waitFor("three chips, the model imported",
+                     [](Driver& d) {
+                         const auto got = d.create()->attachments();
+                         return got.size() == 3 && std::none_of(got.begin(), got.end(), [](const std::string& g) { return g.empty(); });
+                     },
+                     "the files to be attached", 30.0)
+            .check("the files landed in the project",
+                   [](Driver& d) -> std::optional<std::string> {
+                       const std::filesystem::path root = d.projectFile().parent_path();
+                       const auto got = d.create()->attachments();
+                       for (const char* want : {"references/mood board.png", "references/notes.txt", "assets/models/ship.glb"}) {
+                           if (std::find(got.begin(), got.end(), want) == got.end() || !std::filesystem::is_regular_file(root / want)) {
+                               return fmt::format("{} was not attached and copied into the project", want);
+                           }
+                       }
+                       if (std::filesystem::is_symlink(root / "references/notes.txt")) {
+                           return std::string("a reference is a link, not a copy");
+                       }
+                       return std::nullopt;
+                   })
+            .step("a file dropped on the window",
+                  [](Driver& d) { return d.dropFile(std::filesystem::path(std::getenv("HOME")) / "Desktop" / "attach-fixture" / "dropped.pdf"); })
+            .waitFor("the dropped file is a fourth chip", [](Driver& d) { return d.create()->attachments().size() == 4; },
+                     "the drop to be attached", 10.0)
+            .check("the dropped file is in references/",
+                   [](Driver& d) -> std::optional<std::string> {
+                       if (!std::filesystem::is_regular_file(d.projectFile().parent_path() / "references" / "dropped.pdf")) {
+                           return std::string("references/dropped.pdf is not there");
+                       }
+                       return std::nullopt;
+                   })
+            .click("the dropped chip's x", withIndex(exactly(kThreadWindow, ui::kit::icon::kClose), 3))
+            .waitFor("the chip is gone", [](Driver& d) { return d.create()->attachments().size() == 3; }, "the x to remove it", 5.0)
+            .check("removing the chip removed its copy",
+                   [](Driver& d) -> std::optional<std::string> {
+                       if (std::filesystem::exists(d.projectFile().parent_path() / "references" / "dropped.pdf")) {
+                           return std::string("references/dropped.pdf is still there after its chip was removed");
+                       }
+                       return std::nullopt;
+                   })
+            .type("a message", byId(kThreadWindow, "##message"), "Use these for the mood")
+            .click("Send", exactly(kThreadWindow, "Send"))
+            .waitFor("the orchestrator got the paths",
+                     [](Driver& d) {
+                         const std::string log = fakeClaudeLog(d);
+                         return log.find("Attached: references/mood board.png, references/notes.txt, assets/models/ship.glb") !=
+                                std::string::npos;
+                     },
+                     "the orchestrator to receive the message", 30.0)
+            .check("the thread shows the message with its attachments and the chips are cleared",
+                   [](Driver& d) -> std::optional<std::string> {
+                       if (!d.create()->attachments().empty()) {
+                           return std::string("the chips stayed after Send");
+                       }
+                       for (const auto& m : d.create()->model().log().messages()) {
+                           if (m.role == "person" && m.text.find("Attached: references/mood board.png") != std::string::npos) {
+                               return std::nullopt;
+                           }
+                       }
+                       return std::string("no person message in the thread carries the attachments");
+                   })
             .take());
 }
 

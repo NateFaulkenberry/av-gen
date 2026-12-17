@@ -496,6 +496,9 @@ private:
     // Asks for `path` to be opened at the top of the next frame, so the canvas can say so first.
     // See the note at the definition for why the load itself stays on the main thread.
     void loadAny(const std::filesystem::path& path);
+    // A file dropped on the window while Create shows an open project: it is an attachment for the next message, not
+    // something to open. False when it is not (another workspace, no project folder, or a project file).
+    bool attachDropped(const std::string& path);
     void servicePendingOpen();
     // The blocking half of `loadAny`.
     void performOpen(const std::filesystem::path& path);
