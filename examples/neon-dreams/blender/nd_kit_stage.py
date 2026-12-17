@@ -228,7 +228,7 @@ def speaker_stack():
     for k, (w, d, h, sx, yaw, drv) in enumerate(cabs):
         c = (sx, 0.0, z + h / 2)
         A.m("trim").box(c, (w, d, h), yaw=math.radians(yaw))
-        A.m("metal").box((sx, 0.0, z + h - 0.02), (w + 0.04, d + 0.04, 0.04), yaw=math.radians(yaw))   # a lip on each
+        A.m("metal").box((sx, 0.0, z + h - 0.03), (w + 0.04, d + 0.04, 0.04), yaw=math.radians(yaw))   # a lip on each (its top 1 cm under the cabinet's, so the two top faces never share a plane, ADR-2884)
         yf = -d / 2 - 0.005
         for dx, dz, rr in drv:   # a dark cone, a light ring round it (strip), a dust cap
             _disc_front(A.m("metal"), sx + dx, yf - 0.004, z + dz, rr * 0.86, depth=0.12)
