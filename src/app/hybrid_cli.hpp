@@ -14,11 +14,19 @@
 //
 // Runs before the Application, like --pathtrace: no window, one project load.
 
+#include "app/render_settings.hpp"
+
 #include <filesystem>
 
 namespace avgen::app {
 
 struct AppOptions;
+
+// ADR-2881: the render settings a --hybrid run uses: the project's render block with the command line on top, the
+// camera included (as --render puts it, ADR-2231). `traceSeconds` is the project's trace block's time, used when neither
+// --range nor --pt-seconds is given.
+[[nodiscard]] RenderSettings hybridRenderSettings(const AppOptions& options, RenderSettings settings,
+                                                  double traceSeconds);
 
 // Exit codes: 0 written; 2 no project, an unreadable project or an invalid request; 4 the render failed; 5 the render
 // failed because the GPU did not run its commands (ADR-2701: `--resume` goes on from the first missing frame); 3 the GPU
