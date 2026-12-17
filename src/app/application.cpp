@@ -1856,6 +1856,9 @@ void Application::initStudioShell() {
         const ui::SelectionRef& ref = store_->workspace.project.selection.primaryRef();
         return ref.kind == ui::SelectionRef::Kind::Node ? ref.name : std::string{};
     };
+    create_->pickFiles = [this](std::function<void(std::vector<std::string>)> done) {
+        window_->openFilesDialog(std::move(done));
+    };
     create_->pickViewport = [this](double u, double v) {
         viewportPickPixel_ = glm::uvec2(static_cast<std::uint32_t>(std::clamp(u, 0.0, 1.0) * std::max(renderWidth_, 1u)),
                                         static_cast<std::uint32_t>(std::clamp(v, 0.0, 1.0) * std::max(renderHeight_, 1u)));
@@ -5155,6 +5158,14 @@ void Application::applyShare(const std::string& kind, const std::string& name) {
 // shorter is `world::scatter` being threaded, which is a third of it.
 //
 // Before the first frame there is no panel and nothing to paint on, so start-up opens immediately.
+bool Application::attachDropped(const std::string& path) {
+    if (create_ == nullptr || store_ == nullptr || store_->workspace.current != ui::shell::WorkspaceId::Create ||
+        !create_->canAttach() || ui::studio::importKindOf(path) == ui::studio::ImportKind::Project) {
+        return false;
+    }
+    return create_->attachFiles({path});
+}
+
 void Application::loadAny(const std::filesystem::path& path) {
     if (panel_ == nullptr) {
         performOpen(path);
@@ -8007,7 +8018,9 @@ int Application::runLive() {
             break;
         }
         for (const auto& dropped : events.droppedFiles) {
-            loadAny(dropped);
+            if (!attachDropped(dropped)) {
+                loadAny(dropped);
+            }
         }
         if (window_->minimised()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -8305,7 +8318,9 @@ int Application::runLive() {
             // resize that arrives now is next frame's business.
             pendingResize_ = pendingResize_ || late.resized;
             for (const std::string& dropped : late.droppedFiles) {
-                loadAny(dropped);
+                if (!attachDropped(dropped)) {
+                    loadAny(dropped);
+                }
             }
             prof.add(kPhEvents,
                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - lateStart).count());

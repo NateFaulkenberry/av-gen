@@ -289,6 +289,18 @@ void nameIterationEdits(const IterationLog& log, EditHistory& history, std::set<
 // blanks, is not part of the message). Enter and Cmd+Enter both send this.
 [[nodiscard]] std::string composerSendText(std::string_view draft);
 
+// Attached files. A name safe to write into the project: no path separators or "..", control characters out, the
+// readable rest kept ("my mood board.png" stays as it is). Never empty.
+[[nodiscard]] std::string attachmentFileName(std::string_view name);
+// `<dir>/<name>`, or `<name>-2`, `-3`... before the extension when that exists already.
+[[nodiscard]] std::filesystem::path uniqueAttachmentPath(const std::filesystem::path& dir, const std::string& name);
+// Copies `source` into `<folder>/references/` (bytes, never a link) under a safe, unused name. Returns the path made;
+// on a failure `error` says why and the path is empty.
+[[nodiscard]] std::filesystem::path copyReference(const std::filesystem::path& source, const std::filesystem::path& folder,
+                                                  std::string& error);
+// The text the orchestrator gets: the person's words, then one line naming the attached files by project-relative path.
+[[nodiscard]] std::string withAttachments(std::string_view text, const std::vector<std::string>& relativePaths);
+
 // ---- Steps -------------------------------------------------------------------------------------------------------
 
 // The transcript behind Details > Steps: every activity except the bookkeeping (state changes, the start line).

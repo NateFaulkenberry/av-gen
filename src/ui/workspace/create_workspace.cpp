@@ -3,6 +3,7 @@
 #include "ui/workspace/change_set_logic.hpp"
 #include "ui/workspace/create_claude.hpp"
 #include "ui/workspace/create_usage_logic.hpp"
+#include "ui/studio/project_assets.hpp"
 #include "ui/workspace/result_card.hpp"
 
 #include "ai/control_plane.hpp"
@@ -349,7 +350,11 @@ void CreateWorkspace::send() {
     if (!sendGate(facts).enabled()) {
         return;
     }
-    std::string text = composerSendText(draft_.c_str());
+    if (std::ranges::any_of(attached_, [](const Attached& a) { return a.relative.empty(); })) {
+        status_ = "Still importing an attached file";
+        return;
+    }
+    std::string text = sendBody();
     if (text.empty() && facts.waiting == 0) {
         std::fill(draft_.begin(), draft_.end(), '\0');
         return;
@@ -358,6 +363,7 @@ void CreateWorkspace::send() {
         // The orchestrator is mid-turn: the message waits for its next one.
         model_.queue(std::move(text));
         std::fill(draft_.begin(), draft_.end(), '\0');
+        attached_.clear();
         status_.clear();
         return;
     }
@@ -366,10 +372,122 @@ void CreateWorkspace::send() {
     }
     if (model_.sendWithWaiting(std::move(text), std::chrono::system_clock::now())) {
         std::fill(draft_.begin(), draft_.end(), '\0');
+        attached_.clear();
         selectedId_.clear();
         status_.clear();
     } else {
         status_ = "The orchestrator could not start: an iteration is already running";
+    }
+}
+
+std::string CreateWorkspace::sendBody() const {
+    std::vector<std::string> paths;
+    for (const Attached& a : attached_) {
+        paths.push_back(a.relative);
+    }
+    return withAttachments(composerSendText(draft_.c_str()), paths);
+}
+
+bool CreateWorkspace::canAttach() const {
+    return store != nullptr && store->session.projectOpen() && !store->session.project.folder.empty();
+}
+
+std::vector<std::string> CreateWorkspace::attachments() const {
+    std::vector<std::string> out;
+    for (const Attached& a : attached_) {
+        out.push_back(a.relative);
+    }
+    return out;
+}
+
+bool CreateWorkspace::attachFiles(const std::vector<std::string>& paths) {
+    namespace fs = std::filesystem;
+    if (!canAttach()) {
+        return false;
+    }
+    const fs::path folder = store->session.project.folder;
+    const std::uint64_t generation = store->session.generation;
+    const auto relativeTo = [folder](const fs::path& file) {
+        std::error_code ec;
+        const fs::path rel = fs::relative(file, folder, ec);
+        return (ec || rel.empty() ? file : rel).generic_string();
+    };
+    for (const std::string& given : paths) {
+        const fs::path file(given);
+        const studio::ImportKind kind = studio::importKindOf(file);
+        Attached a;
+        a.name = file.filename().string();
+        a.id = nextAttachId_++;
+        if ((kind == studio::ImportKind::Model || kind == studio::ImportKind::Audio) && client != nullptr) {
+            const bool audio = kind == studio::ImportKind::Audio;
+            attached_.push_back(a);
+            const std::uint64_t id = a.id;
+            session::CallSpec spec;
+            spec.onDone = [this, id, generation, relativeTo, name = a.name](const api::CallResult& r) {
+                if (store == nullptr || store->session.generation != generation) {
+                    return;
+                }
+                const auto at = std::ranges::find_if(attached_, [id](const Attached& x) { return x.id == id; });
+                if (at == attached_.end()) {
+                    return; // the chip was removed meanwhile
+                }
+                if (r.success && r.result.contains("path")) {
+                    at->relative = relativeTo(fs::path(r.result.at("path").get<std::string>()));
+                } else {
+                    attached_.erase(at);
+                    status_ = "Could not attach " + name + (r.error ? ": " + r.error->message : std::string{});
+                }
+            };
+            // An audio file joins as a stem: analysis only, so attaching never replaces the project's music.
+            const nlohmann::json args = audio ? nlohmann::json{{"file", given}, {"key", studio::stemKeyFor(file)}}
+                                              : nlohmann::json{{"file", given}};
+            (void)client->call(audio ? session::tool::audio_import_stem : session::tool::asset_import, args,
+                               std::move(spec));
+            continue;
+        }
+        std::string error;
+        const fs::path copy = copyReference(file, folder, error);
+        if (copy.empty()) {
+            status_ = error;
+            continue;
+        }
+        a.copy = copy;
+        a.relative = relativeTo(copy);
+        attached_.push_back(std::move(a));
+    }
+    focusComposer_ = true;
+    return true;
+}
+
+void CreateWorkspace::removeAttachment(std::size_t index) {
+    if (index >= attached_.size()) {
+        return;
+    }
+    if (!attached_[index].copy.empty()) {
+        std::error_code ec;
+        std::filesystem::remove(attached_[index].copy, ec); // the references/ copy this chip made; nothing else
+    }
+    attached_.erase(attached_.begin() + static_cast<std::ptrdiff_t>(index));
+}
+
+void CreateWorkspace::drawAttachments() {
+    const Palette& p = palette();
+    for (std::size_t i = 0; i < attached_.size(); ++i) {
+        const Attached& a = attached_[i];
+        ImGui::PushID(static_cast<int>(a.id));
+        if (i > 0) {
+            ImGui::SameLine();
+        }
+        const std::string label = a.relative.empty() ? a.name + " (importing)" : a.name;
+        (void)kit::chip("attached", label, withAlpha(p.accentMuted, 0.6f), ImGui::GetColorU32(ImGuiCol_Text),
+                        a.relative.empty() ? nullptr : a.relative.c_str());
+        ImGui::SameLine(0.0f, 2.0f);
+        if (ImGui::Button(kit::icon::kClose)) {
+            removeAttachment(i);
+            ImGui::PopID();
+            return;
+        }
+        ImGui::PopID();
     }
 }
 
@@ -653,6 +771,7 @@ void CreateWorkspace::update() {
         selectedId_.clear();
         std::fill(draft_.begin(), draft_.end(), '\0');
         status_.clear();
+        attached_.clear();
         detailsOpen_ = false;
         expanded_.clear();
         stepsFilter_.clear();
@@ -1640,10 +1759,15 @@ void CreateWorkspace::drawComposer() {
     const shell::GateContext ctx = gates ? gates() : shell::GateContext{};
     const float sendW = std::max(ImGui::CalcTextSize("Send").x, ImGui::CalcTextSize("Stop").x) + style.FramePadding.x * 2.0f;
     const float h = ImGui::GetTextLineHeight() * 3.0f + style.FramePadding.y * 2.0f;
-    // Attach (notes and results) arrives with notes (C1).
+    drawAttachments();
+    // Attach files: a model or sound joins the project; the rest is kept in its references/ (notes and results: later).
     ImGui::BeginGroup();
     ImGui::Dummy(ImVec2(0.0f, h - ImGui::GetFrameHeight() - style.ItemSpacing.y));
-    (void)kit::gatedButton("Attach", session::Gate{session::GateState::Disabled, "Notes arrive in a later update", {}});
+    const session::Gate attachGate = canAttach() ? session::Gate::ok()
+                                                 : session::Gate{session::GateState::Disabled, "Save the project first", {}};
+    if (kit::gatedButton("Attach", attachGate) && pickFiles) {
+        pickFiles([this](std::vector<std::string> chosen) { (void)attachFiles(chosen); });
+    }
     ImGui::EndGroup();
     ImGui::SameLine();
     if (focusComposer_) {

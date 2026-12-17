@@ -122,6 +122,8 @@ public:
     // Opens a native file-open dialog asynchronously; `onChosen` runs on the main thread from
     // pollEvents() with the selected path (empty string on cancel).
     void openFileDialog(DialogKind kind, std::function<void(std::string)> onChosen);
+    // The same for any number of files of any kind; `onChosen` gets every path chosen (empty on cancel).
+    void openFilesDialog(std::function<void(std::vector<std::string>)> onChosen);
 
     // What a save dialog is saving, which decides the extension the platform offers and appends.
     //
@@ -167,6 +169,7 @@ private:
     bool focused_ = false;
     FrameEvents pending_;
     std::function<void(std::string)> pendingDialog_;
+    std::function<void(std::vector<std::string>)> pendingFilesDialog_;
 };
 
 } // namespace avgen::platform

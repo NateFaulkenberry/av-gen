@@ -564,6 +564,22 @@ StepResult Driver::hover(const Query& q) {
     return StepResult::done();
 }
 
+StepResult Driver::dropFile(const std::filesystem::path& file) {
+    if (phase_ == 0) {
+        dropPath_ = file.string();
+        SDL_Event e{};
+        e.type = SDL_EVENT_DROP_FILE;
+        e.drop.windowID = SDL_GetWindowID(app_.window_->handle());
+        e.drop.data = dropPath_.c_str();
+        if (!SDL_PushEvent(&e)) {
+            return StepResult::fail(fmt::format("could not push the drop event: {}", SDL_GetError()));
+        }
+        phase_ = 1;
+        return StepResult::running("the drop is delivered");
+    }
+    return StepResult::done();
+}
+
 StepResult Driver::click(const Query& q, int button, int clicks, bool checkHover) {
     if (phase_ == 0) {
         const Item* it = find(q);

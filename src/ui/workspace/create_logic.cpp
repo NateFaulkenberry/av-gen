@@ -818,6 +818,66 @@ std::string composerSendText(std::string_view draft) {
     return std::string(draft.substr(0, end));
 }
 
+std::string attachmentFileName(std::string_view name) {
+    std::string out;
+    for (const char c : name) {
+        const auto u = static_cast<unsigned char>(c);
+        out += (c == '/' || c == '\\' || c == ':' || u < 0x20 || u == 0x7f) ? '_' : c;
+    }
+    // Leading dots would hide the file or name "..".
+    out.erase(0, out.find_first_not_of(". "));
+    while (!out.empty() && (out.back() == ' ' || out.back() == '.')) {
+        out.pop_back();
+    }
+    return out.empty() ? std::string("attachment") : out;
+}
+
+std::filesystem::path uniqueAttachmentPath(const std::filesystem::path& dir, const std::string& name) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::path candidate = dir / name;
+    const fs::path base(name);
+    for (int n = 2; fs::exists(fs::symlink_status(candidate, ec)) && n < 10000; ++n) {
+        candidate = dir / (base.stem().string() + "-" + std::to_string(n) + base.extension().string());
+    }
+    return candidate;
+}
+
+std::filesystem::path copyReference(const std::filesystem::path& source, const std::filesystem::path& folder,
+                                    std::string& error) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    if (!fs::is_regular_file(source, ec)) {
+        error = source.filename().string() + " is not a file";
+        return {};
+    }
+    const fs::path dir = folder / "references";
+    fs::create_directories(dir, ec);
+    if (ec) {
+        error = "Could not make the references folder: " + ec.message();
+        return {};
+    }
+    const fs::path target = uniqueAttachmentPath(dir, attachmentFileName(source.filename().string()));
+    // copy_file never follows a link at the target; the source's bytes are copied, not linked.
+    fs::copy_file(source, target, fs::copy_options::none, ec);
+    if (ec) {
+        error = "Could not copy " + source.filename().string() + ": " + ec.message();
+        return {};
+    }
+    return target;
+}
+
+std::string withAttachments(std::string_view text, const std::vector<std::string>& relativePaths) {
+    if (relativePaths.empty()) {
+        return std::string(text);
+    }
+    std::string line = "Attached: ";
+    for (std::size_t i = 0; i < relativePaths.size(); ++i) {
+        line += (i > 0 ? ", " : "") + relativePaths[i];
+    }
+    return text.empty() ? line : std::string(text) + "\n\n" + line;
+}
+
 // ---- Steps -------------------------------------------------------------------------------------------------------
 
 std::vector<ai::Activity> visibleSteps(const std::vector<ai::Activity>& activities) {
