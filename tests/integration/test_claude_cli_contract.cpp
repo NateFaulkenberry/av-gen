@@ -237,6 +237,40 @@ TEST_CASE("Contract: the real Claude Code calls Studio's attach endpoint with St
         called = called || (a.kind == ai::ActivityKind::ToolCompleted && a.title == "project.get_state" && a.agent == "avgen");
     }
     CHECK(called);
+    // ADR-2880: the real Claude Code offers the main thread WebSearch and WebFetch under Studio's flags, and still no
+    // shell or file editing. 2.1.330 DEFERS both behind ToolSearch: they are not in the request's `tools` but are named,
+    // one per line, in the deferred-tools list ToolSearch loads from. Either way counts as offered.
+    {
+        std::set<std::string> loaded;
+        std::string text;
+        for (const json& r : readLines(requests)) {
+            const json& body = r.contains("body") && r["body"].is_object() ? r["body"] : json::object();
+            if (!body.contains("messages")) {
+                continue;
+            }
+            for (const json& t : body.value("tools", json::array())) {
+                if (t.is_object() && t.contains("name") && t["name"].is_string()) {
+                    loaded.insert(t["name"].get<std::string>());
+                }
+            }
+            text += body.dump();
+        }
+        const auto offered = [&](const std::string& name) {
+            return loaded.contains(name) || text.find("\\n" + name + "\\n") != std::string::npos;
+        };
+        std::string names;
+        for (const std::string& n : loaded) {
+            if (n.rfind("mcp__", 0) != 0) {
+                names += n + " ";
+            }
+        }
+        INFO("built-in tools loaded: " << names);
+        CHECK(offered("WebSearch"));
+        CHECK(offered("WebFetch"));
+        for (const char* banned : {"Bash", "Edit", "Write", "NotebookEdit", "MultiEdit"}) {
+            CHECK_FALSE(offered(banned));
+        }
+    }
     const std::string session = plane.conversation().claudeSession;
     REQUIRE_FALSE(session.empty());
 
@@ -316,6 +350,16 @@ TEST_CASE("Contract: Claude Code subagents with inline per-agent MCP servers (C2
             const auto tools = q["tools"].get<std::vector<std::string>>();
             const bool hasArt = std::find(tools.begin(), tools.end(), "mcp__avgen-art__ping") != tools.end();
             CHECK((q["role"] == "ART") == hasArt);
+            // ADR-2880: an agent's web tools are loaded outright (it has no ToolSearch to load a deferred one), and an
+            // agent never has a shell or file editing.
+            if (q["role"] == "ART") {
+                for (const char* web : {"WebSearch", "WebFetch"}) {
+                    CHECK(std::find(tools.begin(), tools.end(), web) != tools.end());
+                }
+                for (const char* banned : {"Bash", "Edit", "Write", "NotebookEdit", "MultiEdit"}) {
+                    CHECK(std::find(tools.begin(), tools.end(), banned) == tools.end());
+                }
+            }
         }
         // 5: a subagent's messages carry parent_tool_use_id = the Agent tool_use id, and per-message usage.
         int childMessages = 0;

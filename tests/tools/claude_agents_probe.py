@@ -53,7 +53,7 @@ models = OPT.get("models", {"art": "opus", "engine": "sonnet"})
 agents = {}
 for kind, role in (("art", "ART"), ("engine", "ENGINE")):
     a = {"description": "The %s agent." % kind, "prompt": "ROLE=%s. Call the ping tool once, then say finished." % role,
-         "tools": ["mcp__avgen-%s__*" % kind, "Read"] + (["Agent"] if OPT.get("agent_tool") and kind == "art" else []), "model": models[kind], "maxTurns": 6}
+         "tools": ["mcp__avgen-%s__*" % kind, "Read", "WebSearch", "WebFetch"] + (["Agent"] if OPT.get("agent_tool") and kind == "art" else []), "model": models[kind], "maxTurns": 6}
     if branch == 1:
         a["mcpServers"] = [{"avgen-%s" % kind: server("avgen-%s" % kind)}]
     if OPT.get("plugin_dir"):  # Piece 7: preload Studio's skills on both agents, as Studio's agents.json does
@@ -67,7 +67,7 @@ mcp = os.path.join(OUT, "mcp.json")
 json.dump({"mcpServers": servers}, open(mcp, "w"))
 agents_file = os.path.join(OUT, "agents.json")
 json.dump(agents, open(agents_file, "w"))
-allowed = "mcp__avgen__*,Read(%s/**)" % project
+allowed = "mcp__avgen__*,Read(%s/**),WebSearch,WebFetch" % project  # as Studio's claudeArguments (ADR-2880)
 denied = []
 if branch == 1:
     allowed += ",mcp__avgen-art__*,mcp__avgen-engine__*"
@@ -75,7 +75,7 @@ else:
     allowed += ",mcp__avgen-art__*,mcp__avgen-engine__*"
     denied = ["--disallowedTools", "mcp__avgen-art__*,mcp__avgen-engine__*"] if OPT.get("deny_main", True) else []
 argv = [CLAUDE, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--model", OPT.get("main_model", "opus"),
-        "--mcp-config", mcp, "--strict-mcp-config", "--setting-sources", "user", "--tools", OPT.get("main_tools", "Read,Task,ToolSearch"),
+        "--mcp-config", mcp, "--strict-mcp-config", "--setting-sources", "user", "--tools", OPT.get("main_tools", "Read,Task,ToolSearch,WebSearch,WebFetch"),
         "--allowedTools", allowed, "--permission-mode", "dontAsk", "--permission-prompts", "none",
         "--append-system-prompt", "ROLE=MAIN", "--add-dir", project, "--max-turns", str(OPT.get("max_turns", 8)),
         "--agents", agents_file if OPT.get("agents_as", "file") == "file" else json.dumps(agents)] + denied

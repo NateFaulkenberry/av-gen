@@ -129,8 +129,17 @@ TEST_CASE("Studio's claude command line: stream-json, isolation flags, the tool 
     CHECK(at("--mcp-config") == "/run/mcp.json");
     CHECK(present("--strict-mcp-config"));
     CHECK(at("--setting-sources") == "user");
-    CHECK(at("--tools") == "Read,Task,ToolSearch");
-    CHECK(at("--allowedTools") == "mcp__avgen__*,Read(/Users/someone/Projects/Tide/**)");
+    // ADR-2880: the web for research, in both lists (dontAsk denies a tool --allowedTools does not name); still no
+    // shell and no file editing.
+    CHECK(at("--tools") == "Read,Task,ToolSearch,WebSearch,WebFetch");
+    CHECK(at("--allowedTools") == "mcp__avgen__*,Read(/Users/someone/Projects/Tide/**),WebSearch,WebFetch");
+    for (const char* banned : {"Bash", "Edit", "Write", "NotebookEdit", "MultiEdit"}) {
+        for (const char* flag : {"--tools", "--allowedTools"}) {
+            const std::string list = "," + at(flag) + ",";
+            CHECK(list.find(std::string(",") + banned + ",") == std::string::npos);
+            CHECK(list.find(std::string(",") + banned + "(") == std::string::npos);
+        }
+    }
     CHECK(at("--permission-mode") == "dontAsk");
     CHECK(at("--permission-prompts") == "none");
     CHECK(at("--append-system-prompt") == "You are operating AV Gen");

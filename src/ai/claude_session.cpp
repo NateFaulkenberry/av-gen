@@ -160,8 +160,11 @@ std::vector<std::string> claudeArguments(const ClaudeSessionConfig& config, cons
     // project folder. `Task` is the subagent tool's name in 2.1.330's init list (requests call it Agent).
     // `ToolSearch`: with as many MCP tools as AV Gen has, Claude Code defers them behind its tool search, and without
     // it they cannot be loaded at all (found by the [.claude-cli] contract test on 2.1.330).
-    a.insert(a.end(), {"--tools", "Read,Task,ToolSearch"});
-    std::string allowed = fmt::format("mcp__{}__*,Read({}/**)", kClaudeMcpServer, config.projectDir.string());
+    // `WebSearch`, `WebFetch` (ADR-2880): research on the web. Under dontAsk an unlisted tool is denied, so both are
+    // in --allowedTools too. WebFetch reads a page into the conversation only: with no Write nothing is saved.
+    a.insert(a.end(), {"--tools", "Read,Task,ToolSearch,WebSearch,WebFetch"});
+    std::string allowed =
+        fmt::format("mcp__{}__*,Read({}/**),WebSearch,WebFetch", kClaudeMcpServer, config.projectDir.string());
     for (const AgentRole& role : config.agents) {
         allowed += fmt::format(",mcp__{}__*", role.server()); // the agents' own servers; the main thread cannot see them
     }
