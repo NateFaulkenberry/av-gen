@@ -3,7 +3,14 @@
 Phase 0 of the owner's spec (`118-timeline-hierarchy/00-spec.md`, section 11, items 1-10). Research only: no production
 code changed. Base: `origin/main` 7a3e5cda0, branch `eng/timeline-hierarchy`. ADR range reserved: 2900-2929.
 
-Short version:
+**Revision 2 (owner decisions, 2026-12-17).** All nine recommendations in section 10 are approved, except the scene
+hierarchy: it is removed from v1 entirely (no Scene Hierarchy mode, no automatic groups, no scene sync, no "copy scene
+grouping", no parent/crowd mapping, no Neon Dreams builder change). Every group is made by hand: create and nest groups
+to any depth, rename, reorder, collapse and expand them, drag tracks into and between groups, group the selected
+tracks, move a track out, and delete a group without deleting its tracks or their animation. The old Phase 3 is
+deleted and the phases after it are renumbered. Section 3 is kept as a record of what was found, not as work.
+
+Short version (Phase 0, as written; see the revision above):
 
 - The Advanced timeline is the legacy **Sequence panel** (`ui::SequencePanel`), one hand-drawn strip. Its "tracks" are
   five fixed lanes (Sections, Audio, Shots, Overlays, plus the ruler/markers) and **one lane per `seq::Actor`**. The
@@ -20,7 +27,7 @@ Short version:
 - **Current cost** (section 7): Neon Dreams' 205 actor lanes cost about 0.4 ms of UI CPU per frame in Studio; 500
   tracks with 10k clip cues cost about 2.7 ms, because every lane and cue is drawn whether visible or not (about 9 are).
   Aggregation for collapsed lanes measures under 0.3 ms to rebuild at that size.
-- Six phases, about 8.5 engineer-weeks; nine owner questions in section 10.
+- Five phases after the revision, about 7 engineer-weeks; the owner's decisions are in section 10.
 
 ---
 
@@ -86,7 +93,7 @@ keys: 405 nodes/*, 160 lights/*, 131 material/*, 88 particles/*, 55 clouds/*, 22
 actor keys: in ND an entity's animation is split between the strip (clips) and the parameter timeline (motion). That
 matters for "Active at Playhead" (section 9, Phase 4).
 
-## 3. Scene hierarchy APIs and the deterministic mapping
+## 3. Scene hierarchy APIs and the deterministic mapping (out of v1 scope, kept as a finding)
 
 - Composition nodes: `scene::CompositionNode` (`src/scene/composition.hpp:306`), flat list `Composition::nodes()`
   (composition.hpp:1018) with `parent` by name (line 310); `setParent` refuses cycles (889), `wouldCycle` (1822);
@@ -223,7 +230,7 @@ What it says:
 - Storing organization inside `sequence` would make every organization edit pay a sequence JSON comparison in the edit
   capture (6-20 ms at 10k cues) plus a re-bake on undo; a separate block pays for its own few KB.
 
-Phase 6 targets (proposed): at 500 tracks / 10k cues with 100 rows visible, strip CPU (ui.build + imgui.record delta)
+Phase 5 (hardening) targets (proposed): at 500 tracks / 10k cues with 100 rows visible, strip CPU (ui.build + imgui.record delta)
 at most 1.0 ms per frame expanded, at most 0.5 ms with groups collapsed; Neon Dreams and small projects within noise
 of today; search refresh at most 2 ms per keystroke at 10k clip names; aggregation rebuild at most 1 ms.
 
@@ -232,35 +239,43 @@ Reproduce: the harness, scripts and CSVs are in the review folder (`118-timeline
 ## 8. Smallest change that supports grouping without touching playback
 
 The playback path (`Sequence::bake`, `animationAt`, the Director) never reads the new block, and the actors vector is
-never reordered by organization. Grouping is a **presentation layer over the strip's actor lanes**:
+never reordered by organization. Grouping is a **presentation layer over the strip's actor lanes**.
 
 ```
-timelineGroups (project block, undoable)          editor.timeline (view state)
-  version, revision                                 collapsed: [group ids]
-  mode: "flat" | "custom" | "scene"                 heights: {track key: px}
-  groups: { "<gid>": { name, color?, locked?,       density: "compact"|"normal"|"expanded" (optional override)
-                       children: [ordered keys] } }
-  root: [ordered keys]       key = "g:<gid>" | "actor:<id>"
+"timelineGroups": {                                   project block, undoable (document.patch)
+  "version": 1,
+  "root":   [ {"group": "3f9a1c07"}, {"actor": "alien_pop_0013"} ],     ordered members of the top level
+  "groups": { "3f9a1c07": { "name": "Characters", "color": "#6f8fb5",    color optional (Phase 4 draws it)
+                            "children": [ {"group": "b21e44d0"}, {"actor": "alien_pop_0021"} ] }, ... }
+}
+"editor": { "timeline": { "collapsed": ["3f9a1c07"] } }                 view state, not undoable
 ```
 
+- **A member is a typed track reference**: a one-key object, `{"<kind>": "<id>"}`. v1 kinds are `group` and `actor`.
+  A kind this build does not know is kept verbatim and in place (round-trips, never drawn), so parameter tracks or
+  any future lane kind can join without a format change.
 - **Stable group ids**: random 8-hex ids minted on create, never reused; names are labels only.
-- **Membership and order in one structure**: each container lists its children in order. A key appears at most once
-  (validated, so no cycles and no double membership: `checkProjectBlock` refuses the patch).
-- **Unlisted tracks** (new actors, legacy projects) go to the root after the listed keys, in sequence order. So
-  existing projects and a new actor need no write.
-- **Stale keys** (an actor deleted, a node renamed) are kept and skipped when drawing, so undoing the delete puts the
-  actor back where it was; a "clean up" is not needed for correctness.
-- The singleton lanes (ruler, Sections, Audio, Shots, Overlays) stay pinned on top, outside the hierarchy (spec 4.4).
-- **Scene mode** stores nothing per actor: the tree is derived (section 3) with deterministic ids `scene:<path>`; only
-  its collapsed state is saved. Hybrid is not v1 (Q3); instead a one-step "Copy scene grouping into custom groups".
-- **Runtime (ImGui-free, `ui/timeline/`):** a `RowModel` rebuilt only when its inputs change (organization revision,
-  a new `Engine::sequenceRevision()` counter bumped by install/clear, scene revision, collapsed set, filter): a flat
-  vector of rows `{kind, key, depth, y, height}`. Drawing binary-searches the rows in the visible y range. Aggregation
-  per group is a time-binned count (difference array over clip spans, children summed bottom-up, max-pyramid for zoom),
-  cached by the same revisions. `StripLanes` keeps the fixed lanes; the actor block becomes the row model's.
+- **Membership and order in one structure**: each container lists its children in order. A member appears at most
+  once, every group is listed exactly once and reachable from the root, so there are no cycles and no double
+  membership; `checkProjectBlock` refuses a patch that breaks this, and a load warns and repairs.
+- **Unlisted tracks** (new actors, legacy projects) follow the listed members at the root, in sequence order. Existing
+  projects and a new actor need no write.
+- **Stale members** (an actor deleted) are kept and skipped when drawing, so undoing the delete puts the actor back in
+  its group.
+- **Deleting a group** moves its children into its parent at its position; no track or animation is touched.
+- The singleton lanes (ruler, Sections, Audio, Shots, Overlays) stay pinned on top, outside the hierarchy.
+- Flat view (spec 4.1 C) is a view toggle, not a mode in the block: it draws the actors in sequence order and ignores
+  groups (Phase 4).
+- **Runtime (ImGui-free):** a row model rebuilt only when its inputs change (the block's revision, a new
+  `Engine::sequenceRevision()` counter bumped by install/clear, the collapsed set, the lane height): a flat vector of
+  rows `{kind, key, depth, y, height}`. Drawing binary-searches the rows in the visible y range. Aggregation per group
+  (Phase 2) is a time-binned count cached by the same revisions.
 
-Engine change: one counter (`sequenceRevision`), the block's reader/writer/check, and its entries in three tables.
-Nothing in `seq/`, the bake, the Director or the renderer changes.
+What a group in the owner's example is today: the strip's only multi-track kind is the actor, so "Vegetation", "Floating
+Islands", "Key Lights" or "Atmospheric Effects" can hold tracks in v1 when those things are actors in the scene, i.e. a
+sequence actor driving that node (any node can be an actor: a tree, an island, a light rig; `Add Actor` lists every
+composition node). Lights and effects animated through parameter tracks (`lights/*`, `fx/*`) are not strip lanes yet;
+when they become lanes they join groups as a new member kind (`{"param": "<target>#<component>"}`) with no format change.
 
 ## 9. Phased plan
 
@@ -270,14 +285,15 @@ Rules for every phase (owner): user friendly means working behaviour, **no tips 
 
 E2E fixture: the E2E project is the Audio Response Lab copy (docs/testing.md "Studio E2E"), which has no actors. Each
 timeline E2E test adds its actors with `callTool("document.patch", ...)` on `/sequence/actors` (actors need no
-existing node to validate), e.g. 300 actors in 3 crowds, so no commercial asset is involved. Strip geometry comes from
-`stripRect()`; group headers are submitted as real ImGui items (labelled, so `click(in("Sequence", "Aliens"))` works).
+existing node to validate), e.g. 300 actors, so no commercial asset is involved. Strip geometry comes from `stripRect()` and the panel's row
+rectangles (`rowRects()`), the way the existing strip arms find their targets; the clicks and drags are real input.
 
 ### Phase 1: group foundation (about 2 ew)
 
-- Files: new `src/ui/timeline/organization.{hpp,cpp}` (model, pure ops, JSON, validation), `row_model.{hpp,cpp}`;
+- Files: new `src/seq/timeline_groups.{hpp,cpp}` (model, pure ops, JSON, validation; engine-side because the engine
+  reads and checks the block), `src/ui/timeline_rows.{hpp,cpp}` (row model, drop targets);
   `src/app/engine_project.cpp` (block reader/writer/check; 3 tables), `src/app/edit_capture.cpp`, `src/app/engine.hpp`
-  (`sequenceRevision`), schema; `sequence_panel.{hpp,cpp}` (header column draws rows; actor selection by id; vertical
+  (`sequenceRevision`), schema; `sequence_panel.{hpp,cpp}` (header column draws rows; vertical
   scroll region for lanes with pinned ruler/fixed lanes); `src/ui/ui_logic.hpp` (`StripLanes` takes a row block).
 - Tests first: unit `[timeline-org]`: create, nest, rename, delete empty, delete non-empty (children move to parent),
   reorder, move track in/out, refuse cycle and double membership, stable ids across rename, unlisted-actor placement,
@@ -300,17 +316,7 @@ existing node to validate), e.g. 300 actors in 3 crowds, so no commercial asset 
 - Risks: defining activity for actors whose motion is in parameter tracks (ND walkers); v1 uses clip spans plus actor
   path/key spans, parameter tracks only if Q2 says so.
 
-### Phase 3: scene hierarchy integration (about 1.5 ew)
-
-- Files: `src/ui/timeline/scene_grouping.{hpp,cpp}` (actor -> parent chain / crowd -> derived tree), mode switch.
-- Tests first: deterministic tree from a composition fixture; same input, same ids and order; actor without node;
-  node without actor; re-parent moves the row; deleting a node keeps the actor (Unassociated); scene revision change
-  rebuilds, unchanged does not; ND copy yields band/ring1..5/band_drums + ungrouped 116.
-- E2E: switch modes Flat / Scene / Custom and back, organization and collapsed state per mode survive; "copy into custom
-  groups" is one undo step.
-- Risks: ND's scene has little hierarchy for actors (Q4); composition replaced on reload (key on pointer + revision).
-
-### Phase 4: search and filtering (about 1.5 ew)
+### Phase 3: search and filtering (about 1.5 ew)
 
 - Files: `src/ui/timeline/track_filter.{hpp,cpp}` (index of track names, node names, group names, clip names; filters),
   the search row above the header column.
@@ -321,7 +327,7 @@ existing node to validate), e.g. 300 actors in 3 crowds, so no commercial asset 
   while playing; clear restores.
 - Risks: "Active at Playhead" for ND walkers (motion in parameter tracks); keep search state out of the project file.
 
-### Phase 5: density and visual refinement (about 1.5 ew)
+### Phase 4: density and visual refinement (about 1.5 ew)
 
 - Compact / Normal / Expanded (22 / 32 / 48 pt before UI scale), per-track override, group colours with inherited
   accents, clip label ladder (short name, name, name + speed), context menus (spec 7.3), expand/collapse all, reveal
@@ -329,17 +335,19 @@ existing node to validate), e.g. 300 actors in 3 crowds, so no commercial asset 
 - Tests first: row heights per preset, labels never overlap a neighbour (pure layout), colour inheritance.
 - E2E: switch density and the row count visible in a fixed panel height grows; context-menu actions each.
 
-### Phase 6: hardening (about 1 ew)
+### Phase 5: hardening (about 1 ew)
 
 - Perf re-run of section 7's table with groups, search, overview lanes and all expanded; legacy and ND round trips;
   undo/redo sweep; playback regression (bake identical, frame hashes of a short `--range` render identical with and
   without groups); E2E regress set; docs (Handbook / Live Scene Guide timeline section) after owner approval.
 
-Total about 8.5 engineer-weeks, phases mergeable one at a time.
+Total about 7 engineer-weeks (Phase 1 2, Phase 2 1, Phase 3 1.5, Phase 4 1.5, Phase 5 1), phases mergeable one at a
+time. Phase 4 also adds the Flat view toggle.
 
-## 10. Owner decisions (with recommendations)
+## 10. Owner decisions
 
-Each has a recommendation; Phase 1 can start on the recommendations and only Q1, Q2 and Q5 change its shape.
+Decided 2026-12-17: the recommendations for 1, 2, 6, 7, 8 and 9 are approved; 3, 4 and 5 are dropped with the scene
+hierarchy (all groups are manual). The questions as asked:
 
 1. **Where is group organization saved?** Options: a new top-level project block (`timelineGroups`), inside the
    `sequence` block, or a per-user file in the preferences folder. **Recommend the project block**: it travels with the
