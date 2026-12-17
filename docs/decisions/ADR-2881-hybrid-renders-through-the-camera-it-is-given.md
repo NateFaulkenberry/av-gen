@@ -13,7 +13,7 @@ hybrid frame went through the film's camera whatever the command line said, and 
 
 1. The settings of a hybrid run are built by `hybridRenderSettings(options, base, traceSeconds)` (`app/hybrid_cli.hpp`), which
    is the old inline block moved into a function and given `settings.camera = options.camera`. `runHybridCommand` calls it.
-2. `tests/unit/test_hybrid_settings.cpp` checks the settings carry a pose and that an unset camera stays the film's, and the
+2. `tests/rendering/test_hybrid_settings.cpp` (in the render test binary: the CPU one links no WebGPU header) checks the settings carry a pose and that an unset camera stays the film's, and the
    range rule (`--range`, else one frame at `--pt-seconds`, else the trace block's time) with supersampling forced off.
 
 On main (before this change) the test does not compile: there is no function to call, and the line it checks is the missing one.
