@@ -165,7 +165,8 @@ def gallery_slab():
         O, T, Nn = wall((cx - L / 2, cy - D / 2, 0), (1, 0, 0))
         for fl in range(floors + (1 if top else 0)):
             v = z0 + fl * FLOOR
-            wbox(A, "trim", O, T, Nn, 0, L, v - 0.14, v, 0.0, 1.5)                                    # gallery slab (the top one is a canopy)
+            lift = 0.01 if (fl == 0 and z0 > 0) else 0.0                                               # a slab on a lower block's roof cap stands 1 cm proud of it (ADR-2884)
+            wbox(A, "trim", O, T, Nn, 0, L, v - 0.14 + lift, v + lift, 0.0, 1.5)                       # gallery slab (the top one is a canopy)
             if fl > 0:
                 wbox(A, "strip", O, T, Nn, 0.5, L - 0.5, v - 0.2, v - 0.14, 0.32, 0.4)                # the soffit light line of the floor below
             if fl < floors:
@@ -615,7 +616,7 @@ def round_terrace(nm, rad, legs, full):
 def deck_kit():
     out = []
     A = Asset("deck_quay_6m")                       # one 6 m length of the Quay, 8.6 m wide; instance along the street spline
-    deck_box(A, (0, 0, -0.14), (6.0, 8.6, 0.28), "planks", "y"); A.m("trim").box((0, 0, -0.42), (6.0, 8.2, 0.28))    # boards across the street, 8.6 m long
+    deck_box(A, (0, 0, -0.14), (6.0, 8.16, 0.28), "planks", "y"); A.m("trim").box((0, 0, -0.42), (6.0, 8.2, 0.28))    # boards across the street, 8.16 m between the 0.24 m edge trims (flush with them: no two top faces share a plane, ADR-2884)
     A.m("trim").box((3.0, 0, -0.17), (0.7, 8.6, 0.3))                                                  # joint plate under the seam (covers the gap on curves)
     for sy in (-4.2, 4.2):
         A.m("trim").box((0, sy, -0.3), (6.0, 0.24, 0.6)); A.m("metal").box((0, sy * 0.98, 0.07), (6.0, 0.1, 0.14))

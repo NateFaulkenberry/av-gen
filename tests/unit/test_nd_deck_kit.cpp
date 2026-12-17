@@ -18,7 +18,8 @@ namespace {
 
 struct UpTriangle {
     std::size_t part;
-    float y, x0, x1, z0, z1;
+    float y;
+    std::array<std::array<float, 2>, 3> xz; // the footprint, as read (the winding is fixed when two are clipped)
 };
 
 std::vector<UpTriangle> upFacingFlatTriangles(const std::filesystem::path& file) {
@@ -61,22 +62,65 @@ std::vector<UpTriangle> upFacingFlatTriangles(const std::filesystem::path& file)
                 if (std::fabs(a[1] - c[1]) > 1e-5f || std::fabs(a[1] - d[1]) > 1e-5f) continue;
                 const float ny = (c[2] - a[2]) * (d[0] - a[0]) - (c[0] - a[0]) * (d[2] - a[2]);
                 if (ny <= 0.0f) continue; // facing down
-                out.push_back({part, a[1], std::min({a[0], c[0], d[0]}), std::max({a[0], c[0], d[0]}),
-                               std::min({a[2], c[2], d[2]}), std::max({a[2], c[2], d[2]})});
+                out.push_back({part, a[1], {{{a[0], a[2]}, {c[0], c[2]}, {d[0], d[2]}}}});
             }
         }
     }
     return out;
 }
 
-std::size_t coplanarOverlaps(const std::vector<UpTriangle>& t) {
+using Poly = std::vector<std::array<float, 2>>;
+
+float signedArea(const Poly& p) {
+    float s = 0.0f;
+    for (std::size_t i = 0; i < p.size(); ++i) {
+        const auto& a = p[i];
+        const auto& b = p[(i + 1) % p.size()];
+        s += a[0] * b[1] - b[0] * a[1];
+    }
+    return 0.5f * s;
+}
+
+Poly counterClockwise(Poly p) {
+    if (signedArea(p) < 0.0f) std::reverse(p.begin(), p.end());
+    return p;
+}
+
+// Sutherland-Hodgman: the part of convex `subject` inside convex `clip`.
+Poly clipConvex(Poly subject, const Poly& clip) {
+    for (std::size_t i = 0; i < clip.size() && !subject.empty(); ++i) {
+        const auto& a = clip[i];
+        const auto& b = clip[(i + 1) % clip.size()];
+        auto side = [&](const std::array<float, 2>& p) { return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]); };
+        Poly next;
+        for (std::size_t j = 0; j < subject.size(); ++j) {
+            const auto& p = subject[j];
+            const auto& q = subject[(j + 1) % subject.size()];
+            const float sp = side(p), sq = side(q);
+            if (sp >= 0.0f) next.push_back(p);
+            if ((sp >= 0.0f) != (sq >= 0.0f)) {
+                const float t = sp / (sp - sq);
+                next.push_back({p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])});
+            }
+        }
+        subject = std::move(next);
+    }
+    return subject;
+}
+
+// ADR-2884: the number of pairs of up faces from two different parts, in one plane, whose footprints share more than
+// `minArea` square metres. A box-against-box test counted every neighbouring pair of a curved ring (their bounding boxes
+// touch); the area is what a depth fight needs. The seam slivers of a round deck are under 0.01 m2; the flickering ones
+// are 0.3 m2 and up.
+std::size_t coplanarOverlaps(std::vector<UpTriangle> t, float minArea = 0.05f) {
+    std::sort(t.begin(), t.end(), [](const UpTriangle& a, const UpTriangle& b) { return a.y < b.y; });
     std::size_t n = 0;
     for (std::size_t i = 0; i < t.size(); ++i) {
-        for (std::size_t k = i + 1; k < t.size(); ++k) {
-            if (t[i].part == t[k].part || std::fabs(t[i].y - t[k].y) > 1e-4f) continue;
-            const float ox = std::min(t[i].x1, t[k].x1) - std::max(t[i].x0, t[k].x0);
-            const float oz = std::min(t[i].z1, t[k].z1) - std::max(t[i].z0, t[k].z0);
-            if (ox > 1e-3f && oz > 1e-3f) ++n;
+        for (std::size_t k = i + 1; k < t.size() && t[k].y - t[i].y <= 1e-4f; ++k) {
+            if (t[i].part == t[k].part) continue;
+            const Poly a(t[i].xz.begin(), t[i].xz.end()), b(t[k].xz.begin(), t[k].xz.end());
+            const Poly c = clipConvex(counterClockwise(a), counterClockwise(b));
+            if (c.size() >= 3 && signedArea(c) > minArea) ++n;
         }
     }
     return n;
@@ -84,9 +128,16 @@ std::size_t coplanarOverlaps(const std::vector<UpTriangle>& t) {
 
 } // namespace
 
-TEST_CASE("the Neon Dreams pier span has no two parts with a top face in one plane over the same ground") {
-    const std::filesystem::path glb = std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "neon-dreams" / "meshes" /
-                                      "decks" / "pier_span_22m.glb";
-    REQUIRE(std::filesystem::exists(glb));
-    CHECK(coplanarOverlaps(upFacingFlatTriangles(glb)) == 0);
+TEST_CASE("no Neon Dreams kit mesh has two parts with a top face in one plane over the same ground",
+          "[nd][kit][adr2830][adr2884]") {
+    const std::filesystem::path root = std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "neon-dreams" / "meshes";
+    REQUIRE(std::filesystem::exists(root / "decks" / "pier_span_22m.glb"));
+    std::size_t scanned = 0;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(root)) {
+        if (entry.path().extension() != ".glb") continue;
+        ++scanned;
+        INFO(std::filesystem::relative(entry.path(), root).string());
+        CHECK(coplanarOverlaps(upFacingFlatTriangles(entry.path())) == 0);
+    }
+    CHECK(scanned > 100);
 }
