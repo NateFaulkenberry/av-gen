@@ -21,6 +21,7 @@
 #include "rendering/scene_renderer.hpp"
 #include "scene/composition.hpp"
 #include "scene/scene.hpp"
+#include "support/log_capture.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <spdlog/sinks/ostream_sink.h>
@@ -266,13 +267,9 @@ TEST_CASE("the lab's saturated system loads, renders, and warns by name that its
     // ADR-2393. `saturated` is capacity 256 at 3000 spawns a second for 0.5 s: 1500 spawns per lifetime, six times its
     // pool, on purpose. The ring's budget check warns (never refuses): the system still loads and renders, with the
     // warning in the log and in the render's warnings, naming it. `metered`, the same emitter into 8192 slots, fits.
-    std::ostringstream captured;
-    auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(captured);
-    sink->set_level(spdlog::level::warn);
-    spdlog::default_logger()->sinks().push_back(sink);
+    const test::LogCapture captured(spdlog::level::warn); // ADR-2882
     ParticleBench bench = ParticleBench::make();
     bench.steps(60);
-    spdlog::default_logger()->sinks().pop_back();
 
     const std::string log = captured.str();
     INFO(log);
