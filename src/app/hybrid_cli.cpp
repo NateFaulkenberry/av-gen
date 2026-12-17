@@ -63,6 +63,39 @@ namespace {
 
 } // namespace
 
+RenderSettings hybridRenderSettings(const AppOptions& options, RenderSettings settings, double traceSeconds) {
+    settings.outputPath = *options.hybrid;
+    settings.output = RenderSettings::outputForPath(*options.hybrid);
+    if (options.renderOutput) settings.output = *options.renderOutput;
+    settings.normalisePattern();
+    if (!options.qualityTier.empty()) settings.tier = options.qualityTier;
+    if (!options.renderLimits.empty()) settings.limits = options.renderLimits;
+    if (options.renderWidth) settings.width = *options.renderWidth;
+    if (options.renderHeight) settings.height = *options.renderHeight;
+    if (options.offlineFps > 0.0 && options.fpsGiven) settings.fps = options.offlineFps;
+    if (options.codec) settings.codec = *options.codec;
+    if (options.quality) settings.quality = *options.quality;
+    if (options.aovs) settings.aovs = *options.aovs;
+    settings.disablePasses = options.disablePasses;
+    settings.qualityArms = options.qualityArms;
+    // ADR-2881: the camera a --render takes (`--camera`, `--camera-pose`, ADR-2231); the hybrid dropped it, so every
+    // hybrid frame went through the film's camera whatever was asked.
+    settings.camera = options.camera;
+    settings.particleWarmUpFrames = options.particleWarmUpFrames;
+    // One frame at --pt-seconds, or the range --range names (the same flag --render takes).
+    if (options.rangeStart || options.rangeEnd) {
+        if (options.rangeStart) settings.startSeconds = *options.rangeStart;
+        if (options.rangeEnd) settings.endSeconds = *options.rangeEnd;
+    } else {
+        const double t = options.ptSeconds.value_or(traceSeconds);
+        settings.startSeconds = t;
+        settings.endSeconds = t + 0.5 / std::max(settings.fps, 1e-6);
+    }
+    // The traced frame is the scene target's size: the trace supplies the anti-aliasing.
+    settings.supersample = 1.0f;
+    return settings;
+}
+
 int runHybridCommand(const AppOptions& options, const std::filesystem::path& executable) {
     if (!options.project) {
         log::error("--hybrid needs a project: pass --project <file.json>");
@@ -95,36 +128,11 @@ int runHybridCommand(const AppOptions& options, const std::filesystem::path& exe
         log::error("hybrid: {}", engine.error().message);
         return 2;
     }
-    RenderSettings settings = (*engine)->renderSettings();
-    settings.outputPath = *options.hybrid;
-    settings.output = RenderSettings::outputForPath(*options.hybrid);
-    if (options.renderOutput) settings.output = *options.renderOutput;
-    settings.normalisePattern();
-    if (!options.qualityTier.empty()) settings.tier = options.qualityTier;
-    if (!options.renderLimits.empty()) settings.limits = options.renderLimits;
-    if (options.renderWidth) settings.width = *options.renderWidth;
-    if (options.renderHeight) settings.height = *options.renderHeight;
-    if (options.offlineFps > 0.0 && options.fpsGiven) settings.fps = options.offlineFps;
-    if (options.codec) settings.codec = *options.codec;
-    if (options.quality) settings.quality = *options.quality;
-    if (options.aovs) settings.aovs = *options.aovs;
-    settings.disablePasses = options.disablePasses;
-    settings.qualityArms = options.qualityArms;
-    settings.particleWarmUpFrames = options.particleWarmUpFrames;
-    // One frame at --pt-seconds, or the range --range names (the same flag --render takes).
-    if (options.rangeStart || options.rangeEnd) {
-        if (options.rangeStart) settings.startSeconds = *options.rangeStart;
-        if (options.rangeEnd) settings.endSeconds = *options.rangeEnd;
-    } else {
-        const double t = options.ptSeconds.value_or(trace.seconds);
-        settings.startSeconds = t;
-        settings.endSeconds = t + 0.5 / std::max(settings.fps, 1e-6);
-    }
+    RenderSettings settings = hybridRenderSettings(options, (*engine)->renderSettings(), trace.seconds);
     // The traced frame is the scene target's size; a supersampled target would need a supersampled trace.
-    if (settings.supersample > 1.0f || options.supersample > 1.0f) {
+    if (options.supersample > 1.0f || (*engine)->renderSettings().supersample > 1.0f) {
         log::warn("hybrid: supersampling is off in traced-opaque mode (the trace supplies the anti-aliasing)");
     }
-    settings.supersample = 1.0f;
     if (auto ok = settings.validate(); !ok) {
         log::error("hybrid: {}", ok.error().message);
         return 2;
