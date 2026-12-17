@@ -17,7 +17,7 @@ namespace avgen::app::e2e {
 
 namespace {
 
-constexpr const char* kOutline = "###edit.outline";
+constexpr const char* kOutline = "###inspect.outline";
 
 Query partOfId(std::string window, std::string part, int index = 0) {
     Query q;
@@ -76,13 +76,13 @@ std::string nodeName(const std::string& rowLabel) {
 
 void addSceneTests(std::vector<TestDef>& out) {
     out.push_back(T("scene.outline-select", "scene", "A click on an object in the Outline selects it and the Inspector shows it")
-                      .screen("Edit > Outline, Inspector")
+                      .screen("Inspect > Outline, Inspector")
                       .component("Outline rows, selection")
                       .expect("after a click on an object's row it is THE selection, and Escape-free: the Inspector "
                               "names it")
                       .tag("smoke")
                       .step("project", needProject, 20.0)
-                      .step("go to Edit", [](Driver& d) { return goToWorkspace(d, "Edit", "edit"); })
+                      .step("go to Inspect", [](Driver& d) { return goToWorkspace(d, "Inspect", "inspect"); })
                       .frames("settle", 10)
                       .step("an object row", pickUniqueRow)
                       .step("click it", [](Driver& d) { return d.click(byId(kOutline, d.vars["row"])); })
@@ -100,7 +100,7 @@ void addSceneTests(std::vector<TestDef>& out) {
                              [](Driver& d) -> std::optional<std::string> {
                                  const std::string name = nodeName(d.vars["row"]);
                                  for (const Item& it : d.items().items()) {
-                                     if (ui::e2e::windowMatches(it.window, it.rootWindow, "###edit.inspector") &&
+                                     if (ui::e2e::windowMatches(it.window, it.rootWindow, "###inspect.inspector") &&
                                          it.label.find(name) != std::string::npos) {
                                          return std::nullopt;
                                      }
@@ -116,12 +116,12 @@ void addSceneTests(std::vector<TestDef>& out) {
                       .take());
 
     out.push_back(T("scene.outline-context-menu", "scene", "Right-click on an object opens its menu; Escape closes it")
-                      .screen("Edit > Outline")
+                      .screen("Inspect > Outline")
                       .component("object row context menu")
                       .expect("the menu offers Inspect, Frame and Copy name, inside the window; Escape closes it; "
                               "Inspect selects the object")
                       .step("project", needProject, 20.0)
-                      .step("go to Edit", [](Driver& d) { return goToWorkspace(d, "Edit", "edit"); })
+                      .step("go to Inspect", [](Driver& d) { return goToWorkspace(d, "Inspect", "inspect"); })
                       .frames("settle", 10)
                       .step("an object row", pickUniqueRow)
                       .step("right-click it", [](Driver& d) { return d.click(byId(kOutline, d.vars["row"]), 1); })
@@ -154,14 +154,14 @@ void addSceneTests(std::vector<TestDef>& out) {
 
     out.push_back(
         T("scene.camera-add-undo-redo-delete", "scene", "Add a camera, undo, redo, then delete it from its menu")
-            .screen("Edit > Outline > Cameras")
+            .screen("Inspect > Outline > Cameras")
             .component("Cameras context menu, Edit > Undo/Redo, camera menu Delete")
             .expect("Add Camera at the Viewpoint adds one camera row; Cmd+Z removes it; Cmd+Shift+Z brings it back; "
                     "its menu's Delete removes it; the project is dirty after the edits")
             .tag("smoke")
             .tag("undo")
             .step("project", needProject, 20.0)
-            .step("go to Edit", [](Driver& d) { return goToWorkspace(d, "Edit", "edit"); })
+            .step("go to Inspect", [](Driver& d) { return goToWorkspace(d, "Inspect", "inspect"); })
             .frames("settle", 10)
             .step("count",
                   [](Driver& d) {

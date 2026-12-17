@@ -240,10 +240,11 @@ void AudioTab::drawStems(Clock::time_point now) {
         return;
     }
     constexpr ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerV;
-    if (!ImGui::BeginTable("##stems", 7, flags)) {
+    if (!ImGui::BeginTable("##stems", 8, flags)) {
         return;
     }
     ImGui::TableSetupColumn("Stem", ImGuiTableColumnFlags_WidthStretch, 2.4f);
+    ImGui::TableSetupColumn("Level", ImGuiTableColumnFlags_WidthStretch, 1.2f);
     ImGui::TableSetupColumn("Role", ImGuiTableColumnFlags_WidthStretch, 1.2f);
     ImGui::TableSetupColumn("Gain dB", ImGuiTableColumnFlags_WidthStretch, 1.4f);
     ImGui::TableSetupColumn("Offset s", ImGuiTableColumnFlags_WidthStretch, 1.4f);
@@ -269,7 +270,18 @@ void AudioTab::drawStems(Clock::time_point now) {
         if ((typed || left) && std::string(buf) != s.label && buf[0] != '\0') {
             patch("Rename stem " + s.key, edit::stemFieldPatch(s.index, s.key, "label", std::string(buf)), now);
         }
-        muted(fmt::format("{}  {}", s.key, s.file));
+        // The key and file: a click selects the stem, and the inspector shows its details.
+        if (ImGui::Selectable(fmt::format("{}  {}##select", s.key, s.file).c_str(), false) && env_.selectStem) {
+            env_.selectStem(s.key);
+        }
+
+        ImGui::TableNextColumn();
+        // What is heard from this stem now: its loudness through its gain while the transport plays; nothing otherwise.
+        {
+            const std::optional<double> level = env_.stemMeter ? env_.stemMeter(s.key, s.gainDb) : std::nullopt;
+            ImGui::ProgressBar(static_cast<float>(level.value_or(0.0)), ImVec2(-1.0f, ImGui::GetTextLineHeight()),
+                               level ? "" : "--");
+        }
 
         ImGui::TableNextColumn();
         ImGui::BeginDisabled(!canEdit);

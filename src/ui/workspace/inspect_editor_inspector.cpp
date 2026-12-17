@@ -9,7 +9,7 @@
 // (ADR-2409), a drag sends the latest value once per frame, release is one history entry, Esc cancels. During a show
 // the gate says what the engine's live tiers say (the live overlay is the one table); nothing here knows a tier.
 
-#include "ui/workspace/edit_workspace.hpp"
+#include "ui/workspace/inspect_editor.hpp"
 
 #include "ui/workspace/edit_direction.hpp"
 
@@ -77,7 +77,7 @@ std::string vec3Text(const json& v) {
 
 // ---- who is inspected ----------------------------------------------------------------------------------------------
 
-edit::Owner EditWorkspace::inspectedOwner() const {
+edit::Owner InspectEditor::inspectedOwner() const {
     const studio::ProjectWorkspaceState& project = store_->workspace.project;
     if (!project.selection.empty()) {
         const SelectionRef& primary = project.selection.primaryRef();
@@ -100,7 +100,7 @@ edit::Owner EditWorkspace::inspectedOwner() const {
 
 // ---- the inspector -------------------------------------------------------------------------------------------------
 
-void EditWorkspace::drawInspector() {
+void InspectEditor::drawInspector(const std::function<void()>& about) {
     if (!store_->session.projectOpen()) {
         kit::emptyState(kit::icon::kEdit, "No project", "Open a project to edit it.");
         return;
@@ -145,6 +145,10 @@ void EditWorkspace::drawInspector() {
     search_.update(now_);
 
     drawInspectorHeader(subject);
+    // Inspect's read-only facts (kind, parent, materials, Driven by, Where in frame), under the name, closed until asked.
+    if (about && subject.kind != edit::OwnerKind::None && ImGui::CollapsingHeader("About")) {
+        about();
+    }
     if (!focusPath_.empty()) {
         edit::InspectorSection opened;
         opened.title = "Opened from Problems";
@@ -178,7 +182,7 @@ void EditWorkspace::drawInspector() {
     drawLightActions(subject);
 }
 
-void EditWorkspace::drawInspectorHeader(const edit::Owner& subject) {
+void InspectEditor::drawInspectorHeader(const edit::Owner& subject) {
     if (subject.kind == edit::OwnerKind::None) {
         return;
     }
@@ -228,7 +232,7 @@ void EditWorkspace::drawInspectorHeader(const edit::Owner& subject) {
     ImGui::Separator();
 }
 
-void EditWorkspace::drawSearchBox() {
+void InspectEditor::drawSearchBox() {
     ImGui::SetNextItemWidth(-1.0f);
     ImGui::InputTextWithHint("##inspector.search", "Search every parameter...", searchBuf_, sizeof(searchBuf_));
     if (ImGui::IsItemHovered()) {
@@ -244,7 +248,7 @@ void EditWorkspace::drawSearchBox() {
 
 // Nothing selected: the parameter groups of the project, so every value the legacy Parameters list showed is one click
 // away (the music meter, post-processing, signals: values that belong to no node, light or camera).
-void EditWorkspace::drawGroupBrowser() {
+void InspectEditor::drawGroupBrowser() {
     const session::ReadCache::Read groups =
         inspect_->model().cache().read(tool::parameter_list_groups, json::object(), session::Refetch::OnScene);
     if (groups.value == nullptr) {
@@ -267,7 +271,7 @@ void EditWorkspace::drawGroupBrowser() {
     }
 }
 
-void EditWorkspace::drawSearchResults(kit::PropertyRowEnv& env) {
+void InspectEditor::drawSearchResults(kit::PropertyRowEnv& env) {
     if (!browseGroup_.empty()) {
         if (ImGui::SmallButton("Back")) {
             browseGroup_.clear();
@@ -359,7 +363,7 @@ void EditWorkspace::drawSearchResults(kit::PropertyRowEnv& env) {
 
 // ---- sections and rows ---------------------------------------------------------------------------------------------
 
-void EditWorkspace::drawRowSpec(const edit::RowSpec& spec, kit::PropertyRowEnv& env) {
+void InspectEditor::drawRowSpec(const edit::RowSpec& spec, kit::PropertyRowEnv& env) {
     const kit::RowFacts* facts = reader_.facts(spec.path);
     if (facts == nullptr) {
         if (reader_.absent(spec.path)) {
@@ -404,7 +408,7 @@ void EditWorkspace::drawRowSpec(const edit::RowSpec& spec, kit::PropertyRowEnv& 
     }
 }
 
-void EditWorkspace::drawSection(const edit::InspectorSection& section, kit::PropertyRowEnv& env, bool defaultOpen) {
+void InspectEditor::drawSection(const edit::InspectorSection& section, kit::PropertyRowEnv& env, bool defaultOpen) {
     ImGui::PushID(section.title.c_str());
     const bool open = ImGui::CollapsingHeader(section.title.c_str(), defaultOpen ? ImGuiTreeNodeFlags_DefaultOpen : 0);
     if (open) {
@@ -460,7 +464,7 @@ void EditWorkspace::drawSection(const edit::InspectorSection& section, kit::Prop
     ImGui::PopID();
 }
 
-void EditWorkspace::drawNodeSections(const std::string& node, kit::PropertyRowEnv& env) {
+void InspectEditor::drawNodeSections(const std::string& node, kit::PropertyRowEnv& env) {
     const edit::InspectorSection placement = edit::nodeSection(node);
     // Absent rows are dropped by the row itself; the section only asks.
     drawSection(placement, env);
@@ -516,7 +520,7 @@ void EditWorkspace::drawNodeSections(const std::string& node, kit::PropertyRowEn
     // The node's own light, and its wind, are in the groups above when it has them: they are parameters like the rest.
 }
 
-void EditWorkspace::drawLightSections(const std::string& name, kit::PropertyRowEnv& env) {
+void InspectEditor::drawLightSections(const std::string& name, kit::PropertyRowEnv& env) {
     std::string type;
     bool known = false;
     for (const auto& l : inspect_->model().lights()) {
@@ -549,7 +553,7 @@ void EditWorkspace::drawLightSections(const std::string& name, kit::PropertyRowE
     }
 }
 
-void EditWorkspace::drawCameraSection(kit::PropertyRowEnv& env) {
+void InspectEditor::drawCameraSection(kit::PropertyRowEnv& env) {
     extraPolls_.push_back("camera/mode");
     extraPolls_.push_back("camera/lens/useExplicitFov");
     const kit::RowFacts* mode = reader_.facts("camera/mode");
@@ -582,7 +586,7 @@ void EditWorkspace::drawCameraSection(kit::PropertyRowEnv& env) {
           "the shots, or the path.");
 }
 
-void EditWorkspace::drawEnvironmentSection(kit::PropertyRowEnv& env) {
+void InspectEditor::drawEnvironmentSection(kit::PropertyRowEnv& env) {
     const session::ReadCache::Read e = inspect_->model().cache().read(tool::environment_get, json::object(), session::Refetch::OnProject);
     if (e.value != nullptr) {
         std::string line;
@@ -610,7 +614,7 @@ void EditWorkspace::drawEnvironmentSection(kit::PropertyRowEnv& env) {
 // ---- one value, once -----------------------------------------------------------------------------------------------
 
 // A value set by a button (a marker's fix: switch the camera's mode): one gesture, one undo entry.
-void EditWorkspace::setOnce(const std::string& path, float value, const std::string& label) {
+void InspectEditor::setOnce(const std::string& path, float value, const std::string& label) {
     const session::Gate gate = kit::rowEditGate(store_->availability);
     const kit::RowFacts* facts = reader_.facts(path);
     if (facts == nullptr || facts->base.empty()) {
@@ -628,7 +632,7 @@ void EditWorkspace::setOnce(const std::string& path, float value, const std::str
 
 
 // Whether `name` is a camera of the collection other than the film's own, from `camera.get`.
-bool EditWorkspace::isRigName(const std::string& name) {
+bool InspectEditor::isRigName(const std::string& name) {
     if (name.empty()) {
         return false;
     }
@@ -648,7 +652,7 @@ bool EditWorkspace::isRigName(const std::string& name) {
     return false;
 }
 
-void EditWorkspace::drawRigView(const std::string& name) {
+void InspectEditor::drawRigView(const std::string& name) {
     const session::ReadCache::Read cam = inspect_->model().cache().read(tool::camera_get, json::object(), session::Refetch::OnProject);
     const json* rig = nullptr;
     if (cam.value != nullptr) {
@@ -791,13 +795,13 @@ bool patchScene(session::SessionClient& client, const std::string& label, const 
 } // namespace
 
 // A refused patch's findings go to the Problems tab, and the note says so.
-void EditWorkspace::notePatchRefused(const json& findings) {
+void InspectEditor::notePatchRefused(const json& findings) {
     if (findings.is_array() && !findings.empty() && problems_.setPatch(findings)) {
         lightNote_ += " The reasons are in Problems.";
     }
 }
 
-void EditWorkspace::drawLightActions(const edit::Owner& subject) {
+void InspectEditor::drawLightActions(const edit::Owner& subject) {
     ImGui::Separator();
     muted("Lights", false);
     const session::Gate gate = lightEditGate(store_->availability);
@@ -850,14 +854,14 @@ void EditWorkspace::drawLightActions(const edit::Owner& subject) {
                         }
                     }
                 }
-                std::string why;
-                json findings;
-                if (patchScene(*client_, "Add " + name, edit::addLightPatch(k.type, name, position, direction), why, findings)) {
-                    lightNote_ = fmt::format("Added {}.", name);
-                    store_->select({SelectionRef{SelectionRef::Kind::Light, name}});
-                } else {
-                    lightNote_ = "The light was not added: " + why;
-                    notePatchRefused(findings);
+                // The scene's document says whether it has a `lights` list to append to (a scene with no lights has none).
+                if (lightOp_.kind == 0) {
+                    lightOp_.kind = 4;
+                    lightOp_.name = name;
+                    lightOp_.type = k.type;
+                    std::copy(position, position + 3, lightOp_.position);
+                    std::copy(direction, direction + 3, lightOp_.direction);
+                    lightOp_.get = client_->call(tool::document_get, json{{"document", "scene"}});
                 }
             }
         }
@@ -889,7 +893,7 @@ void EditWorkspace::drawLightActions(const edit::Owner& subject) {
 }
 
 // Remove, rename and duplicate need the light's place in the scene document: `document.get` first, then the patch.
-void EditWorkspace::startLightOp(int kind, const std::string& name, const std::string& arg) {
+void InspectEditor::startLightOp(int kind, const std::string& name, const std::string& arg) {
     if (lightOp_.kind != 0) {
         return;
     }
@@ -899,7 +903,7 @@ void EditWorkspace::startLightOp(int kind, const std::string& name, const std::s
     lightOp_.get = client_->call(tool::document_get, json{{"document", "scene"}});
 }
 
-void EditWorkspace::serviceLightOp() {
+void InspectEditor::serviceLightOp() {
     if (lightOp_.kind == 0 || !lightOp_.get.valid() || !lightOp_.get.done()) {
         return;
     }
@@ -915,6 +919,20 @@ void EditWorkspace::serviceLightOp() {
         if (const auto l = c->find("lights"); l != c->end()) {
             lights = &*l;
         }
+    }
+    if (op.kind == 4) {
+        const bool first = lights == nullptr || !lights->is_array();
+        std::string why;
+        json findings;
+        if (patchScene(*client_, "Add " + op.name, edit::addLightPatch(op.type, op.name, op.position, op.direction, first), why,
+                       findings)) {
+            lightNote_ = fmt::format("Added {}.", op.name);
+            store_->select({SelectionRef{SelectionRef::Kind::Light, op.name}});
+        } else {
+            lightNote_ = "The light was not added: " + why;
+            notePatchRefused(findings);
+        }
+        return;
     }
     if (lights == nullptr) {
         lightNote_ = "This scene's document has no lights.";

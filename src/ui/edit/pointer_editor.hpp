@@ -6,7 +6,7 @@
 // and tested, so Create's change-set rows (E-13) and the Problems tab use the same answers.
 //
 // The table names a workspace, a section in it and a subject (a node, a light, a parameter path, a route, a stem). It
-// does not open anything: the Edit workspace's sections arrive with E-3, and the hookup is listed as a TODO. A pointer
+// does not open anything: Inspect's sections and tabs do that. A pointer
 // the table does not know opens nothing and says where the document can be read (`Advanced`), never a wrong editor.
 //
 // Matching is by tokens. `#` matches an index and captures it, `*` matches any one token and captures it unescaped
@@ -21,25 +21,25 @@
 
 namespace avgen::ui::edit {
 
-enum class Workspace : std::uint8_t { Edit, Render, Inspect, Advanced };
+enum class Workspace : std::uint8_t { Render, Inspect, Advanced };
 [[nodiscard]] const char* workspaceName(Workspace w);
 
-// The editor inside a workspace. Edit's are its inspector sections and its bottom tabs; Advanced's are the legacy
-// panels that keep what Edit cannot yet write.
+// The editor inside a workspace. Inspect's are its inspector sections and its bottom tabs; Advanced's are the legacy
+// panels (Modulation among them) that keep what Inspect cannot yet write.
 enum class Section : std::uint8_t {
     None,
-    Node,         // Edit inspector: a node
-    Light,        // Edit inspector: a light
-    Environment,  // Edit inspector
-    Camera,       // Edit inspector
-    Material,     // Edit inspector
-    Parameters,   // Edit inspector: parameter search, opened on one parameter
-    Modulation,   // Edit bottom tab
-    Timeline,     // Edit bottom tab
-    Audio,        // Edit bottom tab
+    Node,         // Inspect inspector: a node
+    Light,        // Inspect inspector: a light
+    Environment,  // Inspect inspector
+    Camera,       // Inspect inspector
+    Material,     // Inspect inspector
+    Parameters,   // Inspect inspector: parameter search, opened on one parameter
+    Modulation,   // Advanced: the Modulation panel's routes
+    Timeline,     // Inspect bottom tab
+    Audio,        // Inspect bottom tab (Stems)
     Assets,       // Inspect
     RenderSettings, // Render workspace
-    Effects,      // Edit inspector: the selected owner's effect stack
+    Effects,      // Inspect inspector: the selected owner's effect stack
     World,        // Advanced: the world panel
     Project,      // the project document as a whole; nothing edits it directly
 };
@@ -54,11 +54,11 @@ struct EditorTarget {
     std::optional<std::size_t> index; // the array index the pointer names (node, light, route, track, stem, clip)
     std::string subject;              // a parameter path, or the node's or light's name when the context resolved it
     std::string detail;               // the rest of the pointer under the subject ("asset", "intensity"), unescaped
-    // Edit can write what the pointer names now. False while the write needs the project patch (E1): the section is
+    // Inspect can write what the pointer names now. False while the write needs the project patch (E1): the section is
     // shown read-only with "Edit in Advanced".
     bool editsNow = false;
     bool known = false; // a rule matched
-    std::string say;    // one line for the Go to button: "Open the node in Edit"
+    std::string say;    // one line for the Go to button: "Open the node in Inspect"
 };
 
 // Names of things an index stands for, from the caller's reads (`scene.get_summary`, `lighting.list`). Optional.

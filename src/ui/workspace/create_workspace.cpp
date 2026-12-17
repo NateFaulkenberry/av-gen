@@ -1719,7 +1719,7 @@ void CreateWorkspace::drawNotConfigured(bool compact) {
     kit::emptyState(kit::icon::kAgent, "Sign in to Claude",
                     "Create sends your messages to an orchestrator that changes the project for you, one iteration "
                     "at a time. It runs Claude Code on your own Claude account: sign in under Settings > Claude; "
-                    "nothing is sent until you do. You can still edit by hand in Edit and Advanced.");
+                    "nothing is sent until you do. You can still edit by hand in Inspect and Advanced.");
     const float w = 200.0f;
     ImGui::SetCursorPosX(std::max(0.0f, (ImGui::GetWindowWidth() - w) * 0.5f));
     if (plane != nullptr) {
@@ -2208,18 +2208,18 @@ void CreateWorkspace::drawChanges(const Iteration& it) {
                         ImGui::PopStyleColor();
                     }
                     // E-13: the row's editor, by the pointer table (the same answer as Problems' Go to).
-                    if (openInEdit) {
+                    if (openInInspect) {
                         const RowPointer rp = rowPointer(g, r, nodeIndex);
                         if (!rp.empty()) {
                             edit::EditorTarget target = edit::editorFor(rp.document, rp.pointer);
-                            if (target.known && target.workspace == edit::Workspace::Edit) {
+                            if (target.known && target.workspace == edit::Workspace::Inspect && target.section != edit::Section::Assets) {
                                 if (target.subject.empty() && target.subjectKind == edit::SubjectKind::Node) {
                                     target.subject = r.node;
                                 }
                                 ImGui::SameLine();
                                 ImGui::PushID((g.name + "/" + r.label).c_str());
-                                if (ImGui::SmallButton("Edit")) {
-                                    openInEdit(target);
+                                if (ImGui::SmallButton("Open")) {
+                                    openInInspect(target);
                                 }
                                 if (ImGui::IsItemHovered() && !target.say.empty()) {
                                     ImGui::SetTooltip("%s", target.say.c_str());

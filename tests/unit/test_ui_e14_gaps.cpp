@@ -572,7 +572,8 @@ TEST_CASE("E-14 landing: the pointer table's Edit and Render rules each land on 
         const ed::EditorTarget target = ed::editorFor(ex.document, ex.pointer, ctx);
         INFO(ex.document << " " << ex.pointer << " -> " << ed::workspaceName(target.workspace) << " " << ed::sectionName(target.section));
         REQUIRE(target.known);
-        if (target.workspace == ed::Workspace::Edit || target.workspace == ed::Workspace::Render) {
+        if ((target.workspace == ed::Workspace::Inspect && target.section != ed::Section::Assets) ||
+            target.workspace == ed::Workspace::Render) {
             const ed::Landing landing = ed::landingFor(target, ex.document, ex.pointer);
             CHECK(landing.drawn);
             ++checked;
@@ -585,14 +586,14 @@ TEST_CASE("E-14 landing: the three dead ends are closed, and a section with no r
     for (const char* pointer : {"/autoDirector", "/autoDirector/maxShot", "/cameraShotSpans", "/cameraShotSpans/0/end"}) {
         const ed::EditorTarget t = ed::editorFor("project", pointer);
         INFO(pointer);
-        CHECK(t.workspace == ed::Workspace::Edit);
+        CHECK(t.workspace == ed::Workspace::Inspect);
         CHECK(t.section == ed::Section::Camera);
         CHECK(t.editsNow);
         CHECK(ed::landingFor(t, "project", pointer).drawn);
     }
     for (const char* doc : {"project", "scene"}) {
         const ed::EditorTarget t = ed::editorFor(doc, "/effects/0");
-        CHECK(t.workspace == ed::Workspace::Edit);
+        CHECK(t.workspace == ed::Workspace::Inspect);
         CHECK(t.section == ed::Section::Effects);
         CHECK(ed::landingFor(t, doc, "/effects/0").drawn);
         CHECK(ed::planGoTo(t).kind == ed::GoToPlan::Kind::SelectEnvironment);

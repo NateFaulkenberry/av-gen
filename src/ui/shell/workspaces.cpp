@@ -10,7 +10,7 @@ namespace avgen::ui::shell {
 
 namespace {
 
-constexpr std::array<WorkspaceDef, 9> kWorkspaces = {{
+constexpr std::array<WorkspaceDef, 8> kWorkspaces = {{
     {WorkspaceId::Home, "home", "Home", WorkspaceKind::State, ViewportRole::None, "", 0, 1,
      "Start or reopen a project", "No project open", "Create a project, open one, or start from an example.", "A1"},
     {WorkspaceId::Overview, "overview", "Overview", WorkspaceKind::Workspace, ViewportRole::None, "ws/overview", 1, 1,
@@ -19,16 +19,15 @@ constexpr std::array<WorkspaceDef, 9> kWorkspaces = {{
     {WorkspaceId::Create, "create", "Create", WorkspaceKind::Workspace, ViewportRole::Secondary, "ws/create", 2, 1,
      "Ask for changes, review iterations and results, write notes", "Create",
      "Requests, iterations, results and notes appear here.", "A2"},
-    {WorkspaceId::Inspect, "inspect", "Inspect", WorkspaceKind::Workspace, ViewportRole::Primary, "ws/inspect", 3, 1,
-     "The scene outline, the inspector, assets and stems", "Inspect",
+    // Layout version 2: Edit's panels came into Inspect, so this tree has a new dockspace id and every saved Inspect
+    // layout is rebuilt once (a window the old tree never held would otherwise float).
+    {WorkspaceId::Inspect, "inspect", "Inspect", WorkspaceKind::Workspace, ViewportRole::Primary, "ws/inspect-2", 3, 2,
+     "Look at the scene and change it: the outline, the inspector, layers, assets, stems, problems and history", "Inspect",
      "The scene outline, the inspector and the project's assets appear here.", "A3"},
-    {WorkspaceId::Edit, "edit", "Edit", WorkspaceKind::Workspace, ViewportRole::Primary, "ws/edit", 4, 1,
-     "Edit properties, materials, lights, camera, audio and modulation", "Edit",
-     "Direct editing, History and Problems appear here.", "A5"},
-    {WorkspaceId::Render, "render", "Render", WorkspaceKind::Workspace, ViewportRole::Framed, "ws/render", 5, 1,
+    {WorkspaceId::Render, "render", "Render", WorkspaceKind::Workspace, ViewportRole::Framed, "ws/render", 4, 1,
      "Output settings, the jobs list and the project's outputs", "Render",
      "Output settings, one jobs list and the project's outputs appear here.", "A5"},
-    {WorkspaceId::Advanced, "advanced", "Advanced", WorkspaceKind::Workspace, ViewportRole::Primary, "ws/advanced", 6,
+    {WorkspaceId::Advanced, "advanced", "Advanced", WorkspaceKind::Workspace, ViewportRole::Primary, "ws/advanced", 5,
      1, "Every panel: world building, sequencing, graph, MIDI and diagnostics", "Advanced",
      "Every panel.", "A4"},
     {WorkspaceId::Setup, "setup", "Show setup", WorkspaceKind::Page, ViewportRole::None, "ws/setup", 0, 1,
@@ -88,7 +87,7 @@ WorkspaceAvailability workspaceAvailability(WorkspaceId id, const WorkspaceConte
         }
         return a;
     case WorkspaceId::Setup:
-        // Gated like Edit: a project, and never inside performance mode (Perform is left on purpose first). A running
+        // Gated like Inspect: a project, and never inside performance mode (Perform is left on purpose first). A running
         // show (an output, say) does not close the page: closing that output is done here.
         a.visible = false; // a page, not a switcher segment
         a.enabled = ctx.projectOpen && !ctx.performanceMode;
@@ -121,7 +120,7 @@ WorkspaceAvailability workspaceAvailability(WorkspaceId id, const WorkspaceConte
 
 WorkspaceId defaultLanding(const LandingContext& ctx) {
     switch (ctx.event) {
-    case LandingEvent::NewProject: return ctx.manualOnly ? WorkspaceId::Edit : WorkspaceId::Create;
+    case LandingEvent::NewProject: return ctx.manualOnly ? WorkspaceId::Inspect : WorkspaceId::Create;
     case LandingEvent::OpenedExisting: {
         if (ctx.lastForProject && workspace(*ctx.lastForProject).kind == WorkspaceKind::Workspace &&
             !(ctx.manualOnly && *ctx.lastForProject == WorkspaceId::Create)) {

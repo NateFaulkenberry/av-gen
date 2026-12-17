@@ -24,6 +24,10 @@ struct TabEnv {
     std::function<double()> playhead;                                            // Studio's transport position
     std::function<void(std::function<void(std::string)>)> pickAudioFile;        // the native file dialog
     std::function<void()> openAdvanced;
+    // The Stems tab: what is heard from a stem now (0..1, smoothed; nothing while stopped or unread), and selecting a
+    // stem so the inspector shows its details.
+    std::function<std::optional<double>(const std::string& key, double gainDb)> stemMeter;
+    std::function<void(const std::string& key)> selectStem;
     std::function<std::string()> focusedRow;                                     // the inspector's first parameter row
     // G-9: cut the film again with the director's saved settings (Camera > Enable Auto-director), and whether it can.
     std::function<void()> recut;

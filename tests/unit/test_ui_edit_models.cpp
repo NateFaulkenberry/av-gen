@@ -172,6 +172,7 @@ TEST_CASE("The pointer table opens the editor that owns the pointer", "[ui][edit
     CHECK(t.editsNow);
     t = ed::editorFor("project", "/routes/12", ctx);
     CHECK(t.section == ed::Section::Modulation);
+    CHECK(t.workspace == ed::Workspace::Advanced);
     CHECK(*t.index == 12);
     t = ed::editorFor("project", "/assets/stems/2/file", ctx);
     CHECK(t.section == ed::Section::Audio);

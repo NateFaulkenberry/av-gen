@@ -288,12 +288,10 @@ public:
     // shell's `dockspace` for it. The menu bar and the status bar are the shell's.
     void drawAdvanced(app::Engine& engine, const FrameStats& stats, ImGuiID dockspace, bool rebuildLayout);
     // ADR-2365: the Inspect workspace's viewport. The same picture, picking and camera as Advanced's canvas, in its own
-    // window ("Viewport###inspect.canvas") docked at `node`; the world editor runs read-only there (no gizmo, no
-    // placement) and draws the selection's outlines; `overlay` draws Inspect's toolbar and "Where in frame?" over the
-    // image rectangle and returns true while the pointer is on that chrome (the canvas is then not hovered, so a click
-    // on a toolbar button is not also a pick).
-    // ADR-2410: the Edit workspace draws the same canvas in its own window ("Viewport###edit.canvas"); the world editor
-    // is writable there (the gizmo, placement) when the application has not made it read-only.
+    // window ("Viewport###inspect.canvas") docked at `node`; the world editor is writable there (the gizmo, placement)
+    // unless the application has made it read-only, and draws the selection's outlines; `overlay` draws Inspect's
+    // toolbar and "Where in frame?" over the image rectangle and returns true while the pointer is on that chrome (the
+    // canvas is then not hovered, so a click on a toolbar button is not also a pick).
     void drawInspectCanvas(app::Engine& engine, ImGuiID node, const std::function<bool(const CanvasRect&)>& overlay,
                            const char* windowName = "Viewport###inspect.canvas");
     // Binds this panel's menu items, declared in ui/shell/command_table.cpp, to what they do and when they can.
@@ -302,10 +300,14 @@ public:
     void drawMenuExtension(std::string_view menu, int section);
     // Shows a legacy panel by its window id ("Edit") and the Advanced workspace it lives in (a status item's click).
     void revealPanel(std::string_view panelId);
+    // Advanced > Modulation > Routes, opened on the route from `source` to `target` (a row's route badge in Inspect). Either
+    // may be empty: with no target the Routes tab simply opens at the top.
+    void showRoute(const std::string& source, const std::string& target);
     // Opens the Help panel on a topic (and the Advanced workspace, where it lives).
     void openHelpTopic(const std::string& topic);
     // Set by the host: show the Advanced workspace (a legacy panel or the Help panel was asked for).
     std::function<void()> onRevealAdvanced;
+    bool routesTabWanted_ = false; // showRoute: the Modulation panel's Routes tab, once
     // C1, the one-writer guard: set each frame by the host while an agent task holds the writer. The panels that edit
     // the project are drawn disabled (a visual state on top of the real gate in the edit system and the Session
     // client), and the transport, the performance and analysis views, Help, Settings and the assistant panels stay

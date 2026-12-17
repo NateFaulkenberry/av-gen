@@ -109,7 +109,6 @@ struct FlowFailure {
 inline constexpr const char* kWorkspaceOverview = "overview";
 inline constexpr const char* kWorkspaceCreate = "create";
 inline constexpr const char* kWorkspaceInspect = "inspect";
-inline constexpr const char* kWorkspaceEdit = "edit";
 inline constexpr const char* kWorkspaceRender = "render";
 inline constexpr const char* kWorkspaceAdvanced = "advanced";
 

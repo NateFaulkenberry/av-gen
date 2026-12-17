@@ -94,10 +94,10 @@ public:
     std::function<void(const std::array<double, 3>& world, const std::string& node)> frameScene;
     std::function<bool()> hideMarks;
     std::function<void(const std::string& node)> revealNode;
-    // E-13: a change row's Edit button. `nodeIndex` is a node's place in the scene document's node list (the pointer
-    // table works in indexes); `openInEdit` opens Edit on the editor the table names.
+    // E-13: a change row's Open button. `nodeIndex` is a node's place in the scene document's node list (the pointer
+    // table works in indexes); `openInInspect` opens Inspect on the editor the table names.
     std::function<std::optional<std::size_t>(const std::string& node)> nodeIndex;
-    std::function<void(const edit::EditorTarget& target)> openInEdit;
+    std::function<void(const edit::EditorTarget& target)> openInInspect;
     // C0.3: the Claude accounts (C0.1's model), for the limit banner's "Switch to <label> and resume" and the labels.
     std::function<std::vector<AccountChoice>()> accounts;
     std::function<bool(const std::string& id)> chooseAccount; // makes it the active account; true when it is now

@@ -1,4 +1,4 @@
-#include "ui/workspace/edit_workspace.hpp"
+#include "ui/workspace/inspect_editor.hpp"
 
 #include "core/log.hpp"
 #include "ui/inspect/selection_logic.hpp"
@@ -28,12 +28,6 @@ using nlohmann::json;
 
 namespace {
 
-constexpr const char* kOutlineWindow = "Outline###edit.outline";
-constexpr const char* kInspectorWindow = "Inspector###edit.inspector";
-constexpr const char* kTransportWindow = "Transport###edit.transport";
-constexpr const char* kTabWindows[] = {"Timeline###edit.timeline", "Modulation###edit.modulation", "Audio###edit.audio",
-                                       "History###edit.history", "Problems###edit.problems"};
-
 void muted(std::string_view text, bool wrap = false) {
     ImGui::PushStyleColor(ImGuiCol_Text, palette().textMuted);
     if (wrap) {
@@ -46,43 +40,20 @@ void muted(std::string_view text, bool wrap = false) {
     ImGui::PopStyleColor();
 }
 
-bool beginRegion(const char* name, bool* visible, ImGuiDockNodeFlags extra = 0) {
-    ImGuiWindowClass cls;
-    cls.DockNodeFlagsOverrideSet = ImGuiDockNodeFlags_NoWindowMenuButton | extra;
-    ImGui::SetNextWindowClass(&cls);
-    const bool open = ImGui::Begin(name, nullptr, ImGuiWindowFlags_NoCollapse);
-    if (visible != nullptr) {
-        *visible = open && !ImGui::IsWindowCollapsed();
-    }
-    return open;
-}
-
 } // namespace
 
-const char* editTabName(EditTab tab) {
-    switch (tab) {
-    case EditTab::Timeline: return "Timeline";
-    case EditTab::Modulation: return "Modulation";
-    case EditTab::Audio: return "Audio";
-    case EditTab::History: return "History";
-    case EditTab::Problems: return "Problems";
-    }
-    return "";
-}
+InspectEditor::InspectEditor(session::SessionClient& client, studio::StudioStore& store, inspect::InspectWorkspace& inspect)
+    : client_(&client), store_(&store), inspect_(&inspect), reader_(client), gesture_(client),
+      search_(inspect.model().cache(), 100), typed_(inspect.model().cache()), documentEditor_(client) {}
 
-EditWorkspace::EditWorkspace(session::SessionClient& client, studio::StudioStore& store, inspect::InspectWorkspace& inspect)
-    : client_(&client), store_(&store), inspect_(&inspect), transport_(client, store), reader_(client), gesture_(client),
-      search_(inspect.model().cache(), 100), typed_(inspect.model().cache()),
-      modulation_(client, store, inspect.model().cache()), documentEditor_(client) {}
+InspectEditor::~InspectEditor() = default;
 
-EditWorkspace::~EditWorkspace() = default;
-
-void EditWorkspace::showTimelineList(const std::string& name) {
+void InspectEditor::showTimelineList(const std::string& name) {
     ensureTabs();
     timeline_->showList(name);
 }
 
-void EditWorkspace::ensureTabs() {
+void InspectEditor::ensureTabs() {
     if (audio_ != nullptr) {
         return;
     }
@@ -102,6 +73,10 @@ void EditWorkspace::ensureTabs() {
             host.openAdvanced();
         }
     };
+    env.stemMeter = [this](const std::string& key, double gainDb) { return inspect_->stemMeter(key, gainDb); };
+    env.selectStem = [this](const std::string& key) {
+        store_->inspect(studio::InspectedSubject{studio::InspectedSubject::Kind::Stem, {}, key, {}});
+    };
     env.focusedRow = [this] { return drawnRows_.empty() ? std::string{} : drawnRows_.front(); };
     env.recut = [this] {
         if (host.recutDirector) {
@@ -118,7 +93,7 @@ void EditWorkspace::ensureTabs() {
 
 // ---- per frame -----------------------------------------------------------------------------------------------------
 
-void EditWorkspace::update(std::chrono::steady_clock::time_point now) {
+void InspectEditor::update(std::chrono::steady_clock::time_point now) {
     now_ = now;
     if (store_->workspace.generation != generation_) {
         // Another project: nothing from the last one is shown (a value from it would be wrong and plausible).
@@ -134,13 +109,13 @@ void EditWorkspace::update(std::chrono::steady_clock::time_point now) {
         problems_.reset();
         focusPath_.clear();
         searchedFor_.clear();
-        modulation_.reset();
+        routeSourceOf_.clear();
         routesFrom_ = nullptr;
         routesKey_.reset();
         warningsFrom_ = nullptr;
         history_ = {};
         historyRevision_ = ~std::uint64_t{0};
-        transport_.reset();
+        inspect_->resetTransport();
         goToNote_.clear();
         rowNote_.clear();
         effectsParsed_.reset();
@@ -154,11 +129,11 @@ void EditWorkspace::update(std::chrono::steady_clock::time_point now) {
     }
 }
 
-edit::CheckedAt EditWorkspace::checkedAt() const {
+edit::CheckedAt InspectEditor::checkedAt() const {
     return {store_->session.generation, store_->session.revisions.project};
 }
 
-edit::PointerContext EditWorkspace::pointerContext() const {
+edit::PointerContext InspectEditor::pointerContext() const {
     edit::PointerContext c;
     c.nodeName = [this](std::size_t i) -> std::optional<std::string> {
         const auto& nodes = inspect_->model().summary().nodes;
@@ -177,96 +152,41 @@ edit::PointerContext EditWorkspace::pointerContext() const {
     return c;
 }
 
-// ---- layout --------------------------------------------------------------------------------------------------------
+// ---- the frame ---------------------------------------------------------------------------------------------------
 
-void EditWorkspace::buildLayout(ImGuiID dockspace) {
-    ImGui::DockBuilderRemoveNode(dockspace);
-    ImGui::DockBuilderAddNode(dockspace, ImGuiDockNodeFlags_DockSpace);
-    ImGui::DockBuilderSetNodeSize(dockspace, ImGui::GetMainViewport()->WorkSize);
-    ImGuiID centre = dockspace;
-    ImGuiID left = 0;
-    ImGuiID right = 0;
-    ImGuiID bottom = 0;
-    ImGuiID strip = 0;
-    ImGui::DockBuilderSplitNode(centre, ImGuiDir_Down, 0.27f, &bottom, &centre);
-    ImGui::DockBuilderSplitNode(centre, ImGuiDir_Left, 0.19f, &left, &centre);
-    ImGui::DockBuilderSplitNode(centre, ImGuiDir_Right, 0.30f, &right, &centre);
-    ImGui::DockBuilderSplitNode(centre, ImGuiDir_Down, 0.07f, &strip, &centre);
-    ImGui::DockBuilderDockWindow(kOutlineWindow, left);
-    ImGui::DockBuilderDockWindow(kInspectorWindow, right);
-    ImGui::DockBuilderDockWindow("Viewport###edit.canvas", centre);
-    ImGui::DockBuilderDockWindow(kTransportWindow, strip);
-    for (const char* name : kTabWindows) {
-        ImGui::DockBuilderDockWindow(name, bottom);
-    }
-    ImGui::DockBuilderFinish(dockspace);
-}
-
-void EditWorkspace::draw(ImGuiID dockspace, bool rebuildLayout) {
-    const ImGuiDockNode* node = ImGui::DockBuilderGetNode(dockspace);
-    if (rebuildLayout || node == nullptr || (node->IsLeafNode() && node->Windows.Size == 0)) {
-        buildLayout(dockspace);
-    }
-    store_->syncSelection();
-    inspect_->syncOutlineSelection();
+void InspectEditor::beginFrame() {
     drawnRows_.clear();
     extraPolls_.clear();
-    inspect::Visible v;
+}
 
-    // The canvas first, so the world is submitted whatever a panel does afterwards. The gizmo is the world editor's: Edit
-    // is the workspace where it is not read-only.
-    if (host.drawCanvas) {
-        host.drawCanvas([this](const CanvasRect& image) {
-            inspect_->hostedInEdit = true;
-            const bool over = inspect_->drawViewportOverlay(image);
-            inspect_->hostedInEdit = false;
-            return over;
-        });
-    }
-    bool shown = false;
-    if (beginRegion(kOutlineWindow, &shown)) {
-        v.outline = shown;
-        if (shown) {
-            inspect_->drawOutlinePanel();
-        }
-    }
-    ImGui::End();
-    if (const auto wanted = inspect_->takeBottomWanted(); wanted && *wanted == inspect::InspectWorkspace::Bottom::Stems) {
-        tabWanted_ = EditTab::Audio; // "Audio stems" in the outline
-    }
-    if (beginRegion(kInspectorWindow, &shown)) {
-        v.inspector = shown;
-        if (shown) {
-            drawInspector();
-        }
-    }
-    ImGui::End();
-    if (beginRegion(kTransportWindow, &shown, ImGuiDockNodeFlags_NoTabBar | ImGuiDockNodeFlags_NoResize)) {
-        drawTransport();
-    }
-    ImGui::End();
-    for (std::size_t i = 0; i < std::size(kTabWindows); ++i) {
-        const EditTab tab = static_cast<EditTab>(i);
-        if (tabWanted_ && *tabWanted_ == tab) {
-            ImGui::SetNextWindowFocus();
-        }
-        if (beginRegion(kTabWindows[i], &shown) && shown) {
-            tab_ = tab;
-            drawBottomTab(tab);
-        }
-        ImGui::End();
-    }
-    tabWanted_.reset();
-    inspect_->noteVisible(v);
+void InspectEditor::endFrame() {
     // The rows drawn this frame are the only ones read; none drawn, none read.
     std::vector<std::string> polled = drawnRows_;
     polled.insert(polled.end(), extraPolls_.begin(), extraPolls_.end());
     reader_.update(now_, polled);
 }
 
+void InspectEditor::drawStems() {
+    if (!store_->session.projectOpen()) {
+        kit::emptyState(kit::icon::kEdit, "No project", "Open a project to see its stems.");
+        return;
+    }
+    ensureTabs();
+    audio_->draw(now_);
+}
+
+void InspectEditor::drawTimeline() {
+    if (!store_->session.projectOpen()) {
+        kit::emptyState(kit::icon::kEdit, "No project", "Open a project to edit it.");
+        return;
+    }
+    ensureTabs();
+    timeline_->draw(now_, host.transport ? host.transport().duration : 0.0);
+}
+
 // ---- the inspector host ----------------------------------------------------------------------------------------------
 
-void EditWorkspace::readRoutes() {
+void InspectEditor::readRoutes() {
     const session::ReadCache::Read r = inspect_->model().cache().read(tool::modulation_list, json::object(), session::Refetch::OnProject);
     const session::RevisionKey key = inspect_->model().cache().key();
     if (r.value == nullptr || (r.value == routesFrom_ && (!r.fresh || routesKey_ == key))) {
@@ -275,17 +195,22 @@ void EditWorkspace::readRoutes() {
     routesFrom_ = r.value;
     routesKey_ = r.fresh ? std::optional<session::RevisionKey>(key) : std::nullopt;
     std::map<std::string, int, std::less<>> counts;
+    routeSourceOf_.clear();
     if (const auto it = r.value->find("routes"); it != r.value->end() && it->is_array()) {
         for (const json& route : *it) {
             if (route.contains("target") && route.at("target").is_string()) {
-                ++counts[route.at("target").get<std::string>()];
+                const std::string target = route.at("target").get<std::string>();
+                ++counts[target];
+                if (route.contains("source") && route.at("source").is_string()) {
+                    routeSourceOf_.emplace(target, route.at("source").get<std::string>());
+                }
             }
         }
     }
     reader_.setRoutes(std::move(counts));
 }
 
-void EditWorkspace::applyRowAction(kit::RowAction action, const std::string& path) {
+void InspectEditor::applyRowAction(kit::RowAction action, const std::string& path) {
     switch (action) {
     case kit::RowAction::CopyPath:
         if (host.copy) {
@@ -298,8 +223,11 @@ void EditWorkspace::applyRowAction(kit::RowAction action, const std::string& pat
         }
         break;
     case kit::RowAction::ShowInModulation:
-        modulation_.focus(path);
-        tabWanted_ = EditTab::Modulation;
+        // The routes are edited in Advanced's Modulation panel: it opens on the first route into this value.
+        if (host.openModulation) {
+            const auto it = routeSourceOf_.find(path);
+            host.openModulation(it != routeSourceOf_.end() ? it->second : std::string{}, path);
+        }
         break;
     case kit::RowAction::AddKey: {
         const double at = host.transport ? host.transport().position : 0.0;
@@ -312,49 +240,13 @@ void EditWorkspace::applyRowAction(kit::RowAction action, const std::string& pat
     }
 }
 
-// ---- the transport strip ---------------------------------------------------------------------------------------------
+// ---- seeks (the Timeline tab's) ----------------------------------------------------------------------------------
 
-void EditWorkspace::seek(double seconds) { transport_.seek(seconds); }
-
-void EditWorkspace::drawTransport() {
-    transport_.draw({host.transport, host.play, host.pause, host.stop, host.setLoop, host.setRate, host.setVolume});
+void InspectEditor::seek(double seconds) {
+    inspect_->seek(seconds); // the transport strip under the viewport sends it
 }
 
-// ---- the bottom tabs -------------------------------------------------------------------------------------------------
-
-void EditWorkspace::drawNotYet(const char* what, const char* where) {
-    kit::emptyState(kit::icon::kEdit, what, where);
-    if (host.openAdvanced) {
-        ImGui::SetCursorPosX(std::max(0.0f, (ImGui::GetContentRegionAvail().x - 150.0f) * 0.5f));
-        if (ImGui::Button("Open Advanced", ImVec2(150.0f, 0.0f))) {
-            host.openAdvanced();
-        }
-    }
-}
-
-void EditWorkspace::drawBottomTab(EditTab tab) {
-    if (!store_->session.projectOpen()) {
-        kit::emptyState(kit::icon::kEdit, "No project", "Open a project to edit it.");
-        return;
-    }
-    switch (tab) {
-    case EditTab::Timeline:
-        ensureTabs();
-        timeline_->draw(now_, host.transport ? host.transport().duration : 0.0);
-        break;
-    case EditTab::Modulation:
-        modulation_.draw(now_);
-        break;
-    case EditTab::Audio:
-        ensureTabs();
-        audio_->draw(now_);
-        break;
-    case EditTab::History: drawHistory(); break;
-    case EditTab::Problems: drawProblems(); break;
-    }
-}
-
-void EditWorkspace::refreshHistory() {
+void InspectEditor::refreshHistory() {
     if (edits == nullptr) {
         return;
     }
@@ -367,7 +259,7 @@ void EditWorkspace::refreshHistory() {
     history_ = edit::buildHistoryView(edits->history(), saved);
 }
 
-void EditWorkspace::drawHistory() {
+void InspectEditor::drawHistory() {
     if (edits == nullptr) {
         muted("No edit history in this session.");
         return;
@@ -423,7 +315,7 @@ void EditWorkspace::drawHistory() {
     ImGui::EndChild();
 }
 
-void EditWorkspace::readOpenedWarnings() {
+void InspectEditor::readOpenedWarnings() {
     const session::ReadCache::Read r = inspect_->model().cache().read(tool::project_get_state, json::object(), session::Refetch::OnOpen);
     if (r.value == nullptr || (r.value == warningsFrom_ && warningsGeneration_ == store_->session.generation)) {
         return;
@@ -441,7 +333,7 @@ void EditWorkspace::readOpenedWarnings() {
     problems_.setOpened(warnings);
 }
 
-bool EditWorkspace::validate() {
+bool InspectEditor::validate() {
     if (!store_->availability.gate(tool::project_validate).enabled() || (validateCall_.valid() && validateCall_.pending())) {
         return false;
     }
@@ -456,9 +348,9 @@ bool EditWorkspace::validate() {
     return true;
 }
 
-void EditWorkspace::goTo(const edit::Problem& problem) { goToNote_ = open(problem.target); }
+void InspectEditor::goTo(const edit::Problem& problem) { goToNote_ = open(problem.target); }
 
-std::string EditWorkspace::open(const edit::EditorTarget& target) {
+std::string InspectEditor::open(const edit::EditorTarget& target) {
     const edit::GoToPlan plan = edit::planGoTo(target);
     switch (plan.kind) {
     case edit::GoToPlan::Kind::None: return plan.note;
@@ -472,10 +364,27 @@ std::string EditWorkspace::open(const edit::EditorTarget& target) {
     case edit::GoToPlan::Kind::SelectCamera: selectWorld(*store_, WorldSelection{WorldSelection::Kind::Camera, ""}); break;
     case edit::GoToPlan::Kind::FocusParameter: focusPath_ = plan.name; break;
     case edit::GoToPlan::Kind::ShowTab:
-        tabWanted_ = plan.tab == edit::Section::Modulation ? EditTab::Modulation
-                     : plan.tab == edit::Section::Timeline ? EditTab::Timeline
-                                                           : EditTab::Audio;
+        inspect_->showBottom(plan.tab == edit::Section::Timeline ? inspect::InspectWorkspace::Bottom::Timeline
+                                                                 : inspect::InspectWorkspace::Bottom::Stems);
         break;
+    case edit::GoToPlan::Kind::OpenModulation:
+        if (host.openModulation) {
+            std::string source;
+            std::string target;
+            // The pointer names a route by its index in the project's list; the panel finds it by what it connects.
+            if (!plan.name.empty() && routesFrom_ != nullptr) {
+                if (const auto it = routesFrom_->find("routes"); it != routesFrom_->end() && it->is_array()) {
+                    const std::size_t at = static_cast<std::size_t>(std::strtoull(plan.name.c_str(), nullptr, 10));
+                    if (at < it->size() && (*it)[at].is_object()) {
+                        source = (*it)[at].value("source", std::string{});
+                        target = (*it)[at].value("target", std::string{});
+                    }
+                }
+            }
+            host.openModulation(source, target);
+            return {};
+        }
+        return plan.note.empty() ? "Routes are edited in Advanced, in the Modulation panel." : plan.note;
     case edit::GoToPlan::Kind::OpenWorkspace:
         if (host.openWorkspace) {
             host.openWorkspace(plan.workspace);
@@ -486,7 +395,7 @@ std::string EditWorkspace::open(const edit::EditorTarget& target) {
     return {};
 }
 
-void EditWorkspace::drawProblems() {
+void InspectEditor::drawProblems() {
     readOpenedWarnings();
     const edit::CheckedAt at = checkedAt();
     const session::Gate gate = store_->availability.gate(tool::project_validate);

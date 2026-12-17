@@ -412,11 +412,11 @@ TEST_CASE("Save As goes into a new project folder", "[studio][flows]") {
 
 TEST_CASE("Landing rules", "[studio][flows]") {
     CHECK(landingWorkspace({.created = true}) == "create");
-    CHECK(landingWorkspace({.created = true, .manualOnly = true}) == "edit");
+    CHECK(landingWorkspace({.created = true, .manualOnly = true}) == "inspect");
     CHECK(landingWorkspace({}) == "overview");
     CHECK(landingWorkspace({.lastWorkspace = "inspect"}) == "inspect");
     CHECK(landingWorkspace({.manualOnly = true, .lastWorkspace = "create"}) == "overview");
-    CHECK(landingWorkspace({.lastWorkspace = "edit", .returningFrom = "render"}) == "render");
+    CHECK(landingWorkspace({.lastWorkspace = "inspect", .returningFrom = "render"}) == "render");
 }
 
 // ---- the runner over a port ----

@@ -56,8 +56,8 @@ TEST_CASE("Leaving Perform lands back on Show setup when that is where the perso
     ctx.event = sh::LandingEvent::ReturnedFromPerform;
     ctx.leftForPerform = sh::WorkspaceId::Setup;
     CHECK(sh::defaultLanding(ctx) == sh::WorkspaceId::Setup);
-    ctx.leftForPerform = sh::WorkspaceId::Edit;
-    CHECK(sh::defaultLanding(ctx) == sh::WorkspaceId::Edit);
+    ctx.leftForPerform = sh::WorkspaceId::Inspect;
+    CHECK(sh::defaultLanding(ctx) == sh::WorkspaceId::Inspect);
     ctx.leftForPerform.reset();
     CHECK(sh::defaultLanding(ctx) == sh::WorkspaceId::Overview);
 }

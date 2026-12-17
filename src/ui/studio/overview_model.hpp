@@ -17,7 +17,7 @@
 namespace avgen::ui::studio {
 
 struct OverviewAction {
-    std::string id;    // "describe", "inspect", "edit", "render", "perform", "save", "check", "import"
+    std::string id;    // "describe", "inspect", "render", "perform", "save", "check", "import"
     std::string label;
     bool enabled = true;
     std::string reason; // why not, when disabled

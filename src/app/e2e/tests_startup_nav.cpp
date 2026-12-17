@@ -239,13 +239,13 @@ void addNavTests(std::vector<TestDef>& out) {
         t.screen("Go to palette").component("Go to...").tag("smoke");
         t.expect("Cmd+K then Escape: the palette closes and the workspace is unchanged");
         t.step("project", needProject, 20.0);
-        t.step("start in Edit", [](Driver& d) { return goToWorkspace(d, "Edit", "edit"); });
+        t.step("start in Inspect", [](Driver& d) { return goToWorkspace(d, "Inspect", "inspect"); });
         t.click("Go to... button", in(kProjectBar, "Go to..."));
         t.waitFor("the palette is open", [](Driver& d) { return !d.openPopups().empty(); }, "the palette", 2.0);
         t.key("Escape", "Escape");
         t.waitFor("closed", [](Driver& d) { return d.openPopups().empty(); }, "the palette to close", 2.0);
-        t.check("still in Edit", [](Driver& d) -> std::optional<std::string> {
-            if (d.workspace() != "edit") {
+        t.check("still in Inspect", [](Driver& d) -> std::optional<std::string> {
+            if (d.workspace() != "inspect") {
                 return "the workspace changed to " + d.workspace();
             }
             return std::nullopt;

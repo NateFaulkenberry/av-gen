@@ -31,7 +31,7 @@ std::vector<std::string> surfaceOf(Workspace workspace, Section section) {
         }
         return out;
     }
-    if (workspace != Workspace::Edit) {
+    if (workspace != Workspace::Inspect) {
         return {};
     }
     switch (section) {
@@ -49,7 +49,6 @@ std::vector<std::string> surfaceOf(Workspace workspace, Section section) {
         return out;
     }
     case Section::Effects: return in("scene", effectsPointers()) ; // the project's block is the same list
-    case Section::Modulation: return {"project:/routes"};
     case Section::Timeline: return {"project:/timeline", "project:/sequence"};
     case Section::Audio: return {"project:/assets/audio", "project:/assets/stems", "project:/assets/audioClips"};
     default: return {};
@@ -66,7 +65,7 @@ bool prefixOf(std::string_view prefix, std::string_view pointer) {
 
 Landing landingFor(const EditorTarget& target, std::string_view document, std::string_view pointer) {
     Landing out;
-    if (!target.known || (target.workspace != Workspace::Edit && target.workspace != Workspace::Render)) {
+    if (!target.known || (target.workspace != Workspace::Inspect && target.workspace != Workspace::Render)) {
         return out;
     }
     std::vector<std::string> surface = surfaceOf(target.workspace, target.section);

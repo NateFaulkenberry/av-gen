@@ -311,8 +311,8 @@ std::string usageText() {
            "                      no network, real tools\n"
            "  --ui-script <arms>  drive the editor with a repeatable interaction: comma-separated from\n"
            "                      hover,sliders,panels,select,scrub,camera,tabs,edit,strip,gizmo,box,\n"
-           "                      star,click,drag,gesture (Edit: property-row drags, one history entry\n"
-           "                      each; --workspace edit; writes the project, so not in all)\n"
+           "                      star,click,drag,gesture (Inspect: property-row drags, one history entry\n"
+           "                      each; --workspace inspect; writes the project, so not in all)\n"
            "                      -- or idle, or all. The acceptance demos, never in all: c2demo\n"
            "                      (the C2 multi-agent demo on --project, in Create) and journey (J1\n"
            "                      from Home); each logs one PASS/FAIL/SKIP line per step, captures\n"
@@ -395,7 +395,7 @@ std::string usageText() {
            "                      the settings file remembers\n"
            "  --capture-ui <f>    write the editor, ImGui and all, as a PNG\n"
            "  --capture-ui-frame <n>  which frame to grab (default 90)\n"
-           "  --workspace <name>        land in this workspace: overview, create, inspect, edit,\n"
+           "  --workspace <name>        land in this workspace: overview, create, inspect,\n"
            "                            render, advanced (works without a project) or perform (goes through the\n"
            "                            Go-live gate; with a blocker it opens the sheet in the workspace you were in)\n"
            "  --capture-ui-panel <a,b>  open and raise these panels first, so a closed or\n"
@@ -404,15 +404,16 @@ std::string usageText() {
            "                      rendering, claude, claude-agents, advanced), account-menu, view-menu, menu:<name>,\n"
            "                      notifications, palette, new-project, new-project-settings (the sheet, then\n"
            "                      Settings opened from it), save-as, sign-in:<label>,\n"
-           "                      edit-demo:<tab>[:<n>[:<word>]] (n real drags in Edit, two if absent,\n"
+           "                      inspect-drag:<tab>[:<n>[:<word>]] (n real drags in Inspect, two if absent,\n"
            "                      the mouse-down time logged; <word> drags the Environment row\n"
            "                      whose path holds it, e.g. fog, instead of a node's first row; then that bottom tab:\n"
-           "                      timeline, modulation, audio, history, problems),\n"
-           "                      edit-tab:<tab> (that bottom tab, no drags), edit-view:film (the\n"
+           "                      assets, stems, problems, history, timeline),\n"
+           "                      inspect-tab:<tab> (that bottom tab, no drags), inspect-view:film (the\n"
            "                      film camera in the viewport),\n"
-           "                      edit-timeline:<list> (shots, markers or keys),\n"
-           "                      edit-select:<node|light|environment|camera>[:<name>] (a real\n"
-           "                      selection in Edit's inspector)\n"
+           "                      inspect-timeline:<list> (shots, markers or keys),\n"
+           "                      inspect-select:<node|light|environment|camera>[:<name>] (a real\n"
+           "                      selection in Inspect's inspector), inspect-problems (Validate, then Problems),\n"
+           "                      inspect-layer:<feature>:<on|off> (a Layers switch, e.g. clouds:off)\n"
            "  --capture-ui-stay   keep running after the capture instead of quitting\n"
            "  --open-sequence <a;b;...>  open these in turn, every --open-every <n> frames (60):\n"
            "                      lab:<key>, example:<menu name> or a path; logs process memory\n"
@@ -973,7 +974,7 @@ Result<AppOptions> parseArgsImpl(int argc, char** argv) {
             if (!v) return std::unexpected(v.error());
             const ui::shell::WorkspaceDef* w = ui::shell::findWorkspace(*v);
             if (w == nullptr || w->kind == ui::shell::WorkspaceKind::State) {
-                return fail("--workspace: '{}' is not a workspace (overview, create, inspect, edit, render, advanced, "
+                return fail("--workspace: '{}' is not a workspace (overview, create, inspect, render, advanced, "
                             "perform)",
                             *v);
             }
@@ -1512,7 +1513,7 @@ Application::~Application() {
     performerPort_.reset();
     performController_.reset();
     render_.reset();  // ADR-2398: likewise
-    edit_.reset();    // ADR-2410: it holds the inspect workspace and calls through the operator's client
+    edit_.reset();    // it holds the inspect workspace and calls through the operator's client
     draft_.reset();   // 114 D2: it calls through the operator's client
     inspect_.reset(); // ADR-2365: it calls through the operator's client
     create_.reset();
@@ -1761,7 +1762,7 @@ void Application::initStudioShell() {
                        : ui::session::Gate{ui::session::GateState::Disabled, "There is no director's cut to discard", {}};
         });
     commands_.rebind(
-        "file.auto_director_settings", [this] { openInEdit(ui::edit::editorFor("project", "/autoDirector")); },
+        "file.auto_director_settings", [this] { openInInspect(ui::edit::editorFor("project", "/autoDirector")); },
         [this] {
             return edit_ != nullptr ? ui::session::Gate::ok()
                                     : ui::session::Gate{ui::session::GateState::Hidden, "no editor", {}};
@@ -1833,7 +1834,7 @@ void Application::initStudioShell() {
     create_->sceneAt = [this](double u, double v) { return sceneHitAt(u, v); };
     create_->sceneProject = [this](const std::array<double, 3>& w) { return sceneProject(w); };
     create_->frameScene = [this](const std::array<double, 3>& w, const std::string& node) { frameScenePlace(w, node); };
-    create_->openInEdit = [this](const ui::edit::EditorTarget& target) { openInEdit(target); };
+    create_->openInInspect = [this](const ui::edit::EditorTarget& target) { openInInspect(target); };
     create_->revealNode = [this](const std::string& node) {
         if (inspect_ != nullptr) {
             inspect_->revealNode(node); // selects through the store, then switches to Inspect
@@ -1887,7 +1888,7 @@ void Application::initStudioShell() {
     create_->registerCommands();
     initInspectWorkspace();
     initRenderWorkspace();
-    initEditWorkspace();
+    initInspectEditor();
     initPerformWorkspace();
     initShowSetup();
     commands_.rebind(ui::shell::cmd::kGoTo, [this] { shell_.openPalette(); });
@@ -1917,10 +1918,6 @@ void Application::initStudioShell() {
 
 // ---- the Inspect workspace (ADR-2365..2368; plan section 5.3, A3) --------------------------------------------------
 
-bool Application::inspectReadOnly() const {
-    return store_ != nullptr && store_->workspace.current == ui::shell::WorkspaceId::Inspect;
-}
-
 void Application::initInspectWorkspace() {
     if (operatorClient_ == nullptr || store_ == nullptr || panel_ == nullptr) {
         return;
@@ -1928,7 +1925,6 @@ void Application::initInspectWorkspace() {
     inspect_ = std::make_unique<ui::inspect::InspectWorkspace>(*operatorClient_, *store_);
     initDraftControls();
     ui::inspect::InspectHost& h = inspect_->host;
-    h.openInEdit = [this](const ui::edit::EditorTarget& target) { openInEdit(target); };
     h.drawCanvas = [this](ImGuiID node, const std::function<bool(const ui::CanvasRect&)>& overlay) {
         panel_->cmdDragLooks = true; // ADR-2898: in Inspect, Cmd + left-drag is the camera's, not the editor's box
         panel_->drawInspectCanvas(*engine_, node, overlay);
@@ -1958,6 +1954,7 @@ void Application::initInspectWorkspace() {
         }
     };
     h.cleanView = [this]() -> bool* { return panel_ != nullptr ? &panel_->editor.cleanView : nullptr; };
+    h.gizmoMode = [this]() -> ui::GizmoMode* { return panel_ != nullptr ? &panel_->editor.gizmoMode : nullptr; };
     h.transportPlaying = [this] { return engine_ != nullptr && engine_->isPlaying(); };
     h.frame = [this](bool all) {
         if (all) {
@@ -2443,9 +2440,9 @@ void Application::serviceRenderCapture() {
     }
 }
 
-// ---- the Edit workspace (ADR-2410; plan Phase E, E-2) ----------------------------------------------------------------
+// ---- the inspector's editing half (ADR-2410, folded into Inspect) ----------------------------------------------------------------
 
-// The `gesture` arm: three drags through the Edit workspace, each checked for exactly one history entry.
+// The `gesture` arm: three drags through the Inspect workspace, each checked for exactly one history entry.
 void Application::bindGestureArm() {
     uiScript_.setGestureStep([this] {
         if (editDemoDrag_ >= 3) {
@@ -2690,8 +2687,7 @@ void Application::stepGoLiveSweep() {
 }
 
 bool Application::viewportKeepsFilm() const {
-    return store_ != nullptr && (store_->workspace.current == ui::shell::WorkspaceId::Inspect ||
-                                 store_->workspace.current == ui::shell::WorkspaceId::Edit);
+    return store_ != nullptr && store_->workspace.current == ui::shell::WorkspaceId::Inspect;
 }
 
 // G-9: deleting a cut is the one camera action Resume cannot undo, so it asks first (it did in the Auto-director panel).
@@ -2717,17 +2713,16 @@ void Application::drawCameraModals() {
     }
 }
 
-void Application::initEditWorkspace() {
+// The editing half of Inspect (its inspector rows, Problems, History, Timeline and the Stems tab's controls), on the
+// operator's client. Inspect draws its windows; this supplies what they call.
+void Application::initInspectEditor() {
     if (operatorClient_ == nullptr || store_ == nullptr || panel_ == nullptr || inspect_ == nullptr) {
         return;
     }
-    edit_ = std::make_unique<ui::workspace::EditWorkspace>(*operatorClient_, *store_, *inspect_);
+    edit_ = std::make_unique<ui::workspace::InspectEditor>(*operatorClient_, *store_, *inspect_);
     edit_->edits = &edits_;
+    inspect_->editor = edit_.get();
     ui::workspace::EditHost& h = edit_->host;
-    h.drawCanvas = [this](const std::function<bool(const ui::CanvasRect&)>& overlay) {
-        panel_->cmdDragLooks = false;
-        panel_->drawInspectCanvas(*engine_, 0, overlay, "Viewport###edit.canvas");
-    };
     h.transport = [this] {
         const TransportSnapshot s = engine_->transport().snapshot();
         ui::edit::TransportFacts f;
@@ -2759,6 +2754,10 @@ void Application::initEditWorkspace() {
     h.midiAvailable = [] { return true; };
     h.jumpTo = [this](std::size_t depth) { return edits_.jumpTo(depth, *engine_); };
     h.openAdvanced = [this] { (void)store_->setWorkspace(ui::shell::WorkspaceId::Advanced); };
+    // A row's route badge: Advanced > Modulation > Routes, on that route.
+    h.openModulation = [this](const std::string& source, const std::string& target) {
+        panel_->showRoute(source, target);
+    };
     // G-9: Re-cut is Camera > Enable Auto-director, with the same gate.
     h.recutDirector = [this] {
         if (panel_->onDirectCamera) {
@@ -2776,32 +2775,31 @@ void Application::initEditWorkspace() {
         using Id = ui::shell::WorkspaceId;
         (void)store_->setWorkspace(w == ui::edit::Workspace::Render ? Id::Render
                                    : w == ui::edit::Workspace::Inspect ? Id::Inspect
-                                   : w == ui::edit::Workspace::Edit ? Id::Edit
-                                                                    : Id::Advanced);
+                                                                       : Id::Advanced);
     };
 }
 
-// E-13: Inspect's Edit button and Create's change rows open Edit on one selection and one section. The Edit workspace
-// does what the pointer table says; Studio then shows it.
-void Application::openInEdit(const ui::edit::EditorTarget& target) {
+// Create's change rows and the Camera menu open Inspect on one selection and one section. The editor does what the
+// pointer table says; Studio then shows Inspect (or the other workspace the table names).
+void Application::openInInspect(const ui::edit::EditorTarget& target) {
     if (edit_ == nullptr || store_ == nullptr) {
         return;
     }
     const std::string note = edit_->open(target);
-    if (note.empty() && target.workspace == ui::edit::Workspace::Edit) {
-        (void)store_->setWorkspace(ui::shell::WorkspaceId::Edit);
+    if (note.empty() && target.workspace == ui::edit::Workspace::Inspect) {
+        (void)store_->setWorkspace(ui::shell::WorkspaceId::Inspect);
     } else if (!note.empty()) {
-        log::info("edit: {}", note);
+        log::info("inspect: {}", note);
     }
 }
 
-// One drag per stage through the Edit workspace's own row gesture: press, six drag frames, release. The history gains
+// One drag per stage through the inspector's own row gesture: press, six drag frames, release. The history gains
 // exactly one entry per drag, which is what the plan's acceptance step checks (E-1). Returns true while more is to do.
 bool Application::stepEditGestures(int drags, std::string& say) {
     if (editDemoDrag_ >= drags) {
         return false;
     }
-    if (edit_ == nullptr || !store_->session.projectOpen() || store_->workspace.current != ui::shell::WorkspaceId::Edit ||
+    if (edit_ == nullptr || !store_->session.projectOpen() || store_->workspace.current != ui::shell::WorkspaceId::Inspect ||
         shellFrames_ < 60 || shellFrames_ < editDemoAt_ + 3) {
         return editDemoDrag_ < drags;
     }
@@ -2901,7 +2899,7 @@ bool Application::stepEditGestures(int drags, std::string& say) {
             std::vector<double> sorted = editDemoPressMs_;
             std::sort(sorted.begin(), sorted.end());
             const auto at = [&](double q) { return sorted[static_cast<std::size_t>(q * static_cast<double>(sorted.size() - 1) + 0.5)]; };
-            log::info("edit-demo: mouse-down over {} gestures: p50 {:.3f} ms, p95 {:.3f} ms, max {:.3f} ms", sorted.size(), at(0.5),
+            log::info("inspect-drag: mouse-down over {} gestures: p50 {:.3f} ms, p95 {:.3f} ms, max {:.3f} ms", sorted.size(), at(0.5),
                       at(0.95), sorted.back());
         }
         return editDemoDrag_ < drags;
@@ -2909,33 +2907,37 @@ bool Application::stepEditGestures(int drags, std::string& say) {
     }
 }
 
-// --capture-ui-open edit-demo:<tab>: two real drags, then the named bottom tab (history, problems, timeline...).
+// A bottom tab by name ("assets", "stems", "problems", "history", "timeline"), or nothing for a name it does not know.
+static std::optional<ui::inspect::InspectWorkspace::Bottom> bottomTabNamed(const std::string& name) {
+    using B = ui::inspect::InspectWorkspace::Bottom;
+    if (name == "assets") return B::Assets;
+    if (name == "stems") return B::Stems;
+    if (name == "problems") return B::Problems;
+    if (name == "history") return B::History;
+    if (name == "timeline") return B::Timeline;
+    return std::nullopt;
+}
+
+// --capture-ui-open inspect-drag:<tab>: two real drags through the inspector's rows, then the named bottom tab.
 void Application::serviceEditCapture() {
     if (!options_.captureUi || options_.captureUiOpen.empty() || edit_ == nullptr) {
         return;
     }
     for (const std::string& what : options_.captureUiOpen) {
-        if (what.starts_with("edit-tab:") && shellFrames_ % 20 == 0 && shellFrames_ > 60) {
-            const std::string want = what.substr(9); // a tab by name, with no demo drags first (a project with no nodes)
-            for (const auto t : {ui::workspace::EditTab::Timeline, ui::workspace::EditTab::Modulation, ui::workspace::EditTab::Audio,
-                                 ui::workspace::EditTab::History, ui::workspace::EditTab::Problems}) {
-                std::string name = ui::workspace::editTabName(t);
-                for (char& c : name) {
-                    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                }
-                if (name == want && edit_->tab() != t) {
-                    edit_->showTab(t);
-                }
+        if (what.starts_with("inspect-tab:") && shellFrames_ % 20 == 0 && shellFrames_ > 60) {
+            // a tab by name, with no demo drags first (a project with no nodes)
+            if (const auto tab = bottomTabNamed(what.substr(12))) {
+                inspect_->showBottom(*tab);
             }
             continue;
         }
-        if (what.starts_with("edit-select:")) {
+        if (what.starts_with("inspect-select:")) {
             // ADR-2422: put a real selection in the inspector for the look capture. `node[:name]`, `light[:name]`,
             // `environment`, `camera`. Tried every 30 frames until the project's outline is known.
             if (!store_->session.projectOpen() || shellFrames_ < 60 || shellFrames_ % 30 != 0) {
                 continue;
             }
-            const std::string spec = what.substr(12);
+            const std::string spec = what.substr(15);
             const std::size_t colon = spec.find(':');
             const std::string kind = spec.substr(0, colon);
             const std::string name = colon == std::string::npos ? std::string{} : spec.substr(colon + 1);
@@ -2968,36 +2970,48 @@ void Application::serviceEditCapture() {
             }
             continue;
         }
-        if (what == "edit-view:film" && shellFrames_ == 90) {
+        if (what == "inspect-view:film" && shellFrames_ == 90) {
             viewportView_ = scene::ViewportView{scene::ViewportCamera::Film, scene::kNoCamera}; // what the project renders
             applyViewportView();
             continue;
         }
-        if (what.starts_with("edit-timeline:") && shellFrames_ % 20 == 0 && shellFrames_ > 120) {
-            edit_->showTimelineList(what.substr(14)); // shots, markers or keys
+        if (what.starts_with("inspect-timeline:") && shellFrames_ % 20 == 0 && shellFrames_ > 120) {
+            edit_->showTimelineList(what.substr(17)); // shots, markers or keys
             continue;
         }
-        if (what == "edit-problems") {
+        if (what.starts_with("inspect-layer:")) {
+            // The Layers panel: `inspect-layer:<feature>:off` hides it, `:on` shows it again, once, at frame 120.
+            if (draft_ != nullptr && store_->session.projectOpen() && shellFrames_ == 120) {
+                const std::string spec = what.substr(14);
+                const std::size_t colon = spec.rfind(':');
+                if (colon != std::string::npos) {
+                    draft_->model().setLayerHidden(spec.substr(0, colon), spec.substr(colon + 1) == "off");
+                    log::info("inspect-layer: {} {}", spec.substr(0, colon), spec.substr(colon + 1));
+                }
+            }
+            continue;
+        }
+        if (what == "inspect-problems") {
             // E-10: the Problems tab with a real Validate on the open project.
             if (store_->session.projectOpen() && shellFrames_ >= 90 && shellFrames_ % 30 == 0) {
                 if (!edit_->problems().validated()) {
                     (void)edit_->validate();
                 }
-                edit_->showTab(ui::workspace::EditTab::Problems);
+                inspect_->showBottom(ui::inspect::InspectWorkspace::Bottom::Problems);
             }
             continue;
         }
-        if (!what.starts_with("edit-demo:")) {
+        if (!what.starts_with("inspect-drag:")) {
             continue;
         }
-        // `edit-demo:<tab>[:<drags>]`: two drags unless a count is given (the mouse-down measurement asks for 25).
-        std::string tab = what.substr(10);
+        // `inspect-drag:<tab>[:<drags>]`: two drags unless a count is given (the mouse-down measurement asks for 25).
+        std::string tab = what.substr(13);
         int drags = 2;
         if (const std::size_t colon = tab.find(':'); colon != std::string::npos) {
             std::string rest = tab.substr(colon + 1);
             tab.resize(colon);
             if (const std::size_t second = rest.find(':'); second != std::string::npos) {
-                editDemoLook_ = rest.substr(second + 1); // `edit-demo:<tab>:<n>:<word>`: drag the Environment row holding <word>
+                editDemoLook_ = rest.substr(second + 1); // `inspect-drag:<tab>:<n>:<word>`: drag the Environment row holding <word>
                 rest.resize(second);
             }
             drags = std::max(1, std::atoi(rest.c_str()));
@@ -3005,18 +3019,11 @@ void Application::serviceEditCapture() {
         std::string say;
         const bool more = stepEditGestures(drags, say);
         if (!say.empty()) {
-            log::info("edit-demo: {}", say);
+            log::info("inspect-drag: {}", say);
         }
-        if (!more) {
-            for (const auto t : {ui::workspace::EditTab::Timeline, ui::workspace::EditTab::Modulation, ui::workspace::EditTab::Audio,
-                                 ui::workspace::EditTab::History, ui::workspace::EditTab::Problems}) {
-                std::string name = ui::workspace::editTabName(t);
-                for (char& c : name) {
-                    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                }
-                if (name == tab && edit_->tab() != t && shellFrames_ % 20 == 0) {
-                    edit_->showTab(t);
-                }
+        if (!more && shellFrames_ % 20 == 0) {
+            if (const auto bottom = bottomTabNamed(tab)) {
+                inspect_->showBottom(*bottom);
             }
         }
     }
@@ -3035,22 +3042,6 @@ void Application::serviceInspectCapture() {
         if (what.starts_with("palette:") && shellFrames_ == paletteFrame) {
             shell_.openPalette(what.substr(8));
             log::info("inspect-demo: Go to Anything opened with '{}'", what.substr(8));
-        } else if (what.starts_with("inspect-edit:")) {
-            // E-13: select a light in Inspect, then press its Edit button (the same call), so the capture lands in Edit.
-            if (!store_->session.projectOpen() || shellFrames_ < 60 || shellFrames_ % 30 != 0 ||
-                store_->workspace.current != ui::shell::WorkspaceId::Inspect) {
-                continue;
-            }
-            const std::string name = what.substr(13);
-            for (const auto& l : inspect_->model().lights()) {
-                if (!l.derived && (name.empty() || l.name == name)) {
-                    store_->select({ui::SelectionRef{ui::SelectionRef::Kind::Light, l.name}});
-                    if (shellFrames_ >= 150) {
-                        log::info("inspect-edit: Edit pressed for light '{}': {}", l.name, inspect_->pressEdit());
-                    }
-                    break;
-                }
-            }
         } else if (what == "inspect-bottom:stems" && store_->session.projectOpen() && shellFrames_ % 30 == 0) {
             inspect_->showBottom(ui::inspect::InspectWorkspace::Bottom::Stems);
         } else if (what.starts_with("draft-demo:")) {
@@ -3336,8 +3327,9 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
         host.accountMenu.opened = [this] { claudeAccounts_->checkAll(); };
     }
     host.menuExtension = [this](std::string_view menu, int section) { panel_->drawMenuExtension(menu, section); };
-    // ADR-2365: the world editor is read-only while Inspect is the workspace (no gizmo, no placement, no writing edit).
-    panel_->editor.readOnly = inspectReadOnly();
+    // The world editor writes in every workspace that shows it (Inspect's gizmo is Edit's, folded in); only a task that
+    // holds the writer makes it read-only (below).
+    panel_->editor.readOnly = false;
     if (inspect_ != nullptr) {
         inspect_->update(std::chrono::steady_clock::now());
         serviceDraftControls();
@@ -3439,10 +3431,6 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
             }
             if (id == ui::shell::WorkspaceId::Render && render_ != nullptr) { // ADR-2398 (E-11)
                 render_->draw(dockspace, rebuild);
-                return true;
-            }
-            if (id == ui::shell::WorkspaceId::Edit && edit_ != nullptr) { // ADR-2410 (E-2)
-                edit_->draw(dockspace, rebuild);
                 return true;
             }
             if (id == ui::shell::WorkspaceId::Setup && setup_ != nullptr) { // ADR-2426 (F-8)
@@ -5500,6 +5488,13 @@ void Application::serviceProjectSwitch() {
 // opens another. The engine resets its own on the load (`Engine::loadProject`); this is the rest, and the audit table
 // in docs/development/project-switch-state-2026-10.md lists what is here, what is deliberately not, and why.
 void Application::resetProjectViewState(rendering::DebugViewOptions overlays, bool fromLab) {
+    // The Layers panel's switches are about the project that was open: a new one starts with every layer showing.
+    if (renderer_ != nullptr && !renderer_->draft().hidden.empty()) {
+        rendering::DraftRequest keep = renderer_->draft();
+        keep.hidden.clear();
+        (void)renderer_->setDraft(keep);
+        ++heldFrameViewVersion_;
+    }
     if (panel_ != nullptr) {
         // The overlays: the session's, or the lab's that asked for this open.
         panel_->world.debug = std::move(overlays);
@@ -9498,8 +9493,10 @@ api::ViewState Application::StudioViewHost::viewState() const {
     s.mode = app_.renderer_->viewMode();
     s.reason = app_.viewReason_;
     s.declared = app_.renderer_->draftDeclarations();
+    s.hidden = app_.renderer_->hiddenLayers();
     if (app_.engine_ != nullptr) {
         s.features = app_.renderer_->draftState(app_.engine_->scene());
+        s.present = app_.renderer_->draftPresent(app_.engine_->scene());
     }
     const bool playing = app_.engine_ != nullptr && app_.engine_->isPlaying();
     s.clock = playing ? api::ViewClock::Running
@@ -9518,7 +9515,7 @@ std::optional<ai::ToolError> Application::StudioViewHost::setViewMode(const api:
         e.details = nlohmann::json{{"field", "view"}};
         return e;
     }
-    if (auto refused = api::viewModeRefusal(app_.currentShowState(), request.mode)) {
+    if (auto refused = api::viewModeRefusal(app_.currentShowState(), request.mode, !request.hidden.empty())) {
         return refused;
     }
     app_.applyView(request, request.mode == rendering::ViewMode::Draft ? api::ViewReason::Requested
@@ -9545,6 +9542,7 @@ void Application::applyView(const api::ViewRequest& request, api::ViewReason rea
     rendering::DraftRequest draft;
     draft.mode = request.mode;
     draft.overrides = request.features; // the session's first: the first match wins
+    draft.hidden = request.hidden;
     if (engine_ != nullptr) { // then the project's editor.draft block (ADR-2203)
         for (const auto& f : engine_->editorDraft().features) {
             draft.overrides.push_back(f);
@@ -9587,7 +9585,8 @@ void Application::applyView(const api::ViewRequest& request, api::ViewReason rea
 }
 
 void Application::enforceViewForShow() {
-    if (renderer_ == nullptr || renderer_->viewMode() != rendering::ViewMode::Draft) {
+    if (renderer_ == nullptr ||
+        (renderer_->viewMode() != rendering::ViewMode::Draft && renderer_->draft().hidden.empty())) {
         return;
     }
     const api::ViewReason forced = api::forcedViewReason(currentShowState());

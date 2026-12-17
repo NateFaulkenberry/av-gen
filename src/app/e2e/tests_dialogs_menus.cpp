@@ -268,7 +268,7 @@ void addDialogTests(std::vector<TestDef>& out) {
             t.click(fmt::format("Cancel #{}", i + 1), exactly(kNewProject, "Cancel"));
             t.waitFor(fmt::format("down #{}", i + 1), [](Driver& d) { return !d.windowOpen(kNewProject); }, "closed", 3.0);
         }
-        t.step("the page takes a click again", [](Driver& d) { return goToWorkspace(d, "Edit", "edit"); });
+        t.step("the page takes a click again", [](Driver& d) { return goToWorkspace(d, "Inspect", "inspect"); });
         t.check("nothing left", nothingOpen);
         out.push_back(t.take());
     }
@@ -279,7 +279,7 @@ void addDialogTests(std::vector<TestDef>& out) {
                       .expect("Cmd+, shows Settings in front, focused, inside the window; Cmd+, again or its close box hides it")
                       .tag("smoke")
                       .step("project", needProject, 20.0)
-                      .step("in Edit", [](Driver& d) { return goToWorkspace(d, "Edit", "edit"); })
+                      .step("in Inspect", [](Driver& d) { return goToWorkspace(d, "Inspect", "inspect"); })
                       .timed("Cmd+,", [](Driver& d) { return d.key("Cmd+,"); }, 200.0)
                       .waitFor("Settings is shown", [](Driver& d) { return d.windowOpen(kSettings); }, "Settings", 3.0)
                       .check("in front and inside",
