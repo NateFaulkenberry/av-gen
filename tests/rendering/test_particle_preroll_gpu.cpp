@@ -19,6 +19,7 @@
 #include "gpu/shader_library.hpp"
 #include "rendering/particle_renderer.hpp"
 #include "rendering/scene_renderer.hpp"
+#include "support/log_capture.hpp"
 #include "support/temp_dir.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -753,10 +754,7 @@ TEST_CASE("an overflowing pool withholds the newest spawns, says so, and a fill-
     std::ofstream("wrap.scene.json") << overflowScene(64, 400.0, 2.0, true).dump(1);
     writeSceneProject("wrap.json", "wrap.scene.json", 0.0, 1.0, "wrap");
 
-    std::ostringstream captured;
-    auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(captured);
-    sink->set_level(spdlog::level::warn);
-    spdlog::default_logger()->sinks().push_back(sink);
+    const test::LogCapture captured(spdlog::level::warn); // ADR-2882: whatever level the binary's default logger is at
 
     auto engine = std::make_unique<app::Engine>(app::EngineMode::Offline);
     REQUIRE(engine->loadProject("wrap.json").has_value());
@@ -795,7 +793,6 @@ TEST_CASE("an overflowing pool withholds the newest spawns, says so, and a fill-
     REQUIRE(job.start().has_value());
     REQUIRE(job.run().has_value());
     REQUIRE(ctx->errorCount() == 0);
-    spdlog::default_logger()->sinks().pop_back();
 
     REQUIRE(calls >= 30);
     // the pool holds exactly 64 particles, the FIRST 64 spawns (the newest were withheld), none overwritten
