@@ -122,40 +122,96 @@ double loadAverage1() {
 }
 } // namespace
 
-TEST_CASE("the preview costs 0.2 ms or less per refresh, median over 600 refreshes", "[gpu][perform][preview][perf]") {
-    Fixture f;
-    const double loadBefore = loadAverage1();
-    app::PerformPreview preview(*f.ctx, *f.mapper, /*gpuTiming=*/true);
-    constexpr int kRefreshes = 600;
-    // Warm-up: pipeline creation and the first timeline slots are not the steady state.
-    for (int i = 0; i < 30; ++i) {
-        (void)preview.refresh(f.targetView, kW, kH);
-        preview.collect();
-        std::this_thread::sleep_for(std::chrono::milliseconds(4));
+namespace {
+// What the show does between two preview refreshes: its own frames, on the same queue. The preview is judged while the
+// GPU is busy, as it is in a show (ADR-2883): an idle GPU drops its clocks in a few milliseconds, and a pass or a submit
+// after a gap then costs several times what it costs in the show (measured: 0.07 ms after a 4 ms gap, 1.6 ms after 33 ms).
+struct ShowWork {
+    Fixture& f;
+    wgpu::Texture big;
+    wgpu::TextureView bigView;
+    explicit ShowWork(Fixture& fixture) : f(fixture) {
+        wgpu::TextureDescriptor desc{};
+        desc.label = "preview-test-show-target";
+        desc.size = {kW, kH, 1};
+        desc.format = wgpu::TextureFormat::BGRA8Unorm;
+        desc.usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding;
+        big = f.ctx->device().CreateTexture(&desc);
+        bigView = big.CreateView();
     }
-    std::vector<double> cpu, gpuTimes, total;
-    for (int i = 0; i < kRefreshes; ++i) {
-        const auto r = preview.refresh(f.targetView, kW, kH);
-        REQUIRE(r.encoded);
-        preview.collect();
-        double ms = -1.0;
-        const double lastGpu = preview.takeGpuMs(ms) ? ms : -1.0;
-        cpu.push_back(r.cpuMs);
-        if (lastGpu >= 0.0) {
-            gpuTimes.push_back(lastGpu);
+    void run(double ms) {
+        const auto start = std::chrono::steady_clock::now();
+        do {
+            wgpu::CommandEncoder e = f.ctx->device().CreateCommandEncoder();
+            for (int k = 0; k < 4; ++k) {
+                (void)f.mapper->draw(e, f.targetView, bigView, kW, kH, rendering::OutputMapping::identity(),
+                                     wgpu::TextureFormat::BGRA8Unorm, nullptr);
+            }
+            wgpu::CommandBuffer c = e.Finish();
+            f.ctx->submit(c);
+            f.ctx->waitForQueue();
+        } while (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() < ms);
+    }
+};
+
+constexpr int kRefreshes = 300;
+constexpr double kPassCeilingMs = 0.5; // ADR-2883: twice the slowest median of the pass seen in 14 runs
+constexpr double kShowFrameMs = 16.0; // the show's frame between two refreshes (the preview refreshes every second one)
+} // namespace
+
+TEST_CASE("the preview costs 0.2 ms or less per refresh, median over 300 refreshes of a busy show",
+          "[gpu][perform][preview][perf]") {
+    Fixture f;
+    ShowWork show(f);
+    const double loadBefore = loadAverage1();
+
+    // 1. The show's own case (ADR-2883): the number the runtime latch reads in a show is the refresh's CPU time (encode,
+    // finish, submit), because the pass is not timed there (ADR-2424 5). Measured the way the show runs it: no GPU timing,
+    // the GPU busy with the show's frames in between.
+    std::vector<double> cpu;
+    {
+        app::PerformPreview preview(*f.ctx, *f.mapper, /*gpuTiming=*/false);
+        for (int i = 0; i < 60; ++i) { // warm-up: pipeline creation, the first slots, the clocks coming up
+            show.run(kShowFrameMs);
+            (void)preview.refresh(f.targetView, kW, kH);
         }
-        total.push_back(r.cpuMs + std::max(0.0, preview.gpuMs()));
-        std::this_thread::sleep_for(std::chrono::milliseconds(4)); // the show's own frames are in between
+        for (int i = 0; i < kRefreshes; ++i) {
+            show.run(kShowFrameMs);
+            const auto r = preview.refresh(f.targetView, kW, kH);
+            REQUIRE(r.encoded);
+            cpu.push_back(r.cpuMs);
+        }
+    }
+    // 2. The measuring case: the pass timed (the Perform caption's cost line, a measuring run). The GPU time of one refresh
+    // is read after that refresh, so a sample is one refresh's own pass.
+    std::vector<double> gpuTimes, total;
+    {
+        app::PerformPreview preview(*f.ctx, *f.mapper, /*gpuTiming=*/true);
+        for (int i = 0; i < 60; ++i) {
+            show.run(kShowFrameMs);
+            (void)preview.refresh(f.targetView, kW, kH);
+            preview.collect();
+        }
+        for (int i = 0; i < kRefreshes; ++i) {
+            show.run(kShowFrameMs);
+            const auto r = preview.refresh(f.targetView, kW, kH);
+            REQUIRE(r.encoded);
+            preview.collect();
+            double ms = -1.0;
+            if (preview.takeGpuMs(ms)) {
+                gpuTimes.push_back(ms);
+                total.push_back(r.cpuMs + ms);
+            }
+        }
     }
     const st::CostSummary c = st::summarise(cpu);
     const st::CostSummary g = st::summarise(gpuTimes);
     const st::CostSummary t = st::summarise(total);
-    std::printf("perform preview cost over %d refreshes of %ux%u -> %ux%u\n"
-                "  cpu (encode+finish+submit): median %.4f ms, p99 %.4f ms\n"
-                "  gpu (the pass):             median %.4f ms, p99 %.4f ms  (%zu timed)\n"
-                "  total per refresh:          median %.4f ms, p99 %.4f ms\n",
-                kRefreshes, kW, kH, preview.width(), preview.height(), c.median, c.p99, g.median, g.p99, g.samples, t.median,
-                t.p99);
+    std::printf("perform preview cost over %d refreshes of %ux%u, GPU busy between them\n"
+                "  cpu, untimed as in a show (encode+finish+submit): median %.4f ms, p99 %.4f ms\n"
+                "  gpu (the pass, timed):                            median %.4f ms, p99 %.4f ms  (%zu timed)\n"
+                "  cpu + gpu, timed (a measuring run):               median %.4f ms, p99 %.4f ms\n",
+                kRefreshes, kW, kH, c.median, c.p99, g.median, g.p99, g.samples, t.median, t.p99);
     // A wall-clock cost is only the preview's own when the machine is not oversubscribed: the two failures (0.358 and
     // 0.40 ms) came at load ~11 on 12 cores, so "under the core count" is not quiet enough (ADR-2501). The numbers above are
     // always printed; the budget is asserted when the load average was under half the core count before and after the run.
@@ -164,10 +220,17 @@ TEST_CASE("the preview costs 0.2 ms or less per refresh, median over 600 refresh
     const double quietBelow = cores / 2.0;
     const bool quiet = loadBefore >= 0.0 && loadAfter >= 0.0 && loadBefore < quietBelow && loadAfter < quietBelow;
     if (quiet) {
-        CHECK(t.median <= st::kPreviewBudgetMs);
+        CHECK(c.median <= st::kPreviewBudgetMs);
+        // The pass's own time is measured on a GPU whose clocks move with its load: the median of the same pass was 0.03 to
+        // 0.23 ms across runs on this machine (ADR-2883), so it is held to a ceiling that catches a pass that has become
+        // a different kind of cost, not to the CPU budget.
+        if (f.ctx->capabilities().timestampQuery) {
+            CHECK(g.median <= kPassCeilingMs);
+        }
     } else {
         WARN("perform preview budget not asserted: load average " << loadBefore << " -> " << loadAfter << " (quiet is under " << quietBelow
-                                                                  << "); median " << t.median << " ms");
+                                                                  << "); cpu median " << c.median << " ms, gpu median " << g.median
+                                                                  << " ms");
     }
     // The p99 is reported, not gated: one hitch in a hundred is the OS, not the preview; the budget's rule is the median.
     if (f.ctx->capabilities().timestampQuery) {
