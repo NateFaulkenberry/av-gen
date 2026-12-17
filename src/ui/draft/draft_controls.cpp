@@ -142,7 +142,7 @@ void DraftControls::drawPopover() {
     }
     const Palette& p = palette();
     ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(p.draft), "Draft view");
-    ImGui::TextDisabled("Choices here last for this session. The project's own defaults are edited in Edit.");
+    ImGui::TextDisabled("Choices here last for this session. The project's own defaults are edited in Inspect.");
     ImGui::Separator();
     for (const Declared& d : model_.report().declared) {
         const std::string current = model_.report().treatmentOf(d.feature);

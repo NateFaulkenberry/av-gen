@@ -68,14 +68,26 @@ struct DraftDeclaration {
 
 // Which view, and any per-feature overrides of the declared defaults (an unknown or unsupported one is ignored by the
 // renderer and reported by `SceneRenderer::setDraft`).
+//
+// `hidden` is the Layers panel's switch: features the person has turned off for looking at the scene. It applies in Full
+// as well as Draft (a Full frame with nothing hidden is bit-identical to one that never heard of it), is session state
+// only, and an id whose declaration does not implement Hidden is ignored.
 struct DraftRequest {
     ViewMode mode = ViewMode::Full;
     std::vector<std::pair<std::string, DraftTreatment>> overrides;
+    std::vector<std::string> hidden;
     friend bool operator==(const DraftRequest&, const DraftRequest&) = default;
 };
 
-// The treatment a declaration gets under a request: Full in Full; else the override when supported, else the default.
+// The treatment a declaration gets under a request: Hidden when its layer is turned off; Full in Full; else the override when supported, else the default.
 [[nodiscard]] inline DraftTreatment resolveDraftTreatment(const DraftDeclaration& d, const DraftRequest& r) {
+    if (d.supports(DraftTreatment::Hidden)) {
+        for (const std::string& id : r.hidden) {
+            if (id == d.feature) {
+                return DraftTreatment::Hidden; // a layer turned off for viewing, in either view
+            }
+        }
+    }
     if (r.mode == ViewMode::Full) {
         return DraftTreatment::Full;
     }
@@ -91,7 +103,8 @@ struct DraftRequest {
 // ADR-2203: every feature id a declaration may carry, for checking a project's `editor.draft` block where the
 // renderer is not at hand (the engine's load). A GPU test checks it against SceneRenderer::draftDeclarations().
 inline constexpr std::string_view kDraftFeatureIds[] = {"clouds", "astral",       "ecosystem",     "volume",
-                                                        "volumetricLight", "shadows", "motionBlurDof", "crowd", "city"};
+                                                        "volumetricLight", "shadows", "motionBlurDof", "crowd", "city",
+                                                        "particles", "water", "atmospherics"};
 
 // ADR-2203: a project's `editor.draft` block -- how this project wants the editor's Draft view. Never applied to a
 // render unless the render asks for Draft; never part of the final picture.

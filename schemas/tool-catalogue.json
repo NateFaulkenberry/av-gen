@@ -11538,6 +11538,14 @@
             },
             "type": "array"
           },
+          "hidden": {
+            "description": "The layers turned off for looking, in either view",
+            "items": {
+              "description": "feature",
+              "type": "string"
+            },
+            "type": "array"
+          },
           "mode": {
             "description": "What the viewport draws",
             "enum": [
@@ -11545,6 +11553,14 @@
               "draft"
             ],
             "type": "string"
+          },
+          "present": {
+            "description": "The declared features the open scene has: the Layers list",
+            "items": {
+              "description": "feature",
+              "type": "string"
+            },
+            "type": "array"
           },
           "reason": {
             "anyOf": [
@@ -11610,6 +11626,14 @@
             "additionalProperties": true,
             "description": "Per-feature treatments for this session, by feature id (view.get_state's declared): full, reduced, standin or hidden",
             "type": "object"
+          },
+          "hidden": {
+            "description": "Layers to turn off for looking at the scene, in either view (session state: never the project, never undoable). Refused while an audience is watching, like Draft. Omit to show every layer",
+            "items": {
+              "description": "A feature id whose declaration implements hidden",
+              "type": "string"
+            },
+            "type": "array"
           },
           "mode": {
             "description": "full or draft",
@@ -11729,6 +11753,14 @@
             },
             "type": "array"
           },
+          "hidden": {
+            "description": "The layers turned off for looking, in either view",
+            "items": {
+              "description": "feature",
+              "type": "string"
+            },
+            "type": "array"
+          },
           "mode": {
             "description": "What the viewport draws",
             "enum": [
@@ -11736,6 +11768,14 @@
               "draft"
             ],
             "type": "string"
+          },
+          "present": {
+            "description": "The declared features the open scene has: the Layers list",
+            "items": {
+              "description": "feature",
+              "type": "string"
+            },
+            "type": "array"
           },
           "reason": {
             "anyOf": [

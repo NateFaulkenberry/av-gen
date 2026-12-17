@@ -53,6 +53,7 @@ void DraftModel::update(Clock::time_point now, double dt) {
         particles_.clear();
         sessionOverrides_.clear();
         sessionClock_.clear();
+        hidden_.clear();
         read_ = {};
     }
     if (!store_->session.projectOpen()) {
@@ -65,6 +66,7 @@ void DraftModel::update(Clock::time_point now, double dt) {
         spec.onDone = [this](const api::CallResult& r) {
             if (r.success) {
                 report_ = parseReport(r.result);
+                hidden_ = report_.hidden;
                 store_->setView(report_.draft ? studio::ViewChoice::Draft : studio::ViewChoice::Full);
             }
         };
@@ -99,11 +101,16 @@ void DraftModel::setMode(bool draft) {
     if (draft && !sessionClock_.empty()) {
         args["clock"] = sessionClock_;
     }
+    // The Layers panel's switches ride along in either view: a Full | Draft switch never turns a layer back on.
+    if (!hidden_.empty()) {
+        args["hidden"] = hidden_;
+    }
     session::CallSpec spec;
     spec.route = session::Route::Inline; // cheap and ordered: the next frame draws what was asked
     spec.onDone = [this](const api::CallResult& r) {
         if (r.success) {
             report_ = parseReport(r.result);
+            hidden_ = report_.hidden;
             store_->setView(report_.draft ? studio::ViewChoice::Draft : studio::ViewChoice::Full);
             switchNote_.clear();
             forced_.clear();
@@ -129,6 +136,21 @@ void DraftModel::setOverride(const std::string& feature, const std::string& trea
         it->second = treatment;
     }
     setMode(true);
+}
+
+void DraftModel::setLayerHidden(const std::string& feature, bool hidden) {
+    const auto it = std::find(hidden_.begin(), hidden_.end(), feature);
+    if (hidden && it == hidden_.end()) {
+        hidden_.push_back(feature);
+    } else if (!hidden && it != hidden_.end()) {
+        hidden_.erase(it);
+    }
+    setMode(report_.draft);
+}
+
+void DraftModel::showAllLayers() {
+    hidden_.clear();
+    setMode(report_.draft);
 }
 
 void DraftModel::setClock(const std::string& clock) {

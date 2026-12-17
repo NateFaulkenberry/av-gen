@@ -70,12 +70,22 @@ json ViewState::toJson() const {
                              {"defaultTreatment", rendering::draftTreatmentName(d.defaultTreatment)},
                              {"supported", supportedNames(d)}});
     }
+    json presentJson = json::array();
+    for (const std::string& id : present) {
+        presentJson.push_back(id);
+    }
+    json hiddenJson = json::array();
+    for (const std::string& id : hidden) {
+        hiddenJson.push_back(id);
+    }
     return json{{"mode", rendering::viewModeName(mode)},
                 {"reason", reason == ViewReason::None ? json(nullptr) : json(viewReasonName(reason))},
                 {"features", std::move(rows)},
                 {"clock", viewClockName(clock)},
                 {"available", json::array({"full", "draft"})},
-                {"declared", std::move(decls)}};
+                {"declared", std::move(decls)},
+                {"present", std::move(presentJson)},
+                {"hidden", std::move(hiddenJson)}};
 }
 
 ViewReason forcedViewReason(const ShowState& show) {
@@ -89,14 +99,14 @@ ViewReason forcedViewReason(const ShowState& show) {
     return ViewReason::None;
 }
 
-std::optional<ai::ToolError> viewModeRefusal(const ShowState& show, rendering::ViewMode requested) {
-    if (requested == rendering::ViewMode::Full || show.reasons.empty()) {
+std::optional<ai::ToolError> viewModeRefusal(const ShowState& show, rendering::ViewMode requested, bool layersHidden) {
+    if ((requested == rendering::ViewMode::Full && !layersHidden) || show.reasons.empty()) {
         return std::nullopt;
     }
     ai::ToolError e;
     e.code = ai::ToolErrorCode::FailedPrecondition;
-    e.message = fmt::format("Draft is refused while an audience is watching ({}): the output shows the final picture",
-                            show.reasonsText());
+    e.message = fmt::format("{} is refused while an audience is watching ({}): the output shows the final picture",
+                            requested == rendering::ViewMode::Draft ? "Draft" : "Hiding a layer", show.reasonsText());
     e.recovery = "close the output or share, or leave performance mode, then ask again";
     e.details = json{{"field", "show"}, {"reasons", show.reasonsJson()}};
     return e;
@@ -119,6 +129,28 @@ std::optional<ai::ToolError> checkViewOverrides(
         if (!it->supports(t)) {
             e.message = fmt::format("'{}' does not implement the treatment '{}'", id, rendering::draftTreatmentName(t));
             e.recovery = fmt::format("one of {}", supportedNames(*it).dump());
+            return e;
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<ai::ToolError> checkViewHidden(const std::vector<rendering::DraftDeclaration>& declared,
+                                             const std::vector<std::string>& hidden) {
+    for (const std::string& id : hidden) {
+        const auto it = std::find_if(declared.begin(), declared.end(),
+                                     [&](const rendering::DraftDeclaration& d) { return d.feature == id; });
+        ai::ToolError e;
+        e.code = ai::ToolErrorCode::InvalidArguments;
+        e.details = json{{"field", "hidden"}};
+        if (it == declared.end()) {
+            e.message = fmt::format("no heavy feature has the id '{}'", id);
+            e.recovery = "view.get_state lists the declared features";
+            return e;
+        }
+        if (!it->supports(rendering::DraftTreatment::Hidden)) {
+            e.message = fmt::format("'{}' cannot be hidden", id);
+            e.recovery = "view.get_state's declared lists the treatments each feature implements";
             return e;
         }
     }
@@ -163,7 +195,9 @@ json stateSchema() {
                                          "full; [] in Full. The badge reads this")},
          {"clock", schema::string("The parked clock", {"frozen", "ambient", "running"})},
          {"available", schema::array(schema::string("mode", {"full", "draft"}), "The modes view.set_mode accepts")},
-         {"declared", schema::array(decl, "Every heavy feature's declaration, for an override menu")}},
+         {"declared", schema::array(decl, "Every heavy feature's declaration, for an override menu")},
+         {"present", schema::array(schema::string("feature", {}), "The declared features the open scene has: the Layers list")},
+         {"hidden", schema::array(schema::string("feature", {}), "The layers turned off for looking, in either view")}},
         {}, true);
 }
 
@@ -242,7 +276,11 @@ void registerViewTools(ai::ToolRegistry& registry) {
                                                           "hidden"},
                                           {"additionalProperties", true}}}, // values checked by the tool
                         {"clock", schema::string("The parked clock while in Draft (default frozen)",
-                                                 {"frozen", "ambient"})}},
+                                                 {"frozen", "ambient"})},
+                        {"hidden", schema::array(schema::string("A feature id whose declaration implements hidden"),
+                                                 "Layers to turn off for looking at the scene, in either view "
+                                                 "(session state: never the project, never undoable). Refused while "
+                                                 "an audience is watching, like Draft. Omit to show every layer")}},
                        {"mode"}),
         viewAnnotations(false), stateSchema(),
         [](const json& args, ai::ToolContext& ctx) -> ai::ToolResult {
@@ -272,10 +310,18 @@ void registerViewTools(ai::ToolRegistry& registry) {
             if (args.contains("clock")) {
                 request.clock = args.at("clock").get<std::string>() == "ambient" ? ViewClock::Ambient : ViewClock::Frozen;
             }
-            if (auto refused = viewModeRefusal(session->host().showState(), request.mode)) {
+            if (args.contains("hidden")) {
+                for (const json& id : args.at("hidden")) {
+                    request.hidden.push_back(id.get<std::string>());
+                }
+            }
+            if (auto refused = viewModeRefusal(session->host().showState(), request.mode, !request.hidden.empty())) {
                 return ai::ToolResult::failure(std::move(*refused));
             }
             if (auto bad = checkViewOverrides(host->viewState().declared, request.features)) {
+                return ai::ToolResult::failure(std::move(*bad));
+            }
+            if (auto bad = checkViewHidden(host->viewState().declared, request.hidden)) {
                 return ai::ToolResult::failure(std::move(*bad));
             }
             if (auto refused = host->setViewMode(request)) {

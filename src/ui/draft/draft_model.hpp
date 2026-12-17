@@ -58,6 +58,10 @@ public:
     // The popover's overrides, for this session.
     void setOverride(const std::string& feature, const std::string& treatment);
     void setClock(const std::string& clock);
+    // The Layers panel: turn one layer off or on for looking at the scene, in either view (session state, never the
+    // project; one `view.set_mode` call). `showAllLayers` turns every one back on.
+    void setLayerHidden(const std::string& feature, bool hidden);
+    void showAllLayers();
     void resetOverrides();
     // "Render this view".
     void renderThisView();
@@ -77,6 +81,7 @@ private:
     session::CallHandle read_;
     std::vector<std::pair<std::string, std::string>> sessionOverrides_; // what the person set this session
     std::string sessionClock_;
+    std::vector<std::string> hidden_; // the layers asked off (the engine's list is read back in the report)
     std::string switchNote_; // the last refusal
 };
 

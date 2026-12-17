@@ -23,11 +23,14 @@ public:
         api::ViewState s;
         s.mode = mode;
         s.reason = reason;
+        s.present = {"clouds"};
+        s.hidden = hidden;
         s.declared = {
             {"clouds", "Clouds", rendering::DraftTreatment::Reduced, "flat layer",
              static_cast<std::uint8_t>(rendering::draftBit(rendering::DraftTreatment::Full) |
                                        rendering::draftBit(rendering::DraftTreatment::Reduced) |
-                                       rendering::draftBit(rendering::DraftTreatment::StandIn))},
+                                       rendering::draftBit(rendering::DraftTreatment::StandIn) |
+                                       (hideable ? rendering::draftBit(rendering::DraftTreatment::Hidden) : 0))},
             {"shadows", "Shadows", rendering::DraftTreatment::Reduced, "",
              static_cast<std::uint8_t>(rendering::draftBit(rendering::DraftTreatment::Full) |
                                        rendering::draftBit(rendering::DraftTreatment::Reduced))}};
@@ -40,6 +43,7 @@ public:
         ++applied;
         mode = r.mode;
         overrides = r.features;
+        hidden = r.hidden;
         reason = r.mode == rendering::ViewMode::Draft ? api::ViewReason::Requested : api::ViewReason::None;
         return std::nullopt;
     }
@@ -48,6 +52,8 @@ public:
     rendering::ViewMode mode = rendering::ViewMode::Full;
     api::ViewReason reason = api::ViewReason::None;
     std::vector<std::pair<std::string, rendering::DraftTreatment>> overrides;
+    std::vector<std::string> hidden;
+    bool hideable = false;
     int applied = 0;
 };
 
@@ -135,6 +141,51 @@ TEST_CASE("view.set_mode checks each override against the declarations, and pass
     REQUIRE(state.success);
     CHECK(state.result.at("mode") == "draft");
     CHECK(state.result.at("available") == json::array({"full", "draft"}));
+}
+
+TEST_CASE("view.set_mode hidden: layers off for looking, checked against the declarations, refused for an audience",
+          "[api][view][layers][adr2941]") {
+    app::Engine engine(app::EngineMode::Offline);
+    api::LocalHost host(engine);
+    FakeView view;
+    host.setViewHost(&view);
+    api::ShowFacts facts{};
+    host.setShowState([&] { return api::showStateFor(facts); });
+    auto s = makeSession(host);
+    const app::ProjectRevisions before = engine.revisions();
+
+    // a feature that does not implement Hidden, and one nobody declared, are refused before the host is asked
+    auto r = s->call("view.set_mode", json{{"mode", "full"}, {"hidden", {"clouds"}}});
+    CHECK(code(r) == "INVALID_ARGUMENTS");
+    REQUIRE(r.error);
+    CHECK(r.error->details.at("field") == "hidden");
+    r = s->call("view.set_mode", json{{"mode", "full"}, {"hidden", {"nosuch"}}});
+    CHECK(code(r) == "INVALID_ARGUMENTS");
+    CHECK(view.applied == 0);
+
+    // one that does is hidden in the Full view, reported with what the scene has, and the project is untouched
+    view.hideable = true;
+    r = s->call("view.set_mode", json{{"mode", "full"}, {"hidden", {"clouds"}}});
+    REQUIRE(r.success);
+    CHECK(view.hidden == std::vector<std::string>{"clouds"});
+    CHECK(r.result.at("mode") == "full");
+    CHECK(r.result.at("hidden") == json::array({"clouds"}));
+    CHECK(r.result.at("present") == json::array({"clouds"}));
+    CHECK(engine.revisions() == before);
+
+    // an empty list shows everything again
+    r = s->call("view.set_mode", json{{"mode", "full"}, {"hidden", json::array()}});
+    REQUIRE(r.success);
+    CHECK(view.hidden.empty());
+
+    // an audience sees the final picture: hiding is refused, showing everything is not
+    facts = api::ShowFacts{.outputsOpen = 1};
+    const int applied = view.applied;
+    r = s->call("view.set_mode", json{{"mode", "full"}, {"hidden", {"clouds"}}});
+    CHECK(code(r) == "FAILED_PRECONDITION");
+    CHECK(view.applied == applied);
+    r = s->call("view.set_mode", json{{"mode", "full"}, {"hidden", json::array()}});
+    CHECK(r.success);
 }
 
 TEST_CASE("view.* are unavailable on a host with no viewport, and say why (A8c)", "[api][view][adr2204]") {

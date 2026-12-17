@@ -2404,11 +2404,14 @@ std::vector<DraftDeclaration> SceneRenderer::draftDeclarations() const {
     out.push_back(PostProcessor::motionBlurDofDraftDeclaration());
     out.push_back(SkinningRenderer::draftDeclaration());
     out.push_back(ProceduralRenderer::draftDeclaration());
+    out.push_back(particlesDraftDeclaration());
+    out.push_back(waterDraftDeclaration());
+    out.push_back(atmosphericsDraftDeclaration());
     return out;
 }
 
 DraftTreatment SceneRenderer::draftTreatment(std::string_view feature) const {
-    if (draft_.mode == ViewMode::Full) {
+    if (draft_.mode == ViewMode::Full && draft_.hidden.empty()) {
         return DraftTreatment::Full;
     }
     for (const DraftDeclaration& d : draftDeclarations()) {
@@ -2430,6 +2433,14 @@ std::vector<std::string> SceneRenderer::setDraft(const DraftRequest& request) {
             ignored.push_back(fmt::format("{}: '{}' is not a treatment it implements", feature, draftTreatmentName(t)));
         }
     }
+    for (const std::string& feature : request.hidden) {
+        const auto it = std::find_if(decls.begin(), decls.end(), [&](const DraftDeclaration& d) { return d.feature == feature; });
+        if (it == decls.end()) {
+            ignored.push_back(fmt::format("{}: no heavy feature has this id", feature));
+        } else if (!it->supports(DraftTreatment::Hidden)) {
+            ignored.push_back(fmt::format("{}: it cannot be hidden", feature));
+        }
+    }
     const bool changed = !(request == draft_);
     draft_ = request;
     for (EnvironmentRenderer* env : environments_) {
@@ -2440,6 +2451,55 @@ std::vector<std::string> SceneRenderer::setDraft(const DraftRequest& request) {
         resetScreenHistory(); // the addendum's accepted cost: a switch restarts the screen-space history
     }
     return ignored;
+}
+
+std::vector<std::string> SceneRenderer::hiddenLayers() const {
+    std::vector<std::string> out;
+    for (const DraftDeclaration& d : draftDeclarations()) {
+        if (d.supports(DraftTreatment::Hidden) && resolveDraftTreatment(d, draft_) == DraftTreatment::Hidden &&
+            std::find(draft_.hidden.begin(), draft_.hidden.end(), d.feature) != draft_.hidden.end()) {
+            out.emplace_back(d.feature);
+        }
+    }
+    return out;
+}
+
+std::vector<std::string> SceneRenderer::draftPresent(const scene::Scene& scene) const {
+    std::vector<std::string> out;
+    for (const EnvironmentRenderer* env : environments_) {
+        if (env->wants(scene)) {
+            out.emplace_back(env->draftDeclaration().feature);
+        }
+    }
+    if (VolumeRenderer::enabled(scene)) {
+        out.emplace_back("volume");
+    }
+    if (VolumetricLightRenderer::active(scene)) {
+        out.emplace_back("volumetricLight");
+    }
+    if (std::any_of(scene.lights.begin(), scene.lights.end(),
+                    [](const scene::PunctualLight& l) { return l.castsShadow; })) {
+        out.emplace_back("shadows");
+    }
+    if (postOf(scene).motionBlurAmount > 1e-4f || postOf(scene).dofEnabled) {
+        out.emplace_back("motionBlurDof");
+    }
+    if (!scene.rigs.empty()) {
+        out.emplace_back("crowd");
+    }
+    if (!scene.procedurals.empty()) {
+        out.emplace_back("city");
+    }
+    if (!scene.particles.empty()) {
+        out.emplace_back("particles");
+    }
+    if (!scene.waters.empty()) {
+        out.emplace_back("water");
+    }
+    if (scene.atmospherics.any()) {
+        out.emplace_back("atmospherics");
+    }
+    return out;
 }
 
 std::vector<DraftFeatureState> SceneRenderer::draftState(const scene::Scene& scene) const {
@@ -2483,7 +2543,7 @@ std::vector<DraftFeatureState> SceneRenderer::draftState(const scene::Scene& sce
 void SceneRenderer::setQualitySettings(const QualitySettings& requested) {
     requestedQuality_ = requested;
     const QualitySettings settings =
-        draft_.mode == ViewMode::Full
+        draft_.mode == ViewMode::Full && draft_.hidden.empty()
             ? requested
             : applyDraftCeilings(requested, draftTreatment("shadows"), draftTreatment("volume"),
                                  draftTreatment("motionBlurDof"), draftTreatment("volumetricLight"),
@@ -3401,6 +3461,9 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         return fail("renderer not initialised");
     }
     frameSubmissions_ = 0;
+    // The Layers switches that hide a thing by not drawing it (resolved once: draftTreatment builds the declarations).
+    const bool particlesHidden = draftTreatment("particles") == DraftTreatment::Hidden;
+    const bool waterHidden = draftTreatment("water") == DraftTreatment::Hidden;
     if (!hdr_.valid() || target.width != hdr_.width() || target.height != hdr_.height()) {
         if (auto r = resize(target.width, target.height); !r) {
             return r;
@@ -4115,7 +4178,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
     // draw site, so the toggle removes the fragment work and the uniform content together -- an arm
     // that zeroed the counts but still ran a fullscreen draw would be measuring the wrong thing.
     drawAtmosphere_ = false;
-    if (toggles_.atmospherics && scene.atmospherics.any()) {
+    if (toggles_.atmospherics && scene.atmospherics.any() && draftTreatment("atmospherics") != DraftTreatment::Hidden) {
         const auto& atmos = scene.atmospherics;
         const std::uint32_t comets = std::min<std::uint32_t>(atmos.cometCount, world::kMaxGpuComets);
         const std::uint32_t auroras = std::min<std::uint32_t>(atmos.auroraCount, world::kMaxGpuAuroras);
@@ -4600,7 +4663,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         if (entity.style == scene::MeshStyle::Grid) {
             grid.push_back(*item);
         } else if (entity.style == scene::MeshStyle::Water) {
-            if (!toggles_.water) {
+            if (!toggles_.water || waterHidden) {
                 continue;
             }
             DrawItem w = *item;
@@ -5789,7 +5852,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         procedurals_->drawWire(rp, scene, [this](const scene::Material& m) { return materialBindGroup(m); });
         drawItems(grid, false);
         bool particlesBoundGroup0 = false;
-        if (toggles_.particles) {
+        if (toggles_.particles && !particlesHidden) { // Hidden: not drawn, still simulated (a Layers switch)
             particlesBoundGroup0 = particles_->draw(rp, scene);
             stats_.drawCalls += particles_->stats().systems;
         }
@@ -5859,7 +5922,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
     // ---- ADR-2127: the particle systems drawn over the clouds ----
     // The scene pass's targets, loaded, and its depth (read only: the particles write none). Nothing at all unless a
     // system asks for it, so every other frame is as it was.
-    if (toggles_.particles && particles_->anyOverClouds(scene)) {
+    if (toggles_.particles && !particlesHidden && particles_->anyOverClouds(scene)) {
         std::array<wgpu::RenderPassColorAttachment, kSceneTargetCount> attachments{};
         attachments[0].view = hdr_.colorView();
         const std::array<wgpu::TextureView, kAuxTargetCount> auxViews = {normalRough_.view, velocity_.view,
@@ -5893,8 +5956,9 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
     // Skipped entirely when Environment::volumeDensity is 0, so scenes without fog are unchanged.
     // ADR-2200: the volume's StandIn skips the march and leaves the analytic height fog. With volumetric lighting on,
     // the composite still runs, for the froxel grid alone (its own Draft treatment, volumetricLight).
-    const bool volumeStandIn = draftTreatment("volume") == DraftTreatment::StandIn;
-    if (toggles_.volume && !(portalOn && scene.portal.crossed)) { // ADR-1879: crossed, the frame is the other world's
+    const DraftTreatment volumeTreatment = draftTreatment("volume");
+    const bool volumeStandIn = volumeTreatment == DraftTreatment::StandIn;
+    if (toggles_.volume && volumeTreatment != DraftTreatment::Hidden && !(portalOn && scene.portal.crossed)) { // ADR-1879: crossed, the frame is the other world's
         // ADR-2210: volumetric lighting's froxel grid first; the volume composite applies it (ADR-2217).
         {
             // Each frame light's place in the packed light buffer (its shadow view and flags live there), in the

@@ -38,6 +38,22 @@ TEST_CASE("a treatment resolves to Full in Full, to a supported override, else t
     CHECK(resolveDraftTreatment(d, r) == DraftTreatment::Reduced);
 }
 
+TEST_CASE("a layer turned off for looking resolves to Hidden in either view, if the feature can be hidden", "[draft][layers]") {
+    const DraftDeclaration hideable{"clouds", "Cloud layer", DraftTreatment::Reduced, "flat",
+                                    static_cast<std::uint8_t>(draftBit(DraftTreatment::Full) | draftBit(DraftTreatment::Reduced) |
+                                                              draftBit(DraftTreatment::Hidden))};
+    const DraftDeclaration fixed{"crowd", "Crowd", DraftTreatment::Reduced, "fewer",
+                                 static_cast<std::uint8_t>(draftBit(DraftTreatment::Full) | draftBit(DraftTreatment::Reduced))};
+    DraftRequest r;
+    CHECK(resolveDraftTreatment(hideable, r) == DraftTreatment::Full);
+    r.hidden = {"clouds", "crowd"};
+    CHECK(resolveDraftTreatment(hideable, r) == DraftTreatment::Hidden); // Full view: still hidden, no Draft needed
+    CHECK(resolveDraftTreatment(fixed, r) == DraftTreatment::Full);      // cannot be hidden: untouched
+    r.mode = ViewMode::Draft;
+    CHECK(resolveDraftTreatment(hideable, r) == DraftTreatment::Hidden);
+    CHECK(resolveDraftTreatment(fixed, r) == DraftTreatment::Reduced);
+}
+
 TEST_CASE("a malformed declaration is invalid", "[draft][adr2200]") {
     CHECK_FALSE(DraftDeclaration{"", "X", DraftTreatment::Full, "", draftBit(DraftTreatment::Full)}.valid());
     CHECK_FALSE(DraftDeclaration{"x", "", DraftTreatment::Full, "", draftBit(DraftTreatment::Full)}.valid());
