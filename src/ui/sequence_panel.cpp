@@ -5289,7 +5289,6 @@ bool SequencePanel::actorLocked(const app::Engine& engine, int actorIndex) const
 }
 
 void SequencePanel::drawLayoutControls(app::Engine& engine) {
-    ImGui::PushID("track-layout");
     // On the find row when it fits, else on a row of its own.
     const auto next = [](float width) {
         ImGui::SameLine();
@@ -5335,7 +5334,6 @@ void SequencePanel::drawLayoutControls(app::Engine& engine) {
             }
         }
     }
-    ImGui::PopID();
 }
 
 void SequencePanel::drawMoveToGroupMenu(app::Engine& engine, const std::vector<seq::GroupMember>& members) {

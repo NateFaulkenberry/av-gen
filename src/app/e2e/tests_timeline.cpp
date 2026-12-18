@@ -1203,6 +1203,7 @@ void addTimelineTests(std::vector<TestDef>& out) {
             .step("forty actors", [](Driver& d) { return arrange(d, 40, json()); })
             .step("Advanced", [](Driver& d) { return goToWorkspace(d, "Advanced", "advanced"); })
             .step("the Sequence tab", [](Driver& d) { return clickDockTab(d, kSequence, kSequence); })
+            .step("a taller Sequence panel", [](Driver& d) { return dragDockTopEdge(d, kSequence, -kTaller); })
             .waitFor("rows", rowsDrawn, "the track rows", 5.0)
             .check("Normal: rows 32 points high", [](Driver& d) -> std::optional<std::string> {
                 const auto* r = rowOf(d, actorId(1));
@@ -1274,7 +1275,8 @@ void addTimelineTests(std::vector<TestDef>& out) {
                 }
                 return StepResult::done();
             })
-            .cleanup("put the cast back", restore);
+            .cleanup("put the cast back", restore)
+            .cleanup("the panel's height back", [](Driver& d) { return dragDockTopEdge(d, kSequence, kTaller); });
         out.push_back(t.take());
     }
     {
@@ -1346,6 +1348,7 @@ void addTimelineTests(std::vector<TestDef>& out) {
                 d.vars["groups"] = groupsNow(d).dump();
                 return StepResult::done();
             })
+            .step("actors 0 and 4 in view", [](Driver& d) { return showRows(d, {actorId(0), actorId(4)}); })
             .step("drag actor 0 below actor 4", [](Driver& d) { return dragRow(d, actorId(0), actorId(4), 0.9f); })
             .frames("settle", 4)
             .check("the drag was refused: the groups are as they were", [](Driver& d) -> std::optional<std::string> {
@@ -1354,8 +1357,13 @@ void addTimelineTests(std::vector<TestDef>& out) {
             })
             .step("right-click actor 0", [](Driver& d) { return clickRow(d, actorId(0), 1); })
             .waitFor("the menu", [](Driver& d) { return !d.openPopups().empty(); }, "actor 0's menu", 3.0)
-            .click("Remove actor (disabled)", in("##Popup_", "Remove actor"))
-            .frames("settle", 3)
+            .check("Remove actor is there and disabled", [](Driver& d) -> std::optional<std::string> {
+                const auto* it = d.find(in("##Popup_", "Remove actor"));
+                if (it == nullptr) {
+                    return "no Remove actor in actor 0's menu";
+                }
+                return it->disabled ? std::nullopt : std::optional<std::string>("Remove actor is enabled on a locked track");
+            })
             .check("actor 0 is still there", [](Driver& d) { return sameCast(d, 5); })
             .key("close the menu", "Escape")
             .key("Cmd+Z (the lock)", "Cmd+Z")
@@ -1549,7 +1557,11 @@ void addTimelineTests(std::vector<TestDef>& out) {
             }, "Claude's teal group", 30.0)
             .step("Advanced", [](Driver& d) { return goToWorkspace(d, "Advanced", "advanced"); })
             .step("the Sequence tab", [](Driver& d) { return clickDockTab(d, kSequence, kSequence); })
+            .step("a taller Sequence panel", [](Driver& d) { return dragDockTopEdge(d, kSequence, -kTaller); })
             .waitFor("rows", rowsDrawn, "the track rows", 5.0)
+            .step("Dancers and its tracks in view", [](Driver& d) {
+                return showRows(d, {groupNamed(groupsNow(d), "Dancers"), actorId(3), actorId(4)});
+            })
             .check("the panel draws Dancers in teal", [](Driver& d) -> std::optional<std::string> {
                 const std::string id = groupNamed(groupsNow(d), "Dancers");
                 const auto* r = rowOf(d, id);
@@ -1563,7 +1575,8 @@ void addTimelineTests(std::vector<TestDef>& out) {
                 return std::nullopt;
             })
             .check("no error logged", noErrorsLogged)
-            .cleanup("put the cast back", restore);
+            .cleanup("put the cast back", restore)
+            .cleanup("the panel's height back", [](Driver& d) { return dragDockTopEdge(d, kSequence, kTaller); });
         out.push_back(t.take());
     }
 }
