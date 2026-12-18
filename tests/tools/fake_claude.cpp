@@ -28,6 +28,9 @@
 //                  "delayMs": 200,                               // waits first (a SIGINT ends the wait)
 //                  "hangOnLimit": "hang" | "ignoreTerm" } ] }    // after a limit, never end by itself (and
 //                                                               // with ignoreTerm, survive SIGTERM)
+//   "onMessage": [ { "contains": "Group the dancers", "turns": [ ... ] } ]   // ADR-2971: a message containing the
+//                                                               // text plays these turns instead, from their first; the
+//                                                               // main cursor is left where it was
 //
 // ADR-2684: a call may read what an earlier call returned, as a model reads a refusal and writes the next patch. Any
 // string in a call's `arguments` (a key or a value) of the form "${<call id>:<json pointer>}" is replaced by the value
@@ -697,6 +700,7 @@ int main(int argc, char** argv) {
     // The script is read again for every user message: a test that writes a new one starts it from its first turn,
     // and one that does not carries on where the conversation was (resumed ones included).
     json turns = json::array();
+    json onMessage = json::array(); // ADR-2971: turns a message picks by its text, beside the cursor's
     const auto loadScript = [&] {
         const std::string path = envOr("AVGEN_FAKE_CLAUDE_SCRIPT");
         if (path.empty()) {
@@ -707,6 +711,7 @@ int main(int argc, char** argv) {
         const std::string hash = std::to_string(std::hash<std::string>{}(text));
         const json doc = json::parse(text, nullptr, false);
         turns = doc.is_object() ? doc.value("turns", json::array()) : json::array();
+        onMessage = doc.is_object() ? doc.value("onMessage", json::array()) : json::array();
         if (hash != scriptHash) {
             scriptHash = hash;
             cursor = 0;
@@ -783,6 +788,19 @@ int main(int argc, char** argv) {
                        return names;
                    }()}});
 
+        // ADR-2971: a message whose text contains an `onMessage` entry's `contains` plays that entry's turns from their
+        // first, and the main script's cursor stays where it was (several Studio tests share one script).
+        std::optional<int> mainCursor;
+        for (const json& m : onMessage) {
+            const std::string needle = m.value("contains", std::string{});
+            if (!needle.empty() && text.find(needle) != std::string::npos) {
+                mainCursor = cursor;
+                turns = m.value("turns", json::array());
+                cursor = 0;
+                logLine(json{{"event", "onMessage"}, {"contains", needle}});
+                break;
+            }
+        }
         int played = 0;
         std::string finalText;
         const auto result = [&](json r) {
@@ -1016,6 +1034,10 @@ int main(int argc, char** argv) {
                 result(json{{"subtype", "error_during_execution"}, {"is_error", true}, {"result", "the MCP server went away"}});
                 break;
             }
+        }
+        if (mainCursor) {
+            cursor = *mainCursor;
+            record(json{{"type", "cursor"}, {"value", cursor}});
         }
     }
     if (relay.pid > 0) {

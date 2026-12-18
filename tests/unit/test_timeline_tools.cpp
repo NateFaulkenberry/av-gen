@@ -1,0 +1,465 @@
+// ADR-2971..2973: the timeline.* tools, who arranged a group, and the organising pass. Through a real `api::Session` over
+// a real `app::Engine`, with Studio's edit-history sink installed (the assistant's, which organises), so "one undo step"
+// and "attributed to the caller" are read from the history and the transaction's call log, not assumed.
+
+#include "ai/tool_api.hpp"
+#include "api/session.hpp"
+#include "app/ai_edit_sink.hpp"
+#include "app/edit_system.hpp"
+#include "app/engine.hpp"
+#include "seq/timeline_groups.hpp"
+#include "seq/timeline_organise.hpp"
+#include "ui/edit_history.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <filesystem>
+#include <unistd.h>
+
+using namespace avgen;
+using nlohmann::json;
+namespace fs = std::filesystem;
+
+namespace {
+
+std::string code(const api::CallResult& r) {
+    if (r.error) {
+        UNSCOPED_INFO(r.error->message);
+    }
+    return r.error ? ai::toolErrorCodeName(r.error->code) : "none";
+}
+
+json actor(const std::string& id, double from = 0.0, double to = 4.0) {
+    return json{{"id", id},
+                {"keys", json::array({json{{"time", from}, {"position", {0.0, 0.0, 0.0}}},
+                                      json{{"time", to}, {"position", {0.0, 0.0, 4.0}}}})}};
+}
+
+api::CallOptions as(const std::string& role, const std::string& txn = {}) {
+    api::CallOptions o;
+    o.actor = api::Actor{role, {}};
+    if (!txn.empty()) {
+        o.transaction = txn;
+    }
+    return o;
+}
+
+// A Studio-agent session (so the runner's actor is honoured) over an empty project, with the assistant's sink.
+struct Rig {
+    fs::path root;
+    app::Engine engine{app::EngineMode::Offline};
+    api::LocalHost host{engine};
+    app::EditSystem edits;
+    std::unique_ptr<api::Session> s;
+    std::unique_ptr<app::EditHistoryTransactionSink> sink;
+    bool organising = true;
+
+    explicit Rig(const std::string& name, bool organise = true) : organising(organise) {
+        root = fs::temp_directory_path() / ("avgen_tltools_" + name + "_" + std::to_string(getpid()));
+        fs::remove_all(root);
+        fs::create_directories(root);
+        root = fs::weakly_canonical(root);
+        api::SessionOptions o;
+        o.client = api::ClientInfo{api::ClientKind::StudioAgent, "avgen-studio", "1"};
+        o.permissions.readRoots = {root};
+        o.permissions.writeRoots = {root};
+        auto made = api::Session::create(std::move(o), host);
+        REQUIRE(made.has_value());
+        s = std::move(*made);
+        s->pump();
+        ok("project.create", json{{"path", (root / "p" / "p.json").string()}, {"scene", "empty"}}, as("person"));
+        edits.attach(&engine);
+        sink = std::make_unique<app::EditHistoryTransactionSink>(engine, edits, s->transactionSink());
+        sink->setAuthor("Claude");
+        sink->setOrganise(organise);
+        REQUIRE(s->setTransactionSink(sink.get()).has_value());
+    }
+    ~Rig() {
+        if (s) {
+            (void)s->setTransactionSink(nullptr);
+        }
+        s.reset();
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
+    Rig(const Rig&) = delete;
+    Rig& operator=(const Rig&) = delete;
+
+    api::CallResult call(const std::string& tool, const json& args, const api::CallOptions& o) { return s->call(tool, args, o); }
+    api::CallResult ok(const std::string& tool, const json& args, const api::CallOptions& o) {
+        auto r = call(tool, args, o);
+        INFO(tool << ": " << code(r) << " " << r.summary << "\n" << args.dump().substr(0, 1500));
+        REQUIRE(r.success);
+        return r;
+    }
+    // Sets the cast as the person (one undo entry), replacing any.
+    void cast(const json& actors, const api::CallOptions& o) {
+        const json doc = ok("document.get", json{{"document", "project"}}, as("person")).result.at("content");
+        json patch = json::array();
+        if (doc.contains("sequence") && doc["sequence"].is_object()) {
+            patch.push_back(json{{"op", "add"}, {"path", "/sequence/actors"}, {"value", actors}});
+        } else {
+            patch.push_back(json{{"op", "add"}, {"path", "/sequence"}, {"value", json{{"actors", actors}}}});
+        }
+        // In Studio the person's calls go through the person's own sink, which never organises; here one sink serves
+        // both, so the person's setup turns it off.
+        const bool person = o.actor && o.actor->role == "person" && !o.transaction;
+        if (person) {
+            sink->setOrganise(false);
+        }
+        ok("document.patch", json{{"document", "project"}, {"patch", patch}}, o);
+        if (person) {
+            sink->setOrganise(organising);
+        }
+    }
+    json actorsNow() {
+        const json doc = ok("document.get", json{{"document", "project"}}, as("person")).result.at("content");
+        return doc.contains("sequence") ? doc["sequence"].value("actors", json::array()) : json::array();
+    }
+    void addActors(const std::vector<std::string>& ids, const api::CallOptions& o) {
+        json now = actorsNow();
+        for (const std::string& id : ids) {
+            now.push_back(actor(id));
+        }
+        cast(now, o);
+    }
+    std::string begin() {
+        const auto r = ok("transaction.begin", json{{"label", "a request"}}, as("assistant"));
+        return r.result.at("id").get<std::string>();
+    }
+    api::CallResult commit(const std::string& id) { return ok("transaction.commit", json{{"id", id}}, as("assistant")); }
+    const seq::TimelineGroups& groups() const { return engine.timelineGroups(); }
+    std::optional<std::string> idOf(const std::string& name) const {
+        for (const auto& [id, g] : groups().groups) {
+            if (g.name == name) {
+                return id;
+            }
+        }
+        return std::nullopt;
+    }
+    std::vector<std::string> labels() const { return edits.history().labels(); }
+    bool undo() { return edits.execute(app::EditAction::Undo, engine); }
+};
+
+std::vector<std::string> childIds(const seq::TrackGroup& g) {
+    std::vector<std::string> out;
+    for (const auto& m : g.children) {
+        out.push_back(m.id);
+    }
+    return out;
+}
+
+} // namespace
+
+// ---- the pure rules --------------------------------------------------------------------------------------------------
+
+TEST_CASE("Group names come from track ids: the number goes, words are split and capitalised", "[timeline-tools]") {
+    CHECK(seq::trackStem("alien_pop_0013") == "alien_pop");
+    CHECK(seq::trackStem("walkerB_07") == "walkerB");
+    CHECK(seq::trackStem("0042") == "0042");
+    CHECK(seq::stemName("alien_pop") == "Alien pop");
+    CHECK(seq::stemName("walkerB") == "Walker B");
+    CHECK(seq::stemName("chorus-lights") == "Chorus lights");
+}
+
+TEST_CASE("The default plan groups tracks named alike, nests a shared first word and leaves a lone track",
+          "[timeline-tools]") {
+    const std::vector<std::string> actors{"alien_pop_01", "alien_pop_02", "alien_band_01", "alien_band_02", "drummer_01",
+                                          "drummer_02", "drummer_03", "moon"};
+    const seq::OrganisePlan plan = seq::defaultOrganisePlan({}, actors, actors);
+    auto out = seq::applyOrganisePlan({}, actors, plan, 7);
+    REQUIRE(out.has_value());
+    const seq::TimelineGroups& g = out->groups;
+    const auto named = [&](const std::string& name) -> const seq::TrackGroup* {
+        for (const auto& [id, group] : g.groups) {
+            if (group.name == name) {
+                return &group;
+            }
+        }
+        return nullptr;
+    };
+    REQUIRE(named("Alien") != nullptr);
+    REQUIRE(named("Alien pop") != nullptr);
+    REQUIRE(named("Alien band") != nullptr);
+    REQUIRE(named("Drummer") != nullptr);
+    CHECK(named("Moon") == nullptr); // alone: stays at the top level
+    CHECK(childIds(*named("Drummer")) == std::vector<std::string>{"drummer_01", "drummer_02", "drummer_03"});
+    CHECK(named("Alien")->children.size() == 2);
+    for (const auto& [id, group] : g.groups) {
+        CHECK(group.byAgent);
+    }
+    CHECK(g.parentOf(seq::GroupMember::actor("moon")).value_or(std::string{}).empty());
+    CHECK(g.validate().has_value());
+}
+
+TEST_CASE("Who arranged a group: an owner's change takes it over, an agent's never does", "[timeline-tools]") {
+    seq::TimelineGroups agent;
+    auto made = seq::createGroup({}, std::vector<std::string>{"a", "b"}, "g1", "Mine", {"", 0},
+                                 std::vector{seq::GroupMember::actor("a")});
+    REQUIRE(made.has_value());
+    agent = seq::stampArrangement({}, *made, seq::Arranger::Agent);
+    CHECK(agent.find("g1")->byAgent);
+    const json j = agent.toJson();
+    CHECK(j["groups"]["g1"]["arrangedBy"] == "agent");
+    CHECK(seq::TimelineGroups::fromJson(j)->find("g1")->byAgent);
+
+    // The owner renames it: now it is the owner's, and the field is gone.
+    auto renamed = seq::renameGroup(agent, "g1", "Ours");
+    const seq::TimelineGroups owned = seq::stampArrangement(agent, *renamed, seq::Arranger::Owner);
+    CHECK_FALSE(owned.find("g1")->byAgent);
+    CHECK_FALSE(owned.toJson()["groups"]["g1"].contains("arrangedBy"));
+
+    // An agent's edit of an owner's group keeps it the owner's -- and the guardrail refuses it.
+    auto again = seq::renameGroup(owned, "g1", "Theirs");
+    const seq::TimelineGroups stamped = seq::stampArrangement(owned, *again, seq::Arranger::Agent);
+    CHECK_FALSE(stamped.find("g1")->byAgent);
+    CHECK(seq::agentEditRefusal(owned, stamped).has_value());
+
+    // An unknown arranger is refused on read.
+    json bad = j;
+    bad["groups"]["g1"]["arrangedBy"] = "robot";
+    CHECK_FALSE(seq::TimelineGroups::fromJson(bad).has_value());
+}
+
+TEST_CASE("The guardrail: an owner's group keeps its name, place and members; a new track may join its end",
+          "[timeline-tools]") {
+    const std::vector<std::string> actors{"a", "b", "c", "d"};
+    seq::TimelineGroups owner = *seq::createGroup({}, actors, "g1", "Band", {"", 0},
+                                                  std::vector{seq::GroupMember::actor("a"), seq::GroupMember::actor("b")});
+    owner = *seq::createGroup(owner, actors, "g2", "Other", {"", 1}, std::vector{seq::GroupMember::actor("c")});
+    const auto refused = [&](const Result<seq::TimelineGroups>& next) {
+        REQUIRE(next.has_value());
+        return seq::agentEditRefusal(owner, seq::stampArrangement(owner, *next, seq::Arranger::Agent)).has_value();
+    };
+    CHECK(refused(seq::renameGroup(owner, "g1", "X")));
+    CHECK(refused(seq::setGroupColor(owner, "g1", 0xff0000u)));
+    CHECK(refused(seq::deleteGroup(owner, "g1")));
+    CHECK(refused(seq::moveMembers(owner, actors, std::vector{seq::GroupMember::actor("a")}, {"", 99})));       // taken out
+    CHECK(refused(seq::moveMembers(owner, actors, std::vector{seq::GroupMember::actor("b")}, {"g1", 0})));      // reordered
+    CHECK(refused(seq::moveMembers(owner, actors, std::vector{seq::GroupMember::actor("c")}, {"g1", 2})));      // from another group
+    CHECK(refused(seq::moveMembers(owner, actors, std::vector{seq::GroupMember::group("g2")}, {"g1", 2})));     // a group moved in
+    CHECK_FALSE(refused(seq::moveMembers(owner, actors, std::vector{seq::GroupMember::actor("d")}, {"g1", 2}))); // a top-level track
+    CHECK_FALSE(refused(seq::createGroup(owner, actors, "g3", "New", {"", 0})));                                // a new group beside
+}
+
+// ---- the tools -------------------------------------------------------------------------------------------------------
+
+TEST_CASE("timeline tools: each edit is one undo step, read back by list_groups", "[timeline-tools]") {
+    Rig rig("edits");
+    rig.cast(json::array({actor("a_1"), actor("a_2"), actor("b_1"), actor("c_1")}), as("person"));
+    const std::size_t base = rig.edits.history().undoSize();
+
+    const auto made = rig.ok("timeline.create_group", json{{"name", "Pair"}, {"tracks", {"a_1", "a_2"}}}, as("person"));
+    const std::string pair = made.result.at("id").get<std::string>();
+    CHECK(rig.edits.history().undoSize() == base + 1);
+    CHECK(rig.labels().back() == "Group tracks");
+    CHECK(childIds(*rig.groups().find(pair)) == std::vector<std::string>{"a_1", "a_2"});
+    CHECK_FALSE(rig.groups().find(pair)->byAgent); // the person's
+
+    rig.ok("timeline.create_group", json{{"name", "Outer"}, {"groups", {"Pair"}}}, as("person"));
+    const std::string outer = *rig.idOf("Outer");
+    CHECK(rig.groups().parentOf(seq::GroupMember::group(pair)) == outer);
+    rig.ok("timeline.move", json{{"tracks", {"b_1"}}, {"to", "Pair"}}, as("person"));
+    CHECK(childIds(*rig.groups().find(pair)) == std::vector<std::string>{"a_1", "a_2", "b_1"});
+    rig.ok("timeline.rename_group", json{{"group", pair}, {"name", "Trio"}}, as("person"));
+    CHECK(rig.groups().find(pair)->name == "Trio");
+    CHECK(rig.edits.history().undoSize() == base + 4);
+
+    const json listed = rig.ok("timeline.list_groups", json::object(), as("person")).result;
+    REQUIRE(listed.at("groups").size() == 2);
+    CHECK(listed["groups"][0]["name"] == "Outer");
+    CHECK(listed["groups"][1]["name"] == "Trio");
+    CHECK(listed["groups"][1]["parent"] == outer);
+    CHECK(listed["groups"][1]["trackCount"] == 3);
+    CHECK(listed["groups"][1]["arrangedBy"] == "owner");
+    CHECK(listed["ungrouped"] == json::array({"c_1"}));
+
+    rig.ok("timeline.fold", json{{"groups", {"Trio"}}, {"folded", true}}, as("person"));
+    CHECK(rig.engine.timelineCollapsed() == std::vector<std::string>{pair});
+    CHECK(rig.edits.history().undoSize() == base + 4); // view state: no entry
+    CHECK(rig.ok("timeline.list_groups", json::object(), as("person")).result["groups"][1]["folded"] == true);
+
+    rig.ok("timeline.delete_group", json{{"group", "Outer"}}, as("person"));
+    CHECK(rig.groups().find(outer) == nullptr);
+    CHECK(rig.groups().parentOf(seq::GroupMember::group(pair)) == std::string{});
+    CHECK(rig.actorsNow().size() == 4); // no track removed
+
+    // Each undo takes back one edit.
+    REQUIRE(rig.undo());
+    CHECK(rig.groups().find(outer) != nullptr);
+    REQUIRE(rig.undo());
+    CHECK(rig.groups().find(pair)->name == "Pair");
+    REQUIRE(rig.undo());
+    CHECK(childIds(*rig.groups().find(pair)) == std::vector<std::string>{"a_1", "a_2"});
+}
+
+TEST_CASE("timeline tools: refused cleanly for an unknown group or track, changing nothing", "[timeline-tools]") {
+    Rig rig("refused");
+    rig.cast(json::array({actor("a_1")}), as("person"));
+    const std::size_t base = rig.edits.history().undoSize();
+    auto r = rig.call("timeline.create_group", json{{"name", "X"}, {"tracks", {"nope"}}}, as("person"));
+    CHECK(code(r) == "NOT_FOUND");
+    r = rig.call("timeline.rename_group", json{{"group", "nope"}, {"name", "Y"}}, as("person"));
+    CHECK(code(r) == "NOT_FOUND");
+    r = rig.call("timeline.create_group", json{{"name", ""}}, as("person"));
+    CHECK(code(r) == "INVALID_ARGUMENTS");
+    CHECK(rig.groups().empty());
+    CHECK(rig.edits.history().undoSize() == base);
+}
+
+TEST_CASE("timeline tools: a call is attributed to the role that made it", "[timeline-tools]") {
+    Rig rig("attribution");
+    rig.cast(json::array({actor("a_1"), actor("a_2")}), as("person"));
+    const std::string txn = rig.begin();
+    rig.ok("timeline.create_group", json{{"name", "Pair"}, {"tracks", {"a_1", "a_2"}}}, as("engine", txn));
+    const json log = rig.ok("transaction.status", json{{"id", txn}}, as("assistant")).result.at("callLog");
+    REQUIRE(log.size() == 1);
+    CHECK(log[0].at("actor") == json{{"role", "engine"}});
+    CHECK(log[0].at("changes")[0].at("target") == "project/timelineGroups");
+    rig.commit(txn);
+    CHECK(rig.groups().find(*rig.idOf("Pair"))->byAgent); // an agent made it
+    CHECK(rig.edits.history().undoEntries().back().command->author == "Claude");
+}
+
+TEST_CASE("timeline tools: an agent leaves the owner's groups as they are", "[timeline-tools]") {
+    Rig rig("guard");
+    rig.cast(json::array({actor("a_1"), actor("a_2"), actor("a_3"), actor("new_1")}), as("person"));
+    rig.ok("timeline.create_group", json{{"name", "Band"}, {"tracks", {"a_1", "a_2"}}}, as("person"));
+    const std::string band = *rig.idOf("Band");
+    const seq::TimelineGroups before = rig.groups();
+
+    for (const auto& [tool, args] : std::vector<std::pair<std::string, json>>{
+             {"timeline.rename_group", json{{"group", "Band"}, {"name", "Mine now"}}},
+             {"timeline.delete_group", json{{"group", "Band"}}},
+             {"timeline.move", json{{"tracks", {"a_1"}}, {"to", ""}}},
+             {"timeline.move", json{{"tracks", {"a_2"}}, {"to", "Band"}, {"index", 0}}}}) {
+        INFO(tool << " " << args.dump());
+        const auto r = rig.call(tool, args, as("engine"));
+        CHECK(code(r) == "FAILED_PRECONDITION");
+        CHECK(rig.groups() == before);
+    }
+    // A document.patch cannot get round it.
+    json block = before.toJson();
+    block["groups"][band]["name"] = "Patched";
+    const auto patched = rig.call("document.patch",
+                                  json{{"document", "project"}, {"patch", json::array({json{{"op", "add"}, {"path", "/timelineGroups"}, {"value", block}}})}},
+                                  as("assistant"));
+    CHECK(code(patched) == "FAILED_PRECONDITION");
+    CHECK(rig.groups() == before);
+
+    // Folding the owner's group is left alone, not refused.
+    const json fold = rig.ok("timeline.fold", json{{"groups", {"Band"}}, {"folded", true}}, as("engine")).result;
+    CHECK(fold.at("skipped").size() == 1);
+    CHECK(rig.engine.timelineCollapsed().empty());
+
+    // A top-level track may join the end of the owner's group; the group stays the owner's.
+    rig.ok("timeline.move", json{{"tracks", {"a_3"}}, {"to", "Band"}}, as("engine"));
+    CHECK(childIds(*rig.groups().find(band)) == std::vector<std::string>{"a_1", "a_2", "a_3"});
+    CHECK_FALSE(rig.groups().find(band)->byAgent);
+
+    // The person may do any of it.
+    rig.ok("timeline.rename_group", json{{"group", "Band"}, {"name", "Renamed"}}, as("person"));
+    CHECK(rig.groups().find(band)->name == "Renamed");
+}
+
+TEST_CASE("timeline tools: the person's edit of an agent's group makes it the person's", "[timeline-tools]") {
+    Rig rig("takeover");
+    rig.cast(json::array({actor("a_1"), actor("a_2"), actor("b_1")}), as("person"));
+    rig.ok("timeline.create_group", json{{"name", "Pair"}, {"tracks", {"a_1", "a_2"}}}, as("engine"));
+    const std::string pair = *rig.idOf("Pair");
+    REQUIRE(rig.groups().find(pair)->byAgent);
+    rig.ok("timeline.move", json{{"tracks", {"b_1"}}, {"to", "Pair"}}, as("person"));
+    CHECK_FALSE(rig.groups().find(pair)->byAgent);
+    // From then on the agent may not take a track out of it.
+    CHECK(code(rig.call("timeline.move", json{{"tracks", {"b_1"}}, {"to", ""}}, as("engine"))) == "FAILED_PRECONDITION");
+}
+
+TEST_CASE("timeline.group_activity reports where a group's tracks are active", "[timeline-tools]") {
+    Rig rig("activity");
+    rig.cast(json::array({actor("a_1", 2.0, 6.0), actor("a_2", 4.0, 8.0), actor("z_1", 20.0, 30.0)}), as("person"));
+    rig.ok("timeline.create_group", json{{"name", "Pair"}, {"tracks", {"a_1", "a_2"}}}, as("person"));
+    const json r = rig.ok("timeline.group_activity", json{{"group", "Pair"}}, as("art")).result;
+    CHECK(r.at("trackCount") == 2);
+    CHECK(r.at("peak") == 2);
+    REQUIRE(r.at("spans").size() == 1);
+    CHECK(r["spans"][0]["from"].get<double>() <= 2.0);
+    CHECK(r["spans"][0]["from"].get<double>() > 1.5);
+    CHECK(r["spans"][0]["to"].get<double>() >= 8.0);
+    CHECK(r["spans"][0]["to"].get<double>() < 8.5);
+    CHECK(r["spans"][0]["active"] == 2);
+}
+
+TEST_CASE("timeline.organise is its own undo step, after the request's", "[timeline-tools]") {
+    Rig rig("organise");
+    rig.cast(json::array({actor("moon")}), as("person"));
+    const std::size_t base = rig.edits.history().undoSize();
+
+    const std::string txn = rig.begin();
+    rig.addActors({"drummer_01", "drummer_02", "drummer_03"}, as("engine", txn));
+    const json out = rig.ok("timeline.organise", json{{"auto", true}}, as("assistant", txn)).result;
+    CHECK(out.at("placed").size() == 3);
+    rig.commit(txn);
+
+    REQUIRE(rig.edits.history().undoSize() == base + 2);
+    CHECK(rig.labels().back() == seq::kOrganisedLabel);
+    CHECK(rig.edits.history().undoEntries().back().command->author == "Claude");
+    REQUIRE(rig.idOf("Drummer"));
+
+    // Undo once: the organising goes, the tracks stay.
+    REQUIRE(rig.undo());
+    CHECK_FALSE(rig.idOf("Drummer"));
+    CHECK(rig.actorsNow().size() == 4);
+    // Undo again: the request's tracks go.
+    REQUIRE(rig.undo());
+    CHECK(rig.actorsNow().size() == 1);
+}
+
+TEST_CASE("A request that adds tracks and leaves them ungrouped ends with them grouped, as its own step",
+          "[timeline-tools]") {
+    Rig rig("backstop");
+    rig.cast(json::array({actor("a_1"), actor("a_2")}), as("person"));
+    rig.ok("timeline.create_group", json{{"name", "Band"}, {"tracks", {"a_1", "a_2"}}}, as("person"));
+    const seq::TrackGroup band = *rig.groups().find(*rig.idOf("Band"));
+    const std::size_t base = rig.edits.history().undoSize();
+
+    const std::string txn = rig.begin();
+    rig.addActors({"walker_01", "walker_02", "walker_03", "lamp"}, as("engine", txn));
+    rig.commit(txn);
+
+    REQUIRE(rig.idOf("Walker"));
+    const seq::TrackGroup& walkers = *rig.groups().find(*rig.idOf("Walker"));
+    CHECK(walkers.byAgent);
+    CHECK(childIds(walkers) == std::vector<std::string>{"walker_01", "walker_02", "walker_03"});
+    CHECK(rig.groups().parentOf(seq::GroupMember::actor("lamp")).value_or(std::string{}).empty()); // alone: left at the top
+    CHECK(*rig.groups().find(*rig.idOf("Band")) == band);                                // the owner's: untouched
+    REQUIRE(rig.edits.history().undoSize() == base + 2);
+    CHECK(rig.labels().back() == seq::kOrganisedLabel);
+    REQUIRE(rig.undo());
+    CHECK_FALSE(rig.idOf("Walker"));
+    CHECK(rig.actorsNow().size() == 6);
+}
+
+TEST_CASE("The person's sink does not organise", "[timeline-tools]") {
+    Rig rig("person-sink", false);
+    rig.cast(json::array({actor("a_1")}), as("person"));
+    const std::string txn = rig.begin();
+    rig.addActors({"walker_01", "walker_02"}, as("person", txn));
+    rig.commit(txn);
+    CHECK(rig.groups().groups.empty());
+    CHECK(rig.labels().back() != seq::kOrganisedLabel);
+}
+
+TEST_CASE("A new track whose name fits the owner's group joins its end; nothing else of the owner's moves",
+          "[timeline-tools]") {
+    Rig rig("fit");
+    rig.cast(json::array({actor("walker_01"), actor("walker_02"), actor("tree")}), as("person"));
+    rig.ok("timeline.create_group", json{{"name", "Walker"}, {"tracks", {"walker_01", "walker_02"}}}, as("person"));
+    const std::string owners = *rig.idOf("Walker");
+    const std::string txn = rig.begin();
+    rig.addActors({"walker_03"}, as("engine", txn));
+    rig.commit(txn);
+    const seq::TrackGroup& g = *rig.groups().find(owners);
+    CHECK(childIds(g) == std::vector<std::string>{"walker_01", "walker_02", "walker_03"});
+    CHECK_FALSE(g.byAgent);
+    CHECK(rig.groups().groups.size() == 1);
+}

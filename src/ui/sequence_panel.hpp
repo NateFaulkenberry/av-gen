@@ -28,7 +28,7 @@
 #include "audio/waveform.hpp"
 #include "seq/sequence.hpp"
 #include "ui/edit_history.hpp"
-#include "ui/timeline/activity.hpp"
+#include "seq/timeline_activity.hpp"
 #include "ui/timeline_rows.hpp"
 #include "ui/ui_logic.hpp"
 
@@ -177,7 +177,7 @@ public:
     [[nodiscard]] const std::string& renamingGroup() const { return renaming_; }
     // ADR-2970: the folded groups' overview lanes (and how often they have been built), and the count the pointer was
     // last shown over one ("" when it is over none).
-    [[nodiscard]] const GroupActivity& activity() const { return activity_; }
+    [[nodiscard]] const seq::GroupActivity& activity() const { return activity_; }
     [[nodiscard]] const std::string& activityShown() const { return activityShown_; }
 
     // ---- what the arrow keys step by (ADR-357) ---------------------------------------------------
@@ -497,7 +497,6 @@ private:
 
     // ADR-2900/2901: the track rows, their viewport and the row gestures.
     TrackRows rows_;
-    std::uint64_t foldRevision_ = 0;
     float rowScroll_ = 0.0f;
     float rowScrollGrab_ = 0.0f;
     std::vector<seq::GroupMember> rowPicked_;  // headers picked (click, Cmd+click)
@@ -513,8 +512,8 @@ private:
     std::vector<RowRect> rowRects_;
     TrackArea trackArea_;
     // ADR-2970: what a folded group's row shows.
-    GroupActivity activity_;
-    std::vector<ActivityRun> activityRuns_; // reused each frame
+    seq::GroupActivity activity_;
+    std::vector<seq::ActivityRun> activityRuns_; // reused each frame
     std::string activityShown_;
 };
 

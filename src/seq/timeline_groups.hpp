@@ -10,8 +10,15 @@
 //   "timelineGroups": {
 //     "version": 1,
 //     "root":   [ {"group": "3f9a1c07"}, {"actor": "alien_pop_0013"} ],
-//     "groups": { "3f9a1c07": { "name": "Characters", "color": "#6f8fb5", "children": [ {"actor": "alien_pop_0021"} ] } }
+//     "groups": { "3f9a1c07": { "name": "Characters", "color": "#6f8fb5", "children": [ {"actor": "alien_pop_0021"} ] },
+//                 "b21e44d0": { "name": "Dancers", "arrangedBy": "agent", "children": [ ... ] } }
 //   }
+//
+// ADR-2972: who last arranged a group. A group with no `arrangedBy` is the owner's: the person made it or last changed
+// it by hand. `"arrangedBy": "agent"` marks one an in-app Claude role made and nobody has rearranged since. An agent never
+// renames, moves, deletes or reorders an owner's group, nor takes a track out of one (`agentEditRefusal`). The field is
+// optional and additive (no version change): a build that does not know it drops it on save, which makes the group
+// the owner's -- the safe direction.
 //
 // A member is a typed reference: a one-key object `{"<kind>": "<id>"}`. This build knows `group` and `actor`; a member
 // of any other kind is kept where it is, written back unchanged and not drawn, so another kind of track can join a group
@@ -62,6 +69,7 @@ struct TrackGroup {
     std::string name;
     std::optional<std::uint32_t> color; // 0xRRGGBB; unset = no colour
     std::vector<GroupMember> children;
+    bool byAgent = false; // ADR-2972: arranged by an agent (and by nobody since); false = the owner's
     friend bool operator==(const TrackGroup&, const TrackGroup&) = default;
 };
 
@@ -128,6 +136,19 @@ struct TimelineGroups {
 // A fresh 8-hex-digit id not used by any group of `in`, from `seed` (any number; a caller passes something that
 // changes, such as a clock).
 [[nodiscard]] std::string newGroupId(const TimelineGroups& in, std::uint64_t seed);
+
+// ---- who arranged it (ADR-2972) -----------------------------------------------------------------------------------
+
+enum class Arranger : std::uint8_t { Owner, Agent };
+
+// `after` as `who` leaves it: a group the edit made is `who`'s; a group the OWNER changed (its name, colour, children or
+// place) becomes the owner's. An agent's edit never makes an owner's group the agent's.
+[[nodiscard]] TimelineGroups stampArrangement(const TimelineGroups& before, TimelineGroups after, Arranger who);
+
+// Why an agent may not make this edit, or nothing. Refused: an owner's group renamed, recoloured, moved to another
+// parent, deleted or handed to the agent; one of its members removed or reordered; and anything added to it but a track
+// that no group held before (a new or top-level track, added at the end: "when the fit is clear").
+[[nodiscard]] std::optional<std::string> agentEditRefusal(const TimelineGroups& before, const TimelineGroups& after);
 
 // ---- the tree as drawn ----------------------------------------------------------------------------------------------
 

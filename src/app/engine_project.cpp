@@ -2866,6 +2866,8 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
         }
     }
     timelineCollapsed_.clear();
+    ++timelineCollapsedRevision_;
+    timelineOrganiseMark_.reset();
     if (const auto e = doc.find("editor"); e != doc.end() && e->is_object()) {
         if (const auto tl = e->find("timeline"); tl != e->end() && tl->is_object()) {
             if (const auto c = tl->find("collapsed"); c != tl->end() && c->is_array()) {

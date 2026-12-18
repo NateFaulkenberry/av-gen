@@ -90,14 +90,15 @@ void rootEntries(std::vector<TypingEntry>& e) {
         const json members{{"type", "array"}, {"items", member}};
         const json group{{"type", "object"},
                          {"description", "A group by id: {\"name\": ..., \"color\": \"#rrggbb\" (optional), "
-                                         "\"children\": [members]}."}};
+                                         "\"children\": [members], \"arrangedBy\": \"agent\" (optional; absent is the owner's, "
+                                         "ADR-2972)}. Agents arrange groups with the timeline.* tools."}};
         add(e, "/timelineGroups",
             described(json{{"type", "object"},
                            {"properties",
                             {{"version", {{"type", "integer"}, {"minimum", 1}, {"maximum", 1}}},
                              {"root", members},
                              {"groups", group}}}},
-                      "ADR-2900: how the timeline's tracks are grouped, by hand. Presentation only: playback never reads "
+                      "ADR-2900: how the timeline's tracks are grouped. Presentation only: playback never reads "
                       "it. Every group is listed once (by `root` or one other group), a member appears once, and a "
                       "track not listed follows the listed members at the top level."));
     }

@@ -1596,6 +1596,7 @@ void Application::initControlPlane(api::SessionOptions session) {
     aiEditSink_ = std::make_unique<EditHistoryTransactionSink>(*engine_, edits_,
                                                                ai_->transactionSink());
     aiEditSink_->setAuthor("Claude"); // ADR-2410: the History tab says who made an entry
+    aiEditSink_->setOrganise(true);   // ADR-2973: the assistant organises the tracks it adds, as an entry of its own
     ai_->setTransactionSink(aiEditSink_.get());
     // ADR-1106/1113: the performance tools run this executable's --live-profile on a scratch copy. Installed in every
     // session (a headless --ai-script run too), so the tools are reachable wherever the control plane is.

@@ -44,6 +44,21 @@ are one transaction, so the person undoes all of it with one step. Never begin o
   `sequence.add_marker`. Keyframes: `sequencer.add_keyframe`.
 - **Anything the tools do not cover** can be a `document.patch` on the scene or project document. See below.
 
+## Keep the timeline organised
+
+The Sequence panel lists the tracks (sequence actors) in named, nestable groups. Use the `timeline.*` tools for them, not
+a `document.patch` of `timelineGroups`: `timeline.list_groups` (ids, members, `folded`, `arrangedBy`, `ungrouped`),
+`timeline.create_group`, `timeline.move`, `timeline.rename_group`, `timeline.delete_group` (its tracks stay),
+`timeline.fold`, `timeline.group_activity` (where a group's tracks are active), and `timeline.organise` for many tracks
+at once (`auto: true` groups tracks named alike).
+
+- After adding or removing tracks, keys or routes, organise: put new tracks in clearly named groups (a section, a
+  character, an effect family: "Dancers", "Chorus lights"), nest where it helps, fold the groups you are not working on,
+  and remove groups you left empty. Check `ungrouped` before you finish.
+- A group with `arrangedBy: owner` is the person's. Do not move, rename, fold or delete it, or take a track out of it,
+  unless asked. A new track may join the end of it when it clearly belongs there.
+- The organising is its own undo step, "Organised the timeline", so the person can take it back and keep the rest.
+
 ## Patching the scene document: look keys up, never guess them
 
 A value that already has a parameter is a `parameter.set` or `environment.set`, not a patch. A patch is for structure:

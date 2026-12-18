@@ -7,6 +7,7 @@
 
 #include "app/application.hpp"
 #include "assets/image.hpp"
+#include "seq/timeline_organise.hpp"
 #include "ui/sequence_panel.hpp"
 
 #include <fmt/format.h>
@@ -16,6 +17,8 @@
 #include <algorithm>
 #include <array>
 #include <fstream>
+#include <iterator>
+#include <sstream>
 
 namespace avgen::app::e2e {
 
@@ -338,6 +341,35 @@ int distance(const std::array<int, 3>& a, const std::array<int, 3>& b) {
 }
 
 } // namespace
+
+// ---- agents arrange the timeline (ADR-2971..2973) ---------------------------------------------------------------------
+//
+// The fake Claude plays the turns `tests/data/studio/e2e.ai-script.json` keys to each message's text (`onMessage`), so
+// these tests leave the shared script's cursor alone.
+constexpr const char* kThread = "###create.thread"; // Create's conversation, and the composer under it
+
+std::string fakeLog(Driver& d) {
+    std::ifstream in(d.outDir() / "fake-claude.jsonl");
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+T& sendToClaude(T& t, const std::string& message) {
+    return t.step("Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+        .type("the message", byId(kThread, "##message"), message)
+        .click("Send", exactly(kThread, "Send"));
+}
+
+std::optional<std::string> organisedLast(Driver& d) {
+    const auto labels = d.historyLabels();
+    if (labels.empty() || labels.back() != seq::kOrganisedLabel) {
+        return fmt::format("the newest history entry is '{}', not '{}'", labels.empty() ? "" : labels.back(),
+                           seq::kOrganisedLabel);
+    }
+    if (d.newestAuthor() != "Claude") {
+        return "the organising entry is by '" + d.newestAuthor() + "', not Claude";
+    }
+    return std::nullopt;
+}
 
 void addTimelineTests(std::vector<TestDef>& out) {
     out.push_back(
@@ -826,6 +858,161 @@ void addTimelineTests(std::vector<TestDef>& out) {
             .check("no error logged", noErrorsLogged)
             .cleanup("put the cast back", restore)
             .cleanup("the panel's height back", [](Driver& d) { return dragDockTopEdge(d, kSequence, kTaller); });
+        out.push_back(t.take());
+    }
+
+    // An agent groups tracks with timeline.create_group; the Sequence panel draws the group with its tracks inside.
+    {
+        T t("timeline.agent-groups-tracks", "timeline", "Claude groups two tracks; the Sequence panel shows the group");
+        t.screen("Create, then Advanced > Sequence")
+            .component("timeline.create_group, the track rows")
+            .expect("asked to group the dancers, Claude's timeline.create_group makes \"Dancers\" holding actors 3 and 4, "
+                    "marked as the agent's; Advanced > Sequence draws a Dancers group row with both tracks inside it; the "
+                    "request is one history entry by Claude, named for the iteration")
+            .tag("real-input")
+            .tag("ai")
+            .step("project", needProject, 20.0)
+            .step("five actors, no groups", [](Driver& d) { return arrangeCast(d, overviewCast(), json()); });
+        sendToClaude(t, "Group the dancers on the timeline")
+            .waitFor("Dancers exists", [](Driver& d) { return !groupNamed(groupsNow(d), "Dancers").empty(); },
+                     "Claude's group", 30.0)
+            .check("it holds the two dancers and is the agent's", [](Driver& d) -> std::optional<std::string> {
+                const json g = groupsNow(d);
+                const json& dancers = g["groups"][groupNamed(g, "Dancers")];
+                if (dancers.value("children", json::array()) != json::array({member("actor", actorId(3)), member("actor", actorId(4))})) {
+                    return "Dancers holds " + dancers.dump();
+                }
+                if (dancers.value("arrangedBy", "") != "agent") {
+                    return std::string("Dancers is not marked as the agent's");
+                }
+                return std::nullopt;
+            })
+            .check("one history entry, Claude's, named for the request", [](Driver& d) -> std::optional<std::string> {
+                // The request changed nothing but the groups, so its organising is its only entry, which Create names
+                // for the iteration (a request that also adds tracks gets two: see agent-organises-new-tracks).
+                const auto labels = d.historyLabels();
+                if (labels.empty() || labels.back().find("Group the dancers") == std::string::npos) {
+                    return "the newest history entry is '" + (labels.empty() ? std::string() : labels.back()) + "'";
+                }
+                if (labels.size() >= 2 && labels[labels.size() - 2] == seq::kOrganisedLabel) {
+                    return std::string("a second organising entry under it");
+                }
+                return d.newestAuthor() == "Claude" ? std::nullopt
+                                                    : std::optional<std::string>("the entry is by '" + d.newestAuthor() + "'");
+            })
+            .step("Advanced", [](Driver& d) { return goToWorkspace(d, "Advanced", "advanced"); })
+            .step("the Sequence tab", [](Driver& d) { return clickDockTab(d, kSequence, kSequence); })
+            .waitFor("rows", rowsDrawn, "the track rows", 5.0)
+            .check("the panel shows Dancers with its tracks inside", [](Driver& d) -> std::optional<std::string> {
+                const std::string id = groupNamed(groupsNow(d), "Dancers");
+                const auto* g = rowOf(d, id);
+                if (g == nullptr || !g->group || g->label.find("Dancers") == std::string::npos || g->depth != 0) {
+                    return "no Dancers group row at the top level: " + rowsSeen(d);
+                }
+                for (int i : {3, 4}) {
+                    const auto* a = rowOf(d, actorId(i));
+                    if (a == nullptr || a->depth != 1) {
+                        return fmt::format("actor {} is not drawn inside Dancers: {}", i, rowsSeen(d));
+                    }
+                }
+                return std::nullopt;
+            })
+            .capture("timeline-agent-grouped")
+            .check("no error logged", noErrorsLogged)
+            .cleanup("put the cast back", restore);
+        out.push_back(t.take());
+    }
+
+    // An agent adds tracks and does not group them: the request still ends with them grouped, as its own undo entry.
+    {
+        T t("timeline.agent-organises-new-tracks", "timeline",
+            "Claude adds three tracks without grouping them; they end up grouped, and Cmd+Z takes back only that");
+        t.screen("Create, then Advanced > Sequence")
+            .component("the assistant's edit history sink, Edit > Undo")
+            .expect("Claude's request adds drummer_01..03 with document.patch and nothing else; when it finishes they are "
+                    "in a \"Drummer\" group, the history's newest entry is Claude's \"Organised the timeline\" above the "
+                    "request's own; one Cmd+Z removes the group and keeps the three tracks")
+            .tag("real-input")
+            .tag("ai")
+            .tag("undo")
+            .step("project", needProject, 20.0)
+            .step("five actors, no groups", [](Driver& d) { return arrangeCast(d, overviewCast(), json()); });
+        sendToClaude(t, "Add three drummers to the sequence")
+            .waitFor("Drummer exists", [](Driver& d) { return !groupNamed(groupsNow(d), "Drummer").empty(); },
+                     "the new tracks grouped", 30.0)
+            .check("the three drummers are in it", [](Driver& d) -> std::optional<std::string> {
+                const json g = groupsNow(d);
+                const json kids = g["groups"][groupNamed(g, "Drummer")].value("children", json::array());
+                const json want = json::array({member("actor", "drummer_01"), member("actor", "drummer_02"), member("actor", "drummer_03")});
+                return kids == want ? std::nullopt : std::optional<std::string>("Drummer holds " + kids.dump());
+            })
+            .check("the organising is its own entry, above the request's", [](Driver& d) -> std::optional<std::string> {
+                if (auto bad = organisedLast(d)) {
+                    return bad;
+                }
+                const auto labels = d.historyLabels();
+                if (labels.size() < 2 || labels[labels.size() - 2] == seq::kOrganisedLabel) {
+                    return std::string("no request entry under the organising one");
+                }
+                return std::nullopt;
+            })
+            .step("Advanced", [](Driver& d) { return goToWorkspace(d, "Advanced", "advanced"); })
+            .step("the Sequence tab", [](Driver& d) { return clickDockTab(d, kSequence, kSequence); })
+            .waitFor("rows", rowsDrawn, "the track rows", 5.0)
+            .key("Cmd+Z", "Cmd+Z")
+            .waitFor("the group is gone", [](Driver& d) { return groupNamed(groupsNow(d), "Drummer").empty(); },
+                     "one undo to take back the organising", 5.0)
+            .check("the drummers stay", [](Driver& d) -> std::optional<std::string> {
+                const auto ids = actorIdsNow(d);
+                return ids.size() == 8 ? std::nullopt
+                                       : std::optional<std::string>(fmt::format("{} actors after the undo, not 8", ids.size()));
+            })
+            .check("no error logged", noErrorsLogged)
+            .cleanup("put the cast back", restore);
+        out.push_back(t.take());
+    }
+
+    // The owner's group is left exactly as the owner arranged it, even when the agent tries to change it.
+    {
+        T t("timeline.agent-leaves-owner-group", "timeline", "Claude organises around the owner's group and never changes it");
+        t.screen("Create")
+            .component("timeline.move, timeline.organise, the arrangement guard")
+            .expect("with the person's Busy group holding actors 0-2, Claude tries to move actor 0 out (refused), adds two "
+                    "lamps and organises: the lamps get a Lamp group, and Busy keeps its name, place and members and stays "
+                    "the person's")
+            .tag("real-input")
+            .tag("ai")
+            .step("project", needProject, 20.0)
+            .step("the person's Busy group", [](Driver& d) { return arrangeCast(d, overviewCast(), overviewGroups()); });
+        sendToClaude(t, "Tidy the timeline and add two lamps")
+            .waitFor("Lamp exists", [](Driver& d) { return !groupNamed(groupsNow(d), "Lamp").empty(); }, "the lamps grouped",
+                     30.0)
+            .check("Busy is exactly as it was", [](Driver& d) -> std::optional<std::string> {
+                const json g = groupsNow(d);
+                const json busy = g["groups"].value(kBusy, json::object());
+                const json was = overviewGroups()["groups"][kBusy];
+                if (busy != was) {
+                    return "Busy is now " + busy.dump();
+                }
+                if (g.value("root", json::array()).empty() || g["root"][0] != member("group", kBusy)) {
+                    return "Busy is no longer first: " + g["root"].dump();
+                }
+                return std::nullopt;
+            })
+            .check("the move out of Busy was refused", [](Driver& d) -> std::optional<std::string> {
+                std::istringstream lines(fakeLog(d));
+                std::string line;
+                while (std::getline(lines, line)) {
+                    const json r = json::parse(line, nullptr, false);
+                    if (!r.is_discarded() && r.value("event", "") == "tool_result" && r.value("name", "") == "timeline.move") {
+                        return r.value("isError", false) ? std::nullopt
+                                                         : std::optional<std::string>("timeline.move out of Busy succeeded");
+                    }
+                }
+                return std::string("the fake Claude log has no timeline.move result");
+            })
+            .check("no error logged", noErrorsLogged)
+            .cleanup("put the cast back", restore);
         out.push_back(t.take());
     }
 }

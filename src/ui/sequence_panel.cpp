@@ -748,7 +748,7 @@ void SequencePanel::drawStrip(app::Engine& engine) {
     // ADR-2970: the folded groups' overview lanes, built when the sequence, the groups or the length changed (and only
     // once something is folded: an open group draws no overview).
     if (!engine.timelineCollapsed().empty()) {
-        activity_.refresh(GroupActivity::Key{engine.sequenceRevision(), engine.timelineGroupsRevision(),
+        activity_.refresh(seq::GroupActivity::Key{engine.sequenceRevision(), engine.timelineGroupsRevision(),
                                              engine.revisions().project, piece.actors.size(),
                                              piece.actors.empty() ? std::string{} : piece.actors.front().id,
                                              piece.actors.empty() ? std::string{} : piece.actors.back().id, duration,
@@ -1285,13 +1285,13 @@ void SequencePanel::drawStrip(app::Engine& engine) {
             if (row.collapsed) {
                 // ADR-2970: a folded group shows where the tracks inside it are active, one bar per run of pixel columns
                 // with the same count, as tall and as bright as that count is of the group's busiest moment.
-                const ActivityLane* overview = activity_.lane(row.id);
+                const seq::ActivityLane* overview = activity_.lane(row.id);
                 const int columns = std::max(1, static_cast<int>(width));
                 const float perColumn = width / static_cast<float>(columns);
-                activityRuns(activity_, row.id, view_, span, columns, activityRuns_);
+                seq::activityRuns(activity_, row.id, view_, span, columns, activityRuns_);
                 const float peak = overview != nullptr ? static_cast<float>(std::max<std::uint32_t>(overview->peak(), 1)) : 1.0f;
                 const float bottom = origin.y + laneTop + lanes.laneHeight;
-                for (const ActivityRun& run : activityRuns_) {
+                for (const seq::ActivityRun& run : activityRuns_) {
                     // Denser is taller and brighter: low, moderate and high activity read apart at a glance.
                     const float density = static_cast<float>(run.count) / peak;
                     const float h = lanes.laneHeight * (0.35f + 0.65f * density);
@@ -4896,7 +4896,7 @@ std::vector<std::string> SequencePanel::actorIds(const app::Engine& engine) cons
 
 void SequencePanel::refreshRows(const app::Engine& engine) {
     const auto& actors = engine.sequence().actors;
-    TrackRows::Key key{engine.sequenceRevision(), engine.timelineGroupsRevision(), foldRevision_, actors.size(),
+    TrackRows::Key key{engine.sequenceRevision(), engine.timelineGroupsRevision(), engine.timelineCollapsedRevision(), actors.size(),
                        actors.empty() ? std::string{} : actors.front().id,
                        actors.empty() ? std::string{} : actors.back().id};
     if (rows_.current(key)) {
@@ -4958,7 +4958,10 @@ bool SequencePanel::applyGroups(app::Engine& engine, const std::string& label, R
     }
     app::EditCapture capture;
     capture.begin(engine);
-    if (auto ok = engine.applyProjectBlocks({{"timelineGroups", block}}); !ok) {
+    // ADR-2972: the person's hand: what this edit changes becomes the owner's (`document.patch` does it for the person's
+    // session above).
+    const nlohmann::json owned = seq::stampArrangement(engine.timelineGroups(), *next, seq::Arranger::Owner).toJson();
+    if (auto ok = engine.applyProjectBlocks({{"timelineGroups", owned}}); !ok) {
         status_ = ok.error().message;
         return false;
     }
@@ -4981,7 +4984,6 @@ void SequencePanel::setFolded(app::Engine& engine, const std::string& group, boo
         collapsed.erase(at);
     }
     engine.setTimelineCollapsed(std::move(collapsed));
-    ++foldRevision_;
 }
 
 void SequencePanel::newGroup(app::Engine& engine, seq::GroupSlot slot, const std::vector<seq::GroupMember>& take) {

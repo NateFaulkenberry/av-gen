@@ -230,6 +230,9 @@ json TimelineGroups::toJson() const {
         if (g.color) {
             one["color"] = colorText(*g.color);
         }
+        if (g.byAgent) {
+            one["arrangedBy"] = "agent";
+        }
         groupsJson[id] = std::move(one);
     }
     return json{{"version", kTimelineGroupsVersion}, {"root", std::move(rootJson)}, {"groups", std::move(groupsJson)}};
@@ -280,6 +283,12 @@ Result<TimelineGroups> TimelineGroups::fromJson(const json& j) {
                 return std::unexpected(children.error());
             }
             group.children = std::move(*children);
+            if (const auto by = g.find("arrangedBy"); by != g.end() && !by->is_null()) {
+                if (!by->is_string() || (by->get<std::string>() != "agent" && by->get<std::string>() != "owner")) {
+                    return fail("timelineGroups.groups.{}.arrangedBy must be \"agent\" or \"owner\", got {}", id, by->dump());
+                }
+                group.byAgent = by->get<std::string>() == "agent";
+            }
             out.groups.emplace(id, std::move(group));
         }
     }
@@ -558,6 +567,66 @@ std::vector<GroupRow> groupRows(const TimelineGroups& groups, std::span<const st
         }
     }
     return rows;
+}
+
+// ---- who arranged it (ADR-2972) -----------------------------------------------------------------------------------
+
+TimelineGroups stampArrangement(const TimelineGroups& before, TimelineGroups after, Arranger who) {
+    for (auto& [id, g] : after.groups) {
+        const TrackGroup* was = before.find(id);
+        if (was == nullptr) {
+            g.byAgent = who == Arranger::Agent; // made by this edit
+            continue;
+        }
+        if (who == Arranger::Agent) {
+            g.byAgent = was->byAgent; // an agent never changes whose a group is
+            continue;
+        }
+        const GroupMember self = GroupMember::group(id);
+        if (was->name != g.name || was->color != g.color || was->children != g.children ||
+            before.parentOf(self) != after.parentOf(self)) {
+            g.byAgent = false; // the owner arranged it last
+        }
+    }
+    return after;
+}
+
+std::optional<std::string> agentEditRefusal(const TimelineGroups& before, const TimelineGroups& after) {
+    for (const auto& [id, was] : before.groups) {
+        if (was.byAgent) {
+            continue;
+        }
+        const TrackGroup* now = after.find(id);
+        if (now == nullptr) {
+            return fmt::format("'{}' is a group the owner arranged; an agent does not delete it", was.name);
+        }
+        if (now->byAgent) {
+            return fmt::format("'{}' is a group the owner arranged; an agent cannot take it over", was.name);
+        }
+        if (now->name != was.name || now->color != was.color) {
+            return fmt::format("'{}' is a group the owner arranged; an agent does not rename or recolour it", was.name);
+        }
+        const GroupMember self = GroupMember::group(id);
+        if (before.parentOf(self) != after.parentOf(self)) {
+            return fmt::format("'{}' is a group the owner arranged; an agent does not move it", was.name);
+        }
+        const bool keepsMembers = now->children.size() >= was.children.size() &&
+                                  std::equal(was.children.begin(), was.children.end(), now->children.begin());
+        if (!keepsMembers) {
+            return fmt::format("'{}' is a group the owner arranged; an agent does not take out or reorder its members",
+                               was.name);
+        }
+        for (std::size_t i = was.children.size(); i < now->children.size(); ++i) {
+            const GroupMember& added = now->children[i];
+            const auto heldBy = before.parentOf(added);
+            if (!added.isActor() || (heldBy && !heldBy->empty())) {
+                return fmt::format("'{}' is a group the owner arranged; an agent may only add a new or top-level track to "
+                                   "it, at the end",
+                                   was.name);
+            }
+        }
+    }
+    return std::nullopt;
 }
 
 } // namespace avgen::seq
