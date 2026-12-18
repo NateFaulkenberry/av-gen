@@ -32,6 +32,7 @@
 #include <glm/trigonometric.hpp> // degrees/radians for the drift control
 
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include <algorithm>
 #include <cmath>
@@ -4953,6 +4954,9 @@ void SequencePanel::drawTrackFilter(const app::Engine& engine) {
     ImGui::TextUnformatted("Find");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(220.0f);
+    if (std::exchange(filterReset_, false) && ImGui::GetActiveID() == ImGui::GetID("##find-tracks")) {
+        ImGui::ClearActiveID();
+    }
     char text[256] = {};
     const std::size_t n = std::min(filter_.text.size(), sizeof(text) - 1);
     std::copy_n(filter_.text.data(), n, text);
