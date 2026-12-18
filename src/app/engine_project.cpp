@@ -1319,7 +1319,17 @@ nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bo
     }
     // ADR-2900: the collapsed timeline groups, beside the Draft view in the editor's block (view state; absent when none).
     if (!timelineCollapsed_.empty()) {
-        doc["editor"]["timeline"] = {{"collapsed", timelineCollapsed_}};
+        doc["editor"]["timeline"]["collapsed"] = timelineCollapsed_;
+    }
+    // ADR-3010/3012: the timeline's layout, each key only when it is not the default.
+    if (!timelineView_.density.empty()) {
+        doc["editor"]["timeline"]["density"] = timelineView_.density;
+    }
+    if (!timelineView_.trackDensity.empty()) {
+        doc["editor"]["timeline"]["trackDensity"] = timelineView_.trackDensity;
+    }
+    if (timelineView_.flat) {
+        doc["editor"]["timeline"]["flat"] = true;
     }
     // ADR-2900: the timeline's groups. Only when there are any, so a project nobody grouped keeps the file it had; a block
     // this build could not read goes back unchanged.
@@ -2867,6 +2877,8 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
     }
     timelineCollapsed_.clear();
     ++timelineCollapsedRevision_;
+    timelineView_ = {};
+    ++timelineViewRevision_;
     timelineOrganiseMark_.reset();
     if (const auto e = doc.find("editor"); e != doc.end() && e->is_object()) {
         if (const auto tl = e->find("timeline"); tl != e->end() && tl->is_object()) {
@@ -2876,6 +2888,19 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
                         timelineCollapsed_.push_back(id.get<std::string>());
                     }
                 }
+            }
+            if (const auto d = tl->find("density"); d != tl->end() && d->is_string()) {
+                timelineView_.density = d->get<std::string>();
+            }
+            if (const auto td = tl->find("trackDensity"); td != tl->end() && td->is_object()) {
+                for (const auto& [id, v] : td->items()) {
+                    if (v.is_string()) {
+                        timelineView_.trackDensity.emplace(id, v.get<std::string>());
+                    }
+                }
+            }
+            if (const auto f = tl->find("flat"); f != tl->end() && f->is_boolean()) {
+                timelineView_.flat = f->get<bool>();
             }
         }
     }

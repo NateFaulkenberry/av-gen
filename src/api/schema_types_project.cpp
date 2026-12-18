@@ -75,9 +75,18 @@ void rootEntries(std::vector<TypingEntry>& e) {
                                                 {"clock", oneOfNames(std::vector<std::string>{"frozen", "ambient"},
                                                                      "The parked clock in Draft (default frozen).")}},
                                                "drop")},
-                              {"timeline", object({{"collapsed", arrayOf(string(), "ADR-2900: ids of the timeline "
-                                                                                    "groups drawn collapsed.")}},
-                                                  "drop")}},
+                              {"timeline",
+                               object({{"collapsed", arrayOf(string(), "ADR-2900: ids of the timeline "
+                                                                       "groups drawn collapsed.")},
+                                       {"density", oneOfNames(std::vector<std::string>{"compact", "normal", "expanded"},
+                                                              "ADR-3010: this project's track height; absent: the "
+                                                              "Studio setting.")},
+                                       {"trackDensity", described(object(json::object(), "drop"),
+                                                                  "ADR-3010: per actor id, its own track height "
+                                                                  "(compact, normal or expanded).")},
+                                       {"flat", described(json{{"type", "boolean"}},
+                                                          "ADR-3012: the timeline shows its tracks without groups.")}},
+                                      "drop")}},
                              "drop"),
                       "ADR-2203: how the editor's Draft view treats this project. Never part of a final render."));
     }
@@ -91,7 +100,8 @@ void rootEntries(std::vector<TypingEntry>& e) {
         const json group{{"type", "object"},
                          {"description", "A group by id: {\"name\": ..., \"color\": \"#rrggbb\" (optional), "
                                          "\"children\": [members], \"arrangedBy\": \"agent\" (optional; absent is the owner's, "
-                                         "ADR-2972)}. Agents arrange groups with the timeline.* tools."}};
+                                         "ADR-2972), \"locked\": true (optional; ADR-3011: its tracks cannot be "
+                                         "edited in the strip)}. Agents arrange groups with the timeline.* tools."}};
         add(e, "/timelineGroups",
             described(json{{"type", "object"},
                            {"properties",

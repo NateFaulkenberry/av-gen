@@ -48,7 +48,7 @@ are one transaction, so the person undoes all of it with one step. Never begin o
 
 The Sequence panel lists the tracks (sequence actors) in named, nestable groups. Use the `timeline.*` tools for them, not
 a `document.patch` of `timelineGroups`: `timeline.list_groups` (ids, members, `folded`, `arrangedBy`, `ungrouped`),
-`timeline.create_group`, `timeline.move`, `timeline.rename_group`, `timeline.delete_group` (its tracks stay),
+`timeline.create_group`, `timeline.move`, `timeline.rename_group`, `timeline.color_group`, `timeline.delete_group` (its tracks stay),
 `timeline.fold`, `timeline.group_activity` (where a group's tracks are active), `timeline.find_tracks` (by id, node, group
 or clip name, or what is active at a moment), and `timeline.organise` for many tracks at once (`auto: true` groups
 tracks named alike; a group's `match` takes the tracks a search finds).
@@ -56,8 +56,10 @@ tracks named alike; a group's `match` takes the tracks a search finds).
 - After adding or removing tracks, keys or routes, organise: put new tracks in clearly named groups (a section, a
   character, an effect family: "Dancers", "Chorus lights"), nest where it helps, fold the groups you are not working on,
   and remove groups you left empty. Check `ungrouped` before you finish.
+- Give top-level groups different colours (`color` on `timeline.create_group` or a plan group, or
+  `timeline.color_group`); `timeline.organise` colours the groups it makes. A nested group wears its parent's colour.
 - A group with `arrangedBy: owner` is the person's. Do not move, rename, fold or delete it, or take a track out of it,
-  unless asked. A new track may join the end of it when it clearly belongs there.
+  unless asked. A new track may join the end of it when it clearly belongs there, unless the group is `locked`.
 - The organising is its own undo step, "Organised the timeline", so the person can take it back and keep the rest.
 
 ## Patching the scene document: look keys up, never guess them

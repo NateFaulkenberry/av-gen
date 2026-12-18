@@ -33,6 +33,8 @@ inline constexpr const char* kShowSetup = "view.show_setup"; // ADR-2426: the pa
 inline constexpr const char* kNotifications = "view.notifications";
 inline constexpr const char* kResetWorkspace = "view.reset_workspace";
 inline constexpr const char* kSettings = "studio.settings";
+inline constexpr const char* kToggleTimelineGroup = "timeline.toggle_group"; // ADR-3012
+inline constexpr const char* kRevealTimelineTrack = "timeline.reveal_selected"; // ADR-3012
 } // namespace cmd
 
 // The id of a workspace's switch command ("workspace.inspect") and of a legacy panel's toggle ("view.panel.World").

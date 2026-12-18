@@ -35,7 +35,7 @@ Every call through a session returns the same envelope: `{success, result, summa
 - [sequencer](#sequencer) (6)
 - [session](#session) (1)
 - [signal](#signal) (1)
-- [timeline](#timeline) (9)
+- [timeline](#timeline) (10)
 - [transaction](#transaction) (4)
 - [transport](#transport) (3)
 - [view](#view) (2)
@@ -1823,6 +1823,7 @@ Make a group and move the given tracks and groups into it, as one undo step. Wit
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
+| `color` | string |  |  | A colour: blue, green, orange, violet, yellow, teal, rose or slate, a "#rrggbb", or "none"; absent: none (it wears its parent's) |
 | `groups` | array of string |  |  | Groups to move, after the tracks |
 | `index` | integer |  | >= 0.0 | Its place among the parent's members; absent: where the first track is, or the end |
 | `name` | string | yes |  | The group's name: what its tracks are (a section, a character, an effect family) |
@@ -1856,6 +1857,19 @@ Give a group a new name, as one undo step.
 |---|---|---|---|---|
 | `group` | string | yes |  | A group id, or a name only one group has |
 | `name` | string | yes |  | The new name |
+
+Output schema: `{"additionalProperties":true,"properties":{"groups":{"description":"[{id, name, parent, depth, members, trackCount, folded, arrangedBy, color?}] in tree order"},"revision":{"description":"Moves whenever the groups change"},"top":{"description":"The top level's members, in order"},"tracks":{"description":"How many tracks there are"},"ungrouped":{"description":"Track ids in no group"}},"required":["groups","top","ungrouped","tracks","revision"],"type":"object"}`
+
+### `timeline.color_group`: Colour a group
+
+MCP name `timeline_color_group`. Class `instant`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, undoable.
+
+Give a group a colour, or none, as one undo step. Its tracks and the groups inside it wear it too, a shade lighter at each level. A colour says what belongs together; the name still says what a group is. A Claude role colours only groups an agent arranged.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `color` | string | yes |  | A colour: blue, green, orange, violet, yellow, teal, rose or slate, a "#rrggbb", or "none" |
+| `group` | string | yes |  | A group id, or a name only one group has |
 
 Output schema: `{"additionalProperties":true,"properties":{"groups":{"description":"[{id, name, parent, depth, members, trackCount, folded, arrangedBy, color?}] in tree order"},"revision":{"description":"Moves whenever the groups change"},"top":{"description":"The top level's members, in order"},"tracks":{"description":"How many tracks there are"},"ungrouped":{"description":"Track ids in no group"}},"required":["groups","top","ungrouped","tracks","revision"],"type":"object"}`
 

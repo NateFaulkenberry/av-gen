@@ -846,6 +846,23 @@ public:
     }
     // Moves whenever the folded set changes, by whoever changes it (the panel, a `timeline.fold` call, a load).
     [[nodiscard]] std::uint64_t timelineCollapsedRevision() const { return timelineCollapsedRevision_; }
+    // ADR-3010/3012: how the timeline is laid out for this project (`editor.timeline`): its track height ("compact",
+    // "normal", "expanded"; empty = the Studio setting), per-track heights by actor id, and the flat view. View state,
+    // saved with the project and never an undo entry. The engine keeps the names; the panel reads them.
+    struct TimelineView {
+        std::string density;
+        std::map<std::string, std::string> trackDensity;
+        bool flat = false;
+        friend bool operator==(const TimelineView&, const TimelineView&) = default;
+    };
+    [[nodiscard]] const TimelineView& timelineView() const { return timelineView_; }
+    void setTimelineView(TimelineView view) {
+        if (!(view == timelineView_)) {
+            timelineView_ = std::move(view);
+            ++timelineViewRevision_;
+        }
+    }
+    [[nodiscard]] std::uint64_t timelineViewRevision() const { return timelineViewRevision_; }
     // ADR-2973: the organising pass. The first organising call of an agent request records the block as it was before
     // it; at the end of the request the edit-history sink splits the pass into its own undo entry ("Organised the
     // timeline"). `take` hands the mark over and clears it; `clear` drops it (a request beginning).
@@ -1582,6 +1599,8 @@ private:
     nlohmann::json timelineGroupsUnread_;
     std::vector<std::string> timelineCollapsed_; // ADR-2900: editor.timeline.collapsed
     std::uint64_t timelineCollapsedRevision_ = 0;
+    TimelineView timelineView_; // ADR-3010: editor.timeline.density, .trackDensity, .flat
+    std::uint64_t timelineViewRevision_ = 0;
     std::optional<seq::TimelineGroups> timelineOrganiseMark_; // ADR-2973
     std::uint64_t sequenceRevision_ = 0;       // ADR-2900: bumped by every install and clear of the sequence
     PathTraceSettings pathTrace_;

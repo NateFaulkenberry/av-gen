@@ -494,3 +494,67 @@ TEST_CASE("timeline.organise takes a group's tracks from a search", "[timeline-t
     REQUIRE(rig.idOf("Singers"));
     CHECK(childIds(*rig.groups().find(*rig.idOf("Singers"))) == std::vector<std::string>{"alien_pop_01", "alien_pop_02"});
 }
+
+// ---- ADR-3011/3013: colours and locks --------------------------------------------------------------------------------
+
+TEST_CASE("timeline.color_group is one undo step; create_group takes a colour; list_groups shows colour and lock",
+          "[timeline-tools][timeline-layout]") {
+    Rig rig("colour");
+    rig.cast(json::array({actor("a_1"), actor("a_2"), actor("b_1")}), as("person"));
+    const auto made =
+        rig.ok("timeline.create_group", json{{"name", "Pair"}, {"tracks", {"a_1", "a_2"}}, {"color", "teal"}}, as("person"));
+    const std::string pair = made.result.at("id").get<std::string>();
+    CHECK(rig.groups().find(pair)->color == seq::kGroupPalette[5]);
+    const std::size_t base = rig.edits.history().undoSize();
+
+    rig.ok("timeline.color_group", json{{"group", "Pair"}, {"color", "#123456"}}, as("person"));
+    CHECK(rig.groups().find(pair)->color == 0x123456u);
+    CHECK(rig.edits.history().undoSize() == base + 1);
+    rig.ok("timeline.color_group", json{{"group", "Pair"}, {"color", "none"}}, as("person"));
+    CHECK_FALSE(rig.groups().find(pair)->color.has_value());
+    CHECK(code(rig.call("timeline.color_group", json{{"group", "Pair"}, {"color", "plaid"}}, as("person"))) ==
+          "INVALID_ARGUMENTS");
+    CHECK(rig.edits.history().undoSize() == base + 2);
+    REQUIRE(rig.undo());
+    CHECK(rig.groups().find(pair)->color == 0x123456u);
+
+    // A lock (the person's, through the panel or a patch) shows in the listing.
+    auto locked = seq::setGroupLocked(rig.groups(), pair, true);
+    REQUIRE(locked.has_value());
+    rig.ok("document.patch",
+           json{{"document", "project"},
+                {"patch", json::array({json{{"op", "add"}, {"path", "/timelineGroups"}, {"value", locked->toJson()}}})}},
+           as("person"));
+    const json listed = rig.ok("timeline.list_groups", json::object(), as("person")).result;
+    CHECK(listed["groups"][0]["color"] == "#123456");
+    CHECK(listed["groups"][0]["locked"] == true);
+}
+
+TEST_CASE("An agent colours its own groups, not the owner's, and adds nothing to a locked group", "[timeline-tools][timeline-layout]") {
+    Rig rig("colour-guard");
+    rig.cast(json::array({actor("a_1"), actor("a_2"), actor("new_1")}), as("person"));
+    rig.ok("timeline.create_group", json{{"name", "Band"}, {"tracks", {"a_1"}}}, as("person"));
+    const std::string txn = rig.begin();
+    rig.ok("timeline.create_group", json{{"name", "Mine"}, {"tracks", {"a_2"}}}, as("engine", txn));
+    rig.ok("timeline.color_group", json{{"group", "Mine"}, {"color", "rose"}}, as("engine", txn));
+    CHECK(rig.groups().find(*rig.idOf("Mine"))->color == seq::kGroupPalette[6]);
+    const json log = rig.ok("transaction.status", json{{"id", txn}}, as("assistant")).result.at("callLog");
+    CHECK(log.back().at("actor") == json{{"role", "engine"}});
+    const seq::TimelineGroups before = rig.groups();
+    CHECK(code(rig.call("timeline.color_group", json{{"group", "Band"}, {"color", "rose"}}, as("engine", txn))) ==
+          "FAILED_PRECONDITION");
+    CHECK(rig.groups() == before);
+    rig.commit(txn);
+
+    // The owner locks Band: a new track may no longer join it, even at its end.
+    auto locked = seq::setGroupLocked(rig.groups(), *rig.idOf("Band"), true);
+    REQUIRE(locked.has_value());
+    rig.ok("document.patch",
+           json{{"document", "project"},
+                {"patch", json::array({json{{"op", "add"}, {"path", "/timelineGroups"}, {"value", locked->toJson()}}})}},
+           as("person"));
+    const seq::TimelineGroups lockedNow = rig.groups();
+    CHECK(code(rig.call("timeline.move", json{{"tracks", {"new_1"}}, {"to", "Band"}}, as("engine"))) ==
+          "FAILED_PRECONDITION");
+    CHECK(rig.groups() == lockedNow);
+}

@@ -135,7 +135,11 @@ Result<OrganiseOutcome> applyOrganisePlan(const TimelineGroups& in, std::span<co
                                           const OrganisePlan& plan, std::uint64_t seed) {
     OrganiseOutcome out;
     TimelineGroups g = in;
-    const auto make = [&](const std::string& name, const std::string& parent) -> Result<std::string> {
+    const auto make = [&](const std::string& name, const std::string& parent,
+                          std::optional<std::uint32_t> color) -> Result<std::string> {
+        if (!color && parent.empty()) {
+            color = nextPaletteColor(g); // ADR-3013: groups made side by side come out different
+        }
         const std::string id = newGroupId(g, seed++);
         const std::vector<GroupMember>* into = g.children(parent);
         auto next = createGroup(g, actors, id, name, GroupSlot{parent, into != nullptr ? into->size() : 0});
@@ -144,6 +148,7 @@ Result<OrganiseOutcome> applyOrganisePlan(const TimelineGroups& in, std::span<co
         }
         g = std::move(*next);
         g.find(id)->byAgent = true;
+        g.find(id)->color = color;
         out.made.push_back(id);
         return id;
     };
@@ -158,7 +163,7 @@ Result<OrganiseOutcome> applyOrganisePlan(const TimelineGroups& in, std::span<co
             if (const auto p = groupNamed(g, want.parent, nullptr); p && g.find(*p)->byAgent) {
                 parent = *p;
             } else if (!p) {
-                auto made = make(want.parent, "");
+                auto made = make(want.parent, "", std::nullopt);
                 if (!made) {
                     return std::unexpected(made.error());
                 }
@@ -170,7 +175,7 @@ Result<OrganiseOutcome> applyOrganisePlan(const TimelineGroups& in, std::span<co
             target = groupNamed(g, want.name, nullptr);
         }
         if (!target) {
-            auto made = make(want.name, parent);
+            auto made = make(want.name, parent, want.color);
             if (!made) {
                 return std::unexpected(made.error());
             }

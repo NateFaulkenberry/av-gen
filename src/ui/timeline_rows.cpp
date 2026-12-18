@@ -21,6 +21,7 @@ bool TrackRows::refresh(const Key& key, const seq::TimelineGroups& groups, std::
     }
     key_ = key;
     valid_ = true;
+    ++builds_;
     return true;
 }
 
@@ -35,6 +36,7 @@ void TrackRows::assign(const Key& key, std::vector<seq::GroupRow> rows, std::siz
     }
     key_ = key;
     valid_ = true;
+    ++builds_;
 }
 
 int TrackRows::rowOfActor(int actorIndex) const {

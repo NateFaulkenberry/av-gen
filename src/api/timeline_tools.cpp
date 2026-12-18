@@ -91,6 +91,25 @@ std::vector<std::string> actorIds(const app::Engine& engine) {
 
 bool isAgent(const ai::ToolContext& ctx) { return timelineArranger(ctx.actor()) == seq::Arranger::Agent; }
 
+// ADR-3013: a colour argument: a palette name, "#rrggbb", or "none".
+constexpr const char* kColourHelp = "A colour: blue, green, orange, violet, yellow, teal, rose or slate, a \"#rrggbb\", or "
+                                    "\"none\"";
+bool readColour(const json& args, const char* field, std::optional<std::uint32_t>& out, std::optional<ai::ToolResult>& bad) {
+    if (!args.contains(field)) {
+        return false;
+    }
+    const std::string text = args.at(field).get<std::string>();
+    if (text == "none") {
+        out.reset();
+        return true;
+    }
+    out = seq::parseGroupColor(text);
+    if (!out) {
+        bad = invalid(fmt::format("'{}' is not a colour", text), kColourHelp, field);
+    }
+    return true;
+}
+
 std::uint64_t seedNow() {
     return static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
 }
@@ -215,6 +234,9 @@ json groupsJson(const app::Engine& engine) {
                    {"arrangedBy", group.byAgent ? "agent" : "owner"}};
         if (group.color) {
             entry["color"] = fmt::format("#{:06x}", *group.color);
+        }
+        if (group.locked) {
+            entry["locked"] = true; // ADR-3011: the owner protected it
         }
         groups.push_back(std::move(entry));
     }
@@ -430,6 +452,7 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
         input["name"] = schema::string("The group's name: what its tracks are (a section, a character, an effect family)");
         input["parent"] = schema::string("The group to make it in (an id, or a name only one group has); absent: the top level");
         input["index"] = schema::integer("Its place among the parent's members; absent: where the first track is, or the end", 0);
+        input["color"] = schema::string(std::string(kColourHelp) + "; absent: none (it wears its parent's)");
         add(registry, "timeline.create_group", "Group tracks",
             "Make a group and move the given tracks and groups into it, as one undo step. With no parent it goes where "
             "the first track was (or at the end of the top level). A Claude role may not take a track out of a group the "
@@ -459,10 +482,19 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
                         slot = *at;
                     }
                 }
+                std::optional<std::uint32_t> colour;
+                std::optional<ai::ToolResult> badColour;
+                (void)readColour(args, "color", colour, badColour);
+                if (badColour) {
+                    return *badColour;
+                }
                 const std::string id = seq::newGroupId(before, seedNow());
                 auto next = seq::createGroup(before, actors, id, name, slot, take);
                 if (!next) {
                     return refusedEdit(next.error());
+                }
+                if (colour) {
+                    next->find(id)->color = colour;
                 }
                 if (auto refused = commit(ctx, before, std::move(*next), fmt::format("made group '{}'", name))) {
                     return *refused;
@@ -528,6 +560,39 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
                 return *refused;
             }
             return edited(engine, fmt::format("renamed to '{}'", name));
+        });
+
+    add(registry, "timeline.color_group", "Colour a group",
+        "Give a group a colour, or none, as one undo step. Its tracks and the groups inside it wear it too, a shade "
+        "lighter at each level. A colour says what belongs together; the name still says what a group is. A Claude role "
+        "colours only groups an agent arranged.",
+        schema::object({{"group", schema::string("A group id, or a name only one group has")},
+                        {"color", schema::string(kColourHelp)}},
+                       {"group", "color"}),
+        editAnn(), listOutput(),
+        [](const json& args, ai::ToolContext& ctx) -> ai::ToolResult {
+            app::Engine& engine = ctx.engine();
+            const seq::TimelineGroups before = engine.timelineGroups();
+            const std::string ref = args.at("group").get<std::string>();
+            const auto id = resolveGroup(before, ref);
+            if (!id) {
+                return unknownGroup(ref, "group");
+            }
+            std::optional<std::uint32_t> colour;
+            std::optional<ai::ToolResult> bad;
+            (void)readColour(args, "color", colour, bad);
+            if (bad) {
+                return *bad;
+            }
+            auto next = seq::setGroupColor(before, *id, colour);
+            if (!next) {
+                return refusedEdit(next.error());
+            }
+            const std::string said = colour ? seq::groupColorText(*colour) : std::string("no colour");
+            if (auto refused = commit(ctx, before, std::move(*next), fmt::format("coloured '{}' {}", before.find(*id)->name, said))) {
+                return *refused;
+            }
+            return edited(engine, fmt::format("'{}' is {}", before.find(*id)->name, said));
         });
 
     add(registry, "timeline.delete_group", "Delete a group",
@@ -600,7 +665,10 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
              {"tracks", schema::array(schema::string("A track id"), "Tracks to put in it, in order")},
              {"match", schema::string("Words a track search finds (as timeline.find_tracks): those tracks go in too")},
              {"parent", schema::string("The name of the group to make it in; made at the top level when there is none")},
-             {"folded", schema::boolean("Fold it (true) or unfold it (false) afterwards; absent: as it is")}},
+             {"folded", schema::boolean("Fold it (true) or unfold it (false) afterwards; absent: as it is")},
+             {"color", schema::string(std::string(kColourHelp) + "; for a group the plan makes. Absent: a new top-level "
+                                                                 "group gets the colour fewest groups use, a nested one "
+                                                                 "wears its parent's")}},
             {"name"});
         add(registry, "timeline.organise", "Organise the timeline",
             "Put tracks into clearly named groups in one step: an entry of its own in the undo history, \"Organised the "
@@ -654,6 +722,10 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
                             }
                         }
                         want.parent = gj.value("parent", std::string{});
+                        std::optional<ai::ToolResult> badColour;
+                        if (readColour(gj, "color", want.color, badColour) && badColour) {
+                            return *badColour;
+                        }
                         if (gj.contains("folded")) {
                             want.folded = gj.at("folded").get<bool>();
                         }

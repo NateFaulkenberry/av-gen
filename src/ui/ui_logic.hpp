@@ -533,6 +533,10 @@ struct StripLanes {
     // (negative: tall enough for every row) and `rowScroll` how far down the rows it starts.
     float trackView = -1.0f;
     float rowScroll = 0.0f;
+    // ADR-3010: rows of different heights. Empty: every row is `laneHeight` high (what every lane test describes).
+    // Otherwise `actorCount + 1` entries: where each row starts below the first, gaps included, then the total --
+    // `rowOffsets[i + 1] - rowOffsets[i]` is row i's height plus one gap. The panel builds it (`rowOffsetsFor`).
+    std::span<const float> rowOffsets;
     float rulerHeight = 20.0f;
     float markerHeight = 16.0f;
     float laneHeight = 24.0f;
@@ -572,7 +576,25 @@ struct StripLanes {
     [[nodiscard]] float actorsTop() const { return overlaysTop() + (hasOverlays ? laneHeight + gap : 0.0f); }
     // The track rows: one lane plus one gap each.
     [[nodiscard]] float rowPitch() const { return laneHeight + gap; }
-    [[nodiscard]] float rowsHeight() const { return static_cast<float>(actorCount) * rowPitch(); }
+    [[nodiscard]] bool uniformRows() const { return rowOffsets.size() != actorCount + 1; }
+    // Where row `i` starts below the first row, unscrolled.
+    [[nodiscard]] float rowOffset(std::size_t i) const {
+        return uniformRows() ? static_cast<float>(i) * rowPitch() : rowOffsets[std::min(i, actorCount)];
+    }
+    // Row `i`'s own height, without the gap under it.
+    [[nodiscard]] float rowHeight(std::size_t i) const {
+        return uniformRows() || i >= actorCount ? laneHeight : rowOffsets[i + 1] - rowOffsets[i] - gap;
+    }
+    [[nodiscard]] float rowsHeight() const { return rowOffset(actorCount); }
+    // The row whose slot (row plus the gap under it) holds `content`, measured from the first row's top; `actorCount`
+    // past the last.
+    [[nodiscard]] std::size_t rowIndexAt(float content) const {
+        if (uniformRows()) {
+            return static_cast<std::size_t>(std::max(0.0f, content) / rowPitch());
+        }
+        const auto it = std::upper_bound(rowOffsets.begin(), rowOffsets.end(), content);
+        return it == rowOffsets.begin() ? 0 : std::min(actorCount, static_cast<std::size_t>(it - rowOffsets.begin()) - 1);
+    }
     // The viewport the rows are seen through, and where it ends.
     [[nodiscard]] float tracksHeight() const {
         return trackView >= 0.0f ? std::min(trackView, rowsHeight()) : rowsHeight();
@@ -581,17 +603,18 @@ struct StripLanes {
     [[nodiscard]] float maxRowScroll() const { return std::max(0.0f, rowsHeight() - tracksHeight()); }
     [[nodiscard]] float height() const { return tracksBottom(); }
     // Where row `i` begins, scrolled; above `actorsTop()` or past `tracksBottom()` when it is out of view.
-    [[nodiscard]] float rowTop(std::size_t i) const {
-        return actorsTop() + static_cast<float>(i) * rowPitch() - rowScroll;
-    }
+    [[nodiscard]] float rowTop(std::size_t i) const { return actorsTop() + rowOffset(i) - rowScroll; }
     // The rows at least partly in view: [first, last).
     [[nodiscard]] std::pair<std::size_t, std::size_t> visibleRows() const {
         if (actorCount == 0 || tracksHeight() <= 0.0f) {
             return {0, 0};
         }
-        const float pitch = rowPitch();
-        const auto first = static_cast<std::size_t>(std::max(0.0f, std::floor(rowScroll / pitch)));
-        const auto last = static_cast<std::size_t>(std::max(0.0f, std::ceil((rowScroll + tracksHeight()) / pitch)));
+        const std::size_t first = rowIndexAt(rowScroll);
+        const float bottom = rowScroll + tracksHeight();
+        std::size_t last = rowIndexAt(bottom);
+        if (last < actorCount && rowOffset(last) < bottom) {
+            ++last; // partly in view
+        }
         return {std::min(first, actorCount), std::min(last, actorCount)};
     }
     // The row under `y` (relative to the top of the strip), or -1: outside the viewport, past the last row, or in the
@@ -601,8 +624,8 @@ struct StripLanes {
             return -1;
         }
         const float content = y - actorsTop() + rowScroll;
-        const auto i = static_cast<std::size_t>(content / rowPitch());
-        if (i >= actorCount || content - static_cast<float>(i) * rowPitch() >= laneHeight) {
+        const std::size_t i = rowIndexAt(content);
+        if (i >= actorCount || content - rowOffset(i) >= rowHeight(i)) {
             return -1;
         }
         return static_cast<int>(i);
@@ -615,12 +638,13 @@ struct StripLanes {
             return -1;
         }
         const float content = std::max(0.0f, y - actorsTop() + rowScroll);
-        const auto i = static_cast<std::size_t>(content / rowPitch());
+        const std::size_t i = rowIndexAt(content);
         if (i >= actorCount) {
             return static_cast<int>(actorCount);
         }
         if (fraction != nullptr) {
-            *fraction = std::clamp((content - static_cast<float>(i) * rowPitch()) / rowPitch(), 0.0f, 1.0f);
+            const float slot = rowOffset(i + 1) - rowOffset(i);
+            *fraction = std::clamp((content - rowOffset(i)) / std::max(slot, 1.0f), 0.0f, 1.0f);
         }
         return static_cast<int>(i);
     }
@@ -816,6 +840,7 @@ enum class SliceRefusal : std::uint8_t {
     LaneNotSliceable,   // the ruler, a lane header, a lane with no blocks in it at all
     NothingUnderPointer,
     WouldBeTooShort,    // a block is there, but this cut would leave a half under the minimum
+    TrackLocked,        // ADR-3011: the track is in a locked group
 };
 
 // A block on a lane, as the slice tool needs to see it: two times and nothing else.
@@ -946,6 +971,7 @@ enum class SliceGrid : std::uint8_t { Strip, Section };
     case SliceRefusal::LaneNotSliceable: return "Nothing to slice in this lane";
     case SliceRefusal::NothingUnderPointer: return "Nothing under the pointer to slice";
     case SliceRefusal::WouldBeTooShort: return "Too close to an edge: a slice there would leave nothing";
+    case SliceRefusal::TrackLocked: return "This track is in a locked group";
     default: return "";
     }
 }

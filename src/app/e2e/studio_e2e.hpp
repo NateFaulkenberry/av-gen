@@ -58,6 +58,7 @@ class ControlPanel;
 namespace avgen::app {
 
 class Application;
+class Engine;
 
 namespace e2e {
 
@@ -193,6 +194,8 @@ public:
     [[nodiscard]] ui::inspect::InspectWorkspace* inspect();
     // The Advanced layout's Sequence panel (its last drawn rows and strip), or null when there is no editor.
     [[nodiscard]] ui::SequencePanel* sequencePanel();
+    // The live engine, for a cleanup that puts view state back (never for a verdict: those read the documents).
+    [[nodiscard]] Engine* engine();
     // The edit history's undo stack, labels oldest first, and who made the newest entry ("" is the person).
     [[nodiscard]] std::vector<std::string> historyLabels() const;
     [[nodiscard]] std::string newestAuthor() const;

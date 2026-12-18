@@ -202,3 +202,31 @@ TEST_CASE("a patch that breaks the rules is refused whole", "[timeline-groups][a
     ghost["root"].push_back(json{{"actor", "not_here"}});
     CHECK(rig.patchGroups(ghost).success);
 }
+
+TEST_CASE("The timeline's height, per-track heights and flat view round-trip with the project", "[timeline-groups][timeline-layout]") {
+    Rig rig("view");
+    const std::uint64_t before = rig.engine.timelineViewRevision();
+    app::Engine::TimelineView view;
+    view.density = "compact";
+    view.trackDensity = {{"alien_1", "expanded"}};
+    view.flat = true;
+    rig.engine.setTimelineView(view);
+    CHECK(rig.engine.timelineViewRevision() == before + 1);
+    rig.engine.setTimelineView(view); // the same view moves nothing
+    CHECK(rig.engine.timelineViewRevision() == before + 1);
+    const fs::path file = rig.root / "view.json";
+    REQUIRE(rig.engine.saveProject(file).has_value());
+    const json saved = readFile(file);
+    CHECK(saved["editor"]["timeline"]["density"] == "compact");
+    CHECK(saved["editor"]["timeline"]["trackDensity"] == json{{"alien_1", "expanded"}});
+    CHECK(saved["editor"]["timeline"]["flat"] == true);
+    CHECK_FALSE(saved["editor"]["timeline"].contains("collapsed"));
+
+    app::Engine other{app::EngineMode::Offline};
+    REQUIRE(other.loadProject(file).has_value());
+    CHECK(other.timelineView() == view);
+    // A project that never chose keeps no key: the Studio setting decides.
+    rig.engine.setTimelineView({});
+    REQUIRE(rig.engine.saveProject(file).has_value());
+    CHECK_FALSE(readFile(file).value("editor", json::object()).contains("timeline"));
+}

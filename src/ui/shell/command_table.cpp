@@ -117,6 +117,12 @@ std::vector<Command> studioCommands() {
     add({"view.restore_layout", "Restore Default Layout", "View", 4, {}, false,
          "rebuild the Advanced dock tree and reopen its default panels"});
     add({"view.save_layout", "Save Layout Now", "View", 4, {}, true, ""});
+    // ADR-3012: the Sequence panel's picked group (or the group of its selected track) folds or unfolds; the panel's
+    // menus show the key beside Collapse and Expand.
+    add({cmd::kToggleTimelineGroup, "Fold or Unfold Timeline Group", "View", 4, {"Cmd+Shift+F"}, false,
+         "fold or unfold the Sequence panel's group"});
+    add({cmd::kRevealTimelineTrack, "Reveal Selected Track", "View", 4, {}, false,
+         "open the groups above the Sequence panel's selected track and scroll to it"});
 
     // ---- Help ----
     add({"help.contents", "Help Contents", "Help", 0, {}, true, "the documentation, from the beginning"});

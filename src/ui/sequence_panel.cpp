@@ -3,6 +3,7 @@
 
 #include "ui/shortcuts.hpp"
 #include "ui/feeds_row.hpp"
+#include "ui/kit/icons.hpp"
 #include "ui/style.hpp"
 #include "ui/theme.hpp"
 #include "ui/treatment_editor_logic.hpp"
@@ -190,6 +191,9 @@ void SequencePanel::draw(app::Engine& engine) {
     drawToolbar(engine);
     ImGui::Separator();
     drawTrackFilter(engine);
+    if (!engine.sequence().actors.empty()) {
+        drawLayoutControls(engine);
+    }
     drawStrip(engine);
     // Under the lanes and above the vertical grip: the scrollbar belongs to the horizontal axis the
     // lanes sit on, and the grip belongs to their height. Two edges, two handles, each at the edge
@@ -763,6 +767,20 @@ void SequencePanel::drawStrip(app::Engine& engine) {
     // A narrow panel loses the headers rather than losing the music: below about four hundred
     // points a header column costs more of the time axis than the names are worth.
     lanes.gutter = total >= 400.0f ? kGutterWidth : 0.0f;
+    // ADR-3010: the track rows are as tall as the density (and a track's own height) says, times the vertical zoom.
+    // The offsets are kept between frames and rebuilt only when the rows, the heights or the zoom move.
+    const TrackDensity rowDensity = density(engine);
+    {
+        const OffsetsKey k{rows_.builds(), engine.timelineViewRevision(), rowDensity, laneZoom_};
+        if (!offsetsValid_ || !(k == offsetsKey_)) {
+            rowOffsetsFor(rows_.rows(), rowDensity, engine.timelineView().trackDensity, laneZoom_, lanes.gap,
+                          rowOffsets_);
+            offsetsKey_ = k;
+            offsetsValid_ = true;
+            ++rowOffsetBuilds_;
+        }
+        lanes.rowOffsets = rowOffsets_;
+    }
 
     // ---- the strip fits the panel, or it is not a strip ---------------------------------------
     //
@@ -786,7 +804,10 @@ void SequencePanel::drawStrip(app::Engine& engine) {
     // the ruler and the fixed lanes, and scroll inside it; the strip compresses only when the fixed lanes and a few
     // rows do not fit.
     const float available = ImGui::GetContentRegionAvail().y - kStripBottomReserve;
-    const auto fewRows = [&lanes] { return std::min(lanes.rowsHeight(), kMinTrackRowsInView * lanes.rowPitch()); };
+    float rowPitchNow = densityHeight(rowDensity) * laneZoom_ + lanes.gap;
+    const auto fewRows = [&lanes, &rowPitchNow] {
+        return std::min(lanes.rowsHeight(), kMinTrackRowsInView * rowPitchNow);
+    };
     if (const float wanted = lanes.actorsTop() + fewRows(); wanted > available && available > 0.0f) {
         const float scale = std::max(available / wanted, kMinLaneScale);
         lanes.rulerHeight *= scale;
@@ -794,9 +815,30 @@ void SequencePanel::drawStrip(app::Engine& engine) {
         lanes.laneHeight *= scale;
         lanes.audioLaneHeight *= scale;
         lanes.sectionLaneHeight *= scale;
+        // The rows compress with the lanes: a scaled copy, made only while the panel is this short.
+        scaledOffsets_.resize(rowOffsets_.size());
+        for (std::size_t i = 0; i < rowOffsets_.size(); ++i) {
+            scaledOffsets_[i] = rowOffsets_[i] * scale;
+        }
+        lanes.rowOffsets = scaledOffsets_;
+        rowPitchNow *= scale;
     }
     // A panel too short for even the fixed lanes still shows a few rows (and scrolls, as it did before).
     lanes.trackView = std::max(available - lanes.actorsTop(), fewRows());
+    // ADR-3012: a revealed track scrolls into view, once, the frame after its groups opened.
+    if (!revealActor_.empty()) {
+        if (const int at = rows_.rowOf(seq::GroupMember::actor(revealActor_)); at >= 0) {
+            const auto i = static_cast<std::size_t>(at);
+            const float top = lanes.rowOffset(i);
+            const float bottom = top + lanes.rowHeight(i);
+            if (top < rowScroll_) {
+                rowScroll_ = top;
+            } else if (bottom > rowScroll_ + lanes.tracksHeight()) {
+                rowScroll_ = bottom - lanes.tracksHeight();
+            }
+        }
+        revealActor_.clear();
+    }
     rowScroll_ = std::clamp(rowScroll_, 0.0f, lanes.maxRowScroll());
     lanes.rowScroll = rowScroll_;
     const float height = lanes.height();
@@ -1271,18 +1313,25 @@ void SequencePanel::drawStrip(app::Engine& engine) {
         draw->PushClipRect(ImVec2(origin.x, tracksTopY), ImVec2(origin.x + total, tracksBottomY), true);
     }
     const double endOfPiece = piece.duration();
+    const std::function<float(std::string_view)> measureText = [](std::string_view text) {
+        return ImGui::CalcTextSize(text.data(), text.data() + text.size()).x;
+    };
     for (std::size_t ri = firstRow; ri < lastRow; ++ri) {
         const seq::GroupRow& row = rows_[ri];
         const float laneTop = lanes.rowTop(ri);
+        const float rowH = lanes.rowHeight(ri);
         const float indent = static_cast<float>(row.depth) * kGroupIndent;
         const bool picked =
             std::find(rowPicked_.begin(), rowPicked_.end(), memberOf(row)) != rowPicked_.end();
+        // ADR-3011: the colour the row wears -- its group's, or the nearest coloured group's above it, a shade lighter for
+        // each level down, so nested groups read apart without a second colour.
+        const ImU32 accent = row.accent ? mixColour(static_cast<ImU32>(groupColourAbgr(*row.accent)), pal.text,
+                                                    std::min(0.12f * static_cast<float>(row.accentDepth), 0.36f))
+                                        : 0;
         if (row.kind == seq::GroupRow::Kind::Group) {
             const seq::TrackGroup* group = engine.timelineGroups().find(row.id);
-            const ImU32 tint = group != nullptr && group->color
-                                   ? static_cast<ImU32>(groupColourAbgr(*group->color))
-                                   : pal.accent;
-            draw->AddRectFilled(ImVec2(axisX, origin.y + laneTop), ImVec2(axisRight, origin.y + laneTop + lanes.laneHeight),
+            const ImU32 tint = accent != 0 ? accent : pal.accent;
+            draw->AddRectFilled(ImVec2(axisX, origin.y + laneTop), ImVec2(axisRight, origin.y + laneTop + rowH),
                                 mixColour(pal.lane, tint, 0.10f), 2.0f);
             if (row.collapsed) {
                 // ADR-2970: a folded group shows where the tracks inside it are active, one bar per run of pixel columns
@@ -1292,11 +1341,11 @@ void SequencePanel::drawStrip(app::Engine& engine) {
                 const float perColumn = width / static_cast<float>(columns);
                 seq::activityRuns(activity_, row.id, view_, span, columns, activityRuns_);
                 const float peak = overview != nullptr ? static_cast<float>(std::max<std::uint32_t>(overview->peak(), 1)) : 1.0f;
-                const float bottom = origin.y + laneTop + lanes.laneHeight;
+                const float bottom = origin.y + laneTop + rowH;
                 for (const seq::ActivityRun& run : activityRuns_) {
                     // Denser is taller and brighter: low, moderate and high activity read apart at a glance.
                     const float density = static_cast<float>(run.count) / peak;
-                    const float h = lanes.laneHeight * (0.35f + 0.65f * density);
+                    const float h = rowH * (0.35f + 0.65f * density);
                     draw->AddRectFilled(ImVec2(axisX + perColumn * static_cast<float>(run.first), bottom - h),
                                         ImVec2(axisX + perColumn * static_cast<float>(run.last), bottom),
                                         mixColour(pal.lane, tint, 0.45f + 0.45f * density));
@@ -1317,7 +1366,7 @@ void SequencePanel::drawStrip(app::Engine& engine) {
             const bool dropInto = drag_ == Drag::MoveRows && rowDragMoved_ && rowDrop_.valid &&
                                   rowDrop_.into == static_cast<int>(ri);
             std::string label = group != nullptr ? group->name : row.id;
-            const auto [ha, hb] = laneHeader(laneTop, lanes.laneHeight, "", picked || dropInto);
+            const auto [ha, hb] = laneHeader(laneTop, rowH, "", picked || dropInto);
             if (lanes.gutter > 0.0f) {
                 // The fold arrow, then the name and how many tracks are inside.
                 const float cx = ha.x + 12.0f + indent;
@@ -1332,12 +1381,19 @@ void SequencePanel::drawStrip(app::Engine& engine) {
                                             ImVec2(cx + kFoldArrow, cy - kFoldArrow * 0.6f),
                                             ImVec2(cx, cy + kFoldArrow), arrow);
                 }
-                if (group != nullptr && group->color) {
+                if (accent != 0) {
                     draw->AddRectFilled(ImVec2(ha.x, ha.y), ImVec2(ha.x + 3.0f, hb.y), tint, 1.0f);
                 }
                 const std::string count = fmt::format("{}", row.trackCount);
-                const float countWidth = ImGui::CalcTextSize(count.c_str()).x;
-                const float textY = ha.y + (lanes.laneHeight - ImGui::GetTextLineHeight()) * 0.5f;
+                float countWidth = ImGui::CalcTextSize(count.c_str()).x;
+                if (group != nullptr && group->locked) {
+                    // ADR-3011: a locked group says so beside its count.
+                    const float lockW = ImGui::CalcTextSize(kit::icon::kLock).x;
+                    draw->AddText(ImVec2(hb.x - countWidth - lockW - 10.0f, ha.y + (rowH - ImGui::GetTextLineHeight()) * 0.5f),
+                                  pal.textMuted, kit::icon::kLock);
+                    countWidth += lockW + 6.0f;
+                }
+                const float textY = ha.y + (rowH - ImGui::GetTextLineHeight()) * 0.5f;
                 if (renaming_ != row.id) {
                     draw->PushClipRect(ImVec2(cx + 8.0f, ha.y), ImVec2(hb.x - countWidth - 8.0f, hb.y), true);
                     draw->AddText(ImVec2(cx + 9.0f, textY), picked ? pal.text : mixColour(pal.textMuted, pal.text, 0.5f),
@@ -1356,7 +1412,9 @@ void SequencePanel::drawStrip(app::Engine& engine) {
                                             .height = hb.y - ha.y,
                                             .axisX = axisX,
                                             .axisWidth = width,
-                                            .arrowX = cx});
+                                            .arrowX = cx,
+                                            .locked = row.locked,
+                                            .accent = row.accent.value_or(0)});
                 if (renaming_ == row.id) {
                     renameX_ = cx + 6.0f;
                     renameY_ = ha.y;
@@ -1372,7 +1430,7 @@ void SequencePanel::drawStrip(app::Engine& engine) {
         }
         const seq::Actor& actor = piece.actors[ai];
         const bool isSelected = isChosen(Selection::Actor, static_cast<int>(ai)) || picked;
-        laneBackground(laneTop, lanes.laneHeight, ri % 2 == 1);
+        laneBackground(laneTop, rowH, ri % 2 == 1);
         // The actor's own header: its id, and a dot that says whether it is visible. `Actor::visible`
         // is real state the bake reads, so the dot is a control rather than a decoration -- which is
         // why it is here and why there is no mute dot on the shots lane, where there is nothing for
@@ -1380,17 +1438,27 @@ void SequencePanel::drawStrip(app::Engine& engine) {
         if (hoverRowIndex == static_cast<int>(ri) && hoverActorRow < 0) {
             hoverActorRow = static_cast<int>(ai);
         }
-        const auto [ha, hb] = laneHeader(laneTop, lanes.laneHeight, "", isSelected);
+        const auto [ha, hb] = laneHeader(laneTop, rowH, "", isSelected);
         if (lanes.gutter > 0.0f) {
             const float textX = ha.x + 9.0f + indent + (row.depth > 0 ? 8.0f : 0.0f);
+            if (accent != 0) {
+                // ADR-3011: the group's colour, carried down to its tracks as a thin bar beside the name.
+                draw->AddRectFilled(ImVec2(textX - 8.0f, ha.y + 3.0f), ImVec2(textX - 5.0f, hb.y - 3.0f), accent, 1.0f);
+            }
             draw->PushClipRect(ImVec2(textX - 2.0f, ha.y), ImVec2(hb.x - 20.0f, hb.y), true);
-            draw->AddText(ImVec2(textX, ha.y + (lanes.laneHeight - ImGui::GetTextLineHeight()) * 0.5f),
-                          isSelected ? pal.text : pal.textMuted, actor.id.c_str());
+            const ImU32 nameColour = isSelected ? pal.text : pal.textMuted;
+            draw->AddText(ImVec2(textX, ha.y + (rowH - ImGui::GetTextLineHeight()) * 0.5f),
+                          accent != 0 && !isSelected ? mixColour(nameColour, accent, 0.30f) : nameColour, actor.id.c_str());
             draw->PopClipRect();
             const ImVec2 dot(hb.x - 12.0f, (ha.y + hb.y) * 0.5f);
-            draw->AddCircleFilled(dot, 4.0f, actor.visible ? pal.success : pal.textDisabled, 12);
-            if (!actor.visible) {
-                draw->AddCircle(dot, 4.0f, pal.textMuted, 12);
+            if (row.locked) {
+                // A locked track's visibility is not a control: the dot is drawn dim and does not take a click.
+                draw->AddCircle(dot, 4.0f, pal.textDisabled, 12);
+            } else {
+                draw->AddCircleFilled(dot, 4.0f, actor.visible ? pal.success : pal.textDisabled, 12);
+                if (!actor.visible) {
+                    draw->AddCircle(dot, 4.0f, pal.textMuted, 12);
+                }
             }
             rowRects_.push_back(RowRect{.group = false,
                                         .id = actor.id,
@@ -1401,7 +1469,9 @@ void SequencePanel::drawStrip(app::Engine& engine) {
                                         .width = hb.x - ha.x,
                                         .height = hb.y - ha.y,
                                         .axisX = axisX,
-                                        .axisWidth = width});
+                                        .axisWidth = width,
+                                        .locked = row.locked,
+                                        .accent = row.accent.value_or(0)});
         }
         for (std::size_t c = 0; c < actor.clips.size(); ++c) {
             const seq::ClipCue& cue = actor.clips[c];
@@ -1410,7 +1480,7 @@ void SequencePanel::drawStrip(app::Engine& engine) {
                 continue;
             }
             ImVec2 a(toX(cue.timeSeconds), origin.y + laneTop);
-            ImVec2 b(toX(to), origin.y + laneTop + lanes.laneHeight);
+            ImVec2 b(toX(to), origin.y + laneTop + rowH);
             if (b.x < axisX || a.x > axisRight) {
                 continue;
             }
@@ -1426,9 +1496,13 @@ void SequencePanel::drawStrip(app::Engine& engine) {
                                 interactionFill(mixColour(pal.lane, pal.success, 0.34f), over,
                                                 isSelected, false),
                                 3.0f);
-            if (b.x - a.x > 22.0f) {
+            // ADR-3010: the label says what fits in the block -- the name and its speed, the name, a shortened name, or
+            // nothing -- and is clipped to the block, which ends where the next clip starts.
+            if (const ClipLabel label = clipLabelFor(cue.clip, cue.speed, b.x - a.x - 9.0f, measureText);
+                label.tier != ClipLabelTier::None) {
                 draw->PushClipRect(a, ImVec2(b.x - 3.0f, b.y), true);
-                draw->AddText(ImVec2(a.x + 6.0f, a.y + 4.0f), pal.text, cue.clip.c_str());
+                draw->AddText(ImVec2(a.x + 6.0f, a.y + (rowH - ImGui::GetTextLineHeight()) * 0.5f), pal.text,
+                              label.text.c_str());
                 draw->PopClipRect();
             }
             if (const ImU32 outline = interactionOutline(over, isSelected, false); outline != 0) {
@@ -1441,7 +1515,8 @@ void SequencePanel::drawStrip(app::Engine& engine) {
     if (drag_ == Drag::MoveRows && rowDragMoved_ && rowDrop_.valid && rowDrop_.into < 0) {
         const float y = origin.y + (rowDrop_.lineAfter < 0 ? lanes.rowTop(0) - lanes.gap * 0.5f
                                                            : lanes.rowTop(static_cast<std::size_t>(rowDrop_.lineAfter)) +
-                                                                 lanes.laneHeight + lanes.gap * 0.5f);
+                                                                 lanes.rowHeight(static_cast<std::size_t>(rowDrop_.lineAfter)) +
+                                                                 lanes.gap * 0.5f);
         const float x0 = origin.x + 6.0f + static_cast<float>(rowDrop_.depth) * kGroupIndent;
         draw->AddLine(ImVec2(x0, y), ImVec2(axisRight, y), pal.accent, 2.0f);
         draw->AddCircleFilled(ImVec2(x0, y), 3.0f, pal.accent, 10);
@@ -1700,12 +1775,14 @@ void SequencePanel::drawStrip(app::Engine& engine) {
                 if (isGroup && std::fabs(mouse.x - arrowX) <= kFoldArrow + 5.0f && !adding) {
                     setFolded(engine, row.id, !row.collapsed);
                 } else if (!isGroup && mouse.x >= origin.x + lanes.gutter - 20.0f && !adding) {
-                    // The visibility dot, which is a control and not a label.
+                    // The visibility dot, which is a control and not a label -- except on a locked track (ADR-3011).
                     selection_ = Selection::Actor;
                     selected_ = row.actorIndex;
-                    piece.actors[static_cast<std::size_t>(row.actorIndex)].visible =
-                        !piece.actors[static_cast<std::size_t>(row.actorIndex)].visible;
-                    touch();
+                    if (!row.locked) {
+                        piece.actors[static_cast<std::size_t>(row.actorIndex)].visible =
+                            !piece.actors[static_cast<std::size_t>(row.actorIndex)].visible;
+                        touch();
+                    }
                 } else if (isGroup && !adding && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                     const seq::TrackGroup* g = engine.timelineGroups().find(row.id);
                     renaming_ = row.id;
@@ -1724,7 +1801,10 @@ void SequencePanel::drawStrip(app::Engine& engine) {
                     }
                     selection_ = isGroup ? Selection::None : Selection::Actor;
                     selected_ = isGroup ? -1 : row.actorIndex;
-                    if (!adding) {
+                    // ADR-3011/3012: a locked row, or any row in the flat view, is picked but never dragged.
+                    if (!adding && (row.locked || engine.timelineView().flat)) {
+                        rowPicked_ = {member};
+                    } else if (!adding) {
                         // A press on a header may become a drag of the picked rows; a release without travel is
                         // a click, which leaves just this row picked.
                         drag_ = Drag::MoveRows;
@@ -1919,7 +1999,11 @@ void SequencePanel::drawStrip(app::Engine& engine) {
             switch (item.kind) {
             case Selection::Shot: shots.push_back(item.index); break;
             case Selection::Overlay: overlays.push_back(item.index); break;
-            case Selection::Actor: actors.push_back(item.index); break;
+            case Selection::Actor:
+                if (!actorLocked(engine, item.index)) { // ADR-3011: a locked track stays
+                    actors.push_back(item.index);
+                }
+                break;
             case Selection::Clip: clips.push_back(item.index); break;
             case Selection::Section: break; // a landmark, not an object; never swept into the bin
             case Selection::None: break;
@@ -1988,7 +2072,9 @@ void SequencePanel::drawStrip(app::Engine& engine) {
             }
             break;
         case Selection::Actor:
-            if (selected_ >= 0 && selected_ < static_cast<int>(piece.actors.size())) {
+            if (actorLocked(engine, selected_)) {
+                status_ = "This track is in a locked group";
+            } else if (selected_ >= 0 && selected_ < static_cast<int>(piece.actors.size())) {
                 beginEdit(engine);
                 piece.actors.erase(piece.actors.begin() + selected_);
                 selection_ = Selection::None;
@@ -2046,6 +2132,16 @@ void SequencePanel::drawStrip(app::Engine& engine) {
                 float fraction = 0.0f;
                 const int at = lanes.rowSlotAt(y, &fraction);
                 rowDrop_ = rowDrop(rows_.rows(), engine.timelineGroups(), rowDragged_, at, fraction);
+                // ADR-3011: nothing goes into a locked group, and nothing leaves one.
+                const auto lockedHere = [&engine](const seq::GroupMember& m) {
+                    const auto parent = engine.timelineGroups().parentOf(m);
+                    return parent && !parent->empty() && seq::groupLocked(engine.timelineGroups(), *parent);
+                };
+                if (rowDrop_.valid && ((!rowDrop_.slot.group.empty() &&
+                                        seq::groupLocked(engine.timelineGroups(), rowDrop_.slot.group)) ||
+                                       std::any_of(rowDragged_.begin(), rowDragged_.end(), lockedHere))) {
+                    rowDrop_.valid = false;
+                }
             }
             break;
         }
@@ -2325,21 +2421,39 @@ void SequencePanel::drawStripContextMenu(app::Engine& engine) {
     };
 
     // ADR-2900: a track row's groups. On a group's header these are the whole menu; on an actor's they follow its own.
+    const bool flat = engine.timelineView().flat; // ADR-3012: the flat view offers no group items
     const auto groupItems = [&](const seq::GroupRow& row) {
+        if (flat) {
+            return;
+        }
         const bool isGroup = row.kind == seq::GroupRow::Kind::Group;
         const std::vector<seq::GroupMember> picked = pickedMembers(engine);
-        if (menuAction(isGroup ? "New group inside" : "New group")) {
+        // ADR-3011: inside a locked group nothing is added, made or taken out.
+        const bool locked = row.locked;
+        if (menuAction(isGroup ? "New group inside" : "New group", nullptr, !locked)) {
             const auto* children = engine.timelineGroups().children(row.id);
             newGroup(engine,
                      isGroup ? seq::GroupSlot{row.id, children != nullptr ? children->size() : 0}
                              : seq::GroupSlot{row.parent, row.indexInParent},
                      {});
         }
-        if (menuAction(picked.size() == 1 ? "Group selected track" : "Group selected tracks", nullptr, !picked.empty())) {
+        const bool pickedLocked = std::any_of(picked.begin(), picked.end(), [&](const seq::GroupMember& m) {
+            return m.isActor() ? seq::actorLocked(engine.timelineGroups(), m.id)
+                               : seq::groupLocked(engine.timelineGroups(), m.id);
+        });
+        if (menuAction(picked.size() == 1 ? "Group selected track" : "Group selected tracks", nullptr,
+                       !picked.empty() && !pickedLocked)) {
             newGroup(engine, seq::GroupSlot{}, picked);
         }
-        if (!row.parent.empty() && menuAction("Move out of group")) {
+        if (!row.parent.empty() && menuAction("Move out of group", nullptr, !locked)) {
             moveOutOfGroup(engine, memberOf(row));
+        }
+        const std::vector<seq::GroupMember> moving =
+            !picked.empty() && std::find(picked.begin(), picked.end(), memberOf(row)) != picked.end()
+                ? picked
+                : std::vector<seq::GroupMember>{memberOf(row)};
+        if (!locked && !pickedLocked) {
+            drawMoveToGroupMenu(engine, moving);
         }
     };
     if (menu_.header == StripLane::Actors && valid(menu_.row, rows_.size()) &&
@@ -2350,18 +2464,22 @@ void SequencePanel::drawStripContextMenu(app::Engine& engine) {
             return;
         }
         menuSubject(fmt::format("Group: {}", group->name));
-        if (menuAction("Rename...")) {
+        // ADR-3011: a locked group is renamed and deleted only once it is unlocked; folding, colour and the lock itself
+        // are always offered.
+        const bool locked = row.locked;
+        if (menuAction("Rename...", nullptr, !locked)) {
             renaming_ = row.id;
             renameFocus_ = true;
             std::snprintf(renameBuffer_, sizeof(renameBuffer_), "%s", group->name.c_str());
         }
-        if (menuAction(row.collapsed ? "Expand" : "Collapse")) {
+        if (menuAction(row.collapsed ? "Expand" : "Collapse", shortcut::kToggleGroup)) {
             setFolded(engine, row.id, !row.collapsed);
         }
         ImGui::Separator();
         groupItems(row);
+        drawGroupMenuExtras(engine, row);
         ImGui::Separator();
-        if (menuAction("Delete group")) {
+        if (menuAction("Delete group", nullptr, !locked)) {
             setFolded(engine, row.id, false);
             rowPicked_.clear();
             (void)applyGroups(engine, "Delete group", seq::deleteGroup(engine.timelineGroups(), row.id));
@@ -2372,12 +2490,13 @@ void SequencePanel::drawStripContextMenu(app::Engine& engine) {
     if (menu_.header == StripLane::Actors && valid(menu_.actorRow, piece.actors.size())) {
         seq::Actor& actor = piece.actors[static_cast<std::size_t>(menu_.actorRow)];
         menuSubject(fmt::format("Actor: {}", actor.id));
-        if (menuToggle("Visible", actor.visible)) {
+        const bool locked = actorLocked(engine, menu_.actorRow); // ADR-3011
+        if (menuToggle("Visible", actor.visible, nullptr, !locked)) {
             actor.visible = !actor.visible;
             touch();
         }
         ImGui::Separator();
-        if (menuAction("Add clip cue here")) {
+        if (menuAction("Add clip cue here", nullptr, !locked)) {
             actor.clips.push_back(seq::ClipCue{.timeSeconds = at});
             std::stable_sort(actor.clips.begin(), actor.clips.end(),
                              [](const seq::ClipCue& l, const seq::ClipCue& r) {
@@ -2387,7 +2506,7 @@ void SequencePanel::drawStripContextMenu(app::Engine& engine) {
             selected_ = menu_.actorRow;
             touch();
         }
-        if (menuAction("Remove actor")) {
+        if (menuAction("Remove actor", nullptr, !locked)) {
             piece.actors.erase(piece.actors.begin() + menu_.actorRow);
             selection_ = Selection::None;
             selected_ = -1;
@@ -2395,8 +2514,33 @@ void SequencePanel::drawStripContextMenu(app::Engine& engine) {
             return;
         }
         if (valid(menu_.row, rows_.size())) {
+            const seq::GroupRow row = rows_[static_cast<std::size_t>(menu_.row)];
             ImGui::Separator();
-            groupItems(rows_[static_cast<std::size_t>(menu_.row)]);
+            groupItems(row);
+            // ADR-3012: the group a track sits in, shown and picked.
+            if (!flat && !row.parent.empty() && menuAction("Reveal containing group")) {
+                const std::string parent = row.parent;
+                rowPicked_ = {seq::GroupMember::group(parent)};
+                // Its header is above it: scroll up to it if it is out of view.
+                if (const int at = rows_.rowOf(seq::GroupMember::group(parent));
+                    at >= 0 && static_cast<std::size_t>(at) < rowOffsets_.size()) {
+                    rowScroll_ = std::min(rowScroll_, rowOffsets_[static_cast<std::size_t>(at)]);
+                }
+            }
+            // ADR-3010: this track's own height, or the project's.
+            if (ImGui::BeginMenu("Track height")) {
+                const auto& own = engine.timelineView().trackDensity;
+                const auto it = own.find(actor.id);
+                if (menuToggle("Same as the timeline", it == own.end())) {
+                    setTrackDensity(engine, actor.id, std::nullopt);
+                }
+                for (const TrackDensity d : kTrackDensities) {
+                    if (menuToggle(densityLabel(d), it != own.end() && it->second == densityName(d))) {
+                        setTrackDensity(engine, actor.id, d);
+                    }
+                }
+                ImGui::EndMenu();
+            }
         }
         return;
     }
@@ -2765,7 +2909,7 @@ std::vector<SequencePanel::SelectedItem> SequencePanel::itemsIn(
             continue;
         }
         const float laneTop = std::max(lanes.rowTop(r), lanes.actorsTop());
-        const float laneBottom = std::min(lanes.rowTop(r) + lanes.laneHeight, lanes.tracksBottom());
+        const float laneBottom = std::min(lanes.rowTop(r) + lanes.rowHeight(r), lanes.tracksBottom());
         // An actor is selected by touching its lane at all, not by touching one of its cues: the
         // lane is the object here, and a performer with no clips would otherwise be unselectable.
         if (laneBottom > laneTop && overlaps(top, bottom, laneTop, laneBottom) &&
@@ -2886,7 +3030,11 @@ SlicePlan SequencePanel::planSliceAt(const app::Engine& engine, StripLane lane, 
                                                                     : snap(engine, rawSeconds);
     const double minimum = lane == StripLane::Sections ? kMinSectionSeconds : kMinBlockSeconds;
     const std::vector<SliceBlock> blocks = sliceBlocksFor(engine, lane, actorRow);
-    return planSlice(lane, blocks, rawSeconds, snapped, minimum, actorRow);
+    SlicePlan plan = planSlice(lane, blocks, rawSeconds, snapped, minimum, actorRow);
+    if (plan.legal() && lane == StripLane::Actors && actorLocked(engine, actorRow)) {
+        plan.refusal = SliceRefusal::TrackLocked; // ADR-3011
+    }
+    return plan;
 }
 
 bool SequencePanel::performSlice(app::Engine& engine, const SlicePlan& plan) {
@@ -3027,7 +3175,11 @@ void SequencePanel::drawInspector(app::Engine& engine) {
         break;
     case Selection::Actor:
         if (selected_ >= 0 && selected_ < static_cast<int>(piece.actors.size())) {
+            // ADR-3011: a track in a locked group is shown, not edited.
+            const bool locked = actorLocked(engine, selected_);
+            ImGui::BeginDisabled(locked);
             drawActorInspector(engine, piece.actors[static_cast<std::size_t>(selected_)]);
+            ImGui::EndDisabled();
         }
         break;
     case Selection::Overlay:
@@ -4929,22 +5081,27 @@ void SequencePanel::refreshRows(const app::Engine& engine) {
         ++filterRevision_;
     }
     key.filter = filterRevision_;
+    key.view = engine.timelineViewRevision();
     if (rows_.current(key)) {
         return;
     }
     const std::vector<std::string> ids = actorIds(engine);
+    // ADR-3012: the flat view draws the tracks in sequence order, as if there were no groups (none is changed).
+    static const seq::TimelineGroups kNoGroups;
+    const bool flat = engine.timelineView().flat;
+    const seq::TimelineGroups& groups = flat ? kNoGroups : engine.timelineGroups();
     if (filtering_) {
-        rows_.assign(key, seq::filteredGroupRows(engine.timelineGroups(), ids, filterKeep_), ids.size());
+        rows_.assign(key, seq::filteredGroupRows(groups, ids, filterKeep_), ids.size());
         filterShown_ = 0;
         for (const char k : filterKeep_) {
             filterShown_ += k != 0 ? 1 : 0;
         }
         return;
     }
-    rows_.refresh(key, engine.timelineGroups(), ids, engine.timelineCollapsed());
+    rows_.refresh(key, groups, ids, engine.timelineCollapsed());
 }
 
-void SequencePanel::drawTrackFilter(const app::Engine& engine) {
+void SequencePanel::drawTrackFilter(app::Engine& engine) {
     // ADR-3000: find tracks. View state only: nothing here is saved in the project or is an edit.
     if (engine.sequence().actors.empty() && filter_.empty()) {
         return;
@@ -4986,12 +5143,332 @@ void SequencePanel::drawTrackFilter(const app::Engine& engine) {
         ImGui::SameLine();
         if (ImGui::Button("Clear")) {
             filter_ = {};
+            // ADR-3012: the track picked while searching stays in sight: its groups open and it scrolls into view.
+            (void)revealSelected(engine);
         }
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
         ImGui::TextDisabled("%zu of %zu tracks", filterShown_, engine.sequence().actors.size());
     }
     ImGui::PopID();
+}
+
+// ---- ADR-3010/3012: the layout and its navigation ----------------------------------------------------------------------
+
+TrackDensity SequencePanel::density(const app::Engine& engine) const {
+    const TrackDensity studio =
+        studioDensity != nullptr ? densityFromName(*studioDensity).value_or(TrackDensity::Normal) : TrackDensity::Normal;
+    return effectiveDensity(engine.timelineView().density, studio);
+}
+
+void SequencePanel::setDensity(app::Engine& engine, TrackDensity d) {
+    app::Engine::TimelineView view = engine.timelineView();
+    view.density = std::string(densityName(d));
+    engine.setTimelineView(std::move(view));
+}
+
+void SequencePanel::setTrackDensity(app::Engine& engine, const std::string& actor, std::optional<TrackDensity> d) {
+    app::Engine::TimelineView view = engine.timelineView();
+    if (d) {
+        view.trackDensity[actor] = std::string(densityName(*d));
+    } else {
+        view.trackDensity.erase(actor);
+    }
+    engine.setTimelineView(std::move(view));
+}
+
+void SequencePanel::setFlat(app::Engine& engine, bool flat) {
+    app::Engine::TimelineView view = engine.timelineView();
+    view.flat = flat;
+    engine.setTimelineView(std::move(view));
+    rowPicked_.clear();
+}
+
+void SequencePanel::expandAll(app::Engine& engine) { engine.setTimelineCollapsed({}); }
+
+void SequencePanel::collapseAll(app::Engine& engine) {
+    std::vector<std::string> all;
+    all.reserve(engine.timelineGroups().groups.size());
+    for (const auto& [id, g] : engine.timelineGroups().groups) {
+        all.push_back(id);
+    }
+    engine.setTimelineCollapsed(std::move(all));
+}
+
+namespace {
+
+// The group a toggle acts on: a picked group header, else the group that holds the selected track.
+std::string groupToToggle(const app::Engine& engine, const std::vector<seq::GroupMember>& picked,
+                          SequencePanel::Selection selection, int selected) {
+    for (const seq::GroupMember& m : picked) {
+        if (m.isGroup() && engine.timelineGroups().find(m.id) != nullptr) {
+            return m.id;
+        }
+    }
+    int actor = selection == SequencePanel::Selection::Actor ? selected : -1;
+    if (actor < 0) {
+        for (const seq::GroupMember& m : picked) {
+            if (m.isActor()) {
+                const auto& actors = engine.sequence().actors;
+                for (std::size_t i = 0; i < actors.size(); ++i) {
+                    if (actors[i].id == m.id) {
+                        actor = static_cast<int>(i);
+                    }
+                }
+                break;
+            }
+        }
+    }
+    if (actor >= 0 && static_cast<std::size_t>(actor) < engine.sequence().actors.size()) {
+        const auto parent = engine.timelineGroups().parentOf(
+            seq::GroupMember::actor(engine.sequence().actors[static_cast<std::size_t>(actor)].id));
+        if (parent && !parent->empty()) {
+            return *parent;
+        }
+    }
+    return {};
+}
+
+} // namespace
+
+bool SequencePanel::hasGroupToToggle(const app::Engine& engine) const {
+    return !engine.timelineView().flat && !groupToToggle(engine, rowPicked_, selection_, selected_).empty();
+}
+
+bool SequencePanel::toggleSelectedGroup(app::Engine& engine) {
+    if (engine.timelineView().flat) {
+        return false;
+    }
+    const std::string group = groupToToggle(engine, rowPicked_, selection_, selected_);
+    if (group.empty()) {
+        return false;
+    }
+    const auto& collapsed = engine.timelineCollapsed();
+    const bool folded = std::find(collapsed.begin(), collapsed.end(), group) != collapsed.end();
+    setFolded(engine, group, !folded);
+    // The group stays picked, so the same key opens it again.
+    rowPicked_ = {seq::GroupMember::group(group)};
+    return true;
+}
+
+bool SequencePanel::revealSelected(app::Engine& engine) {
+    const auto& actors = engine.sequence().actors;
+    std::string actor;
+    if (selection_ == Selection::Actor && selected_ >= 0 && static_cast<std::size_t>(selected_) < actors.size()) {
+        actor = actors[static_cast<std::size_t>(selected_)].id;
+    } else {
+        for (const seq::GroupMember& m : rowPicked_) {
+            if (m.isActor()) {
+                actor = m.id;
+                break;
+            }
+        }
+    }
+    if (actor.empty()) {
+        return false;
+    }
+    // Every group above it opens; a search that hides it is cleared.
+    std::vector<std::string> collapsed = engine.timelineCollapsed();
+    std::optional<std::string> at = engine.timelineGroups().parentOf(seq::GroupMember::actor(actor));
+    for (int guard = 0; at && !at->empty() && guard < 256; ++guard) {
+        std::erase(collapsed, *at);
+        at = engine.timelineGroups().parentOf(seq::GroupMember::group(*at));
+    }
+    engine.setTimelineCollapsed(std::move(collapsed));
+    if (!filter_.empty()) {
+        filter_ = {};
+    }
+    revealActor_ = actor;
+    return true;
+}
+
+bool SequencePanel::actorLocked(const app::Engine& engine, int actorIndex) const {
+    const auto& actors = engine.sequence().actors;
+    return actorIndex >= 0 && static_cast<std::size_t>(actorIndex) < actors.size() &&
+           seq::actorLocked(engine.timelineGroups(), actors[static_cast<std::size_t>(actorIndex)].id);
+}
+
+void SequencePanel::drawLayoutControls(app::Engine& engine) {
+    ImGui::PushID("track-layout");
+    // On the find row when it fits, else on a row of its own.
+    const auto next = [](float width) {
+        ImGui::SameLine();
+        if (ImGui::GetContentRegionAvail().x < width) {
+            ImGui::NewLine();
+        }
+    };
+    next(150.0f);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Height");
+    ImGui::SameLine();
+    const TrackDensity current = density(engine);
+    ImGui::SetNextItemWidth(100.0f);
+    if (ImGui::BeginCombo("##track-height", densityLabel(current))) {
+        for (const TrackDensity d : kTrackDensities) {
+            if (ImGui::Selectable(densityLabel(d), d == current)) {
+                setDensity(engine, d);
+            }
+        }
+        ImGui::EndCombo();
+    }
+    const bool flat = engine.timelineView().flat;
+    if (!engine.timelineGroups().groups.empty() || flat) {
+        next(60.0f);
+        if (flat) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+        }
+        const bool pressed = ImGui::Button("Flat");
+        if (flat) {
+            ImGui::PopStyleColor();
+        }
+        if (pressed) {
+            setFlat(engine, !flat);
+        }
+        if (!flat) {
+            next(90.0f);
+            if (ImGui::Button("Expand all")) {
+                expandAll(engine);
+            }
+            next(90.0f);
+            if (ImGui::Button("Collapse all")) {
+                collapseAll(engine);
+            }
+        }
+    }
+    ImGui::PopID();
+}
+
+void SequencePanel::drawMoveToGroupMenu(app::Engine& engine, const std::vector<seq::GroupMember>& members) {
+    const seq::TimelineGroups& groups = engine.timelineGroups();
+    if (groups.groups.empty() || members.empty()) {
+        return;
+    }
+    if (!ImGui::BeginMenu("Move to group")) {
+        return;
+    }
+    const std::vector<std::string> ids = actorIds(engine);
+    const auto moveTo = [&](const std::string& target) {
+        const auto* children = groups.children(target);
+        const std::size_t end = children != nullptr ? children->size() : 0;
+        (void)applyGroups(engine, members.size() == 1 ? "Move track" : "Move tracks",
+                          seq::moveMembers(groups, ids, members, seq::GroupSlot{target, end}));
+    };
+    const bool atTop = std::all_of(members.begin(), members.end(), [&](const seq::GroupMember& m) {
+        const auto parent = groups.parentOf(m);
+        return !parent || parent->empty();
+    });
+    if (menuAction("Top level", nullptr, !atTop)) {
+        moveTo("");
+    }
+    // Every group in tree order, indented; not one being moved or inside one, nor a locked one.
+    const std::function<void(const std::vector<seq::GroupMember>&, int)> list = [&](const std::vector<seq::GroupMember>& in,
+                                                                                    int depth) {
+        for (const seq::GroupMember& m : in) {
+            if (!m.isGroup()) {
+                continue;
+            }
+            const seq::TrackGroup* g = groups.find(m.id);
+            if (g == nullptr || depth > 32) {
+                continue;
+            }
+            const bool inside = std::any_of(members.begin(), members.end(), [&](const seq::GroupMember& moving) {
+                return moving.isGroup() && groups.isWithin(m.id, moving.id);
+            });
+            if (inside) {
+                continue;
+            }
+            const bool here = std::all_of(members.begin(), members.end(), [&](const seq::GroupMember& moving) {
+                return groups.parentOf(moving) == std::optional<std::string>(m.id);
+            });
+            const std::string label = fmt::format("{:{}}{}##{}", "", depth * 3, g->name, m.id);
+            if (menuAction(label.c_str(), nullptr, !here && !seq::groupLocked(groups, m.id))) {
+                moveTo(m.id);
+            }
+            list(g->children, depth + 1);
+        }
+    };
+    list(groups.root, 0);
+    ImGui::EndMenu();
+}
+
+void SequencePanel::drawGroupMenuExtras(app::Engine& engine, const seq::GroupRow& row) {
+    const seq::TimelineGroups& groups = engine.timelineGroups();
+    const seq::TrackGroup* group = groups.find(row.id);
+    if (group == nullptr) {
+        return;
+    }
+    const bool locked = row.locked;
+    const bool parentLocked = !row.parent.empty() && seq::groupLocked(groups, row.parent);
+    if (menuAction("New group beside", nullptr, !parentLocked)) {
+        newGroup(engine, seq::GroupSlot{row.parent, row.indexInParent + 1}, {});
+    }
+    const std::vector<seq::GroupMember> tracks = groups.tracksIn(row.id);
+    if (menuAction("Select tracks", nullptr, !tracks.empty())) {
+        rowPicked_ = tracks;
+        selection_ = Selection::None;
+        selected_ = -1;
+    }
+    ImGui::Separator();
+    // Decision 6: hiding a group's tracks changes the film (each actor's `visible`), so it is a sequence edit with an
+    // undo entry that says so.
+    bool allVisible = true;
+    for (const seq::GroupMember& m : tracks) {
+        for (const seq::Actor& a : engine.sequence().actors) {
+            if (a.id == m.id && !a.visible) {
+                allVisible = false;
+            }
+        }
+    }
+    if (menuAction(allVisible ? "Hide tracks" : "Show tracks", nullptr, !tracks.empty() && !locked)) {
+        setGroupTracksVisible(engine, row.id, !allVisible);
+    }
+    if (menuToggle("Lock", group->locked, nullptr, !parentLocked)) {
+        (void)applyGroups(engine, group->locked ? "Unlock group" : "Lock group",
+                          seq::setGroupLocked(groups, row.id, !group->locked));
+    }
+    if (ImGui::BeginMenu("Colour")) {
+        if (menuToggle("No colour", !group->color)) {
+            (void)applyGroups(engine, "Change group colour", seq::setGroupColor(groups, row.id, std::nullopt));
+        }
+        for (std::size_t i = 0; i < seq::kGroupPalette.size(); ++i) {
+            const std::uint32_t c = seq::kGroupPalette[i];
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            const float side = ImGui::GetTextLineHeight() * 0.8f;
+            ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(at.x, at.y + side * 0.15f),
+                                                      ImVec2(at.x + side, at.y + side * 1.15f),
+                                                      static_cast<ImU32>(groupColourAbgr(c)), 2.0f);
+            ImGui::SetCursorScreenPos(ImVec2(at.x + side + 6.0f, at.y));
+            const std::string label(seq::kGroupPaletteNames[i]);
+            if (menuToggle(label.c_str(), group->color && *group->color == c)) {
+                (void)applyGroups(engine, "Change group colour", seq::setGroupColor(groups, row.id, c));
+            }
+        }
+        ImGui::EndMenu();
+    }
+}
+
+void SequencePanel::setGroupTracksVisible(app::Engine& engine, const std::string& group, bool visible) {
+    const seq::TrackGroup* g = engine.timelineGroups().find(group);
+    if (g == nullptr) {
+        return;
+    }
+    const std::string name = g->name;
+    beginEdit(engine);
+    bool changed = false;
+    for (const seq::GroupMember& m : engine.timelineGroups().tracksIn(group)) {
+        for (seq::Actor& a : engine.sequence().actors) {
+            if (a.id == m.id && a.visible != visible) {
+                a.visible = visible;
+                changed = true;
+            }
+        }
+    }
+    if (!changed) {
+        abandonEdit();
+        return;
+    }
+    touch();
+    commitEdit(engine, fmt::format("{} the tracks in {}", visible ? "Show" : "Hide", name));
 }
 
 std::vector<seq::GroupMember> SequencePanel::pickedMembers(const app::Engine& engine) const {

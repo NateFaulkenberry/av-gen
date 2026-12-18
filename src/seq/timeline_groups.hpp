@@ -20,6 +20,9 @@
 // optional and additive (no version change): a build that does not know it drops it on save, which makes the group
 // the owner's -- the safe direction.
 //
+// ADR-3011: `"locked": true` protects a group's tracks from edits in the strip (their clips, their visibility, moving
+// them in or out) until it is unlocked. Like `color`, optional and additive.
+//
 // A member is a typed reference: a one-key object `{"<kind>": "<id>"}`. This build knows `group` and `actor`; a member
 // of any other kind is kept where it is, written back unchanged and not drawn, so another kind of track can join a group
 // later without a change of format.
@@ -40,6 +43,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -70,6 +74,7 @@ struct TrackGroup {
     std::optional<std::uint32_t> color; // 0xRRGGBB; unset = no colour
     std::vector<GroupMember> children;
     bool byAgent = false; // ADR-2972: arranged by an agent (and by nobody since); false = the owner's
+    bool locked = false;  // ADR-3011: the tracks inside cannot be edited in the strip
     friend bool operator==(const TrackGroup&, const TrackGroup&) = default;
 };
 
@@ -121,6 +126,7 @@ struct TimelineGroups {
 [[nodiscard]] Result<TimelineGroups> renameGroup(const TimelineGroups& in, const std::string& id, const std::string& name);
 [[nodiscard]] Result<TimelineGroups> setGroupColor(const TimelineGroups& in, const std::string& id,
                                                    std::optional<std::uint32_t> color);
+[[nodiscard]] Result<TimelineGroups> setGroupLocked(const TimelineGroups& in, const std::string& id, bool locked);
 // Removes the group and puts its children where it was, in order. No track is removed.
 [[nodiscard]] Result<TimelineGroups> deleteGroup(const TimelineGroups& in, const std::string& id);
 // Moves members (tracks or groups) to `slot`, keeping their relative order. `slot.index` is a position in the
@@ -136,6 +142,22 @@ struct TimelineGroups {
 // A fresh 8-hex-digit id not used by any group of `in`, from `seed` (any number; a caller passes something that
 // changes, such as a clock).
 [[nodiscard]] std::string newGroupId(const TimelineGroups& in, std::uint64_t seed);
+
+// ---- colour (ADR-3011) ---------------------------------------------------------------------------------------------
+//
+// The colours a group is offered: muted, mid-value, told apart by hue rather than by saturation, so an accent says
+// "these belong together" without shouting over the clips. The menu, the agents' tool and the organising pass all
+// choose from this list.
+inline constexpr std::array<std::uint32_t, 8> kGroupPalette{0x6f8fb5, 0x7fa37a, 0xb58f6f, 0x9a7fb5,
+                                                             0xb5a46f, 0x6fa8a8, 0xb57f8f, 0x8f9aa3};
+inline constexpr std::array<std::string_view, 8> kGroupPaletteNames{"Blue", "Green", "Orange", "Violet",
+                                                                    "Yellow", "Teal", "Rose", "Slate"};
+// The palette colour to give a new group: the one the fewest groups already use (the first, on a tie), so groups
+// made one after another come out different.
+[[nodiscard]] std::uint32_t nextPaletteColor(const TimelineGroups& groups);
+// A colour named by a palette name ("teal", any case) or "#rrggbb", or nothing.
+[[nodiscard]] std::optional<std::uint32_t> parseGroupColor(std::string_view text);
+[[nodiscard]] std::string groupColorText(std::uint32_t color);
 
 // ---- who arranged it (ADR-2972) -----------------------------------------------------------------------------------
 
@@ -162,6 +184,11 @@ struct GroupRow {
     std::size_t indexInParent = 0; // its position among its container's members (as listed; unlisted actors follow)
     bool collapsed = false;      // Group rows: drawn without their children
     std::size_t trackCount = 0;  // Group rows: tracks below it that exist, nested groups included
+    // ADR-3011: the colour the row wears: its own group's (a Group row) or the nearest coloured group above it, and how
+    // many levels below that group it sits (0 = the coloured group itself), so a nested row can be drawn a shade off.
+    std::optional<std::uint32_t> accent;
+    int accentDepth = 0;
+    bool locked = false; // a locked group, or a row inside one
     friend bool operator==(const GroupRow&, const GroupRow&) = default;
 };
 
@@ -170,5 +197,12 @@ struct GroupRow {
 // exist and members of unknown kinds skipped.
 [[nodiscard]] std::vector<GroupRow> groupRows(const TimelineGroups& groups, std::span<const std::string> actors,
                                               std::span<const std::string> collapsed);
+// Fills each row's `accent`, `accentDepth` and `locked` from the groups above it. `groupRows` calls it; so does anything
+// else that builds rows (a filtered view).
+void styleRows(const TimelineGroups& groups, std::span<GroupRow> rows);
+// True when the actor sits in a locked group, at any depth.
+[[nodiscard]] bool actorLocked(const TimelineGroups& groups, const std::string& actorId);
+// True when the group is locked or sits in a locked group.
+[[nodiscard]] bool groupLocked(const TimelineGroups& groups, const std::string& groupId);
 
 } // namespace avgen::seq

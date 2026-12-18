@@ -249,6 +249,38 @@
           "text": "Added two lamps and grouped them; Busy is yours, so I left it as it is."
         }
       ]
+    },
+    {
+      "contains": "Colour the dancers teal",
+      "turns": [
+        {
+          "text": "Grouping the dancers and colouring them teal.",
+          "toolCalls": [
+            {
+              "id": "tc1",
+              "name": "timeline.create_group",
+              "arguments": {
+                "name": "Dancers",
+                "tracks": [
+                  "e2e_actor_003",
+                  "e2e_actor_004"
+                ]
+              }
+            },
+            {
+              "id": "tc2",
+              "name": "timeline.color_group",
+              "arguments": {
+                "group": "Dancers",
+                "color": "teal"
+              }
+            }
+          ]
+        },
+        {
+          "text": "The dancers are in a teal group named Dancers."
+        }
+      ]
     }
   ]
 }

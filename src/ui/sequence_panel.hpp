@@ -30,6 +30,7 @@
 #include "ui/edit_history.hpp"
 #include "seq/timeline_activity.hpp"
 #include "seq/timeline_filter.hpp"
+#include "ui/timeline_layout.hpp"
 #include "ui/timeline_rows.hpp"
 #include "ui/ui_logic.hpp"
 
@@ -94,6 +95,9 @@ public:
     // applies the block itself and records the same entry.
     session::SessionClient* client = nullptr;
     const session::AvailabilityCache* availability = nullptr;
+    // ADR-3010: the Studio setting for the track height ("compact", "normal", "expanded"), which a project without its
+    // own uses. Null: Normal.
+    const std::string* studioDensity = nullptr;
 
     void draw(app::Engine& engine);
 
@@ -165,6 +169,8 @@ public:
         float x = 0.0f, y = 0.0f, width = 0.0f, height = 0.0f; // the header
         float axisX = 0.0f, axisWidth = 0.0f;                   // the time axis beside it
         float arrowX = 0.0f;                                    // a group's fold arrow, centre
+        bool locked = false;                                    // ADR-3011: in a locked group, or one itself
+        std::uint32_t accent = 0;                               // the colour the row wears (0xRRGGBB), 0 for none
     };
     [[nodiscard]] const std::vector<RowRect>& rowRects() const { return rowRects_; }
     // The track viewport, in screen points, and how far it is scrolled (of how far it can be).
@@ -188,6 +194,20 @@ public:
         filter_ = {};
         filterReset_ = true;
     }
+    // ADR-3010/3012: the layout, and the navigation the toolbar, the menus and the command table share.
+    [[nodiscard]] TrackDensity density(const app::Engine& engine) const;
+    void setDensity(app::Engine& engine, TrackDensity density);
+    void setTrackDensity(app::Engine& engine, const std::string& actor, std::optional<TrackDensity> density);
+    void setFlat(app::Engine& engine, bool flat);
+    void expandAll(app::Engine& engine);
+    void collapseAll(app::Engine& engine);
+    // Folds or unfolds the picked group (or the group holding the selected track); false when there is none.
+    bool toggleSelectedGroup(app::Engine& engine);
+    [[nodiscard]] bool hasGroupToToggle(const app::Engine& engine) const;
+    // Opens every group above the selected track and scrolls it into view; false when no track is selected.
+    bool revealSelected(app::Engine& engine);
+    // How often the row offsets were rebuilt (a frame with nothing changed builds none).
+    [[nodiscard]] std::uint64_t rowOffsetBuilds() const { return rowOffsetBuilds_; }
     [[nodiscard]] const std::string& activityShown() const { return activityShown_; }
 
     // ---- what the arrow keys step by (ADR-357) ---------------------------------------------------
@@ -247,7 +267,7 @@ private:
     void drawStripContextMenu(app::Engine& engine);
     // ADR-2900: the track groups.
     void refreshRows(const app::Engine& engine);
-    void drawTrackFilter(const app::Engine& engine); // ADR-3000
+    void drawTrackFilter(app::Engine& engine); // ADR-3000
     [[nodiscard]] std::vector<std::string> actorIds(const app::Engine& engine) const;
     // The members the row selection stands for (the picked headers, else the selected actors), top to bottom.
     [[nodiscard]] std::vector<seq::GroupMember> pickedMembers(const app::Engine& engine) const;
@@ -257,6 +277,13 @@ private:
     void newGroup(app::Engine& engine, seq::GroupSlot slot, const std::vector<seq::GroupMember>& take);
     void moveOutOfGroup(app::Engine& engine, const seq::GroupMember& member);
     void drawRenameField(app::Engine& engine);
+    void drawLayoutControls(app::Engine& engine); // ADR-3010/3012: track height, flat, expand and collapse all
+    // ADR-3011: the group items of the strip's menus.
+    void drawGroupMenuExtras(app::Engine& engine, const seq::GroupRow& row);
+    void drawMoveToGroupMenu(app::Engine& engine, const std::vector<seq::GroupMember>& members);
+    void setGroupTracksVisible(app::Engine& engine, const std::string& group, bool visible);
+    // True when the actor sits in a locked group: the strip does not edit it.
+    [[nodiscard]] bool actorLocked(const app::Engine& engine, int actorIndex) const;
 
     // ---- what a shot, a lyric and an arrangement edit are, in one place each -------------------
     //
@@ -534,6 +561,22 @@ private:
     seq::GroupActivity activity_;
     std::vector<seq::ActivityRun> activityRuns_; // reused each frame
     std::string activityShown_;
+    // ADR-3010: where each row starts (`StripLanes::rowOffsets`), rebuilt only when the rows, the heights or the zoom
+    // change.
+    struct OffsetsKey {
+        std::uint64_t rows = 0;
+        std::uint64_t view = 0;
+        TrackDensity density = TrackDensity::Normal;
+        float zoom = 1.0f;
+        friend bool operator==(const OffsetsKey&, const OffsetsKey&) = default;
+    };
+    OffsetsKey offsetsKey_;
+    bool offsetsValid_ = false;
+    std::vector<float> rowOffsets_;
+    std::vector<float> scaledOffsets_; // the rows compressed with a panel too short for them
+    std::uint64_t rowOffsetBuilds_ = 0;
+    // ADR-3012: a row to scroll into view on the next frame (an actor id), set by Reveal.
+    std::string revealActor_;
 };
 
 } // namespace avgen::ui

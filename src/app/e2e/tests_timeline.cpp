@@ -1188,6 +1188,384 @@ void addTimelineTests(std::vector<TestDef>& out) {
         findCleanup(t);
         out.push_back(t.take());
     }
+
+    // ---- density, colour, locks and navigation (ADR-3010..3013) ---------------------------------------------------------
+    {
+        T t("timeline.density-shows-more-rows", "timeline",
+            "Compact fits more tracks in the same panel and Expanded fewer; a track can have its own height");
+        t.screen("Advanced > Sequence")
+            .component("Height menu, track header menu > Track height")
+            .expect("in a panel of fixed height, Compact draws more track rows than Normal and Expanded fewer, each row "
+                    "22, 32 or 48 points high; the project saves the choice and nothing is an undo entry; a track set to "
+                    "Expanded from its menu is 48 points high in a Compact timeline; an idle frame rebuilds no row layout")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("forty actors", [](Driver& d) { return arrange(d, 40, json()); })
+            .step("Advanced", [](Driver& d) { return goToWorkspace(d, "Advanced", "advanced"); })
+            .step("the Sequence tab", [](Driver& d) { return clickDockTab(d, kSequence, kSequence); })
+            .waitFor("rows", rowsDrawn, "the track rows", 5.0)
+            .check("Normal: rows 32 points high", [](Driver& d) -> std::optional<std::string> {
+                const auto* r = rowOf(d, actorId(1));
+                if (r == nullptr || std::fabs(r->height - 32.0f) > 0.6f) {
+                    return fmt::format("actor 1's row is {} points high", r != nullptr ? r->height : -1.0f);
+                }
+                d.setNum("normalRows", static_cast<double>(panel(d)->rowRects().size()));
+                d.setNum("entries", static_cast<double>(d.historyLabels().size()));
+                return std::nullopt;
+            })
+            .step("idle frames", [](Driver& d) {
+                d.setNum("builds", static_cast<double>(panel(d)->rowOffsetBuilds()));
+                return StepResult::done();
+            })
+            .frames("idle", 6)
+            .check("an unchanged frame rebuilds no row layout", [](Driver& d) -> std::optional<std::string> {
+                const auto now = static_cast<double>(panel(d)->rowOffsetBuilds());
+                return now == d.num("builds") ? std::nullopt
+                                              : std::optional<std::string>(fmt::format("{} rebuilds in 6 idle frames",
+                                                                                       now - d.num("builds")));
+            })
+            .click("the Height menu", byId(kSequence, "##track-height"))
+            .click("Compact", in("##Combo_", "Compact"))
+            .waitFor("more rows", [](Driver& d) {
+                const auto* r = rowOf(d, actorId(1));
+                return r != nullptr && std::fabs(r->height - 22.0f) < 0.6f &&
+                       static_cast<double>(panel(d)->rowRects().size()) > d.num("normalRows");
+            }, "Compact rows, more of them in view", 5.0)
+            .click("the Height menu", byId(kSequence, "##track-height"))
+            .click("Expanded", in("##Combo_", "Expanded"))
+            .waitFor("fewer rows", [](Driver& d) {
+                const auto* r = rowOf(d, actorId(1));
+                return r != nullptr && std::fabs(r->height - 48.0f) < 0.6f &&
+                       static_cast<double>(panel(d)->rowRects().size()) < d.num("normalRows");
+            }, "Expanded rows, fewer of them in view", 5.0)
+            .click("the Height menu", byId(kSequence, "##track-height"))
+            .click("Compact", in("##Combo_", "Compact"))
+            .step("right-click actor 2", [](Driver& d) { return clickRow(d, actorId(2), 1); })
+            .waitFor("the menu", [](Driver& d) { return !d.openPopups().empty(); }, "the header menu", 3.0)
+            .click("Track height", in("##Popup_", "Track height"))
+            .click("Expanded", in("##Menu_", "Expanded"))
+            .waitFor("actor 2 expanded", [](Driver& d) {
+                const auto* r2 = rowOf(d, actorId(2));
+                const auto* r1 = rowOf(d, actorId(1));
+                return r2 != nullptr && r1 != nullptr && std::fabs(r2->height - 48.0f) < 0.6f &&
+                       std::fabs(r1->height - 22.0f) < 0.6f;
+            }, "actor 2 48 points high among Compact rows", 5.0)
+            .check("saved with the project, and no undo entry", [](Driver& d) -> std::optional<std::string> {
+                const json c = content(d);
+                const json tl = c.value("editor", json::object()).value("timeline", json::object());
+                if (tl.value("density", "") != "compact" ||
+                    tl.value("trackDensity", json::object()).value(actorId(2), "") != "expanded") {
+                    return "the project's editor.timeline reads " + tl.dump();
+                }
+                if (static_cast<double>(d.historyLabels().size()) != d.num("entries")) {
+                    return std::string("changing the height made an undo entry");
+                }
+                return std::nullopt;
+            })
+            .check("nothing open", nothingOpen)
+            .check("no error logged", noErrorsLogged)
+            .cleanup("Normal again", [](Driver& d) {
+                if (panel(d) != nullptr) {
+                    // The project's own choices go: the Studio setting decides again.
+                    panel(d)->setTrackDensity(*d.engine(), actorId(2), std::nullopt);
+                    app::Engine::TimelineView v = d.engine()->timelineView();
+                    v.density.clear();
+                    d.engine()->setTimelineView(v);
+                }
+                return StepResult::done();
+            })
+            .cleanup("put the cast back", restore);
+        out.push_back(t.take());
+    }
+    {
+        T t("timeline.group-colour-and-lock", "timeline",
+            "Colour a group from its menu: its tracks wear it; lock it: its tracks cannot be dragged out or removed");
+        t.screen("Advanced > Sequence")
+            .component("group header menu > Colour, Lock; track header drag; track header menu")
+            .expect("Colour > Teal colours Busy, and the capture shows teal beside Busy's header and beside its tracks' "
+                    "names; Lock locks it: dragging actor 0 out leaves the groups as they were and Remove actor is "
+                    "offered disabled; Cmd+Z unlocks, Cmd+Z takes the colour off")
+            .tag("real-input")
+            .tag("undo")
+            .step("project", needProject, 20.0)
+            .step("a group of three among five actors", [](Driver& d) { return arrangeCast(d, overviewCast(), overviewGroups()); })
+            .step("Advanced", [](Driver& d) { return goToWorkspace(d, "Advanced", "advanced"); })
+            .step("the Sequence tab", [](Driver& d) { return clickDockTab(d, kSequence, kSequence); })
+            .step("a taller Sequence panel", [](Driver& d) { return dragDockTopEdge(d, kSequence, -kTaller); })
+            .waitFor("rows", rowsDrawn, "the track rows", 5.0)
+            .step("right-click Busy", [](Driver& d) { return clickRow(d, kBusy, 1); })
+            .waitFor("the menu", [](Driver& d) { return !d.openPopups().empty(); }, "Busy's menu", 3.0)
+            .click("Colour", in("##Popup_", "Colour"))
+            .click("Teal", in("##Menu_", "Teal"))
+            .waitFor("teal", [](Driver& d) {
+                return groupsNow(d)["groups"][kBusy].value("color", "") == seq::groupColorText(seq::kGroupPalette[5]);
+            }, "Busy coloured teal", 5.0)
+            .step("point away from the strip", [](Driver& d) { return d.moveTo(d.windowWidth() * 0.5f, 40.0f); })
+            .frames("settle", 4)
+            .capture("timeline-group-colour")
+            .frames("written", 6)
+            .check("teal beside Busy and beside its tracks, not beside actor 3", [](Driver& d) -> std::optional<std::string> {
+                const auto img = assets::loadImage(d.outDir() / "captures" / "timeline-group-colour.png", false);
+                const auto* g = rowOf(d, kBusy);
+                const auto* a0 = rowOf(d, actorId(0));
+                const auto* a3 = rowOf(d, actorId(3));
+                if (!img || img->width == 0 || g == nullptr || a0 == nullptr || a3 == nullptr) {
+                    return std::string("the capture does not read, or a row is gone");
+                }
+                const float scale = static_cast<float>(img->width) / std::max(d.windowWidth(), 1.0f);
+                const std::array<int, 3> teal{0x6f, 0xa8, 0xa8};
+                // Busy's bar is the header's first three points; a track's sits 6 points left of its name.
+                const auto bar = colourAt(*img, scale, g->x + 1.5f, g->y + g->height * 0.5f);
+                // Where the panel draws a track's name (9 points in, 12 more per level, 8 more inside a group).
+                const auto nameX = [&](const ui::SequencePanel::RowRect& r) {
+                    return r.x + 9.0f + 12.0f * static_cast<float>(r.depth) + (r.depth > 0 ? 8.0f : 0.0f);
+                };
+                const auto track = colourAt(*img, scale, nameX(*a0) - 6.5f, a0->y + a0->height * 0.5f);
+                const auto plain = colourAt(*img, scale, nameX(*a3) - 6.5f, a3->y + a3->height * 0.5f);
+                if (!bar || !track || !plain) {
+                    return std::string("a probe is off the capture");
+                }
+                if (distance(*bar, teal) > 60) {
+                    return fmt::format("Busy's bar is ({},{},{}), not teal", (*bar)[0], (*bar)[1], (*bar)[2]);
+                }
+                if (distance(*track, teal) > 120) {
+                    return fmt::format("actor 0's accent is ({},{},{}), not a shade of teal", (*track)[0], (*track)[1],
+                                       (*track)[2]);
+                }
+                if (distance(*plain, teal) < 90) {
+                    return fmt::format("actor 3, in no group, wears teal too ({},{},{})", (*plain)[0], (*plain)[1], (*plain)[2]);
+                }
+                return std::nullopt;
+            })
+            .step("right-click Busy", [](Driver& d) { return clickRow(d, kBusy, 1); })
+            .waitFor("the menu", [](Driver& d) { return !d.openPopups().empty(); }, "Busy's menu", 3.0)
+            .click("Lock", in("##Popup_", "Lock"))
+            .waitFor("locked", [](Driver& d) { return groupsNow(d)["groups"][kBusy].value("locked", false); },
+                     "Busy locked", 5.0)
+            .step("remember", [](Driver& d) {
+                d.vars["groups"] = groupsNow(d).dump();
+                return StepResult::done();
+            })
+            .step("drag actor 0 below actor 4", [](Driver& d) { return dragRow(d, actorId(0), actorId(4), 0.9f); })
+            .frames("settle", 4)
+            .check("the drag was refused: the groups are as they were", [](Driver& d) -> std::optional<std::string> {
+                return groupsNow(d).dump() == d.vars["groups"] ? std::nullopt
+                                                               : std::optional<std::string>("a locked track moved");
+            })
+            .step("right-click actor 0", [](Driver& d) { return clickRow(d, actorId(0), 1); })
+            .waitFor("the menu", [](Driver& d) { return !d.openPopups().empty(); }, "actor 0's menu", 3.0)
+            .click("Remove actor (disabled)", in("##Popup_", "Remove actor"))
+            .frames("settle", 3)
+            .check("actor 0 is still there", [](Driver& d) { return sameCast(d, 5); })
+            .key("close the menu", "Escape")
+            .key("Cmd+Z (the lock)", "Cmd+Z")
+            .waitFor("unlocked", [](Driver& d) { return !groupsNow(d)["groups"][kBusy].value("locked", false); },
+                     "Undo to unlock Busy", 5.0)
+            .key("Cmd+Z (the colour)", "Cmd+Z")
+            .waitFor("no colour", [](Driver& d) { return !groupsNow(d)["groups"][kBusy].contains("color"); },
+                     "Undo to take the colour off", 5.0)
+            .check("nothing open", nothingOpen)
+            .check("no error logged", noErrorsLogged)
+            .cleanup("put the cast back", restore)
+            .cleanup("the panel's height back", [](Driver& d) { return dragDockTopEdge(d, kSequence, kTaller); });
+        out.push_back(t.take());
+    }
+    {
+        T t("timeline.group-menu-actions", "timeline",
+            "A group's menu: New group beside, Select tracks, Hide and Show tracks, Move to group; a track's: Reveal containing group");
+        t.screen("Advanced > Sequence")
+            .component("group header menu, track header menu")
+            .expect("New group beside makes an empty group after Busy; Select tracks picks Busy's three tracks; Hide "
+                    "tracks hides all three as one undo entry that says it hides them, and Show tracks shows them; Move "
+                    "to group > Top level takes actor 1 out of Busy; Reveal containing group picks Busy")
+            .tag("real-input")
+            .tag("undo")
+            .step("project", needProject, 20.0)
+            .step("a group of three among five actors", [](Driver& d) { return arrangeCast(d, overviewCast(), overviewGroups()); })
+            .step("Advanced", [](Driver& d) { return goToWorkspace(d, "Advanced", "advanced"); })
+            .step("the Sequence tab", [](Driver& d) { return clickDockTab(d, kSequence, kSequence); })
+            .step("a taller Sequence panel", [](Driver& d) { return dragDockTopEdge(d, kSequence, -kTaller); })
+            .waitFor("rows", rowsDrawn, "the track rows", 5.0)
+            .step("right-click Busy", [](Driver& d) { return clickRow(d, kBusy, 1); })
+            .waitFor("the menu", [](Driver& d) { return !d.openPopups().empty(); }, "Busy's menu", 3.0)
+            .click("New group beside", in("##Popup_", "New group beside"))
+            .waitFor("the name field", [](Driver& d) { return panel(d) != nullptr && !panel(d)->renamingGroup().empty(); },
+                     "the new group's name field", 3.0)
+            .key("keep the name", "Enter")
+            .check("an empty group after Busy", [](Driver& d) -> std::optional<std::string> {
+                const auto top = childrenOf(groupsNow(d), "");
+                if (top.size() != 4 || top[0] != fmt::format("group:{}", kBusy) || top[1].rfind("group:", 0) != 0) {
+                    return "the top level reads " + joined(top);
+                }
+                return std::nullopt;
+            })
+            .key("Cmd+Z (the new group)", "Cmd+Z")
+            .waitFor("gone", [](Driver& d) { return childrenOf(groupsNow(d), "").size() == 3; }, "Undo to take it away", 5.0)
+            .step("right-click Busy", [](Driver& d) { return clickRow(d, kBusy, 1); })
+            .waitFor("the menu", [](Driver& d) { return !d.openPopups().empty(); }, "Busy's menu", 3.0)
+            .click("Hide tracks", in("##Popup_", "Hide tracks"))
+            .waitFor("hidden", [](Driver& d) {
+                for (const json& a : content(d)["sequence"]["actors"]) {
+                    const bool inBusy = a.value("id", "") == actorId(0) || a.value("id", "") == actorId(1) ||
+                                        a.value("id", "") == actorId(2);
+                    if (a.value("visible", true) == inBusy) {
+                        return false;
+                    }
+                }
+                return true;
+            }, "Busy's three tracks hidden and the others not", 5.0)
+            .check("one undo entry that says it hides them", [](Driver& d) -> std::optional<std::string> {
+                const auto labels = d.historyLabels();
+                return !labels.empty() && labels.back() == "Hide the tracks in Busy"
+                           ? std::nullopt
+                           : std::optional<std::string>("the newest entry is '" + (labels.empty() ? "" : labels.back()) + "'");
+            })
+            .step("right-click Busy", [](Driver& d) { return clickRow(d, kBusy, 1); })
+            .waitFor("the menu", [](Driver& d) { return !d.openPopups().empty(); }, "Busy's menu", 3.0)
+            .click("Show tracks", in("##Popup_", "Show tracks"))
+            .waitFor("shown", [](Driver& d) {
+                for (const json& a : content(d)["sequence"]["actors"]) {
+                    if (!a.value("visible", true)) {
+                        return false;
+                    }
+                }
+                return true;
+            }, "every track visible again", 5.0)
+            .step("right-click Busy", [](Driver& d) { return clickRow(d, kBusy, 1); })
+            .waitFor("the menu", [](Driver& d) { return !d.openPopups().empty(); }, "Busy's menu", 3.0)
+            .click("Select tracks", in("##Popup_", "Select tracks"))
+            .frames("settle", 2)
+            .step("right-click actor 1", [](Driver& d) { return clickRow(d, actorId(1), 1); })
+            .waitFor("the menu", [](Driver& d) { return !d.openPopups().empty(); }, "actor 1's menu", 3.0)
+            .click("Reveal containing group", in("##Popup_", "Reveal containing group"))
+            .frames("settle", 2)
+            .step("right-click actor 1", [](Driver& d) { return clickRow(d, actorId(1), 1); })
+            .waitFor("the menu", [](Driver& d) { return !d.openPopups().empty(); }, "actor 1's menu", 3.0)
+            .click("Move to group", in("##Popup_", "Move to group"))
+            .click("Top level", in("##Menu_", "Top level"))
+            .waitFor("out of Busy", [](Driver& d) {
+                return childrenOf(groupsNow(d), kBusy) ==
+                       std::vector<std::string>{"actor:" + actorId(0), "actor:" + actorId(2)};
+            }, "actor 1 moved out of Busy", 5.0)
+            .check("the cast is untouched", [](Driver& d) { return sameCast(d, 5); })
+            .check("nothing open", nothingOpen)
+            .check("no error logged", noErrorsLogged)
+            .cleanup("put the cast back", restore)
+            .cleanup("the panel's height back", [](Driver& d) { return dragDockTopEdge(d, kSequence, kTaller); });
+        out.push_back(t.take());
+    }
+    {
+        T t("timeline.expand-collapse-flat-and-key", "timeline",
+            "Collapse all, Expand all, Flat, and Cmd+Shift+F folding the picked group or the selected track's group");
+        t.screen("Advanced > Sequence")
+            .component("Collapse all, Expand all, Flat, Cmd+Shift+F, Find > Clear")
+            .expect("Collapse all folds both groups and Expand all opens them; Cmd+Shift+F folds the picked group and "
+                    "unfolds it again; with actor 0 selected it folds Busy; a track picked through Find is revealed by "
+                    "Clear; Flat draws the tracks with no group rows and changes no group")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("Busy, with Inner inside it",
+                  [](Driver& d) {
+                      json g = overviewGroups();
+                      g["groups"][kBusy]["children"].push_back(member("group", "b0000002"));
+                      g["groups"]["b0000002"] = json{{"name", "Inner"}, {"children", json::array()}};
+                      g["groups"][kBusy]["children"].erase(2);
+                      g["groups"]["b0000002"]["children"].push_back(member("actor", actorId(2)));
+                      return arrangeCast(d, overviewCast(), g);
+                  })
+            .step("Advanced", [](Driver& d) { return goToWorkspace(d, "Advanced", "advanced"); })
+            .step("the Sequence tab", [](Driver& d) { return clickDockTab(d, kSequence, kSequence); })
+            .step("a taller Sequence panel", [](Driver& d) { return dragDockTopEdge(d, kSequence, -kTaller); })
+            .waitFor("rows", rowsDrawn, "the track rows", 5.0)
+            .click("Collapse all", exactly(kSequence, "Collapse all"))
+            .waitFor("all folded", [](Driver& d) { return rowList(d) == fmt::format("g:{} {} {}", kBusy, actorId(3), actorId(4)); },
+                     "only Busy's header and the two outside it", 5.0)
+            .click("Expand all", exactly(kSequence, "Expand all"))
+            .waitFor("all open", [](Driver& d) { return rowList(d).find(actorId(2)) != std::string::npos; },
+                     "every row back, Inner's actor 2 too", 5.0)
+            .step("pick Inner", [](Driver& d) { return clickRow(d, "b0000002"); })
+            .key("Cmd+Shift+F (fold)", "Cmd+Shift+F")
+            .waitFor("Inner folded", [](Driver& d) { return rowList(d).find(actorId(2)) == std::string::npos; },
+                     "Inner folded by the key", 5.0)
+            .key("Cmd+Shift+F (unfold)", "Cmd+Shift+F")
+            .waitFor("Inner open", [](Driver& d) { return rowList(d).find(actorId(2)) != std::string::npos; },
+                     "Inner unfolded by the key", 5.0)
+            .step("select actor 0", [](Driver& d) { return clickRow(d, actorId(0)); })
+            .key("Cmd+Shift+F (its group)", "Cmd+Shift+F")
+            .waitFor("Busy folded", [](Driver& d) { return rowList(d) == fmt::format("g:{} {} {}", kBusy, actorId(3), actorId(4)); },
+                     "Busy, the selected track's group, folded", 5.0)
+            .type("find actor 1", byId(kSequence, "##find-tracks"), actorId(1))
+            .waitFor("found", [](Driver& d) { return rowOf(d, actorId(1)) != nullptr; }, "actor 1 shown by the search", 5.0)
+            .step("select actor 1", [](Driver& d) { return clickRow(d, actorId(1)); })
+            .click("Clear", exactly(kSequence, "Clear"))
+            .waitFor("revealed", [](Driver& d) {
+                const json g = d.callTool("timeline.list_groups");
+                return rowOf(d, actorId(1)) != nullptr && !g["groups"][0].value("folded", true);
+            }, "Busy opened so the selected actor 1 stays in view", 5.0)
+            .step("remember", [](Driver& d) {
+                d.vars["groups"] = groupsNow(d).dump();
+                return StepResult::done();
+            })
+            .click("Flat", exactly(kSequence, "Flat"))
+            .waitFor("flat", [](Driver& d) {
+                return rowList(d) == fmt::format("{} {} {} {} {}", actorId(0), actorId(1), actorId(2), actorId(3), actorId(4));
+            }, "the five tracks in order, no group rows", 5.0)
+            .check("Flat changed no group", [](Driver& d) -> std::optional<std::string> {
+                return groupsNow(d).dump() == d.vars["groups"] ? std::nullopt
+                                                               : std::optional<std::string>("the groups changed");
+            })
+            .click("Flat (off)", exactly(kSequence, "Flat"))
+            .waitFor("grouped again", [](Driver& d) { return rowList(d).rfind("g:" + std::string(kBusy), 0) == 0; },
+                     "the group rows back", 5.0)
+            .check("nothing open", nothingOpen)
+            .check("no error logged", noErrorsLogged)
+            .cleanup("unfold everything", [](Driver& d) {
+                if (panel(d) != nullptr) {
+                    panel(d)->clearTrackFilter();
+                    panel(d)->setFlat(*d.engine(), false);
+                    panel(d)->expandAll(*d.engine());
+                }
+                return StepResult::done();
+            })
+            .cleanup("put the cast back", restore)
+            .cleanup("the panel's height back", [](Driver& d) { return dragDockTopEdge(d, kSequence, kTaller); });
+        out.push_back(t.take());
+    }
+    {
+        T t("timeline.agent-colours-groups", "timeline", "Claude groups and colours the dancers; the panel draws the colour");
+        t.screen("Create, then Advanced > Sequence")
+            .component("timeline.color_group, the track rows")
+            .expect("asked to colour the dancers teal, Claude groups them and timeline.color_group makes the group teal; "
+                    "the Sequence panel's Dancers row carries the colour")
+            .tag("real-input")
+            .tag("ai")
+            .step("project", needProject, 20.0)
+            .step("five actors, no groups", [](Driver& d) { return arrangeCast(d, overviewCast(), json()); });
+        sendToClaude(t, "Colour the dancers teal")
+            .waitFor("Dancers is teal", [](Driver& d) {
+                const json g = groupsNow(d);
+                const std::string id = groupNamed(g, "Dancers");
+                return !id.empty() && g["groups"][id].value("color", "") == seq::groupColorText(seq::kGroupPalette[5]);
+            }, "Claude's teal group", 30.0)
+            .step("Advanced", [](Driver& d) { return goToWorkspace(d, "Advanced", "advanced"); })
+            .step("the Sequence tab", [](Driver& d) { return clickDockTab(d, kSequence, kSequence); })
+            .waitFor("rows", rowsDrawn, "the track rows", 5.0)
+            .check("the panel draws Dancers in teal", [](Driver& d) -> std::optional<std::string> {
+                const std::string id = groupNamed(groupsNow(d), "Dancers");
+                const auto* r = rowOf(d, id);
+                if (r == nullptr || r->accent != seq::kGroupPalette[5]) {
+                    return "the Dancers row does not carry teal: " + rowsSeen(d);
+                }
+                const auto* a = rowOf(d, actorId(3));
+                if (a == nullptr || a->accent != seq::kGroupPalette[5]) {
+                    return std::string("actor 3 does not wear the group's colour");
+                }
+                return std::nullopt;
+            })
+            .check("no error logged", noErrorsLogged)
+            .cleanup("put the cast back", restore);
+        out.push_back(t.take());
+    }
 }
 
 } // namespace avgen::app::e2e
