@@ -147,8 +147,8 @@ void drawHome(ProjectController& c, const AppState& state, SurfaceState& ui, con
         host.continueWithoutProject();
     }
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Work in the Advanced workspace on the built-in scene. Nothing is saved until you save it "
-                          "as a project.");
+        ImGui::SetTooltip("Work in the Advanced workspace on the built-in scene. Nothing is saved until you save it as "
+                          "a project.");
     }
     if (m.firstRun) {
         kit::gap(kit::Gap::Group);

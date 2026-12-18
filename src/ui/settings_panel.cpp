@@ -196,11 +196,11 @@ void SettingsPanel::drawRendering() {
             }
         }
         mutedWrapped(
-            "When the GPU cannot hold the target, Auto lowers the live picture step by step -- resolution, "
-            "then the fog's detail, motion blur, depth of field and shadow detail, in the order the project "
-            "asks for -- and raises it again once the frame has fitted comfortably for a couple of seconds. "
-            "It only acts on a frame the GPU, not the interface, is holding up, and it never changes a "
-            "render. Ultra .. Emergency hold one level. Perform shows the level in force.");
+            "When the GPU cannot hold the target, Auto lowers the live picture step by step (resolution, then the "
+            "fog's detail, motion blur, depth of field and shadow detail, in the order the project asks for) and "
+            "raises it again once frames have fit comfortably for a couple of seconds. It only acts when the GPU, not "
+            "the interface, is holding up the frame, and it never changes a render. Ultra to Emergency hold one level. "
+            "Perform shows the level in force.");
         const bool automatic = !settings->liveQualityPinned.has_value();
         propertyLabel("Target frame rate", "What Auto aims at");
         char target[16];
@@ -282,11 +282,9 @@ void SettingsPanel::drawRendering() {
             }
         }
         mutedWrapped(
-            "While an offline render or a path trace is running, stop drawing the world into the "
-            "canvas. The interface, the progress and Cancel keep working; what you see in the "
-            "canvas is the last frame before the render started. Turn it off to keep working "
-            "while a render goes -- which is what this application did before the option existed, "
-            "and is still the right answer when you are iterating rather than delivering.");
+            "While an offline render or a path trace is running, stop drawing the world into the canvas. The "
+            "interface, the progress and Cancel keep working, and the canvas shows the last frame before the render "
+            "started. Turn it off to keep working while a render goes, which suits iterating more than delivering.");
     }
 }
 

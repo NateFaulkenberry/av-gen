@@ -150,10 +150,9 @@ void ControlPanel::drawLivePerformance(const FrameStats& stats) {
         ImGui::OpenPopup("Optimization review");
     }
     if (ImGui::IsItemHovered()) {
-        tooltip("Suggests changes from what the last two seconds cost, with an estimated saving each. Nothing\n"
-                "changes until you tick and apply; applying writes the project's live quality limits, never\n"
-                "the scene, and Edit > Undo puts them back. To MEASURE a saving: avgen --live-profile\n"
-                "--verify-candidates.");
+        tooltip("Suggests changes from what the last two seconds cost, with an estimated saving each. Nothing changes "
+                "until you tick and apply. Applying writes the project's live quality limits, never the scene, and "
+                "Edit > Undo puts them back. To measure a saving, use avgen --live-profile --verify-candidates.");
     }
     if (!optimizationStatus.empty()) {
         ImGui::TextWrapped("%s", optimizationStatus.c_str());

@@ -206,8 +206,7 @@ void EffectsSection::draw(app::Engine& engine, const world::EffectOwner& owner, 
         }
         for (const world::fields::DeadSubscription& d : engine.fieldBus().unresolved(names, subs)) {
             ImGui::PushStyleColor(ImGuiCol_Text, kWarning);
-            ImGui::TextWrapped("'%s' follows a field called '%s', which this scene does not publish -- it "
-                               "is standing still.",
+            ImGui::TextWrapped("'%s' follows a field called '%s', which this scene does not provide, so it stays still.",
                                d.subscriber.c_str(), d.field.c_str());
             ImGui::PopStyleColor();
         }
@@ -780,9 +779,8 @@ void EffectsSection::drawFlowPicker(app::Engine& engine, const world::EffectInst
         }
     }
     if (ImGui::IsItemHovered()) {
-        tooltip("The spatial field this effect's motion answers to: the world's wind, or\n"
-                "the medium inside a cosmic vortex. Two effects that follow the same field\n"
-                "move together because they are asking one question.");
+        tooltip("The spatial field this effect's motion follows: the world's wind, or the medium inside a cosmic "
+                "vortex. Effects that follow the same field move together.");
     }
 }
 

@@ -38,9 +38,8 @@ void drawFrameEcho(app::Engine& engine) {
         // over fog advecting with the surface behind it looks exactly like a bug.
         tooltipUnformatted(
             "Reaches back over previous frames, so a moving object leaves a trail of where it was.\n\n"
-            "Describes OPAQUE surfaces only. Fog, aurora and the vortex are composited after the\n"
-            "scene pass and carry no motion of their own, so an echo over them follows whatever\n"
-            "solid surface is behind them rather than the effect itself.");
+            "Opaque surfaces only. Fog, aurora and the vortex are composited after the scene pass, so an echo over "
+            "them follows the solid surface behind them rather than the effect itself.");
     }
     const auto rowLabel = [](const char* label) {
         const float start = ImGui::GetCursorPosX();
@@ -1254,8 +1253,8 @@ void WorldPanel::drawScenarios(app::Engine& engine) {
     const auto& states = comp->director().sequenceStates();
     if (states.empty()) {
         ImGui::TextDisabled("This world has no staging scenarios.");
-        ImGui::TextWrapped("A scenario is a cast of actors and a list of beats, authored in the "
-                           "scene file under `staging`. Glowmere Valley 2's abduction is one.");
+        ImGui::TextWrapped("A scenario is a cast of actors and a list of beats, authored in the scene file under "
+                           "`staging`.");
         return;
     }
     for (const stage::Staging::SequenceState& st : states) {
@@ -1320,7 +1319,7 @@ void WorldPanel::drawScenarios(app::Engine& engine) {
         ImGui::Separator();
         ImGui::PopID();
     }
-    ImGui::TextDisabled("Read-only. The contract these beats keep is docs/abduction-authoring.md.");
+    ImGui::TextDisabled("Read-only.");
 }
 
 void WorldPanel::drawDirector(app::Engine& engine) {
@@ -1460,23 +1459,20 @@ void WorldPanel::drawDebugOptions(app::Engine& engine, WorldEditor* editor) {
     ImGui::SameLine();
     ImGui::Checkbox("IK chains", &debug.motionChains);
     if (ImGui::IsItemHovered()) {
-        tooltip("Every IK chain the layer stack solved this frame, coloured by what the solver\n"
-                "said: green solved, amber clamped at the limb's reach, red degenerate. The\n"
-                "colour is the diagnostic -- a chain drawn the same whatever the solve returned\n"
-                "is a picture of a leg.");
+        tooltip("Every IK chain the layer stack solved this frame, coloured by the solver's result: green solved, "
+                "amber clamped at the limb's reach, red degenerate.");
     }
     ImGui::SameLine();
     ImGui::Checkbox("IK targets", &debug.motionTargets);
     if (ImGui::IsItemHovered()) {
-        tooltip("What each aim and IK layer was asked to reach, with a line from the thing that\n"
-                "was asked to reach it -- so 'the hand is off the target' and 'the target is not\n"
-                "where you think' are different pictures.");
+        tooltip("What each aim and IK layer was asked to reach, with a line from the thing that was asked to reach it, "
+                "so a hand off the target and a misplaced target look different.");
     }
     ImGui::SameLine();
     ImGui::Checkbox("Contacts", &debug.motionContacts);
     if (ImGui::IsItemHovered()) {
-        tooltip("The ground plane under each foot layer and the gap between it and the foot.\n"
-                "Absent, not flat, when there is no ground: no answer is not no ground.");
+        tooltip("The ground plane under each foot layer and the gap between it and the foot. Absent when there is no "
+                "ground.");
     }
     ImGui::SameLine();
     ImGui::Checkbox("Motion vectors", &debug.motionVectors);
@@ -1487,39 +1483,33 @@ void WorldPanel::drawDebugOptions(app::Engine& engine, WorldEditor* editor) {
     ImGui::SameLine();
     ImGui::Checkbox("Body comp.", &debug.motionCompensation);
     if (ImGui::IsItemHovered()) {
-        tooltip("The pelvis correction: where the body joint was and where the solve moved it.\n"
-                "Red when a limb still cannot reach afterwards -- 'it ran' and 'it worked' are\n"
-                "different answers.");
+        tooltip("The pelvis correction: where the body joint was and where the solve moved it. Red when a limb still "
+                "cannot reach afterwards.");
     }
     ImGui::SameLine();
     ImGui::Checkbox("Beam axes", &debug.beams);
     if (ImGui::IsItemHovered()) {
-        tooltip("Every particle emitter's disc, the axis its column actually fires\n"
-                          "along, and a second ring where the column ends -- its own speed and\n"
-                          "lifetime, integrated. The end ring is the point: a beam treated as an\n"
-                          "axis is a line of infinite length, and the tractor beam was stopping\n"
-                          "four metres above the animal it was supposedly lifting (ADR-262).");
+        tooltip("Every particle emitter's disc, the axis its column fires along, and a second ring where the column "
+                "ends, from its own speed and lifetime.");
     }
     // Shadow Lab (§15). Three switches, and the third is the one that answers the question people
     // actually ask: an entity's box coloured by what the shadow passes did with it.
     ImGui::Checkbox("Cascade volumes", &debug.shadowCascades);
     if (ImGui::IsItemHovered()) {
-        tooltip("The orthographic box each cascade rasterises into, drawn from the matrix the\n"
-                          "renderer uploaded -- not from a second fit. The dot is the texel-snapped centre:\n"
-                          "it moves in whole texels or not at all, so a crawling cascade can be watched crawl.");
+        tooltip("The orthographic box each cascade rasterises into, drawn from the matrix the renderer uploaded. The "
+                "dot is the texel-snapped centre: it moves in whole texels or not at all.");
     }
     ImGui::SameLine();
     ImGui::Checkbox("Cascade slices", &debug.shadowCascadeSlices);
     if (ImGui::IsItemHovered()) {
-        tooltip("The part of the camera frustum whose pixels select each cascade, in the same\n"
-                          "colour as its volume. Like Frustum, this is the screen edge on a live camera and\n"
-                          "is worth seeing from a second view or while frozen.");
+        tooltip("The part of the camera frustum whose pixels select each cascade, in the same colour as its volume. On "
+                "a live camera this is the screen edge; it is worth seeing from a second view or while frozen.");
     }
     ImGui::SameLine();
     ImGui::Checkbox("Shadow casters", &debug.shadowCasters);
     if (ImGui::IsItemHovered()) {
         tooltip("Green casts. Amber casts although the camera cannot see it -- the second cull\n"
-                          "kept it (ADR-046). Red does not cast: not drawable, castsShadow off, a style the\n"
+                          "kept it. Red does not cast: not drawable, castsShadow off, a style the\n"
                           "shadow passes skip, or outside every cascade.");
     }
     // ADR-421, §54: do not make the artist guess what an invisible field is doing.
@@ -1531,17 +1521,15 @@ void WorldPanel::drawDebugOptions(app::Engine& engine, WorldEditor* editor) {
     // (ADR-420) now raises. A field nobody can see is a field nobody can tune.
     ImGui::Checkbox("Wind field", &debug.wind);
     if (ImGui::IsItemHovered()) {
-        tooltip("Arrows on a grid showing which way the air is moving and how hard, sampled from\n"
-                "the same function the vertex shader and the field bus use. Plus each declared\n"
-                "wind body's origin, height and radius.");
+        tooltip("Arrows on a grid showing which way the air is moving and how hard, sampled from the same function the "
+                "vertex shader and the field bus use, plus each declared wind body's origin, height and radius.");
     }
     ImGui::SameLine();
     ImGui::Checkbox("Vortex", &debug.vortex);
     ImGui::Checkbox("Crowd (navigation)", &debug.crowd); // ADR-2228
     if (ImGui::IsItemHovered()) {
-        tooltip("The funnel's mouth, throat, depth and the direction it turns -- the geometry the\n"
-                "volumetric march is sampling, drawn as lines so you can see where it actually is\n"
-                "rather than inferring it from the haze.");
+        tooltip("The funnel's mouth, throat, depth and the direction it turns: the geometry the volumetric march "
+                "samples, drawn as lines.");
     }
     ImGui::SameLine();
     ImGui::Checkbox("Lights", &debug.lights);
@@ -1590,9 +1578,8 @@ void WorldPanel::drawNavigationOptions(WorldEditor* editor) {
     }
     ImGui::Checkbox("Route", &editor->showNavRoute);
     if (ImGui::IsItemHovered()) {
-        tooltip("The selected entity's planned waypoints, the leg it is walking, its\n"
-                          "destination, and its phase and path status as a label. Drawn from the\n"
-                          "selection: select the node an entity drives to see its route.");
+        tooltip("The selected entity's planned waypoints, the leg it is walking, its destination, and its phase and "
+                "path status. Select the node an entity drives to see its route.");
     }
     ImGui::SameLine();
     ImGui::Checkbox("Nav grid", &editor->showNavGrid);
@@ -1615,18 +1602,16 @@ void WorldPanel::drawNavigationOptions(WorldEditor* editor) {
     ImGui::SameLine();
     ImGui::Checkbox("Shore / vista", &editor->showNavPoints);
     if (ImGui::IsItemHovered()) {
-        tooltip("The interest points the grid extracts while it builds: rings where\n"
-                          "walkable ground meets water, stalks on walkable local maxima. These are\n"
-                          "what `explore` picks destinations from.");
+        tooltip("The interest points the grid extracts while it builds: rings where walkable ground meets water, "
+                "stalks on walkable local maxima. Explore picks destinations from these.");
     }
     ImGui::SetNextItemWidth(200.0f);
     ImGui::BeginDisabled(!editor->showNavGrid);
     ImGui::SliderFloat("grid radius", &editor->navGridRadius, 10.0f, 400.0f, "%.0f m");
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered()) {
-        tooltip("How far around the point the view is aimed at the grid is drawn.\n"
-                          "Every cell is four world points projected on the CPU, so this is the\n"
-                          "whole cost of the overlay -- see the line below for what it is drawing.");
+        tooltip("How far around the aimed-at point the grid is drawn. Every cell is four world points projected on the "
+                "CPU, so this sets the whole cost of the overlay.");
     }
     ImGui::TextWrapped("%s", editor->navStatus().c_str());
 }

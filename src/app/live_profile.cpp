@@ -58,7 +58,7 @@ bool hasLiveProfileFlag(int argc, char** argv) {
 }
 
 std::string liveProfileUsage() {
-    return "  --live-profile      profile the scene for live performance (ADR-1090) and exit. Its own flags:\n"
+    return "  --live-profile      profile the scene for live performance and exit. Its own flags:\n"
            "                        --mode headless|live   headless: the fixed-step clock, fast and deterministic;\n"
            "                                               live: the real editor loop with present, Fifo and the\n"
            "                                               projection output (default headless)\n"
@@ -82,14 +82,14 @@ std::string liveProfileUsage() {
            "                        --json <file>          the record (avgen.liveprofile/1)\n"
            "                        --trace <csv>          one row per frame, warm-up on. Live: interval, GPU, level;\n"
            "                                               headless: piece time, GPU, CPU, pass times, counts and\n"
-           "                                               pipeline creations (ADR-1571)\n"
+           "                                               pipeline creations\n"
            "                        --text / --no-text     the human report on stdout (default on)\n"
            "                        --verify-candidates <n> measure the top n candidates' savings (A/B)\n"
            "                        --no-prewarm           SDF variants compiled at first use on the main thread, and\n"
-           "                                               the compiled-materials variant not waited for (ADR-1493: the\n"
-           "                                               period after a scene switch) (the\n"
-           "                                               behaviour before ADR-1102), for before/after measurements\n"
-           "                      Phase 5, headless only (ADR-1108..1112):\n"
+           "                                               the compiled-materials variant not waited for (the\n"
+           "                                               period after a scene switch: the\n"
+           "                                               earlier behaviour), for before/after measurements\n"
+           "                      Optimizer, headless only:\n"
            "                        --compare <levers|project> ORIGINAL vs OPTIMIZED: the levers (comma separated A/B\n"
            "                                               names) applied as ceilings, or 'project' (the project's\n"
            "                                               own ceilings vs none); timed (A/B) and imaged (the Quality\n"
@@ -634,7 +634,7 @@ std::vector<LiveProfileCandidate> optimizationCandidates(const CandidateInputs& 
             const double march = passMs(in.passes, "volume.march");
             add({"volume-steps", "Volumetric fog and media", cost, "half the march steps (volumeStepScale 0.5)",
                  "volumesteps", march * 0.25, march * 0.45,
-                 "the march's steps are most of its cost but not all; range from ADR-141's split", "medium"});
+                 "the march's steps are most of its cost but not all; range from the measured split", "medium"});
         }
     }
     // Post effects: half the gather taps (Stage 2's lever), and switched off.
@@ -853,7 +853,7 @@ void buildLiveProfile(LiveProfileRecord& record, const std::vector<LiveProfileFr
     record.limits = {
         "Results are specific to this machine (see conditions); another GPU, display or OS is another measurement.",
         "GPU pass times are intervals between pass-end timestamps on one timeline (gpu/frame_timeline.hpp); "
-        "consecutive frames can overlap on the GPU, so a span can over-read (ADR-1085 caps it by the frame interval).",
+        "consecutive frames can overlap on the GPU, so a span can over-read.",
         "Metal writes no timestamp for an empty render pass; that pass's cost folds into the next pass's interval.",
         "The ImGui UI and the output/projection copies are not GPU-timed; in live mode their cost is inside the frame "
         "interval and the waits.",
@@ -876,7 +876,7 @@ void buildLiveProfile(LiveProfileRecord& record, const std::vector<LiveProfileFr
         }
         record.limits.push_back(fmt::format(
             "unwritten GPU timestamp slots: {}. Their 0 ms is not a measurement: the cost is charged to the next pass or "
-            "hides in overlap. Budget such a pass by amplification or a frame A/B, never by its own label (ADR-2232)",
+            "hides in overlap. Budget such a pass by amplification or a frame A/B, never by its own label",
             list));
     }
 }
@@ -920,12 +920,12 @@ json definitions() {
         {"criticalPath", "GPU, CPU or sync/present: which one the frame waits on, from the measured medians"},
         {"candidates.estimated*", "ESTIMATED savings from the per-pass scaling model"},
         {"candidates.measured*", "MEASURED savings from an interleaved, counterbalanced A/B in this process"},
-        {"candidates.heroEffect", "ADR-1109: exempt (heroes skipped by the engine), image-wide (every pixel, heroes "
+        {"candidates.heroEffect", "exempt (heroes skipped by the engine), image-wide (every pixel, heroes "
                                   "included), degrades (a hero's own representation)"},
-        {"contribution", "ADR-1108: screen coverage of bounding spheres over the lever weight; heroes are protected"},
-        {"comparisons", "ADR-1110: ORIGINAL vs OPTIMIZED, MEASURED: timing by A/B, pictures by the Quality Lab"},
-        {"optimization.plans", "ADR-1111: ESTIMATED from measured singles, assumed additive; never a measurement"},
-        {"optimization.measuredCombos", "ADR-1111: MEASURED combinations"},
+        {"contribution", "screen coverage of bounding spheres over the lever weight; heroes are protected"},
+        {"comparisons", "ORIGINAL vs OPTIMIZED, MEASURED: timing by A/B, pictures by the Quality Lab"},
+        {"optimization.plans", "ESTIMATED from measured singles, assumed additive; never a measurement"},
+        {"optimization.measuredCombos", "MEASURED combinations"},
     };
 }
 

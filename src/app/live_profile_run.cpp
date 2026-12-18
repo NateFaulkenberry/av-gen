@@ -640,7 +640,7 @@ int Application::runLiveProfileHeadless() {
                                        "{:.2f} s",
                                        frames, o.targetFps, measureStartPiece));
     if (o.warmupFrames > 0) {
-        record.notes.push_back(fmt::format("warm-up: a fixed {} frames (ADR-1600), not until the frame settled",
+        record.notes.push_back(fmt::format("warm-up: a fixed {} frames, not until the frame settled",
                                            o.warmupFrames));
     }
 

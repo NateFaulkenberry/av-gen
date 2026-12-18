@@ -330,8 +330,8 @@ void WorldEditPanel::drawBrush(WorldEditor& editor) {
         helpMarker("The closest two placements may ever be. Density thins the stroke without "
                    "changing this.");
         ImGui::SliderFloat("Density", &brush.density, 0.05f, 1.0f, "%.2f");
-        helpMarker("How much of the room the spacing allows to actually use. It stops at 0.05 rather "
-                   "than 0 because a brush that places nothing is a brush that looks broken.");
+        helpMarker("How much of the room the spacing allows to actually use. It stops at 0.05 because a brush that "
+                   "places nothing looks broken.");
         break;
     case app::PlacementMode::Cluster:
         ImGui::SliderInt("Count", &brush.clusterCount, 1, 60);
@@ -357,8 +357,8 @@ void WorldEditPanel::drawBrush(WorldEditor& editor) {
             ImGui::SliderFloat("Sink", &brush.sink, -2.0f, 2.0f, "%.2f m");
             helpMarker("Metres pushed into the ground. Negative lifts it clear.");
             ImGui::Checkbox("Lie along the slope", &brush.alignToNormal);
-            helpMarker("Stand along the surface normal rather than upright. Right for rocks and "
-                       "fallen logs, wrong for anything that grows toward the sky.");
+            helpMarker("Stand along the surface normal rather than upright. Right for rocks and fallen logs, wrong for "
+                       "anything that grows toward the sky.");
             int seed = static_cast<int>(brush.seed);
             if (ImGui::InputInt("Seed", &seed)) {
                 brush.seed = static_cast<std::uint32_t>(std::max(seed, 0));
@@ -374,17 +374,16 @@ void WorldEditPanel::drawBrush(WorldEditor& editor) {
                 ImGui::SliderFloat("Clearance", &brush.collisionPadding, 0.0f, 8.0f, "%.2f m");
             }
             ImGui::Checkbox("Nudge to the nearest valid spot", &brush.snapToValid);
-            helpMarker("Instead of refusing, move a blocked instance to the nearest place the world "
-                       "would accept. The ghost shows where it will actually go, so nothing is "
-                       "placed anywhere you have not already seen it.");
+            helpMarker("Instead of refusing, move a blocked instance to the nearest place the world accepts. The ghost "
+                       "shows where it will actually go.");
             if (brush.snapToValid) {
                 ImGui::SliderFloat("Look within", &brush.snapSearchRadius, 1.0f, 80.0f, "%.0f m");
             }
             ImGui::TreePop();
         }
         ImGui::Checkbox("A stroke makes a group", &editor.groupStrokes);
-        helpMarker("Everything one drag lays down becomes a single group, so a thicket you painted "
-                   "in one gesture is one thing to move.");
+        helpMarker("Everything one drag lays down becomes a single group, so a thicket painted in one gesture moves as "
+                   "one thing.");
     }
 
     // What the ghost is currently saying, in the panel too: the viewport heads-up is where the eye
@@ -584,11 +583,9 @@ void WorldEditPanel::drawObjects(app::Engine& engine, WorldEditor& editor) {
         if (ImGui::TreeNodeEx("##heroes", ImGuiTreeNodeFlags_DefaultOpen,
                               "Heroes with no object (%zu)", heroCount)) {
             if (ImGui::IsItemHovered()) {
-                tooltip("Heroes whose object is gone -- renamed, deleted, or never in "
-                                  "this scene. The Auto-director still travels to them and no row "
-                                  "below can take them back, so they are listed here to be "
-                                  "unstarred. Heroes that do have an object are starred on their "
-                                  "own row instead.");
+                tooltip("Heroes whose object is gone: renamed, deleted, or never in this scene. The Auto-director "
+                        "still travels to them and no row below can take them back, so they are listed here to be "
+                        "unstarred. Heroes that have an object are starred on their own row.");
             }
             // Copied rather than iterated: unstarring one rewrites the list under the loop.
             const std::vector<world::HeroPoint>& heroes = orphans;
@@ -826,10 +823,9 @@ void WorldEditPanel::drawParentOffset(app::Engine& engine, WorldEditor& editor, 
     ImGui::SetNextItemWidth(-90.0f);
     const bool edited = ImGui::DragFloat3("offset", &local.x, 0.01f, -1000.0f, 1000.0f, "%.3f m");
     if (ImGui::IsItemHovered()) {
-        tooltip("where this sits relative to %s, in the parent's own frame.\n\n"
-                          "This is the offset parenting exists for: move the parent and this stays "
-                          "put against it. The line and cross in the viewport are the same tie -- "
-                          "the cross marks the point these numbers are measured from.",
+        tooltip("Where this sits relative to %s, in the parent's own frame.\n\n"
+                "Move the parent and this stays put against it. The line and cross in the viewport mark the same tie; "
+                "the cross is the point these numbers are measured from.",
                           child->parent.c_str());
     }
     // One undo step per drag, not per frame. The same `beginDrag` / `commitDrag` the gizmo uses,
@@ -925,11 +921,10 @@ void WorldEditPanel::drawParticleSettings(app::Engine& engine, WorldEditor& edit
         const float metres = p->finalComponent(0);
         const float top = std::max(rest.extent.x, metres) * 8.0f;
         if (const auto edited = drag("extent", "radius", metres, 0.01f, std::max(top, 1.0f), "%.2f m",
-                                     "How wide the emitter is, in metres: a disc's or a sphere's "
-                                     "radius, a box's half-extent along x.\n\n"
-                                     "Absolute, like spread -- what you set here is what the "
-                                     "project keeps, and it replaces the scene's value rather than "
-                                     "scaling it. Keyable and modulatable like anything else.")) {
+                                     "How wide the emitter is, in metres: a disc's or a sphere's radius, a box's "
+                                     "half-extent along x.\n\nAbsolute, like spread: the value you set is what the "
+                                     "project keeps, and it replaces the scene's value rather than scaling it. Keyable "
+                                     "and modulatable like anything else.")) {
             const glm::vec3 want = scene::particleExtentFromRadius(rest.extent, *edited);
             ui::setBaseComponents(engine, base + "extent", {want.x, want.y, want.z});
         }
@@ -1068,8 +1063,8 @@ void WorldEditPanel::drawObjectSettings(app::Engine& engine, WorldEditor& editor
     ImGui::TextDisabled("%.0f m tall, %.0f m across", static_cast<double>(hero.height),
                         static_cast<double>(hero.radius * 2.0f));
     if (ImGui::IsItemHovered()) {
-        tooltip("measured from the object when it was starred, and used to size every "
-                          "shot. Unstar and star it again to re-measure a scaled object.");
+        tooltip("Measured from the object when it was starred, and used to size every shot. Unstar and star it again "
+                "to re-measure a scaled object.");
     }
     ImGui::Unindent(18.0f);
 }

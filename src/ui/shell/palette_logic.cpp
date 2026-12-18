@@ -97,7 +97,7 @@ std::vector<PaletteItem> paletteItems(std::string_view raw, const PaletteSources
         PaletteItem row;
         row.kind = PaletteKind::NotYet;
         row.label = q.prefix == '@' ? "Scene nodes" : q.prefix == '#' ? "Assets" : "Parameters";
-        row.detail = q.prefix == '/' ? "Not in this build: searching parameters arrives with the Edit workspace"
+        row.detail = q.prefix == '/' ? "Parameter search is not available"
                                      : "Open a project to search its nodes and assets";
         row.gate = session::Gate{session::GateState::Disabled, row.detail, {}};
         out.push_back(row);

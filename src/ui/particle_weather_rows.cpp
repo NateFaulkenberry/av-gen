@@ -13,20 +13,19 @@ namespace avgen::ui {
 std::span<const ParticleWeatherRow> particleWeatherRows() {
     static constexpr ParticleWeatherRow kRows[] = {
         {"collisionHeight", "ground height", -20.0f, 20.0f, "%.2f m",
-         "The world height of the plane particles land on. Only does anything when the system's "
-         "collision response is not 'none' -- see the scene file's `collision` key."},
+         "The world height of the plane particles land on. Only does anything when the system's collision response is "
+         "not 'none'."},
         {"splashSize", "splash size", 0.0f, 30.0f, "%.1fx",
          "How wide the ring a landing leaves grows, as a multiple of the particle's own size."},
         {"sizeVariance", "size spread", 0.0f, 1.0f, "%.2f",
-         "How much particle sizes differ from one another. 0 makes every particle the same size, "
-         "which is the single most recognisable tell of a computer-generated field."},
+         "How much particle sizes differ from one another. 0 makes every particle the same size, which looks "
+         "artificial."},
         {"sizeSkew", "size skew", 0.2f, 6.0f, "%.2f",
          "Above 1: many small particles and a few large ones, which is what real drops, flakes, "
          "motes and embers look like. 1 is an even spread."},
         {"dragSizeBias", "size drives speed", 0.0f, 1.0f, "%.2f",
-         "How much a particle's size decides how fast it falls. At 0 every particle falls at the "
-         "same speed, which reads as a machine. Turn it up and the big ones fall faster, the way "
-         "big drops and dense flakes do."},
+         "How much a particle's size decides how fast it falls. At 0 every particle falls at the same speed. Turn it "
+         "up and the big ones fall faster, the way big drops and dense flakes do."},
         {"pulseRate", "blink rate", 0.0f, 8.0f, "%.2f Hz",
          "How often each particle brightens and dims. 0 is a steady glow."},
         {"pulseDepth", "blink depth", 0.0f, 1.0f, "%.2f", "How far down the blink takes the brightness."},
@@ -35,8 +34,8 @@ std::span<const ParticleWeatherRow> particleWeatherRows() {
         {"pulseSharpness", "blink sharpness", 0.5f, 16.0f, "%.1f",
          "1 is a slow swell. Higher turns it into a brief flash with darkness between."},
         {"clusterRadius", "cluster radius", 0.0f, 20.0f, "%.2f m",
-         "How tightly particles gather around each cluster. Only does anything when the scene gives "
-         "the system a `clusterCount`."},
+         "How tightly particles gather around each cluster. Only does anything when the scene gives the system a "
+         "cluster count."},
         {"pauseRate", "dart rate", 0.0f, 4.0f, "%.2f Hz",
          "How often each particle stops and hangs before moving again. 0 means it never stops."},
         {"pauseFraction", "dart pause", 0.0f, 1.0f, "%.2f", "The share of that cycle spent nearly still."},

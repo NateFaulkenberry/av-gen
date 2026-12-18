@@ -88,7 +88,7 @@ OverviewModel buildOverview(const AppState& state, const json& ps, const std::fi
             }
         }
     }
-    m.resultsNote = "Latest results are not in this build: they arrive with the engine's results list.";
+    m.resultsNote = "Latest results are not available.";
 
     if (!manualOnly) {
         m.next.push_back({"describe", "Describe a Change...", true, {}});
@@ -96,7 +96,7 @@ OverviewModel buildOverview(const AppState& state, const json& ps, const std::fi
     m.next.push_back({"inspect", "Inspect", true, {}});
     m.next.push_back({"edit", "Edit", true, {}});
     m.next.push_back({"render", "Render...", true, {}});
-    m.next.push_back({"perform", "Perform...", false, "Perform arrives in a later phase"});
+    m.next.push_back({"perform", "Perform...", false, "Perform is not available"});
     m.next.push_back({"save", "Save", state.save.enabled, state.save.reason});
     m.next.push_back({"check", "Check This Project", state.phase == AppPhase::Project && !state.scratch,
                       state.scratch ? std::string("Save it as a project first") : std::string{}});

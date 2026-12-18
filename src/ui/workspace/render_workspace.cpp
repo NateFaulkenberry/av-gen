@@ -171,7 +171,7 @@ void RenderWorkspace::refreshOutputs(studio::Clock::time_point now) {
     outputsDirty_ = false;
     if (const session::Gate g = store_->availability.gate(session::tool::output_list); !g.enabled()) {
         outputsKnown_ = true;
-        outputsError_ = g.reason.empty() ? std::string("Outputs are not in this build") : g.reason;
+        outputsError_ = g.reason.empty() ? std::string("Outputs are not available") : g.reason;
         return;
     }
     outputsPending_ = true;
@@ -430,8 +430,8 @@ void RenderWorkspace::drawProjectRows(const ProjectRenderFacts& f) {
             ImGui::SetTooltip("Distance limits the live path applies so a frame fits in a frame.\n\n"
                               "tier's own  the render tier decides: offline lifts them, anything else keeps them.\n"
                               "live        keep them: a fast proof that matches the viewport.\n"
-                              "unlimited   lift them at any tier: scatter draws its real mesh however distant, every\n"
-                              "            character is posed every frame. Slower, sometimes much slower.");
+                              "unlimited   lift them at any tier: scatter draws its real mesh however distant, and "
+                              "every character is posed every frame. Slower, sometimes much slower.");
         }
     }
 
@@ -469,9 +469,9 @@ void RenderWorkspace::drawProjectRows(const ProjectRenderFacts& f) {
             fields_.patch(edit::renderEncoderThreadsLabel(threads), edit::renderFieldPatch("encoderThreads", f.encoderThreads, threads), now);
         }
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Threads compressing frames. 0 lets the job choose: one per core less one, capped at sixteen,\n"
-                              "and always 1 for a video because the muxer is sequential. Lower it when you want the\n"
-                              "machine back while a render goes.");
+            ImGui::SetTooltip("Threads compressing frames. 0 lets the job choose: one per core less one, capped at "
+                              "sixteen, and always 1 for a video. Lower it to keep the machine responsive during a "
+                              "render.");
         }
     }
     fields_.drawNote(now, 0.0f);
@@ -485,21 +485,21 @@ void RenderWorkspace::drawPreviewRows() {
             host.setViewportMatchesRender(match);
         }
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Lift the distance limits in the viewport, so it shows what a render will.\n\n"
-                              "A render already lifts them: distant characters keep simulating and stay posed. Live\n"
-                              "playback does not, so past the scene's thresholds a far body is simulated in steps and\n"
-                              "posed at a lower rate, which reads as gliding. That is the editor, not the deliverable.\n\n"
-                              "Costs real time on a wide shot, which is why live playback does not do it by default.\n"
-                              "This is the editor's setting and is not saved in the project.");
+            ImGui::SetTooltip("Lift the distance limits in the viewport so it shows what a render will.\n\n"
+                              "A render keeps distant characters simulating and posed. Live playback does not, so past "
+                              "the scene's thresholds a far body is simulated in steps and posed at a lower rate, "
+                              "which reads as gliding. That is the editor, not the render.\n\n"
+                              "Costs real time on a wide shot, so live playback does not do it by default. This is an "
+                              "editor setting and is not saved in the project.");
         }
     }
     if (const ViewportSuspension susp = host.viewportSuspension ? host.viewportSuspension() : ViewportSuspension{}; susp.suspended) {
         kit::fitText(fmt::format("Viewport paused: {} frames not drawn", susp.framesNotDrawn), palette().processing);
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("The world is not being drawn into the canvas while a render runs, so the render gets the\n"
-                              "machine. What you are looking at is the last frame before it started, not a live view.\n\n"
-                              "The count is here so you can tell a suspension that is working from one that is only\n"
-                              "switched on. Turn it off in Settings to keep working while a render goes.");
+            ImGui::SetTooltip("The world is not drawn into the canvas while a render runs, so the render gets the "
+                              "machine. You are looking at the last frame before it started, not a live view.\n\n"
+                              "The count shows the suspension is working. Turn it off in Settings to keep working "
+                              "while a render goes.");
         }
     }
     if (RenderFramePreview* view = host.framePreview ? host.framePreview() : nullptr) {
@@ -743,8 +743,8 @@ void RenderWorkspace::drawSettings() {
         kit::flow(checkboxWidth("pre-roll"));
         ImGui::Checkbox("pre-roll", &form_.preRoll);
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("A range that starts after 0 plays the frames before it first, so clouds and particles\n"
-                              "are as they would be in a render from 0. Off is a quick preview.");
+            ImGui::SetTooltip("A range that starts after 0 plays the frames before it first, so clouds and particles "
+                              "match a render from 0. Off is a quick preview.");
         }
     }
 

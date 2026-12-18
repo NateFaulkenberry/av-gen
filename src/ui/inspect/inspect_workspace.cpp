@@ -65,7 +65,7 @@ void notInBuild(std::string_view label) {
     muted(label);
     ImGui::SameLine(valueColumn(label));
     ImGui::PushStyleColor(ImGuiCol_Text, palette().textDisabled);
-    ImGui::TextUnformatted("not in this build");
+    ImGui::TextUnformatted("not available");
     ImGui::PopStyleColor();
 }
 
@@ -734,8 +734,7 @@ void InspectWorkspace::drawInspector() {
         heading(subject.id.empty() ? subject.element : subject.id);
         muted(subject.element);
         sectionGap();
-        muted("An element of the flattened scene. Its parameters are in the World panel's Inspector (Advanced), and "
-              "editing arrives with the Edit workspace.",
+        muted("An element of the flattened scene. Its parameters are in the World panel's Inspector (Advanced).",
               true);
         break;
     case Subject::Kind::Result:
@@ -1085,7 +1084,7 @@ void InspectWorkspace::drawAssets() {
     if (model_.assetsKnown() && rows.empty()) {
         if (model_.assetQuery().empty()) {
             kit::emptyState(kit::icon::kFolderOpen, "No assets in this project yet",
-                            "Import arrives with Edit; or ask the art agent in Create.");
+                            "Ask the art agent in Create to add some.");
         } else {
             muted("Nothing matches.");
         }
@@ -1128,7 +1127,7 @@ void InspectWorkspace::drawAssets() {
                 ImGui::TextUnformatted(byteSize(*r.bytes).c_str());
             } else {
                 ImGui::PushStyleColor(ImGuiCol_Text, palette().textDisabled);
-                ImGui::TextUnformatted("not in this build");
+                ImGui::TextUnformatted("not available");
                 ImGui::PopStyleColor();
             }
             ImGui::TableNextColumn();
@@ -1136,7 +1135,7 @@ void InspectWorkspace::drawAssets() {
                 ImGui::TextUnformatted(*r.present ? "present" : "missing");
             } else {
                 ImGui::PushStyleColor(ImGuiCol_Text, palette().textDisabled);
-                ImGui::TextUnformatted("not in this build");
+                ImGui::TextUnformatted("not available");
                 ImGui::PopStyleColor();
             }
         }

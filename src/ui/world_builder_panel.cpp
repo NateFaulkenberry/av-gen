@@ -125,8 +125,7 @@ void WorldBuilderPanel::drawRecipe() {
         weightSlider("Background", recipe.composition.background,
                      "Silhouettes on the ridge line, seen from far away");
         weightSlider("Negative space", recipe.composition.negativeSpace,
-                     "How much of the world is deliberately left empty. This is a positive "
-                     "instruction, not the absence of the others.");
+                     "How much of the world is deliberately left empty.");
         weightSlider("Landmark emphasis", recipe.composition.focalStrength,
                      "How far the focal subject outranks everything around it");
         ImGui::TreePop();

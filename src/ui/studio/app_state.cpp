@@ -114,7 +114,7 @@ const char* warningPrefix(const std::string& kind) {
 // The asset root's own sentence when it is not ok, in plain words.
 std::string rootSentence(const std::string& state) {
     if (state == "missing") {
-        return "This project's assets folder is missing: nothing has been imported into it yet, and the first import creates it.";
+        return "This project's assets folder is missing. The first import creates it.";
     }
     if (state == "unwritable") {
         return "This project's assets folder cannot be written to, so imports into it will fail.";

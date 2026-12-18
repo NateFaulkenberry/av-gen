@@ -94,11 +94,10 @@ void drawFeedsRow(app::Engine& engine) {
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Feeds");
     if (ImGui::IsItemHovered()) {
-        tooltip("Which source drives the beat clock (beat.*, bars, music.*) and feeds response.* -- the hits (low, "
-                "onset) and the levels (bass, level, sustain, ...). Main mix is how every project works without this. "
-                "A role names the first source of that role, whatever its key (ADR-1630). A source here gets the hits "
-                "analysis. An inactive source feeds nothing; a missing one falls back to the mix. Saved in the project "
-                "as \"feeds\".");
+        tooltip("Which source drives the beat clock (beat.*, bars, music.*) and feeds response.*: the hits (low, "
+                "onset) and the levels (bass, level, sustain, ...). The main mix works for every project. A role names "
+                "the first source of that role, whatever its key. An inactive source feeds nothing; a missing one "
+                "falls back to the mix.");
     }
     ImGui::SameLine();
     changed |= feedCombo("Beat", feeds.beat, keys, false, engine);
@@ -129,7 +128,7 @@ void drawFeedsRow(app::Engine& engine) {
     changed |= feedCombo("Levels", feeds.levels, keys, false, engine);
     if (ImGui::IsItemHovered()) {
         tooltip("response.bass, level, levelSlow, intensity, sustain, transient and flux from this source, read "
-                "against its own loudness (ADR-1510). Melodic and pitch stay on the mix.");
+                "against its own loudness. Melodic and pitch stay on the mix.");
     }
     ImGui::SameLine();
     // ADR-1631: the audio history spectrum and onset fields hear (Resonator, the generative fields).
@@ -145,9 +144,9 @@ void drawFeedsRow(app::Engine& engine) {
                     feeds.spectrumSource().empty() ? "main mix" : display(feeds.spectrumSource()).c_str(),
                     feeds.onsetsSource().empty() ? "main mix" : display(feeds.onsetsSource()).c_str());
         } else {
-            tooltip("What spectrum and onset fields hear (Resonator, the generative fields): this source's spectrogram "
-                    "and onsets. A drums source's kicks, snares and hats are the low, mid and high onsets; the mix's and "
-                    "any other source's onsets land on the row of their register. The beat stays the mix's.");
+            tooltip("What spectrum and onset fields hear (Resonator, the generative fields). A drums source's kicks, "
+                    "snares and hats are the low, mid and high onsets; any other source's onsets land on the row of "
+                    "their register. The beat stays the mix's.");
         }
     }
     if (changed) {

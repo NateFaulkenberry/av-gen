@@ -1458,11 +1458,9 @@ struct EffectRow {
         {"", "frames", "Reach", "%.0f frames", false, false,
          "How many frames back the echo reaches, and the effect's declared history bound.\n"
          "It sizes the ring: 32 frames of history costs real memory, and the panel shows what.\n"
-         "After a seek the echo is SHORTER until the history refills -- never wrong, and the\n"
-         "badge above says how far along it is."},
+         "After a seek the echo is shorter until the history refills; the badge above shows how far along it is."},
         {"", "strength", "Amount", "", false, false,
-         "How much of the echo is added to the current frame. 0 is the identity: the pass still\n"
-         "runs and adds nothing."},
+         "How much of the echo is added to the current frame. 0 adds nothing."},
         {"", "decay", "Falloff", "", false, false,
          "How quickly each successive ghost fades. Near 0 is a single sharp double-image;\n"
          "near 1 is an even smear across the whole reach."},
@@ -1574,7 +1572,7 @@ struct DeformerRow {
     };
     static constexpr DeformerRow kStreamline[] = {
         {"amount", "steer", "%.2f /m", "How hard the field turns the fiber, per metre per unit of field. 0 is straight;\n"
-                                       "large values follow the field's streamline exactly (ADR-1181)."},
+                                       "large values follow the field's streamline exactly."},
         {"falloff", "stiffness", "%.2f m", "Arc length over which the steering ramps in from the root. 0 = none."},
         {"tension", "tension", "%.2f /m", "A pull weaker than this does not bend the fiber at all: straight runs and\n"
                                           "sharp bends, like wire under load. 0 = none."},

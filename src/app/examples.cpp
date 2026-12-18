@@ -113,7 +113,7 @@ std::string exampleTooltip(const ExampleInfo& example, const ExampleStatus& stat
         text += "\n  " + file.string();
     }
     if (status.readiness == ExampleReadiness::Unavailable && !example.generate.empty()) {
-        text += fmt::format("\n\nGenerate it from the repository root:\n  {}", example.generate);
+        text += fmt::format("\n\nGenerate it with:\n  {}", example.generate);
     }
     return text;
 }

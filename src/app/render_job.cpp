@@ -67,7 +67,7 @@ nlohmann::ordered_json materialManifest(const scene::Scene& scene) {
     j["version"] = 1;
     j["key"] = "objectId: the low 16 bits of the id AOV (scene::pickIndexOf plus a 2-bit PickSpace "
                "tag). NOT the high 16 bits, which carry the object's ordinal within its pick space "
-               "and are named 'materialId' for historical reasons only (ADR-256)";
+               "and are named 'materialId' for historical reasons only";
     nlohmann::ordered_json objects = nlohmann::ordered_json::array();
     const auto add = [&](scene::PickSpace space, std::size_t index, const std::string& name,
                          const scene::Material& material) {
@@ -1082,7 +1082,7 @@ Result<std::uint32_t> RenderJob::temporalPreRoll() {
         }
         seamWarning_ = "continuous particle systems are not seam-exact: " + names;
         log::warn("render: {} (a range starting at {:.3f}s; their particles match a render from 0 statistically, not "
-                  "bit for bit -- ADR-2235, ADR-2393)",
+                  "bit for bit)",
                   seamWarning_, settings_.startSeconds);
     }
     if (!settings_.preRoll) {
@@ -1769,7 +1769,7 @@ Result<void> RenderJob::finish() {
             total += w.count;
             if (w.count > 0) {
                 log::warn("render: particle system '{}': {} spawn(s) withheld, first at {:.3f}s -- more spawns than its "
-                          "capacity within one lifetime, so the newest were not born (ADR-2393)",
+                          "capacity within one lifetime, so the newest were not born",
                           w.system, w.count, w.firstTime);
             }
         }
@@ -1788,7 +1788,7 @@ Result<void> RenderJob::finish() {
                 log::warn("render: the scene's objects changed during the render, so materials.json "
                           "describes the frames it was written beside and not the ones that "
                           "followed. Rewriting it as UNSTABLE; a per-class measurement over this "
-                          "render is not valid (ADR-256)");
+                          "render is not valid");
                 nlohmann::ordered_json unstable = nlohmann::ordered_json::parse(now, nullptr, false);
                 if (!unstable.is_discarded()) {
                     unstable["stable"] = false;

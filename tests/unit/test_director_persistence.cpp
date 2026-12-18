@@ -297,8 +297,7 @@ TEST_CASE("the Rook/Umbra benchmark project loads cleanly and a save adds no cam
     // every load names. Anything else is a real problem with the load.
     std::vector<std::string> other;
     for (const std::string& w : engine.projectWarnings()) {
-        const bool staleMeterKey = w.find("is no longer read") != std::string::npos &&
-                                   w.find("(ADR-896)") != std::string::npos;
+        const bool staleMeterKey = w.find("is no longer read") != std::string::npos;
         if (!staleMeterKey) {
             other.push_back(w);
         }

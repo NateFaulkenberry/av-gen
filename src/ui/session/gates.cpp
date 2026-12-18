@@ -15,7 +15,7 @@ const char* gateStateName(GateState s) {
 
 Gate gateFor(const ToolFacts& facts, const std::optional<BusyMark>& lastBusy, const std::optional<Gate>& show) {
     if (!facts.supported) {
-        return Gate{GateState::Hidden, "not in this build", {}};
+        return Gate{GateState::Hidden, "not available", {}};
     }
     if (!facts.permitted) {
         return Gate{GateState::Locked, facts.deniedReason.empty() ? "not permitted in this session" : facts.deniedReason,

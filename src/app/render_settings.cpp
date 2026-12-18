@@ -487,14 +487,14 @@ Result<void> shadowAovPreconditions(const scene::Scene& scene, std::string_view 
             "render: --aov shadow needs a directional light that casts, and this scene has none. "
             "The shadow-map term of a scene lit only by point, spot or area lights -- or by a "
             "directional light with castsShadow off -- is the constant 1.0, and a constant that "
-            "looks like a render is worse than a refusal (ADR-242, ADR-255)");
+            "looks like a render is worse than a refusal");
     }
     if (disabledPasses.find("shadows") != std::string_view::npos) {
         return avgen::fail(
             "render: --aov shadow and --disable shadows cannot be combined. The mask pass reads "
             "the shadow atlas the disabled passes would have drawn, and an undrawn atlas reads as "
             "an occluder in front of everything: measured, the exported plane marks 28.9% of the "
-            "frame shadowed against 4.6% with shadows on (ADR-182, ADR-255)");
+            "frame shadowed against 4.6% with shadows on");
     }
     return {};
 }
