@@ -41,6 +41,13 @@ Each route row is headed `source -> target`.
 Every curve maps 0 to 0 and 1 to 1, and is made odd-symmetric so that a bipolar signal keeps its
 sign.
 
+## One parameter's routes, copies and removal
+
+- **Routes for one parameter.** Opened from a property row's route badge, Go to, or a Reactivity row in Create, the list shows only the routes aimed at that parameter, under "Routes for ...". **Show all** brings every route back.
+- **Copy** on a route adds a twin right after it, with the same source, target, amount and chain. Change the twin in place.
+- **Remove** asks twice: the first click turns the button into "Remove?", the second removes the route. Moving the pointer off the button, or waiting a few seconds, cancels it.
+- Every change on this tab is one entry in the edit history: a drag of **amount** is one step, not many, and **Edit ▸ Undo** puts the route back as it was.
+
 ## The envelope stage
 
 This is what turns an event into something you can see. `audio.onset` is a momentary pulse; a

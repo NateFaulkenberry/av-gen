@@ -44,8 +44,8 @@ struct ExampleCard {
     std::string category;
     bool live = false;
     app::ExampleReadiness readiness = app::ExampleReadiness::Ready;
-    std::string status;          // "", "No audio", "Needs generating", "Missing files"
-    std::string tooltip;         // app::exampleTooltip: what is missing and the command that makes it
+    std::string status;          // "", "No audio", "Not installed"
+    std::string tooltip;         // app::exampleTooltip: what is missing, and that it is not installed
     bool canStart = false;       // "Start a project from this"
     bool canOpen = false;        // "Open example" (in place, with the Example banner)
     std::string unavailableReason; // why the two above are off

@@ -94,6 +94,8 @@ target_sources(avgen_tests PRIVATE
     # The Effects section's decisions (ADR-702): the Add Effect menu, a card's rows, the status
     # badge, stack moves and the recorded structural edit. Same reason as the line above.
     "${CMAKE_SOURCE_DIR}/src/ui/effects_panel_logic.cpp"
+    # The Routes list's path filter, twin, two-click remove and edit recorder (ADR-2980).
+    "${CMAKE_SOURCE_DIR}/src/ui/routes_list_logic.cpp"
     # The Director panel's decisions (spec §35, ADR-762): item marks, grouped changes, the buttons.
     "${CMAKE_SOURCE_DIR}/src/ui/director_panel_logic.cpp"
     # ADR-937: the Sequence panel's treatment editor -- which dials a treatment has, which can be

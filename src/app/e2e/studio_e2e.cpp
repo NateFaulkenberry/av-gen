@@ -365,6 +365,9 @@ std::string Driver::newestAuthor() const {
     const auto entries = app_.edits_.history().undoEntries();
     return entries.empty() || entries.back().command == nullptr ? std::string{} : entries.back().command->author;
 }
+ui::ControlPanel* Driver::advancedPanel() { return app_.panel_.get(); }
+std::size_t Driver::undoDepth() { return app_.edits_.history().undoSize(); }
+std::string Driver::undoLabel() { return app_.edits_.history().undoLabel(); }
 void Driver::openSettingsFromSheet() { app_.projectSurfaceHost().openSettings(); }
 
 bool Driver::projectOpen() const { return app_.store_ != nullptr && app_.store_->session.projectOpen(); }

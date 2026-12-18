@@ -25,7 +25,7 @@ cannot run now is greyed with the reason in its tooltip. Go to Anything (`Cmd+K`
 | Open Recent ▸ | | up to ten; disabled when empty |
 | Examples ▸ Live ▸ | | the shipped projects made to be played with live audio and MIDI, grouped by family; opening one turns live input on |
 | Examples ▸ Offline ▸ | | the shipped projects made to be rendered (films, showcases, looks, labs), grouped by category. An entry whose files are not on this machine is greyed and its tooltip names them and the command that makes them; "(no audio)" opens without its song. Examples is disabled when none are found |
-| Engineering Labs ▸ | | open a lab's fixture with its overlay profile |
+| Test Scenes ▸ | | open a lab's fixture with its overlay profile |
 | Save Project | `Cmd+S` | save to the current path; Save As when it has none |
 | Save Project As... | `Cmd+Shift+S` | |
 | Export Bundle... | | a self-contained folder — see [Projects and files](help://start/projects) |

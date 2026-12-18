@@ -166,11 +166,13 @@ TEST_CASE("Home: the examples catalogue, by family, filtered, with readiness", "
 
     const ExampleCard& genCard = m.examples[1].cards[1];
     CHECK(genCard.readiness == app::ExampleReadiness::Unavailable);
-    CHECK(genCard.status == "Needs generating");
+    CHECK(genCard.status == "Not installed");
     CHECK_FALSE(genCard.canStart);
     CHECK_FALSE(genCard.canOpen);
-    CHECK_THAT(genCard.unavailableReason, ContainsSubstring("python3 tools/make_gen.py"));
-    CHECK_THAT(genCard.tooltip, ContainsSubstring("python3 tools/make_gen.py"));
+    CHECK(genCard.unavailableReason == "Not installed: this example's files aren't in this copy of AV Gen.");
+    CHECK_THAT(genCard.tooltip, ContainsSubstring("Not installed: this example's files aren't in this copy of AV Gen."));
+    CHECK_THAT(genCard.tooltip, !ContainsSubstring("python3 tools/make_gen.py"));
+    CHECK_THAT(genCard.unavailableReason, !ContainsSubstring("python3 tools/make_gen.py"));
 
     o.filter = ExampleFilter::Live;
     m = buildHome({}, examples, o);

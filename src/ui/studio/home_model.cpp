@@ -85,10 +85,10 @@ ExampleCard cardFor(const app::ExampleInfo& ex, std::size_t index) {
         c.canStart = c.canOpen = true; // it opens, silent
         break;
     case app::ExampleReadiness::Unavailable:
-        c.status = ex.generate.empty() ? "Missing files" : "Needs generating";
-        c.unavailableReason = ex.generate.empty()
-                                  ? std::string("Its files are not on this machine")
-                                  : "Its files have not been generated yet: run " + ex.generate;
+        // The same words whether or not the index names a command that makes the files: the command stays in the
+        // index and the docs, and is not offered to the person here.
+        c.status = "Not installed";
+        c.unavailableReason = "Not installed: this example's files aren't in this copy of AV Gen.";
         break;
     }
     return c;

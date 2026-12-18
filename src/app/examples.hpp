@@ -65,9 +65,9 @@ struct ExampleStatus {
     std::vector<std::filesystem::path> missing; // the missing files, required ones first
 };
 [[nodiscard]] ExampleStatus exampleStatus(const ExampleInfo& example);
-// The menu label: the name, plus "(needs generating)", "(missing files)" or "(no audio)" when it is not Ready.
+// The menu label: the name, plus "(not installed)" or "(no audio)" when it is not Ready.
 [[nodiscard]] std::string exampleLabel(const ExampleInfo& example, const ExampleStatus& status);
-// The hover text: the description, then what is missing and the command that makes it.
+// The hover text: the description, then what is missing, and for an example that cannot open, that it is not installed.
 [[nodiscard]] std::string exampleTooltip(const ExampleInfo& example, const ExampleStatus& status);
 
 // One heading of a menu: a category and its entries (indices into the examples list, in index order).

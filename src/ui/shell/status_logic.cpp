@@ -43,15 +43,10 @@ std::string gpuLockText(const studio::ShowSlice& show) {
         return {};
     }
     const session::GpuLockView& g = *show.gpuLock;
+    // Waiting says what the person needs to know and no more: no agent name, no process id. Holding the lock is the
+    // normal state of a show and says nothing.
     if (g.contended) {
-        std::string who = g.holderName.empty() ? std::string("another process") : g.holderName;
-        if (g.holderPid != 0) {
-            who += " (pid " + std::to_string(g.holderPid) + ")";
-        }
-        return "GPU lock: waiting for " + who;
-    }
-    if (g.held) {
-        return "GPU lock: held by this Studio";
+        return "Waiting for the GPU: another render is using it";
     }
     return {};
 }
