@@ -48,6 +48,16 @@ json groupsJson() {
                                 {"c0000002", json{{"name", "Main"}, {"children", json::array({json{{"actor", "alien_0"}}})}}}}}};
 }
 
+// The rig's session is a test client: a client from outside the process, so every group it makes is stamped as the
+// agent's (ADR-2972). The block it reads back says so.
+json agentGroupsJson() {
+    json j = groupsJson();
+    for (auto& [id, group] : j["groups"].items()) {
+        group["arrangedBy"] = "agent";
+    }
+    return j;
+}
+
 struct Rig {
     fs::path root;
     app::Engine engine{app::EngineMode::Offline};
@@ -115,12 +125,12 @@ TEST_CASE("groups and the collapsed set round-trip through save and load", "[tim
     const fs::path file = rig.root / "rt.json";
     REQUIRE(rig.engine.saveProject(file).has_value());
     const json saved = readFile(file);
-    CHECK(saved["timelineGroups"] == groupsJson());
+    CHECK(saved["timelineGroups"] == agentGroupsJson());
     CHECK(saved["editor"]["timeline"]["collapsed"] == json::array({"c0000002"}));
 
     app::Engine other{app::EngineMode::Offline};
     REQUIRE(other.loadProject(file).has_value());
-    CHECK(other.timelineGroups().toJson() == groupsJson());
+    CHECK(other.timelineGroups().toJson() == agentGroupsJson());
     CHECK(other.timelineCollapsed() == std::vector<std::string>{"c0000002"});
 }
 
@@ -171,7 +181,7 @@ TEST_CASE("a group edit is one undo entry that never touches the sequence or re-
     REQUIRE(history.undo(rig.engine).ok());
     CHECK(rig.engine.timelineGroups().empty());
     REQUIRE(history.redo(rig.engine).ok());
-    CHECK(rig.engine.timelineGroups().toJson() == groupsJson());
+    CHECK(rig.engine.timelineGroups().toJson() == agentGroupsJson());
 
     // Nothing that plays the piece moved: the sequence, the baked timeline, and no install happened.
     CHECK(rig.engine.sequence().toJson() == sequenceBefore);
