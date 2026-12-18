@@ -427,8 +427,17 @@ void addInspectTests(std::vector<TestDef>& out) {
                               }
                           }
                       }
-                      const auto c = d.canvasCentre();
-                      return d.drag(static_cast<float>(d.num("_tx")), static_cast<float>(d.num("_ty")), c[0], c[1], 14);
+                      // The viewport's own node takes no panel over it, so its middle is not a drop; the left arrow of the
+                      // drop guide, a little left of that middle, is: the panel splits in beside the viewport.
+                      ImGuiWindow* canvasWin = nullptr;
+                      std::string canvasWhy;
+                      const ImGuiDockNode* canvasNode = panelDockNode(kCanvas, &canvasWin, &canvasWhy);
+                      if (canvasNode == nullptr) {
+                          return StepResult::fail("the Viewport is not docked: " + canvasWhy);
+                      }
+                      const float tx = canvasNode->Pos.x + canvasNode->Size.x * 0.5f - ImGui::GetFontSize() * 3.0f;
+                      const float ty = canvasNode->Pos.y + canvasNode->Size.y * 0.5f;
+                      return d.drag(static_cast<float>(d.num("_tx")), static_cast<float>(d.num("_ty")), tx, ty, 14);
                   },
                   20.0)
             .frames("the layout settles", 40)
