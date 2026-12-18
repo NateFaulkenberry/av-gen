@@ -284,6 +284,55 @@ StepResult atBusy(Driver& d, double seconds, float fy, const std::function<StepR
     return act(static_cast<float>(d.num("_bx")), static_cast<float>(d.num("_by")));
 }
 
+// Wheels the track rows, as a person would, until every row in `ids` is wholly inside the track viewport. A row that
+// is not drawn at all is looked for from the top down. A gesture on a row lower down scrolls to it first rather than
+// pressing outside the viewport.
+StepResult showRows(Driver& d, const std::vector<std::string>& ids) {
+    ui::SequencePanel* p = panel(d);
+    if (p == nullptr) {
+        return StepResult::running("the Sequence panel");
+    }
+    if (d.phase() != 0) { // a wheel gesture in flight
+        if (!d.scroll(0.0f, 0.0f, 0.0f).finished()) {
+            return StepResult::running("scrolling the rows");
+        }
+        d.setPhase(0);
+        return StepResult::running("scrolled");
+    }
+    const auto& area = p->trackArea();
+    bool missing = false;
+    bool above = false;
+    bool below = false;
+    for (const std::string& id : ids) {
+        const auto* r = rowOf(d, id);
+        if (r == nullptr) {
+            missing = true;
+        } else if (r->y < area.y - 0.5f) {
+            above = true;
+        } else if (r->y + r->height > area.y + area.height + 0.5f) {
+            below = true;
+        }
+    }
+    if (!missing && !above && !below) {
+        d.vars.erase("_rowsFromTop");
+        return StepResult::done();
+    }
+    if (above && below) {
+        return StepResult::fail(fmt::format("rows {} do not fit in the track viewport together", joined(ids)));
+    }
+    float notches = above ? 1.0f : -1.0f;
+    if (missing) {
+        if (d.vars.count("_rowsFromTop") == 0) {
+            d.vars["_rowsFromTop"] = "1";
+            notches = 40.0f;
+        } else if (area.scroll >= area.maxScroll) {
+            return StepResult::fail(fmt::format("no row for {} anywhere in the track rows (rows: {})", joined(ids), rowsSeen(d)));
+        }
+    }
+    const auto& strip = p->stripRect();
+    return d.scroll(strip.x + strip.width * 0.5f, area.y + area.height * 0.5f, notches, 1);
+}
+
 bool tooltipShown() {
     for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows) {
         if (w->WasActive && !w->Hidden && (w->Flags & ImGuiWindowFlags_Tooltip) != 0) {
@@ -301,6 +350,7 @@ T& foldedBusy(T& t) {
         .step("the Sequence tab", [](Driver& d) { return clickDockTab(d, kSequence, kSequence); })
         .step("a taller Sequence panel", [](Driver& d) { return dragDockTopEdge(d, kSequence, -kTaller); })
         .waitFor("rows", rowsDrawn, "the track rows", 5.0)
+        .step("Busy in view", [](Driver& d) { return showRows(d, {kBusy}); })
         .step("fold Busy", [](Driver& d) { return clickArrow(d, kBusy); })
         .waitFor("folded", [](Driver& d) {
             const auto* r = rowOf(d, kBusy);
@@ -902,7 +952,11 @@ void addTimelineTests(std::vector<TestDef>& out) {
             })
             .step("Advanced", [](Driver& d) { return goToWorkspace(d, "Advanced", "advanced"); })
             .step("the Sequence tab", [](Driver& d) { return clickDockTab(d, kSequence, kSequence); })
+            .step("a taller Sequence panel", [](Driver& d) { return dragDockTopEdge(d, kSequence, -kTaller); })
             .waitFor("rows", rowsDrawn, "the track rows", 5.0)
+            .step("Dancers and its tracks in view", [](Driver& d) {
+                return showRows(d, {groupNamed(groupsNow(d), "Dancers"), actorId(3), actorId(4)});
+            })
             .check("the panel shows Dancers with its tracks inside", [](Driver& d) -> std::optional<std::string> {
                 const std::string id = groupNamed(groupsNow(d), "Dancers");
                 const auto* g = rowOf(d, id);
@@ -919,7 +973,8 @@ void addTimelineTests(std::vector<TestDef>& out) {
             })
             .capture("timeline-agent-grouped")
             .check("no error logged", noErrorsLogged)
-            .cleanup("put the cast back", restore);
+            .cleanup("put the cast back", restore)
+            .cleanup("the panel's height back", [](Driver& d) { return dragDockTopEdge(d, kSequence, kTaller); });
         out.push_back(t.take());
     }
 
