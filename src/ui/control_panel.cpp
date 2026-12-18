@@ -526,9 +526,9 @@ void ControlPanel::drawMenuExtension(std::string_view menu, int section) {
                 onOpenLab(lab);
             }
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                tooltip("%s\n\nOwns: %s\nNot its: %s\nDecided in: %s%s", std::string(lab.question).c_str(),
+                tooltip("%s\n\nCovers: %s\nNot covered: %s%s", std::string(lab.question).c_str(),
                         std::string(lab.owns).c_str(), std::string(lab.doesNotOwn).c_str(),
-                        std::string(lab.decides).c_str(), lab.fixture.empty() ? "\n\nNo fixture yet." : "");
+                        lab.fixture.empty() ? "\n\nNot available yet." : "");
             }
         }
         ImGui::EndMenu();
@@ -841,9 +841,7 @@ bool ControlPanel::drawOutputResolutionControls(app::RenderSettings& output) {
     ImGui::SameLine();
     ImGui::TextDisabled("%s", aspectLabel(output.width, output.height).c_str());
     if (ImGui::IsItemHovered()) {
-        tooltip("The output's aspect ratio, derived from its width and height.\nIt is not "
-                          "separately editable: an aspect that could disagree with the pixel\n"
-                          "dimensions is an aspect that will.");
+        tooltip("The output's aspect ratio, derived from its width and height.");
     }
 
     int custom[2] = {static_cast<int>(pendingOutputWidth_), static_cast<int>(pendingOutputHeight_)};
@@ -966,8 +964,8 @@ void ControlPanel::drawPreviewFrameControls(app::Engine& engine) {
         ImGui::EndCombo();
     }
     if (ImGui::IsItemHovered()) {
-        tooltip("The output resolution -- the same setting the Render workspace shows and the\n"
-                          "one the deliverable is rendered at. It is the project's, not the editor's.");
+        tooltip("The output resolution, the same setting as in the Render workspace. It belongs to the project, not "
+                "the editor.");
     }
 
     // ---- zoom ----
@@ -991,9 +989,8 @@ void ControlPanel::drawPreviewFrameControls(app::Engine& engine) {
         ImGui::EndCombo();
     }
     if (ImGui::IsItemHovered()) {
-        tooltip("How large the frame is *displayed*. 100%% is one output pixel per screen\n"
-                          "pixel. Zoom changes nothing about the output resolution, the camera or\n"
-                          "the scene -- for that, use the size and the quality controls beside it.");
+        tooltip("How large the frame is displayed. 100%% is one output pixel per screen pixel.\n"
+                "Zoom does not change the output resolution, the camera or the scene.");
     }
 
     // ---- preview quality ----
@@ -1008,9 +1005,8 @@ void ControlPanel::drawPreviewFrameControls(app::Engine& engine) {
         ImGui::EndCombo();
     }
     if (ImGui::IsItemHovered()) {
-        tooltip("How many pixels the frame is *rendered* at, which is a different question\n"
-                          "from how large it is shown. Every rung here is a real render-target\n"
-                          "extent at the output's aspect ratio -- none of them is a label.");
+        tooltip("How many pixels the frame is rendered at, separate from how large it is shown.\n"
+                "Each step is a real render size at the output's aspect ratio.");
     }
 
     // ---- what is actually happening, said out loud (spec §8.1) ----
@@ -1030,14 +1026,10 @@ void ControlPanel::drawPreviewFrameControls(app::Engine& engine) {
         ImGui::PopStyleColor();
         if (ImGui::IsItemHovered()) {
             tooltip(
-                "What the frame on screen was actually rendered at.\n\n"
-                "The framing is the deliverable's exactly -- the projection is built from this\n"
-                "extent's aspect ratio, which is the output's. What differs is how finely it is\n"
-                "sampled, and these two things it cannot show you at all:\n"
-                "  - an offline render may supersample (ADR-212); this preview never does.\n"
-                "  - an offline render lifts the distance detail limits and live playback does\n"
-                "    not (ADR-186), so a wide shot has more in it in the deliverable. The Render\n"
-                "    panel's \"viewport matches the render\" puts the viewport on those terms.");
+                "What the frame on screen was rendered at.\n\n"
+                "The framing matches the final output. Two things this preview cannot show: an offline render may "
+                "supersample, and it lifts the distance detail limits that live playback keeps, so a wide shot has "
+                "more in it in the final. The Render panel's \"viewport matches the render\" applies those limits here.");
         }
     }
     if (!previewRender_.aspectMatches) {
@@ -1046,9 +1038,8 @@ void ControlPanel::drawPreviewFrameControls(app::Engine& engine) {
         ImGui::TextUnformatted("framing differs");
         ImGui::PopStyleColor();
         if (ImGui::IsItemHovered()) {
-            tooltip("The output is larger than this device will allocate, so the preview\n"
-                              "could not be given the output's exact shape. It is NOT showing the\n"
-                              "deliverable's framing. Lower the output resolution to fix it.");
+            tooltip("The output is larger than this device can allocate, so the preview cannot use the output's exact "
+                    "shape and is not showing the final framing. Lower the output resolution to fix it.");
         }
     }
 
@@ -1058,8 +1049,8 @@ void ControlPanel::drawPreviewFrameControls(app::Engine& engine) {
     ImGui::SameLine();
     ImGui::Checkbox("safe", &preview.guides.safeAreas);
     if (ImGui::IsItemHovered()) {
-        tooltip("Title-safe (%.0f%%) and action-safe (%.0f%%) areas, SMPTE ST 2046-1 /\n"
-                          "EBU R 95. Editor guides: they cannot reach a render.",
+        tooltip("Title-safe (%.0f%%) and action-safe (%.0f%%) areas (SMPTE ST 2046-1 / EBU R 95). Editor guides only; "
+                "they never appear in a render.",
                           static_cast<double>(preview.guides.safe.titleFraction) * 100.0,
                           static_cast<double>(preview.guides.safe.actionFraction) * 100.0);
     }
@@ -1078,8 +1069,7 @@ void ControlPanel::drawPreviewFrameControls(app::Engine& engine) {
         ImGui::EndCombo();
     }
     if (ImGui::IsItemHovered()) {
-        tooltip("What the canvas outside the frame looks like. An editor overlay: it is\n"
-                          "painted after the picture and reaches nothing but this window.");
+        tooltip("What the canvas outside the frame looks like. Editor only; it never appears in a render.");
     }
 
     // ---- what the viewport is looking through (ADR-391) -----------------------------------------
@@ -1121,20 +1111,17 @@ void ControlPanel::drawPreviewFrameControls(app::Engine& engine) {
         }
         if (ImGui::IsItemHovered()) {
             if (viewportViewForced) {
-                tooltip("The canvas is showing the film because %s.\n\n"
-                        "Your choice is remembered and comes back when it does.",
+                tooltip("The canvas is showing the film because %s.\n\nYour choice comes back when it does.",
                         viewportViewNote.empty() ? "something else is watching it"
                                                  : viewportViewNote.c_str());
             } else if (film) {
-                tooltip("The canvas is showing '%s' -- what this project renders. Moving the view\n"
-                        "here MOVES THAT CAMERA, which is how a shot is composed and also how the\n"
-                        "director is set aside (its cut is kept; Resume Director restores it).\n\n"
-                        "Click for the editor's own viewpoint, which the film does not own.",
+                tooltip("The canvas is showing '%s', the camera this project renders. Moving the view here MOVES THAT "
+                        "CAMERA: this is how a shot is composed, and it sets the Director aside (its cut is kept; "
+                        "Resume Director restores it).\n\nClick for the editor's own viewpoint.",
                         live.name.empty() ? "the main camera" : live.name.c_str());
             } else {
-                tooltip("The viewport is yours. Fly anywhere: nothing you do here reaches\n"
-                        "camera/position, the render or the file.\n\n"
-                        "The film is still on '%s' and still renders from it.",
+                tooltip("The viewport is yours. Fly anywhere: nothing you do here changes the camera, the render or "
+                        "the file.\n\nThe film is still on '%s' and renders from it.",
                         live.name.empty() ? "the main camera" : live.name.c_str());
             }
         }
@@ -1192,9 +1179,8 @@ void ControlPanel::drawPreviewFrameControls(app::Engine& engine) {
         // being true at ADR-245 (a shot can put an authored rig on screen) and is the opposite of
         // true at ADR-391 (the viewport has its own viewpoint). A tooltip that states an invariant
         // the code has since abandoned is worse than none: it is the sentence somebody reasons from.
-        tooltip("Which camera this frame was rendered through -- the film's, unless the toolbar\n"
-                          "to the left says the canvas is showing the editor's own viewpoint or is\n"
-                          "pinned through a camera. A render always uses the film's.");
+        tooltip("Which camera this frame was rendered through: the film's, unless the toolbar shows the editor's own "
+                "viewpoint or a pinned camera. A render always uses the film's.");
     }
 }
 
@@ -2047,7 +2033,7 @@ void ControlPanel::drawForensicArms() {
         };
         arm("no shadows", toggles.shadows, "the cascade and spot depth passes");
         ImGui::SameLine();
-        arm("no shadow mask", toggles.shadowMask, "ADR-087's screen-space mask; the lit pass "
+        arm("no shadow mask", toggles.shadowMask, "the screen-space shadow mask; the lit pass "
                                                   "computes the term per pixel instead");
         arm("no AO", toggles.ao, "GTAO and its temporal resolve");
         ImGui::SameLine();
@@ -2056,13 +2042,11 @@ void ControlPanel::drawForensicArms() {
         arm("no post", toggles.post, "the built-in post chain");
         ImGui::SameLine();
         arm("no FXAA", toggles.antialias,
-            "the edge antialiasing at the end of the post chain (ADR-059), on its own.\n\n"
-            "Its own arm rather than part of 'no post', which also removes the tone map and\n"
-            "changes the whole frame's brightness. This removes one filter and nothing else,\n"
-            "so 'are these crawling edges FXAA?' has a direct answer: tick it and look.\n\n"
-            "Measured as the largest single source of temporal instability in Glowmere --\n"
-            "about 20% of the flickering area. How much antialiasing there is at all is\n"
-            "post/output/antialias in the Parameters panel; this is the on/off for looking.");
+            "the edge antialiasing at the end of the post chain, on its own.\n\n"
+            "Separate from 'no post', which also removes the tone map and changes the whole frame's brightness. This "
+            "removes one filter and nothing else, so you can tell at a glance whether crawling edges come from FXAA.\n"
+            "\nHow much antialiasing there is at all is post/output/antialias in the Parameters panel; this is the "
+            "on/off for looking.");
         arm("no culling", toggles.culling, "submit everything, whatever the camera cull decided");
         ImGui::SameLine();
         arm("no water", toggles.water, "water surfaces are not drawn");
@@ -2075,15 +2059,13 @@ void ControlPanel::drawForensicArms() {
                                                "are not uploaded at all");
         ImGui::SameLine();
         arm("freeze animation", toggles.animationMotion,
-            "every skinned character holds the pose it has now. Not the same control as 'no "
-            "animation', which takes the pose away and leaves a bind pose: this one stops the "
-            "character moving where it is, so 'the pose is wrong' and 'the pose is not "
-            "changing' can be told apart.");
+            "every skinned character holds the pose it has now. Unlike 'no animation', which takes the pose away and "
+            "leaves a bind pose, this stops the character moving where it is, so a wrong pose and a pose that is not "
+            "changing can be told apart.");
         arm("freeze the view", toggles.cameraMotion,
-            "holds the view and projection the scene pass draws with, and ignores the cull "
-            "verdicts decided against the camera that has since moved. The sky, the volumetrics "
-            "and the particles read the live camera themselves, so the frame still changes -- "
-            "what is frozen is the projection of the geometry.");
+            "holds the view and projection the scene pass draws with, and ignores cull results decided against the "
+            "camera that has since moved. The sky, the volumetrics and the particles read the live camera, so the "
+            "frame still changes; what is frozen is the projection of the geometry.");
         if (changed) {
             renderer->setPassToggles(toggles);
         }
@@ -2161,12 +2143,10 @@ void ControlPanel::drawPerformanceDashboard(app::Engine& engine, const FrameStat
                            "world drawn at %ux%u (%.2f of %.2f Mpx) and sharpened up",
                            stats.sceneWidth, stats.sceneHeight, sceneMpx, canvasMpx);
         if (ImGui::IsItemHovered()) {
-            tooltip("The viewport's adaptive render scale (Settings > Rendering). The scene is\n"
-                    "rendered below the canvas's resolution and filtered back up into it, which\n"
-                    "is a change to this picture and to nothing else -- the scene, its\n"
-                    "parameters and every render are unaffected. It engages only when the GPU is\n"
-                    "both over its budget and what the frame is waiting for, and it goes back up\n"
-                    "when the scene gets cheaper.");
+            tooltip("The viewport's adaptive render scale (Settings > Rendering). The scene renders below the canvas "
+                    "resolution and is filtered up to fit; the scene, its parameters and renders are unaffected. It "
+                    "engages only when the GPU is over budget and the frame is waiting on it, and steps back up when "
+                    "the scene gets cheaper.");
         }
     }
     if (filled > 2) {
@@ -2181,12 +2161,8 @@ void ControlPanel::drawPerformanceDashboard(app::Engine& engine, const FrameStat
     ImGui::TextColored(ImVec4(0.65f, 0.65f, 0.7f, 1.0f),
                        "a timing taken while the editor is drawing is not a measurement");
     if (ImGui::IsItemHovered()) {
-        tooltip("ADR-170: tools/gpu-lock.sh serialises agents, not the device. Anything\n"
-                          "else using the GPU -- including this window -- is invisible to it, and a\n"
-                          "17%% confounder survives it. For a number worth quoting use\n"
-                          "--headless --bench-json, or --ab to compare two arms interleaved inside\n"
-                          "one process. These figures are for finding the big thing, not for\n"
-                          "reporting it.");
+        tooltip("Other GPU work, including this window, skews the timing. These figures help find\n"
+                "the big cost; for a number worth quoting, use a headless benchmark run.");
     }
     // ADR-1100: target, budget, headroom, the graph, GPU by category, resources and Optimize.
     drawLivePerformance(stats);
@@ -2813,7 +2789,7 @@ void ControlPanel::drawControlTab(app::Engine& engine) {
         ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.3f, 1.0f), "%s",
                            !status.oscError.empty() ? status.oscError.c_str()
                            : hub.liveOsc()           ? "closed"
-                                                     : "off for this run (ADR-2133: --osc-port / --osc-bind opens it)");
+                                                     : "off for this run");
     }
     char prefix[64];
     std::snprintf(prefix, sizeof(prefix), "%s", map.oscPrefix.c_str());

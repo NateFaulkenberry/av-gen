@@ -394,9 +394,9 @@ void TransportBar::drawTempo(app::Engine& engine, const app::TransportSnapshot& 
         ImGui::PopStyleColor();
     }
     if (ImGui::IsItemHovered()) {
-        tooltipUnformatted(anchor ? "The manual beat clock: beats every 60 / bpm seconds through this marked beat, which\n"
-                                    "is beat 1 of a bar. It is the file's beat clock (beat.source 4) over the analysed\n"
-                                    "grid; a running MIDI clock still wins, and live input keeps its tracker.\n\n"
+        tooltipUnformatted(anchor ? "The manual beat clock: beats every 60 / bpm seconds through this marked beat, "
+                                    "which is beat 1 of a bar. It overrides the analysed grid; a running MIDI clock "
+                                    "still wins, and live input keeps its tracker.\n\n"
                                     "Click to mark the playhead instead. Right-click to clear the mark."
                                   : "Mark the playhead as beat 1 of a bar. With the tempo, that makes a manual beat\n"
                                     "clock that replaces the analysed grid (for a track the analysis gets wrong).\n"

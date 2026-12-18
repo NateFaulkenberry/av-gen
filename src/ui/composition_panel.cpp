@@ -95,7 +95,7 @@ void CompositionPanel::drawToolbar(app::Engine& engine) {
             selected_ = engine.addShapeLayer(comp::ShapeKind::Line).id;
         }
         ImGui::Separator();
-        ImGui::TextDisabled("Image, video and nested compositions are not in this version.");
+        ImGui::TextDisabled("Image, video and nested compositions are not supported.");
         ImGui::EndPopup();
     }
     ImGui::SameLine();

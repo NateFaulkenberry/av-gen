@@ -21,49 +21,49 @@ constexpr int kFormatVersion = 1;
 constexpr std::array<EditorPanel, 12> kPanels{{
     {"World Builder", "World Builder", DockRegion::Left, true,
      "recipe, Generate World and the job monitor",
-     "Recipe editing and Generate, which replaces the open scene. No Studio surface or tool replaces an open project's scene."},
+     "Recipe editing and Generate World, which replaces the open scene."},
     // ADR-092. One panel, not two: the brush and the selection are the same job seen from two
     // sides, and an artist who has to remember which of two windows holds "rotate" has been given a
     // filing system rather than a tool. It shows the controls for the mode it is in.
     {"Edit", "Edit", DockRegion::Left, true,
      "place and paint assets, select, move, group and undo",
-     "Brush placement, painting and grouping are deep scene work. The Edit workspace's gizmo covers only transform."},
+     "Brush placement, painting and grouping. The Edit workspace covers transforms only."},
     {"World", "World", DockRegion::Right, true,
      "layers, inspector, scene states, direction, macros and debug draw",
-     "States, Direction, Scenarios, Macros and Debug have no replacement. Its Overview and Inspector tabs duplicate Inspect and Edit, and stay by the owner's decision (Q1)."},
+     "Scene states, direction, scenarios, macros and debug draw."},
     {"Composition", "Composition", DockRegion::Right, true,
      "the 2D layers over the frame: text, shapes, timing and keys",
-     "The 2D text and shape layers and their keys have no new surface, and writing them waits for the project patch (E1)."},
+     "The 2D text and shape layers and their keys."},
     {"Sequence", "Sequence", DockRegion::Bottom, true,
      "the piece in time: shots, scene cuts, character cues, lyrics and markers",
-     "The full strip: shots, actors, lyrics, clips and treatments. The Timeline in Edit is not a replacement."},
+     "The full strip: shots, actors, lyrics, clips and treatments."},
     // §13. The data has been machine-readable since ADR-148 and had no surface: the answer to "why
     // is this frame expensive" lived in `--bench-json` and in the log. Closed by its own panel
     // rather than by another section of Control, because the question is asked while looking at a
     // frame that is too slow, and that is not the moment to go hunting inside a transport.
     {"Performance", "Performance", DockRegion::Right, false,
      "where the frame's time goes: GPU passes, CPU phases, what it contains, and the isolation arms",
-     "Diagnostics and the isolation arms. Nothing in Studio shows where a frame's time goes."},
+     "Frame timing diagnostics and the isolation arms."},
     {"Analysis", "Analysis", DockRegion::Bottom, true, "bands, spectrum, onsets and the waveform",
-     "The Sonic section and the full spectrum and onset views. Edit shows only meters."},
+     "The Sonic section and the full spectrum and onset views."},
     // ADR-1704: MIDI performance mapping. Along the bottom beside Modulation, because its assignments are a wide table
     // and what they drive is the modulation; closed by default.
     {"MIDI", "MIDI", DockRegion::Bottom, false,
      "MIDI Learn, the assignments (defaults, scene and project), a live monitor and the devices",
-     "MIDI Learn and the assignment tables (defaults, scene and project). Perform shows only a monitor."},
+     "MIDI Learn and the assignment tables (defaults, scene and project)."},
     {"Modulation", "Modulation", DockRegion::Bottom, true,
      "routes, sources, presets, shaders, scene, timeline, control and outputs",
-     "Sources, Presets, Shaders and Control have no replacement. Its Routes and Outputs tabs duplicate Edit and stay by the owner's decision (Q1)."},
+     "Sources, presets, shaders and control routing."},
     {"Graph", "Graph", DockRegion::Bottom, false, "the procedural graph editor",
-     "The procedural graph editor has no other surface."},
+     "The only place to edit the procedural graph."},
     {"Help", "Help", DockRegion::Right, false,
      "the documentation: categories, search, shortcuts and contextual topics",
-     "The Help menu opens it, and no other help surface exists."},
+     "The full documentation, opened from the Help menu."},
     // Spec §35, ADR-762: the Director's proposal as a plan -- items marked, changes grouped, and the
     // person's decision. The AI panel keeps the conversation; this is the view of what it proposed.
     {"Director", "Director", DockRegion::Right, false,
      "a proposed plan: what can and cannot be done, what it would change, and Preview / Accept / Reject",
-     "Nothing else shows a proposed plan. Create's decision cards answer the engine's own questions (a save or discard, a show hold), not a plan's items, so Preview, Accept, Reject, the preview stills and the UFO set-piece edits live only here (G-6, ADR-2433)."},
+     "Preview, Accept and Reject for a proposed plan, plus its preview stills and set-piece edits."},
     // The Dear ImGui widget gallery used to be listed here. Removed at the owner's request: it is a
     // demo of the UI toolkit rather than a part of this application, it is the one panel in the View
     // menu that does nothing for the work, and a floating window of unrelated widgets turning up in

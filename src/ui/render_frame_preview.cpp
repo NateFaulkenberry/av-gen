@@ -37,9 +37,9 @@ void drawRenderFramePreview(const RenderFramePreview& view) {
             ImGui::PopStyleColor();
         }
         if (view.linearSource) {
-            ImGui::TextWrapped("EXR is scene-linear, so it has no display appearance of its own. Shown clamped to 0-1 "
-                               "and sRGB-encoded. The project's tone map, exposure, vignette and grain are NOT applied: "
-                               "this shows what is in the file, not what a graded view of it looks like.");
+            ImGui::TextWrapped("EXR is scene-linear, so it has no display appearance of its own. It is shown clamped "
+                               "to 0-1 and sRGB-encoded. The project's tone map, exposure, vignette and grain are not "
+                               "applied: this shows what is in the file, not a graded view.");
         }
         if (view.dropped > 0) {
             ImGui::TextDisabled("%llu frames went by unshown (the newest always wins)",

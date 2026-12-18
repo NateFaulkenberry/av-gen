@@ -891,7 +891,7 @@ void CreateWorkspace::refreshResults(std::chrono::steady_clock::time_point now) 
     outputsOutcomes_ = outcomes;
     if (const session::Gate g = store->availability.gate(session::tool::output_list); !g.enabled()) {
         outputsKnown_ = true;
-        outputsError_ = g.reason.empty() ? std::string("Results are not in this build") : g.reason;
+        outputsError_ = g.reason.empty() ? std::string("Results are not available") : g.reason;
         return;
     }
     outputsPending_ = true;

@@ -302,8 +302,8 @@ void MidiPanel::drawLearnBar(app::Engine& engine) {
         learnScope_ = MidiScope::Rig;
     }
     if (ImGui::IsItemHovered()) {
-        tooltip("Your controller setup, for every scene and project: kept on this computer (midi-rig.json beside the "
-                "settings), never in a project. A project's or a scene's own mapping wins over it.");
+        tooltip("Your controller setup, for every scene and project. It is kept on this computer (midi-rig.json beside "
+                "the settings), never in a project. A project's or scene's own mapping wins over it.");
     }
     ImGui::SameLine();
 
@@ -845,8 +845,8 @@ void MidiPanel::drawAssignments(app::Engine& engine) {
                             actionId = b.id;
                         }
                         if (ImGui::IsItemHovered()) {
-                            tooltip("For the scene's author: moves this mapping into the scene's shipped defaults "
-                                    "(control.midi.bindings) when the project is saved.");
+                            tooltip("Moves this mapping into the scene's shipped defaults (control.midi.bindings) when "
+                                    "the project is saved. For scene authors.");
                         }
                         if (ImGui::MenuItem("Remove")) {
                             action = Action::Remove;

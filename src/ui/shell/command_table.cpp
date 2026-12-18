@@ -59,7 +59,7 @@ std::vector<Command> studioCommands() {
     add({"file.save_scene_as", "Save Scene As...", "File", 2, {}, false, ""});
     add({"file.auto_director_settings", "Auto-Director Settings...", "File", 3, {}, false, ""});
     add({cmd::kSettings, "Settings...", "File", 3, {"Cmd+,"}, false,
-         "appearance, rendering, the assistant and its providers, in any workspace"});
+         "appearance, rendering and Claude accounts"});
 
     // ---- Edit (labels come from the edit system: "Undo Move 3 objects") ----
     add({cmd::kUndo, "Undo", "Edit", 0, {"Cmd+Z"}, false, "take back the last edit, whoever made it"});
@@ -96,7 +96,7 @@ std::vector<Command> studioCommands() {
         c.help = std::string(w.purpose);
         out.push_back(std::move(c));
     }
-    add({cmd::kPerform, "Perform", "View", 1, {"Cmd+Shift+L"}, true, "enter performance mode (Phase F)"});
+    add({cmd::kPerform, "Perform", "View", 1, {"Cmd+Shift+L"}, true, "enter performance mode"});
     add({cmd::kShowSetup, "Show Setup...", "View", 1, {}, false, "devices, outputs, projection, live quality and the set list"});
     add({cmd::kGoTo, "Go to Anything...", "View", 2, {"Cmd+K"}, true,
          "commands, workspaces, recent projects and help"});

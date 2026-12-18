@@ -404,7 +404,7 @@ void StudioShell::drawProjectBar(ShellHost& host) {
     ImGui::SameLine();
     const session::Gate performGate =
         host.commands->find(cmd::kPerform) != nullptr ? host.commands->gateOf(*host.commands->find(cmd::kPerform), host.gates)
-                                                      : session::Gate{session::GateState::Disabled, "Not in this build", {}};
+                                                      : session::Gate{session::GateState::Disabled, "Not available", {}};
     if (kit::gatedButton(perform.c_str(), performGate)) {
         (void)host.commands->invoke(cmd::kPerform, host.gates);
     }
@@ -859,7 +859,7 @@ void StudioShell::drawWorkspaces(ShellHost& host) {
             kit::emptyState(workspaceIcon(w.id), w.emptyTitle, w.emptyBody);
             ImGui::SetCursorPosX(std::max(0.0f, (ImGui::GetWindowWidth() - 440.0f) * 0.5f));
             ImGui::PushStyleColor(ImGuiCol_Text, palette().textDisabled);
-            ImGui::TextUnformatted("The Advanced workspace (Cmd+6) has every panel in the meantime.");
+            ImGui::TextUnformatted("The Advanced workspace (Cmd+6) has every panel.");
             ImGui::PopStyleColor();
         }
         ImGui::End();

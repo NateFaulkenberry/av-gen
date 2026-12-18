@@ -142,7 +142,7 @@ void addRegressTests(std::vector<TestDef>& out) {
             .step("if Settings opened, it is on top",
                   [](Driver& d) {
                       if (!d.windowOpen(kSettings)) {
-                          return StepResult::done("Cmd+, waits while the sheet is up (ADR-2664)");
+                          return StepResult::done("Cmd+, waits while the sheet is up");
                       }
                       if (auto p = windowOnTopAndClickable(d, kSettings)) {
                           return StepResult::fail("Cmd+, opened Settings behind the sheet: " + *p);

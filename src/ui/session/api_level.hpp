@@ -32,9 +32,9 @@ struct ApiLevelCheck {
         for (const int level : kUiApiLevels) {
             levels += (levels.empty() ? "" : ", ") + std::to_string(level);
         }
-        c.message = "This Studio was written for engine API level " + levels + ", and the engine reports level " +
-                    std::to_string(engineLevel) + ". Its panels would read fields that may have changed, so they are " +
-                    "switched off. Build Studio and the engine from the same revision.";
+        c.message = "This Studio expects engine API level " + levels + ", but the engine reports level " +
+                    std::to_string(engineLevel) + ". Its panels are switched off. Use matching versions of Studio and " +
+                    "the engine.";
     }
     return c;
 }

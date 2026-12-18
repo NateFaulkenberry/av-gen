@@ -556,7 +556,7 @@ TEST_CASE("Import copies into the project and never opens", "[studio][flows][imp
         r.mode = ImportMode::Reference;
         const FlowStep s = makeImportFlow(r, session)->start();
         REQUIRE(s.kind == StepKind::Failed);
-        CHECK_THAT(s.failure.error.message, ContainsSubstring("not in this build"));
+        CHECK_THAT(s.failure.error.message, ContainsSubstring("not available"));
         CHECK(makeImportFlow(r, session, ImportCapabilities{true})->start().kind == StepKind::Call);
     }
 }
@@ -585,8 +585,8 @@ TEST_CASE("External references are the engine's word, or not in this build", "[s
     ActionGate g = bundleGate(json{{"toolDetail", json::array({{{"name", kLocalizeTool}, {"supported", false},
                                                                  {"available", false}, {"permitted", false}}})}});
     CHECK_FALSE(g.enabled);
-    CHECK(g.reason == "Bundling into the project is not in this build");
-    CHECK(bundleGate(json::object()).reason == "Bundling into the project is not in this build");
+    CHECK(g.reason == "Bundling into the project is not available");
+    CHECK(bundleGate(json::object()).reason == "Bundling into the project is not available");
     g = bundleGate(json{{"toolDetail", json::array({{{"name", kLocalizeTool}, {"supported", true}, {"available", true},
                                                      {"permitted", false}, {"deniedReason", "read-only session"}}})}});
     CHECK_FALSE(g.enabled);

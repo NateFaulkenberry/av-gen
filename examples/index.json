@@ -2,14 +2,14 @@
   "examples": [
     {
       "category": "Astral Forge",
-      "description": "Play live audio with a strong kick (a mix or a drum bus) plus a MIDI controller: CC 1-13 summon, hold and shape the god, pad 36 collapses it, pads 37-44 pick a god. A god of dust forms from the music and collapses on the drop. The Live panel's Response controls shape what the conductor hears: Transients which kicks count (and collapse the god), Sensitivity and Sustain the spectrum the matter reads, Attack and Release its envelopes. MIDI map: docs/prototypes/astral-forge/09-production.md.",
+      "description": "Play live audio with a strong kick (a mix or a drum bus) plus a MIDI controller: CC 1-13 summon, hold and shape the god, pad 36 collapses it, pads 37-44 pick a god. A god of dust forms from the music and collapses on the drop. The Live panel's Response controls shape what the conductor hears: Transients which kicks count (and collapse the god), Sensitivity and Sustain the spectrum the matter reads, Attack and Release its envelopes.",
       "live": true,
       "name": "Astral Forge Live",
       "project": "astral-forge/astral-forge-live.json"
     },
     {
       "category": "Digital Mosh",
-      "description": "Play live audio (a full mix) plus a MIDI controller: CC 1 sets the sensitivity, drum pads 36-43 force a stage (Dream to Recovery). A painted Dali/Tanguy dream that the music corrupts like a datamosh, then restores. The Live panel's Response controls set what it hears: Sensitivity how loud the music reads (a quiet input drives the arc less), Transients the snare and hat (on a mix the kick follows the beat clock while the drums play; a drum input keyed drums gives the real one). See docs/prototypes/digital-mosh/03-implementation.md.",
+      "description": "Play live audio (a full mix) plus a MIDI controller: CC 1 sets the sensitivity, drum pads 36-43 force a stage (Dream to Recovery). A painted Dali/Tanguy dream that the music corrupts like a datamosh, then restores. The Live panel's Response controls set what it hears: Sensitivity how loud the music reads (a quiet input drives the arc less), Transients the snare and hat (on a mix the kick follows the beat clock while the drums play; a drum input keyed drums gives the real one).",
       "live": true,
       "name": "Digital Mosh Live",
       "project": "digital-mosh/digital-mosh-live.json"
@@ -79,14 +79,14 @@
     },
     {
       "category": "Sonic Abstract",
-      "description": "Play live audio by channel: up to four sources with the roles drums, bass, synth and vocal (or any other), one mannequin bust each in engraved silver security foil -- one to four busts, as many as there are sources, laid out for the count; a plain mix gives one. Each bust speaks its own channel like a noise gate: on a note the neck snaps back, the lips part and rays of light shoot from the mouth; between notes they look round the room, eyes darting. The foil's spectral bands drift with its source's level, sweep on its onsets and shine while it speaks. Each source is a different corrupted transmission: the drums suffer tracking failure (torn bands, static, channels jumping), the bass codec collapse (displaced macroblocks that persist), the synth broadcast interference (static, scanlines, drifting colour channels), a vocal or other source temporal ghosting. MIDI: CC 1 master, CC 2 rays, CC 3 gate sensitivity, CC 4 effects, CC 5 tearing, CC 6 colour, CC 7 gain, CC 8 palette, CC 9 head tilt (each rests at its middle and picks up); pad 36 holds every gate shut, 37 holds them open, 39 bursts. Opening it turns live input on (View > Live); PageUp/PageDown step through the Sonic Abstract set. docs/prototypes/talking-heads/.",
+      "description": "Play live audio by channel: up to four sources with the roles drums, bass, synth and vocal (or any other), one mannequin bust each in engraved silver security foil -- one to four busts, as many as there are sources, laid out for the count; a plain mix gives one. Each bust speaks its own channel like a noise gate: on a note the neck snaps back, the lips part and rays of light shoot from the mouth; between notes they look round the room, eyes darting. The foil's spectral bands drift with its source's level, sweep on its onsets and shine while it speaks. Each source is a different corrupted transmission: the drums suffer tracking failure (torn bands, static, channels jumping), the bass codec collapse (displaced macroblocks that persist), the synth broadcast interference (static, scanlines, drifting colour channels), a vocal or other source temporal ghosting. MIDI: CC 1 master, CC 2 rays, CC 3 gate sensitivity, CC 4 effects, CC 5 tearing, CC 6 colour, CC 7 gain, CC 8 palette, CC 9 head tilt (each rests at its middle and picks up); pad 36 holds every gate shut, 37 holds them open, 39 bursts. Opening it turns live input on (View > Live); PageUp/PageDown step through the Sonic Abstract set.",
       "live": true,
       "name": "Sonic Abstract - Talking Heads",
       "project": "sonic-abstract/talking-heads.json"
     },
     {
       "category": "Sonic VFX",
-      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. On an endless salt flat at dusk the sky is the instrument: chords paint it, melodies fall through it as meteors, the bass makes the horizon shimmer, and a black monolith answers the drums. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes. See docs/prototypes/sonic-garden/SCENE-CATALOG.md.",
+      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. On an endless salt flat at dusk the sky is the instrument: chords paint it, melodies fall through it as meteors, the bass makes the horizon shimmer, and a black monolith answers the drums. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes.",
       "live": true,
       "name": "Sonic VFX - Salt Flat Mirage",
       "project": "sonic-vfx/salt-flat-mirage.json",
@@ -94,7 +94,7 @@
     },
     {
       "category": "Sonic VFX",
-      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. Each note releases a paper lantern from the surface of a still lake at dusk; the melody becomes a drifting constellation, and the bass a slow swell beneath it. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes. See docs/prototypes/sonic-garden/SCENE-CATALOG.md.",
+      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. Each note releases a paper lantern from the surface of a still lake at dusk; the melody becomes a drifting constellation, and the bass a slow swell beneath it. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes.",
       "live": true,
       "name": "Sonic VFX - Lantern Lake",
       "project": "sonic-vfx/lantern-lake.json",
@@ -102,7 +102,7 @@
     },
     {
       "category": "Sonic VFX",
-      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. Over a frozen lake the aurora is the pad: chords hang curtains of light, the melody ripples them, the hats are diamond dust glittering in the air, and the snare cracks the ice with light. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes. See docs/prototypes/sonic-garden/SCENE-CATALOG.md.",
+      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. Over a frozen lake the aurora is the pad: chords hang curtains of light, the melody ripples them, the hats are diamond dust glittering in the air, and the snare cracks the ice with light. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes.",
       "live": true,
       "name": "Sonic VFX - Aurora Tundra",
       "project": "sonic-vfx/aurora-tundra.json",
@@ -110,7 +110,7 @@
     },
     {
       "category": "Sonic VFX",
-      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. A colossal fungal organism hangs from the roof of a flooded cavern and breathes with the bass; melodies climb its hanging threads as light. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes. See docs/prototypes/sonic-garden/SCENE-CATALOG.md.",
+      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. A colossal fungal organism hangs from the roof of a flooded cavern and breathes with the bass; melodies climb its hanging threads as light. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes.",
       "live": true,
       "name": "Sonic VFX - The Breathing Deep",
       "project": "sonic-vfx/breathing-deep.json",
@@ -118,7 +118,7 @@
     },
     {
       "category": "Sonic VFX",
-      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. Two kilometres down, a colony of siphonophores answers the melody in pulses of cold light while marine snow falls through the hats. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes. See docs/prototypes/sonic-garden/SCENE-CATALOG.md.",
+      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. Two kilometres down, a colony of siphonophores answers the melody in pulses of cold light while marine snow falls through the hats. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes.",
       "live": true,
       "name": "Sonic VFX - Abyssal Bloom",
       "project": "sonic-vfx/abyssal-bloom.json",
@@ -126,14 +126,14 @@
     },
     {
       "category": "Sonic VFX",
-      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. Black sand on a resonating plate: every note sings its own standing-wave figure into the sand, and a chord is two figures at war. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes. See docs/prototypes/sonic-garden/SCENE-CATALOG.md.",
+      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. Black sand on a resonating plate: every note sings its own standing-wave figure into the sand, and a chord is two figures at war. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes.",
       "live": true,
       "name": "Sonic VFX - Cymatic Plate",
       "project": "sonic-vfx/cymatic-plate.json"
     },
     {
       "category": "Sonic VFX",
-      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. Silk ribbons draw the melody in the air of an empty theatre: pitch is height, legato is one unbroken stroke, and the kick cracks the ribbons like whips. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes. See docs/prototypes/sonic-garden/SCENE-CATALOG.md.",
+      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. Silk ribbons draw the melody in the air of an empty theatre: pitch is height, legato is one unbroken stroke, and the kick cracks the ribbons like whips. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes.",
       "live": true,
       "name": "Sonic VFX - Silk Theatre",
       "project": "sonic-vfx/silk-theatre.json",
@@ -141,7 +141,7 @@
     },
     {
       "category": "Sonic VFX",
-      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. A black magnetic liquid listens: each note pulls a spike from its surface, and harmony shapes the crown. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes. See docs/prototypes/sonic-garden/SCENE-CATALOG.md.",
+      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. A black magnetic liquid listens: each note pulls a spike from its surface, and harmony shapes the crown. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes.",
       "live": true,
       "name": "Sonic VFX - Ferrofluid Crown",
       "project": "sonic-vfx/ferrofluid-crown.json",
@@ -149,14 +149,14 @@
     },
     {
       "category": "Sonic VFX",
-      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. Howlround: a camera pointed at its own monitor. The screen's frame recurs inward as a corridor of screens twisting to a vanishing point, a glyph of light burns in it, and the music turns, deepens and recolours the loop, so the world is the instrument's own echo. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes. See docs/prototypes/sonic-garden/SCENE-CATALOG.md.",
+      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. Howlround: a camera pointed at its own monitor. The screen's frame recurs inward as a corridor of screens twisting to a vanishing point, a glyph of light burns in it, and the music turns, deepens and recolours the loop, so the world is the instrument's own echo. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes.",
       "live": true,
       "name": "Sonic VFX - Feedback Mirror",
       "project": "sonic-vfx/feedback-mirror.json"
     },
     {
       "category": "Sonic VFX",
-      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. Twelve Tesla towers stand in a ring round a humming core, one for each pitch class; every chord is drawn in lightning, so harmony has a shape. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes. See docs/prototypes/sonic-garden/SCENE-CATALOG.md.",
+      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. Twelve Tesla towers stand in a ring round a humming core, one for each pitch class; every chord is drawn in lightning, so harmony has a shape. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes.",
       "live": true,
       "name": "Sonic VFX - Tesla Choir",
       "project": "sonic-vfx/tesla-choir.json",
@@ -164,28 +164,28 @@
     },
     {
       "category": "Sonic VFX",
-      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. A landscape of pure measurement, barcode ridges and numerals to the horizon, written and erased by the music. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes. See docs/prototypes/sonic-garden/SCENE-CATALOG.md.",
+      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. A landscape of pure measurement, barcode ridges and numerals to the horizon, written and erased by the music. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes.",
       "live": true,
       "name": "Sonic VFX - Datascape",
       "project": "sonic-vfx/datascape.json"
     },
     {
       "category": "Sonic VFX",
-      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. The night after the burn: a dead forest still smouldering under a cold sky while the fire front crawls along the far ridge. The bass is the wind breathing on the coals, the snare a tree torching, and every note lifts an ember from the ground where its pitch says. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes. See docs/prototypes/sonic-garden/SCENE-CATALOG.md.",
+      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. The night after the burn: a dead forest still smouldering under a cold sky while the fire front crawls along the far ridge. The bass is the wind breathing on the coals, the snare a tree torching, and every note lifts an ember from the ground where its pitch says. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes.",
       "live": true,
       "name": "Sonic VFX - Ember Forest",
       "project": "sonic-vfx/ember-forest.json"
     },
     {
       "category": "Sonic VFX",
-      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. A cathedral drawn in lines of light decays into data under the drums and rebuilds itself on held chords. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes. See docs/prototypes/sonic-garden/SCENE-CATALOG.md.",
+      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. A cathedral drawn in lines of light decays into data under the drums and rebuilds itself on held chords. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes.",
       "live": true,
       "name": "Sonic VFX - The Corrupted Cathedral",
       "project": "sonic-vfx/corrupted-cathedral.json"
     },
     {
       "category": "Sonic VFX",
-      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. A supercell walks across the night prairie: the bass winds its funnel, the snare strikes, and the melody crawls as light inside the cloud. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes. See docs/prototypes/sonic-garden/SCENE-CATALOG.md.",
+      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. A supercell walks across the night prairie: the bass winds its funnel, the snare strikes, and the melody crawls as light inside the cloud. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes.",
       "live": true,
       "name": "Sonic VFX - Storm Cell",
       "project": "sonic-vfx/storm-cell.json",
@@ -193,7 +193,7 @@
     },
     {
       "category": "Sonic VFX",
-      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. Inside a pillar of gas, chords ignite newborn stars: their number is the polyphony, their colour the pitch, and the bass is the density of the cloud. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes. See docs/prototypes/sonic-garden/SCENE-CATALOG.md.",
+      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. Inside a pillar of gas, chords ignite newborn stars: their number is the polyphony, their colour the pitch, and the bass is the density of the cloud. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes.",
       "live": true,
       "name": "Sonic VFX - Stellar Nursery",
       "project": "sonic-vfx/stellar-nursery.json",
@@ -201,14 +201,14 @@
     },
     {
       "category": "Sonic VFX",
-      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. A black hole is eating a star: the star is stretched into a stream of plasma that pours into a Doppler-bright disk, every note tears another fragment off it, and the bass is the hole's own mass bending the sky. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes. See docs/prototypes/sonic-garden/SCENE-CATALOG.md.",
+      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. A black hole is eating a star: the star is stretched into a stream of plasma that pours into a Doppler-bright disk, every note tears another fragment off it, and the bass is the hole's own mass bending the sky. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes.",
       "live": true,
       "name": "Sonic VFX - Event Horizon",
       "project": "sonic-vfx/event-horizon.json"
     },
     {
       "category": "Sonic VFX",
-      "description": "Play Sabertooth: its stems each perform a part of the frame (or, live, input channels keyed the same way); optionally a MIDI controller, CC 21-28 for Cloud Diving, Crash, Moog, Kick, Snare, Toms, tone block and Bass (each part's contribution, resting at full). A flight down a winding mirror river through a valley of faceted indigo mountains at dusk, under an enormous sky of layered aurora ribbons. The Cloud Diving swells twist and recolour the aurora; each crash throws a fireball across the valley; each kick, snare and tom sends a pulse of light down its own lane of the river, lighting the riverbed and the fish under the water, with a splash behind the camera; the bass lights the left bank (from its MIDI file, BASS.mid beside the stems, when it is there) and the Moog the right, in bands running down the ranges. On a mix alone the aurora still follows the mix and the accents rest. Run examples/aurora-borealis/build.py first (pure Python, about a minute). See docs/prototypes/aurora-borealis/.",
+      "description": "Play Sabertooth: its stems each perform a part of the frame (or, live, input channels keyed the same way); optionally a MIDI controller, CC 21-28 for Cloud Diving, Crash, Moog, Kick, Snare, Toms, tone block and Bass (each part's contribution, resting at full). A flight down a winding mirror river through a valley of faceted indigo mountains at dusk, under an enormous sky of layered aurora ribbons. The Cloud Diving swells twist and recolour the aurora; each crash throws a fireball across the valley; each kick, snare and tom sends a pulse of light down its own lane of the river, lighting the riverbed and the fish under the water, with a splash behind the camera; the bass lights the left bank (from its MIDI file, BASS.mid beside the stems, when it is there) and the Moog the right, in bands running down the ranges. On a mix alone the aurora still follows the mix and the accents rest.",
       "live": true,
       "name": "Sonic VFX - Aurora Borealis",
       "project": "aurora-borealis/aurora-borealis.json",
@@ -216,14 +216,14 @@
     },
     {
       "category": "Sonic Garden",
-      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard (pad, bell, bass or percussion). The Sonic Garden played live: the same Sonic Character and worlds as the file version; its loudness, strikes and note gestures follow the Live panel's Response controls. Opening it turns live input on; pick devices in View > Live. See docs/prototypes/sonic-garden/LIVE-QUICKSTART.md.",
+      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard (pad, bell, bass or percussion). The Sonic Garden played live: the same Sonic Character and worlds as the file version; its loudness, strikes and note gestures follow the Live panel's Response controls. Opening it turns live input on; pick devices in View > Live.",
       "live": true,
       "name": "Sonic Live",
       "project": "sonic-garden/sonic-live.json"
     },
     {
       "category": "The Rift",
-      "description": "Play any music with a clear build and drop into the live input (BlackHole or a mixer feed). MIDI: CC1 sensitivity, CC2 wave speed, CC3 how easily the ecosystem fires, CC4 how much light floods the canyon; pads 36-42 force a stage (Dark ... Drop ... Aftermath). The Live panel's Response controls set what the canyon hears: Sensitivity how loud the music reads (and so how far the arc goes), Transients the kicks that launch the fronts and the snares. Run examples/bioluminescent/build.py first (it writes the 14 MB scene).",
+      "description": "Play any music with a clear build and drop into the live input (BlackHole or a mixer feed). MIDI: CC1 sensitivity, CC2 wave speed, CC3 how easily the ecosystem fires, CC4 how much light floods the canyon; pads 36-42 force a stage (Dark ... Drop ... Aftermath). The Live panel's Response controls set what the canyon hears: Sensitivity how loud the music reads (and so how far the arc goes), Transients the kicks that launch the fronts and the snares.",
       "live": true,
       "name": "THE RIFT LIVE",
       "project": "bioluminescent/rift-live.json",
@@ -255,7 +255,7 @@
     },
     {
       "category": "Lab",
-      "description": "The diagnostic environment for character problems: clip playback, root motion made visible (an in-place clip beside Dying_forward and Landing, each on its own origin pip), four yaws, three scales, and the farm pack for telling an asset bug from a systemic one. Neutral ground and studio light on purpose -- the character is the subject. Contracts and regression tests in docs/character-animation-lab.md.",
+      "description": "The diagnostic environment for character problems: clip playback, root motion made visible (an in-place clip beside Dying_forward and Landing, each on its own origin pip), four yaws, three scales, and the farm pack for telling an asset bug from a systemic one. Neutral ground and studio light on purpose -- the character is the subject.",
       "name": "Character Animation Lab",
       "project": "lab/character-animation-lab.json"
     },
@@ -267,7 +267,7 @@
     },
     {
       "category": "Lab",
-      "description": "Prototype: two copies of one rigged low-poly astronaut, one playing a keyboard on an X-stand and one a five-piece drum kit, each driven by a Mixamo clip retargeted onto the astronaut's own skeleton and played through the glTF skin path. The meshes are built outside the repository by tools/make_astronaut_musicians.py; without them the scene shows only its floor.",
+      "description": "Prototype: two copies of one rigged low-poly astronaut, one playing a keyboard on an X-stand and one a five-piece drum kit, each driven by a Mixamo clip retargeted onto the astronaut's own skeleton and played through the glTF skin path. The meshes are built outside the repository; without them the scene shows only its floor.",
       "name": "Astronaut Musicians - Prototype",
       "project": "musicians/astronaut-musicians.json"
     },
@@ -285,7 +285,7 @@
     },
     {
       "category": "Lab",
-      "description": "The entity layer end to end (ADR-088): a character picks navigable destinations from the same WorldMap the terrain mesh was built from, stops to look at a hovering scout, and walks faster as the track opens up -- because a behaviour's speed is an ordinary parameter and the music can reach it. The scout's four materials answer four different bands.",
+      "description": "The entity layer end to end: a character picks navigable destinations from the same WorldMap the terrain mesh was built from, stops to look at a hovering scout, and walks faster as the track opens up -- because a behaviour's speed is an ordinary parameter and the music can reach it. The scout's four materials answer four different bands.",
       "name": "Wanderer - Behaviour and Navigation",
       "project": "characters/alien-wander.json"
     },
@@ -381,19 +381,19 @@
     },
     {
       "category": "Showcase",
-      "description": "Glowmere Valley 2 directed by three cameras (ADR-245). Hero Free Roam is the Auto-director's camera, unchanged. Valley Wide is an authored establishing shot, keyframed on the ordinary timeline and placed by authored shots. UFO Watch rides the saucer and takes the frame whenever the abduction scenario reaches its beam -- an event claiming the cut, not a special case in the code.",
+      "description": "Glowmere Valley 2 directed by three cameras. Hero Free Roam is the Auto-director's camera, unchanged. Valley Wide is an authored establishing shot, keyframed on the ordinary timeline and placed by authored shots. UFO Watch rides the saucer and takes the frame whenever the abduction scenario reaches its beam -- an event claiming the cut, not a special case in the code.",
       "name": "Glowmere Valley 2 - Multi-Camera",
       "project": "world/glowmere-valley-2-multicam.json"
     },
     {
       "category": "Showcase",
-      "description": "Glowmere Valley 3, a 3:45 music video to \"Rebuild\": 73 locked shots cut to the song, five UFO set pieces and the hero pulses, generated from the multi-camera valley by tools/make_glowmere_valley_3.py. The song is the owner's and is not committed: it plays when assets/audio/rebuild.mp3 is in the checkout (docs/glowmere-valley-3/README.md).",
+      "description": "Glowmere Valley 3, a 3:45 music video to \"Rebuild\": 73 locked shots cut to the song, five UFO set pieces and the hero pulses, generated from the multi-camera valley. The song is not included: it plays when assets/audio/rebuild.mp3 is present.",
       "name": "Glowmere Valley 3",
       "project": "world/glowmere-valley-3.json"
     },
     {
       "category": "Showcase",
-      "description": "Glowmere at night with ADR-230's atmospheric effects: an audio-reactive aurora rising from the horizon, and bioluminescent comets crossing the sky -- one hero, one rainbow, and a three-comet burst, all launched by sequencer events.",
+      "description": "Glowmere at night with atmospheric effects: an audio-reactive aurora rising from the horizon, and bioluminescent comets crossing the sky -- one hero, one rainbow, and a three-comet burst, all launched by sequencer events.",
       "name": "Glowmere Atmospherics",
       "project": "world/glowmere-atmospherics.json"
     },
@@ -417,7 +417,7 @@
     },
     {
       "category": "Showcase",
-      "description": "A sequenced music video (ADR-089): five shots cut to a generated song's own sections, a recurring character who walks a stylised miniature city from dusk to night, a camera that follows and then reveals, sixteen lyric lines, a title, a border, and four small audio-reactive relationships. The whole piece is one seq::Sequence baked onto the ordinary timeline, so the frame at any second is a pure evaluation.",
+      "description": "A sequenced music video: five shots cut to a generated song's own sections, a recurring character who walks a stylised miniature city from dusk to night, a camera that follows and then reveals, sixteen lyric lines, a title, a border, and four small audio-reactive relationships. The whole piece is one seq::Sequence baked onto the ordinary timeline, so the frame at any second is a pure evaluation.",
       "name": "Night Shift",
       "project": "city/night-shift.json"
     },
@@ -549,13 +549,13 @@
     },
     {
       "category": "Lab",
-      "description": "The Sonic Garden POC (ADR-1020): one MIDI phrase through a pad, an FM bell, a distorted bass and noisy percussion. The Sonic Character, the notes' musical context and the interpret source's visual families drive a hero form, organic and crystalline structures, shards, spores and the camera. Variants per sound are in sonic-garden/variants/; the audio comes from tools/make_sonic_material.py.",
+      "description": "The Sonic Garden POC: one MIDI phrase through a pad, an FM bell, a distorted bass and noisy percussion. The Sonic Character, the notes' musical context and the interpret source's visual families drive a hero form, organic and crystalline structures, shards, spores and the camera. Variants per sound are in sonic-garden/variants/.",
       "name": "Sonic Garden",
       "project": "sonic-garden/sonic-garden.json"
     },
     {
       "category": "Showcase",
-      "description": "THE RIFT: a drained abyssal trench alive with bioluminescent life on Trench. The music travels through it as waves of light, the canopy answers late, and the drop ignites the whole canyon. Needs assets/audio/trench.wav; run examples/bioluminescent/build.py first (it writes the 14 MB scene). See docs/prototypes/bioluminescent/.",
+      "description": "THE RIFT: a drained abyssal trench alive with bioluminescent life on Trench. The music travels through it as waves of light, the canopy answers late, and the drop ignites the whole canyon. Needs assets/audio/trench.wav.",
       "name": "THE RIFT (Bioluminescent Environment)",
       "project": "bioluminescent/rift.json",
       "generate": "python3 examples/bioluminescent/build.py --scene-only   (needs numpy and build/release/tools/avgen_world_preview)"
@@ -564,44 +564,44 @@
       "category": "Showcase",
       "name": "Astral Forge - Trench",
       "project": "astral-forge/astral-forge-trench.json",
-      "description": "The Astral Forge as a film on Trench: a god of metal dust assembles from the music, holds a face and collapses on the drop. The offline render of the live Astral Forge (Examples > Live). Needs assets/audio/trench.wav. See docs/prototypes/astral-forge/09-production.md."
+      "description": "The Astral Forge as a film on Trench: a god of metal dust assembles from the music, holds a face and collapses on the drop. The offline render of the live Astral Forge (Examples > Live). Needs assets/audio/trench.wav."
     },
     {
       "category": "Showcase",
       "name": "Digital Mosh - Feline Footwear",
       "project": "digital-mosh/digital-mosh.json",
-      "description": "Digital Mosh as a film on Feline Footwear: a painted dream the music corrupts like a datamosh, then restores. The offline render of Digital Mosh Live. Needs assets/audio/feline-footwear.wav. See docs/prototypes/digital-mosh/."
+      "description": "Digital Mosh as a film on Feline Footwear: a painted dream the music corrupts like a datamosh, then restores. The offline render of Digital Mosh Live. Needs assets/audio/feline-footwear.wav."
     },
     {
       "category": "Showcase",
       "name": "Digital Mosh - Trench",
       "project": "digital-mosh/digital-mosh-trench.json",
-      "description": "Digital Mosh rendered on Trench. Needs assets/audio/trench.wav. See docs/prototypes/digital-mosh/."
+      "description": "Digital Mosh rendered on Trench. Needs assets/audio/trench.wav."
     },
     {
       "category": "Showcase",
       "name": "Chorus Field - Trench God",
       "project": "chorus-field/p8-god-trench.json",
-      "description": "Chorus Field (paused spike, ADR-1180..1182): a curtain of fibers gathers into a silver god's face through eddy fields; the bass forms it, breakdowns dissolve it. On Trench. See docs/prototypes/chorus-field/README.md."
+      "description": "Chorus Field (paused spike): a curtain of fibers gathers into a silver god's face through eddy fields; the bass forms it, breakdowns dissolve it. On Trench."
     },
     {
       "category": "Showcase",
       "name": "Liminal - All You Got",
       "project": "liminal/all-you-got-pass4.json",
-      "description": "The All You Got music video (pass 4, final): one continuous walk through pale, impossible liminal rooms built from SDFs. Its song is the owner's, at assets/audio/all-you-got.wav (gitignored). See docs/prototypes/liminal-space/REPORT.md."
+      "description": "The All You Got music video (pass 4, final): one continuous walk through pale, impossible liminal rooms built from SDFs. Its song is not included: it plays from assets/audio/all-you-got.wav."
     },
     {
       "category": "Showcase",
       "name": "Strange Attractor (demo)",
       "project": "strange-attractor/strange-attractor.json",
-      "description": "Strange Attractor, a music video on Feline Footwear: a flight down a desert canyon at day whose wall tears open into the Moon, then back at dusk past a campfire gathering, through a pyramid on Mars, home along the river at night, down through the riverbed into a deep ocean and out again at dawn. Every world is entered and left through a portal that corrupts the ground into glyphs. Its song, stems and the third-party models and textures are gitignored (assets/audio/feline-footwear.wav, assets/audio/stems/, assets/strange-attractor/); without them it opens with placeholder geometry and no audio. See docs/prototypes/strange-attractor/."
+      "description": "Strange Attractor, a music video on Feline Footwear: a flight down a desert canyon at day whose wall tears open into the Moon, then back at dusk past a campfire gathering, through a pyramid on Mars, home along the river at night, down through the riverbed into a deep ocean and out again at dawn. Every world is entered and left through a portal that corrupts the ground into glyphs. Its song, stems and the third-party models and textures are not included (assets/audio/feline-footwear.wav, assets/audio/stems/, assets/strange-attractor/); without them it opens with placeholder geometry and no audio."
     },
     {
       "category": "Showcase",
       "name": "Biovalley - Macro",
       "project": "biovalley/shots/macro_audio.json",
       "generate": "python3 examples/biovalley/valley.py   (after a build; needs the Blender-built examples/biovalley/meshes/hero and meshes/env: hero_assets/build.py and colorways.py)",
-      "description": "The Bioluminescent Valley macro showcase: a static-camera, audio-reactive forest floor built from the Blender hero-asset library, on Trench. Generated and gitignored. See docs/prototypes/bioluminescent-valley/PAUSED.md."
+      "description": "The Bioluminescent Valley macro showcase: a static-camera, audio-reactive forest floor built from the Blender hero-asset library, on Trench. Generated locally."
     },
     {
       "category": "Showcase",
@@ -613,13 +613,13 @@
       "category": "Showcase",
       "name": "Glowmere Valley 2 - Song",
       "project": "world/glowmere-valley-2-song.json",
-      "description": "Glowmere Valley 2 cut to the song's structure by the auto-director, over Rebuild (assets/audio/rebuild.mp3, the owner's, not committed)."
+      "description": "Glowmere Valley 2 cut to the song's structure by the auto-director, over Rebuild (assets/audio/rebuild.mp3, not included)."
     },
     {
       "category": "Lab",
       "name": "Procedural Space - Showcase",
       "project": "space/showcase.json",
-      "description": "The Procedural Space POC's showcase preset: the five space presets in one evolving piece. See docs/prototypes/procedural-space/REPORT.md."
+      "description": "The Procedural Space POC's showcase preset: the five space presets in one evolving piece."
     },
     {
       "category": "Look development",
@@ -635,49 +635,49 @@
     },
     {
       "category": "Resonator",
-      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 excitation, CC 2 complexity, CC 3 persistence, CC 4 spatial scale, CC 5 terrain, CC 8 light, CC 9 palette, CC 10 lock; pad 36 strike. A night basin whose ground is a resonating plate: the music excites one designed bank of standing waves, and its nodal lines stand as ridges between sunken antinodes, carving rings, petals and cells that wander and re-form with the music. Ten artist palettes take turns at phrase boundaries (or on a big change in the music when there is no tempo), blended in OKLab; CC 9 picks one, CC 10 holds it. The ground's figure is drawn by one resonance field (ADR-1400, ADR-1403 to 1409); the scene carries no track of its own. See docs/prototypes/cymatic-world/.",
+      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 excitation, CC 2 complexity, CC 3 persistence, CC 4 spatial scale, CC 5 terrain, CC 8 light, CC 9 palette, CC 10 lock; pad 36 strike. A night basin whose ground is a resonating plate: the music excites one designed bank of standing waves, and its nodal lines stand as ridges between sunken antinodes, carving rings, petals and cells that wander and re-form with the music. Ten artist palettes take turns at phrase boundaries (or on a big change in the music when there is no tempo), blended in OKLab; CC 9 picks one, CC 10 holds it. The ground's figure is drawn by one resonance field; the scene carries no track of its own.",
       "live": true,
       "name": "Cymatic World",
       "project": "cymatic-world/cymatic-world.json"
     },
     {
       "category": "Resonator",
-      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 resonance, CC 2 fold depth, CC 3 wave travel, CC 4 surface detail, CC 5 iridescence, CC 6 light response, CC 7 color drift, CC 8 motion scale, CC 9 palette, CC 10 palette lock. One immense sheet of iridescent silk, gathered at invisible anchors and spreading broad between them, hangs in a dark void; the music excites it as a resonator: bass bows the sheet, mids crease it, highs run light along its folds, and onsets send wavefronts across it. See docs/prototypes/resonant-silk/02-report.md.",
+      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 resonance, CC 2 fold depth, CC 3 wave travel, CC 4 surface detail, CC 5 iridescence, CC 6 light response, CC 7 color drift, CC 8 motion scale, CC 9 palette, CC 10 palette lock. One immense sheet of iridescent silk, gathered at invisible anchors and spreading broad between them, hangs in a dark void; the music excites it as a resonator: bass bows the sheet, mids crease it, highs run light along its folds, and onsets send wavefronts across it.",
       "live": true,
       "name": "Resonant Silk",
       "project": "resonant-silk/resonant-silk.json"
     },
     {
       "category": "Resonator",
-      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 resonance, CC 2 field scale, CC 3 contour density, CC 4 interference, CC 5 surface relief, CC 6 detail, CC 7 spectral colour, CC 8 light response, CC 9 palette, CC 10 palette lock, CC 11 motion scale. A vast indigo-violet sculpture of nested curved sheets -- the level sets of one standing interference field -- that the music bends, folds and lights: red spectral energy gathers where its modes reinforce. See docs/prototypes/waveform-dimension/.",
+      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 resonance, CC 2 field scale, CC 3 contour density, CC 4 interference, CC 5 surface relief, CC 6 detail, CC 7 spectral colour, CC 8 light response, CC 9 palette, CC 10 palette lock, CC 11 motion scale. A vast indigo-violet sculpture of nested curved sheets -- the level sets of one standing interference field -- that the music bends, folds and lights: red spectral energy gathers where its modes reinforce.",
       "live": true,
       "name": "Waveform Dimension",
       "project": "waveform-dimension/waveform-dimension.json"
     },
     {
       "category": "Experiments",
-      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 coupling, CC 2 complexity, CC 3 motion intensity, CC 4 audio influence, CC 5 persistence, CC 6 visual mode, MIDI notes 36-38 hold pacemakers.. An amphitheatre whose floor is a living membrane of coupled oscillators: a few pacemakers send concentric waves across it, the waves meet in cusps and annihilate, and wherever neighbours disagree the surface lights. An R&D experiment: see docs/prototypes/generative-rd/A-oscillators.md.",
+      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 coupling, CC 2 complexity, CC 3 motion intensity, CC 4 audio influence, CC 5 persistence, CC 6 visual mode, MIDI notes 36-38 hold pacemakers.. An amphitheatre whose floor is a living membrane of coupled oscillators: a few pacemakers send concentric waves across it, the waves meet in cusps and annihilate, and wherever neighbours disagree the surface lights. An R&D experiment.",
       "live": true,
       "name": "Phase Membrane",
       "project": "experiments/osc-membrane/osc-membrane.json"
     },
     {
       "category": "Experiments",
-      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 coupling, CC 2 complexity, CC 3 motion intensity, CC 4 audio influence, CC 5 persistence, CC 6 visual mode. A kinetic wall of nearly ten thousand metal flaps, each turned by its own oscillator: when they fall into step the whole wall turns and flashes as one; as the coupling loosens it breaks into islands that turn against each other, and travelling waves sweep bands of light across it. An R&D experiment: see docs/prototypes/generative-rd/A-oscillators.md.",
+      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 coupling, CC 2 complexity, CC 3 motion intensity, CC 4 audio influence, CC 5 persistence, CC 6 visual mode. A kinetic wall of nearly ten thousand metal flaps, each turned by its own oscillator: when they fall into step the whole wall turns and flashes as one; as the coupling loosens it breaks into islands that turn against each other, and travelling waves sweep bands of light across it. An R&D experiment.",
       "live": true,
       "name": "Phase Wall",
       "project": "experiments/osc-flaps/osc-flaps.json"
     },
     {
       "category": "Experiments",
-      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 pattern mode, CC 2 growth, CC 3 relief, CC 4 audio influence, CC 5 erase, CC 6 boundary light, MIDI notes 36-39 hold seeds.. A vast mineral plain whose surface is grown, not carved: a reaction-diffusion pattern raises ridges and cells out of the stone, and the frontier between two pattern families wanders across it, rewriting the relief as it passes. An R&D experiment: see docs/prototypes/generative-rd/C-reaction-diffusion.md.",
+      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 pattern mode, CC 2 growth, CC 3 relief, CC 4 audio influence, CC 5 erase, CC 6 boundary light, MIDI notes 36-39 hold seeds.. A vast mineral plain whose surface is grown, not carved: a reaction-diffusion pattern raises ridges and cells out of the stone, and the frontier between two pattern families wanders across it, rewriting the relief as it passes. An R&D experiment.",
       "live": true,
       "name": "RD Relief",
       "project": "experiments/rd-relief/rd-relief.json"
     },
     {
       "category": "Experiments",
-      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 pattern mode, CC 2 growth, CC 3 relief, CC 4 audio influence, CC 5 erase, CC 6 boundary light, MIDI notes 36-39 hold seeds.. A single closed form, a seed-pod or a planet, whose skin is grown by a reaction-diffusion volume: cells on one cap, worms over the rest, and a frontier that creeps between them. An R&D experiment: see docs/prototypes/generative-rd/C-reaction-diffusion.md.",
+      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 pattern mode, CC 2 growth, CC 3 relief, CC 4 audio influence, CC 5 erase, CC 6 boundary light, MIDI notes 36-39 hold seeds.. A single closed form, a seed-pod or a planet, whose skin is grown by a reaction-diffusion volume: cells on one cap, worms over the rest, and a frontier that creeps between them. An R&D experiment.",
       "live": true,
       "name": "RD Bloom",
       "project": "experiments/rd-bloom/rd-bloom.json",
@@ -685,14 +685,14 @@
     },
     {
       "category": "Generative",
-      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 pattern, CC 2 seeding, CC 3 pin height, CC 4 audio influence, CC 5 erase, CC 6 light, CC 7 waves, CC 8 impact, CC 9 palette, CC 10 palette lock, CC 11 shimmer, notes 36-38 hold seeds. A living, illuminated topographic interference field: a bowl of pins in the dark, a reaction-diffusion labyrinth growing over it, its edges drawn as contours of light (a fine hot core, a softer halo, dark channels between). A broad swell heaves the field, crossing the bass history's rings; it bunches and opens the contours and runs beads of light along them on the hats; the bass history rolls out from the heart as a lift and a pool of light; every kick sends a ring of impact across it that swells the contours, carries a band of light and turns the labyrinth toward spots; a busy mix lights it up, a breakdown lets it settle. See docs/prototypes/generative-rd/C-scene-plan.md and docs/prototypes/generative-pass/.",
+      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 pattern, CC 2 seeding, CC 3 pin height, CC 4 audio influence, CC 5 erase, CC 6 light, CC 7 waves, CC 8 impact, CC 9 palette, CC 10 palette lock, CC 11 shimmer, notes 36-38 hold seeds. A living, illuminated topographic interference field: a bowl of pins in the dark, a reaction-diffusion labyrinth growing over it, its edges drawn as contours of light (a fine hot core, a softer halo, dark channels between). A broad swell heaves the field, crossing the bass history's rings; it bunches and opens the contours and runs beads of light along them on the hats; the bass history rolls out from the heart as a lift and a pool of light; every kick sends a ring of impact across it that swells the contours, carries a band of light and turns the labyrinth toward spots; a busy mix lights it up, a breakdown lets it settle.",
       "live": true,
       "name": "RD Pins",
       "project": "rd-pins/rd-pins.json"
     },
     {
       "category": "Experiments",
-      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 flow type, CC 2 flow strength, CC 3 spatial scale, CC 4 audio influence, CC 5 persistence, CC 6 turbulence, MIDI notes 36-38 spin up the eddies.. A meandering river seen from inside its channel: sixty thousand strands rooted in the bed are combed by one designed current, part round three boulders and swirl in the eddies the boulders shed, while warm motes ride the same current above them. An R&D experiment: see docs/prototypes/generative-rd/B-flow.md.",
+      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 flow type, CC 2 flow strength, CC 3 spatial scale, CC 4 audio influence, CC 5 persistence, CC 6 turbulence, MIDI notes 36-38 spin up the eddies.. A meandering river seen from inside its channel: sixty thousand strands rooted in the bed are combed by one designed current, part round three boulders and swirl in the eddies the boulders shed, while warm motes ride the same current above them. An R&D experiment.",
       "live": true,
       "name": "Current Meadow",
       "project": "experiments/flow-meadow/flow-meadow.json",
@@ -700,7 +700,7 @@
     },
     {
       "category": "Experiments",
-      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 flow type, CC 2 flow strength, CC 3 spatial scale, CC 4 audio influence, CC 5 persistence, CC 6 turbulence, MIDI notes 36-38 spin up the eddies.. A meandering river seen from inside its channel: sixty thousand strands rooted in the bed are combed by one designed current, part round three boulders and swirl in the eddies the boulders shed, while warm motes ride the same current above them. An R&D experiment: see docs/prototypes/generative-rd/B-flow.md.",
+      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 flow type, CC 2 flow strength, CC 3 spatial scale, CC 4 audio influence, CC 5 persistence, CC 6 turbulence, MIDI notes 36-38 spin up the eddies.. A meandering river seen from inside its channel: sixty thousand strands rooted in the bed are combed by one designed current, part round three boulders and swirl in the eddies the boulders shed, while warm motes ride the same current above them. An R&D experiment.",
       "live": true,
       "name": "Current Meadow, Storm",
       "project": "experiments/flow-storm/flow-storm.json",
@@ -708,7 +708,7 @@
     },
     {
       "category": "Experiments",
-      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 flow type, CC 2 flow strength, CC 3 spatial scale, CC 4 audio influence, CC 5 persistence, CC 6 turbulence, MIDI notes 36-38 spin up the eddies.. A river drawn only by its current: rakes of long lines follow one designed flow downstream, bunch where it narrows, part round three boulders and curl in their wakes, while pulses of light travel along them with the water. An R&D experiment: see docs/prototypes/generative-rd/B-flow.md.",
+      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 flow type, CC 2 flow strength, CC 3 spatial scale, CC 4 audio influence, CC 5 persistence, CC 6 turbulence, MIDI notes 36-38 spin up the eddies.. A river drawn only by its current: rakes of long lines follow one designed flow downstream, bunch where it narrows, part round three boulders and curl in their wakes, while pulses of light travel along them with the water. An R&D experiment.",
       "live": true,
       "name": "Current Lines",
       "project": "experiments/flow-streams/flow-streams.json",
@@ -716,7 +716,7 @@
     },
     {
       "category": "Experiments",
-      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 pattern mode, CC 2 growth, CC 3 relief, CC 4 audio influence, CC 5 erase, CC 6 boundary light, MIDI notes 36-39 hold seeds.. A dark floor of forty thousand pins; the pattern lifts them and lights only those on its boundary, so contour lines of a living maze hang in the air and wander as the pattern grows. An R&D experiment: see docs/prototypes/generative-rd/C-reaction-diffusion.md.",
+      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 pattern mode, CC 2 growth, CC 3 relief, CC 4 audio influence, CC 5 erase, CC 6 boundary light, MIDI notes 36-39 hold seeds.. A dark floor of forty thousand pins; the pattern lifts them and lights only those on its boundary, so contour lines of a living maze hang in the air and wander as the pattern grows. An R&D experiment.",
       "live": true,
       "name": "RD Pins (R&D)",
       "project": "experiments/rd-pins/rd-pins.json",
@@ -724,14 +724,14 @@
     },
     {
       "category": "Generative",
-      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 coupling, CC 2 complexity, CC 3 motion, CC 4 audio influence, CC 5 lag, CC 6 light, CC 7 swell, CC 8 impact, CC 9 palette, CC 10 palette lock, CC 11 shimmer, note 36 holds a pacemaker. An immense membrane of luminous vertical blades round the inside of a sphere: about eighteen thousand blades, each swung by its own oscillator, falling into step and breaking apart round the viewer, the music travelling through the surface as rings, swells and streaks of light. The bass history rolls out across the membrane as rings, the held sound swells it and pulls the blades toward unison, kicks push a ring through it and launch a phase front round the sphere, the snare a quicker one, hats run streaks up the blades; six palettes take turns at phrase boundaries (or on a big change in the music when there is no tempo). See docs/prototypes/phase-wall/ and docs/prototypes/generative-pass/.",
+      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 coupling, CC 2 complexity, CC 3 motion, CC 4 audio influence, CC 5 lag, CC 6 light, CC 7 swell, CC 8 impact, CC 9 palette, CC 10 palette lock, CC 11 shimmer, note 36 holds a pacemaker. An immense membrane of luminous vertical blades round the inside of a sphere: about eighteen thousand blades, each swung by its own oscillator, falling into step and breaking apart round the viewer, the music travelling through the surface as rings, swells and streaks of light. The bass history rolls out across the membrane as rings, the held sound swells it and pulls the blades toward unison, kicks push a ring through it and launch a phase front round the sphere, the snare a quicker one, hats run streaks up the blades; six palettes take turns at phrase boundaries (or on a big change in the music when there is no tempo).",
       "live": true,
       "name": "Phase Hall",
       "project": "experiments/phase-wall/phase-wall.json"
     },
     {
       "category": "Worlds",
-      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 rainbow glow, CC 2 lens (fisheye to rectilinear), CC 5 haze, CC 6 light, CC 7 colour, CC 9 look (Bright Noon, Golden Hour, After the Storm, Lavender Dusk, Prism, Candy, Electric, Spring), CC 10 look lock (unlocked, the look moves on at phrase boundaries or a big change in the music). The Rainbow Knot: a painterly meadow world knotted through an all-round sky. A fisheye ride flies low and fast over hills, flower fields and groves on a 5.7 km twisting band of land; gravity turns with the land, the ride swings over the rims onto the band's other face, and it slows under rainbow arches above a sea of clouds. The world plays the music, mostly in colour and light: the synth lights the rainbows (bands of light flowing along them), the clouds, the sky and a shimmer across the flower fields; the bass deepens the meadow's colour; each kick pops the grass round you, the hats glint in it and the claps brighten the arches; and at the drop a world scan races out and turns the land, the stones and the trees to rainbow for a few seconds. The ride glides fast and low over the land and swings round its rims. It follows drum, bass and synth stems when a multichannel input maps channels to them (Live panel, Inputs), and the main mix otherwise. Rainbow World (offline), under Offline > Worlds, is the same world at full quality for renders. Run examples/rainbow-world/build.py first (Blender 5.x; it writes the scene). See docs/prototypes/rainbow-world/.",
+      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 rainbow glow, CC 2 lens (fisheye to rectilinear), CC 5 haze, CC 6 light, CC 7 colour, CC 9 look (Bright Noon, Golden Hour, After the Storm, Lavender Dusk, Prism, Candy, Electric, Spring), CC 10 look lock (unlocked, the look moves on at phrase boundaries or a big change in the music). The Rainbow Knot: a painterly meadow world knotted through an all-round sky. A fisheye ride flies low and fast over hills, flower fields and groves on a 5.7 km twisting band of land; gravity turns with the land, the ride swings over the rims onto the band's other face, and it slows under rainbow arches above a sea of clouds. The world plays the music, mostly in colour and light: the synth lights the rainbows (bands of light flowing along them), the clouds, the sky and a shimmer across the flower fields; the bass deepens the meadow's colour; each kick pops the grass round you, the hats glint in it and the claps brighten the arches; and at the drop a world scan races out and turns the land, the stones and the trees to rainbow for a few seconds. The ride glides fast and low over the land and swings round its rims. It follows drum, bass and synth stems when a multichannel input maps channels to them (Live panel, Inputs), and the main mix otherwise. Rainbow World (offline), under Offline > Worlds, is the same world at full quality for renders.",
       "live": true,
       "name": "Rainbow World",
       "project": "rainbow-world/rainbow-world.json",
@@ -739,14 +739,14 @@
     },
     {
       "category": "Worlds",
-      "description": "Rainbow World at full quality, for renders: the Rainbow Knot's painterly meadow world knotted through an all-round sky, a fisheye ride low and fast over its hills, flower fields and groves, round its rims and under rainbow arches. It plays whatever it is given -- the Feline Footwear mix here -- with the live version's reactivity: the synth lights the rainbows, clouds and sky, the bass deepens the colour and makes the clouds breathe, the drums pop the grass and brighten the arches, and on a big synth swell a world scan turns the land to rainbow while the trees twirl and burst like fireworks. A project can name drum, bass and synth stems to follow them. Song-agnostic: no timing is baked for any track; a song's own video bakes its scans, camera and looks over this one (a `distort` macro warps the world, for an ending). Run examples/rainbow-world/build.py first (Blender 5.x; it writes both scenes). See docs/prototypes/rainbow-world/.",
+      "description": "Rainbow World at full quality, for renders: the Rainbow Knot's painterly meadow world knotted through an all-round sky, a fisheye ride low and fast over its hills, flower fields and groves, round its rims and under rainbow arches. It plays whatever it is given -- the Feline Footwear mix here -- with the live version's reactivity: the synth lights the rainbows, clouds and sky, the bass deepens the colour and makes the clouds breathe, the drums pop the grass and brighten the arches, and on a big synth swell a world scan turns the land to rainbow while the trees twirl and burst like fireworks. A project can name drum, bass and synth stems to follow them. Song-agnostic: no timing is baked for any track; a song's own video bakes its scans, camera and looks over this one (a `distort` macro warps the world, for an ending).",
       "name": "Rainbow World (offline)",
       "project": "rainbow-world/rainbow-world-offline.json",
       "generate": "python3 examples/rainbow-world/build.py   (needs Blender 5.x and the six CC0 Poly Haven rocks in assets/terrain/rocks: tools/fetch_polyhaven.py)"
     },
     {
       "category": "Worlds",
-      "description": "Play live audio (any mix). Musical Geography: a world of square tiles -- a coast, a bay, rolling hills, rivers and ponds, all built from thin slabs -- that a drone flies low over, round and round, through day, sunset and night and back to day. The land itself plays the music: the low end swells the ground in slow rolling waves, each hit sends a ring rippling out across the tiles ahead, the overall loudness makes the land breathe and lights the tile edges, the paths and the pads, and the phrase moves the glowing contour lines. Green aliens walk the tiles and get thrown into the air when a crest passes under them; chrome beach balls bounce off the waves and flash the tile edges where they land. The camera looks where it flies (and once, straight down). Musical Geography (offline), under Offline > Worlds, is the same world on Feline Footwear for renders. Run examples/musical-geography/build.py --release first (it writes the scenes). See docs/prototypes/musical-geography/.",
+      "description": "Play live audio (any mix). Musical Geography: a world of square tiles -- a coast, a bay, rolling hills, rivers and ponds, all built from thin slabs -- that a drone flies low over, round and round, through day, sunset and night and back to day. The land itself plays the music: the low end swells the ground in slow rolling waves, each hit sends a ring rippling out across the tiles ahead, the overall loudness makes the land breathe and lights the tile edges, the paths and the pads, and the phrase moves the glowing contour lines. Green aliens walk the tiles and get thrown into the air when a crest passes under them; chrome beach balls bounce off the waves and flash the tile edges where they land. The camera looks where it flies (and once, straight down). Musical Geography (offline), under Offline > Worlds, is the same world on Feline Footwear for renders.",
       "live": true,
       "name": "Musical Geography",
       "project": "musical-geography/musical-geography-live.json",
@@ -754,14 +754,14 @@
     },
     {
       "category": "Worlds",
-      "description": "Musical Geography at full quality, for renders, on Feline Footwear: the tile world's coast, bay, hills and rivers flown once through the song, day turning to sunset at the sweep and night at the climb, ending in the dark. The song's bass swells the ground, its hits ripple rings across the tiles, its loudness makes the land breathe and lights the tile edges, and the drum stem keeps the beat; aliens are thrown up by the crests and beach balls bounce and flash where they land. Musical Geography, under Live > Worlds, is the same world on live input, looping. Run examples/musical-geography/build.py --release first (it writes the scenes). See docs/prototypes/musical-geography/.",
+      "description": "Musical Geography at full quality, for renders, on Feline Footwear: the tile world's coast, bay, hills and rivers flown once through the song, day turning to sunset at the sweep and night at the climb, ending in the dark. The song's bass swells the ground, its hits ripple rings across the tiles, its loudness makes the land breathe and lights the tile edges, and the drum stem keeps the beat; aliens are thrown up by the crests and beach balls bounce and flash where they land. Musical Geography, under Live > Worlds, is the same world on live input, looping.",
       "name": "Musical Geography (offline)",
       "project": "musical-geography/musical-geography.json",
       "generate": "python3 examples/musical-geography/build.py --release   (writes both scenes into examples/musical-geography/scene/; needs the six Glowmere aliens in assets/aliens -- commercial, not in the repository, see assets/aliens/ATTRIBUTION.md -- and, for the offline project, assets/audio/feline-footwear.wav and its three stems in assets/audio/stems)"
     },
     {
       "category": "Worlds",
-      "description": "Neon Dreams: a 70-second flight through a neon harbour town floating on a sea of cloud at night, on Sabertooth (83 bpm). From a fade-in over the Lowlight Mooring the lens runs down the Quay past shopfronts, stalls and a crowd of aliens going about their evening, slows over the plaza where an astronaut band plays to a crowd, climbs into the Veil, a passage of lit cloud, and comes out over the open sea, then dives into a cloud vortex toward its glowing eye and fades to black on the last note. The song plays the town through its stems: the kick rings out over the islands, the tone block blinks the roundels, the toms light the Veil, each crash bursts a firework high over the cloud, and from the Quay to the stage a shockwave rolls out of the band's speakers through the crowd and the air. Built for offline renders (Cloud Environment v2 at full quality). Run examples/neon-dreams/build.py first (it writes the scene). See the docstring of examples/neon-dreams/build.py and ADR-2100..2130.",
+      "description": "Neon Dreams: a 70-second flight through a neon harbour town floating on a sea of cloud at night, on Sabertooth (83 bpm). From a fade-in over the Lowlight Mooring the lens runs down the Quay past shopfronts, stalls and a crowd of aliens going about their evening, slows over the plaza where an astronaut band plays to a crowd, climbs into the Veil, a passage of lit cloud, and comes out over the open sea, then dives into a cloud vortex toward its glowing eye and fades to black on the last note. The song plays the town through its stems: the kick rings out over the islands, the tone block blinks the roundels, the toms light the Veil, each crash bursts a firework high over the cloud, and from the Quay to the stage a shockwave rolls out of the band's speakers through the crowd and the air. Built for offline renders (Cloud Environment v2 at full quality).",
       "name": "Neon Dreams",
       "project": "neon-dreams/scene/neon-dreams.json",
       "generate": "python3 examples/neon-dreams/build.py [--audio DIR]   (writes examples/neon-dreams/scene/neon-dreams.json and its scene; needs the six Glowmere aliens in assets/aliens with their -nd clip sets -- commercial, not in the repository, see assets/aliens/ATTRIBUTION.md --, the astronaut band in assets/musicians, the island rocks in examples/neon-dreams/meshes/_thirdparty/isles (blender/nd_isles.py), and the Sabertooth mix and its nine stems in DIR, by default assets/audio/stems/sabertooth; the build lists anything missing and stops if the cast is not the -nd sets. --project DIR writes the film as a project outside the repository, keeping its authored edits on a rebuild)"
@@ -769,7 +769,7 @@
     {
       "category": "Diagnostics",
       "name": "Audio Response Lab",
-      "description": "An engineering instrument, not a show: a fixed board of meters, lamps, a beat dial and probes, each a route from a real production signal (response.*, audio.*Level, beat.*, stem.<key>.* for sources keyed drums/bass/synth/pad, control.labCC1 on MIDI CC 1). Play live audio (and optionally map input sources with those keys) to see what the analysis publishes, when, and where. A red lamp under a source means it is not configured or not sending. Fixtures and the measured report: tools/audio_lab, docs/prototypes/audio-response-lab.",
+      "description": "An engineering instrument, not a show: a fixed board of meters, lamps, a beat dial and probes, each a route from a real production signal (response.*, audio.*Level, beat.*, stem.<key>.* for sources keyed drums/bass/synth/pad, control.labCC1 on MIDI CC 1). Play live audio (and optionally map input sources with those keys) to see what the analysis publishes, when, and where. A red lamp under a source means it is not configured or not sending.",
       "live": true,
       "diagnostic": true,
       "project": "audio-response-lab/audio-response-lab.json"

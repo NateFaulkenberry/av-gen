@@ -5,7 +5,7 @@ namespace avgen::ui::edit {
 GoToPlan planGoTo(const EditorTarget& t) {
     GoToPlan plan;
     if (!t.known) {
-        plan.note = "This one is not edited in Edit yet. Open Advanced to fix it.";
+        plan.note = "This cannot be edited in Edit. Open Advanced to change it.";
         return plan;
     }
     if (t.workspace != Workspace::Edit) {
@@ -49,7 +49,7 @@ GoToPlan planGoTo(const EditorTarget& t) {
         plan.kind = GoToPlan::Kind::ShowTab;
         plan.tab = t.section;
         break;
-    default: plan.note = t.say.empty() ? "This one is not edited in Edit yet." : t.say; break;
+    default: plan.note = t.say.empty() ? "This cannot be edited in Edit." : t.say; break;
     }
     return plan;
 }

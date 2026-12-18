@@ -66,8 +66,8 @@ ImVec2 toIm(const glm::vec2& v) {
 void GraphEditor::draw(graph::Graph* graph) {
     if (graph == nullptr) {
         ImGui::TextDisabled("No graph in this scene.");
-        ImGui::TextWrapped("A scene file gains one with a \"graph\" key naming a .graph.json file, "
-                           "or load one from the Assets window.");
+        ImGui::TextWrapped("Add a \"graph\" key naming a .graph.json file to the scene file, or load one from the "
+                           "Assets window.");
         return;
     }
     if (!lastError_.empty()) {

@@ -93,7 +93,7 @@ Gate AvailabilityCache::gateByName(std::string_view name) const {
         }
     }
     if (!supported_.contains(name)) {
-        return Gate{GateState::Hidden, "not in this build", {}};
+        return Gate{GateState::Hidden, "not available", {}};
     }
     // Registered but not in the generated header: the header is stale (the drift test fails). The engine's answers
     // still apply.

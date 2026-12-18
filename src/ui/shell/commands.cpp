@@ -285,7 +285,7 @@ session::Gate CommandRegistry::gateOf(const Command& command, const GateContext&
         }
     }
     if (!command.run) {
-        gates.push_back(session::Gate{session::GateState::Disabled, "Not available in this build", {}});
+        gates.push_back(session::Gate{session::GateState::Disabled, "Not available", {}});
     }
     if (command.gate) {
         gates.push_back(command.gate());

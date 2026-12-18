@@ -293,7 +293,7 @@ Result<std::unique_ptr<api::GpuRenderJob>> GpuRenderBackend::create(const api::R
             return std::unexpected(ok.error());
         }
         if (p.denoise && !pathtrace::denoiseAvailable()) {
-            return fail("hybrid: denoising was asked for and this build has no denoiser (ADR-353)");
+            return fail("hybrid: denoising was asked for and this build has no denoiser");
         }
         auto trace = hybridTraceSettings(p, s.width, s.height);
         if (!trace) {

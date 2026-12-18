@@ -303,7 +303,7 @@ void ModulationTab::drawRow(const edit::RouteRow& row) {
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
             if (!row.removable()) {
-                ImGui::SetTooltip("This route belongs to a %s, which would make it again. Change that instead.", row.owner.c_str());
+                ImGui::SetTooltip("This route is made by a %s. Change that instead.", row.owner.c_str());
             } else if (!canEdit) {
                 kit::gateTooltip(ed);
             } else {
@@ -346,7 +346,7 @@ void ModulationTab::drawRow(const edit::RouteRow& row) {
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && !canRemove) {
             if (!row.removable()) {
-                ImGui::SetTooltip("This route belongs to a %s, which would make it again. Change that instead.", row.owner.c_str());
+                ImGui::SetTooltip("This route is made by a %s. Change that instead.", row.owner.c_str());
             } else {
                 kit::gateTooltip(rm);
             }

@@ -531,11 +531,8 @@ void SequencePanel::drawStripControls(app::Engine& engine) {
         }
     }
     if (ImGui::IsItemHovered()) {
-        tooltip("Keep the playhead on screen while it plays, and zoom about it rather\n"
-                          "than about the left edge.\n\n"
-                          "The view pages when the playhead reaches the right-hand edge rather than\n"
-                          "scrolling every frame -- a strip that slides continuously under a still\n"
-                          "pointer is much harder to read than one that jumps once a screen.");
+        tooltip("Keep the playhead on screen while it plays, and zoom about it rather than about the left edge.\n\n"
+                "The view pages when the playhead reaches the right-hand edge instead of scrolling every frame.");
     }
 
 }
@@ -706,10 +703,9 @@ void SequencePanel::drawImportPopup(app::Engine& engine) {
         if (performerRows == 0) {
             tooltip(
                 "Makes characters move, pose and react on section boundaries.\n\n"
-                "This project has no performer rules yet, so there is nothing to generate. Rules\n"
-                "say what a kind of section should make happen -- \"on a Drop, the alien reacts\"\n"
-                "-- and live in the project's `sectionPerformance`.\n\n"
-                "Song Mode does not use these. Analyze above is all the Auto-director needs.");
+                "This project has no performer rules yet, so there is nothing to generate. Rules say what a kind of "
+                "section should make happen (\"on a Drop, the alien reacts\") and live in the project's "
+                "`sectionPerformance`.\n\nSong Mode does not use these.");
         } else {
             tooltip("Makes characters move, pose and react on section boundaries, using\n"
                               "this project's %zu rule(s). Sections whose kind the rules do not\n"
@@ -723,7 +719,7 @@ void SequencePanel::drawImportPopup(app::Engine& engine) {
         if (onOpenAudio) {
             onOpenAudio();
         } else {
-            status_ = "no file dialog available in this build";
+            status_ = "no file dialog available";
         }
         ImGui::CloseCurrentPopup();
     }
@@ -3777,9 +3773,8 @@ void SequencePanel::drawBehaviorInspector(app::Engine& engine, seq::Shot& shot) 
             }
             if (ImGui::IsItemHovered()) {
                 tooltip("Stand where the performer WAS, this long ago.\n"
-                                  "A time lag, not a spring -- so scrubbing to a frame and playing\n"
-                                  "to it give the same camera. It trails and catches up; it does\n"
-                                  "not overshoot and settle.");
+                        "A time lag, not a spring, so scrubbing to a frame and playing to it give the same camera. It "
+                        "trails and catches up; it does not overshoot.");
             }
         }
         break;
@@ -3849,9 +3844,8 @@ void SequencePanel::drawBehaviorInspector(app::Engine& engine, seq::Shot& shot) 
     }
     if (ImGui::IsItemHovered()) {
         tooltip("Keep the camera at least this far above the ground.\n"
-                          "0 leaves it alone. Applied at bake, where the whole path is known, so a\n"
-                          "chase that would cross a hill is lifted over it before anything renders.\n"
-                          "The ground only -- not trunks or rocks.");
+                "0 leaves it alone. Applied when the sequence is baked, so a chase that would cross a hill is lifted "
+                "over it. Ground only, not trunks or rocks.");
     }
     if (ImGui::DragInt("samples", &shot.camera.samples, 1.0f, 2, 256)) {
         touch();
@@ -4007,9 +4001,8 @@ void SequencePanel::drawShotInspector(app::Engine& engine, seq::Shot& shot) {
             if (ImGui::IsItemHovered()) {
                 tooltip(
                     "How far the camera swings around the subject over the shot.\n"
-                    "0 holds the viewpoint still -- the aim can still follow a performer.\n"
-                    "The eye moves at a constant distance and height, so a small drift is\n"
-                    "read as parallax rather than as a move.");
+                    "0 holds the viewpoint still; the aim can still follow a performer.\n"
+                    "The eye moves at a constant distance and height.");
             }
         }
         if (ImGui::DragInt("samples", &shot.camera.samples, 1.0f, 2, 256)) {
@@ -4522,11 +4515,9 @@ void SequencePanel::drawAudioClips(app::Engine& engine) {
                             embedded.metadataFormat.c_str(), embedded.metadataKey.c_str());
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip(
-                "Read from the file's own metadata at import -- not estimated from the audio,\n"
-                "and never guessed from the filename.\n\n"
-                "It gives seconds per beat (%.4f s). It does not give beat phase, the downbeat,\n"
-                "bars, a time signature, swing or any tempo change: those come from analysis.\n\n"
-                "%s",
+                "Read from the file's own metadata at import, not estimated from the audio or guessed from the "
+                "filename.\n\nIt gives seconds per beat (%.4f s). Beat phase, downbeat, bars, time signature, swing "
+                "and tempo changes come from analysis.\n\n%s",
                 embedded.secondsPerBeat(),
                 embedded.integerSemantics
                     ? "This format stores BPM as an integer; a fractional value written into it is kept as written."
@@ -4537,9 +4528,8 @@ void SequencePanel::drawAudioClips(app::Engine& engine) {
         // facts, and only one of them is true.
         ImGui::TextDisabled("No embedded tempo in the imported audio.");
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("The container carries no BPM field. WAV, AIFF, FLAC and MP3 are read\n"
-                              "for one; MP4/M4A and Ogg/Opus are not, because this build cannot\n"
-                              "decode them either (ADR-394).");
+            ImGui::SetTooltip("The container carries no BPM field. WAV, AIFF, FLAC and MP3 are read for one; MP4/M4A "
+                              "and Ogg/Opus cannot be decoded.");
         }
     }
     ImGui::Separator();
@@ -4635,10 +4625,9 @@ void SequencePanel::drawStems(app::Engine& engine) {
     ImGui::Spacing();
     ImGui::SeparatorText("Stems (analysis only)");
     if (ImGui::IsItemHovered()) {
-        tooltip("Files analysed beside the mix -- a drum stem, a bass stem -- and published as stem.<key>.* for "
-                "routes: level, rms, peak, onset, the five bands, brightness, width and the onset's register. "
-                "Never played and never mixed: the clips above are what you hear. Line them up with the offset; "
-                "nothing is guessed.");
+        tooltip("Files analysed beside the mix, such as a drum stem or a bass stem, and published as stem.<key>.* for "
+                "routes: level, rms, peak, onset, the five bands, brightness, width and the onset's register. Stems "
+                "are never played or mixed; the clips above are what you hear. Line them up with the offset.");
     }
     const auto& stems = engine.stems();
     ImGui::SetNextItemWidth(-200.0f);
@@ -4716,9 +4705,9 @@ void SequencePanel::drawStems(app::Engine& engine) {
             ImGui::SetNextItemWidth(110.0f);
             ImGui::InputText("key", stemKeyEdit_, sizeof(stemKeyEdit_));
             if (ImGui::IsItemHovered()) {
-                tooltip("The signal names: stem.<key>.level, stem.<key>.onset, ... Renaming the label keeps it; "
-                        "changing the key moves every route on this stem to the new names. Lower case, digits "
-                        "and _ only.");
+                tooltip("The signal names: stem.<key>.level, stem.<key>.onset, ... Renaming the label keeps them; "
+                        "changing the key moves every route on this stem to the new names. Lower case, digits and _ "
+                        "only.");
             }
             if (ImGui::IsItemDeactivatedAfterEdit() && std::string(stemKeyEdit_) != edit.key) {
                 edit.key = stemKeyEdit_;
@@ -4729,7 +4718,7 @@ void SequencePanel::drawStems(app::Engine& engine) {
             ImGui::DragFloat("offset", &offset, 0.001f, -3600.0f, 3600.0f, "%.3f s");
             if (ImGui::IsItemHovered()) {
                 tooltip("Where the stem's first sample sits on the timeline. Positive: it starts later. Set it from "
-                        "the session the stems were bounced from; it is never guessed from the audio.");
+                        "the session the stems were bounced from; it is not detected.");
             }
             if (ImGui::IsItemDeactivatedAfterEdit()) {
                 edit.offsetSeconds = static_cast<double>(offset);
@@ -4741,7 +4730,7 @@ void SequencePanel::drawStems(app::Engine& engine) {
             if (ImGui::IsItemHovered()) {
                 tooltip("What the stem is. Every role publishes the same onsets, levels and register (stem.<key>.*); "
                         "role.<role>.* follows the first stem of each role, so a scene can name the drums without "
-                        "knowing the key. Never guessed from the key or the audio.");
+                        "knowing the key. Not detected from the key or the audio.");
             }
             ImGui::SameLine();
             float gain = edit.gainDb;
@@ -4749,9 +4738,9 @@ void SequencePanel::drawStems(app::Engine& engine) {
             ImGui::DragFloat("gain", &gain, 0.1f, analysis::kMinTrimDb, analysis::kMaxTrimDb, "%+.1f dB",
                              ImGuiSliderFlags_AlwaysClamp);
             if (ImGui::IsItemHovered()) {
-                tooltip("Trim before analysis (ADR-1582): lifts a quiet stem over the gate and into the hit and beat "
-                        "detectors. The levels read against the stem's own loudness, so it does not make them bigger. "
-                        "A change analyses the stem again.");
+                tooltip("Trim before analysis. Lifts a quiet stem over the gate and into the hit and beat detectors. "
+                        "Levels read against the stem's own loudness, so it does not make them bigger. A change "
+                        "analyses the stem again.");
             }
             if (ImGui::IsItemDeactivatedAfterEdit()) {
                 edit.gainDb = gain;

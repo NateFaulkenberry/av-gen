@@ -85,8 +85,8 @@ void ControlPanel::drawLiveInputs(app::Engine& engine) {
     std::vector<audio::InputSource> sources = engine.inputSources();
     if (!input->connected()) {
         ImGui::PushStyleColor(ImGuiCol_Text, palette().error);
-        ImGui::TextWrapped("Disconnected: %s. Waiting for it to come back -- its sources read 0, and nothing else "
-                           "is opened in its place.",
+        ImGui::TextWrapped("Disconnected: %s. Waiting for it to come back. Its sources read 0, and nothing else is "
+                           "opened in its place.",
                            input->deviceName().c_str());
         ImGui::PopStyleColor();
     }
@@ -98,8 +98,8 @@ void ControlPanel::drawLiveInputs(app::Engine& engine) {
             }
         }
         if (ImGui::IsItemHovered()) {
-            tooltip("Analyse an input channel on its own as stem.<key>.* -- a drum bus, a bass DI -- beside the "
-                    "main mix. Off, the input is one mix, as it has always been.");
+            tooltip("Analyse an input channel on its own as stem.<key>.*, such as a drum bus or a bass DI, beside the "
+                    "main mix. Off: the input is one mix.");
         }
         return;
     }
@@ -137,9 +137,9 @@ void ControlPanel::drawLiveInputs(app::Engine& engine) {
                                                                       static_cast<std::uint32_t>(2 * (current - 1) + 1)});
         }
         if (ImGui::IsItemHovered()) {
-            tooltip("What audio.* -- and the Sonic layer and the beat -- listen to. All channels averages every input, "
-                    "as a stereo input always did; on a wide interface with one source plugged in that reads quiet. "
-                    "Pick the pair your main mix arrives on.");
+            tooltip("What audio.*, the Sonic layer and the beat listen to. All channels averages every input; on a "
+                    "wide interface with one source plugged in, that reads quiet. Pick the pair your main mix arrives "
+                    "on.");
         }
     }
     if (liveInputLabels_.size() != channels) {
@@ -203,8 +203,8 @@ void ControlPanel::drawLiveInputs(app::Engine& engine) {
                 ImGui::SetNextItemWidth(-1.0f);
                 ImGui::InputText("##label", buffer.data(), buffer.size());
                 if (ImGui::IsItemHovered()) {
-                    tooltip("Signals: stem.%s.level, .onset, .rms, .bass ... The label is free; the key stays when "
-                            "it changes, so routes keep working.",
+                    tooltip("Signals: stem.%s.level, .onset, .rms, .bass ... The label is free; the key stays when it "
+                            "changes, so routes keep working.",
                             it->key.c_str());
                 }
                 if (ImGui::IsItemDeactivatedAfterEdit() && buffer[0] != '\0') {
@@ -221,7 +221,7 @@ void ControlPanel::drawLiveInputs(app::Engine& engine) {
                 ImGui::EndDisabled();
                 if (ImGui::IsItemHovered()) {
                     tooltip("Analyse %u and %u together as one stereo source: their mono sum, and its width. For two "
-                            "independent channels, use two rows instead.",
+                            "independent channels, use two rows.",
                             c + 1, c + 2);
                 }
                 ImGui::TableNextColumn();
@@ -241,9 +241,9 @@ void ControlPanel::drawLiveInputs(app::Engine& engine) {
                     engine.setInputSources(sources);
                 }
                 if (ImGui::IsItemHovered()) {
-                    tooltip("Trim before this source's analysis, on top of Input gain. It lifts a quiet channel over the "
-                            "gate and into the onset, drum and beat detectors; it does not make the picture bigger "
-                            "(the levels read against the source's own loudness). Ctrl-click to type; 0 is none.");
+                    tooltip("Trim before this source's analysis, on top of Input gain. Lifts a quiet channel over the "
+                            "gate and into the onset, drum and beat detectors. Levels read against the source's own "
+                            "loudness, so it does not make the picture bigger. Ctrl-click to type; 0 is none.");
                 }
                 changed |= ImGui::IsItemDeactivatedAfterEdit();
                 if (changed) {
@@ -324,9 +324,9 @@ void ControlPanel::drawLiveProjection(app::Engine& engine) {
         }
         ImGui::PopStyleColor(4);
         if (ImGui::IsItemHovered()) {
-            tooltip("Opens a clean window with just the picture of this project -- no panels -- for a projector or a "
+            tooltip("Opens a clean window with just the picture of this project, with no panels, for a projector or a "
                     "second screen. Esc in the projection window, closing it, or Stop ends it. To project a live "
-                    "scene, pick it under Scene, below, first.");
+                    "scene, pick it under Scene first.");
         }
         if (machine != nullptr) {
             auto& pj = machine->projection;
@@ -369,8 +369,8 @@ void ControlPanel::drawLiveProjection(app::Engine& engine) {
                 }
             }
             if (ImGui::IsItemHovered()) {
-                tooltip("Where the projection opens. Automatic is the first display that is not this screen, or "
-                        "this screen when there is only one. Remembered on this Mac, by name.");
+                tooltip("Where the projection opens. Automatic is the first display that is not this screen, or this "
+                        "screen when there is only one. Remembered on this Mac, by name.");
             }
             bool fullscreen = app::projectionFullscreen(pj, choice);
             if (ImGui::Checkbox("Fullscreen", &fullscreen)) {
@@ -411,9 +411,9 @@ void ControlPanel::drawLiveProjection(app::Engine& engine) {
                     changed = true;
                 }
                 if (ImGui::IsItemHovered()) {
-                    tooltip("When the screen's shape is not the picture's. Fit: the whole picture, black bars. Fill: "
-                            "the screen full, the picture's edges cut. Stretch: distorted to fill. For a picture "
-                            "that fills a 16:9 projector exactly, put the canvas in Output Frame mode.");
+                    tooltip("When the screen's shape differs from the picture's. Fit: the whole picture, with black "
+                            "bars. Fill: the screen full, the picture's edges cut. Stretch: distorted to fill. For a "
+                            "picture that fills a 16:9 projector exactly, put the canvas in Output Frame mode.");
                 }
             }
             if (missing) {
@@ -459,8 +459,8 @@ void ControlPanel::drawLiveQuality(app::Engine& engine) {
                 tooltip(q.qualityFromCommandLine
                             ? "Set on the command line for this run (--live-quality or --adaptive-scale)."
                             : "Auto lowers the picture's quality step by step when the GPU cannot hold the target, and "
-                              "raises it again once the frame has fitted comfortably for a while. Ultra .. Emergency "
-                              "hold that level whatever it costs. Never affects a render.");
+                              "raises it again once frames have fit comfortably for a while. Ultra to Emergency hold "
+                              "that level whatever it costs. Never affects a render.");
             }
             sameLineIfFits(90.0f, "Target");
             char target[32];
@@ -484,8 +484,9 @@ void ControlPanel::drawLiveQuality(app::Engine& engine) {
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
                 tooltip(q.targetFromCommandLine
                             ? "Set on the command line for this run (--live-target)."
-                            : "The frame rate the live picture is held to. The GPU budget is that frame minus 12%% "
-                              "headroom. Your choice, not the display's refresh rate: 60 on a 120 Hz screen is fine.");
+                            : "The frame rate the live picture is held to. The GPU budget is that frame time minus "
+                              "12%% headroom. It is your choice, not the display's refresh rate: 60 on a 120 Hz screen "
+                              "is fine.");
             }
             // ADR-1107: next to Target, because it is about how the target is held.
             sameLineIfFits(ImGui::GetFrameHeight(), "Cap at target");
@@ -493,13 +494,13 @@ void ControlPanel::drawLiveQuality(app::Engine& engine) {
                 settings.onChanged();
             }
             if (ImGui::IsItemHovered()) {
-                tooltip("Present frames at the target rate, on a whole number of the display's refreshes (60 on a "
-                        "120 Hz screen: every second refresh), rather than as fast as the GPU allows. A steady 60 "
-                        "looks smoother than frames alternating 9 and 25 ms. Off: as fast as possible. Never "
-                        "affects a render (ADR-1107).\n\nWith the cap on, Auto goes by missed frames rather than the "
-                        "GPU time: the GPU slows its clock into the idle part of each frame, so its time reads close "
-                        "to the budget at any level. Frames missing their deadline lower the level; a few seconds "
-                        "with none tries the level above, and keeps it only if it holds (ADR-1362).");
+                tooltip("Present frames at the target rate, on a whole number of the display's refreshes (60 on a 120 "
+                        "Hz screen: every second refresh), rather than as fast as the GPU allows. A steady 60 looks "
+                        "smoother than frames alternating 9 and 25 ms. Off: as fast as possible. Never affects a "
+                        "render.\n\nWith the cap on, Auto goes by missed frames rather than GPU time, because the GPU "
+                        "slows its clock into the idle part of each frame and its time reads close to the budget at "
+                        "any level. Frames missing their deadline lower the level; a few seconds with none tries the "
+                        "level above, and keeps it only if it holds.");
             }
         }
         ImGui::Text("Now: %s%s  scale %.2f  %ux%u into %ux%u", q.level.c_str(), q.automatic ? " (auto)" : "",
@@ -522,7 +523,7 @@ void ControlPanel::drawLiveQuality(app::Engine& engine) {
         }
         if (q.paced && ImGui::IsItemHovered()) {
             tooltip("Capped at the target, the GPU clocks down into the idle part of each frame, so this reads close "
-                    "to the budget whether or not the level has room. Auto goes by missed frames instead (ADR-1362).");
+                    "to the budget whether or not the level has room. Auto goes by missed frames instead.");
         }
         if (q.paced) {
             ImGui::SameLine();
@@ -530,7 +531,7 @@ void ControlPanel::drawLiveQuality(app::Engine& engine) {
                                "  missed %d", q.recentMisses);
             if (ImGui::IsItemHovered()) {
                 tooltip("Frames in the last few seconds at this level that took a display refresh longer than the "
-                        "target allows (ADR-1362).");
+                        "target allows.");
             }
         }
         ImGui::SameLine();
@@ -540,10 +541,9 @@ void ControlPanel::drawLiveQuality(app::Engine& engine) {
             ImGui::TextWrapped("Last drop: %s", q.lastDrop.c_str());
             if (ImGui::IsItemHovered()) {
                 tooltipUnformatted(("Why Auto last lowered the level (" + std::to_string(q.drops) +
-                         " drop(s) this session): the frames that missed their deadline in the window that decided "
-                         "it, and the GPU pass whose median grew the most at the level it left -- its recent frames "
-                         "against the level's earlier ones. \"No pass grew\" means the misses were not the GPU's "
-                         "content (ADR-1600).").c_str());
+                         " drop(s) this session): the frames that missed their deadline in the window that decided it, "
+                         "and the GPU pass whose median grew the most at the level it left. \"No pass grew\" means the "
+                         "misses were not the GPU's content.").c_str());
             }
         }
         // ---- ADR-1099..1103: the project's choices, and every lever as the frame uses it ----
@@ -556,10 +556,10 @@ void ControlPanel::drawLiveQuality(app::Engine& engine) {
             }
             if (ImGui::IsItemHovered()) {
                 tooltip("The ceiling the live levels work under, saved with the project. Quality: the picture as set.\n"
-                        "Balanced: small and far things stop casting shadows and far particles stop, fog at half\n"
-                        "resolution at most. Performance: also 85%% resolution, quarter fog, two shadow cascades,\n"
-                        "half the motion-blur and depth-of-field taps, fewer particles, coarser detail sooner.\n"
-                        "Heroes are never reduced by these.");
+                        "Balanced: small and far things stop casting shadows, far particles stop, and fog is at most "
+                        "half resolution.\nPerformance: also 85%% resolution, quarter-resolution fog, two shadow "
+                        "cascades, half the motion-blur and depth-of-field taps, fewer particles and coarser detail "
+                        "sooner.\nHeroes are never reduced.");
             }
             sameLineIfFits(110.0f, "Lowest");
             static const char* minimums[] = {"Ultra", "High", "Medium", "Low", "Emergency"};
@@ -574,8 +574,8 @@ void ControlPanel::drawLiveQuality(app::Engine& engine) {
                 onSetLiveMinimum(minimum);
             }
             if (ImGui::IsItemHovered()) {
-                tooltip("The lowest level Auto may go to, saved with the project. If the frame is still over the\n"
-                        "budget there, the panel says LIVE TARGET UNSUSTAINABLE instead of going lower.");
+                tooltip("The lowest level Auto may go to, saved with the project. If the frame is still over budget "
+                        "there, the panel says LIVE TARGET UNSUSTAINABLE instead of going lower.");
             }
             if (onSaveLiveProfile) {
                 sameLineIfFits(ImGui::CalcTextSize("Save live profile").x + ImGui::GetStyle().FramePadding.x * 2.0f,
@@ -584,8 +584,8 @@ void ControlPanel::drawLiveQuality(app::Engine& engine) {
                     onSaveLiveProfile();
                 }
                 if (ImGui::IsItemHovered()) {
-                    tooltip("Writes this target, profile, lowest level and the project's strategy into the project's\n"
-                            "live settings, so the project opens with them. The scene itself is not changed.");
+                    tooltip("Writes this target, profile, lowest level and strategy into the project's live settings, "
+                            "so the project opens with them. The scene itself is not changed.");
                 }
             }
             if (q.unsustainable && q.paced) {
@@ -648,8 +648,8 @@ void ControlPanel::drawLiveQuality(app::Engine& engine) {
         }
     }
     if (ImGui::IsItemHovered()) {
-        tooltip("MIDI notes and the audio input drive the Sonic Character (sonic.*, timbre.*) and the musical "
-                "context (notes.*) in place of the project's MIDI file and audio. Off: nothing live runs.");
+        tooltip("MIDI notes and the audio input drive the Sonic Character (sonic.*, timbre.*) and the musical context "
+                "(notes.*) in place of the project's MIDI file and audio. Off: nothing live runs.");
     }
 }
 
@@ -716,9 +716,9 @@ void ControlPanel::drawLiveAudio(app::Engine& engine) {
                 engine.setAuthoredBaseWithoutUndo(*gain, 0, std::clamp(std::pow(10.0f, db / 20.0f), 0.0f, 8.0f));
             }
             if (ImGui::IsItemHovered()) {
-                tooltip("The input gain before analysis (audio/inputGain). Aim for the level meter to peak "
-                        "around -12 dBFS when you play hard: the Sonic Character reads fixed levels. "
-                        "The Response levels follow the music's own loudness, so they only need it above -60 dBFS.");
+                tooltip("The input gain before analysis (audio/inputGain). Aim for the level meter to peak around -12 "
+                        "dBFS when you play hard: the Sonic Character reads fixed levels. The Response levels follow "
+                        "the music's own loudness, so they only need it above -60 dBFS.");
             }
         }
     }
@@ -802,7 +802,7 @@ void ControlPanel::drawLiveFeel(app::Engine& engine) {
                 }
             }
             if (ImGui::IsItemHovered()) {
-                tooltip("The live viewport's edge antialiasing (ADR-1024), the same setting as Settings > "
+                tooltip("The live viewport's edge antialiasing, the same setting as Settings > "
                         "Rendering. Settings also has \"Lowest scale\", which keeps thin geometry intact.");
             }
         }

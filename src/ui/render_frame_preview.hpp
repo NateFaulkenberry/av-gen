@@ -35,9 +35,8 @@ void drawRenderFramePreview(const RenderFramePreview& view);
 
 // The checkbox's tooltip.
 inline constexpr const char* kRenderFramePreviewHelp =
-    "The frames this render is writing to the file -- the encoder's own pixels,\n"
-    "read where they are hashed, not a second render of the same moment.\n"
-    "Point-sampled down to at most 480 px, so fine detail aliases here and\n"
-    "not in the file. Only the newest frame is kept.";
+    "The frames this render is writing to the file: the encoder's own pixels, read where they are hashed, not a second "
+    "render of the same moment.\nPoint-sampled down to at most 480 px, so fine detail aliases here and not in the "
+    "file. Only the newest frame is kept.";
 
 } // namespace avgen::ui

@@ -535,8 +535,8 @@ void EditWorkspace::drawLightSections(const std::string& name, kit::PropertyRowE
         if (search_.pending()) {
             muted("Looking for values...");
         } else {
-            muted(fmt::format("No values are registered under lights/{}/. A light renamed in the scene file keeps its old id; "
-                              "Remove it and add it again, or edit it in Advanced.",
+            muted(fmt::format("No values are registered under lights/{}/. A light renamed in the scene file keeps its "
+                              "old id; remove it and add it again, or edit it in Advanced.",
                               id));
         }
     } else {

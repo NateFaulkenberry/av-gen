@@ -345,7 +345,8 @@ void TimelineTab::drawKeys(Clock::time_point now) {
         }
         if (open) {
             if (t.ownedBySequence) {
-                muted("The installed sequence owns this track and replaces its keys when it is installed again. Edit the shots instead.");
+                muted("The installed sequence owns this track and replaces its keys when it is installed again. Edit "
+                      "the shots instead.");
             }
             if (ImGui::BeginTable("##keys", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerV)) {
                 ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthStretch, 1.6f);

@@ -558,7 +558,7 @@ std::string contributionText(const ContributionReport& c) {
         t += fmt::format(f, std::forward<A>(args)...);
         t += '\n';
     };
-    line("CONTRIBUTION (ADR-1108; bounding spheres at the last measured frame)");
+    line("CONTRIBUTION");
     line("  {} entities, {} visible on screen, {} shadow casters; heroes: {} ({} on screen)", c.entities, c.visible,
          c.casters, c.heroEntities, c.heroesOnScreen);
     for (const auto& s : c.topContributors) {
@@ -587,7 +587,7 @@ std::string comparisonText(const AbComparison& c, const AbVisual& floor) {
         t += fmt::format(f, std::forward<A>(args)...);
         t += '\n';
     };
-    line("ORIGINAL vs OPTIMIZED: {} (ADR-1110)", joined(c.levers, ", "));
+    line("ORIGINAL vs OPTIMIZED: {}", joined(c.levers, ", "));
     if (c.timing.measured) {
         line("  MEASURED time: {:.2f} -> {:.2f} ms ({:+.2f} ms, {:+.1f}%), noise floor {:.1f}% over {} pair(s): {}",
              c.timing.baselineMs, c.timing.optimizedMs, -c.timing.savingMs, -c.timing.savingPercent,
@@ -613,7 +613,7 @@ std::string optimizationText(const OptimizationReport& o) {
         t += fmt::format(f, std::forward<A>(args)...);
         t += '\n';
     };
-    line("OPTIMIZATION SEARCH (ADR-1111): target {:.0f} fps, {:.2f} ms x {:.2f} = {:.2f} ms; hero policy {}, risk <= {}",
+    line("OPTIMIZATION SEARCH: target {:.0f} fps, {:.2f} ms x {:.2f} = {:.2f} ms; hero policy {}, risk <= {}",
          o.targetFps, o.budgetMs, o.margin, o.targetMs, heroPolicyToken(o.heroPolicy), o.maxRisk);
     line("  baseline MEASURED {:.2f} ms{}", o.baselineMs, o.alreadyUnder ? " (already under the target)" : "");
     if (o.floor.available) {

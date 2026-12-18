@@ -118,7 +118,7 @@ int runHybridCommand(const AppOptions& options, const std::filesystem::path& exe
     const bool denoise = options.ptDenoise ? *options.ptDenoise : trace.hybridDenoise();
     if (denoise && !pathtrace::denoiseAvailable()) {
         log::error("hybrid: denoising was asked for and this build has no denoiser; configure with "
-                   "-DAVGEN_PATHTRACE_DENOISE=ON (ADR-353)");
+                   "-DAVGEN_PATHTRACE_DENOISE=ON");
         return 2;
     }
 

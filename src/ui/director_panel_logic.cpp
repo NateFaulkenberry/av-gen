@@ -287,7 +287,7 @@ std::vector<SetPieceRow> setPieceRows(const directing::Plan& plan, const directi
         }
         if (!present) {
             row.state = "not in the project";
-            row.whyNot = "its scenario is not in the project: install the plan again (a Director proposal, or avgen --plan)";
+            row.whyNot = "its scenario is not in the project: install the plan again";
         } else if (edited) {
             row.state = "tuned by hand";
             row.whyNot = fmt::format("a slider under staging/{}/ (or one of its markers) was changed by hand, and a "

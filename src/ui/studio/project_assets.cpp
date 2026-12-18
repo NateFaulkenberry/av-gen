@@ -95,7 +95,7 @@ public:
         }
         if (request_.mode == ImportMode::Reference && !caps_.referenceMode) {
             return fail(refusal({}, "UNSUPPORTED",
-                                "Linking a file without copying it is not in this build",
+                                "Linking a file without copying it is not available",
                                 "import it as a copy: it goes into the project's own assets folder"));
         }
         for (const fs::path& file : request_.files) {
@@ -332,7 +332,7 @@ ExternalAssets externalAssets(const json& listing) {
 }
 
 ActionGate bundleGate(const json& info) {
-    const ActionGate notBuilt{false, "Bundling into the project is not in this build"};
+    const ActionGate notBuilt{false, "Bundling into the project is not available"};
     if (!info.is_object()) {
         return notBuilt;
     }

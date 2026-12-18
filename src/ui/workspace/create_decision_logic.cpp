@@ -144,7 +144,7 @@ std::string closedDecisionText(const app::JournalDecision& d) {
         return out + " Stopped before you answered.";
     }
     if (d.answeredBy == "engine") {
-        return out + " Answered by the engine" + (d.note.empty() ? "." : ": " + d.note);
+        return out + " Answered automatically" + (d.note.empty() ? "." : ": " + d.note);
     }
     out += label.empty() ? fmt::format(" You answered {}.", d.answer) : fmt::format(" You chose {}.", label);
     if (!d.applied && d.answer != d.defaultOption && !d.note.empty()) {

@@ -412,7 +412,7 @@ audio::StemSource stemFromJson(const nlohmann::json& item, const std::function<v
         }
     }
     if (item.contains("hits")) {
-        warn(fmt::format("assets.stems: stem '{}': \"hits\" is gone (ADR-1630); a response feed "
+        warn(fmt::format("assets.stems: stem '{}': \"hits\" is gone; a response feed "
                          "(\"feeds\") decides which stems run the causal onsets",
                          stem.key));
     }
@@ -508,7 +508,7 @@ LiveBlock readLiveBlock(const nlohmann::json* live, const std::function<void(std
         // ADR-1360: named rather than silently ignored, so a project written before it says why its number
         // no longer applies.
         warn("live.targetFps is no longer read: the Live panel's Target is the one live frame-rate target "
-             "for every scene (ADR-1360)");
+             "for every scene");
     }
     if (const auto v = live->find("profile"); v != live->end()) {
         const auto p = v->is_string() ? qualityProfileFromToken(v->get<std::string>()) : std::nullopt;
@@ -2550,8 +2550,8 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
     // rather than read (ADR-441: every tracked project was converted in the repository).
     for (const char* legacy : {"worldEffects", "atmosphericEffects"}) {
         if (doc.contains(legacy)) {
-            warn(fmt::format("'{}' is the pre-ADR-702 effect format and was ignored; effects are one "
-                             "'effects' array now (tools/migrate_effects.py converts a project)",
+            warn(fmt::format("'{}' is an old effect format and was ignored; effects are one "
+                             "'effects' array now",
                              legacy));
         }
     }
@@ -2642,7 +2642,7 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
         for (const char* stale : {"phraseBars", "sectionPhrases"}) {
             if (doc["control"].contains(stale)) {
                 warn(fmt::format("control.{} is no longer read; the meter's settings are the parameters "
-                                 "music/meter/phraseBars and music/meter/sectionPhrases (ADR-896)",
+                                 "music/meter/phraseBars and music/meter/sectionPhrases",
                                  stale));
             }
         }
@@ -2997,7 +2997,7 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
     if (const std::size_t pinned = pinnedOverrides().paths.size(); pinned >= kPinnedOverridesReported) {
         log::warn("project: {} of the project's {} parameter value(s) only repeat the scene's own value, so the scene "
                   "file cannot change them (an older save wrote every value). They are kept; "
-                  "`avgen --project <file> --drop-pinned-overrides --save-project <file>` removes them (ADR-2132)",
+                  "`avgen --project <file> --drop-pinned-overrides --save-project <file>` removes them",
                   pinned, parameterBasis_.loaded.size());
     }
     finishTimings();

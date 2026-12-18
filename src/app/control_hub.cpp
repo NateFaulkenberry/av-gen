@@ -237,7 +237,7 @@ void ControlHub::applyIo() {
                 if (!control::isLoopbackAddress(osc_.boundAddress())) {
                     log::warn("osc: listening on {}:{} is reachable from other machines, and anyone who can reach it can "
                               "set any parameter by path (no authentication). Use it only on a network you trust; "
-                              "without --osc-bind OSC listens on 127.0.0.1 (ADR-2133)",
+                              "without --osc-bind OSC listens on 127.0.0.1",
                               osc_.boundAddress(), osc_.port());
                 }
             }

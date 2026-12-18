@@ -408,8 +408,8 @@ void HelpPanel::draw() {
 
     if (db_.empty()) {
         ImGui::TextColored(kWarningColor, "No Help content was found.");
-        ImGui::TextWrapped("Help reads markdown topics from a directory. Set AVGEN_HELP_DIR, or "
-                           "keep docs/help beside the source tree. Directories tried:");
+        ImGui::TextWrapped("Help topics were not found. Set AVGEN_HELP_DIR to the folder that holds them. Folders "
+                           "tried:");
         for (const auto& dir : db_.report().searched) {
             bulletWrapped("%s", dir.string().c_str());
         }
