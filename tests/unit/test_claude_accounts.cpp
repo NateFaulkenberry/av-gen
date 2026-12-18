@@ -158,9 +158,10 @@ TEST_CASE("Claude accounts: the preferences never hold anything token-like", "[a
     std::vector<std::string> keys;
     for (const auto& [k, v] : doc.at("claude").items()) keys.push_back(k);
     // An exact allowlist, not "any key": C0.1's three, the three U-20 adds (ADR-2322) and the art lane's two tool paths
-    // (ADR-2419).
-    CHECK(keys ==
-          std::vector<std::string>{"accounts", "activeAccount", "agents", "effort", "executable", "model"});
+    // (ADR-2419), and the readable folders (ADR-3085: paths only, each checked like every other value).
+    CHECK(keys == std::vector<std::string>{"accounts", "activeAccount", "agents", "effort", "executable", "model",
+                                           "readableFolders"});
+    CHECK(doc.at("claude").at("readableFolders") == nlohmann::json::array({"~/Desktop"}));
     {
         std::vector<std::string> agentKeys;
         for (const auto& [k, v] : doc.at("claude").at("agents").items()) agentKeys.push_back(k);
