@@ -1395,6 +1395,7 @@ confirm the citation you are about to change is your own.
 | [3011](ADR-3011-group-colour-and-lock.md) | Group colours are inherited down the tree; Lock protects a group's tracks in the strip; Hide tracks is one sequence edit; the new group and track menu items. |
 | [3012](ADR-3012-timeline-navigation.md) | Expand all, Collapse all, Flat, Cmd+Shift+F to fold the picked group, and Reveal for the selected track. |
 | [3013](ADR-3013-group-colour-tools.md) | `timeline.color_group`; `color` on create and organise; organising colours the top-level groups it makes apart. |
+| [3020](ADR-3020-timeline-hardening.md) | Timeline hardening: grouping changes nothing that plays or saves outside its two keys; exact undo/redo sweep; Neon Dreams round trip; budgets at 500 tracks and 10k clips. |
 | [3040](ADR-3040-wasd-flies-and-the-digits-are-the-tools.md) | WASD flies the camera; 1 2 3 4 are the tools. |
 | [3041](ADR-3041-the-assets-tab-lists-the-references-folder.md) | The Assets tab lists the project's references folder. |
 | [3060](ADR-3060-the-live-editor-splits-its-frames.md) | The live editor splits its frames into command buffers at the pass boundaries, with the offline cloud budget and band target, as a render does; `AVGEN_LIVE_SPLIT_OFF=1` is the A/B arm. |
