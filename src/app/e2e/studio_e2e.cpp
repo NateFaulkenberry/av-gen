@@ -1066,6 +1066,26 @@ void Driver::setPreviewMode(const std::string& name) {
     }
 }
 
+std::string Driver::editorTool() const {
+    if (app_.panel_ == nullptr) {
+        return "";
+    }
+    const ui::WorldEditor& e = app_.panel_->editor;
+    if (e.mode == ui::EditorMode::Place) {
+        return "place";
+    }
+    return e.gizmoMode == ui::GizmoMode::Move ? "move" : e.gizmoMode == ui::GizmoMode::Rotate ? "rotate" : "scale";
+}
+
+void Driver::setEditorTool(const std::string& tool) {
+    if (app_.panel_ == nullptr) {
+        return;
+    }
+    ui::WorldEditor& e = app_.panel_->editor;
+    e.mode = tool == "place" ? ui::EditorMode::Place : ui::EditorMode::Select;
+    e.gizmoMode = tool == "rotate" ? ui::GizmoMode::Rotate : tool == "scale" ? ui::GizmoMode::Scale : ui::GizmoMode::Move;
+}
+
 bool Driver::cleanViewOn() const { return app_.panel_ != nullptr && app_.panel_->editor.cleanView; }
 void Driver::setCleanView(bool on) {
     if (app_.panel_ != nullptr) {

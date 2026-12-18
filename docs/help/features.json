@@ -350,7 +350,7 @@
   },
   {
    "command": "editor.gizmo-rotate",
-   "keys": "E",
+   "keys": "3",
    "context": "World Editor",
    "description": "Rotate gizmo, and back to Select mode. A viewport tool key only: the old File-menu E for an environment is retired.",
    "document": "reference/keyboard-shortcuts",
@@ -414,7 +414,7 @@
   },
   {
    "command": "editor.mode-select",
-   "keys": "Q",
+   "keys": "1",
    "context": "World Editor",
    "description": "Switch the Edit panel to Select mode.",
    "document": "reference/keyboard-shortcuts",
@@ -430,7 +430,7 @@
   },
   {
    "command": "editor.gizmo-move",
-   "keys": "W",
+   "keys": "2",
    "context": "World Editor",
    "description": "Move gizmo, and back to Select mode.",
    "document": "reference/keyboard-shortcuts",
@@ -438,7 +438,7 @@
   },
   {
    "command": "editor.gizmo-scale",
-   "keys": "R",
+   "keys": "4",
    "context": "World Editor",
    "description": "Scale gizmo, and back to Select mode.",
    "document": "reference/keyboard-shortcuts",

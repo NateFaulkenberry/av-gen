@@ -301,7 +301,7 @@ void addInspectTests(std::vector<TestDef>& out) {
                 const auto c = d.canvasCentre();
                 return d.moveTo(c[0], c[1] + 1.0f);
             })
-            .step("back away with Down", [](Driver& d) { return d.holdKey("Down", 8); })
+            .step("back away with S", [](Driver& d) { return d.holdKey("S", 8); })
             .frames("settle", 6)
             .step("click the object in the picture",
                   [](Driver& d) {
@@ -327,10 +327,10 @@ void addInspectTests(std::vector<TestDef>& out) {
             .take());
 
     out.push_back(
-        T("inspect.fly-keys", "inspect", "Up moves the camera forward; arrows in a text field do not")
+        T("inspect.fly-keys", "inspect", "W moves the camera forward; keys in a text field do not")
             .screen("Inspect > Viewport, Outline search")
             .component("keyboard fly-through")
-            .expect("holding Up with the pointer on the viewport moves the camera along its view; the same key pressed into "
+            .expect("holding W with the pointer on the viewport moves the camera along its view; the same key pressed into "
                     "the outline search leaves the camera where it is")
             .tag("real-input")
             .step("project", needProject, 20.0)
@@ -351,7 +351,7 @@ void addInspectTests(std::vector<TestDef>& out) {
                 d.setNum("ez", p.eye[2]);
                 return StepResult::done();
             })
-            .step("hold Up", [](Driver& d) { return d.holdKey("Up", 15); })
+            .step("hold W", [](Driver& d) { return d.holdKey("W", 15); })
             .frames("settle", 4)
             .check("the camera moved",
                    [](Driver& d) -> std::optional<std::string> {
@@ -359,7 +359,7 @@ void addInspectTests(std::vector<TestDef>& out) {
                        const std::array<float, 3> before{static_cast<float>(d.num("ex")), static_cast<float>(d.num("ey")),
                                                          static_cast<float>(d.num("ez"))};
                        if (distance3(p.eye, before) < 0.05f) {
-                           return std::string("holding Up over the viewport did not move the camera");
+                           return std::string("holding W over the viewport did not move the camera");
                        }
                        return std::nullopt;
                    })
@@ -371,7 +371,7 @@ void addInspectTests(std::vector<TestDef>& out) {
                 return StepResult::done();
             })
             .type("type into the outline search", byId(kOutline, "##outline-search"), "wasdqe")
-            .step("hold Up in the field", [](Driver& d) { return d.holdKey("Up", 10); })
+            .step("hold W in the field", [](Driver& d) { return d.holdKey("W", 10); })
             .frames("settle", 4)
             .check("the camera stayed",
                    [](Driver& d) -> std::optional<std::string> {
@@ -384,6 +384,196 @@ void addInspectTests(std::vector<TestDef>& out) {
                        }
                        return std::nullopt;
                    })
+            .step("clear the search", [](Driver& d) { return d.type(byId(kOutline, "##outline-search"), "", true); })
+            .key("leave the field", "Escape")
+            .take());
+
+    // ADR-3040: WASD fly the camera and never choose a tool; 1 2 3 4 are the tools; the arrows nudge the selection.
+    out.push_back(
+        T("inspect.wasd-flies-and-keeps-the-tool", "inspect", "W flies the camera and does not change the tool")
+            .screen("Inspect > Viewport")
+            .component("keyboard fly-through, tool keys")
+            .expect("with the Rotate tool on, holding W over the viewport moves the camera and the tool is still Rotate")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("go to Inspect", goInspect)
+            .step("free viewpoint, Rotate tool", [](Driver& d) {
+                d.setViewportMode("editor");
+                d.setEditorTool("rotate");
+                return StepResult::done();
+            })
+            .frames("settle", 20)
+            .step("point at the picture", [](Driver& d) {
+                const auto c = d.canvasCentre();
+                return d.moveTo(c[0], c[1]);
+            })
+            .step("note the camera", [](Driver& d) {
+                const auto p = d.viewportPose();
+                d.setNum("ex", p.eye[0]);
+                d.setNum("ey", p.eye[1]);
+                d.setNum("ez", p.eye[2]);
+                return StepResult::done();
+            })
+            .step("hold W", [](Driver& d) { return d.holdKey("W", 15); })
+            .frames("settle", 4)
+            .check("the camera moved",
+                   [](Driver& d) -> std::optional<std::string> {
+                       const auto p = d.viewportPose();
+                       const std::array<float, 3> before{static_cast<float>(d.num("ex")), static_cast<float>(d.num("ey")),
+                                                         static_cast<float>(d.num("ez"))};
+                       if (distance3(p.eye, before) < 0.05f) {
+                           return std::string("holding W over the viewport did not move the camera");
+                       }
+                       return std::nullopt;
+                   })
+            .check("the tool is unchanged", [](Driver& d) -> std::optional<std::string> {
+                if (d.editorTool() != "rotate") {
+                    return fmt::format("W changed the tool to \"{}\"; it only flies", d.editorTool());
+                }
+                return std::nullopt;
+            })
+            .take());
+
+    out.push_back(
+        T("inspect.digit-selects-tool", "inspect", "2 chooses the Move tool, 3 Rotate, 4 Scale, 1 Select")
+            .screen("Inspect > Viewport")
+            .component("tool keys")
+            .expect("with the pointer on the viewport, pressing 2 makes Move the tool, then 3 Rotate and 4 Scale")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("go to Inspect", goInspect)
+            .step("free viewpoint, Scale tool", [](Driver& d) {
+                d.setViewportMode("editor");
+                d.setEditorTool("scale");
+                return StepResult::done();
+            })
+            .frames("settle", 20)
+            .step("point at the picture", [](Driver& d) {
+                const auto c = d.canvasCentre();
+                return d.moveTo(c[0], c[1]);
+            })
+            .key("press 2", "2")
+            .frames("settle", 2)
+            .check("2 chose Move", [](Driver& d) -> std::optional<std::string> {
+                return d.editorTool() == "move" ? std::nullopt
+                                                : std::optional<std::string>(fmt::format("after 2 the tool is \"{}\"", d.editorTool()));
+            })
+            .key("press 3", "3")
+            .frames("settle", 2)
+            .check("3 chose Rotate", [](Driver& d) -> std::optional<std::string> {
+                return d.editorTool() == "rotate" ? std::nullopt
+                                                  : std::optional<std::string>(fmt::format("after 3 the tool is \"{}\"", d.editorTool()));
+            })
+            .key("press 4", "4")
+            .frames("settle", 2)
+            .check("4 chose Scale", [](Driver& d) -> std::optional<std::string> {
+                return d.editorTool() == "scale" ? std::nullopt
+                                                 : std::optional<std::string>(fmt::format("after 4 the tool is \"{}\"", d.editorTool()));
+            })
+            .take());
+
+    out.push_back(
+        T("inspect.arrow-nudges-selection", "inspect", "An arrow key nudges the selected object")
+            .screen("Inspect > Viewport")
+            .component("selection nudge")
+            .expect("with an object selected and the pointer on the viewport, Right moves it along +X by the nudge step, "
+                    "and the camera stays where it is")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("go to Inspect", goInspect)
+            .step("free viewpoint", [](Driver& d) {
+                d.setViewportMode("editor");
+                return StepResult::done();
+            })
+            .frames("settle", 20)
+            .step("an object row", pickFramableRow)
+            .step("click it", [](Driver& d) { return d.click(byId(kOutline, d.vars["row"])); })
+            .frames("the camera glides there", 80)
+            .step("point at the picture", [](Driver& d) {
+                const auto c = d.canvasCentre();
+                return d.moveTo(c[0], c[1] + 1.0f);
+            })
+            .step("note the object and the camera", [](Driver& d) {
+                const Driver::Sphere sph = d.nodeSphere(nodeOfRow(d.vars["row"]));
+                if (!sph.ok) {
+                    return StepResult::fail("the selected object has no bounds");
+                }
+                d.setNum("ox", sph.centre[0]);
+                const auto p = d.viewportPose();
+                d.setNum("ex", p.eye[0]);
+                d.setNum("ey", p.eye[1]);
+                d.setNum("ez", p.eye[2]);
+                return StepResult::done();
+            })
+            .key("press Right", "Right")
+            .frames("settle", 4)
+            .check("the object moved along +X", [](Driver& d) -> std::optional<std::string> {
+                const Driver::Sphere sph = d.nodeSphere(nodeOfRow(d.vars["row"]));
+                const double moved = sph.centre[0] - d.num("ox");
+                if (moved < 0.01) {
+                    return fmt::format("Right moved the selected object by {:.3f} m along +X; it should nudge it", moved);
+                }
+                return std::nullopt;
+            })
+            .check("the camera stayed", [](Driver& d) -> std::optional<std::string> {
+                const auto p = d.viewportPose();
+                const std::array<float, 3> before{static_cast<float>(d.num("ex")), static_cast<float>(d.num("ey")),
+                                                  static_cast<float>(d.num("ez"))};
+                if (distance3(p.eye, before) > 0.01f) {
+                    return std::string("an arrow key flew the camera");
+                }
+                return std::nullopt;
+            })
+            .take());
+
+    out.push_back(
+        T("inspect.keys-in-a-text-field", "inspect", "W and 2 typed into a text field neither fly nor choose a tool")
+            .screen("Inspect > Outline search")
+            .component("keyboard fly-through, tool keys")
+            .expect("with the pointer over the viewport and the outline search focused, real W and 2 key presses leave the "
+                    "camera and the tool alone")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("go to Inspect", goInspect)
+            .step("free viewpoint, Rotate tool", [](Driver& d) {
+                d.setViewportMode("editor");
+                d.setEditorTool("rotate");
+                return StepResult::done();
+            })
+            .frames("settle", 20)
+            .type("focus the outline search", byId(kOutline, "##outline-search"), "")
+            .step("move the pointer over the picture (the field keeps the keyboard)", [](Driver& d) {
+                const auto c = d.canvasCentre();
+                return d.moveTo(c[0], c[1]);
+            })
+            .check("the field still has the keyboard", [](Driver& d) -> std::optional<std::string> {
+                return ImGui::GetIO().WantTextInput ? std::nullopt
+                                                    : std::optional<std::string>("the search field lost the keyboard");
+            })
+            .step("note the camera", [](Driver& d) {
+                const auto p = d.viewportPose();
+                d.setNum("ex", p.eye[0]);
+                d.setNum("ey", p.eye[1]);
+                d.setNum("ez", p.eye[2]);
+                return StepResult::done();
+            })
+            .step("hold W in the field", [](Driver& d) { return d.holdKey("W", 12); })
+            .key("press 2 in the field", "2")
+            .frames("settle", 4)
+            .check("the camera stayed", [](Driver& d) -> std::optional<std::string> {
+                const auto p = d.viewportPose();
+                const std::array<float, 3> before{static_cast<float>(d.num("ex")), static_cast<float>(d.num("ey")),
+                                                  static_cast<float>(d.num("ez"))};
+                if (distance3(p.eye, before) > 0.01f) {
+                    return fmt::format("W typed into the search field flew the camera by {:.2f} m", distance3(p.eye, before));
+                }
+                return std::nullopt;
+            })
+            .check("the tool stayed", [](Driver& d) -> std::optional<std::string> {
+                return d.editorTool() == "rotate"
+                           ? std::nullopt
+                           : std::optional<std::string>(fmt::format("2 typed into the search field made the tool \"{}\"", d.editorTool()));
+            })
             .step("clear the search", [](Driver& d) { return d.type(byId(kOutline, "##outline-search"), "", true); })
             .key("leave the field", "Escape")
             .take());
@@ -463,7 +653,7 @@ void addInspectTests(std::vector<TestDef>& out) {
                 const auto c = d.canvasCentre();
                 return d.moveTo(c[0], c[1]);
             })
-            .step("hold Right", [](Driver& d) { return d.holdKey("Right", 25); })
+            .step("hold D", [](Driver& d) { return d.holdKey("D", 25); })
             .frames("render", 10)
             .check("the picture changed with the camera", [](Driver& d) -> std::optional<std::string> {
                 if (std::to_string(d.pictureStats().hash) == d.vars["hash0"]) {
@@ -491,7 +681,7 @@ void addInspectTests(std::vector<TestDef>& out) {
                 const auto c = d.canvasCentre();
                 return d.moveTo(c[0], c[1]);
             })
-            .step("fly away from the camera (Down)", [](Driver& d) { return d.holdKey("Down", 20); })
+            .step("fly away from the camera (S)", [](Driver& d) { return d.holdKey("S", 20); })
             .step("fly away higher", [](Driver& d) { return d.holdKey("E", 20); })
             .frames("render", 8)
             .step("the picture before", [](Driver& d) {
@@ -589,7 +779,7 @@ void addInspectTests(std::vector<TestDef>& out) {
                 const auto c = d.canvasCentre();
                 return d.moveTo(c[0], c[1]);
             })
-            .step("fly forward", [](Driver& d) { return d.holdKey("Up", 12); })
+            .step("fly forward", [](Driver& d) { return d.holdKey("W", 12); })
             .step("note it", [](Driver& d) {
                 const auto p = d.viewportPose();
                 for (int i = 0; i < 3; ++i) {
@@ -813,7 +1003,7 @@ void addInspectTests(std::vector<TestDef>& out) {
                 d.setNum("py", (*at)[1]);
                 return std::nullopt;
             })
-            .step("fly sideways", [](Driver& d) { return d.holdKey("Right", 10); })
+            .step("fly sideways", [](Driver& d) { return d.holdKey("D", 10); })
             .frames("settle", 6)
             .check("the pin moved with the scene", [](Driver& d) -> std::optional<std::string> {
                 const auto at = d.screenPointOfWorld(d.newestSceneNote().world);
@@ -847,7 +1037,7 @@ void addInspectTests(std::vector<TestDef>& out) {
                 return StepResult::done();
             })
             .frames("settle", 20))
-            .step("fly aside", [](Driver& d) { return d.holdKey("Right", 14); })
+            .step("fly aside", [](Driver& d) { return d.holdKey("D", 14); })
             .frames("settle", 6)
             .step("click the pin", [](Driver& d) {
                 const auto at = d.screenPointOfWorld(d.newestSceneNote().world);
@@ -885,7 +1075,7 @@ void addInspectTests(std::vector<TestDef>& out) {
                 return StepResult::done();
             })
             .frames("settle", 20))
-            .step("fly back (Down)", [](Driver& d) { return d.holdKey("Down", 6); })
+            .step("fly back (S)", [](Driver& d) { return d.holdKey("S", 6); })
             .frames("settle", 6)
             .check("the pin is still in the picture", [](Driver& d) -> std::optional<std::string> {
                 const Driver::SceneNote n = d.newestSceneNote();
@@ -975,7 +1165,7 @@ void addInspectTests(std::vector<TestDef>& out) {
         const std::array<float, 3> before{static_cast<float>(d.num("e0")), static_cast<float>(d.num("e1")),
                                           static_cast<float>(d.num("e2"))};
         if (distance3(p.eye, before) < 0.05f) {
-            return fmt::format("holding an arrow key over the viewport did not move the camera (the viewport shows the "
+            return fmt::format("holding a fly key over the viewport did not move the camera (the viewport shows the "
                                "\"{}\" view)",
                                d.viewportMode());
         }
@@ -983,11 +1173,11 @@ void addInspectTests(std::vector<TestDef>& out) {
     };
 
     out.push_back(
-        T("inspect.owner-prefs-fly-keys", "inspect", "With an Output Frame preview mode and the clean view saved, the arrows still fly")
+        T("inspect.owner-prefs-fly-keys", "inspect", "With an Output Frame preview mode and the clean view saved, WASD still flies")
             .screen("Inspect > Viewport")
             .component("keyboard fly-through, preferences")
             .expect("with the preferences the owner keeps (canvas preview mode Output Frame, clean view on), Inspect shows "
-                    "its free viewpoint and holding Up over the viewport moves it")
+                    "its free viewpoint and holding W over the viewport moves it")
             .tag("real-input")
             .step("project", needProject, 20.0)
             .step("go to Inspect", goInspect)
@@ -1006,7 +1196,7 @@ void addInspectTests(std::vector<TestDef>& out) {
             })
             .step("point at the picture", pointAtPicture)
             .step("note the camera", notePose)
-            .step("hold Up", [](Driver& d) { return d.holdKey("Up", 15); })
+            .step("hold W", [](Driver& d) { return d.holdKey("W", 15); })
             .frames("settle", 4)
             .check("the camera moved", poseMoved)
             .cleanup("default preferences", defaultState)
@@ -1017,7 +1207,7 @@ void addInspectTests(std::vector<TestDef>& out) {
             .screen("Inspect > Viewport toolbar")
             .component("viewpoint menu, preferences")
             .expect("with the owner's preferences and the viewport on the film's camera, choosing Editor viewpoint from the "
-                    "toolbar's menu shows the free viewpoint, which the arrows move; choosing Film camera shows the film "
+                    "toolbar's menu shows the free viewpoint, which WASD move; choosing Film camera shows the film "
                     "again, where it was")
             .tag("real-input")
             .step("project", needProject, 20.0)
@@ -1048,9 +1238,9 @@ void addInspectTests(std::vector<TestDef>& out) {
             })
             .step("point at the picture", pointAtPicture)
             .step("note the camera", notePose)
-            .step("hold Right", [](Driver& d) { return d.holdKey("Right", 15); })
+            .step("hold D", [](Driver& d) { return d.holdKey("D", 15); })
             .frames("settle", 4)
-            .check("the arrows move the free viewpoint", poseMoved)
+            .check("WASD move the free viewpoint", poseMoved)
             .click("open the viewpoint menu again", in(kCanvas, "Editor viewpoint"))
             .frames("open", 4)
             .click("Film camera", in("##Popup_", "Film camera"))

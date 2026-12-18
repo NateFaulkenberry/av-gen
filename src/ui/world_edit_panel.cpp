@@ -184,7 +184,7 @@ void WorldEditPanel::drawModeBar(app::Engine& engine, WorldEditor& editor) {
     if (editor.mode == EditorMode::Select) {
         int gizmo = static_cast<int>(editor.gizmoMode);
         ImGui::SetNextItemWidth(-1.0f);
-        if (ImGui::Combo("##gizmo", &gizmo, "Move (W)\0Rotate (E)\0Scale (R)\0")) {
+        if (ImGui::Combo("##gizmo", &gizmo, "Move (2)\0Rotate (3)\0Scale (4)\0")) {
             editor.gizmoMode = static_cast<GizmoMode>(gizmo);
         }
         ImGui::Checkbox("Local space", &editor.localSpace);

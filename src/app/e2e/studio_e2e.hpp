@@ -261,6 +261,9 @@ public:
     // capture cannot be read.
     [[nodiscard]] long canvasPixelsChanged(const std::filesystem::path& a, const std::filesystem::path& b);
     [[nodiscard]] bool cleanViewOn() const;
+    // The world editor's tool as the viewport has it: "select", "move", "rotate", "scale" or "place".
+    [[nodiscard]] std::string editorTool() const;
+    void setEditorTool(const std::string& tool); // arranging a start state, not an input under test
     void setCleanView(bool on);
     // The canvas's preview mode as a saved preference sets it: "workspace", "outputFrame" or "outputPreview".
     void setPreviewMode(const std::string& name);

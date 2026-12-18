@@ -65,9 +65,9 @@ consumed them to nudge a selection.
 | Keys | Does |
 |---|---|
 | `Cmd+G`, `Cmd+Shift+G` | group, ungroup |
-| `Q` | Select mode |
+| `1` | Select mode |
 | `B` | Place mode (the brush) |
-| `W`, `E`, `R` | move, rotate, scale gizmo |
+| `2`, `3`, `4` | move, rotate, scale gizmo |
 | `X` | toggle world / local axes |
 | `Delete`, `Backspace` | delete the selection |
 | `↑` `↓` `←` `→` | nudge by the snap step, or 0.1 m with no grid |
@@ -82,7 +82,7 @@ See [The world editor](help://gaps/world-editor).
 
 | Keys | Does |
 |---|---|
-| `↑` `↓` `←` `→` | fly forward, back, left, right (over the viewport only) |
+| `W` `A` `S` `D` | fly forward, left, back, right (over the viewport only) |
 | `Q`, `E` | fly down, up |
 | `Shift`, `Alt` held | faster, slower |
 | `H` | clean view: no names, icons or highlights, and clicks do not select |

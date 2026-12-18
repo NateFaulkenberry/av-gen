@@ -6563,9 +6563,10 @@ float Application::sceneRadius() const {
     return bounds.valid ? std::max(bounds.radius(), 1.0f) : 10.0f;
 }
 
-// The fly keys: Up/Down forward and back, Left/Right left and right, E up, Q down. Held keys are read once a frame by
+// The fly keys: W/S forward and back, A/D left and right, E up, Q down. Held keys are read once a frame by
 // `serviceViewportMotion`. A key goes to the camera only while the viewport is hovered or focused in Inspect and no text
-// field, widget or popup has the keyboard; everywhere else the arrows keep their own jobs (lists, the transport).
+// field, widget or popup has the keyboard. The arrows are not fly keys: they nudge the selection (below) or, with nothing
+// selected, keep their own jobs (lists, the transport).
 bool Application::flyKeyEvent(const SDL_Event& event) {
     if (event.type != SDL_EVENT_KEY_DOWN && event.type != SDL_EVENT_KEY_UP) {
         return false;
@@ -6585,10 +6586,10 @@ bool Application::flyKeyEvent(const SDL_Event& event) {
     }
     std::uint8_t bit = 0;
     switch (event.key.key) {
-    case SDLK_UP: bit = kFlyForward; break;
-    case SDLK_DOWN: bit = kFlyBack; break;
-    case SDLK_LEFT: bit = kFlyLeft; break;
-    case SDLK_RIGHT: bit = kFlyRight; break;
+    case SDLK_W: bit = kFlyForward; break;
+    case SDLK_S: bit = kFlyBack; break;
+    case SDLK_A: bit = kFlyLeft; break;
+    case SDLK_D: bit = kFlyRight; break;
     case SDLK_E: bit = kFlyUp; break;
     case SDLK_Q: bit = kFlyDown; break;
     default: return false;
@@ -7153,7 +7154,7 @@ void Application::nudgePlayhead(int direction, bool coarse) {
 }
 
 // The editor's keyboard shortcuts (world-authoring-spec §43). The set is the one every 3D tool
-// uses -- Q/W/E/R for the tool, G to group, Cmd+D to duplicate, Cmd+Z to undo -- because an artist
+// uses -- 1/2/3/4 for the tool, G to group, Cmd+D to duplicate, Cmd+Z to undo -- because an artist
 // arrives already knowing it, and a tool that renames the shortcuts everybody has in their hands
 // is a tool that has to be learned before it can be used.
 //
@@ -7232,29 +7233,27 @@ bool Application::handleEditorShortcut(const SDL_Event& event) {
     // gesture for "about there" against "exactly there".
     const float step = (editor.snap.move > 0.0f ? editor.snap.move : 0.1f) * (shift ? 10.0f : 1.0f);
     switch (event.key.key) {
-    case SDLK_Q:
-        editor.mode = ui::EditorMode::Select;
-        return true;
     case SDLK_B:
         editor.mode = ui::EditorMode::Place;
         return true;
-    case SDLK_W:
+    // The tools are the digits 1 Select, 2 Move, 3 Rotate, 4 Scale: W/A/S/D/Q/E fly the camera in Inspect. A digit is
+    // never a tool while a text field has the keyboard (the caller's guard), and Cmd+digit is the workspaces' (the
+    // command branch above).
+    case SDLK_1:
+        editor.mode = ui::EditorMode::Select;
+        return true;
+    case SDLK_2:
         editor.gizmoMode = ui::GizmoMode::Move;
         editor.mode = ui::EditorMode::Select;
         return true;
-    case SDLK_E:
-        // E is Rotate, unconditionally, and it used to depend on the selection: with nothing
-        // selected it fell through to the File menu's "open environment" and put up an HDR file
-        // dialog. That was a coin-toss binding -- the same key did two unrelated things depending
-        // on hidden state -- and making lights and cameras selectable would have made the coin land
-        // differently far more often. W/E/R/Q are the tool keys the viewport spec names, and a tool
-        // key that sometimes opens a file browser is not a tool key.
-        //
-        // Opening an environment keeps its File menu item, which is where a file dialog belongs.
+    case SDLK_3:
+        // Rotate, unconditionally: the old E fell through to the File menu's "open environment" with nothing selected,
+        // and a tool key that sometimes opens a file browser is not a tool key. Opening an environment keeps its File
+        // menu item.
         editor.gizmoMode = ui::GizmoMode::Rotate;
         editor.mode = ui::EditorMode::Select;
         return true;
-    case SDLK_R:
+    case SDLK_4:
         editor.gizmoMode = ui::GizmoMode::Scale;
         editor.mode = ui::EditorMode::Select;
         return true;
