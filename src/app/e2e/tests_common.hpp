@@ -68,6 +68,8 @@ StepResult clickDockTab(Driver& d, const std::string& tab, const std::string& pa
 // Drag the dock splitter on a docked panel's right edge sideways by `dx` points (negative narrows the panel), as a
 // person drags the gap between two panels.
 StepResult dragDockRightEdge(Driver& d, const std::string& panelWindow, float dx);
+// Drag the dock splitter on a docked panel's top edge by `dy` points (negative makes a bottom panel taller).
+StepResult dragDockTopEdge(Driver& d, const std::string& panelWindow, float dy);
 
 // Registration, one function per category file.
 void addStartupTests(std::vector<TestDef>& out);
@@ -86,5 +88,6 @@ void addInventoryTests(std::vector<TestDef>& out);
 void addEdgeTests(std::vector<TestDef>& out);
 void addDropdownTests(std::vector<TestDef>& out);
 void addInspectTests(std::vector<TestDef>& out);
+void addTimelineTests(std::vector<TestDef>& out); // ADR-2900
 
 } // namespace avgen::app::e2e

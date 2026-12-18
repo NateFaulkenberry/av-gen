@@ -267,11 +267,13 @@ TEST_CASE("Every lane is where the strip's own height says it is", "[ui][sequenc
                 }
                 if (actors > 0) {
                     CHECK(lanes.at(lanes.actorsTop() + 1.0f) == ui::StripLane::Actors);
-                    CHECK(lanes.at(lanes.overlaysTop() - lanes.gap - 1.0f) == ui::StripLane::Actors);
+                    CHECK(lanes.at(lanes.tracksBottom() - lanes.gap - 1.0f) == ui::StripLane::Actors);
+                    CHECK(lanes.tracksBottom() == lanes.height());
                 }
                 if (overlays) {
+                    // ADR-2901: a fixed lane, above the track rows.
                     CHECK(lanes.at(lanes.overlaysTop() + 1.0f) == ui::StripLane::Overlays);
-                    CHECK(lanes.overlaysTop() + lanes.laneHeight <= lanes.height());
+                    CHECK(lanes.overlaysTop() + lanes.laneHeight <= lanes.actorsTop());
                 }
                 // Past the bottom is nothing, rather than the last lane extended forever.
                 CHECK(lanes.at(lanes.height() + 10.0f) == ui::StripLane::None);
@@ -601,9 +603,9 @@ TEST_CASE("Every lane a piece has is given a height", "[ui][strip]") {
     CHECK(lanes.sectionsTop() >= lanes.lanesTop());
     CHECK(lanes.audioTop() >= lanes.sectionsTop() + lanes.sectionLaneHeight);
     CHECK(lanes.shotsTop() >= lanes.audioTop() + lanes.audioLaneHeight);
-    CHECK(lanes.actorsTop() >= lanes.shotsTop() + lanes.laneHeight);
-    CHECK(lanes.overlaysTop() >= lanes.actorsTop() + 2.0f * lanes.laneHeight);
-    CHECK(lanes.height() >= lanes.overlaysTop() + lanes.laneHeight);
+    CHECK(lanes.overlaysTop() >= lanes.shotsTop() + lanes.laneHeight);
+    CHECK(lanes.actorsTop() >= lanes.overlaysTop() + lanes.laneHeight);
+    CHECK(lanes.height() >= lanes.actorsTop() + 2.0f * lanes.laneHeight);
 }
 
 TEST_CASE("The vertical zoom scales the lanes and leaves the sections alone", "[ui][strip]") {
@@ -928,4 +930,48 @@ TEST_CASE("one layer filter serves the World panel and Edit's Exposed parameters
     CHECK(layerFromIndex(-4) == AuthoringLayer::Beginner);
     CHECK(layerFromIndex(1) == AuthoringLayer::Intermediate);
     CHECK(layerFromIndex(9) == AuthoringLayer::Advanced);
+}
+
+// ---- the track viewport (ADR-2901) ----------------------------------------------------------------
+//
+// The ruler and the fixed lanes stay put while the track rows scroll under them; the rows in view are the only rows
+// drawn, and the hit test reads the same numbers the drawing does.
+
+TEST_CASE("The track rows scroll in a viewport of their own under fixed lanes", "[ui][strip][adr2901]") {
+    ui::StripLanes lanes = ui::stripLanesFor(true, true, 500, true, 1.0f);
+    const float fixedTop = lanes.actorsTop();
+    const float overlays = lanes.overlaysTop();
+    CHECK(lanes.height() == fixedTop + 500.0f * lanes.rowPitch());
+
+    lanes.trackView = 10.0f * lanes.rowPitch();
+    CHECK(lanes.height() == fixedTop + lanes.trackView);
+    CHECK(lanes.maxRowScroll() == lanes.rowsHeight() - lanes.trackView);
+    CHECK(lanes.visibleRows() == std::pair<std::size_t, std::size_t>{0, 10});
+
+    lanes.rowScroll = 250.5f * lanes.rowPitch();
+    // Scrolling moves nothing above the rows.
+    CHECK(lanes.actorsTop() == fixedTop);
+    CHECK(lanes.overlaysTop() == overlays);
+    CHECK(lanes.at(overlays + 1.0f) == ui::StripLane::Overlays);
+    // Eleven rows are partly in view, starting at 250.
+    CHECK(lanes.visibleRows() == std::pair<std::size_t, std::size_t>{250, 261});
+    CHECK(lanes.rowAt(fixedTop + 1.0f) == 250); // the top of the view shows row 250's lower half
+    CHECK(lanes.rowAt(lanes.rowTop(251) + 1.0f) == 251);
+    CHECK(lanes.rowAt(lanes.rowTop(251) + lanes.laneHeight + 0.5f) == -1); // the gap is no row
+    CHECK(lanes.rowAt(lanes.tracksBottom() + 1.0f) == -1);
+    CHECK(lanes.at(lanes.tracksBottom() + 1.0f) == ui::StripLane::None);
+
+    float f = -1.0f;
+    CHECK(lanes.rowSlotAt(lanes.rowTop(252) + 0.25f * lanes.rowPitch(), &f) == 252);
+    CHECK(f > 0.2f);
+    CHECK(f < 0.3f);
+}
+
+TEST_CASE("A short list needs no scroll and draws every row", "[ui][strip][adr2901]") {
+    ui::StripLanes lanes = ui::stripLanesFor(false, false, 3, false, 1.0f);
+    lanes.trackView = 100.0f * lanes.rowPitch();
+    CHECK(lanes.tracksHeight() == lanes.rowsHeight());
+    CHECK(lanes.maxRowScroll() == 0.0f);
+    CHECK(lanes.visibleRows() == std::pair<std::size_t, std::size_t>{0, 3});
+    CHECK(lanes.rowSlotAt(lanes.rowTop(2) + lanes.rowPitch() + 1.0f) == 3); // below the last row
 }

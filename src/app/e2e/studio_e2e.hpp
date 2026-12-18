@@ -50,6 +50,9 @@ class CreateWorkspace;
 namespace avgen::ui::inspect {
 class InspectWorkspace;
 }
+namespace avgen::ui {
+class SequencePanel;
+}
 
 namespace avgen::app {
 
@@ -158,6 +161,8 @@ public:
     StepResult click(const Query& q, int button = 0, int clicks = 1, bool checkHover = true);
     StepResult hover(const Query& q);
     StepResult clickAt(float x, float y, int button = 0);
+    // A left click with Cmd held: Cmd goes down, the click, Cmd comes up (the Sequence panel's add-to-selection click).
+    StepResult cmdClickAt(float x, float y);
     StepResult moveTo(float x, float y);
     StepResult type(const Query& q, const std::string& text, bool replace);
     StepResult typeText(const std::string& text); // into whatever has keyboard focus
@@ -185,6 +190,8 @@ public:
     [[nodiscard]] ui::shell::StudioShell& shell();
     [[nodiscard]] ui::workspace::CreateWorkspace* create();
     [[nodiscard]] ui::inspect::InspectWorkspace* inspect();
+    // The Advanced layout's Sequence panel (its last drawn rows and strip), or null when there is no editor.
+    [[nodiscard]] ui::SequencePanel* sequencePanel();
     // Settings opened the way a sheet's link opens it (ADR-2661's path; New Project has no such link today).
     void openSettingsFromSheet();
     [[nodiscard]] const ui::e2e::ItemRegistry& items() const { return ui::e2e::ItemRegistry::get(); }

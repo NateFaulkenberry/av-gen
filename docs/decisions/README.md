@@ -1374,3 +1374,5 @@ confirm the citation you are about to change is your own.
 | [2896](ADR-2896-project-missing-recent-opens-a-project-of-its-own.md) | project.missing-recent opens a project of its own. |
 | [2897](ADR-2897-the-note-button-is-a-full-height-toolbar-button.md) | The Note button is a full-height toolbar button. |
 | [2898](ADR-2898-in-inspect-cmd-left-drag-turns-the-camera-in-place.md) | In Inspect, Cmd + left-drag turns the camera in place. |
+| [2900](ADR-2900-timeline-track-groups.md) | Timeline track groups are made by hand and kept in a versioned `timelineGroups` project block of typed members; presentation only, edited through `document.patch` (one undo entry, no re-bake); folds are view state. |
+| [2901](ADR-2901-sequence-panel-track-viewport.md) | The Sequence panel's track rows scroll in a viewport of their own under the fixed ruler and lanes; only the rows in view are drawn. |

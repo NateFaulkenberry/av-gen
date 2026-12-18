@@ -1,0 +1,563 @@
+#include "seq/timeline_groups.hpp"
+
+#include <fmt/format.h>
+
+#include <algorithm>
+#include <functional>
+#include <set>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace avgen::seq {
+
+using nlohmann::json;
+
+const TrackGroup* TimelineGroups::find(std::string_view id) const {
+    const auto it = groups.find(std::string(id));
+    return it == groups.end() ? nullptr : &it->second;
+}
+
+TrackGroup* TimelineGroups::find(std::string_view id) {
+    const auto it = groups.find(std::string(id));
+    return it == groups.end() ? nullptr : &it->second;
+}
+
+const std::vector<GroupMember>* TimelineGroups::children(std::string_view group) const {
+    if (group.empty()) {
+        return &root;
+    }
+    const TrackGroup* g = find(group);
+    return g == nullptr ? nullptr : &g->children;
+}
+
+std::vector<GroupMember>* TimelineGroups::children(std::string_view group) {
+    if (group.empty()) {
+        return &root;
+    }
+    TrackGroup* g = find(group);
+    return g == nullptr ? nullptr : &g->children;
+}
+
+std::optional<GroupSlot> TimelineGroups::slotOf(const GroupMember& member) const {
+    const auto inList = [&](const std::vector<GroupMember>& list) -> std::optional<std::size_t> {
+        const auto it = std::find(list.begin(), list.end(), member);
+        if (it == list.end()) {
+            return std::nullopt;
+        }
+        return static_cast<std::size_t>(it - list.begin());
+    };
+    if (const auto i = inList(root)) {
+        return GroupSlot{"", *i};
+    }
+    for (const auto& [id, g] : groups) {
+        if (const auto i = inList(g.children)) {
+            return GroupSlot{id, *i};
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<std::string> TimelineGroups::parentOf(const GroupMember& member) const {
+    if (const auto slot = slotOf(member)) {
+        return slot->group;
+    }
+    return std::nullopt;
+}
+
+bool TimelineGroups::isWithin(std::string_view group, std::string_view ancestor) const {
+    // Walk up from `group`; bounded by the number of groups so a malformed tree cannot loop.
+    std::string at(group);
+    for (std::size_t steps = 0; steps <= groups.size() && !at.empty(); ++steps) {
+        if (at == ancestor) {
+            return true;
+        }
+        const auto parent = parentOf(GroupMember::group(at));
+        if (!parent) {
+            return false;
+        }
+        at = *parent;
+    }
+    return false;
+}
+
+std::vector<GroupMember> TimelineGroups::tracksIn(std::string_view group) const {
+    std::vector<GroupMember> out;
+    std::set<std::string> seen; // cycle guard
+    const std::function<void(std::string_view)> walk = [&](std::string_view id) {
+        if (!seen.insert(std::string(id)).second) {
+            return;
+        }
+        const auto* list = children(id);
+        if (list == nullptr) {
+            return;
+        }
+        for (const GroupMember& m : *list) {
+            if (m.isGroup()) {
+                walk(m.id);
+            } else {
+                out.push_back(m);
+            }
+        }
+    };
+    walk(group);
+    return out;
+}
+
+Result<void> TimelineGroups::validate() const {
+    for (const auto& [id, g] : groups) {
+        if (id.empty()) {
+            return fail("timelineGroups: a group has no id");
+        }
+        if (g.name.empty()) {
+            return fail("timelineGroups: group '{}' has no name", id);
+        }
+        if (g.color && *g.color > 0xFFFFFFu) {
+            return fail("timelineGroups: group '{}' has a colour out of range", id);
+        }
+    }
+    // Every member once in the whole tree; every group listed exactly once and reachable from the top level.
+    std::set<std::pair<std::string, std::string>> members;
+    std::map<std::string, int> listed;
+    const auto note = [&](const std::vector<GroupMember>& list, std::string_view where) -> Result<void> {
+        for (const GroupMember& m : list) {
+            if (m.kind.empty() || m.id.empty()) {
+                return fail("timelineGroups: {} lists a member with no kind or no id", where);
+            }
+            if (!members.insert({m.kind, m.id}).second) {
+                return fail("timelineGroups: {} '{}' is listed more than once", m.kind, m.id);
+            }
+            if (m.isGroup()) {
+                if (find(m.id) == nullptr) {
+                    return fail("timelineGroups: {} lists group '{}', which does not exist", where, m.id);
+                }
+                ++listed[m.id];
+            }
+        }
+        return {};
+    };
+    if (auto r = note(root, "the top level"); !r) {
+        return r;
+    }
+    for (const auto& [id, g] : groups) {
+        if (auto r = note(g.children, fmt::format("group '{}'", id)); !r) {
+            return r;
+        }
+    }
+    std::set<std::string> reached;
+    const std::function<void(const std::vector<GroupMember>&)> reach = [&](const std::vector<GroupMember>& list) {
+        for (const GroupMember& m : list) {
+            if (m.isGroup() && reached.insert(m.id).second) {
+                reach(find(m.id)->children);
+            }
+        }
+    };
+    reach(root);
+    for (const auto& [id, g] : groups) {
+        if (!reached.contains(id)) {
+            return fail("timelineGroups: group '{}' ('{}') is not inside the timeline (a cycle, or listed nowhere)", id,
+                        g.name);
+        }
+    }
+    return {};
+}
+
+namespace {
+
+json memberToJson(const GroupMember& m) { return json{{m.kind, m.id}}; }
+
+Result<GroupMember> memberFromJson(const json& j) {
+    if (!j.is_object() || j.size() != 1 || !j.begin().value().is_string()) {
+        return fail("timelineGroups: a member must be one {{\"<kind>\": \"<id>\"}} pair, got {}", j.dump());
+    }
+    return GroupMember{j.begin().key(), j.begin().value().get<std::string>()};
+}
+
+Result<std::vector<GroupMember>> membersFromJson(const json& j, std::string_view where) {
+    std::vector<GroupMember> out;
+    if (j.is_null()) {
+        return out;
+    }
+    if (!j.is_array()) {
+        return fail("timelineGroups: {} must be an array of members", where);
+    }
+    for (const json& e : j) {
+        auto m = memberFromJson(e);
+        if (!m) {
+            return std::unexpected(m.error());
+        }
+        out.push_back(std::move(*m));
+    }
+    return out;
+}
+
+std::string colorText(std::uint32_t c) { return fmt::format("#{:06x}", c & 0xFFFFFFu); }
+
+std::optional<std::uint32_t> colorFromText(const std::string& s) {
+    if (s.size() != 7 || s[0] != '#') {
+        return std::nullopt;
+    }
+    std::uint32_t v = 0;
+    for (std::size_t i = 1; i < 7; ++i) {
+        const char c = s[i];
+        v <<= 4;
+        if (c >= '0' && c <= '9') {
+            v |= static_cast<std::uint32_t>(c - '0');
+        } else if (c >= 'a' && c <= 'f') {
+            v |= static_cast<std::uint32_t>(c - 'a' + 10);
+        } else if (c >= 'A' && c <= 'F') {
+            v |= static_cast<std::uint32_t>(c - 'A' + 10);
+        } else {
+            return std::nullopt;
+        }
+    }
+    return v;
+}
+
+} // namespace
+
+json TimelineGroups::toJson() const {
+    json rootJson = json::array();
+    for (const GroupMember& m : root) {
+        rootJson.push_back(memberToJson(m));
+    }
+    json groupsJson = json::object();
+    for (const auto& [id, g] : groups) {
+        json children = json::array();
+        for (const GroupMember& m : g.children) {
+            children.push_back(memberToJson(m));
+        }
+        json one{{"name", g.name}, {"children", std::move(children)}};
+        if (g.color) {
+            one["color"] = colorText(*g.color);
+        }
+        groupsJson[id] = std::move(one);
+    }
+    return json{{"version", kTimelineGroupsVersion}, {"root", std::move(rootJson)}, {"groups", std::move(groupsJson)}};
+}
+
+Result<TimelineGroups> TimelineGroups::fromJson(const json& j) {
+    if (!j.is_object()) {
+        return fail("timelineGroups must be an object");
+    }
+    const json version = j.value("version", json(kTimelineGroupsVersion));
+    if (!version.is_number_integer()) {
+        return fail("timelineGroups.version must be a whole number");
+    }
+    if (version.get<int>() > kTimelineGroupsVersion) {
+        return fail("timelineGroups is version {}; this build reads version {} -- it was saved by a later AV Gen",
+                    version.get<int>(), kTimelineGroupsVersion);
+    }
+    if (version.get<int>() < 1) {
+        return fail("timelineGroups.version {} is not a version", version.get<int>());
+    }
+    TimelineGroups out;
+    auto root = membersFromJson(j.value("root", json()), "root");
+    if (!root) {
+        return std::unexpected(root.error());
+    }
+    out.root = std::move(*root);
+    if (const auto gs = j.find("groups"); gs != j.end() && !gs->is_null()) {
+        if (!gs->is_object()) {
+            return fail("timelineGroups.groups must be an object of groups by id");
+        }
+        for (const auto& [id, g] : gs->items()) {
+            if (!g.is_object()) {
+                return fail("timelineGroups.groups.{} must be an object", id);
+            }
+            TrackGroup group;
+            if (const auto n = g.find("name"); n != g.end() && n->is_string()) {
+                group.name = n->get<std::string>();
+            }
+            if (const auto c = g.find("color"); c != g.end() && !c->is_null()) {
+                const auto parsed = c->is_string() ? colorFromText(c->get<std::string>()) : std::nullopt;
+                if (!parsed) {
+                    return fail("timelineGroups.groups.{}.color must be \"#rrggbb\", got {}", id, c->dump());
+                }
+                group.color = parsed;
+            }
+            auto children = membersFromJson(g.value("children", json()), fmt::format("groups.{}.children", id));
+            if (!children) {
+                return std::unexpected(children.error());
+            }
+            group.children = std::move(*children);
+            out.groups.emplace(id, std::move(group));
+        }
+    }
+    if (auto ok = out.validate(); !ok) {
+        return std::unexpected(ok.error());
+    }
+    return out;
+}
+
+// ---- operations -------------------------------------------------------------------------------------------------------
+
+namespace {
+
+bool actorExists(std::span<const std::string> actors, const std::string& id) {
+    return std::find(actors.begin(), actors.end(), id) != actors.end();
+}
+
+Result<void> checkMovable(const TimelineGroups& g, std::span<const std::string> actors, const GroupMember& m) {
+    if (m.isGroup()) {
+        return g.find(m.id) != nullptr ? Result<void>{} : fail("there is no group '{}'", m.id);
+    }
+    if (m.isActor()) {
+        // A listed actor may be moved even if it no longer exists; an unlisted one must exist.
+        return (g.slotOf(m) || actorExists(actors, m.id)) ? Result<void>{} : fail("there is no track '{}'", m.id);
+    }
+    return g.slotOf(m) ? Result<void>{} : fail("there is no {} '{}' in the timeline groups", m.kind, m.id);
+}
+
+// A top-level slot past the listed members points among the unlisted actors, which follow them in sequence order; list
+// those actors first so the slot's index means the row the author pointed at.
+bool listsUnlisted(const TimelineGroups& in, std::span<const std::string> actors, const GroupSlot& slot,
+                   TimelineGroups& listed) {
+    if (!slot.group.empty() || slot.index <= in.root.size()) {
+        return false;
+    }
+    listed = listUnlisted(in, actors);
+    return listed.root.size() > in.root.size();
+}
+
+} // namespace
+
+TimelineGroups listUnlisted(const TimelineGroups& in, std::span<const std::string> actors) {
+    std::unordered_set<std::string> listed;
+    for (const GroupMember& m : in.root) {
+        if (m.isActor()) {
+            listed.insert(m.id);
+        }
+    }
+    for (const auto& [id, g] : in.groups) {
+        for (const GroupMember& m : g.children) {
+            if (m.isActor()) {
+                listed.insert(m.id);
+            }
+        }
+    }
+    TimelineGroups out = in;
+    for (const std::string& a : actors) {
+        if (listed.insert(a).second) {
+            out.root.push_back(GroupMember::actor(a));
+        }
+    }
+    return out;
+}
+
+Result<TimelineGroups> createGroup(const TimelineGroups& in, std::span<const std::string> actors, const std::string& id,
+                                   const std::string& name, GroupSlot slot, std::span<const GroupMember> take) {
+    if (id.empty()) {
+        return fail("a new group needs an id");
+    }
+    if (in.find(id) != nullptr) {
+        return fail("there is already a group with the id '{}'", id);
+    }
+    if (name.empty()) {
+        return fail("a group needs a name");
+    }
+    if (TimelineGroups listed; listsUnlisted(in, actors, slot, listed)) {
+        return createGroup(listed, actors, id, name, slot, take);
+    }
+    TimelineGroups out = in;
+    std::vector<GroupMember>* dest = out.children(slot.group);
+    if (dest == nullptr) {
+        return fail("there is no group '{}' to put the new group in", slot.group);
+    }
+    for (const GroupMember& m : take) {
+        if (auto ok = checkMovable(in, actors, m); !ok) {
+            return std::unexpected(ok.error());
+        }
+        if (m.isGroup() && (m.id == slot.group || in.isWithin(slot.group, m.id))) {
+            return fail("a group cannot be put inside itself");
+        }
+    }
+    out.groups.emplace(id, TrackGroup{name, std::nullopt, {}});
+    dest = out.children(slot.group); // the map grew; the root pointer is stable, a group's may not be
+    dest->insert(dest->begin() + static_cast<std::ptrdiff_t>(std::min(slot.index, dest->size())), GroupMember::group(id));
+    if (!take.empty()) {
+        auto moved = moveMembers(out, actors, take, GroupSlot{id, 0});
+        if (!moved) {
+            return std::unexpected(moved.error());
+        }
+        out = std::move(*moved);
+    }
+    if (auto ok = out.validate(); !ok) {
+        return std::unexpected(ok.error());
+    }
+    return out;
+}
+
+Result<TimelineGroups> renameGroup(const TimelineGroups& in, const std::string& id, const std::string& name) {
+    if (in.find(id) == nullptr) {
+        return fail("there is no group '{}'", id);
+    }
+    if (name.empty()) {
+        return fail("a group needs a name");
+    }
+    TimelineGroups out = in;
+    out.find(id)->name = name;
+    return out;
+}
+
+Result<TimelineGroups> setGroupColor(const TimelineGroups& in, const std::string& id, std::optional<std::uint32_t> color) {
+    if (in.find(id) == nullptr) {
+        return fail("there is no group '{}'", id);
+    }
+    TimelineGroups out = in;
+    out.find(id)->color = color ? std::optional<std::uint32_t>(*color & 0xFFFFFFu) : std::nullopt;
+    return out;
+}
+
+Result<TimelineGroups> deleteGroup(const TimelineGroups& in, const std::string& id) {
+    const TrackGroup* g = in.find(id);
+    if (g == nullptr) {
+        return fail("there is no group '{}'", id);
+    }
+    const auto slot = in.slotOf(GroupMember::group(id));
+    TimelineGroups out = in;
+    const std::vector<GroupMember> children = g->children;
+    out.groups.erase(id);
+    if (slot) {
+        std::vector<GroupMember>* list = out.children(slot->group);
+        if (list != nullptr) {
+            list->erase(list->begin() + static_cast<std::ptrdiff_t>(slot->index));
+            list->insert(list->begin() + static_cast<std::ptrdiff_t>(slot->index), children.begin(), children.end());
+        }
+    }
+    if (auto ok = out.validate(); !ok) {
+        return std::unexpected(ok.error());
+    }
+    return out;
+}
+
+Result<TimelineGroups> moveMembers(const TimelineGroups& in, std::span<const std::string> actors,
+                                   std::span<const GroupMember> members, GroupSlot slot) {
+    if (in.children(slot.group) == nullptr) {
+        return fail("there is no group '{}' to move into", slot.group);
+    }
+    if (TimelineGroups listed; listsUnlisted(in, actors, slot, listed)) {
+        return moveMembers(listed, actors, members, slot);
+    }
+    std::vector<GroupMember> moving;
+    for (const GroupMember& m : members) {
+        if (std::find(moving.begin(), moving.end(), m) != moving.end()) {
+            continue;
+        }
+        if (auto ok = checkMovable(in, actors, m); !ok) {
+            return std::unexpected(ok.error());
+        }
+        if (m.isGroup() && !slot.group.empty() && (m.id == slot.group || in.isWithin(slot.group, m.id))) {
+            return fail("a group cannot be moved inside itself");
+        }
+        moving.push_back(m);
+    }
+    TimelineGroups out = in;
+    // The drop index counts the destination as it is before the move: every moving member listed before it shifts it.
+    std::size_t index = std::min(slot.index, in.children(slot.group)->size());
+    for (const GroupMember& m : moving) {
+        if (const auto at = in.slotOf(m); at && at->group == slot.group && at->index < slot.index) {
+            --index;
+        }
+    }
+    for (const GroupMember& m : moving) {
+        if (const auto at = out.slotOf(m)) {
+            std::vector<GroupMember>* list = out.children(at->group);
+            list->erase(list->begin() + static_cast<std::ptrdiff_t>(at->index));
+        }
+    }
+    std::vector<GroupMember>* dest = out.children(slot.group);
+    index = std::min(index, dest->size());
+    dest->insert(dest->begin() + static_cast<std::ptrdiff_t>(index), moving.begin(), moving.end());
+    if (auto ok = out.validate(); !ok) {
+        return std::unexpected(ok.error());
+    }
+    return out;
+}
+
+std::string newGroupId(const TimelineGroups& in, std::uint64_t seed) {
+    // splitmix64: a well-mixed sequence from any seed; the first unused value wins.
+    std::uint64_t x = seed;
+    for (;;) {
+        x += 0x9E3779B97F4A7C15ull;
+        std::uint64_t z = x;
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+        z ^= z >> 31;
+        std::string id = fmt::format("{:08x}", static_cast<std::uint32_t>(z));
+        if (in.find(id) == nullptr) {
+            return id;
+        }
+    }
+}
+
+// ---- the tree as drawn ------------------------------------------------------------------------------------------------
+
+std::vector<GroupRow> groupRows(const TimelineGroups& groups, std::span<const std::string> actors,
+                                std::span<const std::string> collapsed) {
+    std::unordered_map<std::string, int> actorIndex;
+    actorIndex.reserve(actors.size());
+    for (std::size_t i = 0; i < actors.size(); ++i) {
+        actorIndex.emplace(actors[i], static_cast<int>(i));
+    }
+    const std::unordered_set<std::string> folded(collapsed.begin(), collapsed.end());
+    std::unordered_set<std::string> listed;
+    for (const GroupMember& m : groups.root) {
+        if (m.isActor()) {
+            listed.insert(m.id);
+        }
+    }
+    for (const auto& [id, g] : groups.groups) {
+        for (const GroupMember& m : g.children) {
+            if (m.isActor()) {
+                listed.insert(m.id);
+            }
+        }
+    }
+
+    std::vector<GroupRow> rows;
+    rows.reserve(actors.size() + groups.groups.size());
+    std::unordered_set<std::string> visited; // a malformed tree cannot recurse forever
+    const std::function<std::size_t(const std::vector<GroupMember>&, int, const std::string&, bool)> emit =
+        [&](const std::vector<GroupMember>& list, int depth, const std::string& parent, bool hidden) -> std::size_t {
+        std::size_t tracks = 0;
+        for (std::size_t i = 0; i < list.size(); ++i) {
+            const GroupMember& m = list[i];
+            if (m.isActor()) {
+                const auto it = actorIndex.find(m.id);
+                if (it == actorIndex.end()) {
+                    continue;
+                }
+                ++tracks;
+                if (!hidden) {
+                    rows.push_back({GroupRow::Kind::Actor, m.id, it->second, depth, parent, i, false, 0});
+                }
+            } else if (m.isGroup()) {
+                const TrackGroup* g = groups.find(m.id);
+                if (g == nullptr || !visited.insert(m.id).second) {
+                    continue;
+                }
+                const bool isFolded = folded.contains(m.id);
+                std::size_t at = rows.size();
+                if (!hidden) {
+                    rows.push_back({GroupRow::Kind::Group, m.id, -1, depth, parent, i, isFolded, 0});
+                }
+                const std::size_t below = emit(g->children, depth + 1, m.id, hidden || isFolded);
+                if (!hidden) {
+                    rows[at].trackCount = below;
+                }
+                tracks += below;
+            }
+        }
+        return tracks;
+    };
+    emit(groups.root, 0, "", false);
+    std::size_t next = groups.root.size();
+    for (std::size_t i = 0; i < actors.size(); ++i) {
+        if (!listed.contains(actors[i])) {
+            rows.push_back({GroupRow::Kind::Actor, actors[i], static_cast<int>(i), 0, "", next++, false, 0});
+        }
+    }
+    return rows;
+}
+
+} // namespace avgen::seq

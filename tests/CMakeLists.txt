@@ -99,6 +99,8 @@ target_sources(avgen_tests PRIVATE
     # ADR-937: the Sequence panel's treatment editor -- which dials a treatment has, which can be
     # edited in place, the edit and "edit a copy". Same reason as the panels above.
     "${CMAKE_SOURCE_DIR}/src/ui/treatment_editor_logic.cpp"
+    # ADR-2900: the Sequence panel's track rows and where a drag of them lands.
+    "${CMAKE_SOURCE_DIR}/src/ui/timeline_rows.cpp"
     # ADR-520: the particle section's weather rows. Same reason, one panel over -- the table names
     # thirteen parameter paths by string and a wrong one draws an empty box instead of failing.
     "${CMAKE_SOURCE_DIR}/src/ui/particle_weather_rows.cpp"

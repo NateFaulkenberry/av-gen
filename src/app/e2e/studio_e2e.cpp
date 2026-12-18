@@ -359,6 +359,7 @@ ui::studio::StudioStore& Driver::store() { return *app_.store_; }
 ui::shell::StudioShell& Driver::shell() { return app_.shell_; }
 ui::workspace::CreateWorkspace* Driver::create() { return app_.create_.get(); }
 ui::inspect::InspectWorkspace* Driver::inspect() { return app_.inspect_.get(); }
+ui::SequencePanel* Driver::sequencePanel() { return app_.panel_ != nullptr ? &app_.panel_->sequence : nullptr; }
 void Driver::openSettingsFromSheet() { app_.projectSurfaceHost().openSettings(); }
 
 bool Driver::projectOpen() const { return app_.store_ != nullptr && app_.store_->session.projectOpen(); }
@@ -660,6 +661,35 @@ StepResult Driver::clickAt(float x, float y, int button) {
         return StepResult::running("clicking");
     }
     return gesture("clicking");
+}
+
+StepResult Driver::cmdClickAt(float x, float y) {
+    if (phase_ == 0) {
+        Input m;
+        m.kind = Input::Kind::Move;
+        m.x = x;
+        m.y = y;
+        Input cmd;
+        cmd.kind = Input::Kind::Key;
+        cmd.key = static_cast<int>(SDLK_LGUI);
+        cmd.mods = SDL_KMOD_LGUI;
+        Input d;
+        d.kind = Input::Kind::Down;
+        Input u = d;
+        u.kind = Input::Kind::Up;
+        Input cmdUp = cmd;
+        cmdUp.mods = 0;
+        cmdUp.down = false;
+        pushFrame({m});
+        pushFrame({cmd});
+        pushFrame({d});
+        pushFrame({u});
+        pushFrame({cmdUp});
+        pushFrame({});
+        phase_ = 1;
+        return StepResult::running("Cmd+clicking");
+    }
+    return gesture("Cmd+clicking");
 }
 
 StepResult Driver::drag(float x0, float y0, float x1, float y1, int steps) {

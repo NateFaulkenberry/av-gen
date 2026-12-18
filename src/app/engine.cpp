@@ -814,6 +814,7 @@ Result<seq::InstallReport> Engine::setSequence(seq::Sequence sequence) {
 }
 
 Result<seq::InstallReport> Engine::installSequence() {
+    ++sequenceRevision_; // ADR-2900
     // The sink is built fresh each time and owns nothing between calls: what identifies a
     // sequencer layer is its name, which survives in the stack, not a handle held here.
     seq::CompositionLayerSink sink(layers_, &params_);
@@ -1015,6 +1016,7 @@ void Engine::postCharacterEvents() {
 }
 
 void Engine::clearSequence() {
+    ++sequenceRevision_; // ADR-2900
     if (scene::Composition* comp = composition()) {
         comp->setPerformers({}); // ADR-758: no sequence, no performances
         comp->setDirectives({}); // ADR-824: and no scheduled orders

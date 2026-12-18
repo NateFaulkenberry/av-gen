@@ -28,6 +28,7 @@
 #include "audio/waveform.hpp"
 #include "seq/sequence.hpp"
 #include "ui/edit_history.hpp"
+#include "ui/timeline_rows.hpp"
 #include "ui/ui_logic.hpp"
 
 struct ImDrawList;
@@ -43,6 +44,10 @@ struct ImVec2;
 namespace avgen::app {
 class EditSystem;
 }
+namespace avgen::ui::session {
+class SessionClient;
+class AvailabilityCache;
+} // namespace avgen::ui::session
 
 namespace avgen::ui {
 
@@ -82,6 +87,11 @@ public:
     // Called only for edits that change the *film*: a type, a treatment. Not on a boundary drag,
     // which fires every frame the pointer moves.
     std::function<void()> onSectionsEdited;
+    // ADR-2900: the person's Session, through which the track groups are edited (`document.patch` on the project's
+    // `timelineGroups` block: one history entry each, undone without a re-bake). Without one (a headless run) the panel
+    // applies the block itself and records the same entry.
+    session::SessionClient* client = nullptr;
+    const session::AvailabilityCache* availability = nullptr;
 
     void draw(app::Engine& engine);
 
@@ -139,6 +149,29 @@ public:
     };
     [[nodiscard]] const StripRect& stripRect() const { return stripRect_; }
 
+    // ADR-2900: the track rows drawn last frame, in screen points, for the E2E driver: the header of each row in view
+    // (the gutter cell, where a row is clicked, dragged and right-clicked) and the time-axis cell beside it.
+    struct RowRect {
+        bool group = false;
+        std::string id;     // the group's or the actor's
+        std::string label;  // what the header says
+        int depth = 0;
+        bool collapsed = false;
+        float x = 0.0f, y = 0.0f, width = 0.0f, height = 0.0f; // the header
+        float axisX = 0.0f, axisWidth = 0.0f;                   // the time axis beside it
+        float arrowX = 0.0f;                                    // a group's fold arrow, centre
+    };
+    [[nodiscard]] const std::vector<RowRect>& rowRects() const { return rowRects_; }
+    // The track viewport, in screen points, and how far it is scrolled (of how far it can be).
+    struct TrackArea {
+        float y = 0.0f, height = 0.0f;
+        float scroll = 0.0f, maxScroll = 0.0f;
+        std::size_t rows = 0;
+    };
+    [[nodiscard]] const TrackArea& trackArea() const { return trackArea_; }
+    // The group being renamed, or empty.
+    [[nodiscard]] const std::string& renamingGroup() const { return renaming_; }
+
     // ---- what the arrow keys step by (ADR-357) ---------------------------------------------------
     //
     // The transport owns the arrow keys and always has; what it did not have was any idea what grid
@@ -194,6 +227,17 @@ private:
     // The strip's right-click menu. Separate from `drawStrip` because a popup outlives the frame
     // that opened it and must therefore read remembered state rather than the live pointer.
     void drawStripContextMenu(app::Engine& engine);
+    // ADR-2900: the track groups.
+    void refreshRows(const app::Engine& engine);
+    [[nodiscard]] std::vector<std::string> actorIds(const app::Engine& engine) const;
+    // The members the row selection stands for (the picked headers, else the selected actors), top to bottom.
+    [[nodiscard]] std::vector<seq::GroupMember> pickedMembers(const app::Engine& engine) const;
+    // Installs a new organisation as one undoable edit; false (and the status line says why) when refused.
+    bool applyGroups(app::Engine& engine, const std::string& label, Result<seq::TimelineGroups> next);
+    void setFolded(app::Engine& engine, const std::string& group, bool folded);
+    void newGroup(app::Engine& engine, seq::GroupSlot slot, const std::vector<seq::GroupMember>& take);
+    void moveOutOfGroup(app::Engine& engine, const seq::GroupMember& member);
+    void drawRenameField(app::Engine& engine);
 
     // ---- what a shot, a lyric and an arrangement edit are, in one place each -------------------
     //
@@ -244,6 +288,8 @@ private:
         TrimOverlayEnd,
         SectionBoundary,
         Marquee,           // a rubber band over the lane backgrounds, selecting what it touches
+        MoveRows,          // ADR-2900: track rows dragged by their headers, into or between groups
+        RowScroll,         // ADR-2901: the track viewport's scrollbar thumb
     };
 
 
@@ -402,6 +448,7 @@ private:
         double seconds = 0.0;
         int index = -1;    // which block within the lane, or -1 for empty space
         int actorRow = -1; // which actor lane, when there is one
+        int row = -1;      // ADR-2900: which track row (an actor's or a group's)
     };
     MenuTarget menu_;
     StripRect stripRect_;
@@ -439,6 +486,24 @@ private:
     char newTypeName_[64] = "";
     char newTypeDescription_[160] = "";
     int newTypeIntent_ = 0;
+
+    // ADR-2900/2901: the track rows, their viewport and the row gestures.
+    TrackRows rows_;
+    std::uint64_t foldRevision_ = 0;
+    float rowScroll_ = 0.0f;
+    float rowScrollGrab_ = 0.0f;
+    std::vector<seq::GroupMember> rowPicked_;  // headers picked (click, Cmd+click)
+    std::vector<seq::GroupMember> rowDragged_; // what a row drag carries
+    seq::GroupMember rowPressed_;              // the header the drag began on
+    float rowDragFromY_ = 0.0f;
+    bool rowDragMoved_ = false;
+    RowDrop rowDrop_;
+    std::string renaming_;
+    bool renameFocus_ = false;
+    char renameBuffer_[128] = "";
+    float renameX_ = 0.0f, renameY_ = 0.0f, renameW_ = 0.0f, renameH_ = 0.0f;
+    std::vector<RowRect> rowRects_;
+    TrackArea trackArea_;
 };
 
 } // namespace avgen::ui
