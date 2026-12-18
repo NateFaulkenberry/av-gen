@@ -94,6 +94,11 @@ void buildDefaultDockLayout(ImGuiID dockspace, EditorLayout& layout) {
             ImGui::DockBuilderDockWindow(panel.id.data(), node);
         }
     }
+    // The foot opens on Sequence (ADR-2960) rather than on whichever tab was docked last. This runs only when the
+    // layout is built, so a tab the person picks later is saved with the layout and wins.
+    if (ImGuiDockNode* foot = ImGui::DockBuilderGetNode(bottom); foot != nullptr) {
+        foot->SelectedTabId = ImHashStr("Sequence");
+    }
     ImGui::DockBuilderFinish(dockspace);
 
     layout.setRegionNode(DockRegion::Left, left);

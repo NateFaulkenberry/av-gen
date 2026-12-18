@@ -137,6 +137,8 @@ void ControlPanel::drawAdvanced(app::Engine& engine, const FrameStats& stats, Im
     if (rebuildLayout_ || nothingToRestore) {
         rebuildLayout_ = false;
         buildDefaultDockLayout(dockspace, layout_);
+        // Docking brings the tab docked last to the front, so Sequence is also focused by name for the first frames.
+        sequenceFrontFrames_ = 4;
     }
 
     // The centre is the canvas's alone, and that has to be reasserted every run rather than
@@ -534,6 +536,14 @@ void ControlPanel::drawMenuExtension(std::string_view menu, int section) {
 }
 
 void ControlPanel::drawPanels(app::Engine& engine, const FrameStats& stats) {
+    struct FrontCountdown {
+        int& n;
+        ~FrontCountdown() {
+            if (n > 0) {
+                --n;
+            }
+        }
+    } frontCountdown{sequenceFrontFrames_};
     // A panel is its registry entry plus its body. The size is only ever used when the panel is
     // floating; docked, the node decides. The dock hint applies to a window ImGui has no settings
     // for -- a brand-new panel lands in its own region instead of over the world, and one the user
@@ -551,6 +561,9 @@ void ControlPanel::drawPanels(app::Engine& engine, const FrameStats& stats) {
             }
         }
         ImGui::SetNextWindowSize(floatingSize, ImGuiCond_FirstUseEver);
+        if (sequenceFrontFrames_ > 0 && id == "Sequence") {
+            ImGui::SetNextWindowFocus();
+        }
         if (ImGui::Begin(id.data(), open)) {
             // Every panel in the editor wraps its prose, declared once, here, because this lambda
             // is the only place a panel window is begun. Before it there was exactly one

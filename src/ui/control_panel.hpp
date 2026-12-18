@@ -544,6 +544,7 @@ private:
     double lastLayoutSave_ = 0.0;
     bool rebuildLayout_ = false;
     bool firstFrame_ = true;
+    int sequenceFrontFrames_ = 0; // frames left in which Sequence is asked to be the front tab after a layout build
     int newRouteSource_ = 0;
     int newRouteTarget_ = 0;
     // ADR-902: each route row's liveness badge, re-checked when that route changed and about once a second
