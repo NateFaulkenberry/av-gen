@@ -325,6 +325,19 @@ E2E category `timeline` (5 tests). Not in Phase 1: group colour editing (a set c
 - Risks: defining activity for actors whose motion is in parameter tracks (ND walkers); v1 uses clip spans plus actor
   path/key spans, parameter tracks only if Q2 says so.
 
+**Phase 2 as built (ADR-2970).** As planned: `ui::GroupActivity` in `src/ui/timeline/activity.{hpp,cpp}`, unit tag
+`[timeline-activity]`. Activity is clip spans, path and key spans, and **parameter-track motion on the actor's node**
+(`nodes/<node>/...`, from a key to the next differing one; disabled and beat-timed tracks not counted): the owner
+decided Q2 this way on 2026-12-18, for Neon Dreams' walkers. Bins are a power of two, about eight a second (64 to 4096); each actor's spans merge into bin
+ranges so a track counts once per bin; per-group counts come from a difference array and a max pyramid answers any
+pixel column exactly. All groups build at once, keyed by the sequence, groups and project revisions (the parameter
+timeline has none of its own; every authored edit bumps the project's), the cast's count and end ids and the piece's
+length, and only while some group is folded. The bars are as tall and as bright as the count is of
+the group's busiest moment. Hover shows "N of M tracks active"; a press on activity unfolds and seeks; a press where
+there is none is empty lane space, as before. The strip's `StripRect` now carries the view's start and span for tests.
+E2E (category `timeline`): `folded-group-shows-activity` (pixel probe plus a no-rebuild check over idle frames),
+`folded-group-hover-count`, `folded-group-click-opens-and-seeks`.
+
 ### Phase 3: search and filtering (about 1.5 ew)
 
 - Files: `src/ui/timeline/track_filter.{hpp,cpp}` (index of track names, node names, group names, clip names; filters),

@@ -28,6 +28,7 @@
 #include "audio/waveform.hpp"
 #include "seq/sequence.hpp"
 #include "ui/edit_history.hpp"
+#include "ui/timeline/activity.hpp"
 #include "ui/timeline_rows.hpp"
 #include "ui/ui_logic.hpp"
 
@@ -145,6 +146,9 @@ public:
         float visibleHeight = 0.0f;
         // How many points of the panel the toolbar above the strip consumed.
         float toolbarHeight = 0.0f;
+        // ADR-2970: the time axis, so a test can find a moment on it: the second at its left edge and how many it shows.
+        double viewSeconds = 0.0;
+        double spanSeconds = 0.0;
         [[nodiscard]] bool valid() const { return width > 1.0f && height > 1.0f; }
     };
     [[nodiscard]] const StripRect& stripRect() const { return stripRect_; }
@@ -171,6 +175,10 @@ public:
     [[nodiscard]] const TrackArea& trackArea() const { return trackArea_; }
     // The group being renamed, or empty.
     [[nodiscard]] const std::string& renamingGroup() const { return renaming_; }
+    // ADR-2970: the folded groups' overview lanes (and how often they have been built), and the count the pointer was
+    // last shown over one ("" when it is over none).
+    [[nodiscard]] const GroupActivity& activity() const { return activity_; }
+    [[nodiscard]] const std::string& activityShown() const { return activityShown_; }
 
     // ---- what the arrow keys step by (ADR-357) ---------------------------------------------------
     //
@@ -504,6 +512,10 @@ private:
     float renameX_ = 0.0f, renameY_ = 0.0f, renameW_ = 0.0f, renameH_ = 0.0f;
     std::vector<RowRect> rowRects_;
     TrackArea trackArea_;
+    // ADR-2970: what a folded group's row shows.
+    GroupActivity activity_;
+    std::vector<ActivityRun> activityRuns_; // reused each frame
+    std::string activityShown_;
 };
 
 } // namespace avgen::ui

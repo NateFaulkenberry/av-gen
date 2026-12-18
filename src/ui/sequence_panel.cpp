@@ -745,6 +745,17 @@ void SequencePanel::drawStrip(app::Engine& engine) {
     // in there for the same reason: it moves where the time axis starts, and both sides ask.
     // ADR-2900: the track area's rows are the groups and actors in tree order, a folded group's children left out.
     refreshRows(engine);
+    // ADR-2970: the folded groups' overview lanes, built when the sequence, the groups or the length changed (and only
+    // once something is folded: an open group draws no overview).
+    if (!engine.timelineCollapsed().empty()) {
+        activity_.refresh(GroupActivity::Key{engine.sequenceRevision(), engine.timelineGroupsRevision(),
+                                             engine.revisions().project, piece.actors.size(),
+                                             piece.actors.empty() ? std::string{} : piece.actors.front().id,
+                                             piece.actors.empty() ? std::string{} : piece.actors.back().id, duration,
+                                             piece.duration()},
+                          piece.actors, engine.timelineGroups(), engine.timeline().tracks());
+    }
+    activityShown_.clear();
     StripLanes lanes = stripLanesFor(hasAudio, !piece.sectionTimeline.sections.empty(),
                                      rows_.size(), !piece.overlays.empty(), laneZoom_);
     // A narrow panel loses the headers rather than losing the music: below about four hundred
@@ -884,7 +895,9 @@ void SequencePanel::drawStrip(app::Engine& engine) {
                            .hovered = hovered,
                            .visibleHeight = std::min(height, ImGui::GetWindowPos().y +
                                                                  ImGui::GetWindowSize().y - origin.y),
-                           .toolbarHeight = origin.y - (ImGui::GetWindowPos().y - ImGui::GetScrollY())};
+                           .toolbarHeight = origin.y - (ImGui::GetWindowPos().y - ImGui::GetScrollY()),
+                           .viewSeconds = view_,
+                           .spanSeconds = span};
     trackArea_ = TrackArea{.y = origin.y + lanes.actorsTop(),
                            .height = lanes.tracksHeight(),
                            .scroll = lanes.rowScroll,
@@ -1269,6 +1282,36 @@ void SequencePanel::drawStrip(app::Engine& engine) {
                                    : pal.accent;
             draw->AddRectFilled(ImVec2(axisX, origin.y + laneTop), ImVec2(axisRight, origin.y + laneTop + lanes.laneHeight),
                                 mixColour(pal.lane, tint, 0.10f), 2.0f);
+            if (row.collapsed) {
+                // ADR-2970: a folded group shows where the tracks inside it are active, one bar per run of pixel columns
+                // with the same count, as tall and as bright as that count is of the group's busiest moment.
+                const ActivityLane* overview = activity_.lane(row.id);
+                const int columns = std::max(1, static_cast<int>(width));
+                const float perColumn = width / static_cast<float>(columns);
+                activityRuns(activity_, row.id, view_, span, columns, activityRuns_);
+                const float peak = overview != nullptr ? static_cast<float>(std::max<std::uint32_t>(overview->peak(), 1)) : 1.0f;
+                const float bottom = origin.y + laneTop + lanes.laneHeight;
+                for (const ActivityRun& run : activityRuns_) {
+                    // Denser is taller and brighter: low, moderate and high activity read apart at a glance.
+                    const float density = static_cast<float>(run.count) / peak;
+                    const float h = lanes.laneHeight * (0.35f + 0.65f * density);
+                    draw->AddRectFilled(ImVec2(axisX + perColumn * static_cast<float>(run.first), bottom - h),
+                                        ImVec2(axisX + perColumn * static_cast<float>(run.last), bottom),
+                                        mixColour(pal.lane, tint, 0.45f + 0.45f * density));
+                }
+                // The count under the pointer, and a hand: a click there opens the group at that moment.
+                if (overAxis && hoverLane == StripLane::Actors && hoverRowIndex == static_cast<int>(ri) &&
+                    drag_ == Drag::None && mouse.x < axisRight - kRowScrollbarWidth) {
+                    const int column = std::clamp(static_cast<int>((mouse.x - axisX) / perColumn), 0, columns - 1);
+                    const double from = view_ + span * static_cast<double>(column) / static_cast<double>(columns);
+                    const std::uint32_t n = activity_.countIn(row.id, from, from + span / static_cast<double>(columns));
+                    if (n > 0) {
+                        activityShown_ = fmt::format("{} of {} tracks active", n, row.trackCount);
+                        tooltipUnformatted(activityShown_.c_str());
+                        wantCursor = ImGuiMouseCursor_Hand;
+                    }
+                }
+            }
             const bool dropInto = drag_ == Drag::MoveRows && rowDragMoved_ && rowDrop_.valid &&
                                   rowDrop_.into == static_cast<int>(ri);
             std::string label = group != nullptr ? group->name : row.id;
@@ -1801,11 +1844,24 @@ void SequencePanel::drawStrip(app::Engine& engine) {
                 break;
             }
         } else if (lane == StripLane::Actors) {
-            // An actor's lane selects the actor; a group's row on the time axis is empty space (a band starts).
-            if (pressRow >= 0 && rows_[static_cast<std::size_t>(pressRow)].kind == seq::GroupRow::Kind::Actor) {
+            // An actor's lane selects the actor; a group's row on the time axis is empty space (a band starts), except
+            // where a folded group shows activity: a press there opens the group and moves the playhead to that moment.
+            const seq::GroupRow* pressed = pressRow >= 0 ? &rows_[static_cast<std::size_t>(pressRow)] : nullptr;
+            if (pressed != nullptr && pressed->kind == seq::GroupRow::Kind::Actor) {
                 selection_ = Selection::Actor;
-                selected_ = rows_[static_cast<std::size_t>(pressRow)].actorIndex;
+                selected_ = pressed->actorIndex;
                 hitBlock = true;
+            } else if (pressed != nullptr && pressed->collapsed) {
+                const int columns = std::max(1, static_cast<int>(width));
+                const float perColumn = width / static_cast<float>(columns);
+                const int column = std::clamp(static_cast<int>((mouse.x - axisX) / perColumn), 0, columns - 1);
+                const double from = view_ + span * static_cast<double>(column) / static_cast<double>(columns);
+                if (activity_.countIn(pressed->id, from, from + span / static_cast<double>(columns)) > 0) {
+                    const std::string group = pressed->id; // `setFolded` rebuilds the rows
+                    setFolded(engine, group, false);
+                    engine.seekSeconds(std::clamp(mouseTime, 0.0, duration));
+                    hitBlock = true;
+                }
             }
         }
         if (!hitBlock && !selectedSomething) {
