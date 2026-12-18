@@ -2735,20 +2735,22 @@ void Application::initInspectEditor() {
         f.volume = engine_->volume();
         return f;
     };
-    h.play = [this] { (void)engine_->play(); };
-    h.pause = [this] { engine_->pause(); };
-    h.stop = [this] { engine_->stop(); };
-    h.setLoop = [this](bool on) {
+    ui::workspace::TransportHooks hooks;
+    hooks.transport = h.transport;
+    hooks.play = [this] { (void)engine_->play(); };
+    hooks.pause = [this] { engine_->pause(); };
+    hooks.stop = [this] { engine_->stop(); };
+    hooks.setLoop = [this](bool on) {
         Transport& t = engine_->transport();
         t.setLoopEnabled(on);
         if (t.loop().enabled && !t.loop().usable() && t.durationSeconds() > 0.0) {
             t.setLoop(TransportLoop{true, 0.0, t.durationSeconds()}); // the loop needs a range; the whole piece is never wrong
         }
     };
-    h.setRate = [this](double rate) { (void)engine_->transport().setRate(rate); };
-    h.setVolume = [this](float v) { engine_->setVolume(v); };
+    hooks.setRate = [this](double rate) { (void)engine_->transport().setRate(rate); };
+    hooks.setVolume = [this](float v) { engine_->setVolume(v); };
     // ADR-2895: Inspect docks the same transport strip under its viewport, on the same hooks.
-    inspect_->host.transportHooks = {h.transport, h.play, h.pause, h.stop, h.setLoop, h.setRate, h.setVolume};
+    inspect_->host.transportHooks = hooks;
     h.copy = [](const std::string& text) { ImGui::SetClipboardText(text.c_str()); };
     h.midiLearn = [this](const std::string& path) { panel_->midi.learnFor(*engine_, path); };
     h.midiAvailable = [] { return true; };
