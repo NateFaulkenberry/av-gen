@@ -4987,8 +4987,16 @@ void SequencePanel::drawRenameField(app::Engine& engine) {
     if (renaming_.empty()) {
         return;
     }
-    if (engine.timelineGroups().find(renaming_) == nullptr || renameW_ <= 0.0f) {
+    if (engine.timelineGroups().find(renaming_) == nullptr) {
         renaming_.clear();
+        return;
+    }
+    if (renameW_ <= 0.0f) {
+        // No header was laid out for it this frame. A rename that started this frame (a double-click is read after
+        // the rows are drawn) gets its field on the next; one whose row has left the view ends.
+        if (!renameFocus_) {
+            renaming_.clear();
+        }
         return;
     }
     const ImVec2 after = ImGui::GetCursorScreenPos();

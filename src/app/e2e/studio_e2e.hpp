@@ -160,7 +160,7 @@ public:
     // ---- what a step can do (each returns Running until its gesture is complete) ----
     StepResult click(const Query& q, int button = 0, int clicks = 1, bool checkHover = true);
     StepResult hover(const Query& q);
-    StepResult clickAt(float x, float y, int button = 0);
+    StepResult clickAt(float x, float y, int button = 0, int clicks = 1);
     // A left click with Cmd held: Cmd goes down, the click, Cmd comes up (the Sequence panel's add-to-selection click).
     StepResult cmdClickAt(float x, float y);
     StepResult moveTo(float x, float y);
