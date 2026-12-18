@@ -13,6 +13,8 @@
 #
 # Options: --out DIR (default build/release/studio-e2e/<timestamp>), --size WxH (default 1440x900).
 # AVGEN_BUILD names the build folder (default <repo>/build/release).
+# AVGEN_E2E_PROJECT=<project folder or .json> runs the project group on a disposable copy of that project instead of the
+# Audio Response Lab fixture (to check the suite against a real project; the original is only read, never written).
 #
 # Takes the machine's GPU lock itself (tools/gpu-lock.sh), once, for the whole run. Every Studio it starts has a
 # scratch HOME, preferences folder, projects and TMPDIR under the output folder, the fake `claude` (never an account),
@@ -104,10 +106,20 @@ if selects project; then
   # model and one generated sound in its own assets/, so "This project" has something of its own.
   P="$OUT/fixture"
   mkdir -p "$P/assets/models" "$P/assets/audio"
-  cp "$ROOT/examples/audio-response-lab/audio-response-lab.json" "$ROOT/examples/audio-response-lab/audio-response-lab.scene.json" "$P/"
+  if [ -n "${AVGEN_E2E_PROJECT:-}" ]; then
+    SRC="$AVGEN_E2E_PROJECT"
+    [ -d "$SRC" ] || SRC="$(dirname "$SRC")"
+    [ -d "$SRC" ] || { echo "studio-e2e: AVGEN_E2E_PROJECT $AVGEN_E2E_PROJECT not found" >&2; exit 2; }
+    cp -R "$SRC/." "$P/"
+    if [ -f "$AVGEN_E2E_PROJECT" ]; then PROJ_JSON="$P/$(basename "$AVGEN_E2E_PROJECT")"
+    else PROJ_JSON="$(ls "$P"/*.json | grep -v '\.scene\.json$' | grep -v '\.views\.json$' | head -1)"; fi
+  else
+    cp "$ROOT/examples/audio-response-lab/audio-response-lab.json" "$ROOT/examples/audio-response-lab/audio-response-lab.scene.json" "$P/"
+    PROJ_JSON="$P/audio-response-lab.json"
+  fi
   # One stem kept OUTSIDE the project (a generated tone, never a real asset): Overview lists it with Import.
   mkdir -p "$OUT/outside"
-  python3 - "$OUT/outside/E2E-outside.wav" "$OUT/project/home/Desktop/E2E-outside.wav" "$P/audio-response-lab.json" <<'PY'
+  python3 - "$OUT/outside/E2E-outside.wav" "$OUT/project/home/Desktop/E2E-outside.wav" "$PROJ_JSON" <<'PY'
 import json, math, struct, sys, wave
 wav, named, project = sys.argv[1], sys.argv[2], sys.argv[3]
 with wave.open(wav, "wb") as w:
@@ -118,7 +130,7 @@ doc.setdefault("assets", {}).setdefault("stems", []).append({"key": "e2e_outside
 json.dump(doc, open(project, "w"), indent=2)
 PY
   [ -f "$ROOT/assets/kenney/grass.glb" ] && cp "$ROOT/assets/kenney/grass.glb" "$P/assets/models/e2e-grass.glb"
-  run_group project --project "$P/audio-response-lab.json" --workspace overview \
+  run_group project --project "$PROJ_JSON" --workspace overview \
     --ai-script "$ROOT/tests/data/studio/e2e.ai-script.json" || FAILED=1
 fi
 "$APP" --e2e-merge "$OUT"
