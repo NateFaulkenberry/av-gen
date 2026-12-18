@@ -126,7 +126,11 @@ void TimelineTab::drawAdd(Clock::time_point now) {
         single("Add marker " + name, tool::sequence_add_marker, edit::addMarkerArgs(playhead_, name, markerKind_ == 1), now);
         markerName_[0] = '\0';
     }
+    // Each group wraps to its own line when the panel is too narrow to hold it, so no control is cut off.
     ImGui::SameLine(0.0f, 20.0f);
+    if (ImGui::GetContentRegionAvail().x < 300.0f) {
+        ImGui::NewLine();
+    }
     ImGui::SetNextItemWidth(110.0f);
     ImGui::InputTextWithHint("##shot", edit::defaultShotName(view_).c_str(), shotName_, sizeof(shotName_));
     ImGui::SameLine();
@@ -139,6 +143,9 @@ void TimelineTab::drawAdd(Clock::time_point now) {
         shotName_[0] = '\0';
     }
     ImGui::SameLine(0.0f, 20.0f);
+    if (ImGui::GetContentRegionAvail().x < 300.0f) {
+        ImGui::NewLine();
+    }
     // The parameter a key goes on: the inspector's first row until the person types another.
     const std::string focus = env_.focusedRow ? env_.focusedRow() : std::string{};
     if (keyTargetFor_ != focus && !focus.empty() && !ImGui::IsAnyItemActive()) {

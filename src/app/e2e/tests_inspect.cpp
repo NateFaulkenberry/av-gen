@@ -489,7 +489,7 @@ void addInspectTests(std::vector<TestDef>& out) {
                 d.vars["hash0"] = std::to_string(d.pictureStats().hash);
                 return StepResult::done();
             })
-            .step("click Look through it", [](Driver& d) { return d.click(in("###inspect.inspector", "Look through it")); })
+            .step("click Look through", [](Driver& d) { return d.click(in("###inspect.inspector", "Look through")); })
             .frames("the viewport switches", 20)
             .check("the viewport is behind the camera", [](Driver& d) -> std::optional<std::string> {
                 const auto rig = d.rigPose(d.vars["camName"]);
