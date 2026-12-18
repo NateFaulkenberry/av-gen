@@ -14,6 +14,20 @@ namespace avgen::app::e2e {
 
 namespace {
 
+// Whether the panel window with exactly this name is the front tab of its dock node.
+bool isFrontPanel(const char* name) {
+    ImGuiContext* g = ImGui::GetCurrentContext();
+    if (g == nullptr) {
+        return false;
+    }
+    for (ImGuiWindow* w : g->Windows) {
+        if (w->WasActive && !w->Hidden && std::string_view(w->Name) == name) {
+            return w->DockNode == nullptr || w->DockTabIsVisible;
+        }
+    }
+    return false;
+}
+
 std::optional<std::string> describeClipping(Driver& d, const std::string& where) {
     const auto cut = d.clipped("");
     if (cut.empty()) {
@@ -104,6 +118,29 @@ void addLayoutTests(std::vector<TestDef>& out) {
                                  return std::nullopt;
                              })
                       .check("no error logged", noErrorsLogged)
+                      .take());
+
+    out.push_back(T("layout.advanced-dock-opens-on-sequence", "layout",
+                    "Advanced's bottom dock opens on the Sequence tab after Reset This Workspace")
+                      .screen("Advanced > bottom tab group")
+                      .component("dock layout")
+                      .expect("after View > Reset This Workspace in Advanced, Sequence is the front tab of the bottom "
+                              "dock, not Modulation")
+                      .step("project", needProject, 20.0)
+                      .step("go to Advanced", [](Driver& d) { return goToWorkspace(d, "Advanced", "advanced"); })
+                      .frames("settle", 10)
+                      .step("View > Reset This Workspace",
+                            [](Driver& d) { return openMenuItem(d, "View", "Reset This Workspace"); })
+                      .frames("relayout", 20)
+                      .check("Sequence is in front", [](Driver&) -> std::optional<std::string> {
+                          if (!isFrontPanel("Sequence")) {
+                              return std::string("after Reset This Workspace the Sequence tab is not the front tab");
+                          }
+                          if (isFrontPanel("Modulation")) {
+                              return std::string("Modulation is in front of Sequence");
+                          }
+                          return std::nullopt;
+                      })
                       .take());
 
     out.push_back(T("layout.resize-rapidly", "layout", "Resizing the window repeatedly keeps Studio responsive")
