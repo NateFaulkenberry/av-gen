@@ -52,6 +52,7 @@ class InspectWorkspace;
 }
 namespace avgen::ui {
 class SequencePanel;
+class ControlPanel;
 }
 
 namespace avgen::app {
@@ -195,6 +196,11 @@ public:
     // The edit history's undo stack, labels oldest first, and who made the newest entry ("" is the person).
     [[nodiscard]] std::vector<std::string> historyLabels() const;
     [[nodiscard]] std::string newestAuthor() const;
+    // The Advanced layout's panels (Modulation's Routes list lives in it), or null when there is no editor.
+    [[nodiscard]] ui::ControlPanel* advancedPanel();
+    // The editor's one history: how many entries Cmd+Z can take back, and the newest one's words.
+    [[nodiscard]] std::size_t undoDepth();
+    [[nodiscard]] std::string undoLabel();
     // Settings opened the way a sheet's link opens it (ADR-2661's path; New Project has no such link today).
     void openSettingsFromSheet();
     [[nodiscard]] const ui::e2e::ItemRegistry& items() const { return ui::e2e::ItemRegistry::get(); }

@@ -522,9 +522,9 @@ void ControlPanel::drawMenuExtension(std::string_view menu, int section) {
         exampleMenu(app::kOfflineExamplesMenu, false);
         ImGui::EndMenu();
     }
-    // The Engineering Lab Suite (ADR-261): opening a lab is opening a scene, with its overlay profile; every lab is
+    // The Engineering Lab Suite (ADR-261), shown as the Test Scenes menu: opening a lab is opening a scene, with its overlay profile; every lab is
     // listed with its status, and one with no fixture is greyed.
-    if (ImGui::BeginMenu("Engineering Labs")) {
+    if (ImGui::BeginMenu("Test Scenes")) {
         for (const labs::LabDescriptor& lab : labs::labs()) {
             const bool openable = !lab.fixture.empty() && onOpenLab;
             const std::string label = lab.status == labs::LabStatus::Built
@@ -1440,6 +1440,36 @@ void ControlPanel::drawRoutesTab(app::Engine& engine) {
     ImGui::SliderFloat("Master gain", &modulator.masterGain, 0.0f, 3.0f);
     ImGui::Separator();
 
+    // ADR-2980: each edit made here is one history entry. The routes as they are at the start of a press are what an
+    // undo puts back; the entry is pushed when the drag is released or the click or choice lands (`end`, below).
+    const double now = ImGui::GetTime();
+    routeRemove_.tick(now);
+    const bool pointerPressed = ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+    const bool inputHeld = ImGui::IsMouseDown(ImGuiMouseButton_Left) || ImGui::IsAnyItemActive();
+    routeEdits_.begin(modulator.routes(), pointerPressed, inputHeld);
+    const auto recordStructural = [&](std::string label, std::vector<ModRoute> before) {
+        if (edits != nullptr) {
+            edits->history().push(routeEditCommand(std::move(label), std::move(before), modulator.routes(), engine.timeline()));
+        }
+        routeEdits_.reset();
+    };
+    // The path filter: set when Studio opens this list at a route (a route badge, Go to, Create's Reactivity rows).
+    if (!routesFilterPath_.empty()) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(routesFilterTitle(routesFilterPath_).c_str());
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Show all")) {
+            routesFilterPath_.clear();
+        }
+        ImGui::SameLine();
+        std::size_t matching = 0;
+        for (const ModRoute& r : modulator.routes()) {
+            matching += r.target == routesFilterPath_ ? 1 : 0;
+        }
+        ImGui::TextDisabled("%s", routesCountText(matching, modulator.routes().size()).c_str());
+        ImGui::Separator();
+    }
+
     // ---- add route ----
     // The picker shows each signal's name with what it is beside it (`ui::routeSourceItem`: "kick",
     // "density", "section change"...); the route stores the name.
@@ -1488,8 +1518,10 @@ void ControlPanel::drawRoutesTab(app::Engine& engine) {
         r.amount = 1.0f;
         r.chain.attackMs = 20.0f;
         r.chain.decayMs = 200.0f;
+        std::vector<ModRoute> before = modulator.routes();
         modulator.addRoute(r);
         engine.rebind();
+        recordStructural("Add route " + routeTitle(r), std::move(before));
     }
     ImGui::Separator();
 
@@ -1497,7 +1529,6 @@ void ControlPanel::drawRoutesTab(app::Engine& engine) {
     static const char* ops[] = {"add", "multiply", "replace", "min", "max"};
     static const char* curves[] = {"linear", "power", "log", "exp", "scurve"};
     static const char* envelopes[] = {"none", "peak hold", "linear fall"};
-    int removeIndex = -1;
     auto& routes = modulator.routes();
     // ADR-902: each route's liveness verdict, shown beside its header the way "[ignored]" is shown
     // beside an inert parameter. A route that changed is re-checked at once; every route is re-checked
@@ -1557,8 +1588,18 @@ void ControlPanel::drawRoutesTab(app::Engine& engine) {
         routeRowHeights_.assign(routes.size(), 0.0f);
     }
     const float rowSpacing = ImGui::GetStyle().ItemSpacing.y;
+    int removeIndex = -1;
+    int copyIndex = -1;
+    if (!routesFilterPath_.empty() && std::none_of(routes.begin(), routes.end(), [&](const ModRoute& r) {
+            return r.target == routesFilterPath_;
+        })) {
+        ImGui::TextDisabled("No routes");
+    }
     for (std::size_t i = 0; i < routes.size(); ++i) {
         auto& route = routes[i];
+        if (!routesFilterPath_.empty() && route.target != routesFilterPath_) {
+            continue;
+        }
         // A click on a route in the World panel's Influences list lands here (ADR-211): open it,
         // scroll it into view and mark it, then clear the request so it fires once. Matched on
         // (source, target) rather than an index, because both panels redraw from the same live list
@@ -1611,11 +1652,24 @@ void ControlPanel::drawRoutesTab(app::Engine& engine) {
                 tooltipUnformatted(note.tooltip.c_str());
             }
         }
-        ImGui::SameLine(ImGui::GetContentRegionAvail().x - 60);
+        ImGui::SameLine(ImGui::GetContentRegionAvail().x - 190);
         ImGui::Checkbox("##on", &route.enabled);
         ImGui::SameLine();
-        if (ImGui::SmallButton("x")) {
-            removeIndex = static_cast<int>(i);
+        if (ImGui::SmallButton("Copy")) {
+            copyIndex = static_cast<int>(i);
+        }
+        ImGui::SameLine();
+        // Two clicks: the first arms, the second removes. It disarms when the pointer leaves the button or after a
+        // few seconds.
+        const std::uint64_t identity = routeSignature(route);
+        const bool removeArmed = routeRemove_.armedFor(i, identity);
+        if (ImGui::SmallButton(removeArmed ? "Remove?###remove" : "Remove###remove")) {
+            if (routeRemove_.click(i, identity, now)) {
+                removeIndex = static_cast<int>(i);
+            }
+        }
+        if (removeArmed && !ImGui::IsItemHovered()) {
+            routeRemove_.pointerLeft();
         }
         if (open) {
             route.amount = sanitiseFinite(route.amount);
@@ -1736,10 +1790,29 @@ void ControlPanel::drawRoutesTab(app::Engine& engine) {
         ImGui::PopID();
         routeRowHeights_[i] = std::max(1.0f, ImGui::GetCursorPosY() - rowTop - rowSpacing);
     }
+    if (copyIndex >= 0) {
+        std::vector<ModRoute> before = routes;
+        const std::size_t at = static_cast<std::size_t>(copyIndex);
+        ModRoute twin = twinOf(routes[at]);
+        routes.insert(routes.begin() + static_cast<std::ptrdiff_t>(at) + 1, std::move(twin));
+        routeRowHeights_.clear();
+        engine.rebind();
+        recordStructural("Copy route " + routeTitle(routes[at]), std::move(before));
+    }
     if (removeIndex >= 0) {
+        std::vector<ModRoute> before = routes;
+        const std::string title = routeTitle(routes[static_cast<std::size_t>(removeIndex)]);
         routes.erase(routes.begin() + removeIndex);
         routeRowHeights_.clear(); // the rows below moved up: measure them again
         engine.rebind();
+        recordStructural("Remove route " + title, std::move(before));
+    }
+    // The widgets above changed routes in place: a finished drag, click or choice is one history entry.
+    if (auto edit = routeEdits_.end(routes, ImGui::IsMouseDown(ImGuiMouseButton_Left) || ImGui::IsAnyItemActive())) {
+        if (edits != nullptr) {
+            edits->history().push(routeEditCommand(std::move(edit->label), std::move(edit->before), std::move(edit->after),
+                                                   engine.timeline()));
+        }
     }
 }
 

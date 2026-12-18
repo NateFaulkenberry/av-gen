@@ -5573,7 +5573,7 @@ void Application::serviceOpenSequence(int framesRendered) {
             log::error("open-sequence: no lab '{}' (have: {})", item.substr(4), labs::labKeys());
             return;
         }
-        log::info("open-sequence: Engineering Labs > {}", labs::lab(*id).title);
+        log::info("open-sequence: Test Scenes > {}", labs::lab(*id).title);
         panel_->onOpenLab(labs::lab(*id));
     } else if (item.starts_with("example:")) {
         const std::string name = item.substr(8);

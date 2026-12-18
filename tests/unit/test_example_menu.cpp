@@ -185,11 +185,17 @@ TEST_CASE("An example whose files are missing says so, and how to make them", "[
     // The scene is missing: it cannot open, and the label and tooltip say why and how to fix it.
     auto status = app::exampleStatus(gen);
     CHECK(status.readiness == app::ExampleReadiness::Unavailable);
-    CHECK(app::exampleLabel(gen, status) == "Gen  (needs generating)");
+    CHECK(app::exampleLabel(gen, status) == "Gen  (not installed)");
     const std::string tip = app::exampleTooltip(gen, status);
     CHECK(tip.find("p.scene.json") != std::string::npos);
     CHECK(tip.find("song.wav") != std::string::npos);
-    CHECK(tip.find("python3 make.py") != std::string::npos);
+    CHECK(tip.find("python3 make.py") == std::string::npos); // the command stays in the index, not the tooltip
+    CHECK(tip.find("Generate it with") == std::string::npos);
+    CHECK(tip.find("Not installed: this example's files aren't in this copy of AV Gen.") != std::string::npos);
+    // An example with no command says the same.
+    const auto& absent = (*all)[1];
+    CHECK(app::exampleTooltip(absent, app::exampleStatus(absent)).find("Not installed: this example's files aren't in this copy of AV Gen.") !=
+          std::string::npos);
 
     // The generator has run (no restart): the scene opens, but without its song.
     std::ofstream(dir / "p.scene.json") << "{}";
@@ -197,6 +203,7 @@ TEST_CASE("An example whose files are missing says so, and how to make them", "[
     CHECK(status.readiness == app::ExampleReadiness::NoAudio);
     CHECK(app::exampleLabel(gen, status) == "Gen  (no audio)");
     CHECK(app::exampleTooltip(gen, status).find("python3 make.py") == std::string::npos);
+    CHECK(app::exampleTooltip(gen, status).find("Not installed") == std::string::npos); // it opens: nothing to say
 
     std::ofstream(dir / "song.wav") << "x";
     status = app::exampleStatus(gen);
@@ -205,10 +212,10 @@ TEST_CASE("An example whose files are missing says so, and how to make them", "[
     CHECK(app::exampleLabel(gen, status) == "Gen");
     CHECK(app::exampleTooltip(gen, status) == "d");
 
-    // A missing file with no generator is a broken entry, and is labelled as such rather than "needs generating".
+    // A missing file with no generator is a broken entry, and is labelled the same way: the person is never offered a command.
     const auto gone = app::exampleStatus((*all)[1]);
     CHECK(gone.readiness == app::ExampleReadiness::Unavailable);
-    CHECK(app::exampleLabel((*all)[1], gone) == "Gone  (missing files)");
+    CHECK(app::exampleLabel((*all)[1], gone) == "Gone  (not installed)");
 
     // `generate` is a command or nothing.
     std::ofstream(dir / "index.json") << R"({"examples":[{"name":"A","category":"C","description":"d","project":"p.json","generate":1}]})";

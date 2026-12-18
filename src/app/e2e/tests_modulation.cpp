@@ -1,0 +1,334 @@
+// Studio E2E: Advanced > Modulation > Routes (ADR-2980). The four things Edit's Modulation tab did that this list did
+// not: a path filter, a twin ("Copy"), a two-click remove, and one history entry per edit. Each is driven with the
+// pointer and the keyboard on the fixture project, and read back from the engine (`modulation.list`) and the editor's
+// history, not from the picture.
+
+#include "app/e2e/tests_common.hpp"
+
+#include "app/application.hpp"
+#include "ui/control_panel.hpp"
+
+#include <fmt/format.h>
+
+namespace avgen::app::e2e {
+
+namespace {
+
+using nlohmann::json;
+constexpr const char* kModulation = "Modulation";
+constexpr const char* kA = "post/grade/contrast";   // two routes
+constexpr const char* kB = "post/grade/saturation"; // one route
+
+json routesNow(Driver& d) {
+    const json got = d.callTool("modulation.list");
+    return got.is_object() ? got.value("routes", json::array()) : json::array();
+}
+
+int routesTo(Driver& d, const std::string& target) {
+    int n = 0;
+    for (const json& r : routesNow(d)) {
+        n += r.value("target", "") == target ? 1 : 0;
+    }
+    return n;
+}
+
+std::string routeList(Driver& d) {
+    std::string out;
+    for (const json& r : routesNow(d)) {
+        out += fmt::format("{}{} -> {} ({:.2f}{})", out.empty() ? "" : "; ", r.value("source", ""), r.value("target", ""),
+                           r.value("amount", 0.0), r.value("enabled", true) ? "" : ", off");
+    }
+    return out.empty() ? "no routes" : out;
+}
+
+// The routes the cases start from, made as a script would (arranging the test, not under test): none, then these.
+StepResult arrange(Driver& d, const std::vector<std::pair<std::string, std::string>>& routes) {
+    std::string err;
+    for (int guard = 0; guard < 200 && !routesNow(d).empty(); ++guard) {
+        (void)d.callTool("modulation.remove", {{"index", static_cast<int>(routesNow(d).size()) - 1}}, &err);
+        if (!err.empty()) {
+            return StepResult::fail("could not clear the routes: " + err);
+        }
+    }
+    for (const auto& [source, target] : routes) {
+        (void)d.callTool("modulation.create", {{"source", source}, {"target", target}, {"amount", 0.5}}, &err);
+        if (!err.empty()) {
+            return StepResult::fail(fmt::format("could not make {} -> {}: {}", source, target, err));
+        }
+    }
+    return StepResult::done(fmt::format("{} route(s)", routes.size()));
+}
+
+bool headerShown(Driver& d, const std::string& title) { return d.present(in(kModulation, title)); }
+
+std::optional<std::string> expectRoutesShown(Driver& d, const std::vector<std::string>& shown, const std::vector<std::string>& hidden) {
+    for (const std::string& t : shown) {
+        if (!headerShown(d, t)) {
+            return "the list does not show \"" + t + "\"; it has: " + d.items().near(kModulation, 30);
+        }
+    }
+    for (const std::string& t : hidden) {
+        if (headerShown(d, t)) {
+            return "the list still shows \"" + t + "\"";
+        }
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+void addModulationTests(std::vector<TestDef>& out) {
+    const std::string bassA = std::string("audio.bass -> ") + kA;
+    const std::string midA = std::string("audio.mid -> ") + kA;
+    const std::string bassB = std::string("audio.bass -> ") + kB;
+    const std::string arrangeFirst = "three routes: two on one parameter, one on another";
+
+    out.push_back(
+        T("modulation.path-filter", "modulation", "Routes opened at a parameter show only that parameter's routes; Show all brings the rest back")
+            .screen("Advanced > Modulation > Routes")
+            .component("path filter, Show all")
+            .expect("opened at a parameter path, the list shows that path's routes and the words \"Routes for <path>\" with a "
+                    "Show all button; Show all clears it and every route is listed again")
+            .tag("undo")
+            .step("project", needProject, 20.0)
+            .step("Advanced", [](Driver& d) { return goToWorkspace(d, "Advanced", "advanced"); })
+            .step(arrangeFirst,
+                  [=](Driver& d) { return arrange(d, {{"audio.bass", kA}, {"audio.mid", kA}, {"audio.bass", kB}}); })
+            .step("the Modulation tab", [](Driver& d) { return clickDockTab(d, kModulation, kModulation); })
+            .waitFor("shown", [](Driver& d) { return d.present(exactly(kModulation, "Master gain")); }, "the Routes list", 5.0)
+            .step("Studio opens the list at that parameter (what a route badge does)",
+                  [](Driver& d) {
+                      d.advancedPanel()->filterRoutesTo(kA);
+                      return StepResult::done();
+                  })
+            .frames("settle", 6)
+            .check("only that parameter's routes, and the way back",
+                   [=](Driver& d) -> std::optional<std::string> {
+                       if (!d.present(in(kModulation, std::string("Routes for ") + kA))) {
+                           return "no \"Routes for " + std::string(kA) + "\" line: " + d.items().near(kModulation, 30);
+                       }
+                       if (!d.present(in(kModulation, "Show all"))) {
+                           return "no Show all button";
+                       }
+                       return expectRoutesShown(d, {bassA, midA}, {bassB});
+                   })
+            .click("Show all", in(kModulation, "Show all"))
+            .frames("settle", 4)
+            .check("every route is listed again",
+                   [=](Driver& d) -> std::optional<std::string> {
+                       if (d.present(in(kModulation, "Show all"))) {
+                           return "Show all is still there after it was pressed";
+                       }
+                       return expectRoutesShown(d, {bassA, midA, bassB}, {});
+                   })
+            .check("no error logged", noErrorsLogged)
+            .cleanup("no routes", [](Driver& d) { return arrange(d, {}); })
+            .take());
+
+    out.push_back(
+        T("modulation.copy-twin", "modulation", "Copy makes a twin of a route, as one history entry")
+            .screen("Advanced > Modulation > Routes")
+            .component("Copy")
+            .expect("Copy on a route adds a second route with the same source, target and depth, right after it, and Cmd+Z "
+                    "takes the twin away in one step")
+            .tag("undo")
+            .step("project", needProject, 20.0)
+            .step("Advanced", [](Driver& d) { return goToWorkspace(d, "Advanced", "advanced"); })
+            .step("one route", [](Driver& d) { return arrange(d, {{"audio.bass", kA}}); })
+            .step("the Modulation tab", [](Driver& d) { return clickDockTab(d, kModulation, kModulation); })
+            .waitFor("shown", [](Driver& d) { return d.present(exactly(kModulation, "Master gain")); }, "the Routes list", 5.0)
+            .frames("settle", 6)
+            .step("remember the history",
+                  [](Driver& d) {
+                      d.setNum("undo0", static_cast<double>(d.undoDepth()));
+                      return StepResult::done();
+                  })
+            .click("Copy", in(kModulation, "Copy"))
+            .waitFor("two routes", [](Driver& d) { return routesNow(d).size() == 2; }, "a second route", 4.0)
+            .check("the twin is the same route",
+                   [](Driver& d) -> std::optional<std::string> {
+                       const json r = routesNow(d);
+                       if (r.size() != 2 || r[0].value("source", "") != r[1].value("source", "") ||
+                           r[0].value("target", "") != r[1].value("target", "") ||
+                           r[0].value("amount", 0.0) != r[1].value("amount", -1.0)) {
+                           return "the routes are: " + routeList(d);
+                       }
+                       return std::nullopt;
+                   })
+            .check("one history entry",
+                   [](Driver& d) -> std::optional<std::string> {
+                       const double made = static_cast<double>(d.undoDepth()) - d.num("undo0");
+                       if (made != 1.0) {
+                           return fmt::format("Copy made {} history entries, not one", made);
+                       }
+                       return std::nullopt;
+                   })
+            .key("Cmd+Z", "Cmd+Z")
+            .waitFor("one route", [](Driver& d) { return routesNow(d).size() == 1; }, "Undo to take the twin away", 4.0)
+            .check("the history is back where it was",
+                   [](Driver& d) -> std::optional<std::string> {
+                       if (static_cast<double>(d.undoDepth()) != d.num("undo0")) {
+                           return "after Undo the history holds " + std::to_string(d.undoDepth()) + " entries";
+                       }
+                       return std::nullopt;
+                   })
+            .check("no error logged", noErrorsLogged)
+            .cleanup("no routes", [](Driver& d) { return arrange(d, {}); })
+            .take());
+
+    out.push_back(
+        T("modulation.two-click-remove", "modulation", "Remove takes two clicks, and the first one lapses")
+            .screen("Advanced > Modulation > Routes")
+            .component("Remove")
+            .expect("the first click on Remove arms it (it reads \"Remove?\") and removes nothing; moving the pointer away "
+                    "disarms it; the first click again, then a second, removes the route; an armed button also lapses on its "
+                    "own after a few seconds")
+            .tag("undo")
+            .step("project", needProject, 20.0)
+            .step("Advanced", [](Driver& d) { return goToWorkspace(d, "Advanced", "advanced"); })
+            .step("two routes", [](Driver& d) { return arrange(d, {{"audio.bass", kA}, {"audio.bass", kB}}); })
+            .step("the Modulation tab", [](Driver& d) { return clickDockTab(d, kModulation, kModulation); })
+            .waitFor("shown", [](Driver& d) { return d.present(exactly(kModulation, "Master gain")); }, "the Routes list", 5.0)
+            .frames("settle", 6)
+            .click("first click on the first route's Remove", exactly(kModulation, "Remove", 0))
+            .frames("settle", 3)
+            .check("armed, and nothing removed",
+                   [](Driver& d) -> std::optional<std::string> {
+                       if (!d.present(exactly(kModulation, "Remove?"))) {
+                           return "the button did not change to Remove?: " + d.items().near(kModulation, 30);
+                       }
+                       if (routesNow(d).size() != 2) {
+                           return "the first click removed a route: " + routeList(d);
+                       }
+                       return std::nullopt;
+                   })
+            .hover("the pointer leaves the button", exactly(kModulation, "Master gain"))
+            .frames("settle", 4)
+            .check("disarmed",
+                   [](Driver& d) -> std::optional<std::string> {
+                       if (d.present(exactly(kModulation, "Remove?"))) {
+                           return "the button is still armed after the pointer left it";
+                       }
+                       if (routesNow(d).size() != 2) {
+                           return "a route went: " + routeList(d);
+                       }
+                       return std::nullopt;
+                   })
+            .click("arm it again", exactly(kModulation, "Remove", 0))
+            .frames("settle", 3)
+            .waitFor("it lapses on its own", [](Driver& d) { return !d.present(exactly(kModulation, "Remove?")); },
+                     "the armed button to lapse after a few seconds", 12.0)
+            .check("still two routes",
+                   [](Driver& d) -> std::optional<std::string> {
+                       return routesNow(d).size() == 2 ? std::nullopt : std::optional<std::string>("a route went: " + routeList(d));
+                   })
+            .step("remember the history",
+                  [](Driver& d) {
+                      d.setNum("undo0", static_cast<double>(d.undoDepth()));
+                      return StepResult::done();
+                  })
+            .click("first click", exactly(kModulation, "Remove", 0))
+            .frames("settle", 2)
+            .click("second click", exactly(kModulation, "Remove?", 0))
+            .waitFor("one route", [](Driver& d) { return routesNow(d).size() == 1; }, "the route to go", 4.0)
+            .check("the right route went, as one history entry",
+                   [](Driver& d) -> std::optional<std::string> {
+                       const json r = routesNow(d);
+                       if (r.size() != 1 || r[0].value("target", "") != kB) {
+                           return "the routes are: " + routeList(d);
+                       }
+                       if (static_cast<double>(d.undoDepth()) - d.num("undo0") != 1.0) {
+                           return "Remove made " + std::to_string(static_cast<double>(d.undoDepth()) - d.num("undo0")) +
+                                  " history entries, not one";
+                       }
+                       return std::nullopt;
+                   })
+            .key("Cmd+Z", "Cmd+Z")
+            .waitFor("two routes", [](Driver& d) { return routesNow(d).size() == 2; }, "Undo to bring the route back", 4.0)
+            .check("no error logged", noErrorsLogged)
+            .cleanup("no routes", [](Driver& d) { return arrange(d, {}); })
+            .take());
+
+    out.push_back(
+        T("modulation.edit-is-one-history-entry", "modulation", "A depth drag, an on/off click and a combo choice are one history entry each")
+            .screen("Advanced > Modulation > Routes")
+            .component("amount slider, on/off checkbox, op combo, Edit > Undo")
+            .expect("dragging a route's amount adds exactly one history entry, and Cmd+Z puts the amount back; turning the "
+                    "route off is one entry and Cmd+Z turns it on")
+            .tag("undo")
+            .step("project", needProject, 20.0)
+            .step("Advanced", [](Driver& d) { return goToWorkspace(d, "Advanced", "advanced"); })
+            .step("one route", [](Driver& d) { return arrange(d, {{"audio.bass", kA}}); })
+            .step("the Modulation tab", [](Driver& d) { return clickDockTab(d, kModulation, kModulation); })
+            .waitFor("shown", [](Driver& d) { return d.present(exactly(kModulation, "Master gain")); }, "the Routes list", 5.0)
+            .frames("settle", 6)
+            .step("remember the history",
+                  [](Driver& d) {
+                      d.setNum("undo0", static_cast<double>(d.undoDepth()));
+                      d.setNum("amount0", routesNow(d).at(0).value("amount", 0.0));
+                      return StepResult::done();
+                  })
+            .step("drag the amount",
+                  [](Driver& d) {
+                      const Item* it = d.find(exactly(kModulation, "amount"));
+                      if (it == nullptr) {
+                          return StepResult::fail("no amount slider: " + d.items().near(kModulation, 30));
+                      }
+                      const ImVec2 c = it->centre();
+                      return d.drag(c.x - 40.0f, c.y, c.x + 40.0f, c.y, 10);
+                  })
+            .frames("settle", 4)
+            .check("the amount moved, in one history entry",
+                   [](Driver& d) -> std::optional<std::string> {
+                       const double now = routesNow(d).at(0).value("amount", 0.0);
+                       if (now == d.num("amount0")) {
+                           return "the drag did not change the amount";
+                       }
+                       const double made = static_cast<double>(d.undoDepth()) - d.num("undo0");
+                       if (made != 1.0) {
+                           return fmt::format("the drag made {} history entries, not one", made);
+                       }
+                       if (d.undoLabel().find("audio.bass") == std::string::npos) {
+                           return "the entry is called \"" + d.undoLabel() + "\"";
+                       }
+                       return std::nullopt;
+                   })
+            .key("Cmd+Z", "Cmd+Z")
+            .frames("settle", 4)
+            .check("Undo puts the amount back",
+                   [](Driver& d) -> std::optional<std::string> {
+                       const double now = routesNow(d).at(0).value("amount", 0.0);
+                       if (std::abs(now - d.num("amount0")) > 1e-4) {
+                           return fmt::format("after Undo the amount is {}, not {}", now, d.num("amount0"));
+                       }
+                       if (static_cast<double>(d.undoDepth()) != d.num("undo0")) {
+                           return "Undo took a different number of entries: the history holds " + std::to_string(d.undoDepth());
+                       }
+                       return std::nullopt;
+                   })
+            .click("turn the route off", byId(kModulation, "##on"))
+            .frames("settle", 4)
+            .check("off, in one history entry",
+                   [](Driver& d) -> std::optional<std::string> {
+                       if (routesNow(d).at(0).value("enabled", true)) {
+                           return "the route is still on";
+                       }
+                       if (static_cast<double>(d.undoDepth()) - d.num("undo0") != 1.0) {
+                           return "turning it off made " + std::to_string(static_cast<double>(d.undoDepth()) - d.num("undo0")) +
+                                  " history entries, not one";
+                       }
+                       return std::nullopt;
+                   })
+            .key("Cmd+Z", "Cmd+Z")
+            .frames("settle", 4)
+            .check("Undo turns it back on",
+                   [](Driver& d) -> std::optional<std::string> {
+                       return routesNow(d).at(0).value("enabled", false) ? std::nullopt
+                                                                          : std::optional<std::string>("the route is still off");
+                   })
+            .check("no error logged", noErrorsLogged)
+            .cleanup("no routes", [](Driver& d) { return arrange(d, {}); })
+            .take());
+}
+
+} // namespace avgen::app::e2e

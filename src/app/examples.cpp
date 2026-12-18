@@ -94,7 +94,7 @@ std::string exampleLabel(const ExampleInfo& example, const ExampleStatus& status
     case ExampleReadiness::Ready: return example.name;
     case ExampleReadiness::NoAudio: return example.name + "  (no audio)";
     case ExampleReadiness::Unavailable:
-        return example.name + (example.generate.empty() ? "  (missing files)" : "  (needs generating)");
+        return example.name + "  (not installed)";
     }
     return example.name;
 }
@@ -112,8 +112,10 @@ std::string exampleTooltip(const ExampleInfo& example, const ExampleStatus& stat
     for (const auto& file : status.missing) {
         text += "\n  " + file.string();
     }
-    if (status.readiness == ExampleReadiness::Unavailable && !example.generate.empty()) {
-        text += fmt::format("\n\nGenerate it with:\n  {}", example.generate);
+    // An example that cannot open says so in one line. The command that makes its files stays in the index and the
+    // docs (`ExampleInfo::generate`); it is not offered to the person here.
+    if (status.readiness == ExampleReadiness::Unavailable) {
+        text += "\n\nNot installed: this example's files aren't in this copy of AV Gen.";
     }
     return text;
 }

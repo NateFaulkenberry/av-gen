@@ -19,7 +19,8 @@ namespace avgen::ui::shell {
 [[nodiscard]] std::string saveStateText(const studio::SessionSlice& s, bool scratch);
 // "SHOW · output, share" while a show runs; empty otherwise.
 [[nodiscard]] std::string showChipText(const studio::ShowSlice& show);
-// "GPU lock: held by this Studio" / "GPU lock: waiting for gv3-test (pid 4121)"; empty when no show holds or wants it.
+// "Waiting for the GPU: another render is using it" while another process holds the lock this Studio wants (no agent
+// name, no pid); empty when this Studio holds it, and when no show holds or wants it.
 [[nodiscard]] std::string gpuLockText(const studio::ShowSlice& show);
 // "Jobs 2 · rendering 34%", "Jobs 1 · held: show active"; empty when nothing is unfinished.
 [[nodiscard]] std::string jobsText(const studio::JobsSlice& jobs);

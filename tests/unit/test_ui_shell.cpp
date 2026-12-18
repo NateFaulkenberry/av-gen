@@ -382,9 +382,13 @@ TEST_CASE("The bars say only what the engine reported", "[ui][shell][status]") {
     CHECK(showChipText(show) == "SHOW \xc2\xb7 output, share");
     CHECK(gpuLockText(show).empty());
     show.gpuLock = us::GpuLockView{.held = false, .contended = true, .holderPid = 4121, .holderName = "gv3-test"};
-    CHECK(gpuLockText(show) == "GPU lock: waiting for gv3-test (pid 4121)");
+    CHECK(gpuLockText(show) == "Waiting for the GPU: another render is using it");
+    CHECK(gpuLockText(show).find("gv3-test") == std::string::npos);
+    CHECK(gpuLockText(show).find("4121") == std::string::npos);
+    show.gpuLock = us::GpuLockView{.held = false, .contended = true};
+    CHECK(gpuLockText(show) == "Waiting for the GPU: another render is using it"); // no holder named: the same words
     show.gpuLock = us::GpuLockView{.held = true};
-    CHECK(gpuLockText(show) == "GPU lock: held by this Studio");
+    CHECK(gpuLockText(show).empty()); // this Studio holds the lock: nothing to say
 
     st::JobsSlice jobs;
     CHECK(jobsText(jobs).empty());

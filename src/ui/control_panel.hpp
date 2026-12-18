@@ -35,6 +35,7 @@
 #include "ui/output_preview.hpp"
 #include "ui/theme.hpp"
 #include "ui/route_row_logic.hpp"
+#include "ui/routes_list_logic.hpp"
 #include "ui/ui_logic.hpp"
 #include "ui/shell/commands.hpp"
 
@@ -469,6 +470,12 @@ private:
     void drawForensicArms();
     void drawModulation(app::Engine& engine);
     void drawRoutesTab(app::Engine& engine);
+public:
+    // Advanced > Modulation > Routes shows only the routes aimed at `path` (a route badge, Go to, Create's Reactivity
+    // rows). Empty shows every route. "Show all" in the list clears it.
+    void filterRoutesTo(const std::string& path) { routesFilterPath_ = path; }
+    [[nodiscard]] const std::string& routesFilter() const { return routesFilterPath_; }
+private:
     void drawSourcesTab(app::Engine& engine);
     void drawPresetsTab(app::Engine& engine);
     void drawShadersTab(app::Engine& engine);
@@ -558,6 +565,10 @@ private:
     std::vector<RouteLivenessRow> routeLiveness_;
     params::liveness::Registry::SetFindings routeLivenessSet_; // ADR-1802: the set rules' findings, per route
     LivenessSweep routeLivenessSweep_;                         // ADR-1802: which rows the periodic refresh visits next
+    // ADR-2980: the Routes list's path filter ("" = every route), the two-click remove and the edit recorder.
+    std::string routesFilterPath_;
+    TwoClickRemove routeRemove_;
+    RouteEditRecorder routeEdits_;
     std::vector<float> routeRowHeights_; // ADR-1802: each route row's height when last drawn (0 = not yet)
     int newSourceKind_ = 0;
     char newSourceName_[64] = "wobble";
