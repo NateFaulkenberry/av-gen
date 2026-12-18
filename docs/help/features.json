@@ -485,6 +485,54 @@
    "callSite": "src/app/application.cpp, the world editor key block"
   },
   {
+   "command": "inspect.fly-forward",
+   "keys": "W",
+   "context": "Inspect viewport",
+   "description": "Fly the Inspect camera forward, while the pointer is over the viewport.",
+   "document": "reference/keyboard-shortcuts",
+   "callSite": "src/app/application.cpp, the Inspect fly keys"
+  },
+  {
+   "command": "inspect.fly-left",
+   "keys": "A",
+   "context": "Inspect viewport",
+   "description": "Fly the Inspect camera left.",
+   "document": "reference/keyboard-shortcuts",
+   "callSite": "src/app/application.cpp, the Inspect fly keys"
+  },
+  {
+   "command": "inspect.fly-back",
+   "keys": "S",
+   "context": "Inspect viewport",
+   "description": "Fly the Inspect camera back.",
+   "document": "reference/keyboard-shortcuts",
+   "callSite": "src/app/application.cpp, the Inspect fly keys"
+  },
+  {
+   "command": "inspect.fly-right",
+   "keys": "D",
+   "context": "Inspect viewport",
+   "description": "Fly the Inspect camera right.",
+   "document": "reference/keyboard-shortcuts",
+   "callSite": "src/app/application.cpp, the Inspect fly keys"
+  },
+  {
+   "command": "inspect.fly-down",
+   "keys": "Q",
+   "context": "Inspect viewport",
+   "description": "Fly the Inspect camera down.",
+   "document": "reference/keyboard-shortcuts",
+   "callSite": "src/app/application.cpp, the Inspect fly keys"
+  },
+  {
+   "command": "inspect.fly-up",
+   "keys": "E",
+   "context": "Inspect viewport",
+   "description": "Fly the Inspect camera up.",
+   "document": "reference/keyboard-shortcuts",
+   "callSite": "src/app/application.cpp, the Inspect fly keys"
+  },
+  {
    "command": "inspect.clean-view",
    "keys": "H",
    "context": "Inspect viewport",

@@ -1387,3 +1387,5 @@ confirm the citation you are about to change is your own.
 | [2973](ADR-2973-organising-pass.md) | Agents organise the timeline by default: `timeline.organise`, a backstop for new ungrouped tracks, and "Organised the timeline" as an undo entry of its own. |
 | [3000](ADR-3000-find-tracks.md) | Find tracks on the timeline: search by id, node, group and clip names, with Active now, Clips in view and Selected; view state, the folded set untouched. |
 | [3001](ADR-3001-find-tracks-tool.md) | Agents find tracks with `timeline.find_tracks`, and a `timeline.organise` group may take the tracks a search finds (`match`). |
+| [3040](ADR-3040-wasd-flies-and-the-digits-are-the-tools.md) | WASD flies the camera; 1 2 3 4 are the tools. |
+| [3041](ADR-3041-the-assets-tab-lists-the-references-folder.md) | The Assets tab lists the project's references folder. |
