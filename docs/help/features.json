@@ -581,16 +581,8 @@
    "callSite": "src/ui/shell/command_table.cpp, the Studio command registry"
   },
   {
-   "command": "workspace.edit",
-   "keys": "Cmd+4",
-   "context": "General",
-   "description": "Switch to the Edit workspace.",
-   "document": "start/interface",
-   "callSite": "src/ui/shell/command_table.cpp, the Studio command registry"
-  },
-  {
    "command": "workspace.render",
-   "keys": "Cmd+5",
+   "keys": "Cmd+4",
    "context": "General",
    "description": "Switch to the Render workspace.",
    "document": "start/interface",
@@ -598,7 +590,7 @@
   },
   {
    "command": "workspace.advanced",
-   "keys": "Cmd+6",
+   "keys": "Cmd+5",
    "context": "General",
    "description": "Switch to the Advanced workspace.",
    "document": "start/interface",

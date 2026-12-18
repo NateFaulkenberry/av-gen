@@ -22,10 +22,9 @@ the foot: the **status bar**. Between them, the current workspace.
 |---|---|---|
 | Overview | `Cmd+1` | what the project is, what needs attention, the latest results |
 | Create | `Cmd+2` | requests, iterations, results and notes with the agents |
-| Inspect | `Cmd+3` | the scene outline, the inspector, assets and stems |
-| Edit | `Cmd+4` | direct editing, History and Problems |
-| Render | `Cmd+5` | output settings, one jobs list and the project's outputs |
-| Advanced | `Cmd+6` | every engineering panel, unchanged |
+| Inspect | `Cmd+3` | the scene outline, the editable inspector, layers, assets, stems, problems, history and the timeline |
+| Render | `Cmd+4` | output settings, one jobs list and the project's outputs |
+| Advanced | `Cmd+5` | every engineering panel, unchanged |
 
 Each workspace keeps its own layout, so switching is instant and changes nothing in the project. With no project
 open Studio shows Home. In this build every workspace but Advanced shows what will be there and points to Advanced,

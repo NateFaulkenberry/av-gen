@@ -63,7 +63,7 @@ a feature that does not exist, and one that fails on click looks like a bug.
 
 | Entry | Shortcut | Does |
 |---|---|---|
-| Overview ... Advanced | `Cmd+1` ... `Cmd+6` | switch workspace |
+| Overview ... Advanced | `Cmd+1` ... `Cmd+5` | switch workspace |
 | Perform | `Cmd+Shift+L` | performance mode (not in this build yet: greyed, with the reason) |
 | Go to Anything... | `Cmd+K` | commands, workspaces, recent projects and Help |
 | Notifications | | everything Studio has told you |
