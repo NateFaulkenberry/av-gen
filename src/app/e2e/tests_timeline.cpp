@@ -6,10 +6,15 @@
 #include "app/e2e/tests_common.hpp"
 
 #include "app/application.hpp"
+#include "assets/image.hpp"
 #include "ui/sequence_panel.hpp"
 
 #include <fmt/format.h>
+#include <imgui.h>
+#include <imgui_internal.h>
 
+#include <algorithm>
+#include <array>
 #include <fstream>
 
 namespace avgen::app::e2e {
@@ -54,13 +59,13 @@ std::vector<std::string> actorIdsNow(Driver& d) {
 }
 
 // The project's cast and groups, set as a script would (arranging the test, not under test).
-StepResult arrange(Driver& d, int actors, json groups) {
+StepResult arrangeCast(Driver& d, const json& cast, json groups) {
     const json c = content(d);
     json patch = json::array();
     if (c.contains("sequence") && c["sequence"].is_object()) {
-        patch.push_back({{"op", "add"}, {"path", "/sequence/actors"}, {"value", actorsJson(actors)}});
+        patch.push_back({{"op", "add"}, {"path", "/sequence/actors"}, {"value", cast}});
     } else {
-        patch.push_back({{"op", "add"}, {"path", "/sequence"}, {"value", json{{"actors", actorsJson(actors)}}}});
+        patch.push_back({{"op", "add"}, {"path", "/sequence"}, {"value", json{{"actors", cast}}}});
     }
     if (groups.is_null()) {
         groups = json{{"version", 1}, {"root", json::array()}, {"groups", json::object()}};
@@ -71,8 +76,10 @@ StepResult arrange(Driver& d, int actors, json groups) {
     if (!err.empty()) {
         return StepResult::fail("could not arrange the cast: " + err);
     }
-    return StepResult::done(fmt::format("{} actor(s)", actors));
+    return StepResult::done(fmt::format("{} actor(s)", cast.size()));
 }
+
+StepResult arrange(Driver& d, int actors, json groups) { return arrangeCast(d, actorsJson(actors), std::move(groups)); }
 
 ui::SequencePanel* panel(Driver& d) { return d.sequencePanel(); }
 
@@ -209,6 +216,126 @@ std::string groupNamed(const json& groups, const std::string& name) {
 }
 
 StepResult restore(Driver& d) { return arrange(d, 0, json()); }
+
+// ---- a folded group's overview lane (ADR-2970) ------------------------------------------------------------------------
+//
+// Busy holds actors 0 to 2: actor 0 plays a clip from 8 s to 22 s, actor 1 from 15 s to 22 s, and actor 2 moves through
+// keys from 33 s to 44 s. Actors 3 and 4 are outside it and play from the start to the end, so a lane that counted them
+// would be lit everywhere. Busy's lane: one track 8-15 s, two 15-22 s, one 33-44 s, nothing else.
+constexpr const char* kBusy = "b0000001";
+
+json overviewCast() {
+    const auto clip = [](double t, const char* name) { return json{{"time", t}, {"clip", name}}; };
+    const auto key = [](double t, double x) { return json{{"time", t}, {"position", {x, 0.0, 0.0}}}; };
+    json cast = json::array();
+    cast.push_back({{"id", actorId(0)}, {"clips", json::array({clip(8.0, "Walk"), clip(22.0, "")})}});
+    cast.push_back({{"id", actorId(1)}, {"clips", json::array({clip(15.0, "Run"), clip(22.0, "")})}});
+    cast.push_back({{"id", actorId(2)}, {"keys", json::array({key(33.0, 0.0), key(44.0, 6.0)})}});
+    cast.push_back({{"id", actorId(3)}, {"clips", json::array({clip(0.0, "Dance")})}});
+    // Its keys make the piece a minute long (the fixture has no length of its own the strip goes by).
+    cast.push_back({{"id", actorId(4)}, {"clips", json::array({clip(0.0, "Dance")})},
+                    {"keys", json::array({key(0.0, 0.0), key(60.0, 6.0)})}});
+    return cast;
+}
+
+json overviewGroups() {
+    return json{{"version", 1},
+                {"root", json::array({member("group", kBusy), member("actor", actorId(3)), member("actor", actorId(4))})},
+                {"groups", {{kBusy, {{"name", "Busy"},
+                                     {"children", json::array({member("actor", actorId(0)), member("actor", actorId(1)),
+                                                               member("actor", actorId(2))})}}}}}};
+}
+
+// Where a moment is on a row's time axis (window points), or nothing when it is not in view.
+std::optional<float> xOf(Driver& d, const std::string& row, double seconds) {
+    const auto* r = rowOf(d, row);
+    const auto& strip = panel(d)->stripRect();
+    if (r == nullptr || strip.spanSeconds <= 0.0 || seconds < strip.viewSeconds ||
+        seconds > strip.viewSeconds + strip.spanSeconds) {
+        return std::nullopt;
+    }
+    return r->axisX + static_cast<float>((seconds - strip.viewSeconds) / strip.spanSeconds) * r->axisWidth;
+}
+
+// The moment under a point of a row's time axis.
+double timeAt(Driver& d, const std::string& row, float x) {
+    const auto* r = rowOf(d, row);
+    const auto& strip = panel(d)->stripRect();
+    return strip.viewSeconds + static_cast<double>((x - r->axisX) / r->axisWidth) * strip.spanSeconds;
+}
+
+// A point on Busy's folded row at `seconds`, `fy` of the way down; remembered in phase 0 so a gesture's later frames aim
+// at the same place.
+StepResult atBusy(Driver& d, double seconds, float fy, const std::function<StepResult(float, float)>& act) {
+    if (d.phase() == 0) {
+        const auto x = xOf(d, kBusy, seconds);
+        const auto* r = rowOf(d, kBusy);
+        if (!x || r == nullptr) {
+            return StepResult::fail(fmt::format("{:.0f} s is not on Busy's row in view (rows: {}; view {:.1f} s + {:.1f} s)",
+                                                seconds, rowsSeen(d), panel(d)->stripRect().viewSeconds,
+                                                panel(d)->stripRect().spanSeconds));
+        }
+        d.setNum("_bx", *x);
+        d.setNum("_by", r->y + r->height * fy);
+    }
+    return act(static_cast<float>(d.num("_bx")), static_cast<float>(d.num("_by")));
+}
+
+bool tooltipShown() {
+    for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows) {
+        if (w->WasActive && !w->Hidden && (w->Flags & ImGuiWindowFlags_Tooltip) != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Arranges the cast, opens Advanced > Sequence and folds Busy with its arrow (every overview test starts here).
+T& foldedBusy(T& t) {
+    return t.step("project", needProject, 20.0)
+        .step("a group of three among five actors", [](Driver& d) { return arrangeCast(d, overviewCast(), overviewGroups()); })
+        .step("Advanced", [](Driver& d) { return goToWorkspace(d, "Advanced", "advanced"); })
+        .step("the Sequence tab", [](Driver& d) { return clickDockTab(d, kSequence, kSequence); })
+        .step("a taller Sequence panel", [](Driver& d) { return dragDockTopEdge(d, kSequence, -kTaller); })
+        .waitFor("rows", rowsDrawn, "the track rows", 5.0)
+        .step("fold Busy", [](Driver& d) { return clickArrow(d, kBusy); })
+        .waitFor("folded", [](Driver& d) {
+            const auto* r = rowOf(d, kBusy);
+            return r != nullptr && r->collapsed;
+        }, "Busy folded", 3.0)
+        .check("the first 55 seconds are in view", [](Driver& d) -> std::optional<std::string> {
+            if (!xOf(d, kBusy, 0.5) || !xOf(d, kBusy, 55.0)) {
+                return fmt::format("the strip shows {:.1f} s from {:.1f} s; the test needs 0-55 s",
+                                   panel(d)->stripRect().spanSeconds, panel(d)->stripRect().viewSeconds);
+            }
+            return std::nullopt;
+        });
+}
+
+// The colour of a capture around a point (window points): the median of a 5x3 pixel box, so a one-pixel line drawn
+// across the lane (a beat, a marker) does not decide it.
+std::optional<std::array<int, 3>> colourAt(const scene::TextureData& img, float scale, float x, float y) {
+    std::vector<std::array<int, 3>> box;
+    const int cx = static_cast<int>(x * scale);
+    const int cy = static_cast<int>(y * scale);
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -2; dx <= 2; ++dx) {
+            const int px = cx + dx;
+            const int py = cy + dy;
+            if (px < 0 || py < 0 || px >= static_cast<int>(img.width) || py >= static_cast<int>(img.height)) {
+                return std::nullopt;
+            }
+            const std::size_t i = (static_cast<std::size_t>(py) * img.width + static_cast<std::size_t>(px)) * 4;
+            box.push_back({img.data[i], img.data[i + 1], img.data[i + 2]});
+        }
+    }
+    std::sort(box.begin(), box.end(), [](const auto& a, const auto& b) { return a[0] + a[1] + a[2] < b[0] + b[1] + b[2]; });
+    return box[box.size() / 2];
+}
+
+int distance(const std::array<int, 3>& a, const std::array<int, 3>& b) {
+    return std::abs(a[0] - b[0]) + std::abs(a[1] - b[1]) + std::abs(a[2] - b[2]);
+}
 
 } // namespace
 
@@ -546,6 +673,161 @@ void addTimelineTests(std::vector<TestDef>& out) {
             .cleanup("the panel's height back", [](Driver& d) { return dragDockTopEdge(d, kSequence, kTaller); })
             .cleanup("save it", [](Driver& d) { return d.key("Cmd+S"); })
             .take());
+
+    {
+        T t("timeline.folded-group-shows-activity", "timeline", "A folded group's row shows where its tracks are active");
+        t.screen("Advanced > Sequence")
+            .component("group fold arrow, folded group row");
+        t.expect("folding Busy turns its row into an overview: the capture is lit where its actors have clips or keys "
+                 "(8-22 s, 33-44 s) and is the row's own colour where they have none, though two actors outside the "
+                 "group play the whole time; a frame that changes nothing builds no overview");
+        foldedBusy(t)
+            .step("remember the builds", [](Driver& d) {
+                d.setNum("builds", static_cast<double>(panel(d)->activity().builds()));
+                return StepResult::done();
+            })
+            .frames("idle frames", 12)
+            .check("no rebuild on an unchanged frame", [](Driver& d) -> std::optional<std::string> {
+                const auto now = panel(d)->activity().builds();
+                if (now == 0 || static_cast<double>(now) != d.num("builds")) {
+                    return fmt::format("the overview was built {} time(s) before twelve idle frames and {} after", d.num("builds"), now);
+                }
+                return std::nullopt;
+            })
+            .step("point away from the strip", [](Driver& d) { return d.moveTo(d.windowWidth() * 0.5f, 40.0f); })
+            .frames("settle", 4)
+            .capture("timeline-overview-lane")
+            .frames("written", 6)
+            .check("lit where Busy's tracks are active, not elsewhere", [](Driver& d) -> std::optional<std::string> {
+                const auto img = assets::loadImage(d.outDir() / "captures" / "timeline-overview-lane.png", false);
+                const auto* r = rowOf(d, kBusy);
+                if (!img || img->width == 0 || r == nullptr) {
+                    return std::string("the capture does not read, or Busy's row is gone");
+                }
+                const float scale = static_cast<float>(img->width) / std::max(d.windowWidth(), 1.0f);
+                const float y = r->y + r->height - 3.0f; // inside even the shortest bar
+                const auto sample = [&](double seconds) -> std::optional<std::array<int, 3>> {
+                    const auto x = xOf(d, kBusy, seconds);
+                    return x ? colourAt(*img, scale, *x, y) : std::nullopt;
+                };
+                std::vector<std::array<int, 3>> gaps;
+                for (const double t : {4.0, 27.0, 50.0}) {
+                    const auto c = sample(t);
+                    if (!c) {
+                        return fmt::format("{:.0f} s is not on the capture", t);
+                    }
+                    gaps.push_back(*c);
+                }
+                for (const auto& g : gaps) {
+                    if (distance(g, gaps.front()) > 24) {
+                        return fmt::format("the row is not one colour where Busy has no activity: ({},{},{}) at 4 s, "
+                                           "({},{},{}) elsewhere", gaps[0][0], gaps[0][1], gaps[0][2], g[0], g[1], g[2]);
+                    }
+                }
+                for (const double t : {11.0, 18.0, 38.0}) {
+                    const auto c = sample(t);
+                    if (!c || distance(*c, gaps.front()) < 60) {
+                        return fmt::format("nothing drawn at {:.0f} s, where Busy's tracks are active: ({},{},{}) against "
+                                           "({},{},{}) in a gap", t, c ? (*c)[0] : -1, c ? (*c)[1] : -1, c ? (*c)[2] : -1,
+                                           gaps[0][0], gaps[0][1], gaps[0][2]);
+                    }
+                }
+                return std::nullopt;
+            })
+            .check("folding is not an edit", [](Driver& d) -> std::optional<std::string> {
+                return groupsNow(d) == overviewGroups() ? std::nullopt
+                                                        : std::optional<std::string>("folding changed the groups");
+            })
+            .check("nothing open", nothingOpen)
+            .check("no error logged", noErrorsLogged)
+            .cleanup("unfold Busy", [](Driver& d) { return clickArrow(d, kBusy); })
+            .cleanup("put the cast back", restore)
+            .cleanup("the panel's height back", [](Driver& d) { return dragDockTopEdge(d, kSequence, kTaller); });
+        out.push_back(t.take());
+    }
+
+    {
+        T t("timeline.folded-group-hover-count", "timeline", "Hovering a folded group's row shows how many of its tracks are active");
+        t.screen("Advanced > Sequence")
+            .component("folded group row, tooltip");
+        t.expect("over Busy's row at 18 s a tooltip says two of its three tracks are active, at 11 s one; over a "
+                 "moment with nothing (27 s) there is no count");
+        foldedBusy(t)
+            .step("point at 18 s", [](Driver& d) { return atBusy(d, 18.0, 0.5f, [&d](float x, float y) { return d.moveTo(x, y); }); })
+            .waitFor("two", [](Driver& d) { return panel(d)->activityShown() == "2 of 3 tracks active" && tooltipShown(); },
+                     "a tooltip saying 2 of 3 tracks active", 3.0)
+            .step("point at 11 s", [](Driver& d) { return atBusy(d, 11.0, 0.5f, [&d](float x, float y) { return d.moveTo(x, y); }); })
+            .waitFor("one", [](Driver& d) { return panel(d)->activityShown() == "1 of 3 tracks active" && tooltipShown(); },
+                     "a tooltip saying 1 of 3 tracks active", 3.0)
+            .step("point at 27 s", [](Driver& d) { return atBusy(d, 27.0, 0.5f, [&d](float x, float y) { return d.moveTo(x, y); }); })
+            .frames("settle", 4)
+            .check("no count over a gap", [](Driver& d) -> std::optional<std::string> {
+                if (!panel(d)->activityShown().empty() || tooltipShown()) {
+                    return "a count is shown over a moment with no activity: \"" + panel(d)->activityShown() + "\"";
+                }
+                return std::nullopt;
+            })
+            .check("nothing open", nothingOpen)
+            .check("no error logged", noErrorsLogged)
+            .cleanup("unfold Busy", [](Driver& d) { return clickArrow(d, kBusy); })
+            .cleanup("put the cast back", restore)
+            .cleanup("the panel's height back", [](Driver& d) { return dragDockTopEdge(d, kSequence, kTaller); });
+        out.push_back(t.take());
+    }
+
+    {
+        T t("timeline.folded-group-click-opens-and-seeks", "timeline", "A click on a folded group's activity opens it there");
+        t.screen("Advanced > Sequence")
+            .component("folded group row");
+        t.expect("a click on Busy's row where nothing is active leaves it folded and the playhead where it was; a click "
+                 "on its activity at 38 s unfolds it and moves the playhead to the moment clicked");
+        foldedBusy(t)
+            .step("remember the playhead", [](Driver& d) {
+                d.setNum("pos", d.transportNow().position);
+                return StepResult::done();
+            })
+            .step("click a gap (27 s)", [](Driver& d) { return atBusy(d, 27.0, 0.5f, [&d](float x, float y) { return d.clickAt(x, y); }); })
+            .frames("settle", 6)
+            .check("still folded, the playhead unmoved", [](Driver& d) -> std::optional<std::string> {
+                const auto* r = rowOf(d, kBusy);
+                if (r == nullptr || !r->collapsed) {
+                    return "a click where nothing is active unfolded Busy: " + rowsSeen(d);
+                }
+                if (std::abs(d.transportNow().position - d.num("pos")) > 0.05) {
+                    return fmt::format("a click where nothing is active moved the playhead from {:.2f} s to {:.2f} s",
+                                       d.num("pos"), d.transportNow().position);
+                }
+                return std::nullopt;
+            })
+            .step("click the activity at 38 s", [](Driver& d) {
+                return atBusy(d, 38.0, 0.5f, [&d](float x, float y) {
+                    d.setNum("want", timeAt(d, kBusy, x));
+                    return d.clickAt(x, y);
+                });
+            })
+            .waitFor("unfolded", [](Driver& d) {
+                const auto* r = rowOf(d, kBusy);
+                return r != nullptr && !r->collapsed;
+            }, "Busy unfolded", 3.0)
+            .waitFor("seeked", [](Driver& d) { return std::abs(d.transportNow().position - d.num("want")) < 0.25; },
+                     "the playhead at the moment clicked", 3.0)
+            .check("Busy's tracks are drawn under it", [](Driver& d) -> std::optional<std::string> {
+                const auto* a = rowOf(d, actorId(2));
+                if (a == nullptr || a->depth != 1) {
+                    return "actor 2 is not drawn inside Busy: " + rowsSeen(d);
+                }
+                return std::nullopt;
+            })
+            .check("opening is not an edit", [](Driver& d) -> std::optional<std::string> {
+                return groupsNow(d) == overviewGroups() ? std::nullopt
+                                                        : std::optional<std::string>("opening changed the groups");
+            })
+            .check("nothing open", nothingOpen)
+            .check("no error logged", noErrorsLogged)
+            .cleanup("put the cast back", restore)
+            .cleanup("the panel's height back", [](Driver& d) { return dragDockTopEdge(d, kSequence, kTaller); });
+        out.push_back(t.take());
+    }
 }
 
 } // namespace avgen::app::e2e
