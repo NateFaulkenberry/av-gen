@@ -111,7 +111,7 @@ public:
     }
     void failed(std::uint64_t nowNs) {
         std::uint64_t wait = kFirstWaitNs;
-        for (int i = 1; i < failures_ && wait < kMaxWaitNs; ++i) {
+        for (int i = 0; i < failures_ && wait < kMaxWaitNs; ++i) {
             wait *= 2;
         }
         wait = wait < kMaxWaitNs ? wait : kMaxWaitNs;
