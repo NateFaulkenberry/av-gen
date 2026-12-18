@@ -838,7 +838,26 @@ public:
     // ADR-2900: which timeline groups are collapsed (`editor.timeline.collapsed`). View state: saved with the project,
     // never an undo entry.
     [[nodiscard]] const std::vector<std::string>& timelineCollapsed() const { return timelineCollapsed_; }
-    void setTimelineCollapsed(std::vector<std::string> ids) { timelineCollapsed_ = std::move(ids); }
+    void setTimelineCollapsed(std::vector<std::string> ids) {
+        if (ids != timelineCollapsed_) {
+            timelineCollapsed_ = std::move(ids);
+            ++timelineCollapsedRevision_;
+        }
+    }
+    // Moves whenever the folded set changes, by whoever changes it (the panel, a `timeline.fold` call, a load).
+    [[nodiscard]] std::uint64_t timelineCollapsedRevision() const { return timelineCollapsedRevision_; }
+    // ADR-2973: the organising pass. The first organising call of an agent request records the block as it was before
+    // it; at the end of the request the edit-history sink splits the pass into its own undo entry ("Organised the
+    // timeline"). `take` hands the mark over and clears it; `clear` drops it (a request beginning).
+    void markTimelineOrganise() {
+        if (!timelineOrganiseMark_) {
+            timelineOrganiseMark_ = timelineGroups_;
+        }
+    }
+    [[nodiscard]] std::optional<seq::TimelineGroups> takeTimelineOrganiseMark() {
+        return std::exchange(timelineOrganiseMark_, std::nullopt);
+    }
+    void clearTimelineOrganiseMark() { timelineOrganiseMark_.reset(); }
     // The path tracer's authored settings (ADR-366). A peer of the render settings, not a member
     // of them: the two renderers share a resolution and nothing else.
     [[nodiscard]] PathTraceSettings& pathTraceSettings() { return pathTrace_; }
@@ -1562,6 +1581,8 @@ private:
     // patch replaces it, so opening and saving a project never destroys it.
     nlohmann::json timelineGroupsUnread_;
     std::vector<std::string> timelineCollapsed_; // ADR-2900: editor.timeline.collapsed
+    std::uint64_t timelineCollapsedRevision_ = 0;
+    std::optional<seq::TimelineGroups> timelineOrganiseMark_; // ADR-2973
     std::uint64_t sequenceRevision_ = 0;       // ADR-2900: bumped by every install and clear of the sequence
     PathTraceSettings pathTrace_;
     ControlHub controlHub_;

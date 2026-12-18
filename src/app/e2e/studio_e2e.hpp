@@ -192,6 +192,9 @@ public:
     [[nodiscard]] ui::inspect::InspectWorkspace* inspect();
     // The Advanced layout's Sequence panel (its last drawn rows and strip), or null when there is no editor.
     [[nodiscard]] ui::SequencePanel* sequencePanel();
+    // The edit history's undo stack, labels oldest first, and who made the newest entry ("" is the person).
+    [[nodiscard]] std::vector<std::string> historyLabels() const;
+    [[nodiscard]] std::string newestAuthor() const;
     // Settings opened the way a sheet's link opens it (ADR-2661's path; New Project has no such link today).
     void openSettingsFromSheet();
     [[nodiscard]] const ui::e2e::ItemRegistry& items() const { return ui::e2e::ItemRegistry::get(); }

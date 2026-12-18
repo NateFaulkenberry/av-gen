@@ -1,4 +1,4 @@
-#include "ui/timeline/activity.hpp"
+#include "seq/timeline_activity.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -6,7 +6,7 @@
 #include <unordered_map>
 #include <utility>
 
-namespace avgen::ui {
+namespace avgen::seq {
 
 std::vector<ActivitySpan> actorActivity(const seq::Actor& actor, double endOfPiece) {
     std::vector<ActivitySpan> out;
@@ -271,4 +271,4 @@ void activityRuns(const GroupActivity& activity, std::string_view group, double 
     }
 }
 
-} // namespace avgen::ui
+} // namespace avgen::seq

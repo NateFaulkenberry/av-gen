@@ -74,8 +74,15 @@ public:
     // Who the entries this sink pushes are by: empty (the default) is the person; the assistant's sink is named by its
     // owner, and each task's entry is renamed to its iteration (`EditHistory::setAuthor`) once the Create view knows it.
     void setAuthor(std::string author) { author_ = std::move(author); }
+    // ADR-2973: the assistant's sink. Its commit splits the request's timeline organising into an entry of its own
+    // ("Organised the timeline", undone on its own), and when the request added tracks and left them out of every
+    // group it organises them first, by the default rules (`seq::defaultOrganisePlan`). The person's sink does neither.
+    void setOrganise(bool on) { organise_ = on; }
 
 private:
+    void beginOrganise();
+    void organiseNewTracks();
+
     Engine* engine_;
     EditSystem* edits_;
     // Still underneath: this sink makes a task *undoable*, the snapshot makes it *abortable*, and
@@ -85,6 +92,8 @@ private:
     EditCapture capture_;
     std::uint64_t committedState_ = 0;
     std::string author_;
+    bool organise_ = false;
+    std::vector<std::string> actorsAtBegin_; // ADR-2973: the tracks there were when the request began
 };
 
 } // namespace avgen::app

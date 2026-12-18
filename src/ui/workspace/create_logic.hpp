@@ -280,6 +280,11 @@ enum class SendAction : std::uint8_t { Start, Queue };
 // Undo iteration (ADR-752's rule, `taskUndoState`): offered only while the iteration's edit is the newest on the one
 // history, so it is exactly one Cmd+Z. `historyState`/`historyCanUndo` are the edit history's now.
 [[nodiscard]] session::Gate undoIterationGate(const Iteration* it, std::uint64_t historyState, bool historyCanUndo);
+// ADR-2973: the history state an iteration's Undo compares with its own (`taskEditState`). An agent request's timeline
+// organising is an entry of its own ("Organised the timeline") pushed just above the request's; the iteration is still
+// the newest thing when only that entry is above it, and its Undo takes both. `entries` says how many undos that is.
+[[nodiscard]] std::uint64_t iterationHistoryState(const EditHistory& history, std::uint64_t taskEditState,
+                                                  int* entries = nullptr);
 
 // Names the history entry of each finished iteration "Iteration N: <request>" (once its number is known), so Edit > Undo
 // says which iteration it takes back. `done` holds the iterations already named or with nothing to name.

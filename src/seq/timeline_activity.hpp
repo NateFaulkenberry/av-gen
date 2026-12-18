@@ -28,7 +28,7 @@
 #include <string_view>
 #include <vector>
 
-namespace avgen::ui {
+namespace avgen::seq {
 
 struct ActivitySpan {
     double from = 0.0; // seconds
@@ -125,4 +125,4 @@ struct ActivityRun {
 void activityRuns(const GroupActivity& activity, std::string_view group, double from, double span, int columns,
                   std::vector<ActivityRun>& out);
 
-} // namespace avgen::ui
+} // namespace avgen::seq

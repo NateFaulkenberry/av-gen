@@ -3,6 +3,7 @@
 #include "ai/control_plane.hpp"
 #include "ai/delegation.hpp"
 #include "core/log.hpp"
+#include "seq/timeline_organise.hpp"
 #include "ui/edit_history.hpp"
 #include "ui/workspace/create_claude.hpp"
 #include "ui/workspace/create_decision_logic.hpp"
@@ -790,6 +791,25 @@ Gate undoIterationGate(const Iteration* it, std::uint64_t historyState, bool his
     case ui::TaskUndo::None: break;
     }
     return {GateState::Disabled, "This iteration changed nothing that can be undone", {}};
+}
+
+std::uint64_t iterationHistoryState(const EditHistory& history, std::uint64_t taskEditState, int* entries) {
+    if (entries != nullptr) {
+        *entries = 1;
+    }
+    const std::size_t n = history.undoSize();
+    if (history.stateId() != taskEditState && n >= 2) {
+        const auto all = history.undoEntries();
+        if (all.back().command != nullptr && all.back().command->label == seq::kOrganisedLabel) {
+            if (all[n - 2].state == taskEditState) {
+                if (entries != nullptr) {
+                    *entries = 2;
+                }
+                return taskEditState;
+            }
+        }
+    }
+    return history.stateId();
 }
 
 void nameIterationEdits(const IterationLog& log, EditHistory& history, std::set<std::string>& done) {

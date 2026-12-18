@@ -61,6 +61,7 @@
 #include "api/show_state.hpp"
 #include "api/view_host.hpp"
 #include "core/error.hpp"
+#include "seq/timeline_groups.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -503,6 +504,16 @@ void registerAssetTools(ai::ToolRegistry& registry);
 void registerViewTools(ai::ToolRegistry& registry);
 void registerNavTools(ai::ToolRegistry& registry);   // ADR-2225 piece E
 void registerCrowdTools(ai::ToolRegistry& registry); // ADR-2225 piece E
+// ADR-2971: timeline.list_groups, create_group, move, rename_group, delete_group, fold, group_activity, organise
+// (api/timeline_tools.cpp).
+void registerTimelineTools(ai::ToolRegistry& registry);
+// ADR-2972: who a call arranges the timeline's groups as -- the person (and a bare context) as the owner, every Claude
+// role and outside client as an agent.
+[[nodiscard]] seq::Arranger timelineArranger(const nlohmann::json& actor);
+// ADR-2972: a `timelineGroups` block about to replace `before`, stamped with who arranges it; refused when an agent's
+// edit changes what the owner arranged. An agent's edit also marks the request's organising pass (ADR-2973).
+[[nodiscard]] std::optional<ai::ToolResult> arrangeTimelineGroups(ai::ToolContext& ctx, const seq::TimelineGroups& before,
+                                                                  nlohmann::json& block);
 // `job.wait`'s answer for a record, shared by the tool body (host thread) and `Session::waitOnCaller`.
 [[nodiscard]] CallResult jobWaitResult(const JobRecord& record, bool timedOut);
 // ADR-2157: `document.get`, `document.validate`, `document.patch` and `project.validate`

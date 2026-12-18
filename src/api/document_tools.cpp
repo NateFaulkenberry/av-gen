@@ -1037,6 +1037,12 @@ ToolResult patchProject(const json& args, ai::ToolContext& ctx) {
         blocks.push_back(json{{"key", key}, {"changed", std::move(paths)}});
         changedBlocks.emplace(key, now);
     }
+    // ADR-2972: the groups as their arranger leaves them; an agent's patch may not change what the owner arranged.
+    if (const auto tg = changedBlocks.find("timelineGroups"); tg != changedBlocks.end() && !dryRun) {
+        if (auto refused = arrangeTimelineGroups(ctx, engine.timelineGroups(), tg->second)) {
+            return *refused;
+        }
+    }
 
     // 3b. Owner, 2026-12-14: a project is self-contained. A patch may keep a file the project already names, but it
     // cannot name a new one from outside the project folder -- import it first (asset.import_audio,

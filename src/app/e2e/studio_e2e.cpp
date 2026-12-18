@@ -360,6 +360,11 @@ ui::shell::StudioShell& Driver::shell() { return app_.shell_; }
 ui::workspace::CreateWorkspace* Driver::create() { return app_.create_.get(); }
 ui::inspect::InspectWorkspace* Driver::inspect() { return app_.inspect_.get(); }
 ui::SequencePanel* Driver::sequencePanel() { return app_.panel_ != nullptr ? &app_.panel_->sequence : nullptr; }
+std::vector<std::string> Driver::historyLabels() const { return app_.edits_.history().labels(); }
+std::string Driver::newestAuthor() const {
+    const auto entries = app_.edits_.history().undoEntries();
+    return entries.empty() || entries.back().command == nullptr ? std::string{} : entries.back().command->author;
+}
 void Driver::openSettingsFromSheet() { app_.projectSurfaceHost().openSettings(); }
 
 bool Driver::projectOpen() const { return app_.store_ != nullptr && app_.store_->session.projectOpen(); }

@@ -1,7 +1,7 @@
 // A folded group's overview lane (ADR-2970): what counts as activity, the counts per bin and their pyramid, the cache
 // and its cost.
 
-#include "ui/timeline/activity.hpp"
+#include "seq/timeline_activity.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
@@ -14,8 +14,8 @@
 
 using namespace avgen;
 using seq::GroupMember;
-using ui::ActivitySpan;
-using ui::GroupActivity;
+using seq::ActivitySpan;
+using seq::GroupActivity;
 
 namespace {
 
@@ -54,14 +54,14 @@ std::uint32_t at(const GroupActivity& act, const std::string& group, double seco
 TEST_CASE("an actor's activity is its named clip cues, its path and its keys", "[timeline-activity]") {
     seq::Actor a = clipActor("a", {{2.0, "Walk"}, {5.0, ""}, {7.0, "Run"}});
     // A cue with no clip leaves the rig alone: it closes the clip before it and is no activity of its own.
-    CHECK(ui::actorActivity(a, 20.0) == std::vector<ActivitySpan>{{2.0, 5.0}, {7.0, 20.0}});
+    CHECK(seq::actorActivity(a, 20.0) == std::vector<ActivitySpan>{{2.0, 5.0}, {7.0, 20.0}});
 
     a.path.active = true;
     a.path.startSeconds = 9.0;
     a.path.endSeconds = 12.0;
     a.keys.push_back(seq::ActorKey{.timeSeconds = 14.0});
     a.keys.push_back(seq::ActorKey{.timeSeconds = 16.0});
-    const auto spans = ui::actorActivity(a, 20.0);
+    const auto spans = seq::actorActivity(a, 20.0);
     CHECK(std::count(spans.begin(), spans.end(), ActivitySpan{9.0, 12.0}) == 1);
     CHECK(std::count(spans.begin(), spans.end(), ActivitySpan{14.0, 16.0}) == 1);
 
@@ -70,7 +70,7 @@ TEST_CASE("an actor's activity is its named clip cues, its path and its keys", "
     b.path.startSeconds = 1.0;
     b.path.endSeconds = 3.0;
     b.keys.push_back(seq::ActorKey{.timeSeconds = 4.0});
-    CHECK(ui::actorActivity(b, 20.0).empty());
+    CHECK(seq::actorActivity(b, 20.0).empty());
 }
 
 params::Track positionTrack(const std::string& node, std::vector<std::pair<double, float>> keys) {
@@ -86,27 +86,27 @@ params::Track positionTrack(const std::string& node, std::vector<std::pair<doubl
 }
 
 TEST_CASE("a parameter track is active where its value moves", "[timeline-activity]") {
-    CHECK(ui::parameterNode("nodes/walker_03/position") == "walker_03");
-    CHECK(ui::parameterNode("nodes/ship/nodes/hull/rotation") == "ship");
-    CHECK(ui::parameterNode("lights/key/intensity").empty());
-    CHECK(ui::parameterNode("nodes/").empty());
+    CHECK(seq::parameterNode("nodes/walker_03/position") == "walker_03");
+    CHECK(seq::parameterNode("nodes/ship/nodes/hull/rotation") == "ship");
+    CHECK(seq::parameterNode("lights/key/intensity").empty());
+    CHECK(seq::parameterNode("nodes/").empty());
 
     // Moves 2-6 s, holds 6-10 s, moves again 10-12 s and 12-14 s (one run).
     params::Track t = positionTrack("w", {{2.0, 0.0f}, {6.0, 4.0f}, {10.0, 4.0f}, {12.0, 5.0f}, {14.0, 9.0f}});
-    CHECK(ui::parameterActivity(t, 100.0) == std::vector<ActivitySpan>{{2.0, 6.0}, {10.0, 14.0}});
+    CHECK(seq::parameterActivity(t, 100.0) == std::vector<ActivitySpan>{{2.0, 6.0}, {10.0, 14.0}});
     // A held value is no motion; a disabled track, a single key or a track in beats has none.
-    CHECK(ui::parameterActivity(positionTrack("w", {{1.0, 3.0f}, {5.0, 3.0f}}), 100.0).empty());
-    CHECK(ui::parameterActivity(positionTrack("w", {{1.0, 3.0f}}), 100.0).empty());
+    CHECK(seq::parameterActivity(positionTrack("w", {{1.0, 3.0f}, {5.0, 3.0f}}), 100.0).empty());
+    CHECK(seq::parameterActivity(positionTrack("w", {{1.0, 3.0f}}), 100.0).empty());
     params::Track off = t;
     off.enabled = false;
-    CHECK(ui::parameterActivity(off, 100.0).empty());
+    CHECK(seq::parameterActivity(off, 100.0).empty());
     params::Track beats = t;
     beats.timeBase = params::TimeBase::Beats;
-    CHECK(ui::parameterActivity(beats, 100.0).empty());
+    CHECK(seq::parameterActivity(beats, 100.0).empty());
     // A loop that moves plays from its first key to the end.
     params::Track loop = t;
     loop.loopLength = 16.0;
-    CHECK(ui::parameterActivity(loop, 100.0) == std::vector<ActivitySpan>{{2.0, 100.0}});
+    CHECK(seq::parameterActivity(loop, 100.0) == std::vector<ActivitySpan>{{2.0, 100.0}});
 }
 
 TEST_CASE("a group shows its actors' parameter motion, added and moved", "[timeline-activity]") {
@@ -154,7 +154,7 @@ TEST_CASE("the pyramid's max over any range is the bins' max", "[timeline-activi
     for (auto& b : bins) {
         b = rng() % 5 == 0 ? rng() % 9 : 0;
     }
-    const ui::ActivityLane lane(bins);
+    const seq::ActivityLane lane(bins);
     CHECK(lane.bins() == 64);
     CHECK(lane.levels() == 7);
     CHECK(lane.peak() == *std::max_element(bins.begin(), bins.end()));
@@ -298,11 +298,11 @@ TEST_CASE("an unchanged frame builds nothing", "[timeline-activity]") {
 }
 
 TEST_CASE("the bins are a power of two, about eight a second", "[timeline-activity]") {
-    CHECK(ui::activityBinsFor(0.0) == 64);
-    CHECK(ui::activityBinsFor(5.0) == 64);
-    CHECK(ui::activityBinsFor(60.0) == 512);
-    CHECK(ui::activityBinsFor(240.0) == 2048);
-    CHECK(ui::activityBinsFor(3600.0) == 4096);
+    CHECK(seq::activityBinsFor(0.0) == 64);
+    CHECK(seq::activityBinsFor(5.0) == 64);
+    CHECK(seq::activityBinsFor(60.0) == 512);
+    CHECK(seq::activityBinsFor(240.0) == 2048);
+    CHECK(seq::activityBinsFor(3600.0) == 4096);
 }
 
 TEST_CASE("the drawn runs are the columns with activity", "[timeline-activity]") {
@@ -311,14 +311,14 @@ TEST_CASE("the drawn runs are the columns with activity", "[timeline-activity]")
     const seq::TimelineGroups g = *seq::createGroup({}, ids, "g1", "Crowd", {"", 0}, std::vector{A("a0"), A("a1")});
     GroupActivity act;
     REQUIRE(act.refresh(keyFor(actors, 1, 1, 64.0), actors, g)); // 512 bins, eight to a column below
-    std::vector<ui::ActivityRun> runs;
+    std::vector<seq::ActivityRun> runs;
     // 64 columns over the whole piece: a column a second.
-    ui::activityRuns(act, "g1", 0.0, 64.0, 64, runs);
-    CHECK(runs == std::vector<ui::ActivityRun>{{16, 24, 1}, {24, 32, 2}});
+    seq::activityRuns(act, "g1", 0.0, 64.0, 64, runs);
+    CHECK(runs == std::vector<seq::ActivityRun>{{16, 24, 1}, {24, 32, 2}});
     // Scrolled half a piece to the right: the time before zero has nothing.
-    ui::activityRuns(act, "g1", -32.0, 64.0, 64, runs);
-    CHECK(runs == std::vector<ui::ActivityRun>{{48, 56, 1}, {56, 64, 2}});
-    ui::activityRuns(act, "nope", 0.0, 64.0, 64, runs);
+    seq::activityRuns(act, "g1", -32.0, 64.0, 64, runs);
+    CHECK(runs == std::vector<seq::ActivityRun>{{48, 56, 1}, {56, 64, 2}});
+    seq::activityRuns(act, "nope", 0.0, 64.0, 64, runs);
     CHECK(runs.empty());
 }
 

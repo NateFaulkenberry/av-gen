@@ -36,7 +36,10 @@ AgentRole engineRole() {
         "and how to undo it (undoing the request, or setting it back), and call project.changes before you finish so "
         "the list you report is the measured one. Prefer a dedicated tool to a document.patch; before patching a scene block "
         "you have not written yet, look its keys up with document.schema rather than guessing them, and when a patch "
-        "is refused apply the finding's didYouMean, elsewhere or example. " kWebResearch,
+        "is refused apply the finding's didYouMean, elsewhere or example. When you add tracks (sequence actors), put "
+        "them in clearly named groups before you finish (timeline.organise, or timeline.create_group and timeline.move; "
+        "never a document.patch of timelineGroups), and never change a group the person arranged (arrangedBy owner) "
+        "beyond adding a new track at its end. " kWebResearch,
         "sonnet", "medium"};
 }
 

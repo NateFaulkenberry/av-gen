@@ -21,7 +21,7 @@ many. An actor is active:
   track timed in beats is not counted (the bins are seconds). This is what makes Neon Dreams' walkers, whose motion is
   `nodes/<n>/position|rotation` keys rather than actor keys, show on their group's lane.
 
-`ui::GroupActivity` (`src/ui/timeline/activity.*`, ImGui-free) cuts the piece into a power of two of bins (about eight
+`seq::GroupActivity` (`src/seq/timeline_activity.*`, ImGui-free; first in `src/ui/timeline/`, moved beside the groups model by ADR-2971 so the `timeline.group_activity` tool can read it) cuts the piece into a power of two of bins (about eight
 a second, 64 to 4096), merges each actor's spans into bin ranges so a track counts once per bin, sums the ranges of
 every group's tracks with a difference array, and keeps a max pyramid per group, so the largest count under one pixel
 column is an exact segment-tree read of a few entries at any zoom. Every group is built at once and the lot is kept

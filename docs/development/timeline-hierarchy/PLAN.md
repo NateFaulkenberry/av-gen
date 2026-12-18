@@ -325,7 +325,7 @@ E2E category `timeline` (5 tests). Not in Phase 1: group colour editing (a set c
 - Risks: defining activity for actors whose motion is in parameter tracks (ND walkers); v1 uses clip spans plus actor
   path/key spans, parameter tracks only if Q2 says so.
 
-**Phase 2 as built (ADR-2970).** As planned: `ui::GroupActivity` in `src/ui/timeline/activity.{hpp,cpp}`, unit tag
+**Phase 2 as built (ADR-2970).** As planned: `GroupActivity` in `src/ui/timeline/activity.{hpp,cpp}` (now `seq::GroupActivity` in `src/seq/timeline_activity.*`, ADR-2971), unit tag
 `[timeline-activity]`. Activity is clip spans, path and key spans, and **parameter-track motion on the actor's node**
 (`nodes/<node>/...`, from a key to the next differing one; disabled and beat-timed tracks not counted): the owner
 decided Q2 this way on 2026-12-18, for Neon Dreams' walkers. Bins are a power of two, about eight a second (64 to 4096); each actor's spans merge into bin
@@ -337,6 +337,27 @@ the group's busiest moment. Hover shows "N of M tracks active"; a press on activ
 there is none is empty lane space, as before. The strip's `StripRect` now carries the view's start and span for tests.
 E2E (category `timeline`): `folded-group-shows-activity` (pixel probe plus a no-rebuild check over idle frames),
 `folded-group-hover-count`, `folded-group-click-opens-and-seeks`.
+
+**Agent access as built (ADR-2971..2973), between Phases 2 and 3.** Agents reach the groups through eight `timeline.*`
+tools (`src/api/timeline_tools.cpp`):
+- `list_groups` and `group_activity`, which are reads and safe live;
+- `create_group`, `move`, `rename_group`, `delete_group` and `organise`, each one undo entry and paused live;
+- `fold`, which is view state and safe live.
+
+The orchestrator and the engine agent get all eight. The art agent gets the two reads: it makes no tracks.
+
+Each group records who arranged it (`arrangedBy: agent`; absent means the owner's; no version bump). Every write is
+stamped by its caller's role, and an agent's edit that would change an owner's group is refused. The one exception is
+a new or top-level track added at the end. Agents organise by default: the prompts and the scene-authoring skill say
+so, and `timeline.organise {auto}` names groups from track ids ("alien_pop_0013" goes to "Alien pop"; shared first
+words nest; a lone track stays put).
+
+The assistant's history sink splits the request's group edits into their own entry, "Organised the timeline". Before
+that, it groups any new track the request left ungrouped. Create's Undo Iteration takes both entries. Unit tag
+`[timeline-tools]`; E2E `timeline.agent-groups-tracks`, `timeline.agent-organises-new-tracks` and
+`timeline.agent-leaves-owner-group` (the fake Claude's `onMessage` turns).
+
+Not done: parameter tracks and routes are not strip rows yet, so only sequence actors can be grouped.
 
 ### Phase 3: search and filtering (about 1.5 ew)
 

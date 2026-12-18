@@ -12863,6 +12863,627 @@
         "executionClass": "read",
         "expensive": false,
         "idempotent": true,
+        "liveShow": "safe",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "How the timeline's tracks are organised: every group in tree order with its id, name, parent, members, track count, whether it is folded and who arranged it (owner or agent), the top level's members, and the tracks in no group. A track is a sequence actor, named by its id.",
+      "domain": "timeline",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "mcpName": "timeline_list_groups",
+      "name": "timeline.list_groups",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "groups": {
+            "description": "[{id, name, parent, depth, members, trackCount, folded, arrangedBy, color?}] in tree order"
+          },
+          "revision": {
+            "description": "Moves whenever the groups change"
+          },
+          "top": {
+            "description": "The top level's members, in order"
+          },
+          "tracks": {
+            "description": "How many tracks there are"
+          },
+          "ungrouped": {
+            "description": "Track ids in no group"
+          }
+        },
+        "required": [
+          "groups",
+          "top",
+          "ungrouped",
+          "tracks",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "List the timeline's groups"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "safe",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "Where a group's tracks are active over the piece, as the folded group's overview lane draws it: spans of time with the most tracks active at once in each. A track is active through its clips, its path and key spans, and the parameter animation of its node.",
+      "domain": "timeline",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "group": {
+            "description": "A group id, or a name only one group has",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group"
+        ],
+        "type": "object"
+      },
+      "mcpName": "timeline_group_activity",
+      "name": "timeline.group_activity",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "group": {
+            "description": "The group's id"
+          },
+          "peak": {
+            "description": "The most tracks active at once"
+          },
+          "spans": {
+            "description": "[{from, to, active}] seconds, where active is the most at once in the span"
+          },
+          "trackCount": {
+            "description": "Tracks below it"
+          }
+        },
+        "required": [
+          "group",
+          "trackCount",
+          "peak",
+          "spans"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Read where a group is active"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "instant",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "paused",
+        "liveShowWhy": "each edit costs a whole-document snapshot for its undo entry, which stalls the live frame",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Make a group and move the given tracks and groups into it, as one undo step. With no parent it goes where the first track was (or at the end of the top level). A Claude role may not take a track out of a group the owner arranged.",
+      "domain": "timeline",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "groups": {
+            "description": "Groups to move, after the tracks",
+            "items": {
+              "description": "A group id, or a name only one group has",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "index": {
+            "description": "Its place among the parent's members; absent: where the first track is, or the end",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "name": {
+            "description": "The group's name: what its tracks are (a section, a character, an effect family)",
+            "type": "string"
+          },
+          "parent": {
+            "description": "The group to make it in (an id, or a name only one group has); absent: the top level",
+            "type": "string"
+          },
+          "tracks": {
+            "description": "Tracks to put in the new group, in order",
+            "items": {
+              "description": "A track id (a sequence actor)",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "mcpName": "timeline_create_group",
+      "name": "timeline.create_group",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "groups": {
+            "description": "As timeline.list_groups"
+          },
+          "id": {
+            "description": "The new group's id"
+          }
+        },
+        "required": [
+          "id",
+          "groups"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Group tracks"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "instant",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "paused",
+        "liveShowWhy": "each edit costs a whole-document snapshot for its undo entry, which stalls the live frame",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Move tracks and groups into a group, out to the top level, or to another place, keeping their order, as one undo step. A group cannot go inside itself.",
+      "domain": "timeline",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "groups": {
+            "description": "Groups to move, after the tracks",
+            "items": {
+              "description": "A group id, or a name only one group has",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "index": {
+            "description": "The place in the destination, counted before the move; absent: the end",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "to": {
+            "description": "The group to move them into (an id, or a name only one group has); \"\" or absent: the top level",
+            "type": "string"
+          },
+          "tracks": {
+            "description": "Tracks to move, in order",
+            "items": {
+              "description": "A track id (a sequence actor)",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "timeline_move",
+      "name": "timeline.move",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "groups": {
+            "description": "[{id, name, parent, depth, members, trackCount, folded, arrangedBy, color?}] in tree order"
+          },
+          "revision": {
+            "description": "Moves whenever the groups change"
+          },
+          "top": {
+            "description": "The top level's members, in order"
+          },
+          "tracks": {
+            "description": "How many tracks there are"
+          },
+          "ungrouped": {
+            "description": "Track ids in no group"
+          }
+        },
+        "required": [
+          "groups",
+          "top",
+          "ungrouped",
+          "tracks",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Move tracks between groups"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "instant",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "paused",
+        "liveShowWhy": "each edit costs a whole-document snapshot for its undo entry, which stalls the live frame",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Give a group a new name, as one undo step.",
+      "domain": "timeline",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "group": {
+            "description": "A group id, or a name only one group has",
+            "type": "string"
+          },
+          "name": {
+            "description": "The new name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group",
+          "name"
+        ],
+        "type": "object"
+      },
+      "mcpName": "timeline_rename_group",
+      "name": "timeline.rename_group",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "groups": {
+            "description": "[{id, name, parent, depth, members, trackCount, folded, arrangedBy, color?}] in tree order"
+          },
+          "revision": {
+            "description": "Moves whenever the groups change"
+          },
+          "top": {
+            "description": "The top level's members, in order"
+          },
+          "tracks": {
+            "description": "How many tracks there are"
+          },
+          "ungrouped": {
+            "description": "Track ids in no group"
+          }
+        },
+        "required": [
+          "groups",
+          "top",
+          "ungrouped",
+          "tracks",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Rename a group"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "instant",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "paused",
+        "liveShowWhy": "each edit costs a whole-document snapshot for its undo entry, which stalls the live frame",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Remove a group and put its tracks and groups where it was, in order, as one undo step. No track is removed.",
+      "domain": "timeline",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "group": {
+            "description": "A group id, or a name only one group has",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group"
+        ],
+        "type": "object"
+      },
+      "mcpName": "timeline_delete_group",
+      "name": "timeline.delete_group",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "groups": {
+            "description": "[{id, name, parent, depth, members, trackCount, folded, arrangedBy, color?}] in tree order"
+          },
+          "revision": {
+            "description": "Moves whenever the groups change"
+          },
+          "top": {
+            "description": "The top level's members, in order"
+          },
+          "tracks": {
+            "description": "How many tracks there are"
+          },
+          "ungrouped": {
+            "description": "Track ids in no group"
+          }
+        },
+        "required": [
+          "groups",
+          "top",
+          "ungrouped",
+          "tracks",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Delete a group"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "session",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "safe",
+        "mutatesProject": false,
+        "mutatesSession": true,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "Fold groups (drawn as one overview lane) or unfold them. A view setting saved with the project, not an undo step. A Claude role folds only groups an agent arranged; the owner's stay as the owner left them.",
+      "domain": "timeline",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "folded": {
+            "description": "true folds, false unfolds",
+            "type": "boolean"
+          },
+          "groups": {
+            "description": "The groups",
+            "items": {
+              "description": "A group id, or a name only one group has",
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "groups",
+          "folded"
+        ],
+        "type": "object"
+      },
+      "mcpName": "timeline_fold",
+      "name": "timeline.fold",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "folded": {
+            "description": "Every folded group id"
+          },
+          "skipped": {
+            "description": "Groups left as they were, and why"
+          }
+        },
+        "required": [
+          "folded",
+          "skipped"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Fold or unfold groups"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "instant",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "paused",
+        "liveShowWhy": "each edit costs a whole-document snapshot for its undo entry, which stalls the live frame",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Put tracks into clearly named groups in one step: an entry of its own in the undo history, \"Organised the timeline\". Pass `groups` for your own plan (a group with an existing name takes the tracks), or `auto` for the default rules: tracks named alike (alien_pop_0013, alien_pop_0014) go in a group named for them (\"Alien pop\"), groups sharing a first word nest under it, a lone track stays where it is. Empty groups an agent made are removed. A track in a group the owner arranged is never moved; a track the plan cannot place is listed in `skipped`.",
+      "domain": "timeline",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "auto": {
+            "description": "Use the default rules",
+            "type": "boolean"
+          },
+          "groups": {
+            "description": "The plan",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "folded": {
+                  "description": "Fold it (true) or unfold it (false) afterwards; absent: as it is",
+                  "type": "boolean"
+                },
+                "name": {
+                  "description": "The group's name: what its tracks are",
+                  "type": "string"
+                },
+                "parent": {
+                  "description": "The name of the group to make it in; made at the top level when there is none",
+                  "type": "string"
+                },
+                "tracks": {
+                  "description": "Tracks to put in it, in order",
+                  "items": {
+                    "description": "A track id",
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "removeEmpty": {
+            "description": "Remove empty groups an agent made (default true)",
+            "type": "boolean"
+          },
+          "tracks": {
+            "description": "With auto: the tracks to place; absent: every track in no group",
+            "items": {
+              "description": "A track id",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "timeline_organise",
+      "name": "timeline.organise",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "groups": {
+            "description": "As timeline.list_groups"
+          },
+          "made": {
+            "description": "Ids of groups made"
+          },
+          "placed": {
+            "description": "Tracks put into a group"
+          },
+          "removed": {
+            "description": "Names of empty groups removed"
+          },
+          "skipped": {
+            "description": "\"<track>: <why>\" for tracks left where they were"
+          }
+        },
+        "required": [
+          "made",
+          "placed",
+          "removed",
+          "skipped",
+          "groups"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Organise the timeline"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
         "liveShow": "never",
         "liveShowWhy": "it serialises the whole document",
         "mutatesProject": false,

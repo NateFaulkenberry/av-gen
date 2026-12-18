@@ -307,7 +307,7 @@ void CreateWorkspace::registerCommands() {
         c.gate = [this] {
             const Iteration* it = model_.log().newest();
             return edits == nullptr ? session::Gate{session::GateState::Hidden, "No edit history", {}}
-                                    : undoIterationGate(it, edits->history().stateId(), edits->history().canUndo());
+                                    : undoIterationGate(it, iterationHistoryState(edits->history(), it != nullptr && it->task && it->task->finished() ? it->task->outcome().editState : 0), edits->history().canUndo());
         };
         c.run = [this] { undoIteration(); };
         add(std::move(c));
@@ -599,12 +599,19 @@ void CreateWorkspace::undoIteration() {
         return;
     }
     const Iteration* it = model_.log().newest();
-    if (!undoIterationGate(it, edits->history().stateId(), edits->history().canUndo()).enabled()) {
+    int entries = 1;
+    const std::uint64_t taskState = it != nullptr && it->task && it->task->finished() ? it->task->outcome().editState : 0;
+    const std::uint64_t state = iterationHistoryState(edits->history(), taskState, &entries);
+    if (!undoIterationGate(it, state, edits->history().canUndo()).enabled()) {
         return;
     }
-    // One Cmd+Z: the registry's own Edit > Undo, so the person's undo and the iteration's are the same command.
+    // One Cmd+Z (two when its timeline organising is an entry of its own): the registry's own Edit > Undo, so the
+    // person's undo and the iteration's are the same command.
     const shell::GateContext ctx = gates ? gates() : shell::GateContext{};
-    const session::Gate g = commands->invoke(shell::cmd::kUndo, ctx);
+    session::Gate g = commands->invoke(shell::cmd::kUndo, ctx);
+    for (int i = 1; i < entries && g.enabled(); ++i) {
+        g = commands->invoke(shell::cmd::kUndo, ctx);
+    }
     status_ = g.enabled() ? fmt::format("Undid iteration {}", it->n) : "Could not undo: " + g.reason;
 }
 
