@@ -118,6 +118,7 @@ void addModulationTests(std::vector<TestDef>& out) {
                   [=](Driver& d) { return arrange(d, {{"audio.bass", kA}, {"audio.bass", kB}}); })
             .step("the Modulation tab", [](Driver& d) { return clickDockTab(d, kModulation, kModulation); })
             .waitFor("shown", [](Driver& d) { return d.present(exactly(kModulation, "Master gain")); }, "the Routes list", 5.0)
+            .waitFor("no toast over it", [](Driver& d) { return !d.windowOpen("##toast"); }, "a notification over the panel to go", 20.0)
             .step("a taller panel", [](Driver& d) { return dragDockTopEdge(d, kModulation, -420.0f); })
             .step("Studio opens the list at that parameter (what a route badge does)",
                   [](Driver& d) {
@@ -220,6 +221,7 @@ void addModulationTests(std::vector<TestDef>& out) {
             .step("one route", [](Driver& d) { return arrange(d, {{"audio.bass", kA}}); })
             .step("the Modulation tab", [](Driver& d) { return clickDockTab(d, kModulation, kModulation); })
             .waitFor("shown", [](Driver& d) { return d.present(exactly(kModulation, "Master gain")); }, "the Routes list", 5.0)
+            .waitFor("no toast over it", [](Driver& d) { return !d.windowOpen("##toast"); }, "a notification over the panel to go", 20.0)
             .frames("settle", 6)
             .step("remember the history",
                   [](Driver& d) {
@@ -272,6 +274,7 @@ void addModulationTests(std::vector<TestDef>& out) {
             .step("two routes", [](Driver& d) { return arrange(d, {{"audio.bass", kA}, {"audio.bass", kB}}); })
             .step("the Modulation tab", [](Driver& d) { return clickDockTab(d, kModulation, kModulation); })
             .waitFor("shown", [](Driver& d) { return d.present(exactly(kModulation, "Master gain")); }, "the Routes list", 5.0)
+            .waitFor("no toast over it", [](Driver& d) { return !d.windowOpen("##toast"); }, "a notification over the panel to go", 20.0)
             .frames("settle", 6)
             .click("first click on the first route's Remove", exactly(kModulation, "Remove", 0))
             .frames("settle", 3)
@@ -344,6 +347,7 @@ void addModulationTests(std::vector<TestDef>& out) {
             .step("one route", [](Driver& d) { return arrange(d, {{"audio.bass", kA}}); })
             .step("the Modulation tab", [](Driver& d) { return clickDockTab(d, kModulation, kModulation); })
             .waitFor("shown", [](Driver& d) { return d.present(exactly(kModulation, "Master gain")); }, "the Routes list", 5.0)
+            .waitFor("no toast over it", [](Driver& d) { return !d.windowOpen("##toast"); }, "a notification over the panel to go", 20.0)
             .frames("settle", 6)
             .step("remember the history",
                   [](Driver& d) {
