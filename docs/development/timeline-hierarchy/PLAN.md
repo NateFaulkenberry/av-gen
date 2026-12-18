@@ -370,6 +370,21 @@ Not done: parameter tracks and routes are not strip rows yet, so only sequence a
   while playing; clear restores.
 - Risks: "Active at Playhead" for ND walkers (motion in parameter tracks); keep search state out of the project file.
 
+**Phase 3 as built (ADR-3000, ADR-3001).** The index and filter are in `src/seq/timeline_filter.{hpp,cpp}`, not
+`src/ui/timeline/`, so the agent tool can share them. Unit tag `[timeline-filter]`.
+
+A **Find** row above the strip has a text field (every word must match the id, node, group names or clip names, case
+ignored) and three toggles: Active now, Clips in view and Selected. While a search is on, the row also shows Clear and
+"n of m tracks". The rows are the kept tracks and their groups, all open. The folded set is untouched, so Clear
+restores the rows exactly. The search is view state, never saved.
+
+The index is keyed on the sequence, groups and project revisions. What the filter keeps is measured each frame; rows
+are rebuilt only when that changes.
+
+Agents get `timeline.find_tracks` (read, safe live), and `timeline.organise` plan groups take `match`.
+
+E2E tests: `timeline.find-track-by-id`, `timeline.find-track-by-clip` and `timeline.find-active-while-playing`.
+
 ### Phase 4: density and visual refinement (about 1.5 ew)
 
 - Compact / Normal / Expanded (22 / 32 / 48 pt before UI scale), per-track override, group colours with inherited

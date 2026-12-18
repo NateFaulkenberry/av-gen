@@ -49,8 +49,9 @@ are one transaction, so the person undoes all of it with one step. Never begin o
 The Sequence panel lists the tracks (sequence actors) in named, nestable groups. Use the `timeline.*` tools for them, not
 a `document.patch` of `timelineGroups`: `timeline.list_groups` (ids, members, `folded`, `arrangedBy`, `ungrouped`),
 `timeline.create_group`, `timeline.move`, `timeline.rename_group`, `timeline.delete_group` (its tracks stay),
-`timeline.fold`, `timeline.group_activity` (where a group's tracks are active), and `timeline.organise` for many tracks
-at once (`auto: true` groups tracks named alike).
+`timeline.fold`, `timeline.group_activity` (where a group's tracks are active), `timeline.find_tracks` (by id, node, group
+or clip name, or what is active at a moment), and `timeline.organise` for many tracks at once (`auto: true` groups
+tracks named alike; a group's `match` takes the tracks a search finds).
 
 - After adding or removing tracks, keys or routes, organise: put new tracks in clearly named groups (a section, a
   character, an effect family: "Dancers", "Chorus lights"), nest where it helps, fold the groups you are not working on,

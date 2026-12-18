@@ -12938,6 +12938,81 @@
         "supportsProgress": false,
         "undoable": false
       },
+      "description": "The tracks a search finds, as the Sequence panel's Find does: every word of `text` (case ignored) in the track's id, its node, the names of the groups above it or its clip names; optionally only those active at `activeAt` seconds (clips, path, keys, or their node's parameter animation), or with a named clip between `clipsFrom` and `clipsTo`. Each with the groups it is in and its clip names.",
+      "domain": "timeline",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "activeAt": {
+            "description": "Only tracks active at this second",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "clipsFrom": {
+            "description": "With clipsTo: only tracks with a named clip in this range",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "clipsTo": {
+            "description": "The range's end",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "limit": {
+            "description": "The most tracks to list (default 200)",
+            "maximum": 5000.0,
+            "minimum": 1.0,
+            "type": "integer"
+          },
+          "text": {
+            "description": "Words to find; absent or empty: every track",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "timeline_find_tracks",
+      "name": "timeline.find_tracks",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "count": {
+            "description": "How many tracks match"
+          },
+          "tracks": {
+            "description": "[{track, node, groups, clips}], up to limit, in sequence order"
+          }
+        },
+        "required": [
+          "count",
+          "tracks"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Find tracks on the timeline"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "safe",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
       "description": "Where a group's tracks are active over the piece, as the folded group's overview lane draws it: spans of time with the most tracks active at once in each. A track is active through its clips, its path and key spans, and the parameter animation of its node.",
       "domain": "timeline",
       "inputSchema": {
@@ -13404,6 +13479,10 @@
                 "folded": {
                   "description": "Fold it (true) or unfold it (false) afterwards; absent: as it is",
                   "type": "boolean"
+                },
+                "match": {
+                  "description": "Words a track search finds (as timeline.find_tracks): those tracks go in too",
+                  "type": "string"
                 },
                 "name": {
                   "description": "The group's name: what its tracks are",

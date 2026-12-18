@@ -29,6 +29,7 @@
 #include "seq/sequence.hpp"
 #include "ui/edit_history.hpp"
 #include "seq/timeline_activity.hpp"
+#include "seq/timeline_filter.hpp"
 #include "ui/timeline_rows.hpp"
 #include "ui/ui_logic.hpp"
 
@@ -178,6 +179,10 @@ public:
     // ADR-2970: the folded groups' overview lanes (and how often they have been built), and the count the pointer was
     // last shown over one ("" when it is over none).
     [[nodiscard]] const seq::GroupActivity& activity() const { return activity_; }
+    // ADR-3000: the track filter, for tests.
+    [[nodiscard]] const seq::TrackFilter& trackFilter() const { return filter_; }
+    [[nodiscard]] const seq::TrackIndex& trackIndex() const { return index_; }
+    void clearTrackFilter() { filter_ = {}; }
     [[nodiscard]] const std::string& activityShown() const { return activityShown_; }
 
     // ---- what the arrow keys step by (ADR-357) ---------------------------------------------------
@@ -237,6 +242,7 @@ private:
     void drawStripContextMenu(app::Engine& engine);
     // ADR-2900: the track groups.
     void refreshRows(const app::Engine& engine);
+    void drawTrackFilter(const app::Engine& engine); // ADR-3000
     [[nodiscard]] std::vector<std::string> actorIds(const app::Engine& engine) const;
     // The members the row selection stands for (the picked headers, else the selected actors), top to bottom.
     [[nodiscard]] std::vector<seq::GroupMember> pickedMembers(const app::Engine& engine) const;
@@ -512,6 +518,13 @@ private:
     std::vector<RowRect> rowRects_;
     TrackArea trackArea_;
     // ADR-2970: what a folded group's row shows.
+    // ADR-3000: the track filter (view state, never saved).
+    seq::TrackFilter filter_;
+    seq::TrackIndex index_;
+    std::vector<char> filterKeep_;
+    bool filtering_ = false;
+    std::uint64_t filterRevision_ = 0;
+    std::size_t filterShown_ = 0;
     seq::GroupActivity activity_;
     std::vector<seq::ActivityRun> activityRuns_; // reused each frame
     std::string activityShown_;

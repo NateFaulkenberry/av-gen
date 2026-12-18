@@ -504,8 +504,8 @@ void registerAssetTools(ai::ToolRegistry& registry);
 void registerViewTools(ai::ToolRegistry& registry);
 void registerNavTools(ai::ToolRegistry& registry);   // ADR-2225 piece E
 void registerCrowdTools(ai::ToolRegistry& registry); // ADR-2225 piece E
-// ADR-2971: timeline.list_groups, create_group, move, rename_group, delete_group, fold, group_activity, organise
-// (api/timeline_tools.cpp).
+// ADR-2971: timeline.list_groups, create_group, move, rename_group, delete_group, fold, group_activity, organise; and
+// ADR-3001: timeline.find_tracks (api/timeline_tools.cpp).
 void registerTimelineTools(ai::ToolRegistry& registry);
 // ADR-2972: who a call arranges the timeline's groups as -- the person (and a bare context) as the owner, every Claude
 // role and outside client as an agent.

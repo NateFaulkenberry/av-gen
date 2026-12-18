@@ -35,7 +35,7 @@ Every call through a session returns the same envelope: `{success, result, summa
 - [sequencer](#sequencer) (6)
 - [session](#session) (1)
 - [signal](#signal) (1)
-- [timeline](#timeline) (8)
+- [timeline](#timeline) (9)
 - [transaction](#transaction) (4)
 - [transport](#transport) (3)
 - [view](#view) (2)
@@ -1786,6 +1786,22 @@ How the timeline's tracks are organised: every group in tree order with its id, 
 Input: none.
 
 Output schema: `{"additionalProperties":true,"properties":{"groups":{"description":"[{id, name, parent, depth, members, trackCount, folded, arrangedBy, color?}] in tree order"},"revision":{"description":"Moves whenever the groups change"},"top":{"description":"The top level's members, in order"},"tracks":{"description":"How many tracks there are"},"ungrouped":{"description":"Track ids in no group"}},"required":["groups","top","ungrouped","tracks","revision"],"type":"object"}`
+
+### `timeline.find_tracks`: Find tracks on the timeline
+
+MCP name `timeline_find_tracks`. Class `read`. Permissions: none. Requires: nothing. Since API 4. Flags: readOnly, idempotent.
+
+The tracks a search finds, as the Sequence panel's Find does: every word of `text` (case ignored) in the track's id, its node, the names of the groups above it or its clip names; optionally only those active at `activeAt` seconds (clips, path, keys, or their node's parameter animation), or with a named clip between `clipsFrom` and `clipsTo`. Each with the groups it is in and its clip names.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `activeAt` | number |  | >= 0.0 | Only tracks active at this second |
+| `clipsFrom` | number |  | >= 0.0 | With clipsTo: only tracks with a named clip in this range |
+| `clipsTo` | number |  | >= 0.0 | The range's end |
+| `limit` | integer |  | >= 1.0, <= 5000.0 | The most tracks to list (default 200) |
+| `text` | string |  |  | Words to find; absent or empty: every track |
+
+Output schema: `{"additionalProperties":true,"properties":{"count":{"description":"How many tracks match"},"tracks":{"description":"[{track, node, groups, clips}], up to limit, in sequence order"}},"required":["count","tracks"],"type":"object"}`
 
 ### `timeline.group_activity`: Read where a group is active
 

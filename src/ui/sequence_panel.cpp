@@ -188,6 +188,7 @@ void SequencePanel::draw(app::Engine& engine) {
     }
     drawToolbar(engine);
     ImGui::Separator();
+    drawTrackFilter(engine);
     drawStrip(engine);
     // Under the lanes and above the vertical grip: the scrollbar belongs to the horizontal axis the
     // lanes sit on, and the grip belongs to their height. Two edges, two handles, each at the edge
@@ -4899,11 +4900,91 @@ void SequencePanel::refreshRows(const app::Engine& engine) {
     TrackRows::Key key{engine.sequenceRevision(), engine.timelineGroupsRevision(), engine.timelineCollapsedRevision(), actors.size(),
                        actors.empty() ? std::string{} : actors.front().id,
                        actors.empty() ? std::string{} : actors.back().id};
+    // ADR-3000: a filter shows the tracks it keeps and the groups above them. What it keeps is measured every frame
+    // (the playhead and the view move), but the rows are rebuilt only when that changes.
+    if (!filter_.empty()) {
+        const double end = engine.sequence().duration();
+        index_.refresh(seq::TrackIndex::Key{engine.sequenceRevision(), engine.timelineGroupsRevision(),
+                                            engine.revisions().project, actors.size(), key.firstActor, key.lastActor, end},
+                       actors, engine.timelineGroups(), engine.timeline().tracks());
+        std::vector<std::string> selected;
+        if (filter_.selectedOnly) {
+            for (const seq::GroupMember& m : pickedMembers(engine)) {
+                if (m.isActor()) {
+                    selected.push_back(m.id);
+                }
+            }
+        }
+        seq::FilterContext context{engine.transport().positionSeconds(), view_, view_ + lastSpan_, selected};
+        std::vector<char> keep = index_.match(filter_, context);
+        if (keep != filterKeep_ || !filtering_) {
+            filterKeep_ = std::move(keep);
+            filtering_ = true;
+            ++filterRevision_;
+        }
+    } else if (filtering_) {
+        filtering_ = false;
+        filterKeep_.clear();
+        ++filterRevision_;
+    }
+    key.filter = filterRevision_;
     if (rows_.current(key)) {
         return;
     }
     const std::vector<std::string> ids = actorIds(engine);
+    if (filtering_) {
+        rows_.assign(key, seq::filteredGroupRows(engine.timelineGroups(), ids, filterKeep_), ids.size());
+        filterShown_ = 0;
+        for (const char k : filterKeep_) {
+            filterShown_ += k != 0 ? 1 : 0;
+        }
+        return;
+    }
     rows_.refresh(key, engine.timelineGroups(), ids, engine.timelineCollapsed());
+}
+
+void SequencePanel::drawTrackFilter(const app::Engine& engine) {
+    // ADR-3000: find tracks. View state only: nothing here is saved in the project or is an edit.
+    if (engine.sequence().actors.empty() && filter_.empty()) {
+        return;
+    }
+    ImGui::PushID("track-filter");
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Find");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(220.0f);
+    char text[256] = {};
+    const std::size_t n = std::min(filter_.text.size(), sizeof(text) - 1);
+    std::copy_n(filter_.text.data(), n, text);
+    if (ImGui::InputText("##find-tracks", text, sizeof(text))) {
+        filter_.text = text;
+    }
+    const auto toggle = [](const char* label, bool& on) {
+        ImGui::SameLine();
+        if (on) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+        }
+        const bool pressed = ImGui::Button(label);
+        if (on) {
+            ImGui::PopStyleColor();
+        }
+        if (pressed) {
+            on = !on;
+        }
+    };
+    toggle("Active now", filter_.activeAtPlayhead);
+    toggle("Clips in view", filter_.clipsInRange);
+    toggle("Selected", filter_.selectedOnly);
+    if (!filter_.empty()) {
+        ImGui::SameLine();
+        if (ImGui::Button("Clear")) {
+            filter_ = {};
+        }
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("%zu of %zu tracks", filterShown_, engine.sequence().actors.size());
+    }
+    ImGui::PopID();
 }
 
 std::vector<seq::GroupMember> SequencePanel::pickedMembers(const app::Engine& engine) const {

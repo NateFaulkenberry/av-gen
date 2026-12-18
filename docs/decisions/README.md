@@ -1385,3 +1385,5 @@ confirm the citation you are about to change is your own.
 | [2971](ADR-2971-timeline-group-tools.md) | Agents arrange the timeline's groups through `timeline.*` tools (list, create, move, rename, delete, fold, activity, organise); `GroupActivity` moves to `seq`. |
 | [2972](ADR-2972-group-arranged-by.md) | A timeline group records `arrangedBy`; an agent never changes a group the owner arranged except to add a new track at its end. |
 | [2973](ADR-2973-organising-pass.md) | Agents organise the timeline by default: `timeline.organise`, a backstop for new ungrouped tracks, and "Organised the timeline" as an undo entry of its own. |
+| [3000](ADR-3000-find-tracks.md) | Find tracks on the timeline: search by id, node, group and clip names, with Active now, Clips in view and Selected; view state, the folded set untouched. |
+| [3001](ADR-3001-find-tracks-tool.md) | Agents find tracks with `timeline.find_tracks`, and a `timeline.organise` group may take the tracks a search finds (`match`). |

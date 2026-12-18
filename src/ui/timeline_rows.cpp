@@ -24,6 +24,19 @@ bool TrackRows::refresh(const Key& key, const seq::TimelineGroups& groups, std::
     return true;
 }
 
+void TrackRows::assign(const Key& key, std::vector<seq::GroupRow> rows, std::size_t actors) {
+    rows_ = std::move(rows);
+    actorRow_.assign(actors, -1);
+    for (std::size_t i = 0; i < rows_.size(); ++i) {
+        const seq::GroupRow& r = rows_[i];
+        if (r.kind == seq::GroupRow::Kind::Actor && r.actorIndex >= 0 && static_cast<std::size_t>(r.actorIndex) < actors) {
+            actorRow_[static_cast<std::size_t>(r.actorIndex)] = static_cast<int>(i);
+        }
+    }
+    key_ = key;
+    valid_ = true;
+}
+
 int TrackRows::rowOfActor(int actorIndex) const {
     if (actorIndex < 0 || static_cast<std::size_t>(actorIndex) >= actorRow_.size()) {
         return -1;
