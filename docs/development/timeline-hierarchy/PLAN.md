@@ -415,6 +415,19 @@ groups it makes apart, and nested ones inherit. Lock is not enforced on agents' 
   undo/redo sweep; playback regression (bake identical, frame hashes of a short `--range` render identical with and
   without groups); E2E regress set; docs (Handbook / Live Scene Guide timeline section) after owner approval.
 
+**Phase 5 as built (ADR-3020).** Grouping is held to change nothing that plays: a project with nested, coloured and
+locked groups, folds, a track height and the flat view bakes the same timeline and plays the same values and entity
+transforms frame by frame (forward and by jumps) as the same project without them, and the two saved files differ only
+in `timelineGroups` and `editor.timeline` (`test_timeline_hardening.cpp`). A two-second `--range` render of a Neon
+Dreams copy with and without its groups gave 60 byte-identical frames. Neon Dreams round-trips with every actor
+grouped (`[neon][generated]`). One undo/redo sweep walks every group edit, the person's and an agent's request with
+its organising pass, back and forth through identical snapshots. Budgets at 500 tracks, 10k cues and 36 groups
+(`test_timeline_budget.cpp`, `[needs-lock]`, best of seven): rows plus offsets 0.08 ms (budget 1 ms), search index
+0.7 ms (5 ms), slowest Find keystroke 0.09 ms (2 ms). Section 7's windowed table again: the strip's share of
+`ui.build` over a cast-less Neon Dreams is about 0.1 ms for Neon Dreams and for 500 actors, every layout (it was 0.38
+and 2.66 ms in Phase 0), with no allocation. No new agent tool; the Handbook and Live Scene Guide wait for the
+owner's approval of the visuals.
+
 Total about 7 engineer-weeks (Phase 1 2, Phase 2 1, Phase 3 1.5, Phase 4 1.5, Phase 5 1), phases mergeable one at a
 time. Phase 4 also adds the Flat view toggle.
 
