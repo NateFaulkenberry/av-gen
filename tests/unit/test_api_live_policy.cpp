@@ -57,6 +57,7 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"timeline.move", LiveShow::Paused},
     {"timeline.rename_group", LiveShow::Paused},
     {"timeline.organise", LiveShow::Paused},
+    {"timeline.color_group", LiveShow::Paused}, // ADR-3013
     // Never: structural, job, project lifecycle, seek, import, and the reads that serialise the whole document.
     {"document.patch", LiveShow::Never},
     {"sequencer.move_key", LiveShow::Never}, // ADR-2408
