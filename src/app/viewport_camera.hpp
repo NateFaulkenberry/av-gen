@@ -88,7 +88,7 @@ struct ViewportControlSettings {
 // Still only maths. Held keys and a time step go in, a pose comes out; the application owns which keys are held and
 // when (it ignores them while a text field has the keyboard) and what the speed is.
 
-// The held fly keys, as a bit set: Up/Down arrows forward and back, Left/Right arrows left and right, E/Q up and down.
+// The held fly keys, as a bit set: W/S forward and back, A/D left and right, E/Q up and down.
 enum FlyKey : std::uint8_t {
     kFlyForward = 1u << 0,
     kFlyBack = 1u << 1,

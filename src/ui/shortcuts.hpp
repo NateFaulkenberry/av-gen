@@ -37,11 +37,11 @@ inline constexpr const char* kDelete = "Delete";
 
 // ---- the world editor's tools ------------------------------------------------------------------
 inline constexpr const char* kFrameSelection = "F";
-inline constexpr const char* kSelectTool = "Q";
+inline constexpr const char* kSelectTool = "1";
 inline constexpr const char* kPlaceTool = "B";
-inline constexpr const char* kMoveTool = "W";
-inline constexpr const char* kRotateTool = "E";
-inline constexpr const char* kScaleTool = "R";
+inline constexpr const char* kMoveTool = "2";
+inline constexpr const char* kRotateTool = "3";
+inline constexpr const char* kScaleTool = "4";
 inline constexpr const char* kToggleLocalSpace = "X";
 
 // ---- the transport (Application::handleTransportShortcut) ---------------------------------------

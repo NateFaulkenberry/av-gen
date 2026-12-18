@@ -423,7 +423,7 @@ bool InspectWorkspace::drawViewportOverlay(const CanvasRect& image) {
     // The movement keys, one line along the bottom edge; the x puts it away (the Keys button brings it back).
     bool onTip = false;
     if (tipShown_) {
-        const char* text = "Arrows move  \xc2\xb7  Q/E down/up  \xc2\xb7  Shift/Alt speed  \xc2\xb7  Cmd/right-drag look  \xc2\xb7  Scroll zoom  \xc2\xb7  F frame  \xc2\xb7  H clean";
+        const char* text = "WASD fly  \xc2\xb7  Q/E down/up  \xc2\xb7  Arrows nudge  \xc2\xb7  1-4 tools  \xc2\xb7  Shift/Alt speed  \xc2\xb7  Cmd/right-drag look  \xc2\xb7  Scroll zoom  \xc2\xb7  F frame  \xc2\xb7  H clean";
         const ImVec2 size = ImGui::CalcTextSize(text);
         const float pad = 6.0f;
         const ImVec2 a(image.x + 8.0f, image.y + image.height - size.y - pad * 2.0f - 8.0f);
