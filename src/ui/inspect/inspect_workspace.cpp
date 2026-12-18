@@ -858,14 +858,7 @@ void InspectWorkspace::drawAbout(const SelectionRef& ref) {
         return;
     }
     if (ref.kind == SelectionRef::Kind::Camera) {
-        if (host.rigs && host.setView) {
-            for (const scene::CameraRig& rig : host.rigs()) {
-                if (rig.name == ref.name && ImGui::Button("Look through it")) {
-                    host.setView({scene::ViewportCamera::Through, rig.id});
-                }
-            }
-        }
-        return;
+        return; // Look through lives in the camera's own section above
     }
     const OutlineTree& tree = model_.tree();
     const auto index = tree.find(ref.name);

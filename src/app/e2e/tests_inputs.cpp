@@ -63,6 +63,16 @@ void addInputTests(std::vector<TestDef>& out) {
             .step("project", needProject, 20.0)
             .step("go to Inspect", [](Driver& d) { return goToWorkspace(d, "Inspect", "inspect"); })
             .frames("settle", 10)
+            .step("select the environment (an earlier test may have left an asset open)",
+                  [](Driver& d) { return d.click([] {
+                      Query q;
+                      q.window = "###inspect.outline";
+                      q.label = "Environment##env";
+                      q.fullLabel = true;
+                      q.exact = false;
+                      return q;
+                  }()); })
+            .frames("the inspector follows", 5)
             .step("the engine's value before", [](Driver& d) {
                 d.vars["before"] = engineValue(d);
                 return StepResult::done(d.vars["before"]);
