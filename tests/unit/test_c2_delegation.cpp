@@ -176,8 +176,11 @@ TEST_CASE("The agents file: tools is an array, each agent has its own server and
     for (const char* role : {"engine", "art"}) {
         const json& a = file.at(role);
         REQUIRE(a.at("tools").is_array()); // Claude Code 2.1.330 refuses a string (Piece 0)
-        // ADR-2880: each agent may research on the web; never a shell or file editing.
-        CHECK(a.at("tools") == json::array({std::string("mcp__avgen-") + role + "__*", "Read", "WebSearch", "WebFetch"}));
+        // ADR-2880: each agent may research on the web; never a shell or file editing. ADR-3086: the engine agent lists and
+        // searches (Glob, Grep); the art agent keeps Read alone.
+        CHECK(a.at("tools") == (std::string(role) == "engine"
+                                    ? json::array({"mcp__avgen-engine__*", "Read", "Glob", "Grep", "WebSearch", "WebFetch"})
+                                    : json::array({"mcp__avgen-art__*", "Read", "WebSearch", "WebFetch"})));
         for (const char* banned : {"Bash", "Edit", "Write", "NotebookEdit", "MultiEdit"}) {
             CHECK(std::find(a.at("tools").begin(), a.at("tools").end(), banned) == a.at("tools").end());
         }
@@ -263,7 +266,7 @@ TEST_CASE("The launch: --agents and the agents' own servers only with delegation
     // The main thread's tool set does not change: the agents' servers are theirs alone (inline), never `--mcp-config`.
     const auto tools = std::find(withAgents.begin(), withAgents.end(), "--tools");
     REQUIRE(tools != withAgents.end());
-    CHECK(*(tools + 1) == "Read,Task,ToolSearch,WebSearch,WebFetch");
+    CHECK(*(tools + 1) == "Read,Glob,Grep,Task,ToolSearch,WebSearch,WebFetch");
     CHECK((*(allowed + 1)).find(",WebSearch,WebFetch,") != std::string::npos);
     const std::string mcp = ai::claudeMcpConfig(c, "/run/s", "tkt");
     CHECK(mcp.find("avgen-art") == std::string::npos);

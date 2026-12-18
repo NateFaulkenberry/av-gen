@@ -1,0 +1,481 @@
+// What the assistant may read, and attached archives (ADR-3085..3089): the launch Studio gives Claude Code, Settings >
+// Claude > Readable folders driven with real input, and a zip attached in Create unpacked into references/.
+//
+// Every Studio here runs the fake `claude` (never an account) with a scratch HOME, so "~/Desktop" is the scratch one.
+
+#include "app/e2e/tests_common.hpp"
+
+#include "app/application.hpp"
+#include "ui/workspace/create_workspace.hpp"
+
+#include <fmt/format.h>
+#include <imgui.h>
+#include <imgui_internal.h>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <sys/stat.h>
+
+namespace avgen::app::e2e {
+namespace {
+
+namespace fs = std::filesystem;
+using nlohmann::json;
+
+constexpr const char* kThread = "###create.thread"; // Create's conversation and composer
+
+fs::path home() {
+    const char* h = std::getenv("HOME");
+    return fs::path(h != nullptr ? h : "/nonexistent");
+}
+
+fs::path real(const fs::path& p) {
+    std::error_code ec;
+    const fs::path r = fs::weakly_canonical(p, ec);
+    return ec ? p : r;
+}
+
+void writeBytes(const fs::path& file, const std::string& bytes) {
+    fs::create_directories(file.parent_path());
+    std::ofstream(file, std::ios::binary) << bytes;
+}
+
+// A stored (uncompressed) zip, written here so no binary fixture is committed. `mode` per entry (0 = 0644).
+std::string storedZip(const std::vector<std::tuple<std::string, std::string, unsigned>>& entries) {
+    const auto crc32 = [](const std::string& s) {
+        std::uint32_t c = 0xffffffffu;
+        for (const unsigned char b : s) {
+            c ^= b;
+            for (int k = 0; k < 8; ++k) {
+                c = (c >> 1) ^ (0xedb88320u & (0u - (c & 1u)));
+            }
+        }
+        return ~c;
+    };
+    const auto u16 = [](std::string& s, std::uint32_t v) {
+        s += static_cast<char>(v & 0xff);
+        s += static_cast<char>((v >> 8) & 0xff);
+    };
+    const auto u32 = [&u16](std::string& s, std::uint32_t v) {
+        u16(s, v & 0xffff);
+        u16(s, v >> 16);
+    };
+    std::string body;
+    std::string central;
+    for (const auto& [name, data, mode] : entries) {
+        const std::uint32_t crc = crc32(data);
+        const auto offset = static_cast<std::uint32_t>(body.size());
+        body += "PK\x03\x04";
+        u16(body, 20);
+        u16(body, 0x0800);
+        u16(body, 0);
+        u16(body, 0);
+        u16(body, 0x21);
+        u32(body, crc);
+        u32(body, static_cast<std::uint32_t>(data.size()));
+        u32(body, static_cast<std::uint32_t>(data.size()));
+        u16(body, static_cast<std::uint32_t>(name.size()));
+        u16(body, 0);
+        body += name + data;
+        central += "PK\x01\x02";
+        u16(central, 0x031E);
+        u16(central, 20);
+        u16(central, 0x0800);
+        u16(central, 0);
+        u16(central, 0);
+        u16(central, 0x21);
+        u32(central, crc);
+        u32(central, static_cast<std::uint32_t>(data.size()));
+        u32(central, static_cast<std::uint32_t>(data.size()));
+        u16(central, static_cast<std::uint32_t>(name.size()));
+        for (int i = 0; i < 4; ++i) {
+            u16(central, 0);
+        }
+        u32(central, (0100000u | (mode == 0 ? 0644u : mode)) << 16);
+        u32(central, offset);
+        central += name;
+    }
+    std::string out = body + central + "PK\x05\x06";
+    u16(out, 0);
+    u16(out, 0);
+    u16(out, static_cast<std::uint32_t>(entries.size()));
+    u16(out, static_cast<std::uint32_t>(entries.size()));
+    u32(out, static_cast<std::uint32_t>(central.size()));
+    u32(out, static_cast<std::uint32_t>(body.size()));
+    u16(out, 0);
+    return out;
+}
+
+std::string fakeLog(Driver& d) {
+    std::ifstream in(d.outDir() / "fake-claude.jsonl");
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+// The last launch's argv and agents definitions, from the fake claude's log.
+struct Launch {
+    std::vector<std::string> argv;
+    json agents = json::object();
+};
+Launch lastLaunch(Driver& d) {
+    Launch out;
+    std::istringstream lines(fakeLog(d));
+    std::string line;
+    while (std::getline(lines, line)) {
+        const json r = json::parse(line, nullptr, false);
+        if (r.is_discarded()) {
+            continue;
+        }
+        if (r.value("event", "") == "start" && r.contains("argv")) {
+            out.argv = r["argv"].get<std::vector<std::string>>();
+        } else if (r.value("event", "") == "agents" && r.contains("definitions")) {
+            out.agents = r["definitions"];
+        }
+    }
+    return out;
+}
+
+std::string flag(const std::vector<std::string>& argv, const std::string& name) {
+    const auto it = std::find(argv.begin(), argv.end(), name);
+    return it == argv.end() || it + 1 == argv.end() ? std::string{} : *(it + 1);
+}
+
+std::vector<std::string> flags(const std::vector<std::string>& argv, const std::string& name) {
+    std::vector<std::string> out;
+    for (std::size_t i = 0; i + 1 < argv.size(); ++i) {
+        if (argv[i] == name) {
+            out.push_back(argv[i + 1]);
+        }
+    }
+    return out;
+}
+
+std::string rule(const fs::path& p) { return "Read(/" + p.string() + "/**)"; }
+
+json settingsDoc() {
+    const char* dir = std::getenv("AVGEN_PREFS_DIR");
+    std::ifstream in(fs::path(dir != nullptr ? dir : "/nonexistent") / "settings.json");
+    return json::parse(in, nullptr, false);
+}
+
+std::vector<std::string> savedFolders() {
+    const json doc = settingsDoc();
+    if (doc.is_discarded() || !doc.contains("claude") || !doc["claude"].contains("readableFolders")) {
+        return {"<absent>"};
+    }
+    return doc["claude"]["readableFolders"].get<std::vector<std::string>>();
+}
+
+bool has(const std::vector<std::string>& v, const std::string& s) { return std::find(v.begin(), v.end(), s) != v.end(); }
+
+// What every launch must carry: the listing tools, and each closed place as a deny rule.
+std::optional<std::string> closedPlacesProblem(const Launch& l) {
+    if (l.argv.empty()) {
+        return std::string("the fake claude logged no launch");
+    }
+    if (flag(l.argv, "--tools") != "Read,Glob,Grep,Task,ToolSearch,WebSearch,WebFetch") {
+        return "--tools is " + flag(l.argv, "--tools");
+    }
+    const std::string denied = flag(l.argv, "--disallowedTools");
+    for (const char* rel : {".claude", "Library/Keychains", ".ssh", ".aws", ".config/gh", "Library/Application Support/avgen"}) {
+        if (denied.find(rule(home() / rel)) == std::string::npos) {
+            return fmt::format("--disallowedTools has no {} (it is: {})", rule(home() / rel), denied);
+        }
+    }
+    if (const char* prefs = std::getenv("AVGEN_PREFS_DIR"); prefs != nullptr && denied.find(rule(fs::path(prefs).lexically_normal())) == std::string::npos) {
+        return "--disallowedTools does not close the preferences folder: " + denied;
+    }
+    const std::string allowed = flag(l.argv, "--allowedTools");
+    if (allowed.find(",Glob") != std::string::npos || allowed.find(",Grep") != std::string::npos) {
+        return "--allowedTools allows Glob or Grep everywhere: " + allowed;
+    }
+    for (const char* banned : {"Bash", "Edit", "Write"}) {
+        if (flag(l.argv, "--tools").find(banned) != std::string::npos) {
+            return std::string("--tools has ") + banned;
+        }
+    }
+    // The engine agent lists and searches; the art agent keeps Read, guarded to the project.
+    if (!l.agents.contains("engine") || !l.agents.contains("art")) {
+        return "the agents file lacks the engine or art agent: " + l.agents.dump();
+    }
+    const json& et = l.agents["engine"]["tools"];
+    if (std::find(et.begin(), et.end(), "Glob") == et.end() || std::find(et.begin(), et.end(), "Grep") == et.end()) {
+        return "the engine agent has no Glob or Grep: " + et.dump();
+    }
+    const json& at = l.agents["art"]["tools"];
+    if (std::find(at.begin(), at.end(), "Glob") != at.end() || std::find(at.begin(), at.end(), "Grep") != at.end()) {
+        return "the art agent gained Glob or Grep: " + at.dump();
+    }
+    if (l.agents["art"].dump().find("agent-read-guard") == std::string::npos) {
+        return "the art agent has no read guard hook: " + l.agents["art"].dump();
+    }
+    return std::nullopt;
+}
+
+StepResult scrollSettingsToEnd(Driver& d) {
+    ImGuiWindow* w = ImGui::FindWindowByName("Settings###studio-settings");
+    if (w == nullptr) {
+        return StepResult::fail("Settings has no window");
+    }
+    return d.scroll(w->Pos.x + w->Size.x * 0.7f, w->Pos.y + w->Size.y * 0.6f, -40.0f, 8);
+}
+
+StepResult waitForSaved(Driver& d, const std::function<bool(const std::vector<std::string>&)>& ok, const std::string& what) {
+    const auto now = savedFolders();
+    if (ok(now)) {
+        return StepResult::done();
+    }
+    if (d.phase() < 300) {
+        d.setPhase(d.phase() + 1);
+        return StepResult::running("waiting for " + what);
+    }
+    std::string list;
+    for (const auto& s : now) {
+        list += s + "; ";
+    }
+    return StepResult::fail("settings.json readableFolders is [" + list + "], not " + what);
+}
+
+} // namespace
+
+void addFileAccessTests(std::vector<TestDef>& out) {
+    // ADR-3085/3086: the orchestrator's launch reads the Desktop by default, lists and searches with Glob and Grep, and
+    // carries a deny rule for every closed place; the engine agent lists too; the art agent is guarded to the project.
+    out.push_back(
+        T("regress.claude-desktop-readable", "regress", "The assistant may read the Desktop, and never the closed places")
+            .screen("Create > composer")
+            .component("the claude launch")
+            .expect("the launch allows Read under ~/Desktop (and --add-dir it), offers Glob and Grep scoped by Read, and "
+                    "denies ~/.claude, ~/Library/Keychains, ~/.ssh, ~/.aws, ~/.config/gh, Studio's preferences; the engine "
+                    "agent has Glob and Grep, the art agent a read guard")
+            .tag("regress")
+            .tag("file-access")
+            .tag("last")
+            .step("project", needProject, 20.0)
+            .step("a Desktop to read",
+                  [](Driver&) {
+                      writeBytes(home() / "Desktop" / "refs-on-desktop" / "brief.txt", "a brief");
+                      return StepResult::done();
+                  })
+            .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .type("a message", byId(kThread, "##message"), "hello desktop")
+            .click("Send", exactly(kThread, "Send"))
+            .waitFor("claude got the message", [](Driver& d) { return fakeLog(d).find("hello desktop") != std::string::npos; },
+                     "the orchestrator to receive the message", 30.0)
+            .check("the launch reads the Desktop",
+                   [](Driver& d) -> std::optional<std::string> {
+                       const Launch l = lastLaunch(d);
+                       const fs::path desktop = real(home() / "Desktop");
+                       if (flag(l.argv, "--allowedTools").find(rule(desktop)) == std::string::npos) {
+                           return "--allowedTools has no " + rule(desktop) + ": " + flag(l.argv, "--allowedTools");
+                       }
+                       if (!has(flags(l.argv, "--add-dir"), desktop.string())) {
+                           return "no --add-dir " + desktop.string();
+                       }
+                       return closedPlacesProblem(l);
+                   })
+            .take());
+
+    // ADR-3085: Settings > Claude > Readable folders with the pointer: add a folder through the picker, a closed place is
+    // refused, remove the Desktop; each change is saved and reaches the next launch.
+    out.push_back(
+        T("regress.settings-readable-folders", "regress", "Settings > Claude > Readable folders: add, refuse, remove")
+            .screen("Settings > Claude > Readable folders")
+            .component("Add folder..., Remove")
+            .expect("Add folder... adds the picked folder; a folder inside ~/.ssh is refused and not saved; Remove takes "
+                    "the Desktop out; the next launch allows the new folder, not the Desktop, and still denies ~/.ssh")
+            .tag("regress")
+            .tag("real-input")
+            .tag("file-access")
+            .tag("last")
+            .step("project", needProject, 20.0)
+            .step("folders to pick",
+                  [](Driver&) {
+                      writeBytes(home() / "Moodboards" / "one.txt", "one");
+                      writeBytes(home() / ".ssh" / "keys-here" / "id_test", "not a key");
+                      writeBytes(home() / "Desktop" / "x.txt", "x");
+                      return StepResult::done();
+                  })
+            .key("Cmd+,", "Cmd+,")
+            .waitFor("Settings is shown", [](Driver& d) { return d.windowOpen(kSettings); }, "Settings", 3.0)
+            .click("Claude", exactly(kSettings, "Claude"))
+            .frames("the page", 6)
+            .step("scroll to the end", scrollSettingsToEnd, 15.0)
+            .frames("settled", 4)
+            .check("the Desktop is listed by default",
+                   [](Driver& d) -> std::optional<std::string> {
+                       if (!d.present(exactly(kSettings, "Add folder..."))) {
+                           return std::string("Settings > Claude has no Add folder... button");
+                       }
+                       if (!d.present(in(kSettings, "Remove"))) {
+                           return std::string("no folder row with a Remove button (the Desktop default)");
+                       }
+                       return std::nullopt;
+                   })
+            .step("the picker's answer: Moodboards",
+                  [](Driver& d) {
+                      d.answerNextDialog((home() / "Moodboards").string());
+                      return StepResult::done();
+                  })
+            .click("Add folder...", exactly(kSettings, "Add folder..."))
+            .step("Moodboards is saved",
+                  [](Driver& d) { return waitForSaved(d, [](const auto& v) { return has(v, "~/Moodboards"); }, "~/Moodboards"); },
+                  15.0)
+            .step("the picker's answer: a folder inside ~/.ssh",
+                  [](Driver& d) {
+                      d.answerNextDialog((home() / ".ssh" / "keys-here").string());
+                      return StepResult::done();
+                  })
+            .click("Add folder... again", exactly(kSettings, "Add folder..."))
+            .frames("applies", 8)
+            .check("the closed place was refused",
+                   [](Driver&) -> std::optional<std::string> {
+                       for (const std::string& f : savedFolders()) {
+                           if (f.find(".ssh") != std::string::npos) {
+                               return "a folder inside ~/.ssh was saved: " + f;
+                           }
+                       }
+                       return std::nullopt;
+                   })
+            .click("Remove the Desktop", exactly(kSettings, "Remove", 0))
+            .step("the Desktop is gone from the settings",
+                  [](Driver& d) {
+                      return waitForSaved(d, [](const auto& v) { return !has(v, "~/Desktop") && has(v, "~/Moodboards"); },
+                                          "[~/Moodboards] without ~/Desktop");
+                  },
+                  15.0)
+            .key("close Settings", "Escape")
+            .frames("closed", 4)
+            .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .type("a message", byId(kThread, "##message"), "hello moodboards")
+            .click("Send", exactly(kThread, "Send"))
+            .waitFor("claude got the message", [](Driver& d) { return fakeLog(d).find("hello moodboards") != std::string::npos; },
+                     "the orchestrator to receive the message", 30.0)
+            .check("the launch reads Moodboards, not the Desktop, and still denies the closed places",
+                   [](Driver& d) -> std::optional<std::string> {
+                       const Launch l = lastLaunch(d);
+                       const std::string allowed = flag(l.argv, "--allowedTools");
+                       if (allowed.find(rule(real(home() / "Moodboards"))) == std::string::npos) {
+                           return "--allowedTools has no Moodboards rule: " + allowed;
+                       }
+                       if (allowed.find(rule(real(home() / "Desktop"))) != std::string::npos ||
+                           has(flags(l.argv, "--add-dir"), real(home() / "Desktop").string())) {
+                           return "the Desktop is still readable after it was removed: " + allowed;
+                       }
+                       return closedPlacesProblem(l);
+                   })
+            // Put the default back for whatever runs after, through the same controls.
+            .key("Cmd+,", "Cmd+,")
+            .waitFor("Settings is shown again", [](Driver& d) { return d.windowOpen(kSettings); }, "Settings", 3.0)
+            .click("Claude", exactly(kSettings, "Claude"))
+            .frames("the page", 6)
+            .step("scroll to the end", scrollSettingsToEnd, 15.0)
+            .frames("settled", 4)
+            .step("the picker's answer: the Desktop",
+                  [](Driver& d) {
+                      d.answerNextDialog((home() / "Desktop").string());
+                      return StepResult::done();
+                  })
+            .click("Add folder... (the Desktop)", exactly(kSettings, "Add folder..."))
+            .step("the Desktop is back",
+                  [](Driver& d) { return waitForSaved(d, [](const auto& v) { return has(v, "~/Desktop"); }, "~/Desktop back"); },
+                  15.0)
+            .click("Remove Moodboards", exactly(kSettings, "Remove", 0))
+            .step("only the Desktop",
+                  [](Driver& d) {
+                      return waitForSaved(d, [](const auto& v) { return v == std::vector<std::string>{"~/Desktop"}; }, "[~/Desktop]");
+                  },
+                  15.0)
+            .key("close Settings", "Escape")
+            .take());
+
+    // ADR-3088: a zip attached in Create is unpacked into references/<name>/ (kept beside it), a second attach of the same
+    // archive gets references/<name>-2/, and the orchestrator is told the unpacked files.
+    out.push_back(
+        T("regress.create-attach-archive", "regress", "Create's Attach unpacks a zip into references/")
+            .screen("Create > composer")
+            .component("Attach button, attachment chips, Send")
+            .expect("a zip attached through Attach is unpacked into references/<name>/ with the zip kept, names that differ only "
+                    "by case both kept, no executable bit; the same zip again unpacks into references/<name>-2/; Send names "
+                    "the unpacked files")
+            .tag("regress")
+            .tag("real-input")
+            .tag("file-access")
+            .tag("last")
+            .step("project", needProject, 20.0)
+            .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .step("a zip to attach, and the dialog's answer",
+                  [](Driver& d) {
+                      const fs::path zip = home() / "Desktop" / "attach-archive" / "pack.zip";
+                      writeBytes(zip, storedZip({{"board/a.png", std::string("\x89PNG\r\n\x1a\n", 8) + "tiny", 0},
+                                                 {"notes.txt", "lower", 0},
+                                                 {"NOTES.txt", "upper", 0},
+                                                 {"run.sh", "#!/bin/sh\necho hi\n", 0755}}));
+                      d.answerNextDialog(zip.string());
+                      return StepResult::done();
+                  })
+            .click("Attach", exactly(kThread, "Attach"))
+            .waitFor("one chip, unpacked",
+                     [](Driver& d) {
+                         const auto got = d.create()->attachments();
+                         return got.size() == 1 && !got[0].empty() &&
+                                fs::is_regular_file(d.projectFile().parent_path() / "references" / "pack" / "notes.txt");
+                     },
+                     "the zip to be attached and unpacked", 30.0)
+            .check("unpacked into references/pack/, the zip kept, nothing executable",
+                   [](Driver& d) -> std::optional<std::string> {
+                       const fs::path refs = d.projectFile().parent_path() / "references";
+                       for (const char* want : {"pack.zip", "pack/board/a.png", "pack/notes.txt", "pack/NOTES-2.txt", "pack/run.sh"}) {
+                           if (!fs::is_regular_file(refs / want)) {
+                               return fmt::format("references/{} is not there", want);
+                           }
+                       }
+                       std::ifstream lower(refs / "pack/notes.txt");
+                       std::string text;
+                       std::getline(lower, text);
+                       if (text != "lower") {
+                           return "references/pack/notes.txt holds '" + text + "', not the first entry's bytes";
+                       }
+                       struct stat st {};
+                       if (::stat((refs / "pack/run.sh").c_str(), &st) != 0 || (st.st_mode & 0111) != 0) {
+                           return std::string("references/pack/run.sh kept an executable bit");
+                       }
+                       return std::nullopt;
+                   })
+            .step("the same zip again",
+                  [](Driver& d) {
+                      d.answerNextDialog((home() / "Desktop" / "attach-archive" / "pack.zip").string());
+                      return StepResult::done();
+                  })
+            .click("Attach again", exactly(kThread, "Attach"))
+            .waitFor("a second chip, unpacked beside the first",
+                     [](Driver& d) {
+                         return d.create()->attachments().size() == 2 &&
+                                fs::is_regular_file(d.projectFile().parent_path() / "references" / "pack-2" / "notes.txt");
+                     },
+                     "the second attach", 30.0)
+            .check("the first unpacking is untouched",
+                   [](Driver& d) -> std::optional<std::string> {
+                       const fs::path refs = d.projectFile().parent_path() / "references";
+                       if (!fs::is_regular_file(refs / "pack-2.zip") || !fs::is_regular_file(refs / "pack/board/a.png")) {
+                           return std::string("references/pack-2.zip or references/pack/board/a.png is missing");
+                       }
+                       return std::nullopt;
+                   })
+            .type("a message", byId(kThread, "##message"), "use the pack")
+            .click("Send", exactly(kThread, "Send"))
+            .waitFor("the orchestrator was told the unpacked files",
+                     [](Driver& d) {
+                         const std::string log = fakeLog(d);
+                         return log.find("references/pack/board/a.png") != std::string::npos &&
+                                log.find("references/pack-2/notes.txt") != std::string::npos;
+                     },
+                     "the orchestrator to receive the unpacked paths", 30.0)
+            .take());
+}
+
+} // namespace avgen::app::e2e

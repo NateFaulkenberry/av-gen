@@ -21,6 +21,7 @@
 // palette and Cmd+Enter all answer the same way with the same reason.
 
 #include "ai/agent_task.hpp"
+#include "assets/archive_extract.hpp"
 #include "app/workspace_journal.hpp"
 #include "ui/ai_panel_logic.hpp"
 #include "ui/workspace/review_set_logic.hpp"
@@ -30,6 +31,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -303,6 +305,22 @@ void nameIterationEdits(const IterationLog& log, EditHistory& history, std::set<
 // on a failure `error` says why and the path is empty.
 [[nodiscard]] std::filesystem::path copyReference(const std::filesystem::path& source, const std::filesystem::path& folder,
                                                   std::string& error);
+// ADR-3088: an attached archive (assets::isArchiveFile). Copied into `<folder>/references/` as copyReference does, then
+// unpacked from that copy into `references/<archive name>/` (`-2`, `-3`... when taken; never over anything). On a
+// refusal (a zip bomb, zip-slip, too many files...) neither the copy nor a folder is left and the message says why.
+struct UnpackedReference {
+    std::filesystem::path archiveCopy;  // references/<name>.zip
+    std::filesystem::path folder;       // references/<name>/
+    std::vector<std::string> files;     // project-relative, "/" separators, in archive order
+    std::size_t skipped = 0;            // links, devices and macOS metadata left out
+};
+[[nodiscard]] Result<UnpackedReference> unpackReference(const std::filesystem::path& source,
+                                                        const std::filesystem::path& folder,
+                                                        const assets::ArchiveLimits& limits = {},
+                                                        const std::atomic<bool>* cancel = nullptr);
+// What the orchestrator is told about one: "references/x.zip, unpacked into references/x/: <file>, <file>, ... and N more
+// in references/x/" (the first 40 files).
+[[nodiscard]] std::string archiveAttachmentText(const UnpackedReference& unpacked, const std::filesystem::path& folder);
 // The text the orchestrator gets: the person's words, then one line naming the attached files by project-relative path.
 [[nodiscard]] std::string withAttachments(std::string_view text, const std::vector<std::string>& relativePaths);
 

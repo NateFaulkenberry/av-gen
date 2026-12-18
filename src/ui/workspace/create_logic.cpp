@@ -887,6 +887,61 @@ std::filesystem::path copyReference(const std::filesystem::path& source, const s
     return target;
 }
 
+Result<UnpackedReference> unpackReference(const std::filesystem::path& source, const std::filesystem::path& folder,
+                                          const assets::ArchiveLimits& limits, const std::atomic<bool>* cancel) {
+    namespace fs = std::filesystem;
+    std::string error;
+    const fs::path copy = copyReference(source, folder, error);
+    if (copy.empty()) {
+        return fail(error);
+    }
+    const fs::path refs = folder / "references";
+    const std::string stem = attachmentFileName(assets::archiveStem(fs::path(attachmentFileName(source.filename().string()))));
+    std::error_code ec;
+    fs::path target = refs / stem;
+    for (int n = 2; fs::exists(fs::symlink_status(target, ec)) && n < 10000; ++n) {
+        target = refs / fmt::format("{}-{}", stem, n);
+    }
+    auto unpacked = assets::unpackArchive(copy, target, limits, cancel);
+    if (!unpacked) {
+        fs::remove(copy, ec); // the archive is not kept when it could not be unpacked
+        return std::unexpected(unpacked.error());
+    }
+    UnpackedReference out;
+    out.archiveCopy = copy;
+    out.folder = target;
+    out.skipped = unpacked->skipped.size();
+    const std::string base = "references/" + target.filename().string() + "/";
+    for (const fs::path& f : unpacked->files) {
+        out.files.push_back(base + f.generic_string());
+    }
+    log::info("create: unpacked {} into {} ({} files, {} skipped)", source.filename().string(), target.string(),
+              out.files.size(), out.skipped);
+    return out;
+}
+
+std::string archiveAttachmentText(const UnpackedReference& u, const std::filesystem::path& folder) {
+    namespace fs = std::filesystem;
+    constexpr std::size_t kListed = 40;
+    std::error_code ec;
+    const auto rel = [&](const fs::path& p) {
+        const fs::path r = fs::relative(p, folder, ec);
+        return (ec || r.empty() ? p : r).generic_string();
+    };
+    std::string text = rel(u.archiveCopy) + ", unpacked into " + rel(u.folder) + "/";
+    if (u.files.empty()) {
+        return text + " (no files in it)";
+    }
+    text += ": ";
+    for (std::size_t i = 0; i < u.files.size() && i < kListed; ++i) {
+        text += (i > 0 ? ", " : "") + u.files[i];
+    }
+    if (u.files.size() > kListed) {
+        text += fmt::format(", and {} more in {}/", u.files.size() - kListed, rel(u.folder));
+    }
+    return text;
+}
+
 std::string withAttachments(std::string_view text, const std::vector<std::string>& relativePaths) {
     if (relativePaths.empty()) {
         return std::string(text);

@@ -200,6 +200,15 @@ bool validModelName(std::string_view model) {
     });
 }
 
+bool validFolderEntry(std::string_view entry) {
+    if (entry.empty() || entry.size() > 1024) return false;
+    if (!(entry == "~" || entry.starts_with("~/") || entry.front() == '/')) return false;
+    return std::none_of(entry.begin(), entry.end(), [](char c) {
+        const auto u = static_cast<unsigned char>(c);
+        return u < 0x20 || u == 0x7f;
+    });
+}
+
 bool validEffort(std::string_view effort) {
     return std::find(kAgentEfforts.begin(), kAgentEfforts.end(), effort) != kAgentEfforts.end();
 }
@@ -245,7 +254,8 @@ json ClaudeSettings::toJson() const {
                                 {"art", choiceJson(agents.art)},
                                 {"atOnce", agents.atOnce},
                                 {"blender", agents.blender},
-                                {"blenderMcp", agents.blenderMcp}}}};
+                                {"blenderMcp", agents.blenderMcp}}},
+                {"readableFolders", readableFolders}};
 }
 
 Result<ClaudeSettings> ClaudeSettings::fromJson(const json& doc) {
@@ -288,6 +298,22 @@ Result<ClaudeSettings> ClaudeSettings::fromJson(const json& doc) {
                 } else {
                     log::warn("settings: the art agent's '{}' path is not absolute and was dropped", key);
                 }
+            }
+        }
+    }
+    // ADR-3085: the folders the assistant may read. Absent: the default (the Desktop). Present, even empty: as written,
+    // each entry once, and only entries of the right shape (whether one may be read is decided at each launch).
+    if (const auto it = doc.find("readableFolders"); it != doc.end() && it->is_array()) {
+        out.readableFolders.clear();
+        for (const json& v : *it) {
+            if (!v.is_string() || !validFolderEntry(v.get<std::string>())) {
+                log::warn("settings: a readable folder that is not a full path (or ~/...) was dropped");
+                continue;
+            }
+            const std::string e = v.get<std::string>();
+            if (std::find(out.readableFolders.begin(), out.readableFolders.end(), e) == out.readableFolders.end() &&
+                out.readableFolders.size() < kReadableFoldersMax) {
+                out.readableFolders.push_back(e);
             }
         }
     }

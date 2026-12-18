@@ -12,6 +12,12 @@ the file with no conversion, so the file must already be right. These convention
 (`asset.import` loads the model before it succeeds and reports `import.warnings`; **an export is right when
 `warnings` is empty and the counts are what you made**).
 
+## Files you can read
+
+Read files inside the project folder only. The person's attachments are in `references/`; an archive they attached is
+already unpacked into `references/<archive name>/`. Nothing outside the project is readable, and you write only through
+Blender into `art/`.
+
 ## The file
 
 - A `.glb` into `art/out/<name>.glb` (the Blender prelude defines `AVGEN_OUT`). Source `.blend` files go under

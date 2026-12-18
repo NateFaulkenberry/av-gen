@@ -156,6 +156,17 @@ void ControlPlane::setAgents(AgentPlan plan) {
     agentPlan_ = std::move(plan);
 }
 
+void ControlPlane::setReadableFolders(std::vector<std::string> entries, FileAccessEnv env) {
+    const std::lock_guard lock(configMutex_);
+    readableEntries_ = std::move(entries);
+    fileAccessEnv_ = std::move(env);
+}
+
+ReadAccess ControlPlane::readAccessNow() const {
+    const std::lock_guard lock(configMutex_);
+    return resolveReadAccess(readableEntries_, fileAccessEnv_);
+}
+
 std::vector<AgentRole> ControlPlane::agentRolesNow() const {
     const std::lock_guard lock(configMutex_);
     return agentRoles(artLane_->status().available, agentPlan_, !pluginDir_.empty()); // ADR-2419: the art text names Blender only when on
@@ -279,11 +290,19 @@ Result<void> ControlPlane::ensureClaude() {
         cfg.agents = agentRoles(artLane_->status().available, agentPlan_, !pluginDir_.empty()); // ADR-2419: the art text names Blender only when on
         cfg.pluginDir = pluginDir_;
         cfg.maxConcurrentAgents = agentPlan_.maxConcurrent;
+        // ADR-3085: checked now, at each launch: a folder made, removed or re-linked since the setting changed is seen.
+        ReadAccess access = resolveReadAccess(readableEntries_, fileAccessEnv_);
+        for (const std::string& why : access.refused) {
+            log::warn("ai: the assistant may not read {}", why);
+        }
+        cfg.readableFolders = std::move(access.folders);
+        cfg.deniedReads = std::move(access.denied);
         resume = resume_;
         scratch = scratch_;
     }
     cfg.projectKey = claudeProjectKey(cfg.projectDir);
-    cfg.roleText = claudeRoleText() + delegationRoleText(cfg.agents, cfg.maxConcurrentAgents);
+    cfg.roleText = claudeRoleText() + readableFoldersRoleText(cfg.readableFolders) +
+                   delegationRoleText(cfg.agents, cfg.maxConcurrentAgents);
     // ADR-2413: what each role's connection is offered. The session outlives the Claude session built here.
     cfg.offered = [tools = &session_->tools(), lane = artLane_](std::string_view role, std::string_view tool) {
         // ADR-2419: a Blender tool only while the art lane can run it (Blender and blender-mcp found, the sandbox there).
@@ -312,7 +331,8 @@ Result<void> ControlPlane::ensureClaude() {
                           old.relayExecutable == cfg.relayExecutable &&
                           old.relayArguments == cfg.relayArguments && old.extraEnvironment == cfg.extraEnvironment &&
                           old.offerProjectLifecycle == cfg.offerProjectLifecycle && old.agents == cfg.agents &&
-                          old.maxConcurrentAgents == cfg.maxConcurrentAgents && old.pluginDir == cfg.pluginDir;
+                          old.maxConcurrentAgents == cfg.maxConcurrentAgents && old.pluginDir == cfg.pluginDir &&
+                          old.readableFolders == cfg.readableFolders && old.deniedReads == cfg.deniedReads;
         if (same && (resume.empty() || resume == claude_->conversation())) {
             return {};
         }

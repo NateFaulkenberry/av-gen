@@ -130,9 +130,10 @@ TEST_CASE("Studio's claude command line: stream-json, isolation flags, the tool 
     CHECK(present("--strict-mcp-config"));
     CHECK(at("--setting-sources") == "user");
     // ADR-2880: the web for research, in both lists (dontAsk denies a tool --allowedTools does not name); still no
-    // shell and no file editing.
-    CHECK(at("--tools") == "Read,Task,ToolSearch,WebSearch,WebFetch");
-    CHECK(at("--allowedTools") == "mcp__avgen__*,Read(/Users/someone/Projects/Tide/**),WebSearch,WebFetch");
+    // shell and no file editing. ADR-3086: Glob and Grep list and search, scoped by the Read rules (never a bare rule).
+    // ADR-3085: `//` makes the project's rule absolute (a single `/` matched nothing on 2.1.330).
+    CHECK(at("--tools") == "Read,Glob,Grep,Task,ToolSearch,WebSearch,WebFetch");
+    CHECK(at("--allowedTools") == "mcp__avgen__*,Read(//Users/someone/Projects/Tide/**),WebSearch,WebFetch");
     for (const char* banned : {"Bash", "Edit", "Write", "NotebookEdit", "MultiEdit"}) {
         for (const char* flag : {"--tools", "--allowedTools"}) {
             const std::string list = "," + at(flag) + ",";

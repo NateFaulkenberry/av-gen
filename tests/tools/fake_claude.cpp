@@ -523,7 +523,10 @@ int main(int argc, char** argv) {
     const std::set<std::string> valued{"--input-format", "--output-format", "--model",          "--effort",
                                        "--mcp-config",   "--setting-sources", "--tools",        "--allowedTools",
                                        "--permission-mode", "--permission-prompts", "--append-system-prompt",
-                                       "--add-dir",      "--max-turns",     "--session-id",     "--resume", "--agents", "--plugin-dir"};
+                                       "--add-dir",      "--max-turns",     "--session-id",     "--resume", "--agents", "--plugin-dir",
+                                       "--disallowedTools"}; // ADR-3085: the closed places' deny rules
+    // ADR-3085: Claude Code takes --add-dir more than once (the project, then each readable folder); the argv in the
+    // start record keeps every one, `values` the last.
     const std::set<std::string> bare{"-p", "--verbose", "--strict-mcp-config"};
     for (int i = 0; i < argc; ++i) {
         o.argv.emplace_back(argv[i]);

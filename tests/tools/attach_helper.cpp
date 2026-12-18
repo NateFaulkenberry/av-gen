@@ -4,8 +4,10 @@
 //   attach_helper mcp --attach <socket> [...]   the real relay (api::runAttachRelay), exactly as `avgen mcp --attach`
 //   attach_helper parent <exe> [args...]        starts <exe args...> with this process's stdio, waits, exits with
 //                                               its status: a registered "claude" whose child is the relay
+//   attach_helper agent-read-guard <root>       the art agent's read guard (ai/read_guard.hpp)
 //   attach_helper sleep                         waits for end of stdin, then exits 0: a child that is not a relay
 
+#include "ai/read_guard.hpp"
 #include "api/attach_endpoint.hpp"
 
 #include <spawn.h>
@@ -23,6 +25,9 @@ int main(int argc, char** argv) {
     const std::string_view mode = argv[1];
     if (mode == "mcp") {
         return avgen::api::runAttachRelay(argc, argv);
+    }
+    if (mode == avgen::ai::kReadGuardCommand) { // ADR-3087: the art agent's read guard, as `avgen agent-read-guard`
+        return avgen::ai::runAgentReadGuard(argc, argv);
     }
     if (mode == "parent" && argc >= 3) {
         pid_t pid = 0;

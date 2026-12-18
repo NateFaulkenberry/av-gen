@@ -26,6 +26,7 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <future>
 #include <cmath>
 #include <cctype>
 #include <cstring>
@@ -383,7 +384,7 @@ void CreateWorkspace::send() {
 std::string CreateWorkspace::sendBody() const {
     std::vector<std::string> paths;
     for (const Attached& a : attached_) {
-        paths.push_back(a.relative);
+        paths.push_back(a.told.empty() ? a.relative : a.told);
     }
     return withAttachments(composerSendText(draft_.c_str()), paths);
 }
@@ -418,6 +419,18 @@ bool CreateWorkspace::attachFiles(const std::vector<std::string>& paths) {
         Attached a;
         a.name = file.filename().string();
         a.id = nextAttachId_++;
+        // ADR-3088: an archive is copied into references/ and unpacked beside it, off the main thread (a large one takes
+        // a while); the chip reads "(unpacking)" until it is done, and Send waits for it as it waits for an import.
+        if (assets::isArchiveFile(file)) {
+            auto job = std::make_shared<Unpacking>();
+            job->project = folder;
+            job->result = std::async(std::launch::async, [file, folder, cancel = &job->cancel] {
+                return unpackReference(file, folder, {}, cancel);
+            });
+            a.unpacking = std::move(job);
+            attached_.push_back(std::move(a));
+            continue;
+        }
         if ((kind == studio::ImportKind::Model || kind == studio::ImportKind::Audio) && client != nullptr) {
             const bool audio = kind == studio::ImportKind::Audio;
             attached_.push_back(a);
@@ -459,18 +472,65 @@ bool CreateWorkspace::attachFiles(const std::vector<std::string>& paths) {
     return true;
 }
 
+void CreateWorkspace::pollUnpacking() {
+    using namespace std::chrono_literals;
+    for (auto it = attached_.begin(); it != attached_.end();) {
+        if (!it->unpacking || it->unpacking->result.wait_for(0s) != std::future_status::ready) {
+            ++it;
+            continue;
+        }
+        const std::filesystem::path project = it->unpacking->project;
+        Result<UnpackedReference> r = it->unpacking->result.get();
+        it->unpacking.reset();
+        if (!r) {
+            status_ = r.error().message;
+            it = attached_.erase(it);
+            continue;
+        }
+        std::error_code ec;
+        const std::filesystem::path rel = std::filesystem::relative(r->archiveCopy, project, ec);
+        it->copy = r->archiveCopy;
+        it->unpacked = r->folder;
+        it->relative = (ec || rel.empty() ? r->archiveCopy : rel).generic_string();
+        it->told = archiveAttachmentText(*r, project);
+        ++it;
+    }
+    // A chip removed (or a project reset) while it unpacked: what it made goes once it is done.
+    std::erase_if(abandoned_, [](const std::shared_ptr<Unpacking>& job) {
+        using namespace std::chrono_literals;
+        if (job->result.wait_for(0s) != std::future_status::ready) {
+            return false;
+        }
+        if (auto r = job->result.get()) {
+            std::error_code ec;
+            std::filesystem::remove_all(r->folder, ec);
+            std::filesystem::remove(r->archiveCopy, ec);
+        }
+        return true;
+    });
+}
+
 void CreateWorkspace::removeAttachment(std::size_t index) {
     if (index >= attached_.size()) {
         return;
+    }
+    if (attached_[index].unpacking) {
+        attached_[index].unpacking->cancel.store(true);
+        abandoned_.push_back(std::move(attached_[index].unpacking));
     }
     if (!attached_[index].copy.empty()) {
         std::error_code ec;
         std::filesystem::remove(attached_[index].copy, ec); // the references/ copy this chip made; nothing else
     }
+    if (!attached_[index].unpacked.empty()) {
+        std::error_code ec;
+        std::filesystem::remove_all(attached_[index].unpacked, ec); // ADR-3088: the folder this chip unpacked
+    }
     attached_.erase(attached_.begin() + static_cast<std::ptrdiff_t>(index));
 }
 
 void CreateWorkspace::drawAttachments() {
+    pollUnpacking();
     const Palette& p = palette();
     for (std::size_t i = 0; i < attached_.size(); ++i) {
         const Attached& a = attached_[i];
@@ -478,7 +538,7 @@ void CreateWorkspace::drawAttachments() {
         if (i > 0) {
             ImGui::SameLine();
         }
-        const std::string label = a.relative.empty() ? a.name + " (importing)" : a.name;
+        const std::string label = a.relative.empty() ? a.name + (a.unpacking ? " (unpacking)" : " (importing)") : a.name;
         (void)kit::chip("attached", label, withAlpha(p.accentMuted, 0.6f), ImGui::GetColorU32(ImGuiCol_Text),
                         a.relative.empty() ? nullptr : a.relative.c_str());
         ImGui::SameLine(0.0f, 2.0f);
@@ -778,6 +838,12 @@ void CreateWorkspace::update() {
         selectedId_.clear();
         std::fill(draft_.begin(), draft_.end(), '\0');
         status_.clear();
+        for (Attached& a : attached_) {
+            if (a.unpacking) { // ADR-3088: never wait for an unpacking here; it is cancelled and its result deleted
+                a.unpacking->cancel.store(true);
+                abandoned_.push_back(std::move(a.unpacking));
+            }
+        }
         attached_.clear();
         detailsOpen_ = false;
         expanded_.clear();

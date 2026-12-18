@@ -61,6 +61,10 @@ public:
     std::function<void(bool)> onManualOnlyChanged;
     // ADR-2451: why the art agent has no Blender tools ("" when it has them); read each frame the Agents section shows.
     std::function<std::string()> artLaneNote;
+    // ADR-3085: Settings > Claude > Readable folders. The OS folder picker (the chosen path, or "" when cancelled), and why
+    // an entry ("~/..." or absolute) may not be read ("" when it may), checked as each launch checks it.
+    std::function<void(std::function<void(std::string)>)> pickFolder;
+    std::function<std::string(const std::string&)> readableFolderProblem;
 
     void draw(app::Engine& engine);
     // Opens the panel on a section. Create's "Open Settings" button and the account menu call this.
@@ -73,11 +77,13 @@ private:
     void drawRendering();
     void drawClaude();
     void drawClaudeAgents(); // ADR-2451: Settings > Claude > Agents
+    void drawClaudeFolders(); // ADR-3085: Settings > Claude > Readable folders
     void drawAdvanced();
 
     Section section_ = Section::General;
     // Settings > Claude's own entry state.
     std::string claudeAddLabel_;
+    std::string foldersError_; // ADR-3085: why the last picked folder was not added
     std::string claudePath_;
     bool claudePathSeeded_ = false;
     std::string blenderPath_, blenderMcpPath_; // the Agents section's two path fields

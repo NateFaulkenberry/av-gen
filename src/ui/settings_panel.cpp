@@ -17,6 +17,8 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <cstdlib>
+#include <filesystem>
 #include <cctype>
 #include <cfloat>
 #include <cstdio>
@@ -572,6 +574,88 @@ void SettingsPanel::drawClaude() {
     ImGui::TextDisabled("Signing in happens in your browser, with Anthropic. Studio never sees or keeps your password "
                         "or a token: Claude Code keeps each account's sign-in in that account's own folder.");
     drawClaudeAgents();
+    drawClaudeFolders();
+}
+
+void SettingsPanel::drawClaudeFolders() {
+    namespace cl = app::claude;
+    if (settings == nullptr) {
+        return;
+    }
+    const Palette& p = palette();
+    std::vector<std::string>& folders = settings->claude.readableFolders;
+    bool changed = false;
+    sectionHeading("Readable folders");
+    // Each folder, everything under it included. The orchestrator and the engine agent may list, search and read here;
+    // nothing is ever written. A folder that cannot be read right now says why.
+    for (std::size_t i = 0; i < folders.size(); ++i) {
+        ImGui::PushID(static_cast<int>(i));
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(folders[i].c_str());
+        if (readableFolderProblem) {
+            if (const std::string why = readableFolderProblem(folders[i]); !why.empty()) {
+                ImGui::SameLine();
+                colouredText(p.warning, why);
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Remove")) {
+            folders.erase(folders.begin() + static_cast<std::ptrdiff_t>(i));
+            foldersError_.clear();
+            changed = true;
+            ImGui::PopID();
+            break;
+        }
+        ImGui::PopID();
+    }
+    if (folders.size() < cl::kReadableFoldersMax && ImGui::Button("Add folder...") && pickFolder) {
+        pickFolder([this](std::string chosen) {
+            if (chosen.empty() || settings == nullptr) {
+                return; // cancelled
+            }
+            // Under the home folder it is kept as "~/...", so the setting reads the same on any account.
+            std::string entry = chosen;
+            while (entry.size() > 1 && entry.back() == '/') {
+                entry.pop_back();
+            }
+            if (const char* home = std::getenv("HOME"); home != nullptr && home[0] == '/') {
+                const std::string h = std::filesystem::path(home).lexically_normal().string();
+                const std::string hs = h.ends_with('/') ? h : h + "/";
+                if (entry == h || entry + "/" == hs) {
+                    entry = "~";
+                } else if (entry.starts_with(hs)) {
+                    entry = "~/" + entry.substr(hs.size());
+                }
+            }
+            std::string why;
+            if (!cl::validFolderEntry(entry)) {
+                why = "That is not a folder path.";
+            } else if (cl::looksLikeCredential(entry)) {
+                why = "That folder's name looks like a key or token, which Studio never stores. Rename the folder.";
+            } else if (readableFolderProblem) {
+                why = readableFolderProblem(entry);
+            }
+            if (!why.empty()) {
+                foldersError_ = why;
+                return;
+            }
+            foldersError_.clear();
+            std::vector<std::string>& list = settings->claude.readableFolders;
+            if (std::find(list.begin(), list.end(), entry) == list.end()) {
+                list.push_back(entry);
+                if (onChanged) {
+                    onChanged();
+                }
+            }
+        });
+    }
+    if (!foldersError_.empty()) {
+        colouredText(p.error, foldersError_);
+    }
+    ImGui::Dummy(ImVec2(0.0f, ImGui::GetTextLineHeight()));
+    if (changed && onChanged) {
+        onChanged();
+    }
 }
 
 namespace {
