@@ -1317,6 +1317,17 @@ nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bo
         }
         doc["editor"] = {{"draft", std::move(draft)}};
     }
+    // ADR-2900: the collapsed timeline groups, beside the Draft view in the editor's block (view state; absent when none).
+    if (!timelineCollapsed_.empty()) {
+        doc["editor"]["timeline"] = {{"collapsed", timelineCollapsed_}};
+    }
+    // ADR-2900: the timeline's groups. Only when there are any, so a project nobody grouped keeps the file it had; a block
+    // this build could not read goes back unchanged.
+    if (!timelineGroups_.empty()) {
+        doc["timelineGroups"] = timelineGroups_.toJson();
+    } else if (!timelineGroupsUnread_.is_null()) {
+        doc["timelineGroups"] = timelineGroupsUnread_;
+    }
     // ADR-366. Written unconditionally, beside "render" and for the same reason: a block
     // that is only emitted when it differs from the default is a writer gated on its own
     // subject, which is the half of ADR-350's defect that survived the first fix of it.
@@ -1454,6 +1465,7 @@ constexpr std::string_view kProjectKeys[] = {
     "staging",       "states",          "palette",       "director",      "worldMacros",    "composition",
     "sequence",      "render",          "pathtrace",     "transport",     "feeds",          "sonic",
     "live",          "control",         "outputs",       "worldEffects",  "atmosphericEffects", "editor",
+    "timelineGroups",
 };
 
 } // namespace
@@ -2839,6 +2851,32 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
     }
     // ADR-2203: the editor's Draft view. A project with no block gets the defaults; a bad entry is one warning and is
     // left out, never a failed load (it changes the editor's view, never the picture).
+    // ADR-2900: the timeline's groups and which are collapsed. Forgiving, like the Draft view: a block this build cannot
+    // read is one warning, the timeline shows its tracks ungrouped, and the block is kept for the next save.
+    timelineGroups_ = {};
+    timelineGroupsUnread_ = nullptr;
+    ++timelineGroupsRevision_;
+    if (const auto t = doc.find("timelineGroups"); t != doc.end() && !t->is_null()) {
+        if (auto parsed = seq::TimelineGroups::fromJson(*t)) {
+            timelineGroups_ = std::move(*parsed);
+        } else {
+            warn(fmt::format("{}; the timeline shows its tracks ungrouped and the block is kept as it is",
+                             parsed.error().message));
+            timelineGroupsUnread_ = *t;
+        }
+    }
+    timelineCollapsed_.clear();
+    if (const auto e = doc.find("editor"); e != doc.end() && e->is_object()) {
+        if (const auto tl = e->find("timeline"); tl != e->end() && tl->is_object()) {
+            if (const auto c = tl->find("collapsed"); c != tl->end() && c->is_array()) {
+                for (const auto& id : *c) {
+                    if (id.is_string()) {
+                        timelineCollapsed_.push_back(id.get<std::string>());
+                    }
+                }
+            }
+        }
+    }
     editorDraft_ = {};
     if (const auto e = doc.find("editor"); e != doc.end() && e->is_object()) {
         if (const auto d = e->find("draft"); d != e->end() && d->is_object()) {
@@ -3394,7 +3432,7 @@ namespace {
 
 constexpr std::string_view kPatchableBlocks[] = {"live",      "feeds",   "assets.stems", "assets.audio", "transport",
                                                  "render",    "pathtrace", "cameraShotSpans", "parkedDirector", "autoDirector",
-                                                 "effects",   "sources",   "sequence"};
+                                                 "effects",   "sources",   "sequence",  "timelineGroups"};
 
 // The file an `assets.*` entry names, resolved against the project's folder. Empty when it names none.
 std::filesystem::path blockFile(const nlohmann::json& item, const std::filesystem::path& dir) {
@@ -3541,6 +3579,12 @@ nlohmann::json Engine::projectBlock(std::string_view key) const {
     if (key == "sequence") {
         return hasSequence() ? sequence_.toJson() : nlohmann::json();
     }
+    if (key == "timelineGroups") {
+        if (!timelineGroups_.empty()) {
+            return timelineGroups_.toJson();
+        }
+        return timelineGroupsUnread_;
+    }
     return nlohmann::json();
 }
 
@@ -3635,6 +3679,13 @@ Result<void> Engine::checkProjectBlock(std::string_view key, const nlohmann::jso
     }
     if (key == "autoDirector") {
         auto r = AutoDirectorSettings::fromJson(value.is_null() ? nlohmann::json::object() : value);
+        return r ? Result<void>{} : std::unexpected(r.error());
+    }
+    if (key == "timelineGroups") {
+        if (value.is_null()) {
+            return {};
+        }
+        auto r = seq::TimelineGroups::fromJson(value);
         return r ? Result<void>{} : std::unexpected(r.error());
     }
     if (key == "effects") {
@@ -3769,6 +3820,21 @@ Result<void> Engine::applyProjectBlock(std::string_view key, const nlohmann::jso
             rebind();
             modulator_.resetState();
         }
+        return {};
+    }
+    if (key == "timelineGroups") {
+        // ADR-2900. Presentation only: installing it re-bakes nothing.
+        if (value.is_null()) {
+            timelineGroups_ = {};
+        } else {
+            auto parsed = seq::TimelineGroups::fromJson(value);
+            if (!parsed) {
+                return std::unexpected(parsed.error());
+            }
+            timelineGroups_ = std::move(*parsed);
+        }
+        timelineGroupsUnread_ = nullptr;
+        ++timelineGroupsRevision_;
         return {};
     }
     if (key == "sequence") {

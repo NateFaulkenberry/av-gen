@@ -306,6 +306,15 @@ rectangles (`rowRects()`), the way the existing strip arms find their targets; t
 - Risks: header column becoming real ImGui items inside the hand-drawn strip (hover/ActiveId fights, ADR-103 class);
   index-based selection going stale (move to ids); the vertical scroll region changes the strip arm's coordinates.
 
+**Phase 1 as built (ADR-2900, ADR-2901).** As planned, with these differences: the unit tag is `[timeline-groups]`
+(plus `[timeline-rows]`, `[adr2901]`); group header rows are one lane high, so the row arithmetic stays uniform
+(`StripLanes::rowTop/rowAt/rowSlotAt/visibleRows`); the overlay lane moved above the track viewport with the other fixed
+lanes; a top-level drop among unlisted actors first lists them (`seq::listUnlisted`) so the slot means the row pointed
+at; with no Session (a headless run) the panel applies the block through the same `EditCapture` record. Menu items
+(sentence case, as the panel's other menus): New group / New group inside, Group selected tracks, Move out of group,
+Rename..., Collapse/Expand, Delete group. Selection: click, Cmd+click (add/remove), or a band across actor lanes.
+E2E category `timeline` (5 tests). Not in Phase 1: group colour editing (a set colour is drawn), keyboard row moves.
+
 ### Phase 2: collapsed overview lanes (about 1 ew)
 
 - Files: `src/ui/timeline/activity.{hpp,cpp}` (bins, pyramid, cache), panel drawing and tooltip.

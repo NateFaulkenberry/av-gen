@@ -1010,6 +1010,20 @@
           },
           "type": "object",
           "x-avgen-unknownKeys": "drop"
+        },
+        "timeline": {
+          "additionalProperties": true,
+          "properties": {
+            "collapsed": {
+              "description": "ADR-2900: ids of the timeline groups drawn collapsed.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object",
+          "x-avgen-unknownKeys": "drop"
         }
       },
       "type": "object",
@@ -1120,6 +1134,28 @@
     "timeline": {
       "description": "Parameter automation.",
       "x-avgen-untyped": true
+    },
+    "timelineGroups": {
+      "description": "ADR-2900: how the timeline's tracks are grouped, by hand. Presentation only: playback never reads it. Every group is listed once (by `root` or one other group), a member appears once, and a track not listed follows the listed members at the top level.",
+      "properties": {
+        "groups": {
+          "description": "A group by id: {\"name\": ..., \"color\": \"#rrggbb\" (optional), \"children\": [members]}.",
+          "type": "object"
+        },
+        "root": {
+          "items": {
+            "description": "A member: {\"group\": \"<group id>\"} or {\"actor\": \"<actor id>\"}.",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "version": {
+          "maximum": 1,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "type": "object"
     },
     "transport": {
       "x-avgen-untyped": true

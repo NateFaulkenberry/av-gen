@@ -4498,6 +4498,11 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
                                imgui_->hadSavedLayout());
         panel_->jobs = jobs_.get();
         panel_->sequence.jobs = jobs_.get();
+        // ADR-2900: the track groups are edited through the person's Session, like the Edit tabs' writes.
+        if (operatorClient_ != nullptr && store_ != nullptr) {
+            panel_->sequence.client = operatorClient_.get();
+            panel_->sequence.availability = &store_->availability;
+        }
         panel_->builder = worldBuilder_.get();
         auto dialog = [this](platform::Window::DialogKind kind) {
             return [this, kind] {

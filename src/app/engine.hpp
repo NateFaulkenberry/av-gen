@@ -58,6 +58,7 @@
 #include "scene/scene_controller.hpp"
 #include "seq/director.hpp"
 #include "seq/sequence.hpp"
+#include "seq/timeline_groups.hpp"
 #include "shaders/shader_layers.hpp"
 #include "signals/audio_signals.hpp"
 #include "signals/signal_bus.hpp"
@@ -620,6 +621,9 @@ public:
     void clearSequence();
     // What the last install did, for the editor to show.
     [[nodiscard]] const seq::InstallReport& sequenceReport() const { return sequenceReport_; }
+    // ADR-2900: moves every time the sequence is installed or cleared, so a view of it (the timeline's rows) can cache
+    // what it derived and know when to throw it away. An in-place edit is installed at the end of its frame.
+    [[nodiscard]] std::uint64_t sequenceRevision() const { return sequenceRevision_; }
     // Parameter paths the installed sequence owns. Anything else on the timeline is the author's.
     [[nodiscard]] const std::vector<std::string>& sequenceTargets() const { return sequenceTargets_; }
 
@@ -826,6 +830,15 @@ public:
     // ADR-2203: the project's `editor.draft` block (empty: the declarations' defaults, the clock frozen).
     [[nodiscard]] const rendering::EditorDraft& editorDraft() const { return editorDraft_; }
     void setEditorDraft(rendering::EditorDraft draft) { editorDraft_ = std::move(draft); }
+    // ADR-2900: how the timeline's tracks are grouped (the project's `timelineGroups` block). Presentation only: nothing
+    // that plays the piece reads it. Written through `document.patch {project}` (one undo entry, no re-bake), so it is
+    // read-only here. The revision moves whenever the block is installed (a load, a patch, an undo).
+    [[nodiscard]] const seq::TimelineGroups& timelineGroups() const { return timelineGroups_; }
+    [[nodiscard]] std::uint64_t timelineGroupsRevision() const { return timelineGroupsRevision_; }
+    // ADR-2900: which timeline groups are collapsed (`editor.timeline.collapsed`). View state: saved with the project,
+    // never an undo entry.
+    [[nodiscard]] const std::vector<std::string>& timelineCollapsed() const { return timelineCollapsed_; }
+    void setTimelineCollapsed(std::vector<std::string> ids) { timelineCollapsed_ = std::move(ids); }
     // The path tracer's authored settings (ADR-366). A peer of the render settings, not a member
     // of them: the two renderers share a resolution and nothing else.
     [[nodiscard]] PathTraceSettings& pathTraceSettings() { return pathTrace_; }
@@ -1543,6 +1556,13 @@ private:
     params::Timeline timeline_;
     RenderSettings render_;
     rendering::EditorDraft editorDraft_; // ADR-2203
+    seq::TimelineGroups timelineGroups_;   // ADR-2900
+    std::uint64_t timelineGroupsRevision_ = 0;
+    // A block this build could not read (a later version, a hand edit gone wrong): written back unchanged until a
+    // patch replaces it, so opening and saving a project never destroys it.
+    nlohmann::json timelineGroupsUnread_;
+    std::vector<std::string> timelineCollapsed_; // ADR-2900: editor.timeline.collapsed
+    std::uint64_t sequenceRevision_ = 0;       // ADR-2900: bumped by every install and clear of the sequence
     PathTraceSettings pathTrace_;
     ControlHub controlHub_;
     nlohmann::json outputs_;

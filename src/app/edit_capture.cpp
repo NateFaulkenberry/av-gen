@@ -62,7 +62,8 @@ std::map<std::string, std::string> captureParents(Engine& engine) {
 }
 
 constexpr std::string_view kCapturedBlocks[] = {"live",      "feeds",           "assets.stems", "assets.audio",
-                                                "transport", "render",          "pathtrace",    "cameraShotSpans", "parkedDirector", "autoDirector"};
+                                                "transport", "render",          "pathtrace",    "cameraShotSpans", "parkedDirector", "autoDirector",
+                                                "timelineGroups"};
 
 } // namespace
 

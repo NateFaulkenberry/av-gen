@@ -220,6 +220,22 @@ const std::vector<Case>& cases() {
          [](Rig&) { return json::array({op("add", "/sequence", json::object({{"markers", json::array({json{{"time", 1.0}, {"name", "drop"}}})}}))}); },
          [](Rig& r) { return r.engine.hasSequence() && r.engine.sequence().toJson().dump().find("drop") != std::string::npos; },
          [](Rig&) { return json::array({op("add", "/sequence", 5)}); }, "/sequence"},
+        {"timelineGroups", // ADR-2900
+         [](Rig&) {
+             return json::array({op("add", "/timelineGroups",
+                                    json{{"version", 1},
+                                         {"root", json::array({json{{"group", "g0000001"}}})},
+                                         {"groups", json{{"g0000001", json{{"name", "Aliens"}, {"children", json::array()}}}}}})});
+         },
+         [](Rig& r) { return r.engine.timelineGroups().find("g0000001") != nullptr; },
+         [](Rig&) {
+             // A group that contains itself.
+             return json::array({op("add", "/timelineGroups",
+                                    json{{"version", 1},
+                                         {"root", json::array({json{{"group", "g"}}})},
+                                         {"groups", json{{"g", json{{"name", "G"}, {"children", json::array({json{{"group", "g"}}})}}}}}})});
+         },
+         "/timelineGroups"},
     };
     return kCases;
 }

@@ -127,6 +127,24 @@ StepResult clickDockTab(Driver& d, const std::string& tab, const std::string& pa
     return d.clickAt(static_cast<float>(d.num("_tabX")), static_cast<float>(d.num("_tabY")));
 }
 
+StepResult dragDockTopEdge(Driver& d, const std::string& panelWindow, float dy) {
+    if (d.phase() == 0) {
+        ImGuiContext* g = ImGui::GetCurrentContext();
+        std::string why;
+        ImGuiDockNode* node = panelDockNode(panelWindow, nullptr, &why);
+        if (node == nullptr) {
+            return StepResult::fail(fmt::format("{} is not a docked panel: {}", panelWindow, why));
+        }
+        // The splitter is the gap between this node and the one above it, in the middle of its width.
+        const float gap = std::max(g->Style.DockingSeparatorSize, 1.0f);
+        d.setNum("_dragX", node->Pos.x + node->Size.x * 0.5f);
+        d.setNum("_dragY", node->Pos.y - gap * 0.5f);
+    }
+    const float x = static_cast<float>(d.num("_dragX"));
+    const float y = static_cast<float>(d.num("_dragY"));
+    return d.drag(x, y, x, y + dy, 12);
+}
+
 StepResult dragDockRightEdge(Driver& d, const std::string& panelWindow, float dx) {
     if (d.phase() == 0) {
         ImGuiContext* g = ImGui::GetCurrentContext();
@@ -225,6 +243,7 @@ std::vector<TestDef> allTests() {
     addInputTests(out);
     addEdgeTests(out);
     addInspectTests(out);
+    addTimelineTests(out);
     // Tests tagged "last" change what the process shows (a project opened at Home): they run after the rest.
     std::stable_partition(out.begin(), out.end(), [](const TestDef& t) {
         return std::find(t.tags.begin(), t.tags.end(), "last") == t.tags.end();

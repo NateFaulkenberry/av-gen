@@ -13,6 +13,7 @@
 #include <iterator>
 #include <filesystem>
 #include <string>
+#include <utility>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -524,8 +525,14 @@ struct StripLanes {
     // drawn onto the waveform, which is the mistake ADR-103 recorded: blocks on the waveform stole
     // the click that scrubs.
     bool hasSections = false;
+    // The rows of the track area: one per actor, and one per group header (ADR-2900). Every row is a lane high.
     std::size_t actorCount = 0;
     bool hasOverlays = false;
+    // ADR-2901: the track area is a viewport of its own. The ruler and the fixed lanes above it (sections, audio,
+    // shots, overlays) stay where they are while the rows scroll under them. `trackView` is how tall the viewport is
+    // (negative: tall enough for every row) and `rowScroll` how far down the rows it starts.
+    float trackView = -1.0f;
+    float rowScroll = 0.0f;
     float rulerHeight = 20.0f;
     float markerHeight = 16.0f;
     float laneHeight = 24.0f;
@@ -559,15 +566,63 @@ struct StripLanes {
     [[nodiscard]] float shotsTop() const {
         return hasAudio ? audioTop() + audioLaneHeight + gap : audioTop();
     }
-    [[nodiscard]] float actorsTop() const { return shotsTop() + laneHeight + gap; }
-    [[nodiscard]] float overlaysTop() const {
-        return actorsTop() + static_cast<float>(actorCount) * (laneHeight + gap);
+    // The overlays sit with the other fixed lanes, above the track rows (ADR-2901): a lane under a scrolling list
+    // of hundreds of rows is a lane nobody finds.
+    [[nodiscard]] float overlaysTop() const { return shotsTop() + laneHeight + gap; }
+    [[nodiscard]] float actorsTop() const { return overlaysTop() + (hasOverlays ? laneHeight + gap : 0.0f); }
+    // The track rows: one lane plus one gap each.
+    [[nodiscard]] float rowPitch() const { return laneHeight + gap; }
+    [[nodiscard]] float rowsHeight() const { return static_cast<float>(actorCount) * rowPitch(); }
+    // The viewport the rows are seen through, and where it ends.
+    [[nodiscard]] float tracksHeight() const {
+        return trackView >= 0.0f ? std::min(trackView, rowsHeight()) : rowsHeight();
     }
-    [[nodiscard]] float height() const {
-        const int rows = 1 + static_cast<int>(actorCount) + (hasOverlays ? 1 : 0);
-        return rulerHeight + markerHeight + static_cast<float>(rows) * (laneHeight + gap) + gap +
-               (hasAudio ? audioLaneHeight + gap : 0.0f) +
-               (hasSections ? sectionLaneHeight + gap : 0.0f);
+    [[nodiscard]] float tracksBottom() const { return actorsTop() + tracksHeight(); }
+    [[nodiscard]] float maxRowScroll() const { return std::max(0.0f, rowsHeight() - tracksHeight()); }
+    [[nodiscard]] float height() const { return tracksBottom(); }
+    // Where row `i` begins, scrolled; above `actorsTop()` or past `tracksBottom()` when it is out of view.
+    [[nodiscard]] float rowTop(std::size_t i) const {
+        return actorsTop() + static_cast<float>(i) * rowPitch() - rowScroll;
+    }
+    // The rows at least partly in view: [first, last).
+    [[nodiscard]] std::pair<std::size_t, std::size_t> visibleRows() const {
+        if (actorCount == 0 || tracksHeight() <= 0.0f) {
+            return {0, 0};
+        }
+        const float pitch = rowPitch();
+        const auto first = static_cast<std::size_t>(std::max(0.0f, std::floor(rowScroll / pitch)));
+        const auto last = static_cast<std::size_t>(std::max(0.0f, std::ceil((rowScroll + tracksHeight()) / pitch)));
+        return {std::min(first, actorCount), std::min(last, actorCount)};
+    }
+    // The row under `y` (relative to the top of the strip), or -1: outside the viewport, past the last row, or in the
+    // gap between two rows.
+    [[nodiscard]] int rowAt(float y) const {
+        if (y < actorsTop() || y >= tracksBottom()) {
+            return -1;
+        }
+        const float content = y - actorsTop() + rowScroll;
+        const auto i = static_cast<std::size_t>(content / rowPitch());
+        if (i >= actorCount || content - static_cast<float>(i) * rowPitch() >= laneHeight) {
+            return -1;
+        }
+        return static_cast<int>(i);
+    }
+    // Like `rowAt`, but the gap below a row counts as that row, and `fraction` says how far down it the point is
+    // (0 at its top, 1 at the top of the next): what a drop needs. -1 outside the viewport; `actorCount` below the
+    // last row.
+    [[nodiscard]] int rowSlotAt(float y, float* fraction = nullptr) const {
+        if (y < actorsTop() || y >= tracksBottom() + rowPitch()) {
+            return -1;
+        }
+        const float content = std::max(0.0f, y - actorsTop() + rowScroll);
+        const auto i = static_cast<std::size_t>(content / rowPitch());
+        if (i >= actorCount) {
+            return static_cast<int>(actorCount);
+        }
+        if (fraction != nullptr) {
+            *fraction = std::clamp((content - static_cast<float>(i) * rowPitch()) / rowPitch(), 0.0f, 1.0f);
+        }
+        return static_cast<int>(i);
     }
 
     // `y` relative to the top of the strip. The gaps between lanes belong to no lane, and that is
@@ -586,11 +641,11 @@ struct StripLanes {
         if (within(shotsTop(), laneHeight)) {
             return StripLane::Shots;
         }
-        if (actorCount > 0 && y >= actorsTop() && y < overlaysTop()) {
-            return StripLane::Actors;
-        }
         if (hasOverlays && within(overlaysTop(), laneHeight)) {
             return StripLane::Overlays;
+        }
+        if (actorCount > 0 && y >= actorsTop() && y < tracksBottom()) {
+            return StripLane::Actors;
         }
         return StripLane::None;
     }

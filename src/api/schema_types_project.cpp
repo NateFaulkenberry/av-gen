@@ -74,9 +74,32 @@ void rootEntries(std::vector<TypingEntry>& e) {
             described(object({{"draft", object({{"features", features},
                                                 {"clock", oneOfNames(std::vector<std::string>{"frozen", "ambient"},
                                                                      "The parked clock in Draft (default frozen).")}},
-                                               "drop")}},
+                                               "drop")},
+                              {"timeline", object({{"collapsed", arrayOf(string(), "ADR-2900: ids of the timeline "
+                                                                                    "groups drawn collapsed.")}},
+                                                  "drop")}},
                              "drop"),
                       "ADR-2203: how the editor's Draft view treats this project. Never part of a final render."));
+    }
+    {
+        // ADR-2900: the timeline's groups. A member is a one-key object, {"<kind>": "<id>"}; kinds this build draws are
+        // `group` and `actor`, and any other kind is kept as it is.
+        // The schema says the shape; `seq::TimelineGroups::fromJson` checks the rules (and the member's one key).
+        const json member{{"type", "object"},
+                          {"description", "A member: {\"group\": \"<group id>\"} or {\"actor\": \"<actor id>\"}."}};
+        const json members{{"type", "array"}, {"items", member}};
+        const json group{{"type", "object"},
+                         {"description", "A group by id: {\"name\": ..., \"color\": \"#rrggbb\" (optional), "
+                                         "\"children\": [members]}."}};
+        add(e, "/timelineGroups",
+            described(json{{"type", "object"},
+                           {"properties",
+                            {{"version", {{"type", "integer"}, {"minimum", 1}, {"maximum", 1}}},
+                             {"root", members},
+                             {"groups", group}}}},
+                      "ADR-2900: how the timeline's tracks are grouped, by hand. Presentation only: playback never reads "
+                      "it. Every group is listed once (by `root` or one other group), a member appears once, and a "
+                      "track not listed follows the listed members at the top level."));
     }
     add(e, "/pathtrace", untyped("ADR-366."));
     add(e, "/transport", untyped());
