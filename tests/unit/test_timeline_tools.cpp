@@ -558,3 +558,77 @@ TEST_CASE("An agent colours its own groups, not the owner's, and adds nothing to
           "FAILED_PRECONDITION");
     CHECK(rig.groups() == lockedNow);
 }
+
+TEST_CASE("Undo and redo walk every timeline edit back and forth exactly, and never move the tracks' content",
+          "[timeline-tools][timeline-hardening][undo]") {
+    // ADR-3020: one long session through every kind of group edit, the person's and the assistant's, snapshotting the
+    // organisation and the sequence after each. Undoing all of them passes back through every snapshot in reverse;
+    // redoing them passes forward through the same ones. A fold and a track height are view state, so neither is a step.
+    Rig rig("sweep");
+    rig.cast(json::array({actor("dancer_1"), actor("dancer_2"), actor("walker_1"), actor("walker_2"), actor("lamp")}),
+             as("person"));
+    const json sequence = rig.ok("document.get", json{{"document", "project"}}, as("person")).result["content"]["sequence"];
+    struct Snap {
+        json groups;
+        json sequence;
+        bool operator==(const Snap&) const = default;
+    };
+    auto snap = [&] {
+        return Snap{rig.groups().toJson(),
+                    rig.ok("document.get", json{{"document", "project"}}, as("person")).result["content"]["sequence"]};
+    };
+    std::vector<Snap> states{snap()};
+    const std::size_t base = rig.edits.history().undoSize();
+    auto step = [&](const std::string& tool, const json& args, const api::CallOptions& o) {
+        rig.ok(tool, args, o);
+        states.push_back(snap());
+        REQUIRE(rig.edits.history().undoSize() == base + states.size() - 1);
+    };
+
+    step("timeline.create_group", json{{"name", "Dancers"}, {"tracks", {"dancer_1", "dancer_2"}}, {"color", "blue"}}, as("person"));
+    step("timeline.create_group", json{{"name", "Walkers"}, {"tracks", {"walker_1"}}}, as("person"));
+    step("timeline.move", json{{"tracks", {"walker_2"}}, {"to", "Walkers"}}, as("person"));
+    step("timeline.create_group", json{{"name", "Cast"}, {"groups", {"Dancers", "Walkers"}}}, as("person"));
+    step("timeline.rename_group", json{{"group", "Walkers"}, {"name", "Movers"}}, as("person"));
+    step("timeline.color_group", json{{"group", "Movers"}, {"color", "teal"}}, as("person"));
+    const std::string cast = *rig.idOf("Cast");
+    step("document.patch",
+         json{{"document", "project"},
+              {"patch", json::array({json{{"op", "add"}, {"path", "/timelineGroups/groups/" + cast + "/locked"}, {"value", true}}})}},
+         as("person"));
+    // View state between edits: no step, and the walk below passes it by.
+    rig.ok("timeline.fold", json{{"groups", {"Movers"}}, {"folded", true}}, as("person"));
+    CHECK(rig.edits.history().undoSize() == base + states.size() - 1);
+    // The assistant's request: a track of its own, which it groups, then the organising pass (its own step).
+    const std::string txn = rig.begin();
+    rig.addActors({"drone_1", "drone_2"}, as("engine", txn));
+    rig.commit(txn);
+    REQUIRE(rig.idOf("Drone").has_value()); // organised into a group of its own
+    // The request and the organising pass are two steps; snapshot between them by undoing one and redoing it.
+    REQUIRE(rig.edits.history().undoSize() == base + states.size() + 1);
+    REQUIRE(rig.undo());
+    states.push_back(snap());
+    REQUIRE(rig.edits.execute(app::EditAction::Redo, rig.engine));
+    states.push_back(snap());
+    CHECK(states.back().groups != states[states.size() - 2].groups);
+    step("timeline.delete_group", json{{"group", "Dancers"}}, as("person"));
+
+    const std::size_t n = states.size();
+    REQUIRE(rig.edits.history().undoSize() == base + n - 1);
+    for (std::size_t i = n - 1; i-- > 0;) {
+        REQUIRE(rig.undo());
+        INFO("undone to state " << i);
+        CHECK(snap() == states[i]);
+    }
+    for (std::size_t i = 1; i < n; ++i) {
+        REQUIRE(rig.edits.execute(app::EditAction::Redo, rig.engine));
+        INFO("redone to state " << i);
+        CHECK(snap() == states[i]);
+    }
+    // Through all of it the person's tracks kept what they play; only the assistant's two were added.
+    json actors = states.back().sequence["actors"];
+    actors.erase(std::remove_if(actors.begin(), actors.end(),
+                                [](const json& a) { return a["id"].get<std::string>().starts_with("drone_"); }),
+                 actors.end());
+    CHECK(actors == sequence["actors"]);
+}
