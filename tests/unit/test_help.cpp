@@ -477,9 +477,8 @@ TEST_CASE("The source scan finds the application's real panels, commands and key
     CHECK(surface.hasShortcutKeys("Cmd+Z"));
     CHECK(surface.hasShortcutKeys("Cmd+K"));
     CHECK(surface.hasShortcutKeys("Cmd+1"));
-    // Retired with no alias: the bare file keys. (E stays bound: it is the viewport's Rotate tool.)
+    // Retired with no alias: the bare file keys. (E stays bound: it is a fly key in Inspect.)
     CHECK_FALSE(surface.hasShortcutKeys("O"));
-    CHECK_FALSE(surface.hasShortcutKeys("S"));
     CHECK(surface.hasShortcutKeys("E"));
 
     // With no registry supplied the scan says it is checking menus against nothing.
