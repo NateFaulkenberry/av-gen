@@ -50,6 +50,13 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"sequencer.add_keyframe", LiveShow::Paused},
     {"sequencer.remove_track", LiveShow::Paused},
     {"transaction.begin", LiveShow::Paused}, // except scope=values (ADR-2418), pinned below
+    // ADR-2971: a group edit is an undo step that snapshots the organisation; the picture never changes, but it waits
+    // for the pause like every other edit.
+    {"timeline.create_group", LiveShow::Paused},
+    {"timeline.delete_group", LiveShow::Paused},
+    {"timeline.move", LiveShow::Paused},
+    {"timeline.rename_group", LiveShow::Paused},
+    {"timeline.organise", LiveShow::Paused},
     // Never: structural, job, project lifecycle, seek, import, and the reads that serialise the whole document.
     {"document.patch", LiveShow::Never},
     {"sequencer.move_key", LiveShow::Never}, // ADR-2408
@@ -106,9 +113,10 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
 };
 
 // The tools that change something and are still Safe, named so that adding one is a decision a reviewer sees:
-// the transport policy (not the clock), closing an open gesture, cancelling a job, the editor's view mode.
+// the transport policy (not the clock), closing an open gesture, cancelling a job, the editor's view mode, a timeline fold.
 const std::set<std::string> kSafeAndMutating = {"transport.set_policy", "transaction.commit", "transaction.rollback",
-                                                "job.cancel", "view.set_mode"};
+                                                "job.cancel", "view.set_mode",
+                                                "timeline.fold"}; // ADR-2971: folding is view state, no undo step
 
 } // namespace
 
