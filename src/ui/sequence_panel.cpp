@@ -4955,7 +4955,10 @@ void SequencePanel::drawTrackFilter(const app::Engine& engine) {
     ImGui::SameLine();
     ImGui::SetNextItemWidth(220.0f);
     if (std::exchange(filterReset_, false) && ImGui::GetActiveID() == ImGui::GetID("##find-tracks")) {
+        // Letting go of an edited field makes Dear ImGui write its text back on the next frame (its "deactivated
+        // after edit" state); that text is the one being cleared, so the write-back goes too.
         ImGui::ClearActiveID();
+        ImGui::GetCurrentContext()->InputTextDeactivatedState.ID = 0;
     }
     char text[256] = {};
     const std::size_t n = std::min(filter_.text.size(), sizeof(text) - 1);
