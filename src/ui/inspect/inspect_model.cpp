@@ -271,6 +271,12 @@ void InspectModel::updateAssets(Clock::time_point now, const Visible& visible) {
         assetsKnown_ = true;
         assetCall_ = {};
     }
+    if (visible.assets &&
+        (referencesFolder_ != store_->session.project.folder || now - referencesAt_ >= std::chrono::seconds(2))) {
+        referencesFolder_ = store_->session.project.folder;
+        referencesAt_ = now;
+        references_ = listReferences(referencesFolder_, kAssetLimit);
+    }
     if (!visible.assets || assetCall_.valid()) {
         return;
     }

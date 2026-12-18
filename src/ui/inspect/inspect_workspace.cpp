@@ -1078,7 +1078,7 @@ void InspectWorkspace::drawAssets() {
     ImGui::SameLine();
     ImGui::SetNextItemWidth(130.0f);
     if (ImGui::BeginCombo("##asset-kind", assetKind_.empty() ? "every kind" : assetKind_.c_str())) {
-        for (const char* k : {"", "model", "environment", "texture", "audio", "scene"}) {
+        for (const char* k : {"", "model", "environment", "texture", "audio", "scene", "reference"}) {
             if (ImGui::Selectable(*k ? k : "every kind", assetKind_ == k)) {
                 assetKind_ = k;
             }
@@ -1099,6 +1099,11 @@ void InspectWorkspace::drawAssets() {
     if (!assetKind_.empty()) {
         std::erase_if(rows, [&](const AssetRow* r) { return r->type != assetKind_; });
     }
+    // The project's references/ folder: files the person attached in Create, a group of their own under the assets.
+    std::vector<AssetRow> references;
+    if (assetKind_.empty() || assetKind_ == "reference") {
+        references = filterReferences(model_.references(), assetSearch_);
+    }
     ImGui::SameLine();
     muted(model_.assetsKnown()
               ? assetCountLabel(rows.size(), list.rows.size(), InspectModel::kAssetLimit, !model_.assetsFor().empty())
@@ -1107,7 +1112,7 @@ void InspectWorkspace::drawAssets() {
         kit::errorBlock("", model_.assetsError(), "");
         return;
     }
-    if (model_.assetsKnown() && rows.empty()) {
+    if (model_.assetsKnown() && rows.empty() && references.empty()) {
         if (model_.assetQuery().empty()) {
             kit::emptyState(kit::icon::kFolderOpen, "No assets in this project yet",
                             "Ask the art agent in Create to add some.");
@@ -1164,6 +1169,34 @@ void InspectWorkspace::drawAssets() {
                 ImGui::TextUnformatted("not available");
                 ImGui::PopStyleColor();
             }
+        }
+    }
+    if (!references.empty()) {
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        muted(fmt::format("References ({})", references.size()));
+        for (const AssetRow& r : references) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            // A click picks the row; a double-click shows the file in the folder (there is no detail for these).
+            if (ImGui::Selectable((r.name + "##ref-" + r.id).c_str(), selectedReference_ == r.id,
+                                  ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick)) {
+                selectedReference_ = r.id;
+                if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && host.reveal) {
+                    host.reveal(r.path);
+                }
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s", r.path.c_str());
+            }
+            ImGui::TableNextColumn();
+            muted(r.type);
+            ImGui::TableNextColumn();
+            muted(r.source);
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(r.bytes ? byteSize(*r.bytes).c_str() : "not available");
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted("present");
         }
     }
     ImGui::EndTable();

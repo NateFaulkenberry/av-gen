@@ -6,6 +6,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -340,4 +342,35 @@ TEST_CASE("With a search the count names matches, not the catalogue; a refused a
     const AssetDetail bare = assetDetailWithout("/x/y.glb", nullptr, "");
     CHECK(bare.name == "y");
     CHECK(bare.type.empty());
+}
+
+TEST_CASE("The Assets tab lists the files in the project's references folder", "[unit][ui][inspect][references]") {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "avgen-test-references";
+    fs::remove_all(root);
+    CHECK(listReferences(root, 100).empty()); // no folder at all
+    fs::create_directories(root / "references" / "sub");
+    const auto put = [&](const fs::path& rel, const std::string& text) {
+        std::ofstream(root / "references" / rel) << text;
+    };
+    put("mood board.png", "12345");
+    put("notes.txt", "hello");
+    put("sub/Sketch.PDF", "x");
+    put(".hidden", "x");
+
+    const std::vector<AssetRow> rows = listReferences(root, 100);
+    REQUIRE(rows.size() == 3);
+    CHECK(rows[0].name == "mood board.png");
+    CHECK(rows[1].name == "notes.txt");
+    CHECK(rows[2].name == "sub/Sketch.PDF");
+    CHECK(rows[0].type == "reference");
+    CHECK(rows[0].bytes == 5);
+    CHECK(rows[0].path == (root / "references" / "mood board.png").string());
+    CHECK(listReferences(root, 2).size() == 2);
+
+    CHECK(filterReferences(rows, "").size() == 3);
+    const auto found = filterReferences(rows, "SKETCH");
+    REQUIRE(found.size() == 1);
+    CHECK(found[0].name == "sub/Sketch.PDF");
+    fs::remove_all(root);
 }
