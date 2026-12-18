@@ -642,20 +642,24 @@ StepResult Driver::click(const Query& q, int button, int clicks, bool checkHover
     return gesture("clicking");
 }
 
-StepResult Driver::clickAt(float x, float y, int button) {
+StepResult Driver::clickAt(float x, float y, int button, int clicks) {
     if (phase_ == 0) {
         Input m;
         m.kind = Input::Kind::Move;
         m.x = x;
         m.y = y;
-        Input d;
-        d.kind = Input::Kind::Down;
-        d.button = button;
-        Input u = d;
-        u.kind = Input::Kind::Up;
         pushFrame({m});
-        pushFrame({d});
-        pushFrame({u});
+        // A double-click goes out as one gesture, its presses on back-to-back frames, as click() does.
+        for (int i = 0; i < std::max(1, clicks); ++i) {
+            Input d;
+            d.kind = Input::Kind::Down;
+            d.button = button;
+            d.clicks = i + 1;
+            Input u = d;
+            u.kind = Input::Kind::Up;
+            pushFrame({d});
+            pushFrame({u});
+        }
         pushFrame({});
         phase_ = 1;
         return StepResult::running("clicking");

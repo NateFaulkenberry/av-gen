@@ -120,6 +120,10 @@ StepResult clickRow(Driver& d, const std::string& id, int button = 0) {
     return atRow(d, id, 0.55f, 0.5f, [&d, button](float x, float y) { return d.clickAt(x, y, button); }, "_c");
 }
 
+StepResult doubleClickRow(Driver& d, const std::string& id) {
+    return atRow(d, id, 0.55f, 0.5f, [&d](float x, float y) { return d.clickAt(x, y, 0, 2); }, "_c");
+}
+
 StepResult cmdClickRow(Driver& d, const std::string& id) {
     return atRow(d, id, 0.55f, 0.5f, [&d](float x, float y) { return d.cmdClickAt(x, y); }, "_c");
 }
@@ -461,8 +465,7 @@ void addTimelineTests(std::vector<TestDef>& out) {
             .step("a taller Sequence panel", [](Driver& d) { return dragDockTopEdge(d, kSequence, -kTaller); })
             .waitFor("rows", rowsDrawn, "the track rows", 5.0)
             .step("double-click Inner", [](Driver& d) {
-                return d.seq({[](Driver& x) { return clickRow(x, "a0000002"); },
-                              [](Driver& x) { return clickRow(x, "a0000002"); }});
+                return doubleClickRow(d, "a0000002");
             })
             .waitFor("the name field", [](Driver& d) { return panel(d) != nullptr && panel(d)->renamingGroup() == "a0000002"; },
                      "Inner's name field", 3.0)
