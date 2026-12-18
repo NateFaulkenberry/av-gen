@@ -13084,6 +13084,10 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "color": {
+            "description": "A colour: blue, green, orange, violet, yellow, teal, rose or slate, a \"#rrggbb\", or \"none\"; absent: none (it wears its parent's)",
+            "type": "string"
+          },
           "groups": {
             "description": "Groups to move, after the tracks",
             "items": {
@@ -13325,6 +13329,81 @@
         "supportsProgress": false,
         "undoable": true
       },
+      "description": "Give a group a colour, or none, as one undo step. Its tracks and the groups inside it wear it too, a shade lighter at each level. A colour says what belongs together; the name still says what a group is. A Claude role colours only groups an agent arranged.",
+      "domain": "timeline",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "color": {
+            "description": "A colour: blue, green, orange, violet, yellow, teal, rose or slate, a \"#rrggbb\", or \"none\"",
+            "type": "string"
+          },
+          "group": {
+            "description": "A group id, or a name only one group has",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group",
+          "color"
+        ],
+        "type": "object"
+      },
+      "mcpName": "timeline_color_group",
+      "name": "timeline.color_group",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "groups": {
+            "description": "[{id, name, parent, depth, members, trackCount, folded, arrangedBy, color?}] in tree order"
+          },
+          "revision": {
+            "description": "Moves whenever the groups change"
+          },
+          "top": {
+            "description": "The top level's members, in order"
+          },
+          "tracks": {
+            "description": "How many tracks there are"
+          },
+          "ungrouped": {
+            "description": "Track ids in no group"
+          }
+        },
+        "required": [
+          "groups",
+          "top",
+          "ungrouped",
+          "tracks",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Colour a group"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "instant",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "paused",
+        "liveShowWhy": "each edit costs a whole-document snapshot for its undo entry, which stalls the live frame",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
       "description": "Remove a group and put its tracks and groups where it was, in order, as one undo step. No track is removed.",
       "domain": "timeline",
       "inputSchema": {
@@ -13476,6 +13555,10 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "color": {
+                  "description": "A colour: blue, green, orange, violet, yellow, teal, rose or slate, a \"#rrggbb\", or \"none\"; for a group the plan makes. Absent: a new top-level group gets the colour fewest groups use, a nested one wears its parent's",
+                  "type": "string"
+                },
                 "folded": {
                   "description": "Fold it (true) or unfold it (false) afterwards; absent: as it is",
                   "type": "boolean"

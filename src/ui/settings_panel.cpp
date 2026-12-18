@@ -147,6 +147,23 @@ void SettingsPanel::drawGeneral() {
         hint("Create leaves the workspace bar, and new projects open in Inspect.");
     }
     sectionHeading("Workspace", "Editor layout");
+    // ADR-3010: the timeline's track height for projects that have not chosen their own.
+    if (settings != nullptr) {
+        static constexpr const char* kNames[] = {"compact", "normal", "expanded"};
+        int density = 1;
+        for (int i = 0; i < 3; ++i) {
+            if (settings->timelineDensity == kNames[i]) {
+                density = i;
+            }
+        }
+        propertyLabel("Timeline track height", "A project can choose its own");
+        if (ImGui::Combo("##timeline-density", &density, "Compact\0Normal\0Expanded\0")) {
+            settings->timelineDensity = kNames[std::clamp(density, 0, 2)];
+            if (onChanged) {
+                onChanged();
+            }
+        }
+    }
     mutedWrapped(
         "Panel layout is stored separately and restored automatically. Use View > Restore Default "
         "Layout to put the panels back.");

@@ -63,6 +63,7 @@ json AppSettings::toJson() const {
                           {"appearance", appearanceThemeName(appearance)},
                           {"renderFramePreview", renderFramePreview},
                           {"viewportCleanView", viewportCleanView},
+                          {"timelineDensity", timelineDensity},
                           {"suspendViewportDuringRender", suspendViewportDuringRender}};
     doc["outputPreview"] = json{
         {"mode", ui::previewViewModeName(preview.mode)},
@@ -180,6 +181,13 @@ Result<AppSettings> AppSettings::fromJson(const json& doc) {
         }
         out.renderFramePreview = general->value("renderFramePreview", out.renderFramePreview);
         out.viewportCleanView = general->value("viewportCleanView", out.viewportCleanView);
+        if (const auto d = general->find("timelineDensity"); d != general->end()) {
+            const std::string name = d->is_string() ? d->get<std::string>() : std::string{};
+            if (name != "compact" && name != "normal" && name != "expanded") {
+                return fail("general.timelineDensity must be \"compact\", \"normal\" or \"expanded\"");
+            }
+            out.timelineDensity = name;
+        }
         out.suspendViewportDuringRender =
             general->value("suspendViewportDuringRender", out.suspendViewportDuringRender);
         if (const auto appearance = general->find("appearance"); appearance != general->end()) {

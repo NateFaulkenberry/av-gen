@@ -3,6 +3,7 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <cctype>
 #include <functional>
 #include <set>
 #include <unordered_map>
@@ -233,6 +234,9 @@ json TimelineGroups::toJson() const {
         if (g.byAgent) {
             one["arrangedBy"] = "agent";
         }
+        if (g.locked) {
+            one["locked"] = true;
+        }
         groupsJson[id] = std::move(one);
     }
     return json{{"version", kTimelineGroupsVersion}, {"root", std::move(rootJson)}, {"groups", std::move(groupsJson)}};
@@ -288,6 +292,12 @@ Result<TimelineGroups> TimelineGroups::fromJson(const json& j) {
                     return fail("timelineGroups.groups.{}.arrangedBy must be \"agent\" or \"owner\", got {}", id, by->dump());
                 }
                 group.byAgent = by->get<std::string>() == "agent";
+            }
+            if (const auto l = g.find("locked"); l != g.end() && !l->is_null()) {
+                if (!l->is_boolean()) {
+                    return fail("timelineGroups.groups.{}.locked must be true or false, got {}", id, l->dump());
+                }
+                group.locked = l->get<bool>();
             }
             out.groups.emplace(id, std::move(group));
         }
@@ -416,6 +426,48 @@ Result<TimelineGroups> setGroupColor(const TimelineGroups& in, const std::string
     out.find(id)->color = color ? std::optional<std::uint32_t>(*color & 0xFFFFFFu) : std::nullopt;
     return out;
 }
+
+Result<TimelineGroups> setGroupLocked(const TimelineGroups& in, const std::string& id, bool locked) {
+    if (in.find(id) == nullptr) {
+        return fail("there is no group '{}'", id);
+    }
+    TimelineGroups out = in;
+    out.find(id)->locked = locked;
+    return out;
+}
+
+std::uint32_t nextPaletteColor(const TimelineGroups& groups) {
+    std::array<int, kGroupPalette.size()> uses{};
+    for (const auto& [id, g] : groups.groups) {
+        for (std::size_t i = 0; i < kGroupPalette.size(); ++i) {
+            if (g.color && *g.color == kGroupPalette[i]) {
+                ++uses[i];
+            }
+        }
+    }
+    std::size_t best = 0;
+    for (std::size_t i = 1; i < uses.size(); ++i) {
+        if (uses[i] < uses[best]) {
+            best = i;
+        }
+    }
+    return kGroupPalette[best];
+}
+
+std::optional<std::uint32_t> parseGroupColor(std::string_view text) {
+    for (std::size_t i = 0; i < kGroupPaletteNames.size(); ++i) {
+        const std::string_view name = kGroupPaletteNames[i];
+        if (name.size() == text.size() &&
+            std::equal(name.begin(), name.end(), text.begin(), [](char a, char b) {
+                return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+            })) {
+            return kGroupPalette[i];
+        }
+    }
+    return colorFromText(std::string(text));
+}
+
+std::string groupColorText(std::uint32_t color) { return colorText(color); }
 
 Result<TimelineGroups> deleteGroup(const TimelineGroups& in, const std::string& id) {
     const TrackGroup* g = in.find(id);
@@ -566,7 +618,98 @@ std::vector<GroupRow> groupRows(const TimelineGroups& groups, std::span<const st
             rows.push_back({GroupRow::Kind::Actor, actors[i], static_cast<int>(i), 0, "", next++, false, 0});
         }
     }
+    styleRows(groups, rows);
     return rows;
+}
+
+namespace {
+
+struct GroupStyle {
+    std::optional<std::uint32_t> accent;
+    int accentDepth = 0;
+    bool locked = false;
+};
+
+// A group's style from the groups above it, memoised; `parents` maps a group to the group that lists it.
+GroupStyle styleOf(const TimelineGroups& groups, const std::unordered_map<std::string, std::string>& parents,
+                   const std::string& id, std::unordered_map<std::string, GroupStyle>& memo, int guard = 0) {
+    if (const auto it = memo.find(id); it != memo.end()) {
+        return it->second;
+    }
+    GroupStyle style;
+    const TrackGroup* g = groups.find(id);
+    if (g == nullptr) {
+        return style;
+    }
+    if (const auto p = parents.find(id); p != parents.end() && !p->second.empty() && guard < 256) {
+        const GroupStyle above = styleOf(groups, parents, p->second, memo, guard + 1);
+        style.accent = above.accent;
+        style.accentDepth = above.accent ? above.accentDepth + 1 : 0;
+        style.locked = above.locked;
+    }
+    if (g->color) {
+        style.accent = g->color;
+        style.accentDepth = 0;
+    }
+    style.locked = style.locked || g->locked;
+    memo.emplace(id, style);
+    return style;
+}
+
+std::unordered_map<std::string, std::string> groupParents(const TimelineGroups& groups) {
+    std::unordered_map<std::string, std::string> parents;
+    for (const auto& [id, g] : groups.groups) {
+        for (const GroupMember& m : g.children) {
+            if (m.isGroup()) {
+                parents.emplace(m.id, id);
+            }
+        }
+    }
+    return parents;
+}
+
+} // namespace
+
+void styleRows(const TimelineGroups& groups, std::span<GroupRow> rows) {
+    if (groups.groups.empty()) {
+        return;
+    }
+    const auto parents = groupParents(groups);
+    std::unordered_map<std::string, GroupStyle> memo;
+    for (GroupRow& row : rows) {
+        GroupStyle style;
+        if (row.kind == GroupRow::Kind::Group) {
+            style = styleOf(groups, parents, row.id, memo);
+        } else if (!row.parent.empty()) {
+            style = styleOf(groups, parents, row.parent, memo);
+            if (style.accent) {
+                ++style.accentDepth;
+            }
+        }
+        row.accent = style.accent;
+        row.accentDepth = style.accentDepth;
+        row.locked = style.locked;
+    }
+}
+
+bool actorLocked(const TimelineGroups& groups, const std::string& actorId) {
+    const std::optional<std::string> parent = groups.parentOf(GroupMember::actor(actorId));
+    return parent && !parent->empty() && groupLocked(groups, *parent);
+}
+
+bool groupLocked(const TimelineGroups& groups, const std::string& groupId) {
+    std::optional<std::string> at = groupId;
+    for (int guard = 0; at && !at->empty() && guard < 256; ++guard) {
+        const TrackGroup* g = groups.find(*at);
+        if (g == nullptr) {
+            return false;
+        }
+        if (g->locked) {
+            return true;
+        }
+        at = groups.parentOf(GroupMember::group(*at));
+    }
+    return false;
 }
 
 // ---- who arranged it (ADR-2972) -----------------------------------------------------------------------------------
@@ -583,7 +726,7 @@ TimelineGroups stampArrangement(const TimelineGroups& before, TimelineGroups aft
             continue;
         }
         const GroupMember self = GroupMember::group(id);
-        if (was->name != g.name || was->color != g.color || was->children != g.children ||
+        if (was->name != g.name || was->color != g.color || was->locked != g.locked || was->children != g.children ||
             before.parentOf(self) != after.parentOf(self)) {
             g.byAgent = false; // the owner arranged it last
         }
@@ -603,8 +746,12 @@ std::optional<std::string> agentEditRefusal(const TimelineGroups& before, const 
         if (now->byAgent) {
             return fmt::format("'{}' is a group the owner arranged; an agent cannot take it over", was.name);
         }
-        if (now->name != was.name || now->color != was.color) {
-            return fmt::format("'{}' is a group the owner arranged; an agent does not rename or recolour it", was.name);
+        if (now->name != was.name || now->color != was.color || now->locked != was.locked) {
+            return fmt::format("'{}' is a group the owner arranged; an agent does not rename, recolour or lock it",
+                               was.name);
+        }
+        if (was.locked && now->children != was.children) {
+            return fmt::format("'{}' is locked; an agent does not add to it", was.name);
         }
         const GroupMember self = GroupMember::group(id);
         if (before.parentOf(self) != after.parentOf(self)) {

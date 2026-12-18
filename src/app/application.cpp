@@ -4461,6 +4461,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             panel_->director.stills.task = task;
         };
         panel_->settings.settings = &settings_;
+        panel_->sequence.studioDensity = &settings_.timelineDensity; // ADR-3010
         // ADR-2298: the Claude accounts. Each account is a Claude Code folder under the preferences directory
         // (AVGEN_PREFS_DIR overrides it); no preferences folder, no accounts.
         if (!prefs.empty()) {

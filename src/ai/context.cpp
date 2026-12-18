@@ -73,11 +73,13 @@ timeline.find_tracks (search by id, node, group or clip name, or what is active 
 timeline.organise for many tracks at once (a group's `match` takes the tracks a search finds). Whenever your request adds or removes tracks, keys or
 routes, finish by organising: put new tracks in clearly named groups (by section, character or
 effect family, in plain words such as "Dancers" or "Chorus lights"), nest where it helps, fold
-the groups you are not working on and remove groups you left empty. Before your closing reply,
+the groups you are not working on and remove groups you left empty. Give top-level groups different
+colours (timeline.color_group, or `color` when you create one; organise does it for groups it makes)
+so related tracks read together; a nested group wears its parent's. Before your closing reply,
 check with timeline.list_groups that no track you added is left ungrouped. The organising is its
 own step in the undo history ("Organised the timeline"). Never move, rename, regroup, fold or
 delete a group the person arranged (arrangedBy "owner") or a track in one unless they asked; a new
-track may join the end of the person's group when it clearly belongs there.
+track may join the end of the person's group when it clearly belongs there, unless it is locked.
 
 **Lights** are regenerated whenever the scene rebuilds, so an existing light is driven through its
 parameters (lights/<name>/*, lightrig/*, scene/keyLight, env/sky/sunIntensity). Adding a light, or

@@ -1391,5 +1391,9 @@ confirm the citation you are about to change is your own.
 | [2983](ADR-2983-an-example-that-cannot-open-is-not-installed.md) | An example that cannot open says "Not installed: this example's files aren't in this copy of AV Gen."; the generate command stays in the index and the docs. | Accepted |
 | [3000](ADR-3000-find-tracks.md) | Find tracks on the timeline: search by id, node, group and clip names, with Active now, Clips in view and Selected; view state, the folded set untouched. |
 | [3001](ADR-3001-find-tracks-tool.md) | Agents find tracks with `timeline.find_tracks`, and a `timeline.organise` group may take the tracks a search finds (`match`). |
+| [3010](ADR-3010-track-density.md) | Track density: Compact, Normal and Expanded (22/32/48 points), from a track's own, the project's or the Studio setting; rows of different heights; the clip label ladder. |
+| [3011](ADR-3011-group-colour-and-lock.md) | Group colours are inherited down the tree; Lock protects a group's tracks in the strip; Hide tracks is one sequence edit; the new group and track menu items. |
+| [3012](ADR-3012-timeline-navigation.md) | Expand all, Collapse all, Flat, Cmd+Shift+F to fold the picked group, and Reveal for the selected track. |
+| [3013](ADR-3013-group-colour-tools.md) | `timeline.color_group`; `color` on create and organise; organising colours the top-level groups it makes apart. |
 | [3040](ADR-3040-wasd-flies-and-the-digits-are-the-tools.md) | WASD flies the camera; 1 2 3 4 are the tools. |
 | [3041](ADR-3041-the-assets-tab-lists-the-references-folder.md) | The Assets tab lists the project's references folder. |

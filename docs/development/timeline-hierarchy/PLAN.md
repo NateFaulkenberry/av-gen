@@ -393,6 +393,22 @@ E2E tests: `timeline.find-track-by-id`, `timeline.find-track-by-clip` and `timel
 - Tests first: row heights per preset, labels never overlap a neighbour (pure layout), colour inheritance.
 - E2E: switch density and the row count visible in a fixed panel height grows; context-menu actions each.
 
+**Phase 4 as built (ADR-3010..3013).** Densities are 22 / 32 / 48 points for track rows; a group header stays at most
+26 (`kGroupHeaderMax`). The density comes from a track's own (its menu: Track height), else the project's (the Height
+menu on the Find row, `editor.timeline.density`), else the Studio setting (Settings > General, owner decision 7). All
+of it is view state, saved with the project and never an undo entry. `StripLanes` takes per-row offsets; the panel
+rebuilds them only when the rows, heights or zoom change, and an E2E checks an idle frame rebuilds none. Colours are
+inherited (`seq::styleRows`), a shade lighter per level, from an eight-colour muted palette. Lock (`"locked": true`)
+protects a group's tracks in the strip only: no drag in or out, no visibility click, no clip edits, inspector disabled.
+Hide tracks / Show tracks is one sequence edit that names itself (decision 6); there is no solo. Menus gained New group
+beside, Select tracks, Colour, Lock, Move to group, Track height and Reveal containing group. Flat, Expand all and
+Collapse all sit on the Find row. Cmd+Shift+F (`timeline.toggle_group`, bound in the command table) folds the picked
+group or the selected track's group. Clear and the palette's Reveal Selected Track open the selected track's groups and
+scroll to it. Agents got `timeline.color_group` and `color` on create and organise; organising colours the top-level
+groups it makes apart, and nested ones inherit. Lock is not enforced on agents' animation edits (an open question). E2E:
+`timeline.density-shows-more-rows`, `timeline.group-colour-and-lock`, `timeline.group-menu-actions`,
+`timeline.expand-collapse-flat-and-key`, `timeline.agent-colours-groups`.
+
 ### Phase 5: hardening (about 1 ew)
 
 - Perf re-run of section 7's table with groups, search, overview lanes and all expanded; legacy and ND round trips;

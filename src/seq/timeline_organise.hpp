@@ -35,6 +35,9 @@ struct OrganiseGroup {
     std::vector<std::string> tracks; // actor ids, in the order they go in
     std::string parent;              // a group name ("" = the top level); made at the top level when there is none
     std::optional<bool> folded;      // a view request the caller carries out (folding is not part of the block)
+    // ADR-3013: the colour a NEW group gets. Unset: a new top-level group takes the palette colour fewest groups use
+    // (`nextPaletteColor`), and a new group inside another takes none, so it wears its parent's.
+    std::optional<std::uint32_t> color;
 };
 
 struct OrganisePlan {

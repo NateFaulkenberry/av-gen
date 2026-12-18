@@ -27,6 +27,7 @@ public:
         std::string firstActor;
         std::string lastActor;
         std::uint64_t filter = 0; // ADR-3000: the panel's count of changes to what its filter keeps
+        std::uint64_t view = 0;   // ADR-3012: `Engine::timelineViewRevision` (the flat view)
         friend bool operator==(const Key&, const Key&) = default;
     };
 
@@ -36,6 +37,8 @@ public:
     void assign(const Key& key, std::vector<seq::GroupRow> rows, std::size_t actors);
     void invalidate() { valid_ = false; }
     [[nodiscard]] bool current(const Key& key) const { return valid_ && key == key_; }
+    // How many times the rows were built.
+    [[nodiscard]] std::uint64_t builds() const { return builds_; }
 
     [[nodiscard]] const std::vector<seq::GroupRow>& rows() const { return rows_; }
     [[nodiscard]] std::size_t size() const { return rows_.size(); }
@@ -47,6 +50,7 @@ public:
 
 private:
     bool valid_ = false;
+    std::uint64_t builds_ = 0;
     Key key_;
     std::vector<seq::GroupRow> rows_;
     std::vector<int> actorRow_; // by actor index

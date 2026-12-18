@@ -412,6 +412,24 @@ void ControlPanel::contributeCommands(shell::CommandRegistry& registry, app::Eng
             c->checked = [this, panelId] { return layout_.visible(panelId); };
         }
     }
+    // ADR-3012: fold or unfold the Sequence panel's picked group.
+    registry.rebind(
+        shell::cmd::kToggleTimelineGroup, [this, e] { (void)sequence.toggleSelectedGroup(*e); },
+        [this, e] {
+            if (!layout_.visible("Sequence")) {
+                return session::Gate{session::GateState::Disabled, "The Sequence panel is not open", {}};
+            }
+            return sequence.hasGroupToToggle(*e)
+                       ? session::Gate::ok()
+                       : session::Gate{session::GateState::Disabled, "Pick a group or a track in a group", {}};
+        });
+    registry.rebind(
+        shell::cmd::kRevealTimelineTrack, [this, e] { (void)sequence.revealSelected(*e); },
+        [this] {
+            return layout_.visible("Sequence") && sequence.selection() == SequencePanel::Selection::Actor
+                       ? session::Gate::ok()
+                       : session::Gate{session::GateState::Disabled, "Select a track in the Sequence panel", {}};
+        });
     registry.rebind("view.restore_layout", [this] {
         restoreDefaultLayout();
         if (onRevealAdvanced) {

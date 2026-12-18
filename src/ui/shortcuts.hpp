@@ -65,6 +65,11 @@ inline constexpr const char* kToggleLoop = "L";
 // show; the bare O, S and E that opened file dialogs are retired with no replacement key.
 inline constexpr const char* kSaveProject = "Cmd+S";
 
+// ---- the timeline's groups (ADR-3012) --------------------------------------------------------------
+//
+// Studio's command table binds it (`timeline.toggle_group`): fold or unfold the picked group in the Sequence panel.
+inline constexpr const char* kToggleGroup = "Cmd+Shift+F";
+
 // ---- the sequencer strip's tools (ADR-356) -------------------------------------------------------
 //
 // A mouse gesture rather than a key, and named here anyway, because the menu rows that perform the

@@ -150,6 +150,7 @@ inline constexpr ToolId timeline_group_activity{.name = "timeline.group_activity
 inline constexpr ToolId timeline_create_group{.name = "timeline.create_group", .domain = "timeline", .execClass = ExecClass::Instant, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot for its undo entry, which stalls the live frame"};
 inline constexpr ToolId timeline_move{.name = "timeline.move", .domain = "timeline", .execClass = ExecClass::Instant, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot for its undo entry, which stalls the live frame"};
 inline constexpr ToolId timeline_rename_group{.name = "timeline.rename_group", .domain = "timeline", .execClass = ExecClass::Instant, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot for its undo entry, which stalls the live frame"};
+inline constexpr ToolId timeline_color_group{.name = "timeline.color_group", .domain = "timeline", .execClass = ExecClass::Instant, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot for its undo entry, which stalls the live frame"};
 inline constexpr ToolId timeline_delete_group{.name = "timeline.delete_group", .domain = "timeline", .execClass = ExecClass::Instant, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot for its undo entry, which stalls the live frame"};
 inline constexpr ToolId timeline_fold{.name = "timeline.fold", .domain = "timeline", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 4};
 inline constexpr ToolId timeline_organise{.name = "timeline.organise", .domain = "timeline", .execClass = ExecClass::Instant, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot for its undo entry, which stalls the live frame"};
@@ -161,7 +162,7 @@ inline constexpr ToolId project_validate{.name = "project.validate", .domain = "
 inline constexpr ToolId project_validate_start{.name = "project.validate_start", .domain = "project", .execClass = ExecClass::Job, .readOnly = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 2, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
 
 // Every tool, in catalogue order.
-inline constexpr std::array<ToolId, 147> kAll{
+inline constexpr std::array<ToolId, 148> kAll{
     capability_list,
     capability_list_tools,
     project_get_state,
@@ -300,6 +301,7 @@ inline constexpr std::array<ToolId, 147> kAll{
     timeline_create_group,
     timeline_move,
     timeline_rename_group,
+    timeline_color_group,
     timeline_delete_group,
     timeline_fold,
     timeline_organise,
