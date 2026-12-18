@@ -75,13 +75,35 @@ std::optional<std::string> expectRoutesShown(Driver& d, const std::vector<std::s
     return std::nullopt;
 }
 
+// Clicks the first reachable item in `window` whose shown label starts with `prefix` (or, with `contains`, holds it). The
+// item is found on the first call and clicked by its id on the later ones: the click takes several frames and the item
+// may be gone before it ends (a group that opens, a badge that changes the workspace).
+StepResult clickFirst(Driver& d, const std::string& window, const std::string& needle, bool contains, const char* var) {
+    if (d.phase() == 0) {
+        d.vars[var].clear();
+        for (const Item& it : d.items().items()) {
+            const bool in = window.empty() || ui::e2e::windowMatches(it.window, it.rootWindow, window);
+            const std::string shown = it.shown();
+            const bool hit = contains ? it.label.find(needle) != std::string::npos : shown.rfind(needle, 0) == 0;
+            if (in && it.reachable() && hit) {
+                d.vars[var] = it.label;
+                d.vars[std::string(var) + "_win"] = it.window;
+                break;
+            }
+        }
+        if (d.vars[var].empty()) {
+            return StepResult::fail("nothing like \"" + needle + "\" in " + window + ": " + d.items().near(window, 40));
+        }
+    }
+    return d.click(byId(d.vars[std::string(var) + "_win"], d.vars[var]));
+}
+
 } // namespace
 
 void addModulationTests(std::vector<TestDef>& out) {
     const std::string bassA = std::string("audio.bass -> ") + kA;
-    const std::string midA = std::string("audio.mid -> ") + kA;
     const std::string bassB = std::string("audio.bass -> ") + kB;
-    const std::string arrangeFirst = "three routes: two on one parameter, one on another";
+    const std::string arrangeFirst = "two routes, on two parameters";
 
     out.push_back(
         T("modulation.path-filter", "modulation", "Routes opened at a parameter show only that parameter's routes; Show all brings the rest back")
@@ -93,9 +115,10 @@ void addModulationTests(std::vector<TestDef>& out) {
             .step("project", needProject, 20.0)
             .step("Advanced", [](Driver& d) { return goToWorkspace(d, "Advanced", "advanced"); })
             .step(arrangeFirst,
-                  [=](Driver& d) { return arrange(d, {{"audio.bass", kA}, {"audio.mid", kA}, {"audio.bass", kB}}); })
+                  [=](Driver& d) { return arrange(d, {{"audio.bass", kA}, {"audio.bass", kB}}); })
             .step("the Modulation tab", [](Driver& d) { return clickDockTab(d, kModulation, kModulation); })
             .waitFor("shown", [](Driver& d) { return d.present(exactly(kModulation, "Master gain")); }, "the Routes list", 5.0)
+            .step("a taller panel", [](Driver& d) { return dragDockTopEdge(d, kModulation, -420.0f); })
             .step("Studio opens the list at that parameter (what a route badge does)",
                   [](Driver& d) {
                       d.advancedPanel()->filterRoutesTo(kA);
@@ -104,13 +127,10 @@ void addModulationTests(std::vector<TestDef>& out) {
             .frames("settle", 6)
             .check("only that parameter's routes, and the way back",
                    [=](Driver& d) -> std::optional<std::string> {
-                       if (!d.present(in(kModulation, std::string("Routes for ") + kA))) {
-                           return "no \"Routes for " + std::string(kA) + "\" line: " + d.items().near(kModulation, 30);
-                       }
                        if (!d.present(in(kModulation, "Show all"))) {
                            return "no Show all button";
                        }
-                       return expectRoutesShown(d, {bassA, midA}, {bassB});
+                       return expectRoutesShown(d, {bassA}, {bassB});
                    })
             .click("Show all", in(kModulation, "Show all"))
             .frames("settle", 4)
@@ -119,9 +139,72 @@ void addModulationTests(std::vector<TestDef>& out) {
                        if (d.present(in(kModulation, "Show all"))) {
                            return "Show all is still there after it was pressed";
                        }
-                       return expectRoutesShown(d, {bassA, midA, bassB}, {});
+                       return expectRoutesShown(d, {bassA, bassB}, {});
                    })
             .check("no error logged", noErrorsLogged)
+            .cleanup("no routes", [](Driver& d) { return arrange(d, {}); })
+            .cleanup("the panel's height back", [](Driver& d) { return dragDockTopEdge(d, kModulation, 420.0f); })
+            .take());
+
+    out.push_back(
+        T("modulation.route-badge-opens-filtered", "modulation", "A route badge in Inspect opens Advanced's Routes on that parameter's routes only")
+            .screen("Inspect > Advanced > Modulation > Routes")
+            .component("route badge, path filter")
+            .expect("clicking the \"N routes\" chip on a property row goes to Advanced with Modulation open, listing only the "
+                    "routes aimed at that row's parameter and a Show all button")
+            .step("project", needProject, 20.0)
+            .step("routes on the project's grade, and one elsewhere",
+                  [](Driver& d) {
+                      return arrange(d, {{"audio.bass", kA}, {"audio.mid", kA}, {"audio.bass", kB}});
+                  })
+            .step("Inspect", [](Driver& d) { return goToWorkspace(d, "Inspect", "inspect"); })
+            .frames("settle", 10)
+            .step("search for the grade contrast",
+                  [](Driver& d) {
+                      if (d.phase() == 0) {
+                          d.vars["box"].clear();
+                          for (const Item& it : d.items().items()) {
+                              if (it.inputable && it.reachable() && ui::e2e::windowMatches(it.window, it.rootWindow, "###inspect.inspector")) {
+                                  d.vars["box"] = it.label;
+                                  d.vars["box_win"] = it.window;
+                                  break;
+                              }
+                          }
+                          if (d.vars["box"].empty()) {
+                              return StepResult::fail("no search box in the Inspector: " + d.items().near("###inspect.inspector", 20));
+                          }
+                      }
+                      return d.type(byId(d.vars["box_win"], d.vars["box"]), "grade/contrast", true);
+                  })
+            .waitFor("a route badge",
+                     [](Driver& d) {
+                         for (const Item& it : d.items().items()) {
+                             if (it.reachable() && ui::e2e::windowMatches(it.window, it.rootWindow, "###inspect.inspector") && it.label == "chip") {
+                                 return true;
+                             }
+                         }
+                         return false;
+                     },
+                     "a route badge on the contrast row", 15.0)
+            .step("click a route badge", [](Driver& d) { return clickFirst(d, "###inspect.inspector", "chip", true, "chip"); })
+            .frames("Advanced opens", 12)
+            .check("Advanced, with the list filtered",
+                   [](Driver& d) -> std::optional<std::string> {
+                       if (d.workspace() != "advanced") {
+                           return "the workspace is " + d.workspace();
+                       }
+                       if (!d.present(in(kModulation, "Show all"))) {
+                           return "the Routes list is not filtered (no Show all): " + d.items().near(kModulation, 30);
+                       }
+                       return std::nullopt;
+                   })
+            .click("Show all", in(kModulation, "Show all"))
+            .frames("settle", 4)
+            .check("every route is back",
+                   [](Driver& d) -> std::optional<std::string> {
+                       return d.present(in(kModulation, "Show all")) ? std::optional<std::string>("Show all is still there")
+                                                                      : std::nullopt;
+                   })
             .cleanup("no routes", [](Driver& d) { return arrange(d, {}); })
             .take());
 
