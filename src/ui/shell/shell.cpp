@@ -858,7 +858,7 @@ void StudioShell::drawWorkspaces(ShellHost& host) {
             kit::emptyState(workspaceIcon(w.id), w.emptyTitle, w.emptyBody);
             ImGui::SetCursorPosX(std::max(0.0f, (ImGui::GetWindowWidth() - 440.0f) * 0.5f));
             ImGui::PushStyleColor(ImGuiCol_Text, palette().textDisabled);
-            ImGui::TextUnformatted("The Advanced workspace (Cmd+6) has every panel.");
+            ImGui::TextUnformatted("The Advanced workspace (Cmd+5) has every panel.");
             ImGui::PopStyleColor();
         }
         ImGui::End();
