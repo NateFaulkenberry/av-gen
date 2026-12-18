@@ -182,7 +182,12 @@ public:
     // ADR-3000: the track filter, for tests.
     [[nodiscard]] const seq::TrackFilter& trackFilter() const { return filter_; }
     [[nodiscard]] const seq::TrackIndex& trackIndex() const { return index_; }
-    void clearTrackFilter() { filter_ = {}; }
+    // Empties Find. The field lets go of the keyboard too: an active text field keeps its own copy of what was typed
+    // and would otherwise write it straight back.
+    void clearTrackFilter() {
+        filter_ = {};
+        filterReset_ = true;
+    }
     [[nodiscard]] const std::string& activityShown() const { return activityShown_; }
 
     // ---- what the arrow keys step by (ADR-357) ---------------------------------------------------
@@ -520,6 +525,7 @@ private:
     // ADR-2970: what a folded group's row shows.
     // ADR-3000: the track filter (view state, never saved).
     seq::TrackFilter filter_;
+    bool filterReset_ = false; // clearTrackFilter ran: the Find field drops its edit
     seq::TrackIndex index_;
     std::vector<char> filterKeep_;
     bool filtering_ = false;
