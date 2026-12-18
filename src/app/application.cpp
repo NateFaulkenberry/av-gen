@@ -1669,6 +1669,9 @@ void Application::applyClaudeSettings() {
     ai_->setAgents(ai::AgentPlan{{c.agents.engine.enabled, c.agents.engine.model, c.agents.engine.effort},
                                  {c.agents.art.enabled, c.agents.art.model, c.agents.art.effort},
                                  c.agents.atOnce});
+    // ADR-3085: Settings > Claude > Readable folders (the Desktop by default), and the places that stay closed whatever
+    // it says, worked out from this process's homes, the preferences folder and the art lane's temporary folder.
+    ai_->setReadableFolders(c.readableFolders, ai::currentFileAccessEnv(prefs));
     if (const ai::ClaudeSetup now = ai_->claude(); now.executable.filename() == "avgen_fake_claude") {
         return; // an --ai-script run keeps its stand-in
     }
@@ -4499,6 +4502,15 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         panel_->settings.settingsFile = settingsPath_.generic_string();
         panel_->settings.onChanged = [this] { saveSettings(); };
         panel_->settings.artLaneNote = [this] { return ai_ != nullptr ? ai_->artLaneStatus().reason : std::string{}; };
+        // ADR-3085: Settings > Claude > Readable folders: the OS folder picker, and the check each launch makes.
+        panel_->settings.pickFolder = [this](std::function<void(std::string)> done) {
+            const char* h = std::getenv("HOME");
+            window_->chooseFolderDialog(std::move(done), h != nullptr ? std::string(h) : std::string{});
+        };
+        panel_->settings.readableFolderProblem = [prefs](const std::string& entry) {
+            auto ok = ai::checkReadableFolder(entry, ai::currentFileAccessEnv(prefs));
+            return ok ? std::string{} : ok.error().message;
+        };
         panel_->setLayoutStore(prefs.empty() ? std::filesystem::path{} : prefs / "editor-layout.json",
                                imgui_->hadSavedLayout());
         panel_->jobs = jobs_.get();

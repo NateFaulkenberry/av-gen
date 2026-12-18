@@ -71,6 +71,14 @@ if(APPLE)
         # The Core Audio capture backend (ADR-1522: audio/capture_coreaudio.cpp). miniaudio loads these at run time;
         # the AUHAL backend calls them directly.
         "-framework CoreAudio" "-framework AudioToolbox")
+    # ADR-3088: attached archives are unpacked with the system's libarchive (/usr/lib/libarchive.2.dylib, its .tbd in
+    # the SDK; no header ships, so assets/archive_extract.cpp declares the calls it makes). Nothing is downloaded.
+    target_link_libraries(avgen_core PRIVATE archive)
+else()
+    find_library(AVGEN_LIBARCHIVE archive)
+    if(AVGEN_LIBARCHIVE)
+        target_link_libraries(avgen_core PRIVATE "${AVGEN_LIBARCHIVE}")
+    endif()
 endif()
 target_compile_definitions(avgen_core PUBLIC GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS GLM_ENABLE_EXPERIMENTAL)
 if(AVGEN_HAVE_OIDN)

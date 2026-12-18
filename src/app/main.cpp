@@ -1,3 +1,4 @@
+#include "ai/read_guard.hpp"
 #include "app/e2e/studio_e2e.hpp"
 #include "api/attach_endpoint.hpp"
 #include "api/describe.hpp"
@@ -77,6 +78,11 @@ int main(int argc, char** argv) {
     // device, no files. It takes no other argument (runAttachRelay refuses one).
     if (argc > 2 && std::string(argv[1]) == "mcp" && std::string(argv[2]) == "--attach") {
         return avgen::api::runAttachRelay(argc, argv);
+    }
+    // ADR-3087: the art agent's read guard, a Claude Code hook: reads one JSON object on stdin, exits 0 or 2. No log, no
+    // engine, no settings, no files written.
+    if (argc > 1 && std::string(argv[1]) == avgen::ai::kReadGuardCommand) {
+        return avgen::ai::runAgentReadGuard(argc, argv);
     }
     if (argc > 1 && (std::string(argv[1]) == "serve" || std::string(argv[1]) == "call" || std::string(argv[1]) == "mcp")) {
         avgen::log::init(avgen::log::Level::Info); // stderr; stdout is the protocol

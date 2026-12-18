@@ -7,10 +7,12 @@
 //   claude -p --input-format stream-json --output-format stream-json --verbose
 //          --model <setting> --effort <setting>
 //          --mcp-config <run>/mcp.json --strict-mcp-config --setting-sources user
-//          --tools "Read,Task,ToolSearch,WebSearch,WebFetch"
-//          --allowedTools "mcp__avgen__*,Read(<project>/**),WebSearch,WebFetch"
+//          --tools "Read,Glob,Grep,Task,ToolSearch,WebSearch,WebFetch"
+//          --allowedTools "mcp__avgen__*,Read(//<project>/**)[,Read(//<readable folder>/**)...],WebSearch,WebFetch"
+//          --disallowedTools "Read(//<closed place>/**),..."   (ADR-3085: ai/file_access.hpp)
 //          --permission-mode dontAsk --permission-prompts none
-//          --append-system-prompt <AV Gen's role text> --add-dir <project> (no --max-turns: ADR-2652)
+//          --append-system-prompt <AV Gen's role text> --add-dir <project> [--add-dir <readable folder>...]
+//          (no --max-turns: ADR-2652)
 //          --session-id <uuid> | --resume <absolute transcript path>
 //
 // with the project folder as its working directory, in a process group of its own, and the environment
@@ -71,7 +73,12 @@ struct ClaudeSessionConfig {
     // The shared transcript store's root (`<prefs>/claude/transcripts`): a project's transcripts are in
     // `<transcriptsDir>/<projectKey>/`. Empty: the account folder's own `projects/<projectKey>/`.
     std::filesystem::path transcriptsDir;
-    std::filesystem::path projectDir;      // the working directory, --add-dir and Read(<project>/**)
+    std::filesystem::path projectDir;      // the working directory, --add-dir and Read(//<project>/**)
+    // ADR-3085: folders the person lets the assistant read (resolved and checked: ai/file_access.hpp). Each is an
+    // --add-dir and a Read(//<folder>/**) rule; Read rules cover Glob and Grep, and everything under the folder.
+    std::vector<std::filesystem::path> readableFolders;
+    // ADR-3085: the closed places (ai/file_access.hpp deniedReadPaths), one --disallowedTools Read rule each.
+    std::vector<std::string> deniedReads;
     std::string projectKey;                // CLAUDE_CODE_PROJECT_DIR_NAME
     std::string model;                     // --model, when set
     std::string effort;                    // --effort, when set

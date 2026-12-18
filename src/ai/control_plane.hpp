@@ -26,6 +26,7 @@
 
 #include "ai/agent_task.hpp"
 #include "ai/agent_roles.hpp"
+#include "ai/file_access.hpp"
 #include "ai/claude_session.hpp"
 #include "ai/delegation.hpp"
 #include "ai/claude_stream.hpp"
@@ -114,6 +115,12 @@ public:
     // effort, and how many may run at once. On by default; with both off the child launches exactly as it did before
     // delegation. Applies to the next message.
     void setAgents(AgentPlan plan);
+    // ADR-3085: the folders the person lets the assistant read (Settings > Claude; entries such as "~/Desktop") and the
+    // environment the closed places are worked out from. Each launch checks every entry again (ai/file_access.hpp), so
+    // a folder made, removed or re-linked since is seen as it is now. Applies to the next message.
+    void setReadableFolders(std::vector<std::string> entries, FileAccessEnv env);
+    // What the next launch would pass: the checked folders and the closed places (and the entries refused, with why).
+    [[nodiscard]] ReadAccess readAccessNow() const;
     // The delegated roles as the next launch will define them (empty: no delegation), and each one's model by role name.
     [[nodiscard]] std::vector<AgentRole> agentRolesNow() const;
     // ADR-2419: where Blender and blender-mcp are, for the art agent's lane. Applies to the next art call (a running
@@ -248,6 +255,8 @@ private:
     std::function<std::string()> primer_;
     bool agentMayChangeProject_ = false;
     AgentPlan agentPlan_;
+    std::vector<std::string> readableEntries_;        // ADR-3085
+    FileAccessEnv fileAccessEnv_ = currentFileAccessEnv({});
 
     std::mutex claudeMutex_; // claude_: the worker drives it, the main thread may end it between tasks
     std::unique_ptr<ClaudeSession> claude_;

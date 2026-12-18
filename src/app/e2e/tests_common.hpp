@@ -90,5 +90,6 @@ void addDropdownTests(std::vector<TestDef>& out);
 void addInspectTests(std::vector<TestDef>& out);
 void addTimelineTests(std::vector<TestDef>& out); // ADR-2900
 void addModulationTests(std::vector<TestDef>& out); // ADR-2980
+void addFileAccessTests(std::vector<TestDef>& out); // ADR-3085..3089
 
 } // namespace avgen::app::e2e

@@ -1,5 +1,7 @@
 #include "ai/claude_session.hpp"
 
+#include "ai/file_access.hpp"
+#include "ai/read_guard.hpp"
 #include "core/log.hpp"
 
 #include <fmt/format.h>
@@ -162,16 +164,38 @@ std::vector<std::string> claudeArguments(const ClaudeSessionConfig& config, cons
     // it they cannot be loaded at all (found by the [.claude-cli] contract test on 2.1.330).
     // `WebSearch`, `WebFetch` (ADR-2880): research on the web. Under dontAsk an unlisted tool is denied, so both are
     // in --allowedTools too. WebFetch reads a page into the conversation only: with no Write nothing is saved.
-    a.insert(a.end(), {"--tools", "Read,Task,ToolSearch,WebSearch,WebFetch"});
-    std::string allowed =
-        fmt::format("mcp__{}__*,Read({}/**),WebSearch,WebFetch", kClaudeMcpServer, config.projectDir.string());
+    // `Glob`, `Grep` (ADR-3086): listing and searching. No bare `Glob` or `Grep` rule: that would let them look anywhere.
+    // They reach where Read reaches -- the --add-dir folders and the Read(//...) rules -- and the deny rules close them too.
+    a.insert(a.end(), {"--tools", "Read,Glob,Grep,Task,ToolSearch,WebSearch,WebFetch"});
+    // ADR-3085: `//` starts an absolute path in a rule (a single `/` is relative to the settings source, and matched
+    // nothing: the project's rule before ADR-3085 was a no-op, the --add-dir did the work). A project path the rule
+    // language cannot carry gets no rule (its --add-dir still lets Read, Glob and Grep in): a comma or a bracket in a
+    // folder's name must never turn into a rule of its own.
+    std::string allowed = fmt::format("mcp__{}__*", kClaudeMcpServer);
+    if (rulePathSafe(config.projectDir.string())) {
+        allowed += "," + readRule(config.projectDir.string());
+    }
+    for (const fs::path& folder : config.readableFolders) {
+        allowed += "," + readRule(folder.string());
+    }
+    allowed += ",WebSearch,WebFetch";
     for (const AgentRole& role : config.agents) {
         allowed += fmt::format(",mcp__{}__*", role.server()); // the agents' own servers; the main thread cannot see them
     }
     a.insert(a.end(), {"--allowedTools", allowed});
+    if (!config.deniedReads.empty()) {
+        std::string denied;
+        for (const std::string& d : config.deniedReads) {
+            denied += (denied.empty() ? "" : ",") + readRule(d);
+        }
+        a.insert(a.end(), {"--disallowedTools", denied});
+    }
     a.insert(a.end(), {"--permission-mode", "dontAsk", "--permission-prompts", "none"});
     a.insert(a.end(), {"--append-system-prompt", config.roleText});
     a.insert(a.end(), {"--add-dir", config.projectDir.string()});
+    for (const fs::path& folder : config.readableFolders) {
+        a.insert(a.end(), {"--add-dir", folder.string()});
+    }
     if (agentsFile && !config.agents.empty()) {
         a.insert(a.end(), {"--agents", agentsFile->string()});
         if (!config.pluginDir.empty()) {
@@ -366,8 +390,10 @@ Result<void> ClaudeSession::launch() {
             tickets[role.name] = std::move(*t);
         }
         agentsFile_ = endpoint_->runDir() / "agents.json";
+        // ADR-3087: the art agent's read guard runs this executable (Studio's own, the relay's) on the project folder.
         if (auto w = writePrivate(agentsFile_, agentsFileText(config_.agents, config_.relayExecutable, config_.relayArguments,
-                                                              endpoint_->socketPath(), tickets));
+                                                              endpoint_->socketPath(), tickets,
+                                                              readGuardShellCommand(config_.relayExecutable, config_.projectDir)));
             !w) {
             endpoint_.reset();
             return w;

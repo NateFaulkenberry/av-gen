@@ -1,0 +1,280 @@
+#include "ai/file_access.hpp"
+
+#include <fmt/format.h>
+
+#include <algorithm>
+#include <cstdlib>
+
+#include <pwd.h>
+#include <unistd.h>
+
+namespace avgen::ai {
+namespace fs = std::filesystem;
+
+namespace {
+
+// The art lane's scratch folders are `<temp>/avgen-art-<pid>-<n>` (ai/art_lane.cpp).
+constexpr std::string_view kArtScratchPrefix = "avgen-art-";
+
+fs::path normal(const fs::path& p) {
+    fs::path n = p.lexically_normal();
+    std::string s = n.string();
+    while (s.size() > 1 && s.back() == '/') {
+        s.pop_back();
+    }
+    return fs::path(s);
+}
+
+fs::path resolved(const fs::path& p) {
+    std::error_code ec;
+    const fs::path r = fs::weakly_canonical(p, ec);
+    return ec ? normal(p) : normal(r);
+}
+
+void addBoth(std::vector<std::string>& out, const fs::path& p) {
+    for (const fs::path& form : {normal(p), resolved(p)}) {
+        const std::string s = form.string();
+        if (std::find(out.begin(), out.end(), s) == out.end()) {
+            out.push_back(s);
+        }
+    }
+}
+
+std::vector<fs::path> homes(const FileAccessEnv& env) {
+    std::vector<fs::path> out;
+    for (const fs::path& h : {env.home, env.accountHome}) {
+        if (!h.empty() && h.is_absolute() && std::find(out.begin(), out.end(), normal(h)) == out.end()) {
+            out.push_back(normal(h));
+        }
+    }
+    return out;
+}
+
+bool isArtScratchPattern(std::string_view p) {
+    const std::string pattern = std::string(kArtScratchPrefix) + "*";
+    return p.size() > pattern.size() && p.substr(p.size() - pattern.size()) == pattern &&
+           p[p.size() - pattern.size() - 1] == '/';
+}
+
+// Is `folder` inside the closed place `denied`, or does it contain it? A `.../avgen-art-*` entry matches any folder of
+// that name directly under its parent.
+bool touches(const fs::path& folder, const std::string& denied, bool& inside) {
+    if (isArtScratchPattern(denied)) {
+        const fs::path parent = fs::path(denied).parent_path();
+        if (pathWithin(parent, folder)) {
+            inside = false; // the temporary folder itself, or above it
+            return true;
+        }
+        if (pathWithin(folder, parent)) {
+            const fs::path rel = folder.lexically_relative(parent);
+            if (!rel.empty() && rel.begin()->string().starts_with(kArtScratchPrefix)) {
+                inside = true;
+                return true;
+            }
+        }
+        return false;
+    }
+    const fs::path d(denied);
+    if (pathWithin(folder, d)) {
+        inside = true;
+        return true;
+    }
+    if (pathWithin(d, folder)) {
+        inside = false;
+        return true;
+    }
+    return false;
+}
+
+} // namespace
+
+bool pathWithin(const fs::path& inner, const fs::path& outer) {
+    const fs::path a = normal(inner);
+    const fs::path b = normal(outer);
+    if (!a.is_absolute() || !b.is_absolute()) {
+        return false;
+    }
+    auto ai = a.begin();
+    for (auto bi = b.begin(); bi != b.end(); ++bi, ++ai) {
+        if (bi->empty()) {
+            continue; // a trailing separator's empty element
+        }
+        if (ai == a.end() || *ai != *bi) {
+            return false;
+        }
+    }
+    return true;
+}
+
+FileAccessEnv currentFileAccessEnv(const fs::path& prefsDir) {
+    FileAccessEnv env;
+    if (const char* h = std::getenv("HOME"); h != nullptr && h[0] == '/') {
+        env.home = h;
+    }
+    struct passwd pw {};
+    struct passwd* found = nullptr;
+    std::vector<char> buffer(16384);
+    if (::getpwuid_r(::getuid(), &pw, buffer.data(), buffer.size(), &found) == 0 && found != nullptr &&
+        found->pw_dir != nullptr && found->pw_dir[0] == '/') {
+        env.accountHome = found->pw_dir;
+    }
+    env.prefsDir = prefsDir;
+    std::error_code ec;
+    env.tempDir = fs::temp_directory_path(ec);
+    if (ec) {
+        env.tempDir.clear();
+    }
+    return env;
+}
+
+std::vector<std::string> deniedReadPaths(const FileAccessEnv& env) {
+    std::vector<std::string> out;
+    for (const fs::path& h : homes(env)) {
+        for (const char* rel : {".claude", "Library/Keychains", ".ssh", ".aws", ".config/gh", "Library/Application Support/avgen"}) {
+            addBoth(out, h / rel);
+        }
+    }
+    addBoth(out, "/Library/Keychains");
+    if (!env.prefsDir.empty() && env.prefsDir.is_absolute()) {
+        addBoth(out, env.prefsDir);
+    }
+    if (!env.tempDir.empty() && env.tempDir.is_absolute()) {
+        for (const fs::path& t : {normal(env.tempDir), resolved(env.tempDir)}) {
+            const std::string s = (t / (std::string(kArtScratchPrefix) + "*")).string();
+            if (std::find(out.begin(), out.end(), s) == out.end()) {
+                out.push_back(s);
+            }
+        }
+    }
+    return out;
+}
+
+bool rulePathSafe(std::string_view path) {
+    if (path.empty() || path.front() != '/') {
+        return false;
+    }
+    return std::none_of(path.begin(), path.end(), [](char c) {
+        const auto u = static_cast<unsigned char>(c);
+        return u < 0x20 || u == 0x7f || std::string_view("(),*?[]{}\\!").find(c) != std::string_view::npos;
+    });
+}
+
+std::string readRule(std::string_view path) { return fmt::format("Read(/{}/**)", path); }
+
+Result<fs::path> expandFolderEntry(std::string_view entry, const fs::path& home) {
+    std::string e(entry);
+    while (!e.empty() && (e.back() == ' ' || e.back() == '\t' || e.back() == '\n' || e.back() == '\r')) {
+        e.pop_back();
+    }
+    e.erase(0, e.find_first_not_of(" \t\r\n"));
+    if (e.empty()) {
+        return fail("An empty entry is not a folder.");
+    }
+    fs::path p;
+    if (e == "~" || e.starts_with("~/")) {
+        if (home.empty() || !home.is_absolute()) {
+            return fail("{} starts with ~ but there is no home folder.", e);
+        }
+        p = home / (e.size() > 2 ? e.substr(2) : std::string{});
+    } else if (e.front() == '/') {
+        p = e;
+    } else {
+        return fail("{} is not a full path (it must start with / or ~).", e);
+    }
+    return normal(p);
+}
+
+Result<fs::path> checkReadableFolder(std::string_view entry, const FileAccessEnv& env) {
+    const fs::path home = !env.home.empty() ? env.home : env.accountHome;
+    auto expanded = expandFolderEntry(entry, home);
+    if (!expanded) {
+        return expanded;
+    }
+    const fs::path literal = *expanded;
+    const std::string shown = literal.string();
+    if (!rulePathSafe(shown)) {
+        return fail("{}: the path has a character the assistant's permission rules cannot carry ( ( ) , * ? [ ] {{ }} \\ ! ).",
+                    shown);
+    }
+    std::error_code ec;
+    if (!fs::exists(literal, ec)) {
+        return fail("{} does not exist.", shown);
+    }
+    if (!fs::is_directory(literal, ec)) {
+        return fail("{} is not a folder.", shown);
+    }
+    const fs::path real = normal(fs::canonical(literal, ec));
+    if (ec) {
+        return fail("{} cannot be resolved: {}", shown, ec.message());
+    }
+    if (!rulePathSafe(real.string())) {
+        return fail("{} resolves to {}, a path the assistant's permission rules cannot carry.", shown, real.string());
+    }
+    std::vector<fs::path> broad{"/",        "/Users",   "/System", "/Library", "/Applications", "/private", "/private/var",
+                                "/private/tmp", "/private/etc", "/var",   "/tmp",     "/etc",          "/usr",     "/bin",
+                                "/sbin",    "/opt",     "/Volumes", "/cores",  "/dev",          "/Network", "/home"};
+    for (const fs::path& h : homes(env)) {
+        for (const fs::path& form : {h, resolved(h)}) {
+            broad.push_back(form);
+            broad.push_back(normal(form.parent_path()));
+        }
+    }
+    for (const fs::path& b : broad) {
+        if (normal(b) == literal || normal(b) == real) {
+            return fail("{} is too broad: choose a folder inside it.", shown);
+        }
+    }
+    for (const std::string& d : deniedReadPaths(env)) {
+        for (const fs::path& form : {literal, real}) {
+            bool inside = false;
+            if (touches(form, d, inside)) {
+                const std::string place = isArtScratchPattern(d) ? fs::path(d).parent_path().string() + " (the art agent's scratch)" : d;
+                if (inside) {
+                    return fail("{} is inside {}, which the assistant may never read.", shown, place);
+                }
+                return fail("{} contains {}, which the assistant may never read: choose a folder inside it.", shown, place);
+            }
+        }
+    }
+    return real;
+}
+
+ReadAccess resolveReadAccess(const std::vector<std::string>& entries, const FileAccessEnv& env) {
+    ReadAccess out;
+    out.denied = deniedReadPaths(env);
+    for (const std::string& d : out.denied) {
+        const std::string_view check = isArtScratchPattern(d) ? std::string_view(d).substr(0, d.size() - 1) : std::string_view(d);
+        if (!rulePathSafe(check)) {
+            out.refused.push_back(fmt::format("every folder: the closed place {} cannot be written as a rule", d));
+            return out;
+        }
+    }
+    for (const std::string& e : entries) {
+        auto folder = checkReadableFolder(e, env);
+        if (!folder) {
+            out.refused.push_back(fmt::format("{}: {}", e, folder.error().message));
+            continue;
+        }
+        if (std::find(out.folders.begin(), out.folders.end(), *folder) == out.folders.end()) {
+            out.folders.push_back(*folder);
+        }
+    }
+    return out;
+}
+
+std::string readableFoldersRoleText(const std::vector<fs::path>& folders) {
+    if (folders.empty()) {
+        return {};
+    }
+    std::string list;
+    for (const fs::path& f : folders) {
+        list += "\n- " + f.string();
+    }
+    return "\n\nREADABLE FOLDERS. Besides the project folder, the person lets you list (Glob), search (Grep) and Read "
+           "everything in these folders, subfolders included; you can never write there. When you hand work to the "
+           "engine agent that needs one of them, name the path in your brief. The art agent reads the project folder "
+           "only." +
+           list;
+}
+
+} // namespace avgen::ai

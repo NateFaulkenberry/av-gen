@@ -72,13 +72,16 @@ struct AgentPlan {
 // (`blender.*`, ADR-2419): the art agent only. An unknown role: nothing.
 [[nodiscard]] bool roleMayCall(std::string_view role, std::string_view tool, const ToolRegistry& tools);
 
-// The `agents.json` text: `{ "<name>": { description, prompt, tools: ["mcp__avgen-<name>__*", "Read", "WebSearch", "WebFetch"],
+// The `agents.json` text: `{ "<name>": { description, prompt, tools: ["mcp__avgen-<name>__*", "Read", ("Glob", "Grep" for
+// the engine agent: ADR-3086) "WebSearch", "WebFetch"],
 // mcpServers: [ { "avgen-<name>": {type, command, args, env: {AVGEN_ATTACH_TICKET}} } ], model, effort } }` (no maxTurns: ADR-2652).
 // `skills` (an array of names) only for a role that has some. `tools` is a JSON ARRAY (Claude Code 2.1.330 refuses a string, found by Piece 0). `tickets` has one entry per role.
-// Empty `roles`: "{}".
+// Empty `roles`: "{}". `artReadGuard` (ADR-3087): the art agent's PreToolUse hook command for Read, Glob and Grep
+// (read_guard.hpp); empty: none.
 [[nodiscard]] std::string agentsFileText(const std::vector<AgentRole>& roles, const std::filesystem::path& relayExecutable,
                                          const std::vector<std::string>& relayArguments, const std::filesystem::path& socket,
-                                         const std::map<std::string, std::string>& tickets);
+                                         const std::map<std::string, std::string>& tickets,
+                                         const std::string& artReadGuard = {});
 
 // What the orchestrator is told about delegation (appended to the role text when agents are on).
 [[nodiscard]] std::string delegationRoleText(const std::vector<AgentRole>& roles, int maxConcurrent);

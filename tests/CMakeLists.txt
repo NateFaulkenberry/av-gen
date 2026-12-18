@@ -229,6 +229,13 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/ui/kit/property_row_logic.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/kit/row_session.cpp")
 target_link_libraries(avgen_tests PRIVATE avgen_core Catch2::Catch2WithMain)
+# ADR-3088: the archive tests build their zips and gzips in the test with the system zlib (no committed archive blobs).
+if(APPLE)
+    target_link_libraries(avgen_tests PRIVATE z)
+else()
+    find_package(ZLIB REQUIRED)
+    target_link_libraries(avgen_tests PRIVATE ZLIB::ZLIB)
+endif()
 avgen_set_warnings(avgen_tests)
 # The stem-analysis fixture (stems-multichannel M1): generated into the build tree by tools/make_stem_fixture.py before
 # the tests build, so no test depends on audio in the repository and none SKIPs for want of it. Without a Python 3 the
@@ -300,7 +307,8 @@ target_compile_definitions(avgen_tests PRIVATE AVGEN_BINARY_DIR="${CMAKE_BINARY_
 if(UNIX)
     # The relay's own file and nothing else: it needs no engine, and linking one would prove less.
     add_executable(avgen_attach_helper "${CMAKE_CURRENT_SOURCE_DIR}/tools/attach_helper.cpp"
-                                       "${CMAKE_SOURCE_DIR}/src/api/attach_relay.cpp")
+                                       "${CMAKE_SOURCE_DIR}/src/api/attach_relay.cpp"
+                                       "${CMAKE_SOURCE_DIR}/src/ai/read_guard.cpp")
     target_include_directories(avgen_attach_helper PRIVATE "${CMAKE_SOURCE_DIR}/src")
     target_link_libraries(avgen_attach_helper PRIVATE nlohmann_json::nlohmann_json fmt::fmt)
     add_dependencies(avgen_tests avgen_attach_helper)

@@ -41,7 +41,9 @@
 #include <array>
 #include <chrono>
 #include <deque>
+#include <atomic>
 #include <filesystem>
+#include <future>
 #include <functional>
 #include <map>
 #include <memory>
@@ -174,7 +176,8 @@ public:
     bool attachFiles(const std::vector<std::string>& paths);
     // Whether a dropped file would be taken as an attachment: a project with a folder is open.
     [[nodiscard]] bool canAttach() const;
-    // The chips, as project-relative paths (empty while a file is still being imported).
+    // The chips, as project-relative paths (empty while a file is still being imported or unpacked). An attached archive
+    // (ADR-3088) is its references/ copy; it is unpacked into references/<name>/ and the orchestrator is told the files.
     [[nodiscard]] std::vector<std::string> attachments() const;
     [[nodiscard]] std::optional<app::JournalOutcome> outcomeOf(const Iteration& it) const;
     void expandDelegations(bool on) { expandAll_ = on; }
@@ -223,13 +226,25 @@ private:
     bool focusComposer_ = false;
     bool detailsOpen_ = false;
     std::string status_;
+    // ADR-3088: an archive being unpacked off the main thread. `cancel` stops it; the result is taken once `ready`.
+    struct Unpacking {
+        std::filesystem::path project; // the folder it unpacks into, for the paths it names
+        std::atomic<bool> cancel{false};
+        std::future<Result<UnpackedReference>> result;
+    };
     struct Attached {
         std::string name;                // what the chip says
         std::string relative;            // project-relative, "/" separators; empty while an import runs
         std::filesystem::path copy;      // a references/ copy this chip made (removing the chip removes it)
+        std::filesystem::path unpacked;  // ADR-3088: the references/<name>/ folder this chip unpacked (removed with it)
+        std::string told;                // ADR-3088: what the orchestrator is told instead of `relative` (an archive's files)
+        std::shared_ptr<Unpacking> unpacking; // while the archive is unpacked
         std::uint64_t id = 0;
     };
+    // Finished unpackings are taken into their chips (or, for a chip removed meanwhile, deleted). Once a frame.
+    void pollUnpacking();
     std::vector<Attached> attached_;
+    std::vector<std::shared_ptr<Unpacking>> abandoned_; // unpackings whose chip went: their result is deleted when ready
     std::uint64_t nextAttachId_ = 1;
     // ADR-2451: the weekly guard's prompt ("" = none), what it holds back, and Send anyway's one-shot pass.
     std::string weeklyPrompt_;
