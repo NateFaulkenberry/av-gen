@@ -421,6 +421,47 @@ std::optional<std::string> organisedLast(Driver& d) {
     return std::nullopt;
 }
 
+// ---- finding tracks (ADR-3000) -----------------------------------------------------------------------------------------
+
+// The rows as "id" or "g:id", top to bottom, every row the panel holds (not only those scrolled into view).
+std::string rowList(Driver& d) {
+    std::string out;
+    if (ui::SequencePanel* p = panel(d)) {
+        for (const auto& r : p->rowRects()) {
+            out += (out.empty() ? "" : " ") + std::string(r.group ? "g:" : "") + r.id;
+        }
+    }
+    return out;
+}
+
+// Busy folded, the cast of the overview tests, Advanced > Sequence open (as `foldedBusy` without its scroll checks).
+T& findSetup(T& t) {
+    return t.step("project", needProject, 20.0)
+        .step("a group of three among five actors", [](Driver& d) { return arrangeCast(d, overviewCast(), overviewGroups()); })
+        .step("Advanced", [](Driver& d) { return goToWorkspace(d, "Advanced", "advanced"); })
+        .step("the Sequence tab", [](Driver& d) { return clickDockTab(d, kSequence, kSequence); })
+        .step("a taller Sequence panel", [](Driver& d) { return dragDockTopEdge(d, kSequence, -kTaller); })
+        .waitFor("rows", rowsDrawn, "the track rows", 5.0)
+        .step("fold Busy", [](Driver& d) { return clickArrow(d, kBusy); })
+        .waitFor("folded", [](Driver& d) { return rowList(d) == fmt::format("g:{} {} {}", kBusy, actorId(3), actorId(4)); },
+                 "Busy folded", 3.0);
+}
+
+T& findCleanup(T& t) {
+    return t.cleanup("clear the search", [](Driver& d) {
+                if (panel(d) != nullptr) {
+                    panel(d)->clearTrackFilter();
+                }
+                return StepResult::done();
+            })
+        .cleanup("unfold Busy", [](Driver& d) {
+            (void)d.callTool("timeline.fold", {{"groups", {kBusy}}, {"folded", false}});
+            return StepResult::done();
+        })
+        .cleanup("put the cast back", restore)
+        .cleanup("the panel's height back", [](Driver& d) { return dragDockTopEdge(d, kSequence, kTaller); });
+}
+
 void addTimelineTests(std::vector<TestDef>& out) {
     out.push_back(
         T("timeline.group-selected-tracks", "timeline", "Pick two tracks, group them from the menu, name the group, undo, redo")
@@ -1068,6 +1109,78 @@ void addTimelineTests(std::vector<TestDef>& out) {
             })
             .check("no error logged", noErrorsLogged)
             .cleanup("put the cast back", restore);
+        out.push_back(t.take());
+    }
+
+    // ---- finding tracks (ADR-3000) -------------------------------------------------------------------------------------
+    {
+        T t("timeline.find-track-by-id", "timeline", "Type a track's id: only it and the groups above it remain; Clear puts the rows back");
+        t.screen("Advanced > Sequence").component("Find field, Clear").tag("real-input");
+        findSetup(t)
+            .type("the id", byId(kSequence, "##find-tracks"), actorId(1))
+            .waitFor("only actor 1 and Busy", [](Driver& d) { return rowList(d) == fmt::format("g:{} {}", kBusy, actorId(1)); },
+                     "the search to leave one track", 5.0)
+            .check("Busy is shown open while the search holds", [](Driver& d) -> std::optional<std::string> {
+                const auto* r = rowOf(d, kBusy);
+                return r != nullptr && !r->collapsed ? std::nullopt : std::optional<std::string>("Busy is drawn folded");
+            })
+            .click("Clear", exactly(kSequence, "Clear"))
+            .waitFor("the rows are back", [](Driver& d) { return rowList(d) == fmt::format("g:{} {} {}", kBusy, actorId(3), actorId(4)); },
+                     "the rows as they were, Busy folded", 5.0)
+            .check("searching changed nothing in the project", [](Driver& d) -> std::optional<std::string> {
+                if (groupsNow(d) != overviewGroups()) {
+                    return std::string("the groups changed");
+                }
+                const json g = d.callTool("timeline.list_groups");
+                const json groups = g.value("groups", json::array());
+                if (groups.empty() || groups[0].value("folded", false) != true) {
+                    return std::string("Busy is no longer folded: ") + g.dump();
+                }
+                return std::nullopt;
+            })
+            .check("no error logged", noErrorsLogged);
+        findCleanup(t);
+        out.push_back(t.take());
+    }
+    {
+        T t("timeline.find-track-by-clip", "timeline", "Type a clip name: the tracks that play it remain");
+        t.screen("Advanced > Sequence").component("Find field").tag("real-input");
+        findSetup(t)
+            .type("a clip name", byId(kSequence, "##find-tracks"), "Run")
+            .waitFor("actor 1 plays Run", [](Driver& d) { return rowList(d) == fmt::format("g:{} {}", kBusy, actorId(1)); },
+                     "only the track with a Run clip", 5.0)
+            .type("another", byId(kSequence, "##find-tracks"), "dance")
+            .waitFor("actors 3 and 4 dance", [](Driver& d) { return rowList(d) == fmt::format("{} {}", actorId(3), actorId(4)); },
+                     "only the dancers, case ignored", 5.0)
+            .check("no error logged", noErrorsLogged);
+        findCleanup(t);
+        out.push_back(t.take());
+    }
+    {
+        T t("timeline.find-active-while-playing", "timeline",
+            "Active now keeps the tracks active at the playhead, and follows it while the piece plays");
+        t.screen("Advanced > Sequence").component("Active now toggle, Space").tag("real-input");
+        findSetup(t)
+            .step("the playhead at 9 s", [](Driver& d) {
+                std::string err;
+                (void)d.callTool("sequencer.set_playhead", {{"seconds", 9.0}}, &err);
+                return err.empty() ? StepResult::done() : StepResult::fail(err);
+            })
+            .click("Active now", exactly(kSequence, "Active now"))
+            .waitFor("at 9 s: actors 0, 3 and 4", [](Driver& d) {
+                return rowList(d) == fmt::format("g:{} {} {} {}", kBusy, actorId(0), actorId(3), actorId(4));
+            }, "actor 0 walking, 3 and 4 dancing; actor 1 not yet running", 5.0)
+            .key("play", "Space")
+            .waitFor("playing past 15 s, actor 1 joins", [](Driver& d) {
+                return d.transportNow().playing && d.transportNow().position > 15.2 &&
+                       rowList(d).find(actorId(1)) != std::string::npos;
+            }, "actor 1's Run to bring it back while it plays", 15.0)
+            .key("pause", "Space")
+            .click("Clear", exactly(kSequence, "Clear"))
+            .waitFor("the rows are back", [](Driver& d) { return rowList(d) == fmt::format("g:{} {} {}", kBusy, actorId(3), actorId(4)); },
+                     "the rows as they were", 5.0)
+            .check("no error logged", noErrorsLogged);
+        findCleanup(t);
         out.push_back(t.take());
     }
 }

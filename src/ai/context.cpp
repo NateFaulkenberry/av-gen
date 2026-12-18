@@ -68,8 +68,9 @@ target parameter does not exist animates nothing, so the tools refuse to create 
 **Keep the timeline organised.** The Sequence panel lists the tracks (sequence actors) in named,
 nestable groups. Arrange them with the timeline.* tools, never by patching timelineGroups:
 timeline.list_groups, timeline.create_group, timeline.move, timeline.rename_group,
-timeline.delete_group (its tracks stay), timeline.fold, timeline.group_activity, and
-timeline.organise for many tracks at once. Whenever your request adds or removes tracks, keys or
+timeline.delete_group (its tracks stay), timeline.fold, timeline.group_activity,
+timeline.find_tracks (search by id, node, group or clip name, or what is active at a moment), and
+timeline.organise for many tracks at once (a group's `match` takes the tracks a search finds). Whenever your request adds or removes tracks, keys or
 routes, finish by organising: put new tracks in clearly named groups (by section, character or
 effect family, in plain words such as "Dancers" or "Chorus lights"), nest where it helps, fold
 the groups you are not working on and remove groups you left empty. Before your closing reply,

@@ -463,3 +463,34 @@ TEST_CASE("A new track whose name fits the owner's group joins its end; nothing 
     CHECK_FALSE(g.byAgent);
     CHECK(rig.groups().groups.size() == 1);
 }
+
+// ---- ADR-3001 ----------------------------------------------------------------------------------------------------------
+
+TEST_CASE("timeline.find_tracks finds by id, group and moment, as the panel's Find does", "[timeline-tools]") {
+    Rig rig("find");
+    rig.cast(json::array({actor("alien_pop_01", 0.0, 4.0), actor("alien_pop_02", 10.0, 14.0), actor("lamp", 20.0, 30.0)}),
+             as("person"));
+    rig.ok("timeline.create_group", json{{"name", "Chorus"}, {"tracks", {"alien_pop_01", "alien_pop_02"}}}, as("person"));
+    json r = rig.ok("timeline.find_tracks", json{{"text", "chorus"}}, as("art")).result;
+    CHECK(r.at("count") == 2);
+    CHECK(r["tracks"][0]["track"] == "alien_pop_01");
+    CHECK(r["tracks"][0]["groups"] == json::array({"Chorus"}));
+    r = rig.ok("timeline.find_tracks", json{{"activeAt", 12.0}}, as("art")).result;
+    REQUIRE(r.at("count") == 1);
+    CHECK(r["tracks"][0]["track"] == "alien_pop_02");
+    r = rig.ok("timeline.find_tracks", json::object(), as("art")).result;
+    CHECK(r.at("count") == 3);
+    CHECK(code(rig.call("timeline.find_tracks", json{{"clipsFrom", 1.0}}, as("art"))) == "INVALID_ARGUMENTS");
+}
+
+TEST_CASE("timeline.organise takes a group's tracks from a search", "[timeline-tools]") {
+    Rig rig("match");
+    rig.cast(json::array({actor("alien_pop_01"), actor("alien_pop_02"), actor("lamp")}), as("person"));
+    const json out = rig.ok("timeline.organise",
+                            json{{"groups", json::array({json{{"name", "Singers"}, {"match", "alien pop"}}})}},
+                            as("engine"))
+                         .result;
+    CHECK(out.at("placed").size() == 2);
+    REQUIRE(rig.idOf("Singers"));
+    CHECK(childIds(*rig.groups().find(*rig.idOf("Singers"))) == std::vector<std::string>{"alien_pop_01", "alien_pop_02"});
+}

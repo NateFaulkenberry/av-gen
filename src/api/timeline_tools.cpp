@@ -15,6 +15,7 @@
 #include "api/version.hpp"
 #include "app/engine.hpp"
 #include "seq/timeline_activity.hpp"
+#include "seq/timeline_filter.hpp"
 #include "seq/timeline_groups.hpp"
 #include "seq/timeline_organise.hpp"
 
@@ -167,6 +168,25 @@ std::size_t slotIndex(const seq::TimelineGroups& g, const std::string& parent, c
     return children != nullptr ? children->size() : 0;
 }
 
+// ADR-3001: the tracks a search keeps, as the Sequence panel's Find does (text words, active at a moment, a named clip
+// in a range).
+std::vector<std::string> findTracks(const app::Engine& engine, const seq::TrackFilter& filter, double at, double from,
+                                    double to, seq::TrackIndex* out = nullptr) {
+    const auto& actors = engine.sequence().actors;
+    seq::TrackIndex local;
+    seq::TrackIndex& index = out != nullptr ? *out : local;
+    (void)index.refresh(seq::TrackIndex::Key{0, 0, 0, actors.size(), {}, {}, engine.sequence().duration()}, actors,
+                        engine.timelineGroups(), engine.timeline().tracks());
+    const std::vector<char> keep = index.match(filter, seq::FilterContext{at, from, to, {}});
+    std::vector<std::string> ids;
+    for (std::size_t i = 0; i < keep.size(); ++i) {
+        if (keep[i] != 0) {
+            ids.push_back(actors[i].id);
+        }
+    }
+    return ids;
+}
+
 json memberJson(const seq::GroupMember& m) { return json{{m.kind, m.id}}; }
 
 json groupsJson(const app::Engine& engine) {
@@ -304,6 +324,55 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
             json out = groupsJson(ctx.engine());
             const std::size_t n = out.at("groups").size();
             return ai::ToolResult::ok(std::move(out), fmt::format("{} group(s)", n));
+        });
+
+    add(registry, "timeline.find_tracks", "Find tracks on the timeline",
+        "The tracks a search finds, as the Sequence panel's Find does: every word of `text` (case ignored) in the "
+        "track's id, its node, the names of the groups above it or its clip names; optionally only those active at "
+        "`activeAt` seconds (clips, path, keys, or their node's parameter animation), or with a named clip between "
+        "`clipsFrom` and `clipsTo`. Each with the groups it is in and its clip names.",
+        schema::object({{"text", schema::string("Words to find; absent or empty: every track")},
+                        {"activeAt", schema::number("Only tracks active at this second", 0)},
+                        {"clipsFrom", schema::number("With clipsTo: only tracks with a named clip in this range", 0)},
+                        {"clipsTo", schema::number("The range's end", 0)},
+                        {"limit", schema::integer("The most tracks to list (default 200)", 1, 5000)}}),
+        readAnn(),
+        schema::object({{"count", anything("How many tracks match")},
+                        {"tracks", anything("[{track, node, groups, clips}], up to limit, in sequence order")}},
+                       {"count", "tracks"}, true),
+        [](const json& args, ai::ToolContext& ctx) -> ai::ToolResult {
+            const app::Engine& engine = ctx.engine();
+            seq::TrackFilter filter;
+            filter.text = args.value("text", std::string{});
+            double at = 0.0;
+            double from = 0.0;
+            double to = 0.0;
+            if (args.contains("activeAt")) {
+                filter.activeAtPlayhead = true;
+                at = args.at("activeAt").get<double>();
+            }
+            if (args.contains("clipsFrom") || args.contains("clipsTo")) {
+                if (!args.contains("clipsFrom") || !args.contains("clipsTo")) {
+                    return invalid("clipsFrom and clipsTo go together", "pass both ends of the range", "clipsTo");
+                }
+                filter.clipsInRange = true;
+                from = args.at("clipsFrom").get<double>();
+                to = args.at("clipsTo").get<double>();
+            }
+            seq::TrackIndex index;
+            const std::vector<std::string> ids = findTracks(engine, filter, at, from, to, &index);
+            const std::size_t limit = static_cast<std::size_t>(args.value("limit", 200));
+            json tracks = json::array();
+            for (const seq::TrackIndex::Entry& e : index.entries()) {
+                if (tracks.size() >= limit) {
+                    break;
+                }
+                if (std::find(ids.begin(), ids.end(), e.id) != ids.end()) {
+                    tracks.push_back(json{{"track", e.id}, {"node", e.node}, {"groups", e.groups}, {"clips", e.clips}});
+                }
+            }
+            return ai::ToolResult::ok(json{{"count", ids.size()}, {"tracks", std::move(tracks)}},
+                                      fmt::format("{} track(s) found", ids.size()));
         });
 
     add(registry, "timeline.group_activity", "Read where a group is active",
@@ -529,6 +598,7 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
         const json group = schema::object(
             {{"name", schema::string("The group's name: what its tracks are")},
              {"tracks", schema::array(schema::string("A track id"), "Tracks to put in it, in order")},
+             {"match", schema::string("Words a track search finds (as timeline.find_tracks): those tracks go in too")},
              {"parent", schema::string("The name of the group to make it in; made at the top level when there is none")},
              {"folded", schema::boolean("Fold it (true) or unfold it (false) afterwards; absent: as it is")}},
             {"name"});
@@ -572,6 +642,16 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
                         want.name = gj.at("name").get<std::string>();
                         for (const json& t : gj.value("tracks", json::array())) {
                             want.tracks.push_back(t.get<std::string>());
+                        }
+                        if (const std::string match = gj.value("match", std::string{}); !match.empty()) {
+                            // ADR-3001: the tracks a search for these words finds, after any named ones.
+                            seq::TrackFilter f;
+                            f.text = match;
+                            for (std::string& id : findTracks(engine, f, 0.0, 0.0, 0.0)) {
+                                if (std::find(want.tracks.begin(), want.tracks.end(), id) == want.tracks.end()) {
+                                    want.tracks.push_back(std::move(id));
+                                }
+                            }
                         }
                         want.parent = gj.value("parent", std::string{});
                         if (gj.contains("folded")) {

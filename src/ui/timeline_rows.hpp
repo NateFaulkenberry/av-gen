@@ -22,15 +22,18 @@ public:
     struct Key {
         std::uint64_t sequence = 0;  // `Engine::sequenceRevision`
         std::uint64_t groups = 0;    // `Engine::timelineGroupsRevision`
-        std::uint64_t collapsed = 0; // the panel's own count of fold changes
+        std::uint64_t collapsed = 0; // `Engine::timelineCollapsedRevision`
         std::size_t actors = 0;      // actors can be added in place, without a new revision
         std::string firstActor;
         std::string lastActor;
+        std::uint64_t filter = 0; // ADR-3000: the panel's count of changes to what its filter keeps
         friend bool operator==(const Key&, const Key&) = default;
     };
 
     bool refresh(const Key& key, const seq::TimelineGroups& groups, std::span<const std::string> actors,
                  std::span<const std::string> collapsed);
+    // ADR-3000: rows computed elsewhere (a filter's), cached under `key` like the tree's own.
+    void assign(const Key& key, std::vector<seq::GroupRow> rows, std::size_t actors);
     void invalidate() { valid_ = false; }
     [[nodiscard]] bool current(const Key& key) const { return valid_ && key == key_; }
 

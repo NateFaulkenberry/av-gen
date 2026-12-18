@@ -145,6 +145,7 @@ inline constexpr ToolId crowd_assign_nodes{.name = "crowd.assign_nodes", .domain
 inline constexpr ToolId crowd_schedule{.name = "crowd.schedule", .domain = "crowd", .execClass = ExecClass::Structural, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "edits the crowd block, which installs the crowd and its navigation mesh again"};
 inline constexpr ToolId crowd_unschedule{.name = "crowd.unschedule", .domain = "crowd", .execClass = ExecClass::Structural, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "edits the crowd block, which installs the crowd and its navigation mesh again"};
 inline constexpr ToolId timeline_list_groups{.name = "timeline.list_groups", .domain = "timeline", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
+inline constexpr ToolId timeline_find_tracks{.name = "timeline.find_tracks", .domain = "timeline", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
 inline constexpr ToolId timeline_group_activity{.name = "timeline.group_activity", .domain = "timeline", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
 inline constexpr ToolId timeline_create_group{.name = "timeline.create_group", .domain = "timeline", .execClass = ExecClass::Instant, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot for its undo entry, which stalls the live frame"};
 inline constexpr ToolId timeline_move{.name = "timeline.move", .domain = "timeline", .execClass = ExecClass::Instant, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot for its undo entry, which stalls the live frame"};
@@ -160,7 +161,7 @@ inline constexpr ToolId project_validate{.name = "project.validate", .domain = "
 inline constexpr ToolId project_validate_start{.name = "project.validate_start", .domain = "project", .execClass = ExecClass::Job, .readOnly = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 2, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
 
 // Every tool, in catalogue order.
-inline constexpr std::array<ToolId, 146> kAll{
+inline constexpr std::array<ToolId, 147> kAll{
     capability_list,
     capability_list_tools,
     project_get_state,
@@ -294,6 +295,7 @@ inline constexpr std::array<ToolId, 146> kAll{
     crowd_schedule,
     crowd_unschedule,
     timeline_list_groups,
+    timeline_find_tracks,
     timeline_group_activity,
     timeline_create_group,
     timeline_move,
