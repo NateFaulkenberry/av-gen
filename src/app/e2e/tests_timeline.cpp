@@ -553,9 +553,11 @@ void addTimelineTests(std::vector<TestDef>& out) {
             .step("the Sequence tab", [](Driver& d) { return clickDockTab(d, kSequence, kSequence); })
             .step("a taller Sequence panel", [](Driver& d) { return dragDockTopEdge(d, kSequence, -kTaller); })
             .waitFor("rows", rowsDrawn, "the track rows", 5.0)
+            .step("actor 5 and Band in view", [](Driver& d) { return showRows(d, {actorId(5), "d0000002"}); })
             .step("drag actor 5 onto Band", [](Driver& d) { return dragRow(d, actorId(5), "d0000002", 0.5f); })
             .waitFor("in Band", [](Driver& d) { return childrenOf(groupsNow(d), "d0000002") == std::vector<std::string>{"actor:" + actorId(5)}; },
                      "actor 5 inside Band", 5.0)
+            .step("Band and Lead in view", [](Driver& d) { return showRows(d, {"d0000002", "d0000001"}); })
             .step("drag Band onto Lead", [](Driver& d) { return dragRow(d, "d0000002", "d0000001", 0.5f); })
             .waitFor("nested", [](Driver& d) {
                 const auto kids = childrenOf(groupsNow(d), "d0000001");
@@ -573,6 +575,7 @@ void addTimelineTests(std::vector<TestDef>& out) {
                 d.vars["groups"] = groupsNow(d).dump();
                 return StepResult::done();
             })
+            .step("Lead and actor 5 in view", [](Driver& d) { return showRows(d, {"d0000001", actorId(5)}); })
             .step("drag Lead onto its own child", [](Driver& d) { return dragRow(d, "d0000001", actorId(5), 0.3f); })
             .frames("settle", 6)
             .check("refused: nothing changed", [](Driver& d) -> std::optional<std::string> {
@@ -581,15 +584,16 @@ void addTimelineTests(std::vector<TestDef>& out) {
                 }
                 return std::nullopt;
             })
-            .step("drag actor 0 out, under actor 7", [](Driver& d) { return dragRow(d, actorId(0), actorId(7), 0.8f); })
+            .step("actors 0 and 3 in view", [](Driver& d) { return showRows(d, {actorId(0), actorId(3)}); })
+            .step("drag actor 0 out, under actor 3", [](Driver& d) { return dragRow(d, actorId(0), actorId(3), 0.8f); })
             .waitFor("out of Lead", [](Driver& d) {
                 const auto kids = childrenOf(groupsNow(d), "d0000001");
                 return std::find(kids.begin(), kids.end(), "actor:" + actorId(0)) == kids.end();
             }, "actor 0 out of Lead", 5.0)
-            .check("at the top level, after actor 7", [](Driver& d) -> std::optional<std::string> {
+            .check("at the top level, after actor 3", [](Driver& d) -> std::optional<std::string> {
                 const auto top = childrenOf(groupsNow(d), "");
-                const auto seven = std::find(top.begin(), top.end(), "actor:" + actorId(7));
-                if (seven == top.end() || seven + 1 == top.end() || *(seven + 1) != "actor:" + actorId(0)) {
+                const auto three = std::find(top.begin(), top.end(), "actor:" + actorId(3));
+                if (three == top.end() || three + 1 == top.end() || *(three + 1) != "actor:" + actorId(0)) {
                     return "the top level reads " + joined(top);
                 }
                 return std::nullopt;
