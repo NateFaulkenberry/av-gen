@@ -441,6 +441,8 @@ void ControlPanel::contributeCommands(shell::CommandRegistry& registry, app::Eng
 void ControlPanel::showRoute(const std::string& source, const std::string& target) {
     world.focusRouteSource = source;
     world.focusRouteTarget = target;
+    // ADR-2980: the list opens on that parameter's routes only; "Show all" brings the rest back.
+    routesFilterPath_ = target;
     routesTabWanted_ = true;
     revealPanel("Modulation");
     ImGui::SetWindowFocus("Modulation");
