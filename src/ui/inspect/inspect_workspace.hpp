@@ -174,6 +174,7 @@ private:
     char search_[128] = {};
     char assetSearch_[128] = {};
     std::string assetKind_; // empty: every kind
+    std::string selectedReference_; // the picked row in the References group (its path)
     std::optional<Bottom> bottomWanted_;
     std::string status_;
     bool tipShown_ = true; // the movement-keys line over the viewport

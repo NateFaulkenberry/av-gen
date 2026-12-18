@@ -403,6 +403,64 @@ AssetList parseAssetList(const json& result) {
     return list;
 }
 
+std::vector<AssetRow> listReferences(const std::filesystem::path& projectFolder, std::size_t limit) {
+    namespace fs = std::filesystem;
+    std::vector<AssetRow> rows;
+    if (projectFolder.empty()) {
+        return rows;
+    }
+    const fs::path dir = projectFolder / "references";
+    std::error_code ec;
+    if (!fs::is_directory(dir, ec)) {
+        return rows;
+    }
+    for (fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end;
+         !ec && it != end; it.increment(ec)) {
+        const fs::path rel = it->path().lexically_relative(dir);
+        bool hidden = false;
+        for (const fs::path& part : rel) {
+            hidden = hidden || (!part.empty() && part.string().front() == '.');
+        }
+        std::error_code fileEc;
+        if (hidden || !it->is_regular_file(fileEc)) {
+            continue;
+        }
+        AssetRow row;
+        row.id = it->path().string();
+        row.path = row.id;
+        row.name = rel.generic_string();
+        row.type = "reference";
+        row.source = "project";
+        row.present = true;
+        const auto size = it->file_size(fileEc);
+        if (!fileEc) {
+            row.bytes = static_cast<std::uint64_t>(size);
+        }
+        rows.push_back(std::move(row));
+    }
+    std::sort(rows.begin(), rows.end(), [](const AssetRow& a, const AssetRow& b) { return a.name < b.name; });
+    if (rows.size() > limit) {
+        rows.resize(limit);
+    }
+    return rows;
+}
+
+std::vector<AssetRow> filterReferences(const std::vector<AssetRow>& rows, std::string_view query) {
+    const auto lower = [](std::string_view in) {
+        std::string out(in);
+        std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return out;
+    };
+    const std::string q = lower(query);
+    std::vector<AssetRow> out;
+    for (const AssetRow& r : rows) {
+        if (q.empty() || lower(r.name).find(q) != std::string::npos) {
+            out.push_back(r);
+        }
+    }
+    return out;
+}
+
 std::string withCommas(std::uint64_t n) {
     std::string digits = std::to_string(n);
     std::string out;

@@ -10,6 +10,8 @@
 #include <fmt/format.h>
 
 #include <cctype>
+#include <filesystem>
+#include <fstream>
 
 namespace avgen::app::e2e {
 
@@ -35,9 +37,62 @@ StepResult showAssets(Driver& d) {
     return clickDockTab(d, "Assets", "###inspect.assets");
 }
 
+bool referenceRowShown(Driver& d, const std::string& name) {
+    for (const Item& it : d.items().items()) {
+        if (ui::e2e::windowMatches(it.window, it.rootWindow, kAssets) && it.reachable() &&
+            it.label.rfind(name + "##ref-", 0) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 void addAssetTests(std::vector<TestDef>& out) {
+    out.push_back(
+        T("assets.references-listed", "assets", "A file in the project's references folder is listed in the Assets tab")
+            .screen("Inspect > Assets")
+            .component("References group")
+            .expect("a file put into the project's references/ folder shows as a row in the Assets tab, a click on the row "
+                    "leaves the tab as it was, and the row is gone once the file is")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("go to Inspect", [](Driver& d) { return goToWorkspace(d, "Inspect", "inspect"); })
+            .step("show Assets", showAssets)
+            .step("attach a file", [](Driver& d) {
+                const std::filesystem::path dir = d.projectFile().parent_path() / "references";
+                std::error_code ec;
+                std::filesystem::create_directories(dir, ec);
+                std::ofstream(dir / "e2e-reference.txt") << "a reference";
+                return std::filesystem::exists(dir / "e2e-reference.txt") ? StepResult::done()
+                                                                          : StepResult::fail("could not write the reference");
+            })
+            .waitFor("the row", [](Driver& d) { return referenceRowShown(d, "e2e-reference.txt"); },
+                     "a References row for e2e-reference.txt", 15.0)
+            .step("click it", [](Driver& d) {
+                for (const Item& it : d.items().items()) {
+                    if (ui::e2e::windowMatches(it.window, it.rootWindow, kAssets) && it.reachable() &&
+                        it.label.rfind("e2e-reference.txt##ref-", 0) == 0) {
+                        return d.click(byId(kAssets, it.label));
+                    }
+                }
+                return StepResult::fail("the row went away");
+            })
+            .step("remove the file", [](Driver& d) {
+                std::error_code ec;
+                std::filesystem::remove(d.projectFile().parent_path() / "references" / "e2e-reference.txt", ec);
+                return StepResult::done();
+            })
+            .waitFor("the row goes", [](Driver& d) { return !referenceRowShown(d, "e2e-reference.txt"); },
+                     "the row to go with its file", 15.0)
+            .cleanup("remove the file", [](Driver& d) {
+                std::error_code ec;
+                std::filesystem::remove(d.projectFile().parent_path() / "references" / "e2e-reference.txt", ec);
+                return StepResult::done();
+            })
+            .take());
+
     out.push_back(
         T("assets.search-and-open", "assets", "The Assets tab lists the project's assets; search narrows them; a click opens the detail")
             .screen("Inspect > Assets")

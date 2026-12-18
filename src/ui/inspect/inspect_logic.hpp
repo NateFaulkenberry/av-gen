@@ -166,6 +166,13 @@ struct AssetList {
 };
 [[nodiscard]] AssetList parseAssetList(const nlohmann::json& result);
 
+// The files in `<projectFolder>/references/` (what the person attached to a Create message), as rows of type
+// "reference": id and path are the absolute path, name the path inside references/. Hidden files are left out, subfolders
+// are walked, the list is sorted by name and stops at `limit`. A missing folder is an empty list.
+[[nodiscard]] std::vector<AssetRow> listReferences(const std::filesystem::path& projectFolder, std::size_t limit);
+// The rows whose name contains `query`, ignoring case; every row when the query is empty.
+[[nodiscard]] std::vector<AssetRow> filterReferences(const std::vector<AssetRow>& rows, std::string_view query);
+
 // The count line for the project's own assets: "4 in this project", "3 match", and the cap when a list reaches it.
 [[nodiscard]] std::string assetCountLabel(std::size_t shown, std::size_t listed, std::size_t limit,
                                           bool searching = false);

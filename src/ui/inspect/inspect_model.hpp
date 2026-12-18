@@ -85,7 +85,12 @@ public:
     [[nodiscard]] const std::string& assetQuery() const { return assetQuery_; }
     // The query the listed assets answer (they answer `assetQuery()` once this equals it and nothing is pending).
     [[nodiscard]] const std::string& assetsFor() const { return assetsFor_; }
-    void refreshAssets() { assetsWanted_ = true; }
+    void refreshAssets() {
+        assetsWanted_ = true;
+        referencesAt_ = {};
+    }
+    // The project's references/ folder, re-read about every two seconds while the Assets tab is shown.
+    [[nodiscard]] const std::vector<AssetRow>& references() const { return references_; }
     [[nodiscard]] const AssetList& assets() const { return assets_; }
     [[nodiscard]] bool assetsPending() const { return assetCall_.valid() && assetCall_.pending(); }
     [[nodiscard]] bool assetsKnown() const { return assetsKnown_; }
@@ -186,6 +191,9 @@ private:
     bool assetsKnown_ = false;
     session::CallHandle assetCall_;
     AssetList assets_;
+    std::vector<AssetRow> references_;
+    std::string referencesFolder_;
+    Clock::time_point referencesAt_{};
     std::string assetsError_;
     std::optional<AssetDetail> assetDetail_;
     std::optional<ai::ToolError> assetDetailError_;
