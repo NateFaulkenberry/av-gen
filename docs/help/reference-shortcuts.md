@@ -90,7 +90,11 @@ See [The world editor](help://gaps/world-editor).
 
 ## Sequencer
 
-**No keyboard shortcuts.** Every interaction is a mouse gesture on the strip or a control in the inspector. See
+| Keys | Does |
+|---|---|
+| `Cmd+Shift+F` | fold or unfold the picked group in the Sequence panel, or the selected track's group |
+
+Everything else is a mouse gesture on the strip or a control in the inspector. See
 [The sequencer](help://sequencer/overview) for the gestures.
 
 ## Panels

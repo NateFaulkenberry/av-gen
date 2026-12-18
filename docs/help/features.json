@@ -533,6 +533,14 @@
    "callSite": "src/app/application.cpp, the Inspect fly keys"
   },
   {
+   "command": "timeline.toggle_group",
+   "keys": "Cmd+Shift+F",
+   "context": "Sequencer",
+   "description": "Fold or unfold the group picked in the Sequence panel, or the selected track's group.",
+   "document": "reference/keyboard-shortcuts",
+   "callSite": "src/ui/shell/command_table.cpp, the Studio command registry"
+  },
+  {
    "command": "inspect.clean-view",
    "keys": "H",
    "context": "Inspect viewport",
