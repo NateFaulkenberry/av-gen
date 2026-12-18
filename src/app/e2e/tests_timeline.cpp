@@ -442,6 +442,7 @@ T& findSetup(T& t) {
         .step("the Sequence tab", [](Driver& d) { return clickDockTab(d, kSequence, kSequence); })
         .step("a taller Sequence panel", [](Driver& d) { return dragDockTopEdge(d, kSequence, -kTaller); })
         .waitFor("rows", rowsDrawn, "the track rows", 5.0)
+        .step("Busy in view", [](Driver& d) { return showRows(d, {kBusy}); })
         .step("fold Busy", [](Driver& d) { return clickArrow(d, kBusy); })
         .waitFor("folded", [](Driver& d) { return rowList(d) == fmt::format("g:{} {} {}", kBusy, actorId(3), actorId(4)); },
                  "Busy folded", 3.0);
