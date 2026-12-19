@@ -228,6 +228,18 @@ std::optional<std::string> closedPlacesProblem(const Launch& l) {
     return std::nullopt;
 }
 
+// Closes Settings with its title bar's close button (a real click): Escape does not reach it once focus has moved to
+// a nested child, which left it over the next test's workspace.
+StepResult closeSettings(Driver& d) {
+    ImGuiWindow* w = ImGui::FindWindowByName("Settings###studio-settings");
+    if (!d.windowOpen(kSettings) || w == nullptr) {
+        return StepResult::done();
+    }
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float size = ImGui::GetFontSize();
+    return d.clickAt(w->Pos.x + w->Size.x - st.FramePadding.x - size * 0.5f, w->Pos.y + st.FramePadding.y + size * 0.5f);
+}
+
 StepResult scrollSettingsToEnd(Driver& d) {
     ImGuiWindow* w = ImGui::FindWindowByName("Settings###studio-settings");
     if (w == nullptr) {
@@ -360,8 +372,8 @@ void addFileAccessTests(std::vector<TestDef>& out) {
                                           "[~/Moodboards] without ~/Desktop");
                   },
                   15.0)
-            .key("close Settings", "Escape")
-            .frames("closed", 4)
+            .step("close Settings", closeSettings)
+            .waitFor("Settings closed", [](Driver& d) { return !d.windowOpen(kSettings); }, "Settings to close", 5.0)
             .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
             .type("a message", byId(kThread, "##message"), "hello moodboards")
             .click("Send", exactly(kThread, "Send"))
@@ -402,7 +414,8 @@ void addFileAccessTests(std::vector<TestDef>& out) {
                       return waitForSaved(d, [](const auto& v) { return v == std::vector<std::string>{"~/Desktop"}; }, "[~/Desktop]");
                   },
                   15.0)
-            .key("close Settings", "Escape")
+            .step("close Settings", closeSettings)
+            .waitFor("Settings closed", [](Driver& d) { return !d.windowOpen(kSettings); }, "Settings to close", 5.0)
             .take());
 
     // ADR-3088: a zip attached in Create is unpacked into references/<name>/ (kept beside it), a second attach of the same
@@ -487,7 +500,10 @@ void addFileAccessTests(std::vector<TestDef>& out) {
                                 log.find("references/pack-2/notes.txt") != std::string::npos;
                      },
                      "the orchestrator to receive the unpacked paths", 30.0)
-            // ADR-3041: Inspect > Assets lists references/, so what was unpacked shows there too.
+            // ADR-3041: Inspect > Assets lists references/, so what was unpacked shows there too. An earlier "last" test
+            // may leave Settings open over the workspace; it is closed first so it cannot take the clicks.
+            .step("Settings closed", closeSettings)
+            .waitFor("no Settings window", [](Driver& d) { return !d.windowOpen(kSettings); }, "Settings to close", 5.0)
             .step("go to Inspect", [](Driver& d) { return goToWorkspace(d, "Inspect", "inspect"); })
             .step("show Assets",
                   [](Driver& d) {
