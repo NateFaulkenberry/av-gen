@@ -746,12 +746,12 @@ TEST_CASE("A video of the camera circling something is a render-only move: the p
     const ai::TaskOutcome outcome = task->outcome();
     CHECK(outcome.changedTargets.empty());
     CHECK(outcome.persistentChanges.empty());
-    CHECK(outcome.summary.find("What stays") == std::string::npos); // no footer: nothing stays
+    CHECK(outcome.summary.find("What stays") == std::string::npos);
     // The model was told, in its instructions, to reach for the move and what a persistent change owes the person.
     const std::string role = fake::Rig::flag(s.rig.argv(), "--append-system-prompt");
     CHECK(role.find("camera: {move:") != std::string::npos);
     CHECK(role.find("project.changes") != std::string::npos);
-    CHECK(role.find("Say what stays") != std::string::npos);
+    CHECK(role.find("Flag surprising side effects") != std::string::npos);
 }
 
 TEST_CASE("A request that sets a project parameter ends with a reply that names it, with its values",
@@ -782,15 +782,13 @@ TEST_CASE("A request that sets a project parameter ends with a reply that names 
     CHECK(asked.at("result").at("changes")[0].at("before").get<double>() == was);
     CHECK_THAT(asked.at("result").at("changes")[0].at("after").get<double>(), WithinAbs(0.31416, 1e-4));
 
-    // The outcome carries the list, and the reply cannot leave it out: the summary ends with it.
+    // The outcome carries the list (the change list and project.changes read it); the reply is the model's own words,
+    // with no list appended to every change (the owner's call, 2026-12-19).
     const ai::TaskOutcome outcome = task->outcome();
     REQUIRE(outcome.persistentChanges.size() == 1);
     CHECK(outcome.persistentChanges[0].at("target") == "camera/orbitSpeed");
-    CHECK(outcome.summary.find("Done: the video is rendering.") == 0);
-    CHECK(outcome.summary.find("What stays in the project after this request") != std::string::npos);
-    CHECK(outcome.summary.find("camera/orbitSpeed") != std::string::npos);
-    CHECK(outcome.summary.find("0.3142") != std::string::npos);
-    CHECK(outcome.summary.find("undo the request") != std::string::npos);
+    CHECK(outcome.summary == "Done: the video is rendering.");
+    CHECK(outcome.summary.find("What stays") == std::string::npos);
     // The same turn through the journal's record: the whole affected block, with the values.
     CHECK(outcome.affected.at("values")[0].at("target") == "camera/orbitSpeed");
 }

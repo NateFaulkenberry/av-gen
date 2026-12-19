@@ -175,7 +175,7 @@ TEST_CASE("A usage limit pauses the iteration with its transaction open; resumed
     const ai::TaskOutcome outcome = task->outcome();
     CHECK(outcome.success);
     CHECK(outcome.toolCalls == 2);
-    CHECK(outcome.summary.rfind("Bigger and brighter.", 0) == 0); // ADR-2771: then the list of what stays
+    CHECK(outcome.summary.rfind("Bigger and brighter.", 0) == 0);
     // One iteration, one undo, across both accounts.
     REQUIRE(r.edits.history().undoSize() == 1);
     CHECK(r.edits.history().undoLabel() == "make it bigger and brighter");

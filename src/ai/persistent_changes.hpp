@@ -19,10 +19,6 @@ namespace avgen::ai {
 // A list of {kind: parameter | route | node | timeline | presets | sequence, target, before?, after?, text}.
 [[nodiscard]] nlohmann::json persistentChanges(const nlohmann::json& affected);
 
-// The line the reply is closed with: "What stays in the project ...", up to `cap` bullets then "and N more". Empty for
-// an empty list.
-[[nodiscard]] std::string persistentChangesFooter(const nlohmann::json& changes, std::size_t cap = 12);
-
 // A parameter value as a short reading: 0.314159 -> "0.3142", [1, 2, 3] -> "[1, 2, 3]", a string quoted.
 [[nodiscard]] std::string shortValue(const nlohmann::json& value);
 
