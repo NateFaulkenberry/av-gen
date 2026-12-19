@@ -24,6 +24,7 @@
 #include "analysis/structure.hpp"
 #include "app/engine.hpp"
 #include "app/job_system.hpp"
+#include "app/timeline_items.hpp"
 #include "audio/arrangement.hpp"
 #include "audio/waveform.hpp"
 #include "seq/sequence.hpp"
@@ -162,7 +163,8 @@ public:
     // (the gutter cell, where a row is clicked, dragged and right-clicked) and the time-axis cell beside it.
     struct RowRect {
         bool group = false;
-        std::string id;     // the group's or the actor's
+        std::string kind;   // ADR-3050: "group", "actor", "param", "route" or "section"
+        std::string id;     // the group's or the actor's; a parameter track's or route's key; a section's id
         std::string label;  // what the header says
         int depth = 0;
         bool collapsed = false;
@@ -188,6 +190,8 @@ public:
     // ADR-3000: the track filter, for tests.
     [[nodiscard]] const seq::TrackFilter& trackFilter() const { return filter_; }
     [[nodiscard]] const seq::TrackIndex& trackIndex() const { return index_; }
+    // ADR-3050: the parameter tracks and routes drawn as rows, as last read from the engine.
+    [[nodiscard]] const app::TimelineItems& timelineItems() const { return items_; }
     // Empties Find. The field lets go of the keyboard too: an active text field keeps its own copy of what was typed
     // and would otherwise write it straight back.
     void clearTrackFilter() {
@@ -273,7 +277,12 @@ private:
     [[nodiscard]] std::vector<seq::GroupMember> pickedMembers(const app::Engine& engine) const;
     // Installs a new organisation as one undoable edit; false (and the status line says why) when refused.
     bool applyGroups(app::Engine& engine, const std::string& label, Result<seq::TimelineGroups> next);
+    // Folds or unfolds a group, or (ADR-3050) a section (`seq::kSectionParams`, `kSectionRoutes`), whose open state is
+    // the view's `open` list.
     void setFolded(app::Engine& engine, const std::string& group, bool folded);
+    void refreshItems(app::Engine& engine);
+    // Every track that exists: the actors given (kept alive by the caller), the parameter tracks and the routes.
+    [[nodiscard]] seq::TrackIds trackIds(std::span<const std::string> actors) const { return items_.ids(actors); }
     void newGroup(app::Engine& engine, seq::GroupSlot slot, const std::vector<seq::GroupMember>& take);
     void moveOutOfGroup(app::Engine& engine, const seq::GroupMember& member);
     void drawRenameField(app::Engine& engine);
@@ -560,6 +569,13 @@ private:
     std::size_t filterShown_ = 0;
     seq::GroupActivity activity_;
     std::vector<seq::ActivityRun> activityRuns_; // reused each frame
+    // ADR-3050: the parameter tracks and routes, re-read only when the project's revision or their counts move, and
+    // a count of the times their keys or labels changed (part of the rows' key).
+    app::TimelineItems items_;
+    std::uint64_t itemsProject_ = ~std::uint64_t{0};
+    std::size_t itemsParams_ = ~std::size_t{0};
+    std::size_t itemsRoutes_ = ~std::size_t{0};
+    std::uint64_t itemsRevision_ = 0;
     std::string activityShown_;
     // ADR-3010: where each row starts (`StripLanes::rowOffsets`), rebuilt only when the rows, the heights or the zoom
     // change.

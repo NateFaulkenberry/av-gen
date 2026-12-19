@@ -85,17 +85,21 @@ void rootEntries(std::vector<TypingEntry>& e) {
                                                                   "ADR-3010: per actor id, its own track height "
                                                                   "(compact, normal or expanded).")},
                                        {"flat", described(json{{"type", "boolean"}},
-                                                          "ADR-3012: the timeline shows its tracks without groups.")}},
+                                                          "ADR-3012: the timeline shows its tracks without groups.")},
+                                       {"open", arrayOf(string(), "ADR-3050: the timeline's fixed sections shown "
+                                                                  "open (@params, @routes); absent: both folded.")}},
                                       "drop")}},
                              "drop"),
                       "ADR-2203: how the editor's Draft view treats this project. Never part of a final render."));
     }
     {
         // ADR-2900: the timeline's groups. A member is a one-key object, {"<kind>": "<id>"}; kinds this build draws are
-        // `group` and `actor`, and any other kind is kept as it is.
+        // `group`, `actor` and (ADR-3050) `param` and `route`, and any other kind is kept as it is.
         // The schema says the shape; `seq::TimelineGroups::fromJson` checks the rules (and the member's one key).
         const json member{{"type", "object"},
-                          {"description", "A member: {\"group\": \"<group id>\"} or {\"actor\": \"<actor id>\"}."}};
+                          {"description", "A member: {\"group\": \"<group id>\"}, {\"actor\": \"<actor id>\"}, "
+                                          "{\"param\": \"<target>[#component]\"} or "
+                                          "{\"route\": \"<source>><target>[#component][~n]\"}."}};
         const json members{{"type", "array"}, {"items", member}};
         const json group{{"type", "object"},
                          {"description", "A group by id: {\"name\": ..., \"color\": \"#rrggbb\" (optional), "

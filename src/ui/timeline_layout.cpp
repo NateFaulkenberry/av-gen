@@ -58,7 +58,9 @@ void rowOffsetsFor(std::span<const seq::GroupRow> rows, TrackDensity density,
     out.push_back(y);
     for (const seq::GroupRow& row : rows) {
         float h = 0.0f;
-        if (row.kind == seq::GroupRow::Kind::Group) {
+        if (row.kind != seq::GroupRow::Kind::Actor) {
+            // A group or section header, and (ADR-3050) a parameter track or route row, which shows keys and spans and
+            // no clip labels: never taller than a header.
             h = groupHeaderHeight(density);
         } else {
             TrackDensity own = density;

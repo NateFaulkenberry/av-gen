@@ -174,6 +174,13 @@ constexpr float kTaller = 330.0f;
 
 bool rowsDrawn(Driver& d) { return panel(d) != nullptr && !panel(d)->rowRects().empty(); }
 
+// The folded Parameters and Routes sections under the groups (ADR-3050): one row each while the project has ungrouped
+// parameter tracks or routes. The fixture has routes of its own.
+std::size_t sectionRows(Driver& d) {
+    const auto& items = panel(d)->timelineItems();
+    return (items.paramKeys.empty() ? 0U : 1U) + (items.routeKeys.empty() ? 0U : 1U);
+}
+
 std::optional<std::string> sameCast(Driver& d, int n) {
     const auto ids = actorIdsNow(d);
     if (static_cast<int>(ids.size()) != n) {
@@ -421,13 +428,35 @@ std::optional<std::string> organisedLast(Driver& d) {
     return std::nullopt;
 }
 
+// ---- parameter tracks and routes (ADR-3050) ------------------------------------------------------------------------
+constexpr const char* kLead = "p0000001";
+constexpr const char* kExposure = "camera/exposure/compensation";
+// One of the fixture's own routes, and the one Claude makes in the organising test.
+constexpr const char* kLevelRoute = "response.level>procedural/mLevelFill/transform/scale#1";
+constexpr const char* kBassRoute = "response.bass>camera/exposure/compensation";
+
+// The Parameters and Routes sections folded again, as every other test expects them.
+StepResult foldSections(Driver& d) {
+    if (ui::SequencePanel* p = panel(d); p != nullptr && d.engine() != nullptr) {
+        p->clearTrackFilter();
+        app::Engine::TimelineView view = d.engine()->timelineView();
+        view.open.clear();
+        d.engine()->setTimelineView(std::move(view));
+    }
+    return StepResult::done();
+}
+
 // ---- finding tracks (ADR-3000) -----------------------------------------------------------------------------------------
 
-// The rows as "id" or "g:id", top to bottom, every row the panel holds (not only those scrolled into view).
+// The actor and group rows as "id" or "g:id", top to bottom, every one the panel holds (not only those scrolled into
+// view). The fixture's own routes sit in their folded section after them (ADR-3050), which these tests leave out.
 std::string rowList(Driver& d) {
     std::string out;
     if (ui::SequencePanel* p = panel(d)) {
         for (const auto& r : p->rowRects()) {
+            if (r.kind != "actor" && r.kind != "group") {
+                continue;
+            }
             out += (out.empty() ? "" : " ") + std::string(r.group ? "g:" : "") + r.id;
         }
     }
@@ -636,7 +665,7 @@ void addTimelineTests(std::vector<TestDef>& out) {
             .waitFor("rows", rowsDrawn, "the track rows", 5.0)
             .check("only the rows in view are drawn", [](Driver& d) -> std::optional<std::string> {
                 const auto& area = panel(d)->trackArea();
-                if (area.rows != 302 || area.maxScroll <= 0.0f) {
+                if (area.rows != 302 + sectionRows(d) || area.maxScroll <= 0.0f) {
                     return fmt::format("{} rows, {} points of scroll: 302 rows that do not fit were expected", area.rows,
                                        area.maxScroll);
                 }
@@ -680,7 +709,7 @@ void addTimelineTests(std::vector<TestDef>& out) {
                 return StepResult::done();
             })
             .step("fold All", [](Driver& d) { return clickArrow(d, "f0000001"); })
-            .waitFor("folded", [](Driver& d) { return panel(d)->trackArea().rows == 302 - 21; }, "All's 21 rows to fold away", 3.0)
+            .waitFor("folded", [](Driver& d) { return panel(d)->trackArea().rows == 302 + sectionRows(d) - 21; }, "All's 21 rows to fold away", 3.0)
             .check("folding is a view, not an edit", [](Driver& d) -> std::optional<std::string> {
                 if (groupsNow(d).dump() != d.vars["groups"]) {
                     return std::string("folding changed the project's groups");
@@ -692,7 +721,7 @@ void addTimelineTests(std::vector<TestDef>& out) {
                 return std::nullopt;
             })
             .step("unfold All", [](Driver& d) { return clickArrow(d, "f0000001"); })
-            .waitFor("unfolded", [](Driver& d) { return panel(d)->trackArea().rows == 302; }, "All's rows back", 3.0)
+            .waitFor("unfolded", [](Driver& d) { return panel(d)->trackArea().rows == 302 + sectionRows(d); }, "All's rows back", 3.0)
             .check("nothing open", nothingOpen)
             .check("no error logged", noErrorsLogged)
             .cleanup("put the cast back", restore)
@@ -941,8 +970,14 @@ void addTimelineTests(std::vector<TestDef>& out) {
                 const auto* r = rowOf(d, kBusy);
                 return r != nullptr && !r->collapsed;
             }, "Busy unfolded", 3.0)
-            .waitFor("seeked", [](Driver& d) { return std::abs(d.transportNow().position - d.num("want")) < 0.25; },
-                     "the playhead at the moment clicked", 3.0)
+            .step("seeked", [](Driver& d) {
+                const double at = d.transportNow().position;
+                if (std::abs(at - d.num("want")) < 0.25) {
+                    return StepResult::done();
+                }
+                return StepResult::running(fmt::format("the playhead at the moment clicked ({:.3f} s), not {:.3f} s",
+                                                       d.num("want"), at));
+            }, 3.0)
             .check("Busy's tracks are drawn under it", [](Driver& d) -> std::optional<std::string> {
                 const auto* a = rowOf(d, actorId(2));
                 if (a == nullptr || a->depth != 1) {
@@ -1579,6 +1614,207 @@ void addTimelineTests(std::vector<TestDef>& out) {
                 return std::nullopt;
             })
             .check("no error logged", noErrorsLogged)
+            .cleanup("put the cast back", restore)
+            .cleanup("the panel's height back", [](Driver& d) { return dragDockTopEdge(d, kSequence, kTaller); });
+        out.push_back(t.take());
+    }
+
+    // ---- parameter tracks and routes as rows (ADR-3050) -------------------------------------------------------------
+    //
+    // The fixture's own 67 routes sit ungrouped in the folded Routes section; the test adds one parameter track (two keys
+    // on the exposure) and an empty Lead group.
+    {
+        T t("timeline.params-and-routes-as-rows", "timeline",
+            "Open the Parameters and Routes sections, drag a parameter track into a group, undo, find a route, move it");
+        t.screen("Advanced > Sequence")
+            .component("the Parameters and Routes sections, track header drag, Find, header menu > Move to group, Collapse all")
+            .expect("ungrouped parameter tracks and routes sit in folded Parameters and Routes rows under the groups; a "
+                    "click opens a section; the exposure track dragged onto Lead's header goes inside it and leaves no "
+                    "Parameters row; Cmd+Z puts it back; Find narrows the rows to the route whose target it names; Move to "
+                    "group > Lead puts that route in Lead; Collapse all folds the open section with the groups; the cast "
+                    "is never touched")
+            .tag("real-input")
+            .tag("undo")
+            .step("project", needProject, 20.0)
+            .step("five actors and an empty Lead group",
+                  [](Driver& d) {
+                      json g = overviewGroups();
+                      g["root"].insert(g["root"].begin(), member("group", kLead));
+                      g["groups"][kLead] = json{{"name", "Lead"}, {"children", json::array()}};
+                      return arrangeCast(d, overviewCast(), g);
+                  })
+            .step("a parameter track on the exposure", [](Driver& d) {
+                std::string err;
+                for (const double time : {0.0, 2.0}) {
+                    (void)d.callTool("sequencer.add_keyframe", {{"target", kExposure}, {"time", time}}, &err);
+                    if (!err.empty()) {
+                        return StepResult::fail("could not key the exposure: " + err);
+                    }
+                }
+                return StepResult::done();
+            })
+            .step("Advanced", [](Driver& d) { return goToWorkspace(d, "Advanced", "advanced"); })
+            .step("the Sequence tab", [](Driver& d) { return clickDockTab(d, kSequence, kSequence); })
+            .step("a taller Sequence panel", [](Driver& d) { return dragDockTopEdge(d, kSequence, -kTaller); })
+            .waitFor("rows", rowsDrawn, "the track rows", 5.0)
+            .step("Busy in view", [](Driver& d) { return showRows(d, {kBusy}); })
+            .step("fold Busy", [](Driver& d) { return clickArrow(d, kBusy); })
+            .waitFor("Busy folded", [](Driver& d) { return rowList(d).find(actorId(0)) == std::string::npos; },
+                     "Busy folded, so Lead and the sections fit in view together", 5.0)
+            .step("both sections in view", [](Driver& d) { return showRows(d, {std::string(seq::kSectionParams), std::string(seq::kSectionRoutes)}); })
+            .check("both sections are drawn folded, under the groups", [](Driver& d) -> std::optional<std::string> {
+                const auto* params = rowOf(d, std::string(seq::kSectionParams));
+                const auto* routes = rowOf(d, std::string(seq::kSectionRoutes));
+                if (params == nullptr || routes == nullptr || params->label != "Parameters" || routes->label != "Routes") {
+                    return "no Parameters and Routes rows: " + rowsSeen(d);
+                }
+                if (!params->collapsed || !routes->collapsed || rowOf(d, kExposure) != nullptr) {
+                    return "the sections are not folded: " + rowsSeen(d);
+                }
+                const auto* last = rowOf(d, actorId(4));
+                if (last == nullptr || params->y <= last->y || routes->y <= params->y) {
+                    return "the sections are not under the groups and tracks: " + rowsSeen(d);
+                }
+                return std::nullopt;
+            })
+            .step("click Parameters", [](Driver& d) { return clickRow(d, std::string(seq::kSectionParams)); })
+            .waitFor("open", [](Driver& d) {
+                const auto* r = rowOf(d, kExposure);
+                return r != nullptr && r->kind == "param" && r->depth == 1;
+            }, "the exposure track's row inside Parameters", 5.0)
+            .step("Lead and the exposure in view", [](Driver& d) { return showRows(d, {kLead, kExposure}); })
+            .step("drag the exposure onto Lead", [](Driver& d) { return dragRow(d, kExposure, kLead, 0.5f); })
+            .waitFor("in Lead", [](Driver& d) {
+                return childrenOf(groupsNow(d), kLead) == std::vector<std::string>{std::string("param:") + kExposure};
+            }, "the exposure track inside Lead", 5.0)
+            .check("no Parameters row is left", [](Driver& d) -> std::optional<std::string> {
+                for (const auto& r : panel(d)->rowRects()) {
+                    if (r.id == std::string(seq::kSectionParams)) {
+                        return "a Parameters row with nothing ungrouped: " + rowsSeen(d);
+                    }
+                }
+                return std::nullopt;
+            })
+            .key("Cmd+Z", "Cmd+Z")
+            .waitFor("back", [](Driver& d) { return childrenOf(groupsNow(d), kLead).empty(); },
+                     "Undo to take the exposure out of Lead", 5.0)
+            .type("find the level fill", byId(kSequence, "##find-tracks"), "mLevelFill")
+            .waitFor("found", [](Driver& d) {
+                const auto* r = rowOf(d, kLevelRoute);
+                return r != nullptr && r->kind == "route" && rowOf(d, actorId(3)) == nullptr;
+            }, "the level fill's route and no actor", 5.0)
+            .step("right-click the route", [](Driver& d) { return clickRow(d, kLevelRoute, 1); })
+            .waitFor("the menu", [](Driver& d) { return !d.openPopups().empty(); }, "the route's menu", 3.0)
+            .click("Move to group", in("##Popup_", "Move to group"))
+            .click("Lead", in("##Menu_", "Lead"))
+            .waitFor("route in Lead", [](Driver& d) {
+                return childrenOf(groupsNow(d), kLead) == std::vector<std::string>{std::string("route:") + kLevelRoute};
+            }, "the route inside Lead", 5.0)
+            .click("Clear", exactly(kSequence, "Clear"))
+            .click("Collapse all", exactly(kSequence, "Collapse all"))
+            .waitFor("sections folded", [](Driver& d) {
+                return d.engine()->timelineView().open.empty() && rowList(d).find(actorId(0)) == std::string::npos;
+            }, "Collapse all to fold the open Parameters section with the groups", 5.0)
+            .check("the cast is untouched", [](Driver& d) { return sameCast(d, 5); })
+            .check("nothing open", nothingOpen)
+            .check("no error logged", noErrorsLogged)
+            .cleanup("unfold the groups", [](Driver& d) {
+                if (panel(d) != nullptr) {
+                    panel(d)->expandAll(*d.engine());
+                }
+                return StepResult::done();
+            })
+            .cleanup("fold the sections", foldSections)
+            .cleanup("the exposure track away", [](Driver& d) {
+                std::string err;
+                (void)d.callTool("sequencer.remove_track", {{"target", kExposure}}, &err);
+                return StepResult::done();
+            })
+            .cleanup("put the cast back", restore)
+            .cleanup("the panel's height back", [](Driver& d) { return dragDockTopEdge(d, kSequence, kTaller); });
+        out.push_back(t.take());
+    }
+
+    // An agent keys a parameter and routes a signal to it, and does not group them: they end up under folded
+    // Parameters and Routes groups, as the organising pass's own undo entry.
+    {
+        T t("timeline.agent-organises-params-and-routes", "timeline",
+            "Claude keys the exposure and routes the bass to it; both end up grouped and folded, and the panel draws them");
+        t.screen("Create, then Advanced > Sequence")
+            .component("the assistant's edit history sink, the Parameters group's fold arrow")
+            .expect("Claude's request adds an exposure track and a bass route and nothing else; when it finishes the "
+                    "track is in Camera inside a folded Parameters group and the route in a folded Routes group; "
+                    "opening Parameters shows Camera and the exposure track's row; one Cmd+Z takes the groups away and "
+                    "keeps the track and the route")
+            .tag("real-input")
+            .tag("ai")
+            .tag("undo")
+            .step("project", needProject, 20.0)
+            .step("five actors, no groups", [](Driver& d) { return arrangeCast(d, overviewCast(), json()); });
+        sendToClaude(t, "Swell the exposure with the bass")
+            .waitFor("Parameters exists", [](Driver& d) { return !groupNamed(groupsNow(d), "Parameters").empty(); },
+                     "the new track and route grouped", 30.0)
+            .check("the track is in Camera inside Parameters, the route in Routes, both folded",
+                   [](Driver& d) -> std::optional<std::string> {
+                       const json g = groupsNow(d);
+                       const std::string params = groupNamed(g, "Parameters");
+                       const std::string camera = groupNamed(g, "Camera");
+                       const std::string routes = groupNamed(g, "Routes");
+                       if (camera.empty() || routes.empty()) {
+                           return "no Camera or Routes group: " + g.dump();
+                       }
+                       if (childrenOf(g, params) != std::vector<std::string>{"group:" + camera} ||
+                           childrenOf(g, camera) != std::vector<std::string>{std::string("param:") + kExposure} ||
+                           childrenOf(g, routes) != std::vector<std::string>{std::string("route:") + kBassRoute}) {
+                           return "the groups read " + g.dump();
+                       }
+                       const json listed = d.callTool("timeline.list_groups");
+                       for (const json& top : listed.value("groups", json::array())) {
+                           if ((top.value("id", "") == params || top.value("id", "") == routes) && !top.value("folded", false)) {
+                               return top.value("name", "") + " is not folded";
+                           }
+                       }
+                       return organisedLast(d);
+                   })
+            .step("Advanced", [](Driver& d) { return goToWorkspace(d, "Advanced", "advanced"); })
+            .step("the Sequence tab", [](Driver& d) { return clickDockTab(d, kSequence, kSequence); })
+            .step("a taller Sequence panel", [](Driver& d) { return dragDockTopEdge(d, kSequence, -kTaller); })
+            .waitFor("rows", rowsDrawn, "the track rows", 5.0)
+            .step("Parameters in view", [](Driver& d) { return showRows(d, {groupNamed(groupsNow(d), "Parameters")}); })
+            .step("open Parameters", [](Driver& d) { return clickArrow(d, groupNamed(groupsNow(d), "Parameters")); })
+            .waitFor("open", [](Driver& d) {
+                const auto* r = rowOf(d, kExposure);
+                return r != nullptr && r->kind == "param" && r->depth == 2;
+            }, "the exposure track's row inside Camera", 5.0)
+            .key("Cmd+Z", "Cmd+Z")
+            .waitFor("the groups are gone", [](Driver& d) {
+                const json g = groupsNow(d);
+                return groupNamed(g, "Parameters").empty() && groupNamed(g, "Routes").empty();
+            }, "one undo to take back the organising", 5.0)
+            .check("the track and the route stay", [](Driver& d) -> std::optional<std::string> {
+                const auto& items = panel(d)->timelineItems();
+                const bool param = std::find(items.paramKeys.begin(), items.paramKeys.end(), kExposure) != items.paramKeys.end();
+                const bool route = std::find(items.routeKeys.begin(), items.routeKeys.end(), kBassRoute) != items.routeKeys.end();
+                return param && route ? std::nullopt : std::optional<std::string>("the undo took the track or the route");
+            })
+            .check("no error logged", noErrorsLogged)
+            .cleanup("fold the sections", foldSections)
+            .cleanup("the route away", [](Driver& d) {
+                std::string err;
+                const json listed = d.callTool("modulation.list", json::object(), &err);
+                const json routes = listed.value("routes", json::array());
+                for (std::size_t i = routes.size(); i-- > 0;) {
+                    if (routes[i].value("source", "") == "response.bass" && routes[i].value("target", "") == kExposure) {
+                        (void)d.callTool("modulation.remove", {{"index", i}}, &err);
+                    }
+                }
+                return StepResult::done();
+            })
+            .cleanup("the exposure track away", [](Driver& d) {
+                std::string err;
+                (void)d.callTool("sequencer.remove_track", {{"target", kExposure}}, &err);
+                return StepResult::done();
+            })
             .cleanup("put the cast back", restore)
             .cleanup("the panel's height back", [](Driver& d) { return dragDockTopEdge(d, kSequence, kTaller); });
         out.push_back(t.take());

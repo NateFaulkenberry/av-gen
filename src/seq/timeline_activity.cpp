@@ -1,9 +1,12 @@
 #include "seq/timeline_activity.hpp"
 
+#include "seq/timeline_items.hpp"
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace avgen::seq {
@@ -139,7 +142,7 @@ std::pair<std::size_t, std::size_t> GroupActivity::binsOf(double from, double to
 }
 
 bool GroupActivity::refresh(const Key& key, std::span<const seq::Actor> actors, const seq::TimelineGroups& groups,
-                            std::span<const params::Track> parameters) {
+                            std::span<const params::Track> parameters, const TimelineItemsView* items) {
     if (current(key)) {
         return false;
     }
@@ -207,22 +210,79 @@ bool GroupActivity::refresh(const Key& key, std::span<const seq::Actor> actors, 
         return ranges[i];
     };
 
-    std::vector<std::int32_t> diff(bins_ + 1);
-    for (const auto& [id, group] : groups.groups) {
-        std::fill(diff.begin(), diff.end(), 0);
-        for (const seq::GroupMember& m : groups.tracksIn(id)) {
-            if (!m.isActor()) {
-                continue;
-            }
-            const auto at = indexOf.find(m.id);
-            if (at == indexOf.end()) {
-                continue; // listed, but not in the sequence (deleted): kept in the group, drawn nowhere
-            }
-            for (const auto& [b0, b1] : rangesOf(at->second)) {
-                ++diff[b0];
-                --diff[b1];
+    // ADR-3050: parameter tracks and routes are tracks of their own, each with its own activity, by key.
+    const std::span<const std::string> paramKeys = items != nullptr ? items->paramKeys : std::span<const std::string>{};
+    const std::span<const std::string> routeKeyList = items != nullptr ? items->routeKeys : std::span<const std::string>{};
+    const std::span<const RouteInfo> routes = items != nullptr ? items->routes : std::span<const RouteInfo>{};
+    std::unordered_map<std::string_view, std::size_t> paramAt; // key -> index into `parameters`
+    std::unordered_map<std::string_view, std::size_t> routeAt;
+    if (items != nullptr) {
+        for (std::size_t i = 0; i < paramKeys.size() && i < items->paramAt.size(); ++i) {
+            if (items->paramAt[i] < parameters.size()) {
+                paramAt.emplace(paramKeys[i], items->paramAt[i]);
             }
         }
+        for (std::size_t i = 0; i < routeKeyList.size() && i < routes.size(); ++i) {
+            routeAt.emplace(routeKeyList[i], i);
+        }
+    }
+    const auto spansToRanges = [&](const std::vector<ActivitySpan>& spans) {
+        std::vector<std::pair<std::size_t, std::size_t>> r;
+        for (const ActivitySpan& sp : spans) {
+            const auto b = binsOf(sp.from, sp.to);
+            if (b.second > b.first) {
+                r.push_back(b);
+            }
+        }
+        std::sort(r.begin(), r.end());
+        std::size_t kept = 0;
+        for (const auto& b : r) {
+            if (kept > 0 && b.first <= r[kept - 1].second) {
+                r[kept - 1].second = std::max(r[kept - 1].second, b.second);
+            } else {
+                r[kept++] = b;
+            }
+        }
+        r.resize(kept);
+        return r;
+    };
+
+    std::vector<std::int32_t> diff(bins_ + 1);
+    const auto addRanges = [&](const std::vector<std::pair<std::size_t, std::size_t>>& r) {
+        for (const auto& [b0, b1] : r) {
+            ++diff[b0];
+            --diff[b1];
+        }
+    };
+    // A member's ranges, or nothing for one that names nothing (listed, but deleted: kept in its group, drawn nowhere).
+    const auto addMember = [&](const seq::GroupMember& m) -> bool {
+        if (m.isActor()) {
+            const auto at = indexOf.find(m.id);
+            if (at == indexOf.end()) {
+                return false;
+            }
+            addRanges(rangesOf(at->second));
+            return true;
+        }
+        if (m.isParam()) {
+            const auto at = paramAt.find(m.id);
+            if (at == paramAt.end()) {
+                return false;
+            }
+            addRanges(spansToRanges(parameterActivity(parameters[at->second], key.endOfPiece)));
+            return true;
+        }
+        if (m.isRoute()) {
+            const auto at = routeAt.find(m.id);
+            if (at == routeAt.end()) {
+                return false;
+            }
+            addRanges(spansToRanges(routeActivity(routes[at->second], key.endOfPiece)));
+            return true;
+        }
+        return false;
+    };
+    const auto finish = [&](const std::string& id) {
         std::vector<std::uint32_t> counts(bins_);
         std::int32_t running = 0;
         for (std::size_t b = 0; b < bins_; ++b) {
@@ -230,6 +290,42 @@ bool GroupActivity::refresh(const Key& key, std::span<const seq::Actor> actors, 
             counts[b] = static_cast<std::uint32_t>(std::max(running, 0));
         }
         lanes_.emplace(id, ActivityLane(std::move(counts)));
+    };
+    std::unordered_set<std::string> listed; // "<kind>:<id>" of every track the tree lists
+    for (const auto& [id, group] : groups.groups) {
+        std::fill(diff.begin(), diff.end(), 0);
+        for (const seq::GroupMember& m : groups.tracksIn(id)) {
+            addMember(m);
+        }
+        finish(id);
+    }
+    // ADR-3050: the sections' lanes, over the parameter tracks and routes no group lists.
+    if (items != nullptr) {
+        const auto note = [&](const std::vector<seq::GroupMember>& members) {
+            for (const seq::GroupMember& m : members) {
+                if (m.isParam() || m.isRoute()) {
+                    listed.insert(m.kind + ":" + m.id);
+                }
+            }
+        };
+        note(groups.root);
+        for (const auto& [id, group] : groups.groups) {
+            note(group.children);
+        }
+        std::fill(diff.begin(), diff.end(), 0);
+        for (const std::string& k : paramKeys) {
+            if (!listed.contains("param:" + k)) {
+                addMember(seq::GroupMember::param(k));
+            }
+        }
+        finish(std::string(kSectionParams));
+        std::fill(diff.begin(), diff.end(), 0);
+        for (const std::string& k : routeKeyList) {
+            if (!listed.contains("route:" + k)) {
+                addMember(seq::GroupMember::route(k));
+            }
+        }
+        finish(std::string(kSectionRoutes));
     }
     return true;
 }

@@ -859,6 +859,9 @@ public:
         std::string density;
         std::map<std::string, std::string> trackDensity;
         bool flat = false;
+        // ADR-3050: the fixed "Parameters" and "Routes" sections that are open (`seq::kSectionParams`, `kSectionRoutes`);
+        // a section is folded unless named here.
+        std::vector<std::string> open;
         friend bool operator==(const TimelineView&, const TimelineView&) = default;
     };
     [[nodiscard]] const TimelineView& timelineView() const { return timelineView_; }

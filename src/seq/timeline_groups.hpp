@@ -23,9 +23,15 @@
 // ADR-3011: `"locked": true` protects a group's tracks from edits in the strip (their clips, their visibility, moving
 // them in or out) until it is unlocked. Like `color`, optional and additive.
 //
-// A member is a typed reference: a one-key object `{"<kind>": "<id>"}`. This build knows `group` and `actor`; a member
-// of any other kind is kept where it is, written back unchanged and not drawn, so another kind of track can join a group
-// later without a change of format.
+// A member is a typed reference: a one-key object `{"<kind>": "<id>"}`. This build knows `group`, `actor` and (ADR-3050)
+// `param` and `route`; a member of any other kind is kept where it is, written back unchanged and not drawn, so another
+// kind of track can join a group later without a change of format.
+//
+// ADR-3050: a parameter animation track is keyed `target` or `target#component` (`nodes/walker_3/position`,
+// `clouds/glow/29/intensity#0`), a modulation route `source>target` or `source>target#component`
+// (`stem.kick.onset>clouds/swell`). Routes have no id, so a second route with the same key is `...~2`, a third `...~3`, in
+// the order the project lists them (`seq/timeline_items.hpp` makes the keys). A parameter track or route no group lists
+// is drawn under a fixed "Parameters" or "Routes" section after the actors, folded until it is opened.
 //
 // The rules, all checked by `validate`:
 //   - every group is listed exactly once, by the root or by one other group, and can be reached from the root (so
@@ -44,6 +50,7 @@
 #include <nlohmann/json.hpp>
 
 #include <array>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -58,14 +65,26 @@ namespace avgen::seq {
 inline constexpr int kTimelineGroupsVersion = 1;
 inline constexpr std::string_view kMemberGroup = "group";
 inline constexpr std::string_view kMemberActor = "actor";
+inline constexpr std::string_view kMemberParam = "param"; // ADR-3050
+inline constexpr std::string_view kMemberRoute = "route"; // ADR-3050
+// ADR-3050: the fixed sections the ungrouped parameter tracks and routes are drawn under. Not groups: never in the
+// block, never coloured, locked or dragged; folded unless opened (`editor.timeline.open`, view state).
+inline constexpr std::string_view kSectionParams = "@params";
+inline constexpr std::string_view kSectionRoutes = "@routes";
 
 struct GroupMember {
     std::string kind; // "group", "actor", or a kind this build does not know (kept verbatim)
     std::string id;
     [[nodiscard]] static GroupMember group(std::string id) { return {std::string(kMemberGroup), std::move(id)}; }
     [[nodiscard]] static GroupMember actor(std::string id) { return {std::string(kMemberActor), std::move(id)}; }
+    [[nodiscard]] static GroupMember param(std::string id) { return {std::string(kMemberParam), std::move(id)}; }
+    [[nodiscard]] static GroupMember route(std::string id) { return {std::string(kMemberRoute), std::move(id)}; }
     [[nodiscard]] bool isGroup() const { return kind == kMemberGroup; }
     [[nodiscard]] bool isActor() const { return kind == kMemberActor; }
+    [[nodiscard]] bool isParam() const { return kind == kMemberParam; }
+    [[nodiscard]] bool isRoute() const { return kind == kMemberRoute; }
+    // A row of the strip of its own: an actor, a parameter track or a route.
+    [[nodiscard]] bool isTrack() const { return isActor() || isParam() || isRoute(); }
     friend bool operator==(const GroupMember&, const GroupMember&) = default;
 };
 
@@ -113,14 +132,32 @@ struct TimelineGroups {
     friend bool operator==(const TimelineGroups&, const TimelineGroups&) = default;
 };
 
+// The tracks that exist, by kind, each in the project's order: the sequence's actor ids and (ADR-3050) the parameter
+// track and route keys. A list of actor ids converts to one, for callers that know only actors.
+struct TrackIds {
+    std::span<const std::string> actors;
+    std::span<const std::string> params;
+    std::span<const std::string> routes;
+    TrackIds() = default;
+    template <class R>
+        requires std::convertible_to<const R&, std::span<const std::string>>
+    TrackIds(const R& actorIds) : actors(actorIds) {} // NOLINT(google-explicit-constructor): actors only
+    TrackIds(std::span<const std::string> a, std::span<const std::string> p, std::span<const std::string> r)
+        : actors(a), params(p), routes(r) {}
+    // The ids of a member kind (empty for a group or a kind this build does not know).
+    [[nodiscard]] std::span<const std::string> of(std::string_view kind) const;
+    [[nodiscard]] bool exists(const GroupMember& m) const;
+    [[nodiscard]] std::size_t size() const { return actors.size() + params.size() + routes.size(); }
+};
+
 // ---- operations -----------------------------------------------------------------------------------------------------
 //
-// Each returns the organisation after the edit, or why it was refused (unchanged input). `actors` is the sequence's
-// actor ids in sequence order, where an operation needs to know which tracks exist and where an unlisted one sits.
+// Each returns the organisation after the edit, or why it was refused (unchanged input). `actors` is the tracks that
+// exist (`TrackIds`), where an operation needs to know which tracks exist and where an unlisted one sits.
 
 // A new, empty group named `name` with id `id` (the caller mints it: `newGroupId`), inserted into `slot`. Then every
 // member of `take` is moved into it, in the order given: "group the selected tracks".
-[[nodiscard]] Result<TimelineGroups> createGroup(const TimelineGroups& in, std::span<const std::string> actors,
+[[nodiscard]] Result<TimelineGroups> createGroup(const TimelineGroups& in, const TrackIds& actors,
                                                  const std::string& id, const std::string& name, GroupSlot slot,
                                                  std::span<const GroupMember> take = {});
 [[nodiscard]] Result<TimelineGroups> renameGroup(const TimelineGroups& in, const std::string& id, const std::string& name);
@@ -132,12 +169,13 @@ struct TimelineGroups {
 // Moves members (tracks or groups) to `slot`, keeping their relative order. `slot.index` is a position in the
 // destination as it is BEFORE the move (what a drop indicator points at). A group cannot go inside itself. A track
 // that was not listed (an unlisted actor) is listed by the move. Moving a member to where it already is is a no-op.
-[[nodiscard]] Result<TimelineGroups> moveMembers(const TimelineGroups& in, std::span<const std::string> actors,
+[[nodiscard]] Result<TimelineGroups> moveMembers(const TimelineGroups& in, const TrackIds& actors,
                                                  std::span<const GroupMember> members, GroupSlot slot);
 
 // `in` with every existing actor it does not list appended to the top level, in sequence order: the rows look the
 // same. `createGroup` and `moveMembers` do this themselves when a top-level slot points past the listed members.
-[[nodiscard]] TimelineGroups listUnlisted(const TimelineGroups& in, std::span<const std::string> actors);
+// Parameter tracks and routes are not listed by it: unlisted, they stay in their sections.
+[[nodiscard]] TimelineGroups listUnlisted(const TimelineGroups& in, const TrackIds& actors);
 
 // A fresh 8-hex-digit id not used by any group of `in`, from `seed` (any number; a caller passes something that
 // changes, such as a clock).
@@ -175,7 +213,9 @@ enum class Arranger : std::uint8_t { Owner, Agent };
 // ---- the tree as drawn ----------------------------------------------------------------------------------------------
 
 struct GroupRow {
-    enum class Kind : std::uint8_t { Group, Actor };
+    // ADR-3050: Param and Route rows are parameter tracks and routes; a Section row is the fixed "Parameters" or
+    // "Routes" header the ungrouped ones sit under (its id `kSectionParams` / `kSectionRoutes`).
+    enum class Kind : std::uint8_t { Group, Actor, Param, Route, Section };
     Kind kind = Kind::Actor;
     std::string id;              // group id, or actor id
     int actorIndex = -1;         // index into the sequence's actors (Actor rows)
@@ -189,19 +229,27 @@ struct GroupRow {
     std::optional<std::uint32_t> accent;
     int accentDepth = 0;
     bool locked = false; // a locked group, or a row inside one
+    int item = -1;       // ADR-3050: Param and Route rows: the index into `TrackIds::params` / `routes`
+    // The row's place in one list of every track: actors, then parameter tracks, then routes (-1 for a group or section).
+    [[nodiscard]] int trackSlot(const TrackIds& tracks) const;
+    [[nodiscard]] bool isTrack() const { return kind == Kind::Actor || kind == Kind::Param || kind == Kind::Route; }
     friend bool operator==(const GroupRow&, const GroupRow&) = default;
 };
 
-// The rows of the tree, top to bottom: groups and the actors that exist, in tree order, the children of a collapsed
-// group left out; unlisted actors after the listed top-level members, in sequence order; listed actors that do not
-// exist and members of unknown kinds skipped.
-[[nodiscard]] std::vector<GroupRow> groupRows(const TimelineGroups& groups, std::span<const std::string> actors,
-                                              std::span<const std::string> collapsed);
+// The rows of the tree, top to bottom: groups and the tracks that exist, in tree order, the children of a collapsed
+// group left out; unlisted actors after the listed top-level members, in sequence order; then (ADR-3050) a "Parameters"
+// section holding the unlisted parameter tracks and a "Routes" section holding the unlisted routes, each only when it
+// has any, folded unless `open` names it; listed tracks that do not exist and members of unknown kinds skipped.
+[[nodiscard]] std::vector<GroupRow> groupRows(const TimelineGroups& groups, const TrackIds& actors,
+                                              std::span<const std::string> collapsed,
+                                              std::span<const std::string> open = {});
 // Fills each row's `accent`, `accentDepth` and `locked` from the groups above it. `groupRows` calls it; so does anything
 // else that builds rows (a filtered view).
 void styleRows(const TimelineGroups& groups, std::span<GroupRow> rows);
 // True when the actor sits in a locked group, at any depth.
 [[nodiscard]] bool actorLocked(const TimelineGroups& groups, const std::string& actorId);
+// True when the member (any kind) sits in a locked group, at any depth.
+[[nodiscard]] bool memberLocked(const TimelineGroups& groups, const GroupMember& member);
 // True when the group is locked or sits in a locked group.
 [[nodiscard]] bool groupLocked(const TimelineGroups& groups, const std::string& groupId);
 

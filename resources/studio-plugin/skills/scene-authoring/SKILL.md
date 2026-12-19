@@ -53,7 +53,15 @@ a `document.patch` of `timelineGroups`: `timeline.list_groups` (ids, members, `f
 or clip name, or what is active at a moment), and `timeline.organise` for many tracks at once (`auto: true` groups
 tracks named alike; a group's `match` takes the tracks a search finds).
 
-- After adding or removing tracks, keys or routes, organise: put new tracks in clearly named groups (a section, a
+Parameter animation tracks and modulation routes are rows of their own and are grouped the same way, by key: a parameter
+track is its target, with `#component` when it keys one (`clouds/glow/29/intensity#0`), a route `source>target`
+(`stem.kick.onset>clouds/swell`, a repeat numbered `~2`). Pass them as `params` and `routes` beside `tracks`;
+`timeline.find_tracks` returns each one with its `kind` and key. Those in no group sit in the panel's folded "Parameters"
+and "Routes" sections; `timeline.list_groups` counts them (`ungroupedParams`, `ungroupedRoutes`). `timeline.organise`
+with `auto: true` puts them under folded "Parameters" and "Routes" groups, by the part of the scene ("Camera", "Clouds",
+"Node motion" > "Walk A") and by source ("Kick", "Bass").
+
+- After adding or removing tracks, keys or routes, organise: put new tracks, parameter tracks and routes in clearly named groups (a section, a
   character, an effect family: "Dancers", "Chorus lights"), nest where it helps, fold the groups you are not working on,
   and remove groups you left empty. Check `ungrouped` before you finish.
 - Give top-level groups different colours (`color` on `timeline.create_group` or a plan group, or

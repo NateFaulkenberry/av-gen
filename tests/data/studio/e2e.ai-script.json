@@ -394,6 +394,44 @@
           "text": "Done, slowly."
         }
       ]
+    },
+    {
+      "contains": "Swell the exposure with the bass",
+      "turns": [
+        {
+          "text": "Keying the exposure and routing the bass to it.",
+          "toolCalls": [
+            {
+              "id": "tp1",
+              "name": "sequencer.add_keyframe",
+              "arguments": {
+                "target": "camera/exposure/compensation",
+                "time": 0.0
+              }
+            },
+            {
+              "id": "tp2",
+              "name": "sequencer.add_keyframe",
+              "arguments": {
+                "target": "camera/exposure/compensation",
+                "time": 2.0
+              }
+            },
+            {
+              "id": "tp3",
+              "name": "modulation.create",
+              "arguments": {
+                "source": "response.bass",
+                "target": "camera/exposure/compensation",
+                "amount": 0.5
+              }
+            }
+          ]
+        },
+        {
+          "text": "The exposure swells with the bass."
+        }
+      ]
     }
   ]
 }

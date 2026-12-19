@@ -36,6 +36,27 @@ struct ActivitySpan {
     friend bool operator==(const ActivitySpan&, const ActivitySpan&) = default;
 };
 
+// ADR-3050: what the timeline needs of a modulation route: the seq layer does not see the modulator.
+struct RouteInfo {
+    std::string source;
+    std::string target;
+    int component = -1;
+    float amount = 1.0f;
+    bool enabled = true;
+    friend bool operator==(const RouteInfo&, const RouteInfo&) = default;
+};
+
+// ADR-3050: the parameter tracks and routes that are rows of their own, as the lanes and the search read them: which of
+// the timeline's tracks (`paramAt`, indices into the parameters passed beside it; the tracks a sequence bakes for its
+// actors are not rows, their actors are), each one's key, and the authored routes with theirs. Views: the caller owns
+// the lists (`app::TimelineItems`).
+struct TimelineItemsView {
+    std::span<const std::size_t> paramAt;
+    std::span<const std::string> paramKeys;
+    std::span<const RouteInfo> routes;
+    std::span<const std::string> routeKeys;
+};
+
 // The spans in which an actor is active, in no particular order and possibly overlapping. `endOfPiece` closes the
 // last clip cue.
 [[nodiscard]] std::vector<ActivitySpan> actorActivity(const seq::Actor& actor, double endOfPiece);
@@ -82,9 +103,11 @@ public:
         friend bool operator==(const Key&, const Key&) = default;
     };
 
-    // Rebuilds every lane when the key changed (or nothing was built yet); says whether it did.
+    // Rebuilds every lane when the key changed (or nothing was built yet); says whether it did. With `items`
+    // (ADR-3050) the parameter tracks and routes it names are tracks of their own: a group counts those it lists, and
+    // the sections `kSectionParams` and `kSectionRoutes` get lanes over the ones no group lists.
     bool refresh(const Key& key, std::span<const seq::Actor> actors, const seq::TimelineGroups& groups,
-                 std::span<const params::Track> parameters = {});
+                 std::span<const params::Track> parameters = {}, const TimelineItemsView* items = nullptr);
     void invalidate() { valid_ = false; }
     [[nodiscard]] bool current(const Key& key) const { return valid_ && key == key_; }
 

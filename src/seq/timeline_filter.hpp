@@ -14,11 +14,16 @@
 // every group open: the folded set is left as it was, so clearing the filter puts the rows back exactly.
 //
 // Search state is view state: it is never saved in the project.
+//
+// ADR-3050: parameter tracks and routes are indexed too, after the actors: a parameter track by its key, its target and
+// the node it animates, a route by its key, source and target, each with the names of the groups above it. A
+// parameter track is active where its value moves, a route wherever it is enabled; neither has clips.
 
 #include "params/timeline.hpp"
 #include "seq/sequence.hpp"
 #include "seq/timeline_activity.hpp"
 #include "seq/timeline_groups.hpp"
+#include "seq/timeline_items.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -43,7 +48,7 @@ struct FilterContext {
     double playhead = 0.0;
     double rangeFrom = 0.0;
     double rangeTo = 0.0;
-    std::span<const std::string> selected; // actor ids
+    std::span<const std::string> selected; // track ids (actor ids, parameter track and route keys)
 };
 
 class TrackIndex {
@@ -69,15 +74,17 @@ public:
         std::string words;                   // every name above, lower case, one per line
     };
 
-    // Rebuilds when the key changed; says whether it did.
+    // Rebuilds when the key changed; says whether it did. With `items` (ADR-3050) the parameter tracks and routes it
+    // names follow the actors, in its order, so the entries line up with `TrackIds`.
     bool refresh(const Key& key, std::span<const Actor> actors, const TimelineGroups& groups,
-                 std::span<const params::Track> parameters = {});
+                 std::span<const params::Track> parameters = {}, const TimelineItemsView* items = nullptr);
     [[nodiscard]] bool current(const Key& key) const { return valid_ && key == key_; }
     void invalidate() { valid_ = false; }
     [[nodiscard]] std::uint64_t builds() const { return builds_; }
     [[nodiscard]] const std::vector<Entry>& entries() const { return entries_; }
 
-    // Which actors (by index) the filter keeps. An empty filter keeps them all.
+    // Which tracks the filter keeps, by `GroupRow::trackSlot` (actors, then parameter tracks, then routes, when the
+    // index holds them). An empty filter keeps them all.
     [[nodiscard]] std::vector<char> match(const TrackFilter& filter, const FilterContext& context) const;
 
 private:
@@ -87,9 +94,10 @@ private:
     std::vector<Entry> entries_;
 };
 
-// The rows a filter leaves: kept tracks and every group above one, all open, in tree order. A group's `trackCount` is
-// how many kept tracks are below it. `keep` is by actor index (as `TrackIndex::match` gives it).
-[[nodiscard]] std::vector<GroupRow> filteredGroupRows(const TimelineGroups& groups, std::span<const std::string> actors,
+// The rows a filter leaves: kept tracks and every group or section above one, all open, in tree order. A group's
+// `trackCount` is how many kept tracks are below it. `keep` is by `GroupRow::trackSlot` (as `TrackIndex::match` gives
+// it).
+[[nodiscard]] std::vector<GroupRow> filteredGroupRows(const TimelineGroups& groups, const TrackIds& tracks,
                                                       std::span<const char> keep);
 
 } // namespace avgen::seq

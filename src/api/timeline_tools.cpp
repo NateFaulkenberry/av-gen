@@ -1,7 +1,8 @@
 // ADR-2971: the timeline domain -- `timeline.*` tools over the project's `timelineGroups` block (ADR-2900) and the
 // folded-group overview (ADR-2970). They do what the Sequence panel's group menu does, one call per edit: list the
 // groups, make one from tracks, move tracks and groups in, out and between them, rename, fold, delete one (its tracks
-// stay), read a group's activity, and organise many tracks at once (ADR-2973).
+// stay), read a group's activity, and organise many tracks at once (ADR-2973). ADR-3050/3051: parameter animation tracks
+// and modulation routes are tracks too, named by key (`params`, `routes`), and the organising pass places them.
 //
 // Every edit is the block computed by the pure operations in `seq/timeline_groups.hpp`, stamped with who arranged it and
 // checked against the owner's arrangement (ADR-2972) before it is installed. A Claude role never changes a group the
@@ -14,6 +15,7 @@
 #include "api/session.hpp"
 #include "api/version.hpp"
 #include "app/engine.hpp"
+#include "app/timeline_items.hpp"
 #include "seq/timeline_activity.hpp"
 #include "seq/timeline_filter.hpp"
 #include "seq/timeline_groups.hpp"
@@ -25,6 +27,7 @@
 #include <algorithm>
 #include <chrono>
 #include <limits>
+#include <unordered_map>
 
 namespace avgen::api {
 
@@ -153,16 +156,31 @@ std::optional<ai::ToolResult> pickParent(const seq::TimelineGroups& g, const jso
     return std::nullopt;
 }
 
-// The members `tracks` and `groups` name, tracks first. Refused for a track that does not exist or an unknown group.
-std::optional<ai::ToolResult> pickMembers(const seq::TimelineGroups& g, const std::vector<std::string>& actors,
-                                          const json& args, std::vector<seq::GroupMember>& out) {
-    for (const json& t : args.value("tracks", json::array())) {
-        const std::string id = t.get<std::string>();
-        if (std::find(actors.begin(), actors.end(), id) == actors.end()) {
-            return ai::ToolResult::failure(ai::ToolErrorCode::NotFound, fmt::format("there is no track '{}'", id),
-                                           "timeline.list_groups lists every track by id", json{{"field", "tracks"}});
+// The members `tracks`, `params`, `routes` and `groups` name, in that order. Refused for a track that does not exist or
+// an unknown group.
+std::optional<ai::ToolResult> pickMembers(const seq::TimelineGroups& g, const seq::TrackIds& tracks, const json& args,
+                                          std::vector<seq::GroupMember>& out) {
+    const auto pick = [&](const char* field, seq::GroupMember (*make)(std::string),
+                          const char* what) -> std::optional<ai::ToolResult> {
+        for (const json& t : args.value(field, json::array())) {
+            const seq::GroupMember m = make(t.get<std::string>());
+            if (!tracks.exists(m) && !g.slotOf(m)) {
+                return ai::ToolResult::failure(ai::ToolErrorCode::NotFound, fmt::format("there is no {} '{}'", what, m.id),
+                                               "timeline.find_tracks finds tracks, parameter tracks and routes by name",
+                                               json{{"field", field}});
+            }
+            out.push_back(m);
         }
-        out.push_back(seq::GroupMember::actor(id));
+        return std::nullopt;
+    };
+    if (auto bad = pick("tracks", &seq::GroupMember::actor, "track")) {
+        return bad;
+    }
+    if (auto bad = pick("params", &seq::GroupMember::param, "parameter track")) {
+        return bad;
+    }
+    if (auto bad = pick("routes", &seq::GroupMember::route, "route")) {
+        return bad;
     }
     for (const json& r : args.value("groups", json::array())) {
         const std::string ref = r.get<std::string>();
@@ -189,38 +207,50 @@ std::size_t slotIndex(const seq::TimelineGroups& g, const std::string& parent, c
 
 // ADR-3001: the tracks a search keeps, as the Sequence panel's Find does (text words, active at a moment, a named clip
 // in a range).
-std::vector<std::string> findTracks(const app::Engine& engine, const seq::TrackFilter& filter, double at, double from,
-                                    double to, seq::TrackIndex* out = nullptr) {
+// ADR-3050: what was found, as group members (an actor, a parameter track or a route), in index order.
+std::vector<seq::GroupMember> findTracks(app::Engine& engine, const seq::TrackFilter& filter, double at, double from,
+                                         double to, seq::TrackIndex* out = nullptr) {
     const auto& actors = engine.sequence().actors;
+    const app::TimelineItems items = app::timelineItems(engine);
     seq::TrackIndex local;
     seq::TrackIndex& index = out != nullptr ? *out : local;
+    const seq::TimelineItemsView view = items.view();
     (void)index.refresh(seq::TrackIndex::Key{0, 0, 0, actors.size(), {}, {}, engine.sequence().duration()}, actors,
-                        engine.timelineGroups(), engine.timeline().tracks());
+                        engine.timelineGroups(), engine.timeline().tracks(), &view);
     const std::vector<char> keep = index.match(filter, seq::FilterContext{at, from, to, {}});
-    std::vector<std::string> ids;
+    std::vector<seq::GroupMember> found;
+    const std::size_t nActors = actors.size();
+    const std::size_t nParams = items.paramKeys.size();
     for (std::size_t i = 0; i < keep.size(); ++i) {
-        if (keep[i] != 0) {
-            ids.push_back(actors[i].id);
+        if (keep[i] == 0) {
+            continue;
         }
+        const std::string& id = index.entries()[i].id;
+        found.push_back(i < nActors             ? seq::GroupMember::actor(id)
+                        : i < nActors + nParams ? seq::GroupMember::param(id)
+                                                : seq::GroupMember::route(id));
     }
-    return ids;
+    return found;
 }
 
 json memberJson(const seq::GroupMember& m) { return json{{m.kind, m.id}}; }
 
-json groupsJson(const app::Engine& engine) {
+json groupsJson(app::Engine& engine) {
     const seq::TimelineGroups& g = engine.timelineGroups();
     const std::vector<std::string> actors = actorIds(engine);
+    const app::TimelineItems items = app::timelineItems(engine);
+    const seq::TrackIds tracks = items.ids(actors);
     const auto& collapsed = engine.timelineCollapsed();
     json groups = json::array();
-    for (const seq::GroupRow& row : seq::groupRows(g, actors, {})) {
+    const std::vector<seq::GroupRow> rows = seq::groupRows(g, tracks, {});
+    for (const seq::GroupRow& row : rows) {
         if (row.kind != seq::GroupRow::Kind::Group) {
             continue;
         }
         const seq::TrackGroup& group = *g.find(row.id);
         json members = json::array();
         for (const seq::GroupMember& m : group.children) {
-            if (!m.isActor() || std::find(actors.begin(), actors.end(), m.id) != actors.end()) {
+            if (!m.isTrack() || tracks.exists(m)) {
                 members.push_back(memberJson(m));
             }
         }
@@ -242,8 +272,15 @@ json groupsJson(const app::Engine& engine) {
     }
     json top = json::array();
     json ungrouped = json::array();
-    for (const seq::GroupRow& row : seq::groupRows(g, actors, {})) {
+    std::size_t ungroupedParams = 0;
+    std::size_t ungroupedRoutes = 0;
+    for (const seq::GroupRow& row : rows) {
         if (row.depth != 0) {
+            continue;
+        }
+        if (row.kind == seq::GroupRow::Kind::Section) {
+            // ADR-3050: the parameter tracks and routes in no group, counted (Neon Dreams has hundreds).
+            (row.id == seq::kSectionParams ? ungroupedParams : ungroupedRoutes) = row.trackCount;
             continue;
         }
         top.push_back(memberJson(row.kind == seq::GroupRow::Kind::Group ? seq::GroupMember::group(row.id)
@@ -256,6 +293,10 @@ json groupsJson(const app::Engine& engine) {
                 {"top", std::move(top)},
                 {"ungrouped", std::move(ungrouped)},
                 {"tracks", actors.size()},
+                {"params", items.paramKeys.size()},
+                {"routes", items.routeKeys.size()},
+                {"ungroupedParams", ungroupedParams},
+                {"ungroupedRoutes", ungroupedRoutes},
                 {"revision", engine.timelineGroupsRevision()}};
 }
 
@@ -275,7 +316,7 @@ std::optional<ai::ToolResult> commit(ai::ToolContext& ctx, const seq::TimelineGr
     return std::nullopt;
 }
 
-ai::ToolResult edited(const app::Engine& engine, std::string summary, json extra = json::object()) {
+ai::ToolResult edited(app::Engine& engine, std::string summary, json extra = json::object()) {
     json out = groupsJson(engine);
     for (auto it = extra.begin(); it != extra.end(); ++it) {
         out[it.key()] = it.value();
@@ -293,12 +334,23 @@ json listOutput() {
                            {"top", anything("The top level's members, in order")},
                            {"ungrouped", anything("Track ids in no group")},
                            {"tracks", anything("How many tracks there are")},
+                           {"params", anything("How many parameter animation tracks there are")},
+                           {"routes", anything("How many modulation routes there are")},
+                           {"ungroupedParams", anything("Parameter tracks in no group (find them with timeline.find_tracks)")},
+                           {"ungroupedRoutes", anything("Routes in no group")},
                            {"revision", anything("Moves whenever the groups change")}},
                           {"groups", "top", "ungrouped", "tracks", "revision"}, true);
 }
 
+constexpr const char* kParamKey = "A parameter track's key: its target, with #component when it keys one "
+                                 "(nodes/walker_3/position, clouds/glow/29/intensity#0), as timeline.find_tracks gives it";
+constexpr const char* kRouteKey = "A route's key: source>target, with #component when it drives one and ~n for the n-th "
+                                 "route with the same key (stem.kick.onset>clouds/swell), as timeline.find_tracks gives it";
+
 json membersInput(std::string tracksWhat) {
     return json{{"tracks", schema::array(schema::string("A track id (a sequence actor)"), std::move(tracksWhat))},
+                {"params", schema::array(schema::string(kParamKey), "Parameter animation tracks, after the tracks")},
+                {"routes", schema::array(schema::string(kRouteKey), "Modulation routes, after the parameter tracks")},
                 {"groups", schema::array(schema::string("A group id, or a name only one group has"), "Groups to move, after the tracks")}};
 }
 
@@ -340,7 +392,9 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
     add(registry, "timeline.list_groups", "List the timeline's groups",
         "How the timeline's tracks are organised: every group in tree order with its id, name, parent, members, track "
         "count, whether it is folded and who arranged it (owner or agent), the top level's members, and the tracks in no "
-        "group. A track is a sequence actor, named by its id.",
+        "group. A track is a sequence actor, named by its id. Parameter animation tracks and modulation routes are "
+        "tracks too, named by key in a group's members ({\"param\": key}, {\"route\": key}); those in no group are "
+        "counted, not listed.",
         schema::object(json::object()), readAnn(), listOutput(),
         [](const json&, ai::ToolContext& ctx) -> ai::ToolResult {
             json out = groupsJson(ctx.engine());
@@ -352,7 +406,9 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
         "The tracks a search finds, as the Sequence panel's Find does: every word of `text` (case ignored) in the "
         "track's id, its node, the names of the groups above it or its clip names; optionally only those active at "
         "`activeAt` seconds (clips, path, keys, or their node's parameter animation), or with a named clip between "
-        "`clipsFrom` and `clipsTo`. Each with the groups it is in and its clip names.",
+        "`clipsFrom` and `clipsTo`. Each with the groups it is in and its clip names. Parameter animation tracks (kind "
+        "param, found by target) and modulation routes (kind route, found by source and target) are found too; their "
+        "`track` is the key the other timeline tools take in `params` and `routes`.",
         schema::object({{"text", schema::string("Words to find; absent or empty: every track")},
                         {"activeAt", schema::number("Only tracks active at this second", 0)},
                         {"clipsFrom", schema::number("With clipsTo: only tracks with a named clip in this range", 0)},
@@ -360,10 +416,11 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
                         {"limit", schema::integer("The most tracks to list (default 200)", 1, 5000)}}),
         readAnn(),
         schema::object({{"count", anything("How many tracks match")},
-                        {"tracks", anything("[{track, node, groups, clips}], up to limit, in sequence order")}},
+                        {"tracks", anything("[{track, kind, node, groups, clips}], up to limit: actors in sequence order, "
+                                            "then parameter tracks, then routes")}},
                        {"count", "tracks"}, true),
         [](const json& args, ai::ToolContext& ctx) -> ai::ToolResult {
-            const app::Engine& engine = ctx.engine();
+            app::Engine& engine = ctx.engine();
             seq::TrackFilter filter;
             filter.text = args.value("text", std::string{});
             double at = 0.0;
@@ -382,19 +439,22 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
                 to = args.at("clipsTo").get<double>();
             }
             seq::TrackIndex index;
-            const std::vector<std::string> ids = findTracks(engine, filter, at, from, to, &index);
+            const std::vector<seq::GroupMember> found = findTracks(engine, filter, at, from, to, &index);
             const std::size_t limit = static_cast<std::size_t>(args.value("limit", 200));
             json tracks = json::array();
+            std::unordered_map<std::string, const seq::TrackIndex::Entry*> byId;
             for (const seq::TrackIndex::Entry& e : index.entries()) {
+                byId.emplace(e.id, &e);
+            }
+            for (const seq::GroupMember& m : found) {
                 if (tracks.size() >= limit) {
                     break;
                 }
-                if (std::find(ids.begin(), ids.end(), e.id) != ids.end()) {
-                    tracks.push_back(json{{"track", e.id}, {"node", e.node}, {"groups", e.groups}, {"clips", e.clips}});
-                }
+                const seq::TrackIndex::Entry& e = *byId.at(m.id);
+                tracks.push_back(json{{"track", e.id}, {"kind", m.kind}, {"node", e.node}, {"groups", e.groups}, {"clips", e.clips}});
             }
-            return ai::ToolResult::ok(json{{"count", ids.size()}, {"tracks", std::move(tracks)}},
-                                      fmt::format("{} track(s) found", ids.size()));
+            return ai::ToolResult::ok(json{{"count", found.size()}, {"tracks", std::move(tracks)}},
+                                      fmt::format("{} track(s) found", found.size()));
         });
 
     add(registry, "timeline.group_activity", "Read where a group is active",
@@ -418,8 +478,10 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
             const auto& piece = engine.sequence();
             const double duration = std::max({piece.duration(), engine.durationSeconds(), 1.0});
             seq::GroupActivity activity;
+            const app::TimelineItems items = app::timelineItems(engine);
+            const seq::TimelineItemsView view = items.view();
             (void)activity.refresh(seq::GroupActivity::Key{0, 0, 0, piece.actors.size(), {}, {}, duration, piece.duration()},
-                                   piece.actors, g, engine.timeline().tracks());
+                                   piece.actors, g, engine.timeline().tracks(), &view);
             const seq::ActivityLane* lane = activity.lane(*id);
             json spans = json::array();
             if (lane != nullptr && lane->bins() > 0) {
@@ -463,7 +525,9 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
             [](const json& args, ai::ToolContext& ctx) -> ai::ToolResult {
                 app::Engine& engine = ctx.engine();
                 const seq::TimelineGroups before = engine.timelineGroups();
-                const std::vector<std::string> actors = actorIds(engine);
+                const std::vector<std::string> actorList = actorIds(engine);
+                const app::TimelineItems items = app::timelineItems(engine);
+                const seq::TrackIds actors = items.ids(actorList);
                 const std::string name = args.at("name").get<std::string>();
                 if (name.empty()) {
                     return invalid("a group needs a name", "name it for what its tracks are", "name");
@@ -514,13 +578,16 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
             [](const json& args, ai::ToolContext& ctx) -> ai::ToolResult {
                 app::Engine& engine = ctx.engine();
                 const seq::TimelineGroups before = engine.timelineGroups();
-                const std::vector<std::string> actors = actorIds(engine);
+                const std::vector<std::string> actorList = actorIds(engine);
+                const app::TimelineItems items = app::timelineItems(engine);
+                const seq::TrackIds actors = items.ids(actorList);
                 std::vector<seq::GroupMember> members;
                 if (auto bad = pickMembers(before, actors, args, members)) {
                     return *bad;
                 }
                 if (members.empty()) {
-                    return invalid("name at least one track or group to move", "pass tracks, groups or both", "tracks");
+                    return invalid("name at least one track or group to move", "pass tracks, params, routes or groups",
+                                   "tracks");
                 }
                 std::string to;
                 if (auto bad = pickParent(before, args, "to", to)) {
@@ -663,7 +730,10 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
         const json group = schema::object(
             {{"name", schema::string("The group's name: what its tracks are")},
              {"tracks", schema::array(schema::string("A track id"), "Tracks to put in it, in order")},
-             {"match", schema::string("Words a track search finds (as timeline.find_tracks): those tracks go in too")},
+             {"params", schema::array(schema::string(kParamKey), "Parameter tracks to put in it, after the tracks")},
+             {"routes", schema::array(schema::string(kRouteKey), "Routes to put in it, after the parameter tracks")},
+             {"match", schema::string("Words a track search finds (as timeline.find_tracks): those tracks, parameter "
+                                      "tracks and routes go in too")},
              {"parent", schema::string("The name of the group to make it in; made at the top level when there is none")},
              {"folded", schema::boolean("Fold it (true) or unfold it (false) afterwards; absent: as it is")},
              {"color", schema::string(std::string(kColourHelp) + "; for a group the plan makes. Absent: a new top-level "
@@ -674,12 +744,16 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
             "Put tracks into clearly named groups in one step: an entry of its own in the undo history, \"Organised the "
             "timeline\". Pass `groups` for your own plan (a group with an existing name takes the tracks), or `auto` "
             "for the default rules: tracks named alike (alien_pop_0013, alien_pop_0014) go in a group named for them "
-            "(\"Alien pop\"), groups sharing a first word nest under it, a lone track stays where it is. Empty groups an "
-            "agent made are removed. A track in a group the owner arranged is never moved; a track the plan cannot place "
-            "is listed in `skipped`.",
+            "(\"Alien pop\"), groups sharing a first word nest under it, a lone track stays where it is. Parameter "
+            "tracks go in a folded \"Parameters\" group, inside it by the part of the scene they animate (\"Camera\", "
+            "\"Clouds\", \"Node motion\" > \"Walk A\"); routes go in a folded \"Routes\" group, inside it by source "
+            "(\"Kick\", \"Bass\"). Empty groups an agent made are removed. A track in a group the owner arranged is never "
+            "moved; a track the plan cannot place is listed in `skipped`.",
             schema::object({{"groups", schema::array(group, "The plan")},
                             {"auto", schema::boolean("Use the default rules")},
-                            {"tracks", schema::array(schema::string("A track id"), "With auto: the tracks to place; absent: every track in no group")},
+                            {"tracks", schema::array(schema::string("A track id"), "With auto: the tracks to place; absent (and no params or routes given): every track in no group")},
+                            {"params", schema::array(schema::string(kParamKey), "With auto: the parameter tracks to place; absent (and no tracks or routes given): every one in no group")},
+                            {"routes", schema::array(schema::string(kRouteKey), "With auto: the routes to place; absent (and no tracks or params given): every one in no group")},
                             {"removeEmpty", schema::boolean("Remove empty groups an agent made (default true)")}}),
             editAnn(),
             schema::object({{"made", anything("Ids of groups made")},
@@ -691,19 +765,30 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
             [](const json& args, ai::ToolContext& ctx) -> ai::ToolResult {
                 app::Engine& engine = ctx.engine();
                 const seq::TimelineGroups before = engine.timelineGroups();
-                const std::vector<std::string> actors = actorIds(engine);
+                const std::vector<std::string> actorList = actorIds(engine);
+                const app::TimelineItems items = app::timelineItems(engine);
+                const seq::TrackIds actors = items.ids(actorList);
                 seq::OrganisePlan plan;
                 const bool useDefaults = args.value("auto", false) || !args.contains("groups");
                 if (useDefaults) {
-                    std::vector<std::string> fresh;
-                    if (args.contains("tracks")) {
-                        for (const json& t : args.at("tracks")) {
-                            fresh.push_back(t.get<std::string>());
+                    // Each kind named is placed; with none named, every one of every kind in no group.
+                    const bool named = args.contains("tracks") || args.contains("params") || args.contains("routes");
+                    const auto list = [&](const char* field, const std::vector<std::string>& all) {
+                        std::vector<std::string> out;
+                        if (!named) {
+                            return all;
                         }
-                    } else {
-                        fresh = actors;
+                        for (const json& t : args.value(field, json::array())) {
+                            out.push_back(t.get<std::string>());
+                        }
+                        return out;
+                    };
+                    plan = seq::defaultOrganisePlan(before, actorList, list("tracks", actorList));
+                    seq::OrganisePlan items2 = seq::defaultItemPlan(before, actors, list("params", items.paramKeys),
+                                                                    list("routes", items.routeKeys));
+                    for (seq::OrganiseGroup& og : items2.groups) {
+                        plan.groups.push_back(std::move(og));
                     }
-                    plan = seq::defaultOrganisePlan(before, actors, fresh);
                 } else {
                     for (const json& gj : args.at("groups")) {
                         seq::OrganiseGroup want;
@@ -711,13 +796,23 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
                         for (const json& t : gj.value("tracks", json::array())) {
                             want.tracks.push_back(t.get<std::string>());
                         }
+                        for (const json& t : gj.value("params", json::array())) {
+                            want.params.push_back(t.get<std::string>());
+                        }
+                        for (const json& t : gj.value("routes", json::array())) {
+                            want.routes.push_back(t.get<std::string>());
+                        }
                         if (const std::string match = gj.value("match", std::string{}); !match.empty()) {
-                            // ADR-3001: the tracks a search for these words finds, after any named ones.
+                            // ADR-3001: the tracks a search for these words finds, after any named ones; ADR-3050:
+                            // parameter tracks and routes too.
                             seq::TrackFilter f;
                             f.text = match;
-                            for (std::string& id : findTracks(engine, f, 0.0, 0.0, 0.0)) {
-                                if (std::find(want.tracks.begin(), want.tracks.end(), id) == want.tracks.end()) {
-                                    want.tracks.push_back(std::move(id));
+                            for (seq::GroupMember& m : findTracks(engine, f, 0.0, 0.0, 0.0)) {
+                                std::vector<std::string>& into = m.isParam()   ? want.params
+                                                                 : m.isRoute() ? want.routes
+                                                                               : want.tracks;
+                                if (std::find(into.begin(), into.end(), m.id) == into.end()) {
+                                    into.push_back(std::move(m.id));
                                 }
                             }
                         }

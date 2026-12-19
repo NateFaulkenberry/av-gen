@@ -27,12 +27,13 @@ public:
         std::string firstActor;
         std::string lastActor;
         std::uint64_t filter = 0; // ADR-3000: the panel's count of changes to what its filter keeps
-        std::uint64_t view = 0;   // ADR-3012: `Engine::timelineViewRevision` (the flat view)
+        std::uint64_t view = 0;   // ADR-3012: `Engine::timelineViewRevision` (the flat view, the open sections)
+        std::uint64_t items = 0;  // ADR-3050: the panel's count of changes to the parameter track and route keys
         friend bool operator==(const Key&, const Key&) = default;
     };
 
-    bool refresh(const Key& key, const seq::TimelineGroups& groups, std::span<const std::string> actors,
-                 std::span<const std::string> collapsed);
+    bool refresh(const Key& key, const seq::TimelineGroups& groups, const seq::TrackIds& tracks,
+                 std::span<const std::string> collapsed, std::span<const std::string> open = {});
     // ADR-3000: rows computed elsewhere (a filter's), cached under `key` like the tree's own.
     void assign(const Key& key, std::vector<seq::GroupRow> rows, std::size_t actors);
     void invalidate() { valid_ = false; }
@@ -56,6 +57,7 @@ private:
     std::vector<int> actorRow_; // by actor index
 };
 
+// The member a row stands for. A section row (ADR-3050) stands for no member: its kind is "section".
 [[nodiscard]] seq::GroupMember memberOf(const seq::GroupRow& row);
 
 // A group's colour (0xRRGGBB, the person's choice) as a draw list wants it: opaque, 0xAABBGGRR.
@@ -85,7 +87,8 @@ struct RowDrop {
 // be `rows.size()` for below the last row. On a track row the upper half is "before" and the lower "after". On a
 // group header the top quarter is "before", the middle "inside, at the end", and the bottom quarter "after" -- or
 // "inside, first" when the group is open and shows its children, since that is where the line is drawn.
-// Invalid: dropping a group inside itself or anything in it, and dropping rows on themselves.
+// Invalid: dropping a group inside itself or anything in it, dropping rows on themselves, and (ADR-3050) dropping on a
+// section header or among the rows of a section: a section is where ungrouped rows are shown, not a place to put one.
 [[nodiscard]] RowDrop rowDrop(std::span<const seq::GroupRow> rows, const seq::TimelineGroups& groups,
                               std::span<const seq::GroupMember> dragged, int row, float fraction);
 

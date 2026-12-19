@@ -2,10 +2,14 @@
 // coloured and locked), folds, a track height and the flat view plays frame for frame what the same project without
 // them plays, bakes the same timeline, and saves the same file but for its two keys of organisation. Neon Dreams, the
 // largest real cast, round-trips the same way when its generated scene is present.
+//
+// ADR-3050: the same holds with parameter animation tracks and modulation routes in the groups and in their sections.
 
 #include "app/engine.hpp"
 #include "core/time.hpp"
 #include "seq/sequence.hpp"
+#include "app/timeline_items.hpp"
+#include "seq/timeline_organise.hpp"
 #include "support/generated_input.hpp"
 #include "support/temp_dir.hpp"
 
@@ -74,7 +78,9 @@ std::vector<float> stateAt(app::Engine& engine, double seconds, std::uint64_t fr
     engine.seekSeconds(seconds);
     engine.update(time);
     std::vector<float> out;
-    for (const std::string& path : engine.sequenceTargets()) {
+    std::vector<std::string> paths = engine.sequenceTargets();
+    paths.insert(paths.end(), {"camera/fov", "nodes/orb2/scale", "nodes/orb4/scale"}); // the authored track and routes
+    for (const std::string& path : paths) {
         if (const params::IParameter* p = engine.params().find(path)) {
             for (std::size_t c = 0; c < p->componentCount(); ++c) {
                 out.push_back(p->finalComponent(c));
@@ -107,7 +113,21 @@ json withoutOrganisation(json doc) {
     return doc;
 }
 
-// Organisation the way the panel leaves it: Dancers (Blue, locked) holding Lead, the rest of the walkers in Walkers.
+// ADR-3050: an authored parameter track and two routes, which the organisation below groups and leaves in a section.
+void addItems(json& doc) {
+    json track{{"target", "camera/fov"},
+               {"keys", json::array({json{{"time", 0.0}, {"value", json::array({50.0})}},
+                                     json{{"time", 6.0}, {"value", json::array({30.0})}}})}};
+    if (!doc.contains("timeline") || !doc["timeline"].is_object()) {
+        doc["timeline"] = json{{"enabled", true}, {"tracks", json::array()}};
+    }
+    doc["timeline"]["tracks"].push_back(track);
+    doc["routes"] = json::array({json{{"source", "audio.bass"}, {"target", "nodes/orb2/scale"}, {"amount", 0.5}},
+                                 json{{"source", "audio.mid"}, {"target", "nodes/orb4/scale"}, {"amount", 0.25}}});
+}
+
+// Organisation the way the panel leaves it: Dancers (Blue, locked) holding Lead, the rest of the walkers in Walkers;
+// the camera's track and the bass route in Lead, the mid route left in its section, which is open.
 void organise(json& doc) {
     doc["timelineGroups"] = json{
         {"version", 1},
@@ -115,7 +135,10 @@ void organise(json& doc) {
         {"groups",
          json{{"d0000001", json{{"name", "Dancers"}, {"color", "#6f8fb5"}, {"locked", true},
                                 {"children", json::array({json{{"group", "d0000002"}}, json{{"actor", "dancer_2"}}})}}},
-              {"d0000002", json{{"name", "Lead"}, {"children", json::array({json{{"actor", "dancer_0"}}, json{{"actor", "dancer_1"}}})}}},
+              {"d0000002", json{{"name", "Lead"},
+                                {"children", json::array({json{{"actor", "dancer_0"}}, json{{"actor", "dancer_1"}},
+                                                          json{{"param", "camera/fov"}},
+                                                          json{{"route", "audio.bass>nodes/orb2/scale"}}})}}},
               {"w0000001", json{{"name", "Walkers"},
                                 {"color", "#7fa37a"},
                                 {"children", json::array({json{{"actor", "walker_3"}}, json{{"actor", "walker_4"}},
@@ -123,7 +146,8 @@ void organise(json& doc) {
     doc["editor"]["timeline"] = json{{"collapsed", json::array({"d0000002", "w0000001"})},
                                      {"density", "compact"},
                                      {"trackDensity", json{{"walker_4", "expanded"}}},
-                                     {"flat", true}};
+                                     {"flat", true},
+                                     {"open", json::array({"@routes"})}};
 }
 
 } // namespace
@@ -140,6 +164,8 @@ TEST_CASE("Grouping a timeline changes nothing that plays: the same bake and the
     }
     json doc = readJson(plain);
     CHECK_FALSE(doc.contains("timelineGroups"));
+    addItems(doc);
+    std::ofstream(plain) << doc.dump(1);
     organise(doc);
     std::ofstream(grouped) << doc.dump(1);
 
@@ -151,6 +177,12 @@ TEST_CASE("Grouping a timeline changes nothing that plays: the same bake and the
     REQUIRE(b.timelineGroups().find("d0000001")->locked);
     REQUIRE(b.timelineCollapsed().size() == 2);
     REQUIRE(b.timelineView().flat);
+    REQUIRE(b.timelineView().open == std::vector<std::string>{"@routes"});
+    // The rows the organisation names exist: the authored track and both routes are rows of their own.
+    const app::TimelineItems items = app::timelineItems(b);
+    CHECK(items.paramKeys == std::vector<std::string>{"camera/fov"});
+    CHECK(items.routeKeys == std::vector<std::string>{"audio.bass>nodes/orb2/scale", "audio.mid>nodes/orb4/scale"});
+    CHECK(a.modulator().routes().size() == b.modulator().routes().size());
 
     CHECK(a.sequence().toJson() == b.sequence().toJson());
     CHECK(a.timeline().toJson() == b.timeline().toJson());
@@ -179,6 +211,7 @@ TEST_CASE("Grouping a timeline changes nothing that plays: the same bake and the
     CHECK(g["timelineGroups"] == doc["timelineGroups"]);
     CHECK(g["editor"]["timeline"] == doc["editor"]["timeline"]);
     CHECK(withoutOrganisation(p) == withoutOrganisation(g));
+    CHECK(g["routes"].size() == 2);
     fs::remove_all(dir);
 }
 
@@ -211,14 +244,43 @@ TEST_CASE("Neon Dreams keeps its sequence and bake with groups, and saves them b
     }
     groups[root[0]["group"].get<std::string>()]["locked"] = true;
     doc["timelineGroups"] = json{{"version", 1}, {"root", root}, {"groups", groups}};
-    doc["editor"]["timeline"] = json{{"collapsed", json::array({root[0]["group"]})}, {"density", "expanded"}};
+    // ADR-3050: every parameter track and route too, by the organising pass's default rules.
+    const app::TimelineItems items = app::timelineItems(a);
+    REQUIRE(items.paramKeys.size() > 100);
+    REQUIRE(items.routeKeys.size() > 50);
+    std::vector<std::string> actorIds;
+    for (const auto& actor : a.sequence().actors) {
+        actorIds.push_back(actor.id);
+    }
+    const seq::TrackIds tracks = items.ids(actorIds);
+    const auto organised = seq::TimelineGroups::fromJson(doc["timelineGroups"]);
+    REQUIRE(organised.has_value());
+    const auto outcome = seq::applyOrganisePlan(
+        *organised, tracks, seq::defaultItemPlan(*organised, tracks, items.paramKeys, items.routeKeys), 1);
+    REQUIRE(outcome.has_value());
+    CHECK(outcome->skipped.empty());
+    CHECK(outcome->placed.size() == items.paramKeys.size() + items.routeKeys.size());
+    doc["timelineGroups"] = outcome->groups.toJson();
+    doc["editor"]["timeline"] = json{{"collapsed", json::array({root[0]["group"]})},
+                                     {"density", "expanded"},
+                                     {"open", json::array({"@params", "@routes"})}};
     std::ofstream(grouped) << doc.dump(1);
 
     app::Engine b(app::EngineMode::Offline);
     REQUIRE(b.loadProject(grouped).has_value());
-    REQUIRE(b.timelineGroups().groups.size() == idOf.size());
+    REQUIRE(b.timelineGroups().groups.size() == outcome->groups.groups.size());
     CHECK(a.sequence().toJson() == b.sequence().toJson());
     CHECK(a.timeline().toJson() == b.timeline().toJson());
+    // Every parameter track and route is listed, so no section is drawn, and each one exists.
+    std::vector<std::string> ids;
+    for (const auto& actor : b.sequence().actors) {
+        ids.push_back(actor.id);
+    }
+    const app::TimelineItems itemsB = app::timelineItems(b);
+    for (const seq::GroupRow& row : seq::groupRows(b.timelineGroups(), itemsB.ids(ids), {}, b.timelineView().open)) {
+        CHECK(row.kind != seq::GroupRow::Kind::Section);
+    }
+    CHECK(itemsB == items);
 
     const fs::path again = dir / "nd-groups-again.json";
     REQUIRE(b.saveProject(again).has_value());
