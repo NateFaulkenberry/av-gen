@@ -45,11 +45,22 @@ struct ViewportPolicy {
     bool drawUi = true;
 };
 
-[[nodiscard]] constexpr ViewportPolicy viewportPolicyFor(RenderActivity activity, bool suspendSetting) {
+// ADR-3063: `watched` is whether anything shows the world this frame (a canvas, Perform's preview, an output, the
+// projector, a share). An unwatched world is not drawn: its frame would go nowhere.
+[[nodiscard]] constexpr ViewportPolicy viewportPolicyFor(RenderActivity activity, bool suspendSetting,
+                                                        bool watched = true) {
     ViewportPolicy p;
-    p.drawWorld = activity == RenderActivity::Interactive || !suspendSetting;
+    p.drawWorld = watched && (activity == RenderActivity::Interactive || !suspendSetting);
     p.drawUi = true;
     return p;
+}
+
+// ADR-3060: the live editor's frames are split into command buffers at the pass boundaries, with the offline cloud
+// budget, as a render's are (ADR-2445, ADR-2710): one buffer holding a whole heavy frame is what macOS aborts. Not for a
+// headless run (its frames are a render's, verified one at a time), unless a `--capture-ui` asks (ADR-2463).
+// `abArmOff` is AVGEN_LIVE_SPLIT_OFF, the measurement arm.
+[[nodiscard]] constexpr bool liveSplitsSubmissions(bool headless, bool captureUi, bool abArmOff) {
+    return captureUi || (!headless && !abArmOff);
 }
 
 } // namespace avgen::app

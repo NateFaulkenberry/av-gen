@@ -14,6 +14,7 @@
 #include "app/live_drop_reason.hpp"
 #include "app/viewport_camera.hpp"
 #include "app/live_profile.hpp"
+#include "gpu/live_frame_check.hpp"
 #include "gpu/readback.hpp"
 #include "scene/camera_rig.hpp"
 #include "app/placement.hpp"
@@ -954,6 +955,21 @@ private:
     // thing the frame is waiting for. Live editor only -- `runHeadless` and `RenderJob` never
     // construct a decision, and the Offline tier pins `renderScale` to 1 regardless.
     InteractiveResolution autoResolution_;
+    // ADR-3061: the proof that the GPU ran each live frame, and what the editor did about one it did not.
+    std::unique_ptr<gpu::LiveFrameCheck> liveFrameCheck_;
+    void serviceLiveFrameCheck();
+    bool liveGpuFailureShown_ = false;   // the GPU-failure notice is raised once a run
+    // ADR-3062: the rung the project being opened starts at, and the project the remembered rung is for.
+    void startLiveQualityForProject();
+    void rememberLiveRung();
+    std::string liveRungProject_;
+    std::size_t liveRungRemembered_ = ~std::size_t{0};
+    std::size_t liveRungSeen_ = 0;
+    int liveRungSettledFrames_ = 0;
+    // ADR-3063: the world was drawn into nothing anyone could see (Overview, Home): frames skipped.
+    std::uint64_t viewportFramesUnwatched_ = 0;
+    std::uint64_t worldFramesDrawn_ = 0; // frames the world was recorded in (the E2E reads it)
+    bool viewportWasUnwatched_ = false;
     // ADR-1083: the ladder rung last applied to the renderer, and what it was applied under. A
     // change in any of them re-applies; nothing else touches the ladder's fields.
     struct AppliedLiveQuality {

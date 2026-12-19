@@ -198,6 +198,7 @@ void ControlPanel::drawAdvanced(app::Engine& engine, const FrameStats& stats, Im
                                    drawViewportEditor(engine, rect, frame);
                                },
                                placement, outside);
+    noteCanvasDrawn(); // ADR-3063
     // What the host will render at next frame. Computed here because this is where the frame's
     // size is known, and stored rather than recomputed by the host so the extent the picture is
     // rendered at and the rectangle it is drawn into cannot come to disagree.
@@ -253,6 +254,7 @@ void ControlPanel::drawInspectCanvas(app::Engine& engine, ImGuiID node,
             }
         },
         placement, 0, windowName);
+    noteCanvasDrawn(); // ADR-3063
     if (overChrome) {
         canvas_.hovered = false;
     }
@@ -3202,5 +3204,13 @@ void ControlPanel::drawOutputsTab(app::Engine& /*engine*/) {
         ImGui::TextWrapped("%s", shareStatus.c_str());
     }
 }
+
+void ControlPanel::noteCanvasDrawn() {
+    if (canvas_.valid()) {
+        canvasDrawnFrame_ = ImGui::GetFrameCount();
+    }
+}
+
+bool ControlPanel::canvasDrawnThisFrame() const { return canvasDrawnFrame_ == ImGui::GetFrameCount(); }
 
 } // namespace avgen::ui

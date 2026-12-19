@@ -359,6 +359,10 @@ ui::studio::StudioStore& Driver::store() { return *app_.store_; }
 ui::shell::StudioShell& Driver::shell() { return app_.shell_; }
 ui::workspace::CreateWorkspace* Driver::create() { return app_.create_.get(); }
 ui::inspect::InspectWorkspace* Driver::inspect() { return app_.inspect_.get(); }
+
+std::uint64_t Driver::worldFramesDrawn() const { return app_.worldFramesDrawn_; }
+
+bool Driver::worldUnwatched() const { return app_.viewportWasUnwatched_; }
 ui::SequencePanel* Driver::sequencePanel() { return app_.panel_ != nullptr ? &app_.panel_->sequence : nullptr; }
 Engine* Driver::engine() { return app_.engine_.get(); }
 std::vector<std::string> Driver::historyLabels() const { return app_.edits_.history().labels(); }

@@ -996,7 +996,12 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
     // that holds the GPU that long while anything else (the display, another process) is waiting for it. The edges are
     // placed so each band's predicted time is the target: the cost of every row is learned from the bands of the
     // frames before (the camera moves a little in a frame, so the last frame's cost by row predicts this one's).
-    const bool timed = bandTargetMs_ > 0.0 && !standIn;
+    // ADR-3064: live, a march the work budget keeps to one band is one pass in the frame's buffer, never waited on: a waited
+    // submission costs ~11 ms however little it holds (Neon Dreams at Emergency: a one-row band "took" 11.5 ms), so a
+    // live frame timed like a render's spent 200 ms where it had spent 66. Only a march heavy enough for the budget to
+    // band it is timed, and that one starts on an idle queue (below) so the first band's time is its own.
+    const bool timed = bandTargetMs_ > 0.0 && !standIn && (!liveTiming_ || bands > 1);
+    lastMarchTimed_ = timed;
     bool haveProfile = false;
     std::vector<std::uint32_t> edges; // timed: band b is rows [edges[b], edges[b + 1])
     if (timed) {
@@ -1032,6 +1037,12 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
             edges.insert(edges.begin() + static_cast<std::ptrdiff_t>(widest) + 1, (edges[widest] + edges[widest + 1]) / 2);
         }
         bands = static_cast<std::uint32_t>(edges.size() - 1);
+    }
+    if (timed && liveTiming_) { // ADR-3064: on an idle queue
+        wgpu::CommandBuffer before = context_->finishStamped(*f.encoder, "before clouds march");
+        context_->submit(before);
+        context_->waitForQueue();
+        *f.encoder = device.CreateCommandEncoder();
     }
     lastMarchBands_ = bands;
     if (bands <= 1 && !timed) {

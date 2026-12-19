@@ -268,6 +268,10 @@ a run that had any.
 | `AVGEN_DRAFT_CITY_BATCH_OFF` | Draft's city is not batched (set to any value but `0`): its procedurals draw one at a time, as ADR-2421 drew them, at the same levels and in the same passes (ADR-2510). A measurement arm for Draft without the batch |
 | `AVGEN_DRAFT_CITY_LIGHTS_OFF` | Draft's city keeps its full light budget (set to any value but `0`): its procedurals shade every light in their froxel, in index order, as ADR-2421 left them (ADR-2515). A measurement arm for Draft without the city's light budget |
 | `AVGEN_HELD_FRAME_OFF` | Studio's Draft view never holds a frame (set to any value): while Draft is parked on a frozen clock with nothing changed, the scene pass is normally not recorded and the last image is re-presented (114 D2, ADR-2570). A measurement arm for Draft without the held frame |
+| `AVGEN_LIVE_SPLIT_OFF` | any value: Studio submits each live frame as one command buffer, as before ADR-3060 (a measurement arm; a heavy first frame is then exposed to the GPU hang it removes) |
+| `AVGEN_LIVE_MARCH_WAIT` | any value: Studio times every live cloud march to the band target, the light ones included, as ADR-3060 first shipped (a measurement arm for ADR-3064) |
+| `AVGEN_SAFE_RUNG_OFF` | any value: a project opens at the Ultra live level instead of where it last settled on this machine or Medium (a measurement arm for ADR-3062) |
+| `AVGEN_UNWATCHED_DRAW` | any value: Studio draws the world even when nothing shows it (Overview, Home), as before ADR-3063 (a measurement arm) |
 | `AVGEN_SEGMENT_TIMING` | an offline render waits for each split command buffer and each cloud pass and prints `[segment] name ms` to stderr (set to any value; ADR-2445). A diagnostic: it adds a wait per segment |
 
 ## Exit codes
