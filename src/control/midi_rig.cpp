@@ -134,10 +134,10 @@ std::string midiRigFingerprint(const std::vector<MidiBinding>& mappings) {
 bool midiRigCommonParameter(std::string_view path) {
     // The engine's own registrations, made for every project whatever it renders, and the scene's camera, environment,
     // fog, volume and wind, which every live scene's composition registers (measured over the live set with every
-    // scene's generated files present, 287 parameters: test_midi_rig_engine.cpp; ADR-1804).
+    // scene's generated files present, 425 parameters: test_midi_rig_engine.cpp; ADR-1804).
     for (const std::string_view prefix :
          {"post/", "temporal/", "sonic/response/", "camera/lens/", "camera/exposure/", "camera/focus/", "camera/breath/",
-          "camera/shake/", "env/dayNight/", "env/sky/", "scene/wind/", "scene/glow-pools/"}) {
+          "camera/shake/", "env/dayNight/", "env/sky/", "scene/wind/", "scene/glow-pools/", "scene/volumetric/"}) {
         if (path.starts_with(prefix)) {
             return true;
         }
@@ -151,18 +151,18 @@ bool midiRigCommonParameter(std::string_view path) {
         "camera/splineT", "camera/splineUp", "camera/target",
         // the environment
         "env/intensity", "env/lightFromEnvironment", "env/proceduralSkyBackground", "env/rotation", "env/skyBloom",
-        "env/skybox",
+        "env/skyIntensity", "env/skyTint", "env/skybox",
         // the root transform
         "root/impulse", "root/rotationSpeed", "root/scale",
         // the scene's fog, volume, light and wind
         "scene/ecologyLight", "scene/fogColor", "scene/fogGroundFollow", "scene/fogHeight", "scene/fogHeightAmount",
-        "scene/fogHeightCurve", "scene/fogHeightFalloff", "scene/fogPooling", "scene/fogSky", "scene/fogSkyDistance",
+        "scene/fogHeightCurve", "scene/fogHeightFalloff", "scene/fogPooling", "scene/fogSky", "scene/fogSkyDistance", "scene/fogSpectral",
         "scene/fogUpperDensity", "scene/horizonDensity", "scene/keyLight", "scene/shadowRange",
         "scene/styledGroundAmbient", "scene/styledSkyAmbient", "scene/stylized", "scene/volumeAbsorption",
         "scene/volumeAnisotropy", "scene/volumeDensity", "scene/volumeEmission", "scene/volumeJitter",
         "scene/volumeLocalLights", "scene/volumeMaxDistance", "scene/volumeNoise", "scene/volumeNoiseScale",
         "scene/volumeNoiseSpeed", "scene/volumeScattering", "scene/volumeShadowSteps", "scene/volumeShadowStrength",
-        "scene/volumeSteps", "scene/windDirection", "scene/windSpeed"};
+        "scene/volumeSteps", "scene/waterDownwelling", "scene/waterSurface", "scene/windDirection", "scene/windSpeed"};
     return std::find(std::begin(kExact), std::end(kExact), path) != std::end(kExact);
 }
 
