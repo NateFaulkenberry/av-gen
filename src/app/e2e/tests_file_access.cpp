@@ -28,6 +28,18 @@ namespace fs = std::filesystem;
 using nlohmann::json;
 
 constexpr const char* kThread = "###create.thread"; // Create's conversation and composer
+constexpr const char* kAssets = "###inspect.assets"; // Inspect > Assets (ADR-3041's References group)
+
+// A row of the References group: its label is the path inside references/, then "##ref-".
+bool referenceRowShown(Driver& d, const std::string& name) {
+    for (const Item& it : d.items().items()) {
+        if (ui::e2e::windowMatches(it.window, it.rootWindow, kAssets) && it.reachable() &&
+            it.label.rfind(name + "##ref-", 0) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
 
 fs::path home() {
     const char* h = std::getenv("HOME");
@@ -398,10 +410,10 @@ void addFileAccessTests(std::vector<TestDef>& out) {
     out.push_back(
         T("regress.create-attach-archive", "regress", "Create's Attach unpacks a zip into references/")
             .screen("Create > composer")
-            .component("Attach button, attachment chips, Send")
+            .component("Attach button, attachment chips, Send, Inspect > Assets References group")
             .expect("a zip attached through Attach is unpacked into references/<name>/ with the zip kept, names that differ only "
                     "by case both kept, no executable bit; the same zip again unpacks into references/<name>-2/; Send names "
-                    "the unpacked files")
+                    "the unpacked files; Inspect > Assets lists both unpacked folders under References")
             .tag("regress")
             .tag("real-input")
             .tag("file-access")
@@ -475,6 +487,20 @@ void addFileAccessTests(std::vector<TestDef>& out) {
                                 log.find("references/pack-2/notes.txt") != std::string::npos;
                      },
                      "the orchestrator to receive the unpacked paths", 30.0)
+            // ADR-3041: Inspect > Assets lists references/, so what was unpacked shows there too.
+            .step("go to Inspect", [](Driver& d) { return goToWorkspace(d, "Inspect", "inspect"); })
+            .step("show Assets",
+                  [](Driver& d) {
+                      return d.present(in(kAssets, "Refresh")) ? StepResult::done()
+                                                               : clickDockTab(d, "Assets", kAssets);
+                  })
+            .type("search board", byId(kAssets, "##asset-search"), "board")
+            .waitFor("both unpacked folders in the References group",
+                     [](Driver& d) {
+                         return referenceRowShown(d, "pack/board/a.png") && referenceRowShown(d, "pack-2/board/a.png");
+                     },
+                     "References rows for pack/board/a.png and pack-2/board/a.png", 15.0)
+            .type("clear the search", byId(kAssets, "##asset-search"), "")
             .take());
 }
 
