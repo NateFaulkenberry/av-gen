@@ -8,7 +8,9 @@
 
 #include <fmt/format.h>
 #include <imgui.h>
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <map>
 #include <imgui_internal.h>
 
@@ -48,8 +50,60 @@ StepResult pickFramableRow(Driver& d) {
         }
     }
     const Driver::Pose pose = d.viewportPose();
+    // A node must hold still to be a fair subject: a note is anchored to a world point at the time of the click, and a
+    // check against the node's bounds later is a check against wherever a moving node (Neon Dreams' aliens, craft and
+    // fireworks) has gone since. Static is a property of the node: its bounds do not change over a second of frames.
+    // The first call writes down where each candidate is, and the step runs on until the frames have passed.
+    constexpr int kStillFrames = 40;
+    const bool sampling = d.vars.count("pickStill") != 0;
+    auto sphereKey = [](const std::string& node) { return "pickAt:" + node; };
+    auto sphereText = [](const Driver::Sphere& s) {
+        return fmt::format("{:.4f},{:.4f},{:.4f},{:.4f}", s.centre[0], s.centre[1], s.centre[2], s.radius);
+    };
+    if (!sampling) {
+        for (const std::string& l : order) {
+            if (seen[l] == 1) {
+                const std::string node = nodeOfRow(l);
+                if (const Driver::Sphere s = d.nodeSphere(node); s.ok) {
+                    d.vars[sphereKey(node)] = sphereText(s);
+                }
+            }
+        }
+        d.vars["pickStill"] = "0";
+        return StepResult::running("watching which objects hold still");
+    }
+    const int waited = std::stoi(d.vars["pickStill"]) + 1;
+    d.vars["pickStill"] = std::to_string(waited);
+    if (waited < kStillFrames) {
+        return StepResult::running("watching which objects hold still");
+    }
+    // A node that holds still: it has not moved by more than a tenth of its radius over those frames (a floating isle
+    // that bobs a few centimetres is a fair subject, a flier crossing the district is not).
+    const auto holdsStill = [&](const std::string& node, const Driver::Sphere& s) {
+        const auto at = d.vars.find(sphereKey(node));
+        float x = 0, y = 0, z = 0, r = 0;
+        if (at == d.vars.end() || std::sscanf(at->second.c_str(), "%f,%f,%f,%f", &x, &y, &z, &r) != 4) {
+            return false;
+        }
+        return distance3({x, y, z}, s.centre) <= 0.1f * s.radius && std::abs(r - s.radius) <= 0.1f * s.radius;
+    };
+    // And compact: the bounds of a scattered distribution (Neon Dreams' "kiosk" spans the district) put its centre in
+    // empty air, where a click finds nothing. Of the objects that hold still, the smaller half by radius is used.
+    std::vector<float> radii;
+    for (const std::string& l : order) {
+        if (seen[l] == 1) {
+            const std::string node = nodeOfRow(l);
+            const Driver::Sphere s = d.nodeSphere(node);
+            if (s.ok && s.radius >= 0.05f && holdsStill(node, s)) {
+                radii.push_back(s.radius);
+            }
+        }
+    }
+    std::sort(radii.begin(), radii.end());
+    const float compactRadius = radii.empty() ? 0.0f : radii[(radii.size() - 1) / 2];
     std::string best;
     float bestFar = -1.0f;
+    int moving = 0;
     for (const std::string& l : order) {
         if (seen[l] != 1) {
             continue;
@@ -63,6 +117,13 @@ StepResult pickFramableRow(Driver& d) {
         if (!s.ok || s.radius < 0.05f) {
             continue;
         }
+        if (!holdsStill(node, s)) {
+            ++moving;
+            continue;
+        }
+        if (s.radius > compactRadius) {
+            continue;
+        }
         // Prefer the one the camera is looking furthest from: framing it has to move the camera a lot.
         const float far = distance3(pose.target, s.centre);
         if (far > bestFar) {
@@ -70,8 +131,12 @@ StepResult pickFramableRow(Driver& d) {
             best = l;
         }
     }
+    for (auto it = d.vars.begin(); it != d.vars.end();) {
+        it = (it->first.rfind("pickAt:", 0) == 0 || it->first == "pickStill") ? d.vars.erase(it) : std::next(it);
+    }
     if (best.empty()) {
-        return StepResult::fail(fmt::format("the outline shows no object row with bounds ({} rows seen)", order.size()));
+        return StepResult::fail(fmt::format("the outline shows no object row with bounds that hold still ({} rows seen, "
+                                            "{} moving)", order.size(), moving));
     }
     d.vars["row"] = best;
     return StepResult::done(best);
@@ -192,7 +257,7 @@ T& withSceneNote(T& t, bool cleanView = false) {
             d.setCleanView(cleanView); // the owner keeps the clean view on: a note is taken with it on
             return StepResult::done();
         })
-        .step("an object row", pickFramableRow)
+        .step("an object row", pickFramableRow, 30.0)
         .step("click it", [](Driver& d) { return d.click(byId(kOutline, d.vars["row"])); })
         .frames("the camera arrives", 60)
         .step("point at the picture", [](Driver& d) {
@@ -261,7 +326,7 @@ void addInspectTests(std::vector<TestDef>& out) {
                 return StepResult::done();
             })
             .frames("settle", 20)
-            .step("an object row", pickFramableRow)
+            .step("an object row", pickFramableRow, 30.0)
             .step("click it", [](Driver& d) { return d.click(byId(kOutline, d.vars["row"])); })
             .frames("the camera glides there", 60)
             .check("it is selected",
@@ -290,7 +355,7 @@ void addInspectTests(std::vector<TestDef>& out) {
                 return StepResult::done();
             })
             .frames("settle", 20)
-            .step("an object row", pickFramableRow)
+            .step("an object row", pickFramableRow, 30.0)
             .step("click it (to look at it)", [](Driver& d) { return d.click(byId(kOutline, d.vars["row"])); })
             .frames("the camera arrives", 80)
             .step("nothing selected", [](Driver& d) {
@@ -886,7 +951,7 @@ void addInspectTests(std::vector<TestDef>& out) {
                 return StepResult::done();
             })
             .frames("settle", 20)
-            .step("an object row", pickFramableRow)
+            .step("an object row", pickFramableRow, 30.0)
             .step("click it", [](Driver& d) { return d.click(byId(kOutline, d.vars["row"])); })
             .frames("the camera arrives", 80)
             .step("point at the picture", [](Driver& d) {
@@ -922,16 +987,16 @@ void addInspectTests(std::vector<TestDef>& out) {
                 return StepResult::done();
             })
             .step("drag across the object", [](Driver& d) {
-                const auto at = d.screenPointOf(nodeOfRow(d.vars["row"]));
+                const auto at = d.pickablePointOf(nodeOfRow(d.vars["row"]));
                 if (!at) {
-                    return StepResult::fail("the object is not in the picture");
+                    return StepResult::fail("no point in the picture where a click picks the object");
                 }
                 return d.drag((*at)[0] - 25.0f, (*at)[1], (*at)[0] + 25.0f, (*at)[1], 8);
             })
             .step("click the object", [](Driver& d) {
-                const auto at = d.screenPointOf(nodeOfRow(d.vars["row"]));
+                const auto at = d.pickablePointOf(nodeOfRow(d.vars["row"]));
                 if (!at) {
-                    return StepResult::fail("the object is not in the picture");
+                    return StepResult::fail("no point in the picture where a click picks the object");
                 }
                 return d.clickAt((*at)[0], (*at)[1]);
             })
@@ -945,9 +1010,9 @@ void addInspectTests(std::vector<TestDef>& out) {
             .key("H again", "H")
             .frames("settle", 6)
             .step("click the object", [](Driver& d) {
-                const auto at = d.screenPointOf(nodeOfRow(d.vars["row"]));
+                const auto at = d.pickablePointOf(nodeOfRow(d.vars["row"]));
                 if (!at) {
-                    return StepResult::fail("the object is not in the picture");
+                    return StepResult::fail("no point in the picture where a click picks the object");
                 }
                 return d.clickAt((*at)[0], (*at)[1]);
             })
@@ -1308,16 +1373,19 @@ void addInspectTests(std::vector<TestDef>& out) {
                 return err.empty() ? StepResult::done() : StepResult::fail("keying failed: " + err);
             })
             .step("go to Inspect", goInspect)
-            .step("film viewpoint", [](Driver& d) {
-                d.setViewportMode("film");
-                return StepResult::done();
-            })
+            .step("film viewpoint, clean view (a project's light and camera glyphs are drawn over the picture, not part of it)",
+                  [](Driver& d) {
+                      d.setCleanView(true);
+                      d.setViewportMode("film");
+                      return StepResult::done();
+                  })
             .frames("render", 30)
-            .check("the film is black at 0:00 (the fade is in effect)", [](Driver& d) -> std::optional<std::string> {
+            .check("the film picture is read at 0:00 (the fade is in effect)", [](Driver& d) -> std::optional<std::string> {
                 const auto s = d.pictureStats();
-                if (!s.ok || s.mean > 0.002) {
-                    return fmt::format("the film view is not black at the start of a fade-in (mean {:.4f})", s.mean);
+                if (!s.ok) {
+                    return std::string("cannot read the film picture");
                 }
+                d.setNum("filmMean", s.mean);
                 return std::nullopt;
             })
             .step("free viewpoint", [](Driver& d) {
@@ -1330,11 +1398,19 @@ void addInspectTests(std::vector<TestDef>& out) {
                 if (!s.ok || s.mean < 0.002) {
                     return fmt::format("the free viewpoint is black during the film's fade-in (mean {:.4f})", s.mean);
                 }
+                // The film is black: nothing, or at most the film's own grain, which a project that has any lifts a
+                // black frame to about 1% (Neon Dreams: 0.011). Against the world it is an order of magnitude down.
+                const double film = d.num("filmMean");
+                if (film > 0.002 && film > 0.1 * s.mean) {
+                    return fmt::format("the film view is not black at the start of a fade-in (mean {:.4f}, the free viewpoint "
+                                       "{:.4f})", film, s.mean);
+                }
                 return std::nullopt;
             })
             .cleanup("take the fade off", [](Driver& d) {
                 std::string err;
                 (void)d.callTool("sequencer.remove_track", {{"target", "post/grade/gain"}}, &err);
+                d.setCleanView(false);
                 d.setViewportMode("film");
                 return StepResult::done();
             })
@@ -1381,7 +1457,7 @@ void addInspectTests(std::vector<TestDef>& out) {
                 return StepResult::done();
             })
             .frames("settle", 20)
-            .step("an object row", pickFramableRow)
+            .step("an object row", pickFramableRow, 30.0)
             .step("put the camera below the object, looking up at it", [](Driver& d) {
                 const Driver::Sphere s = d.nodeSphere(nodeOfRow(d.vars["row"]));
                 if (!s.ok) {
@@ -1584,7 +1660,7 @@ void addInspectTests(std::vector<TestDef>& out) {
                 return StepResult::done();
             })
             .frames("settle", 20)
-            .step("an object row", pickFramableRow)
+            .step("an object row", pickFramableRow, 30.0)
             .step("click it (frames it)", [](Driver& d) { return d.click(byId(kOutline, d.vars["row"])); })
             .frames("the camera arrives", 80)
             .step("clear the selection", [](Driver& d) {

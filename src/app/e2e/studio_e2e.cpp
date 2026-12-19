@@ -898,6 +898,60 @@ Driver::Sphere Driver::nodeSphere(const std::string& name) {
     return out;
 }
 
+std::optional<std::array<float, 2>> Driver::pickablePointOf(const std::string& name) {
+    // The nearest point to the object's centre where the viewport's own pick (the identifier target a click reads)
+    // answers with this object: the centre of a distribution's bounds, or of a ring, is often empty air.
+    const auto centre = screenPointOf(name);
+    if (!centre || app_.engine_ == nullptr || app_.engine_->composition() == nullptr || app_.renderer_ == nullptr ||
+        app_.context_ == nullptr || !app_.canvas_.valid() || app_.renderWidth_ == 0 || app_.renderHeight_ == 0) {
+        return std::nullopt;
+    }
+    const scene::Camera& camera = app_.engine_->scene().camera;
+    const float aspect = static_cast<float>(app_.renderWidth_) / static_cast<float>(app_.renderHeight_);
+    PickView view;
+    view.size = glm::uvec2(app_.renderWidth_, app_.renderHeight_);
+    view.invViewProj = glm::inverse(camera.projection(aspect) * camera.view());
+    view.cameraPosition = camera.position;
+    view.cameraForward = glm::normalize(camera.target - camera.position);
+    const scene::Composition& comp = *app_.engine_->composition();
+    const float reach = std::min(app_.canvas_.width, app_.canvas_.height) * 0.3f;
+    std::vector<std::array<float, 2>> probes;
+    for (int iy = -6; iy <= 6; ++iy) {
+        for (int ix = -6; ix <= 6; ++ix) {
+            probes.push_back({(*centre)[0] + reach * static_cast<float>(ix) / 6.0f,
+                              (*centre)[1] + reach * static_cast<float>(iy) / 6.0f});
+        }
+    }
+    std::sort(probes.begin(), probes.end(), [&](const auto& a, const auto& b) {
+        return std::hypot(a[0] - (*centre)[0], a[1] - (*centre)[1]) < std::hypot(b[0] - (*centre)[0], b[1] - (*centre)[1]);
+    });
+    for (const auto& pt : probes) {
+        const float u = (pt[0] - app_.canvas_.x) / app_.canvas_.width;
+        const float v = (pt[1] - app_.canvas_.y) / app_.canvas_.height;
+        if (u < 0.02f || u > 0.98f || v < 0.02f || v > 0.98f) {
+            continue;
+        }
+        const glm::uvec2 pixel(static_cast<std::uint32_t>(u * static_cast<float>(app_.renderWidth_)),
+                               static_cast<std::uint32_t>(v * static_cast<float>(app_.renderHeight_)));
+        auto result = pickAt(*app_.context_, app_.renderer_->identifierTexture(), app_.renderer_->linearDepthTexture(), view,
+                             pixel);
+        if (!result || !result->hit) {
+            continue;
+        }
+        const std::uint32_t index = scene::pickIndexOf(result->objectId);
+        const scene::CompositionNode* node = nullptr;
+        switch (scene::pickSpaceOf(result->objectId)) {
+        case scene::PickSpace::Entity: node = comp.nodeForEntity(index); break;
+        case scene::PickSpace::Procedural: node = comp.nodeForProcedural(index); break;
+        case scene::PickSpace::Sdf: break;
+        }
+        if (node != nullptr && node->name == name) {
+            return pt;
+        }
+    }
+    return std::nullopt;
+}
+
 std::optional<std::array<float, 2>> Driver::screenPointOf(const std::string& name) {
     const Sphere s = nodeSphere(name);
     if (!s.ok || !app_.canvas_.valid() || app_.renderHeight_ == 0) {
