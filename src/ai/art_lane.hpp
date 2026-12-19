@@ -19,9 +19,13 @@
 // Studio never installs Blender or blender-mcp. Both are found (Settings, then the usual places); without either, or
 // without the sandbox, the lane is off and `status().reason` says why in words a person can act on.
 //
+// `status().apps` is the availability of every application the lane drives (ai/art_apps, ADR-3091), which the art role,
+// its skills and its tools are made from. Each tool names its application (`ArtToolSpec::app`).
+//
 // Nothing here reads a credential, `~/.claude` or the Keychain. The server's environment is built from nothing: no
 // variable of Studio's own environment reaches it.
 
+#include "ai/art_apps.hpp"
 #include "ai/mcp_stdio_client.hpp"
 #include "ai/tool_api.hpp"
 #include "api/session.hpp"
@@ -46,13 +50,14 @@ namespace avgen::ai {
 
 struct ArtToolSpec {
     enum class Args : std::uint8_t { Run, BlendFile, Search, Identifier };
+    std::string app;     // the application that answers it: "blender"
     std::string name;    // AV Gen's: "blender.run"
     std::string mcpName; // blender-mcp's: "execute_blender_code_for_cli"
     std::string title;
     std::string description;
     Args args = Args::Run;
     bool readOnly = false;
-    bool launchesBlender = false; // starts a Blender process: refused during a show, cancelled when one starts
+    bool launchesApp = false; // starts the application: refused during a show, cancelled when one starts
 };
 // Every tool the art lane offers, in order. The one place blender-mcp's names appear.
 [[nodiscard]] const std::vector<ArtToolSpec>& artToolSpecs();
@@ -127,10 +132,11 @@ struct ArtLaneConfig {
 };
 
 struct ArtLaneStatus {
-    bool available = false;
-    std::string reason; // empty when available
+    bool available = false; // any application can run
+    std::string reason;     // why Blender cannot (empty when it can)
     std::filesystem::path blender;
     std::filesystem::path blenderMcp;
+    ArtApps apps; // Blender first
     [[nodiscard]] nlohmann::json toJson() const;
 };
 
@@ -147,11 +153,13 @@ public:
     // The open project's folder (empty: none; the lane then refuses). A change ends a running server.
     void setProject(std::filesystem::path folder);
     [[nodiscard]] ArtLaneStatus status() const;
-    // Whether `tool` may be offered now: the lane is available and the server (once started) offers its blender-mcp tool.
+    // Whether `tool` may be offered now: its application is available, and for Blender the server (once started) offers
+    // its blender-mcp tool.
     [[nodiscard]] bool offers(std::string_view tool) const;
 
-    // Runs one art tool. On the runner's art worker; one at a time. `cancelled` is polled: when it turns true the Blender
-    // process group is killed and the call ends Cancelled. `produced[]` is in the result (and in error details).
+    // Runs one art tool. On the runner's art worker; one at a time. `cancelled` is polled: when it turns true the
+    // application's process group is killed and the call ends Cancelled. `produced[]` is in the result (and in error
+    // details).
     [[nodiscard]] api::CallResult call(const std::string& tool, const nlohmann::json& arguments,
                                        const std::function<bool()>& cancelled);
     // Any thread: kills a running server and its Blender now. True when one was running a call.
@@ -169,6 +177,7 @@ private:
     [[nodiscard]] Result<void> ensureScratch();
     [[nodiscard]] Result<void> ensureEmptyBlend(const std::function<bool()>& cancelled);
     [[nodiscard]] Result<std::filesystem::path> blendFileArgument(const nlohmann::json& arguments);
+    [[nodiscard]] AppStatus blenderStatusLocked() const;
     void stopLocked();
 
     mutable std::mutex mutex_;

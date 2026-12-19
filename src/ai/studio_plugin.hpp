@@ -9,8 +9,11 @@
 //
 // The folder is found at run time from where the app is installed, never from a path written into a tracked file.
 
+#include "ai/art_apps.hpp"
+
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace avgen::ai {
@@ -18,9 +21,12 @@ namespace avgen::ai {
 // The plugin's name; Claude Code namespaces its skills with it.
 inline constexpr const char* kStudioPluginName = "avgen-studio";
 
-// The skills the engine and art agents preload, as the agent definition names them: "avgen-studio:scene-authoring",
-// "avgen-studio:art-handoff".
+// Every skill the plugin carries, as the agent definition names them: "avgen-studio:scene-authoring",
+// "avgen-studio:art-handoff", "avgen-studio:art-apps".
 [[nodiscard]] const std::vector<std::string>& studioSkillNames();
+// The ones `role` preloads: scene-authoring and art-handoff for the engine and art agents; for the art agent also the
+// application chooser (art-apps) when any application can run (ADR-3091); an application's own skill when it can.
+[[nodiscard]] std::vector<std::string> studioSkillsFor(std::string_view role, const ArtApps& apps);
 
 // The places the plugin folder can be, in order, for an app whose executable is `executable`: beside it
 // (`<exe dir>/studio-plugin`), in an app bundle (`<exe dir>/../Resources/studio-plugin`), in an install tree

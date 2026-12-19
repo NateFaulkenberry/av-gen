@@ -63,7 +63,9 @@ Result<std::string> artSandboxProfile(const ArtSandbox& sandbox) {
         return fail("art sandbox: the art folder '{}' is not inside the project '{}'", art->string(), project->string());
     }
     std::vector<fs::path> denied;
-    for (const fs::path& d : artSandboxDenied(*home)) {
+    std::vector<fs::path> neverOpen = artSandboxDenied(*home);
+    neverOpen.insert(neverOpen.end(), sandbox.neverOpen.begin(), sandbox.neverOpen.end());
+    for (const fs::path& d : neverOpen) {
         auto r = resolved(d, "denied");
         if (!r) {
             return std::unexpected(r.error());
@@ -107,12 +109,30 @@ Result<std::string> artSandboxProfile(const ArtSandbox& sandbox) {
         reads.push_back(*p);
     }
 
+    for (const int port : sandbox.localTcpPorts) {
+        if (port < 1 || port > 65535) {
+            return fail("art sandbox: the port {} is not a TCP port", port);
+        }
+    }
+
     std::string out;
     out += "(version 1)\n";
     out += ";; AV Gen art lane (ADR-2419). Generated for one run of the lane; never edited by hand.\n";
     out += "(allow default)\n";
     out += ";; No network, localhost included: the person's own Blender listens there.\n";
     out += "(deny network*)\n";
+    if (!sandbox.localTcpPorts.empty()) {
+        out += ";; ...but for the localhost ports the lane names (an app's licence server).\n";
+        out += "(allow network-outbound";
+        for (const int port : sandbox.localTcpPorts) {
+            out += fmt::format(" (remote ip \"localhost:{}\")", port);
+        }
+        out += ")\n";
+    }
+    if (sandbox.denyGpu) {
+        out += ";; No GPU: IOKit is how a process reaches it.\n";
+        out += "(deny iokit-open)\n";
+    }
     out += ";; Writes: the art folder and the scratch folder only.\n";
     out += "(deny file-write*)\n";
     out += "(allow file-write* (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/dtracehelper\") "
@@ -138,7 +158,7 @@ Result<std::string> artSandboxProfile(const ArtSandbox& sandbox) {
     out += ";; Signals: only to the run's own processes (the apps it started), never to the person's (ADR-3090).\n";
     out += "(deny signal)\n";
     out += "(allow signal (target same-sandbox))\n";
-    out += ";; Never, whatever the rules above allow: Claude Code's folder and the Keychains.\n";
+    out += ";; Never, whatever the rules above allow: Claude Code's folder, the Keychains and any app folder the lane names.\n";
     out += "(deny file-read-data file-read-metadata file-write*";
     for (const fs::path& d : denied) {
         out += fmt::format(" (subpath {})", quoted(d));

@@ -19,6 +19,12 @@ using nlohmann::json;
 
 namespace {
 
+// The application an art tool runs, as the person knows it ("Blender").
+std::string appTitleOf(std::string_view tool) {
+    const ArtToolSpec* spec = findArtTool(tool);
+    return spec == nullptr ? std::string("the art application") : artAppTitle(spec->app);
+}
+
 json envelopeOf(const ToolResult& r) {
     api::CallResult c;
     c.success = r.success;
@@ -113,7 +119,7 @@ api::AttachCallHook ToolRunner::hook() {
         // U-4: a write that arrives while the task is Held is refused at once, not queued behind the call that waits
         // for the person. Reads still queue and run in order. ADR-2419: so is any Blender run while a show holds it.
         const ArtToolSpec* art = findArtTool(call.tool);
-        if (art != nullptr && art->launchesBlender) {
+        if (art != nullptr && art->launchesApp) {
             std::optional<json> refused;
             {
                 const std::lock_guard lock(mutex_);
@@ -355,11 +361,11 @@ void ToolRunner::runOne(Pending& pending, bool art) {
         const std::lock_guard lock(mutex_);
         task = task_;
     }
-    // ADR-2419: an art tool that launches Blender is checked before the launch; every other write is checked by the engine's
+    // ADR-2419: an art tool that launches an application is checked before the launch; every other write is checked by the engine's
     // live policy (ADR-2418), whose refusal holds the request in invoke().
     const ArtToolSpec* artSpec = findArtTool(call.tool);
-    const bool launchesBlender = artSpec != nullptr && artSpec->launchesBlender;
-    if (task != nullptr && launchesBlender && !task->finished()) {
+    const bool launchesApp = artSpec != nullptr && artSpec->launchesApp;
+    if (task != nullptr && launchesApp && !task->finished()) {
         checkShowNow(*task);
     }
     bool holdRefused = false;
@@ -368,7 +374,7 @@ void ToolRunner::runOne(Pending& pending, bool art) {
         task = task_;
         if (const Tool* t = session_->tools().find(call.tool);
             task != nullptr && t != nullptr &&
-            ((!t->definition.annotations.readOnly && (showHeld_ || decision_)) || (launchesBlender && showHeld_))) {
+            ((!t->definition.annotations.readOnly && (showHeld_ || decision_)) || (launchesApp && showHeld_))) {
             refused_.push_back(call.tool);
             refreshHoldLocked();
             holdRefused = true;
@@ -678,15 +684,16 @@ json ToolRunner::invokeArt(const api::AttachCall& call, const std::string& deleg
         Activity a;
         a.kind = ActivityKind::Note;
         a.title = "Cut off by the show";
-        a.detail = fmt::format("'{}' was stopped when the show started: Blender does not run during a show", call.tool);
+        const std::string appTitle = appTitleOf(call.tool);
+        a.detail = fmt::format("'{}' was stopped when the show started: {} does not run during a show", call.tool, appTitle);
         a.success = false;
         a.agent = call.role;
         a.delegation = delegation;
         task.append(std::move(a));
         api::CallResult held = holdRefusal(call.tool);
         if (held.error) {
-            held.error->message = fmt::format("'{}' was cut off: a show started, and Blender does not run during one",
-                                              call.tool);
+            held.error->message = fmt::format("'{}' was cut off: a show started, and {} does not run during one",
+                                              call.tool, appTitle);
             held.error->details["cutOff"] = true;
             held.error->details["produced"] = produced;
         }
@@ -823,7 +830,7 @@ void ToolRunner::noteShow(const api::ShowState& show) {
         // ADR-2419: Blender at full CPU on the show machine is the stall the show rules exist to prevent. A run going
         // now is cut off: its process group is killed (the lane's cancel takes no lock the runner holds or waits on).
         if (const ArtToolSpec* spec = findArtTool(artTool_);
-            artRunning_ && spec != nullptr && spec->launchesBlender && !artCut_.load()) {
+            artRunning_ && spec != nullptr && spec->launchesApp && !artCut_.load()) {
             artCut_.store(true);
             if (artLane_) {
                 (void)artLane_->cancelRunning();

@@ -4537,7 +4537,20 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         panel_->settings.canvasRenderScale = &panel_->canvasRenderScale;
         panel_->settings.settingsFile = settingsPath_.generic_string();
         panel_->settings.onChanged = [this] { saveSettings(); };
-        panel_->settings.artLaneNote = [this] { return ai_ != nullptr ? ai_->artLaneStatus().reason : std::string{}; };
+        panel_->settings.artAppNotes = [this] {
+            std::vector<ui::SettingsPanel::ArtAppNote> out;
+            if (ai_ == nullptr) {
+                return out;
+            }
+            for (const ai::AppStatus& a : ai_->artLaneStatus().apps.apps) {
+                // Blender is the art agent's own application: why it cannot run is always shown. Another one only once
+                // it is installed (a missing optional application is the person's choice, not a fault).
+                if (a.app == "blender" || a.installed) {
+                    out.push_back({a.title, a.available, a.reason});
+                }
+            }
+            return out;
+        };
         // ADR-3085: Settings > Claude > Readable folders: the OS folder picker, and the check each launch makes.
         panel_->settings.pickFolder = [this](std::function<void(std::string)> done) {
             const char* h = std::getenv("HOME");

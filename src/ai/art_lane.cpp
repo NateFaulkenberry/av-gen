@@ -287,28 +287,29 @@ std::atomic<int> gScratchCounter{0};
 const std::vector<ArtToolSpec>& artToolSpecs() {
     using A = ArtToolSpec::Args;
     static const std::vector<ArtToolSpec> specs{
-        {"blender.run", "execute_blender_code_for_cli", "Run a script in headless Blender", kRunDescription, A::Run, false,
-         true},
-        {"blender.summary", "get_blendfile_summary_datablocks_for_cli", "Summarise a .blend file",
+        {"blender", "blender.run", "execute_blender_code_for_cli", "Run a script in headless Blender", kRunDescription, A::Run,
+         false, true},
+        {"blender", "blender.summary", "get_blendfile_summary_datablocks_for_cli", "Summarise a .blend file",
          "Data-block counts, the active workspace and the render engine of a .blend file in the project, read by a "
          "headless Blender.",
          A::BlendFile, true, true},
-        {"blender.missing_files", "get_blendfile_summary_missing_files_for_cli", "List a .blend file's missing files",
+        {"blender", "blender.missing_files", "get_blendfile_summary_missing_files_for_cli", "List a .blend file's missing files",
          "The external files (images, libraries, fonts, sounds, caches) a .blend file in the project refers to that are "
          "missing on disk.",
          A::BlendFile, true, true},
-        {"blender.linked_libraries", "get_blendfile_summary_of_linked_libraries_for_cli", "List a .blend file's libraries",
-         "The libraries a .blend file in the project links, directly and indirectly.", A::BlendFile, true, true},
-        {"blender.path_info", "get_blendfile_summary_path_info_for_cli", "A .blend file's path info",
+        {"blender", "blender.linked_libraries", "get_blendfile_summary_of_linked_libraries_for_cli",
+         "List a .blend file's libraries", "The libraries a .blend file in the project links, directly and indirectly.",
+         A::BlendFile, true, true},
+        {"blender", "blender.path_info", "get_blendfile_summary_path_info_for_cli", "A .blend file's path info",
          "A .blend file's path, save state, age and backups.", A::BlendFile, true, true},
-        {"blender.usage_guess", "get_blendfile_summary_usage_guess_for_cli", "Guess what a .blend file is for",
+        {"blender", "blender.usage_guess", "get_blendfile_summary_usage_guess_for_cli", "Guess what a .blend file is for",
          "The likely uses of a .blend file in the project (modelling, animation, rendering ...), scored.", A::BlendFile,
          true, true},
-        {"blender.search_api_docs", "search_api_docs", "Search Blender's Python API docs",
+        {"blender", "blender.search_api_docs", "search_api_docs", "Search Blender's Python API docs",
          "Full-text search over the bundled Blender Python API reference.", A::Search, true, false},
-        {"blender.search_manual", "search_manual_docs", "Search the Blender manual",
+        {"blender", "blender.search_manual", "search_manual_docs", "Search the Blender manual",
          "Full-text search over the bundled Blender user manual.", A::Search, true, false},
-        {"blender.python_api", "get_python_api_docs", "Blender Python API docs for an identifier",
+        {"blender", "blender.python_api", "get_python_api_docs", "Blender Python API docs for an identifier",
          "The Blender Python API reference for one identifier, or the modules matching a pattern ending in *.",
          A::Identifier, true, false},
     };
@@ -335,7 +336,7 @@ std::vector<Tool> artToolDefinitions() {
         t.definition.description = s.description;
         t.definition.inputSchema = inputSchemaFor(s.args);
         t.definition.annotations = s.args == ArtToolSpec::Args::Run ? runAnnotations()
-                                   : s.launchesBlender              ? blendReadAnnotations()
+                                   : s.launchesApp                  ? blendReadAnnotations()
                                                                     : docsAnnotations();
         t.execute = [name = s.name](const json&, ToolContext&) {
             return ToolResult::failure(ToolErrorCode::Unavailable,
@@ -567,7 +568,12 @@ _avgen_cpu_small()
 // ---- the lane ---------------------------------------------------------------------------------------------------------
 
 json ArtLaneStatus::toJson() const {
-    return json{{"available", available}, {"reason", reason}, {"blender", blender.string()}, {"blenderMcp", blenderMcp.string()}};
+    json list = json::array();
+    for (const AppStatus& a : apps.apps) {
+        list.push_back(a.toJson());
+    }
+    return json{{"available", available}, {"reason", reason}, {"blender", blender.string()}, {"blenderMcp", blenderMcp.string()},
+                {"apps", std::move(list)}};
 }
 
 ArtLane::~ArtLane() { stop(); }
@@ -600,11 +606,11 @@ void ArtLane::setProject(fs::path folder) {
     }
 }
 
-ArtLaneStatus ArtLane::status() const {
-    const std::lock_guard lock(mutex_);
-    ArtLaneStatus s;
-    s.blender = config_.blender;
-    s.blenderMcp = config_.blenderMcp;
+AppStatus ArtLane::blenderStatusLocked() const {
+    AppStatus s;
+    s.app = "blender";
+    s.title = "Blender";
+    s.installed = !config_.blender.empty() && executable(config_.blender);
     if (!artSandboxSupported()) {
         s.reason = "the art agent needs the macOS sandbox (sandbox-exec), which this machine does not have";
     } else if (config_.blender.empty()) {
@@ -621,13 +627,30 @@ ArtLaneStatus ArtLane::status() const {
         s.reason = "this blender-mcp does not offer execute_blender_code_for_cli: it is too old or too new for AV Gen";
     }
     s.available = s.reason.empty();
+    // Blender runs on the CPU by the prelude's rule; it needs no window and no licence service.
+    return s;
+}
+
+ArtLaneStatus ArtLane::status() const {
+    ArtLaneStatus s;
+    {
+        const std::lock_guard lock(mutex_);
+        s.blender = config_.blender;
+        s.blenderMcp = config_.blenderMcp;
+        s.apps.apps.push_back(blenderStatusLocked());
+    }
+    s.reason = s.apps.apps.front().reason;
+    s.available = s.apps.any();
     return s;
 }
 
 bool ArtLane::offers(std::string_view tool) const {
     const ArtToolSpec* spec = findArtTool(tool);
-    if (spec == nullptr || !status().available) {
+    if (spec == nullptr || !status().apps.available(spec->app)) {
         return false;
+    }
+    if (spec->app != "blender") {
+        return true;
     }
     const std::lock_guard lock(mutex_);
     return std::find(missing_.begin(), missing_.end(), spec->mcpName) == missing_.end();
@@ -850,9 +873,9 @@ api::CallResult ArtLane::call(const std::string& tool, const json& arguments, co
     if (spec == nullptr) {
         return api::CallResult::refused(ToolError{ToolErrorCode::NotFound, fmt::format("'{}' is not an art tool", tool), "", nullptr});
     }
-    if (const ArtLaneStatus s = status(); !s.available) {
-        return api::CallResult::refused(ToolError{ToolErrorCode::Unavailable, "the art lane is off: " + s.reason,
-                                                  "tell the orchestrator Blender is not available", nullptr});
+    if (const ArtLaneStatus s = status(); !s.apps.available("blender")) {
+        return api::CallResult::refused(ToolError{ToolErrorCode::Unavailable, "Blender is not available: " + s.reason,
+                                                  "make the asset with another application, or tell the orchestrator Blender is not available", nullptr});
     }
     std::unique_lock lock(mutex_);
     if (project_.empty()) {
@@ -940,7 +963,7 @@ api::CallResult ArtLane::call(const std::string& tool, const json& arguments, co
         for (const ProducedFile& f : produced) {
             files += (files.empty() ? "" : ", ") + f.path;
         }
-        r.summary = spec->launchesBlender
+        r.summary = spec->launchesApp
                         ? fmt::format("Blender ran for {:.1f} s{}", seconds, files.empty() ? "" : "; produced " + files)
                         : fmt::format("'{}' answered", tool);
         return r;

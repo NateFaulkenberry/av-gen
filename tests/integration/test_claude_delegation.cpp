@@ -489,7 +489,7 @@ TEST_CASE("Skills: with the plugin the engine and art agents preload them and no
     CHECK(b.initSkills == json(sortedNames));
     REQUIRE(b.perAgent.size() == 2);
     for (const json& e : b.perAgent) {
-        CHECK(e.at("preloaded") == json(ai::studioSkillNames()));
+        CHECK(e.at("preloaded") == json(ai::studioSkillsFor(e.value("agent", std::string{}), ai::ArtApps{})));
     }
     std::vector<std::string> withoutPlugin = b.argv;
     const auto it = std::find(withoutPlugin.begin(), withoutPlugin.end(), "--plugin-dir");

@@ -10,10 +10,13 @@
 //   reads    no file data under the person's home, except the project, the `blender-mcp` package and its interpreter,
 //            the Blender application and the scratch folder; everything outside the home stays readable (the system)
 //   exec     only the `blender-mcp` launcher, its interpreter and Blender
-//   network  none at all, localhost included (the person's own Blender listens there for its MCP add-on)
+//   network  none at all, localhost included (the person's own Blender listens there for its MCP add-on), except the
+//            localhost ports a lane names (Houdini's licence server)
 //   signals  only to the run's own processes; never to Studio or any other process of the person's (ADR-3090)
 //   never    `<home>/.claude`, `<home>/Library/Keychains` and `/Library/Keychains` (no read, no write, whatever any rule
-//            above says), and the Security server's Mach services (the Keychain's other door)
+//            above says), the Security server's Mach services (the Keychain's other door), and any further folder a
+//            lane names (Houdini's own preferences)
+//   gpu      open, unless a lane asks for it closed (Houdini runs without it; Blender cannot, see below)
 //
 // What it cannot do: stop Blender using the GPU. Blender probes Metal at start-up and crashes when IOKit is denied, so
 // CPU-only is the prelude's rule (ai/art_lane), not this wall (risk R5).
@@ -40,6 +43,12 @@ struct ArtSandbox {
     std::vector<std::filesystem::path> readRoots;
     // What may be executed: a file is matched exactly, a folder by everything under it.
     std::vector<std::filesystem::path> executables;
+    // Localhost TCP ports the run may connect to (a licence server). Empty: no network at all.
+    std::vector<int> localTcpPorts;
+    // Deny IOKit, which is how a process reaches the GPU. Only for apps that run without it.
+    bool denyGpu = false;
+    // Further locations no rule can open (an app's own preference folder), on top of artSandboxDenied(home).
+    std::vector<std::filesystem::path> neverOpen;
 };
 
 // The locations no rule can open, for `home`: `<home>/.claude`, `<home>/Library/Keychains`, `/Library/Keychains`.
@@ -47,8 +56,8 @@ struct ArtSandbox {
 
 // The profile text (SBPL). Every path is made absolute and resolved (the kernel matches resolved paths: a symlinked
 // interpreter is allowed under its real name). Refuses an empty or relative path, a path the profile language cannot
-// quote safely (a double quote, a backslash or a control character), an art folder outside the project, and a scratch or
-// art folder inside one of the never-open locations.
+// quote safely (a double quote, a backslash or a control character), an art folder outside the project, a scratch or
+// art folder inside one of the never-open locations, and a port outside 1..65535.
 [[nodiscard]] Result<std::string> artSandboxProfile(const ArtSandbox& sandbox);
 
 // `sandbox-exec -f <profile> <argv...>`.

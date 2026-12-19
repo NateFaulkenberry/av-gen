@@ -111,26 +111,31 @@ TEST_CASE("The plugin folder is found from the app's location, and a folder that
 
 TEST_CASE("agents.json lists the skills for the engine and art agents only", "[ai][skills][adr2452]") {
     const std::map<std::string, std::string> tickets{{"engine", "a"}, {"art", "b"}};
-    const auto withSkills = ai::agentRoles(false, {}, true);
+    const auto withSkills = ai::agentRoles(ai::ArtApps{}, {}, true);
     REQUIRE(withSkills.size() == 2);
     const json file = json::parse(ai::agentsFileText(withSkills, "/app/avgen", {"mcp", "--attach"}, "/run/s", tickets));
+    const json base{"avgen-studio:scene-authoring", "avgen-studio:art-handoff"};
     for (const char* role : {"engine", "art"}) {
-        CHECK(file.at(role).at("skills") == json(ai::studioSkillNames()));
+        CHECK(file.at(role).at("skills") == base);
     }
     CHECK(file.size() == 2); // no orchestrator entry: it is the main thread, and preloads nothing
     // Without the plugin the definitions carry no `skills` key at all.
-    const json bare = json::parse(ai::agentsFileText(ai::agentRoles(false), "/app/avgen", {"mcp", "--attach"}, "/run/s", tickets));
+    const json bare = json::parse(ai::agentsFileText(ai::agentRoles(ai::ArtApps{}), "/app/avgen", {"mcp", "--attach"}, "/run/s", tickets));
     for (const char* role : {"engine", "art"}) {
         CHECK_FALSE(bare.at(role).contains("skills"));
     }
-    // The art lane's text carries them too.
-    CHECK(ai::agentRoles(true, {}, true).back().skills == ai::studioSkillNames());
+    // The art lane's text carries them too, and the application chooser once any application can run; the engine agent
+    // never preloads the art skills.
+    const auto blender = ai::agentRoles(ai::ArtApps::blenderOnly(true), {}, true);
+    CHECK(blender.back().skills ==
+          std::vector<std::string>{"avgen-studio:scene-authoring", "avgen-studio:art-handoff", "avgen-studio:art-apps"});
+    CHECK(blender.front().skills == std::vector<std::string>{"avgen-studio:scene-authoring", "avgen-studio:art-handoff"});
     // Switching a role off (Settings) leaves the other with its skills.
     ai::AgentPlan plan;
     plan.engine.enabled = false;
-    const auto onlyArt = ai::agentRoles(false, plan, true);
+    const auto onlyArt = ai::agentRoles(ai::ArtApps{}, plan, true);
     REQUIRE(onlyArt.size() == 1);
-    CHECK(onlyArt[0].skills == ai::studioSkillNames());
+    CHECK(onlyArt[0].skills == std::vector<std::string>{"avgen-studio:scene-authoring", "avgen-studio:art-handoff"});
 }
 
 TEST_CASE("The launch carries --plugin-dir only with delegation, and with agents off it is unchanged", "[ai][skills][adr2452]") {
@@ -142,13 +147,13 @@ TEST_CASE("The launch carries --plugin-dir only with delegation, and with agents
     CHECK(ai::claudeArguments(c, "/run/mcp.json", session, std::nullopt) == before);
     CHECK(std::find(before.begin(), before.end(), "--plugin-dir") == before.end());
     // Agents on, the plugin folder resolved: --plugin-dir <that folder>, once.
-    c.agents = ai::agentRoles(false, {}, true);
+    c.agents = ai::agentRoles(ai::ArtApps{}, {}, true);
     const auto on = ai::claudeArguments(c, "/run/mcp.json", session, std::nullopt, fs::path("/run/agents.json"));
     REQUIRE(std::count(on.begin(), on.end(), "--plugin-dir") == 1);
     CHECK(*(std::find(on.begin(), on.end(), "--plugin-dir") + 1) == "/app/studio-plugin");
     // Agents on but no plugin found: nothing is passed.
     c.pluginDir.clear();
-    c.agents = ai::agentRoles(false);
+    c.agents = ai::agentRoles(ai::ArtApps{});
     const auto none = ai::claudeArguments(c, "/run/mcp.json", session, std::nullopt, fs::path("/run/agents.json"));
     CHECK(std::find(none.begin(), none.end(), "--plugin-dir") == none.end());
     // The isolation flags are untouched either way.

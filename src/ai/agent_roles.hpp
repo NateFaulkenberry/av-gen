@@ -12,13 +12,14 @@
 //   orchestrator  avgen             today's set                                                  the Settings model
 //   engine        avgen-engine      the engine catalogue (today's filter)                        sonnet, medium
 //   art           avgen-art         asset.import, asset.get, render.capture, the reads and the   opus, high
-//                                   Blender tools of the art lane (ADR-2419)
+//                                   application tools of the art lane (Blender, Houdini: ADR-2419, ADR-3091)
 //
 // No nesting and no background tasks are Claude Code settings Studio passes through the environment
 // (claude_env::SessionVariables::subagents), so a turn's `result` comes after every agent it started has finished.
 //
 // Nothing here reads a file, the environment or a credential. The generated text is Studio's own, never the project's.
 
+#include "ai/art_apps.hpp"
 #include "ai/tool_api.hpp"
 
 #include <nlohmann/json.hpp>
@@ -59,17 +60,19 @@ struct AgentPlan {
     [[nodiscard]] bool operator==(const AgentPlan&) const = default;
 };
 
-// The delegated roles, in order. Not the orchestrator. The art agent without Blender (the art lane off).
+// The delegated roles, in order. Not the orchestrator. The art agent without any application (the art lane off).
 [[nodiscard]] const std::vector<AgentRole>& defaultAgentRoles();
-// ADR-2419: the same, with the art agent's text for the art lane when `blender` (its Blender tools are offered).
+// ADR-2419, ADR-3091: the same, with the art agent's text for the applications `apps` says can run (their tools are
+// offered).
 // ADR-2451: `plan` switches a role off (it is left out: no server, no ticket) and overrides its model and effort.
-// ADR-2452: `studioSkills` preloads Studio's two skills (studio_plugin.hpp) on the engine and art agents.
-[[nodiscard]] std::vector<AgentRole> agentRoles(bool blender, const AgentPlan& plan = {}, bool studioSkills = false);
+// ADR-2452: `studioSkills` preloads Studio's skills (studio_plugin.hpp) on the engine and art agents: each role the
+// ones for its work, the art agent's for the applications it has.
+[[nodiscard]] std::vector<AgentRole> agentRoles(const ArtApps& apps, const AgentPlan& plan = {}, bool studioSkills = false);
 
 // May `role`'s connection call `tool`? The orchestrator and the engine agent: every tool (the attach endpoint's own
 // base filter still applies on top: never `transaction.*`, the project lifecycle or the performance mode). The art agent:
-// `asset.import`, `asset.get`, `render.capture` and the read-only tools; no other writes. The Blender tools
-// (`blender.*`, ADR-2419): the art agent only. An unknown role: nothing.
+// `asset.import`, `asset.get`, `render.capture` and the read-only tools; no other writes. The application tools
+// (`blender.*` and every other application's; ADR-2419, ADR-3091): the art agent only. An unknown role: nothing.
 [[nodiscard]] bool roleMayCall(std::string_view role, std::string_view tool, const ToolRegistry& tools);
 
 // The `agents.json` text: `{ "<name>": { description, prompt, tools: ["mcp__avgen-<name>__*", "Read", ("Glob", "Grep" for

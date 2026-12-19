@@ -71,13 +71,13 @@ TEST_CASE("Agent settings: names Studio passes to claude are checked", "[app][cl
 }
 
 TEST_CASE("A plan switches a role off and overrides a role's model and effort", "[ai][agents][adr2451]") {
-    const auto defaults = ai::agentRoles(false);
+    const auto defaults = ai::agentRoles(ai::ArtApps{});
     CHECK(defaults == ai::defaultAgentRoles());
 
     ai::AgentPlan plan;
     plan.engine = {false, "", ""};
     plan.art = {true, "sonnet", "low"};
-    const auto roles = ai::agentRoles(false, plan);
+    const auto roles = ai::agentRoles(ai::ArtApps{}, plan);
     REQUIRE(roles.size() == 1);
     CHECK(roles[0].name == "art");
     CHECK(roles[0].model == "sonnet");
@@ -85,11 +85,11 @@ TEST_CASE("A plan switches a role off and overrides a role's model and effort", 
     CHECK(roles[0].prompt == defaults[1].prompt); // the text is Studio's, never the settings'
 
     plan.art.enabled = false;
-    CHECK(ai::agentRoles(true, plan).empty());
+    CHECK(ai::agentRoles(ai::ArtApps::blenderOnly(true), plan).empty());
     CHECK(ai::delegationRoleText({}, 2).empty()); // no roles: the orchestrator is told nothing about delegation
     // An empty model or effort keeps the role's own.
     plan = {};
-    CHECK(ai::agentRoles(false, plan) == defaults);
+    CHECK(ai::agentRoles(ai::ArtApps{}, plan) == defaults);
 }
 
 TEST_CASE("Runs have no caps: an old settings file's limits are ignored and nothing caps a turn", "[ai][agents][limits][adr2652]") {
@@ -101,7 +101,7 @@ TEST_CASE("Runs have no caps: an old settings file's limits are ignored and noth
     CHECK(loaded->model == "sonnet");
     CHECK_FALSE(loaded->toJson().contains("limits"));
     // The agents' definitions carry no maxTurns.
-    const std::vector<ai::AgentRole> roles = ai::agentRoles(true, ai::AgentPlan{});
+    const std::vector<ai::AgentRole> roles = ai::agentRoles(ai::ArtApps::blenderOnly(true), ai::AgentPlan{});
     std::map<std::string, std::string> tickets;
     for (const ai::AgentRole& r : roles) {
         tickets[r.name] = "ticket";

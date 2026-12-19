@@ -7,6 +7,7 @@ where the app is installed (see `src/ai/studio_plugin.hpp`); nothing here names 
 |---|---|---|
 | `scene-authoring` | the engine and art agents | `docs/api/tools.md` (generated), `docs/authoring.md`, `docs/api/README.md` |
 | `art-handoff` | the engine and art agents | `docs/api/gltf-export.md`, `src/ai/art_lane.cpp`, `src/ai/agent_roles.cpp` |
+| `art-apps` | the art agent, when any art application can run | `src/ai/art_apps.hpp`, `src/ai/agent_roles.cpp` |
 
 The skills condense those pages and point at the tools by name. They never restate a parameter range or a schema: the
 tools answer those (`parameter.get`, `tools/list`). When a source page changes, change the skill with it.
