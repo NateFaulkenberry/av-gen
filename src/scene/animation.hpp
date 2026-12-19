@@ -26,6 +26,7 @@
 #include <glm/glm.hpp>
 
 #include <cstdint>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <string>
@@ -264,12 +265,75 @@ private:
 
 // RigId / kInvalidRig live in scene_types.hpp, beside the Entity that names one.
 
+// ADR-3066: a rig's clips, shared by every copy of the rig until one of them changes its own. A rig is copied per
+// node instance (ADR-086) and its clips are not edited after load, so a scene with forty characters on one file held
+// forty copies of the same keyframes and paid for every one of them on open. Reading is the vector's const interface
+// (or the vector itself, by conversion); a change goes through `mutate()` or one of the named mutators, which copy the
+// clips first when another rig still shares them. A copy is therefore never visible to the rig it was copied from.
+class ClipList {
+public:
+    using value_type = AnimationClip;
+    using const_iterator = std::vector<AnimationClip>::const_iterator;
+    using size_type = std::size_t;
+
+    ClipList() = default;
+    ClipList(std::vector<AnimationClip> clips) // NOLINT(google-explicit-constructor): a vector is a clip list
+        : clips_(std::make_shared<std::vector<AnimationClip>>(std::move(clips))) {}
+    ClipList(std::initializer_list<AnimationClip> clips) : ClipList(std::vector<AnimationClip>(clips)) {}
+    ClipList& operator=(std::vector<AnimationClip> clips) {
+        clips_ = std::make_shared<std::vector<AnimationClip>>(std::move(clips));
+        return *this;
+    }
+
+    [[nodiscard]] const std::vector<AnimationClip>& get() const { return clips_ ? *clips_ : empty_(); }
+    operator const std::vector<AnimationClip>&() const { return get(); } // NOLINT(google-explicit-constructor)
+
+    [[nodiscard]] size_type size() const { return get().size(); }
+    [[nodiscard]] bool empty() const { return get().empty(); }
+    [[nodiscard]] const_iterator begin() const { return get().begin(); }
+    [[nodiscard]] const_iterator end() const { return get().end(); }
+    [[nodiscard]] const_iterator cbegin() const { return get().cbegin(); }
+    [[nodiscard]] const_iterator cend() const { return get().cend(); }
+    [[nodiscard]] const AnimationClip& operator[](size_type i) const { return get()[i]; }
+    [[nodiscard]] const AnimationClip& at(size_type i) const { return get().at(i); }
+    [[nodiscard]] const AnimationClip& front() const { return get().front(); }
+    [[nodiscard]] const AnimationClip& back() const { return get().back(); }
+    [[nodiscard]] const AnimationClip* data() const { return get().data(); }
+
+    // This rig's own clips, copied first if another rig shares them.
+    [[nodiscard]] std::vector<AnimationClip>& mutate() {
+        if (!clips_) {
+            clips_ = std::make_shared<std::vector<AnimationClip>>();
+        } else if (clips_.use_count() > 1) {
+            clips_ = std::make_shared<std::vector<AnimationClip>>(*clips_);
+        }
+        return *clips_;
+    }
+    void push_back(AnimationClip clip) { mutate().push_back(std::move(clip)); }
+    template <typename... Args>
+    AnimationClip& emplace_back(Args&&... args) {
+        return mutate().emplace_back(std::forward<Args>(args)...);
+    }
+    void clear() { clips_.reset(); }
+    void reserve(size_type n) { mutate().reserve(n); }
+
+    // Whether two lists hold the very same clips (not equal ones): what sharing promises, and what a test checks.
+    [[nodiscard]] bool sharesWith(const ClipList& other) const { return clips_ && clips_ == other.clips_; }
+
+private:
+    static const std::vector<AnimationClip>& empty_() {
+        static const std::vector<AnimationClip> none;
+        return none;
+    }
+    std::shared_ptr<std::vector<AnimationClip>> clips_;
+};
+
 // A skinned character: the rig, the clips it can play, the machine driving it, and the joint
 // matrices the renderer uploads. Scene::rigs holds these; Entity::rig names one.
 struct SkinnedRig {
     std::string name;
     Skeleton skeleton;
-    std::vector<AnimationClip> clips;
+    ClipList clips; // ADR-3066: shared by every copy of this rig until one changes its own
     AnimationPlayer player;
     // ADR-821: what each clip IS -- loop or one-shot, flight and peak, plants -- measured on first
     // request and shared by every copy of this rig (rigs are copied per node; the clips are not
@@ -320,7 +384,7 @@ struct SkinnedRig {
     // thresholds that do not suit it, and phase matching will silently do nothing.
     std::uint32_t analyse(const ContactSettings& settings = {});
     // What `AnimationPlayer::play` needs to align phases on this rig.
-    [[nodiscard]] AnimationPlayer::PhaseMatch phaseMatch() const { return {&clips, &clipPhases}; }
+    [[nodiscard]] AnimationPlayer::PhaseMatch phaseMatch() const { return {&clips.get(), &clipPhases}; }
 
     // ---- root motion (ADR-337) -------------------------------------------------------------
     // Which of this rig's clips hand their root displacement to the simulation instead of drawing

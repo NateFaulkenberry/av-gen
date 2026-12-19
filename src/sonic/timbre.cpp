@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <thread>
 
 namespace avgen::sonic {
 
@@ -364,10 +365,29 @@ std::vector<TimbreFeatures> analyzeTimbre(const analysis::AnalysisTrack& track, 
     if (track.empty()) {
         return out;
     }
-    TimbreAnalyzer analyzer(track.config().sampleRate, track.config().windowSize, config);
-    out.reserve(track.frames().size());
-    for (const analysis::AnalysisFrame& frame : track.frames()) {
-        out.push_back(analyzer.analyze(frame));
+    // ADR-3069: a frame's features are a pure function of that frame (the analyzer's members are scratch), so the
+    // song is cut into contiguous runs analysed on worker threads, one analyzer each, and the result is the serial
+    // pass's to the bit. A whole song took 1.3 s of the main thread on a project open (measured on Neon Dreams).
+    const auto& frames = track.frames();
+    out.resize(frames.size());
+    const std::size_t workers = std::min<std::size_t>(
+        std::max<std::size_t>(1, frames.size() / 256), std::max(1u, std::min(8u, std::thread::hardware_concurrency())));
+    const auto run = [&](std::size_t w) {
+        TimbreAnalyzer analyzer(track.config().sampleRate, track.config().windowSize, config);
+        const std::size_t first = frames.size() * w / workers;
+        const std::size_t last = frames.size() * (w + 1) / workers;
+        for (std::size_t i = first; i < last; ++i) {
+            out[i] = analyzer.analyze(frames[i]);
+        }
+    };
+    std::vector<std::thread> threads;
+    threads.reserve(workers > 0 ? workers - 1 : 0);
+    for (std::size_t w = 1; w < workers; ++w) {
+        threads.emplace_back(run, w);
+    }
+    run(0);
+    for (std::thread& t : threads) {
+        t.join();
     }
     return out;
 }

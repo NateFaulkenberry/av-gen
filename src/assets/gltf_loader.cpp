@@ -1,6 +1,7 @@
 #include "assets/gltf_loader.hpp"
 
 #include "assets/image.hpp"
+#include "assets/image_decode_cache.hpp"
 #include "core/log.hpp"
 
 // fastgltf is a private dependency of avgen_core: its headers are included only here.
@@ -934,7 +935,9 @@ private:
                 return std::nullopt;
             }
             const std::filesystem::path file = directory_ / uri->uri.fspath();
-            result = loadImage(file, srgb);
+            result = options_.images != nullptr
+                         ? options_.images->fromFile(file, srgb, [&] { return loadImage(file, srgb); })
+                         : loadImage(file, srgb);
             if (result) {
                 result->name = name;
                 // ADR-2110: by resolved path, so assets that reference one image file can share its texture
@@ -943,7 +946,7 @@ private:
                 result->source = (ec ? file.lexically_normal() : canonical).string();
             }
         } else if (const auto bytes = inMemoryBytes(image.data); !bytes.empty()) {
-            result = loadImageFromMemory(bytes, srgb, name);
+            result = decodeBytes(bytes, srgb, name);
         } else {
             warn(fmt::format("image '{}': unsupported image source; texture skipped", name));
             return std::nullopt;
@@ -977,7 +980,20 @@ private:
             return fail("bufferView {} exceeds buffer {} ({} bytes)", source.bufferViewIndex,
                         view.bufferIndex, bytes.size());
         }
-        return loadImageFromMemory(bytes.subspan(view.byteOffset, view.byteLength), srgb, name);
+        return decodeBytes(bytes.subspan(view.byteOffset, view.byteLength), srgb, name);
+    }
+
+    // ADR-3065: bytes inside the file, through the load's decode cache when there is one. The name is the asking
+    // file's own either way (a hit carries the name of whichever file decoded it first).
+    Result<scene::TextureData> decodeBytes(std::span<const std::uint8_t> bytes, bool srgb, const std::string& name) {
+        if (options_.images == nullptr) {
+            return loadImageFromMemory(bytes, srgb, name);
+        }
+        auto result = options_.images->fromBytes(bytes, srgb, [&] { return loadImageFromMemory(bytes, srgb, name); });
+        if (result) {
+            result->name = name;
+        }
+        return result;
     }
 
     // ---- lights and cameras --------------------------------------------------------------------

@@ -2459,7 +2459,7 @@ void Composition::AnimationSink::setLocomotion(const entity::LocomotionState& st
 // authored speed would be inventing the number ADR-540 measured as underivable.
 void Composition::AnimationSink::buildChain(const SkinnedRig& rig) {
     clipProvider_.clearEntries();
-    clipProvider_.setClips(&rig.clips);
+    clipProvider_.setClips(&rig.clips.get());
     chain_.clear();
 
     const auto entryFor = [&](entity::Activity activity, float authored) {

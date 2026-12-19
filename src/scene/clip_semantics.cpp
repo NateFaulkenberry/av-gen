@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <thread>
 
 namespace avgen::scene {
 namespace {
@@ -127,17 +128,17 @@ ClipSemanticsTable clipSemantics(const Skeleton& skeleton, const std::vector<Ani
         table.feet.push_back(skeleton.joints[static_cast<std::size_t>(f)].name);
         contactJoints.push_back(ContactJoint{skeleton.joints[static_cast<std::size_t>(f)].name, ContactKind::Foot});
     }
-    Pose pose;
-    std::vector<glm::mat4> model;
-    setRestPose(skeleton, pose);
-    poseToModel(skeleton, pose, model);
+    Pose restPose;
+    std::vector<glm::mat4> restModel;
+    setRestPose(skeleton, restPose);
+    poseToModel(skeleton, restPose, restModel);
     if (feet.empty()) {
         table.warnings.push_back("no joint reads as a foot, so nothing about the ground is known: every clip "
                                  "is reported grounded, with no flight and no contact events");
     } else {
-        table.groundDatum = model[static_cast<std::size_t>(feet.front())][3].y;
+        table.groundDatum = restModel[static_cast<std::size_t>(feet.front())][3].y;
         for (const int f : feet) {
-            table.groundDatum = std::min(table.groundDatum, model[static_cast<std::size_t>(f)][3].y);
+            table.groundDatum = std::min(table.groundDatum, restModel[static_cast<std::size_t>(f)][3].y);
         }
     }
     // What can touch the ground: the feet, and the rest of the body's extremities. Feet alone read a
@@ -155,8 +156,10 @@ ClipSemanticsTable clipSemantics(const Skeleton& skeleton, const std::vector<Ani
     const float band = settings.supportFraction * table.restHeight;
     const float dt = 1.0f / std::max(settings.sampleRate, 1.0f);
 
-    table.clips.reserve(clips.size());
-    for (const AnimationClip& clip : clips) {
+    // ADR-3067: one clip's semantics depend on that clip, the skeleton and the settings alone (the scratch pose is reset
+    // at the top of each), so the clips are measured in parallel, each worker with its own scratch, and gathered in clip
+    // order: the table is the one the serial loop built, at a fraction of the wall time on the first frame that asks.
+    const auto measure = [&](const AnimationClip& clip, Pose& pose, std::vector<glm::mat4>& model) -> ClipSemantics {
         ClipSemantics s;
         const std::string_view full = clip.name;
         const std::size_t bar = full.rfind('|');
@@ -268,7 +271,30 @@ ClipSemanticsTable clipSemantics(const Skeleton& skeleton, const std::vector<Ani
         }
         std::stable_sort(s.events.begin(), s.events.end(),
                          [](const ClipEvent& a, const ClipEvent& b) { return a.seconds < b.seconds; });
-        table.clips.push_back(std::move(s));
+        return s;
+    };
+    table.clips.resize(clips.size());
+    const std::size_t workers =
+        std::min<std::size_t>(clips.size(), std::max(1u, std::min(8u, std::thread::hardware_concurrency())));
+    const auto run = [&](std::size_t first) {
+        Pose scratchPose;
+        std::vector<glm::mat4> scratchModel;
+        for (std::size_t c = first; c < clips.size(); c += workers) {
+            table.clips[c] = measure(clips[c], scratchPose, scratchModel);
+        }
+    };
+    if (workers <= 1) {
+        run(0);
+    } else {
+        std::vector<std::thread> threads;
+        threads.reserve(workers - 1);
+        for (std::size_t w = 1; w < workers; ++w) {
+            threads.emplace_back(run, w);
+        }
+        run(0);
+        for (std::thread& t : threads) {
+            t.join();
+        }
     }
     return table;
 }

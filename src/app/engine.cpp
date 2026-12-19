@@ -26,6 +26,7 @@
 
 #include "assets/image.hpp"
 #include "core/hash.hpp"
+#include "core/json_file.hpp"
 #include "core/log.hpp"
 #include "core/vortex.hpp"
 #include "core/wind.hpp"
@@ -2097,12 +2098,17 @@ Result<void> Engine::loadFile(const std::filesystem::path& path) try {
         return loadEnvironment(path);
     }
     if (ext == ".json") {
-        std::ifstream in(path);
-        nlohmann::json doc = nlohmann::json::parse(in, nullptr, false);
-        if (doc.is_object() && doc.value("format", std::string()) == scene::Composition::kFormatName) {
+        // ADR-3068: read once for the open; loadProject takes this same document, and the slot is empty after.
+        const auto doc = readJsonFile(path);
+        const bool composition = doc && doc->is_object() &&
+                                 doc->value("format", std::string()) == scene::Composition::kFormatName;
+        if (composition) {
+            forgetJsonFile();
             return loadComposition(path);
         }
-        return loadProject(path);
+        auto loaded = loadProject(path);
+        forgetJsonFile();
+        return loaded;
     }
     if (ext == ".wgsl" || ext == ".isf") {
         auto id = addShaderLayer(path, shaders::LayerStage::Background);
@@ -2120,6 +2126,7 @@ Result<void> Engine::loadFile(const std::filesystem::path& path) try {
     // A key of the wrong type (`"format": 1`) makes `.value()`/`.get<T>()` throw; nothing above
     // this caught it, so a damaged file terminated the application instead of failing to open
     // (tests/integration/test_project_malformed.cpp).
+    forgetJsonFile(); // ADR-3068
     return fail("'{}' is not a valid project or scene: {}", path.string(), e.what());
 }
 

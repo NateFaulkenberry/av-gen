@@ -1406,6 +1406,12 @@ confirm the citation you are about to change is your own.
 | [3080](ADR-3080-chat-thread-follows.md) | Create's thread stays pinned to the bottom as content grows while the person is there; scrolled up, it is left alone. |
 | [3081](ADR-3081-composer-box-grows.md) | Create's message box takes any length of text (no 4 KB cut) and grows from three lines to 40% of the panel. |
 | [3082](ADR-3082-model-effort-change-next-message.md) | A model or effort change applies on the next message (a new session resumed from the same conversation, never during a turn), and the chat says so once. |
+| [3065](ADR-3065-an-image-is-decoded-once-per-load.md) | A project load decodes each image once, keyed on the SHA-256 of its encoded bytes, how it was read and its colour space (`assets::ImageDecodeCache`, owned by the registry, emptied when the load ends). |
+| [3066](ADR-3066-a-rigs-copies-share-its-clips.md) | `SkinnedRig::clips` is a copy-on-write `ClipList`: a rig's copies share its clips until one changes its own. |
+| [3067](ADR-3067-clip-semantics-are-measured-in-parallel.md) | `clipSemantics` measures a rig's clips on worker threads, each with its own scratch, and gathers them in clip order: the serial table. |
+| [3068](ADR-3068-a-project-file-is-parsed-once-per-open.md) | An open parses the project file once: one slot keyed on the path and the file's exact bytes, taken by `loadProject` and emptied when the open ends. |
+| [3069](ADR-3069-timbre-is-analysed-on-workers.md) | `analyzeTimbre` analyses contiguous runs of a song on worker threads, one analyzer each: the serial pass to the bit. |
+| [3070](ADR-3070-asset-hashes-are-computed-during-the-load.md) | A project's song and stems are hashed on workers while the scene builds; the saved baseline waits for them. |
 | [3085](ADR-3085-readable-folders.md) | Settings > Claude > Readable folders (the Desktop by default): the orchestrator and engine agent may read, list and search them; credential, keychain, preference and art-sandbox places stay closed, and broad roots are refused. |
 | [3086](ADR-3086-glob-and-grep.md) | Listing and searching with Claude Code's Glob and Grep, scoped by `Read(//...)` rules and `--add-dir`; never a bare Glob or Grep allow rule. |
 | [3087](ADR-3087-art-agent-read-guard.md) | The art agent's Read, Glob and Grep stay inside the project through an agent-scoped PreToolUse hook (`avgen agent-read-guard`). |
