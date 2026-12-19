@@ -1,8 +1,10 @@
 """The owner's reference camera and close cameras for the hero compares (the art agent's camref recipe: night look from 0,
-compare copy in ../av-gen-sa-compare/examples/sa-compare-<v>/. Writes tmp-camref[-<shot>].{scene.json,json} there."""
+compare copy given as the third argument (the directory of sa-compare-<v>). Writes tmp-camref[-<shot>].{scene.json,json} there."""
 import json, os, sys
+if len(sys.argv) != 4:
+    sys.exit('usage: compare_camref.py <v> <shot> <compare-copy directory>')
 v, shot = sys.argv[1], sys.argv[2]
-E = f'/Users/natefaulkenberry/Documents/GitHub/av-gen-sa-compare/examples/sa-compare-{v}/'
+E = os.path.join(sys.argv[3], '')
 CAMS = {'ref': ([67.956, 4.16, 1356.186], [74.965, 3.06, 1349.764], 58.0),        # the owner's screenshot camera
         'alien': ([76.0, 3.05, 1344.93], [72.9, 2.8, 1348.0], 36.0),           # the alien by the fire, close
         'fire': ([71.9, 2.75, 1351.9], [74.26, 1.95, 1349.62], 34.0),            # the campfire, close
