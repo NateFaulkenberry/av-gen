@@ -301,7 +301,7 @@ Result<ClaudeSettings> ClaudeSettings::fromJson(const json& doc) {
             }
         }
     }
-    // ADR-3085: the folders the assistant may read. Absent: the default (the Desktop). Present, even empty: as written,
+    // ADR-3085: the folders the assistant may read. Absent: the default (the Desktop and ~/Documents/AV Gen). Present, even empty: as written,
     // each entry once, and only entries of the right shape (whether one may be read is decided at each launch).
     if (const auto it = doc.find("readableFolders"); it != doc.end() && it->is_array()) {
         out.readableFolders.clear();

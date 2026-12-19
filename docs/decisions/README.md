@@ -1417,7 +1417,7 @@ confirm the citation you are about to change is your own.
 | [3080](ADR-3080-chat-thread-follows.md) | Create's thread stays pinned to the bottom as content grows while the person is there; scrolled up, it is left alone. |
 | [3081](ADR-3081-composer-box-grows.md) | Create's message box takes any length of text (no 4 KB cut) and grows from three lines to 40% of the panel. |
 | [3082](ADR-3082-model-effort-change-next-message.md) | A model or effort change applies on the next message (a new session resumed from the same conversation, never during a turn), and the chat says so once. |
-| [3085](ADR-3085-readable-folders.md) | Settings > Claude > Readable folders (the Desktop by default): the orchestrator and engine agent may read, list and search them; credential, keychain, preference and art-sandbox places stay closed, and broad roots are refused. |
+| [3085](ADR-3085-readable-folders.md) | Settings > Claude > Readable folders (the Desktop and ~/Documents/AV Gen by default): the orchestrator and engine agent may read, list and search them; credential, keychain, preference and art-sandbox places stay closed, and broad roots are refused. |
 | [3086](ADR-3086-glob-and-grep.md) | Listing and searching with Claude Code's Glob and Grep, scoped by `Read(//...)` rules and `--add-dir`; never a bare Glob or Grep allow rule. |
 | [3087](ADR-3087-art-agent-read-guard.md) | The art agent's Read, Glob and Grep stay inside the project through an agent-scoped PreToolUse hook (`avgen agent-read-guard`). |
 | [3088](ADR-3088-archive-attachments.md) | An attached .zip/.tar/.tgz/.tar.bz2/.7z/.rar is unpacked with the system libarchive into `references/<name>/`, under untrusted-input rules and size limits. |

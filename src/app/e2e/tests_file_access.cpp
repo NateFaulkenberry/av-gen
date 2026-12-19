@@ -408,10 +408,14 @@ void addFileAccessTests(std::vector<TestDef>& out) {
             .step("the Desktop is back",
                   [](Driver& d) { return waitForSaved(d, [](const auto& v) { return has(v, "~/Desktop"); }, "~/Desktop back"); },
                   15.0)
-            .click("Remove Moodboards", exactly(kSettings, "Remove", 0))
-            .step("only the Desktop",
+            .click("Remove Moodboards", exactly(kSettings, "Remove", 1))
+            .step("only the defaults",
                   [](Driver& d) {
-                      return waitForSaved(d, [](const auto& v) { return v == std::vector<std::string>{"~/Desktop"}; }, "[~/Desktop]");
+                      return waitForSaved(d,
+                                          [](const auto& v) {
+                                              return v == std::vector<std::string>{"~/Documents/AV Gen", "~/Desktop"};
+                                          },
+                                          "[~/Documents/AV Gen, ~/Desktop]");
                   },
                   15.0)
             .step("close Settings", closeSettings)

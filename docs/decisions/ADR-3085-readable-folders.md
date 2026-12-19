@@ -41,3 +41,21 @@ parentheses are fine.
 
 macOS protects the Desktop (TCC). The first read of a Desktop file asks for permission on behalf of whichever app is
 responsible for Studio (see ADR-3089).
+
+## Amendment (2026-12-19): `~/Documents/AV Gen` is a default too
+
+The owner keeps AV Gen projects in `~/Documents/AV Gen`, so the default is now `["~/Desktop", "~/Documents/AV Gen"]`
+(`ai::kDefaultReadableFolders`; `ClaudeSettings` starts from it). The path has a space; that is fine in a rule (see
+"Proved" above), and is passed as one `--add-dir` argument and as `Read(//<home>/Documents/AV Gen/**)`.
+
+- A default entry whose folder does not exist on this machine is skipped quietly: `resolveReadAccess` neither grants nor
+  reports it (no log line), and Settings shows no warning on its row (`ai::absentDefaultReadableFolder`). Most people
+  have no such folder.
+- The setting stores entries as text, with no mark for "default" versus "added by the person". The rule is therefore by
+  text: an entry equal, as written, to one of the defaults and whose folder is absent is skipped quietly, whoever put it
+  there. Any other missing entry is refused as before (`does not exist`, a warning row and a log line). The cost is that
+  a person who typed `~/Documents/AV Gen` themselves and later deletes the folder is not told; the benefit is no extra
+  state in the settings file.
+- An existing saved settings file keeps its list as written (`fromJson` takes a present `readableFolders` as is), so a
+  file that already holds `["~/Desktop"]` does not gain the new default. There is no migration (no compat shims): such a
+  person adds the folder in Settings > Claude > Readable folders > Add folder....
