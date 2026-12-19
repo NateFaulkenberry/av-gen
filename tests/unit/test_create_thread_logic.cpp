@@ -431,3 +431,13 @@ TEST_CASE("A message's selectable text is stable per frame and carries no marker
     CHECK(blockPlainText(a[0]) == "Raised fog to 0.25.");
     CHECK(blockPlainText(a.back()).find("code line") != std::string::npos);
 }
+
+// ADR-3080: the thread follows like a chat app.
+TEST_CASE("the thread follows new content at the bottom, and leaves a person who scrolled up", "[create][thread]") {
+    using avgen::ui::workspace::threadFollows;
+    CHECK(threadFollows(500.0f, 500.0f, false));   // at the bottom
+    CHECK(threadFollows(497.0f, 500.0f, false));   // within a few points of it
+    CHECK(threadFollows(0.0f, 0.0f, false));       // nothing to scroll yet
+    CHECK_FALSE(threadFollows(300.0f, 500.0f, false)); // scrolled up to read
+    CHECK(threadFollows(300.0f, 500.0f, true));    // the person's own message always goes to the bottom
+}

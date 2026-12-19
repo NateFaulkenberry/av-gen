@@ -363,7 +363,8 @@ void CreateWorkspace::send() {
     if (sendAction(facts) == SendAction::Queue) {
         // The orchestrator is mid-turn: the message waits for its next one.
         model_.queue(std::move(text));
-        std::fill(draft_.begin(), draft_.end(), '\0');
+        followThread_ = true;
+        draft_.clear();
         attached_.clear();
         status_.clear();
         return;
@@ -372,7 +373,8 @@ void CreateWorkspace::send() {
         return;
     }
     if (model_.sendWithWaiting(std::move(text), std::chrono::system_clock::now())) {
-        std::fill(draft_.begin(), draft_.end(), '\0');
+        followThread_ = true;
+        draft_.clear();
         attached_.clear();
         selectedId_.clear();
         status_.clear();
@@ -1284,7 +1286,7 @@ void CreateWorkspace::drawThread(float height) {
         return;
     }
     const float width = ImGui::GetContentRegionAvail().x;
-    const bool atBottom = ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4.0f;
+    const bool follow = threadFollows(ImGui::GetScrollY(), ImGui::GetScrollMaxY(), followThread_);
     // Heights: the measured one at this width, else an estimate from the text (replaced once the row is drawn).
     std::vector<float> h(rows.size());
     const float line = ImGui::GetTextLineHeightWithSpacing();
@@ -1333,12 +1335,15 @@ void CreateWorkspace::drawThread(float height) {
     }
     ImGui::SetCursorPosY(base + win.total);
     ImGui::Dummy(ImVec2(width, 4.0f));
-    if (rows.size() != rowsSeen_) {
-        if (atBottom || rowsSeen_ == 0) {
-            ImGui::SetScrollHereY(1.0f);
-        }
-        rowsSeen_ = rows.size();
+    // Pinned every frame, not only when a row appears: a reply grows in place, and a row measured taller than its
+    // estimate moves the bottom a frame after it was first laid out.
+    if (follow || rowsSeen_ == 0) {
+        ImGui::SetScrollHereY(1.0f);
     }
+    followThread_ = false;
+    rowsSeen_ = rows.size();
+    threadScrollY_ = ImGui::GetScrollY();
+    threadScrollMax_ = ImGui::GetScrollMaxY();
     ImGui::EndChild();
 }
 

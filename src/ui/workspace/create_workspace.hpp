@@ -169,6 +169,18 @@ public:
     void closeDetails() { detailsOpen_ = false; }
     [[nodiscard]] bool detailsOpen() const { return detailsOpen_; }
     [[nodiscard]] const std::string& statusLine() const { return status_; }
+    // The thread's scroll and the composer box's height, as last drawn (the Studio E2E reads them).
+    [[nodiscard]] float threadScrollY() const { return threadScrollY_; }
+    [[nodiscard]] float threadScrollMax() const { return threadScrollMax_; }
+    // Every notice line the thread carries (an account switch, a model or effort change), for a test.
+    [[nodiscard]] std::vector<std::string> noticeLines() const {
+        std::vector<std::string> out;
+        for (const auto& [id, lines] : notices_) {
+            out.insert(out.end(), lines.begin(), lines.end());
+        }
+        return out;
+    }
+    [[nodiscard]] float composerBoxHeightNow() const { return composerBoxH_; }
 
     // Files attached to the next message. A model or audio file goes in through the project's import tools (assets/models,
     // audio); anything else is copied into the project's references/. Each shows as a chip until the message is sent.
@@ -277,6 +289,14 @@ private:
     };
     std::map<std::string, Height> heights_;
     std::size_t rowsSeen_ = 0;
+    bool followThread_ = false;     // the person just sent: the thread goes to the bottom whatever it was doing
+    float threadScrollY_ = 0.0f;    // as last drawn (a test reads these)
+    float threadScrollMax_ = 0.0f;
+    // The composer box: its height as last drawn, and the wrapped height of the draft it was measured for.
+    float composerBoxH_ = 0.0f;
+    float draftTextH_ = 0.0f;
+    std::size_t draftMeasuredHash_ = 0;
+    float draftMeasuredW_ = 0.0f;
 
     // The Results' last `output.list`.
     nlohmann::json outputs_;

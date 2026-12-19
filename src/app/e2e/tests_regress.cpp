@@ -11,6 +11,7 @@
 #include "ui/workspace/create_workspace.hpp"
 
 #include <fmt/format.h>
+#include <nlohmann/json.hpp>
 #include <imgui.h>
 #include <imgui_internal.h>
 
@@ -122,7 +123,112 @@ std::optional<std::string> windowOnTopAndClickable(Driver& d, const std::string&
 
 } // namespace
 
+namespace {
+
+// ---- the chat's scroll and message box (ADR-3080..3081) -----------------------------------------------------------------
+
+std::string chatFakeLog(Driver& d) {
+    std::ifstream in(d.outDir() / "fake-claude.jsonl");
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+// The text of the newest message the fake Claude was handed ("" when none).
+std::string lastUserMessage(Driver& d) {
+    std::istringstream in(chatFakeLog(d));
+    std::string line;
+    std::string last;
+    while (std::getline(in, line)) {
+        const auto j = nlohmann::json::parse(line, nullptr, false);
+        if (j.is_object() && j.value("event", "") == "user") {
+            last = j.value("text", "");
+        }
+    }
+    return last;
+}
+
+bool taskRunning(Driver& d) { return d.create() != nullptr && d.create()->model().composerFacts(false).taskRunning; }
+
+T& chatSend(T& t, const std::string& message) {
+    return t.step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+        .type("the message", byId(kThreadWindow, "##message"), message)
+        .click("Send", exactly(kThreadWindow, "Send"));
+}
+
+// A point over the conversation, above the message box.
+std::pair<float, float> overThread(Driver& d) {
+    const Item* box = d.find(byId(kThreadWindow, "##message"));
+    return box == nullptr ? std::pair<float, float>{300.0f, 200.0f} : std::pair<float, float>{box->rect.x0 + 80.0f, box->rect.y0 - 120.0f};
+}
+
+void addChatTests(std::vector<TestDef>& out) {
+    out.push_back(
+        chatSend(T("regress.chat-follows-reply", "regress", "a long agent reply scrolls Create's chat to its end")
+                     .screen("Create > thread")
+                     .component("conversation thread")
+                     .expect("after the orchestrator's long reply (text, a tool call, more text) lands, the thread sits at its "
+                             "bottom with no scrolling by the person")
+                     .tag("regress")
+                     .step("project", needProject, 20.0),
+                 "Stream a long reply please")
+            .waitFor("the reply ends", [](Driver& d) { return !taskRunning(d) && lastUserMessage(d).find("Stream a long") == 0; },
+                     "the orchestrator to finish", 30.0)
+            .frames("settle", 30)
+            .check("the thread is at its bottom",
+                   [](Driver& d) -> std::optional<std::string> {
+                       const auto* c = d.create();
+                       if (c->threadScrollMax() < 200.0f) {
+                           return fmt::format("the thread only scrolls {:.0f} points: the reply was not long enough to test", c->threadScrollMax());
+                       }
+                       if (c->threadScrollY() < c->threadScrollMax() - 4.0f) {
+                           return fmt::format("the thread is at {:.0f} of {:.0f}: the end of the reply is out of view",
+                                              c->threadScrollY(), c->threadScrollMax());
+                       }
+                       return std::nullopt;
+                   })
+            .take());
+
+    out.push_back(
+        chatSend(T("regress.chat-scrolled-up-stays", "regress", "scrolling up to read leaves the chat alone while the reply grows")
+                     .screen("Create > thread")
+                     .component("conversation thread")
+                     .expect("scrolled up mid-reply, the thread is not pulled back down as more of the reply arrives")
+                     .tag("regress")
+                     .step("project", needProject, 20.0),
+                 "Stream a growing reply please")
+            .waitFor("the first part", [](Driver& d) { return taskRunning(d) && d.create()->threadScrollMax() > 300.0f; },
+                     "the first part of the reply", 20.0)
+            .frames("settle", 20)
+            .step("scroll up", [](Driver& d) {
+                const auto [x, y] = overThread(d);
+                return d.scroll(x, y, 8.0f);
+            })
+            .waitFor("scrolled up", [](Driver& d) { return d.create()->threadScrollY() < d.create()->threadScrollMax() - 100.0f; },
+                     "the thread to scroll up", 5.0)
+            .step("note where it is", [](Driver& d) {
+                d.setNum("y0", d.create()->threadScrollY());
+                d.setNum("max0", d.create()->threadScrollMax());
+                return StepResult::done();
+            })
+            .waitFor("the reply grows", [](Driver& d) { return d.create()->threadScrollMax() > std::stod(d.vars["max0"]) + 100.0; },
+                     "more of the reply to arrive", 20.0)
+            .waitFor("the reply ends", [](Driver& d) { return !taskRunning(d); }, "the orchestrator to finish", 30.0)
+            .frames("settle", 20)
+            .check("the view was left where the person put it",
+                   [](Driver& d) -> std::optional<std::string> {
+                       const auto* c = d.create();
+                       if (std::abs(c->threadScrollY() - std::stof(d.vars["y0"])) > 4.0f) {
+                           return fmt::format("the thread moved from {} to {:.0f} (bottom {:.0f}) under the person's reading",
+                                              d.vars["y0"], c->threadScrollY(), c->threadScrollMax());
+                       }
+                       return std::nullopt;
+                   })
+            .take());
+}
+
+} // namespace
+
 void addRegressTests(std::vector<TestDef>& out) {
+    addChatTests(out);
     // 5. Settings opened from the New Project sheet was under the sheet, dimmed and unclickable (fixed, ADR-2661).
     out.push_back(
         T("regress.settings-over-new-project", "regress", "Settings opened over the New Project sheet is on top and usable")

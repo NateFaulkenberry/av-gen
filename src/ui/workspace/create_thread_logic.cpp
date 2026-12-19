@@ -1146,4 +1146,15 @@ std::string blockPlainText(const TextBlock& block) {
     return out;
 }
 
+bool threadFollows(float scrollY, float scrollMax, bool justSent) {
+    return justSent || scrollY >= scrollMax - 4.0f;
+}
+
+float composerBoxHeight(float contentHeight, float lineHeight, float padY, float panelHeight, int minLines,
+                        float maxFraction) {
+    const float least = lineHeight * static_cast<float>(minLines) + padY * 2.0f;
+    const float most = std::max(least, panelHeight * maxFraction);
+    return std::clamp(contentHeight + padY * 2.0f, least, most);
+}
+
 } // namespace avgen::ui::workspace
