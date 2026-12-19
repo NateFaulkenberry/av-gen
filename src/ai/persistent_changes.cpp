@@ -105,22 +105,4 @@ json persistentChanges(const json& affected) {
     return out;
 }
 
-std::string persistentChangesFooter(const json& changes, std::size_t cap) {
-    if (!changes.is_array() || changes.empty()) {
-        return {};
-    }
-    std::string out =
-        "\n\nWhat stays in the project after this request (undo the request to put it back, or ask me to):";
-    std::size_t shown = 0;
-    for (const json& c : changes) {
-        if (shown == cap) {
-            out += fmt::format("\n- and {} more", changes.size() - cap);
-            break;
-        }
-        out += "\n- " + c.value("text", std::string{});
-        ++shown;
-    }
-    return out;
-}
-
 } // namespace avgen::ai

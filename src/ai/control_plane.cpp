@@ -932,9 +932,8 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
     d.outcome.success = true;
     d.outcome.summary =
         d.finalText.empty() ? fmt::format("Finished after {} tool call(s).", d.outcome.toolCalls) : d.finalText;
-    // ADR-2771: the reply ends with what the engine measured stayed in the project, whatever the model wrote.
+    // ADR-2771: what the engine measured stayed in the project; the change list shows it, the reply is the model's own.
     d.outcome.persistentChanges = persistentChanges(d.outcome.affected);
-    d.outcome.summary += persistentChangesFooter(d.outcome.persistentChanges);
     {
         Activity a;
         a.kind = ActivityKind::TaskFinished;
@@ -1160,7 +1159,6 @@ bool ControlPlane::stopCurrentTask(bool keepChanges) {
     }
     if (keepChanges) {
         outcome.persistentChanges = persistentChanges(outcome.affected);
-        outcome.summary += persistentChangesFooter(outcome.persistentChanges);
     }
     Activity a;
     a.kind = ActivityKind::TaskFinished;

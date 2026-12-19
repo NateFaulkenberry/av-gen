@@ -16,7 +16,7 @@ TEST_CASE("affected carries each changed parameter's value before and after", "[
     CHECK(affected.at("values")[0] == json{{"target", "camera/orbitSpeed"}, {"before", 0.0}, {"after", 0.31416}});
 }
 
-TEST_CASE("the persistent changes read as lines, and the footer names them", "[ai][adr2771]") {
+TEST_CASE("the persistent changes read as lines", "[ai][adr2771]") {
     const json affected{{"parameters", {{"changed", {"camera/orbitSpeed"}}, {"added", json::array()}, {"removed", json::array()}}},
                         {"values", json::array({{{"target", "camera/orbitSpeed"}, {"before", 0.0}, {"after", 0.31416}}})},
                         {"routes", {{"added", json::array({{{"source", "audio.bass"}, {"target", "scene/fog"}, {"component", -1}}})},
@@ -32,11 +32,6 @@ TEST_CASE("the persistent changes read as lines, and the footer names them", "[a
     CHECK(changes[1].at("text") == "route audio.bass -> scene/fog added");
     CHECK(changes[2].at("text") == "node 'Tree' added");
     CHECK(changes[3].at("text") == "the timeline changed");
-    const std::string footer = ai::persistentChangesFooter(changes);
-    CHECK(footer.find("What stays in the project after this request") != std::string::npos);
-    CHECK(footer.find("\n- camera/orbitSpeed 0 -> 0.3142") != std::string::npos);
-    CHECK(ai::persistentChangesFooter(changes, 2).find("and 2 more") != std::string::npos);
     // nothing stays: nothing is said
     CHECK(ai::persistentChanges(json{{"parameters", {{"changed", json::array()}}}, {"files", {{"created", {"a.png"}}}}}).empty());
-    CHECK(ai::persistentChangesFooter(json::array()).empty());
 }

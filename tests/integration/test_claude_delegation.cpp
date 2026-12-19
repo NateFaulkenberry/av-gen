@@ -206,7 +206,7 @@ TEST_CASE("An engine and an art agent run in parallel; each call and the commit 
     REQUIRE(r.runUntil(task, ai::TaskState::Completed));
     const ai::TaskOutcome outcome = task->outcome();
     CHECK(outcome.success);
-    CHECK(outcome.summary.rfind("Both agents are done.", 0) == 0); // ADR-2771: then the list of what stays
+    CHECK(outcome.summary.rfind("Both agents are done.", 0) == 0);
 
     // The runner joined each call to its delegation through the stream, and named the role from the connection.
     const auto engineCalls = Rig::startsOf(task, "scene.create_node");

@@ -32,3 +32,13 @@ the paths, but the model's closing words are written before the commit and said 
 
 The footer is added even when the model already described the change in its own words; the repeat is the price of a list
 the model cannot forget. The Create panel's change-set tree, which already listed paths with edit buttons, is unchanged.
+
+## Amendment (2026-12-19): no footer on every reply
+
+The owner does not want "What stays in the project after this request" closing every reply that changed something: the
+Create panel's change list already shows every change, measured, with its undo. Decision 4 is withdrawn: `ControlPlane` still
+sets `TaskOutcome::persistentChanges` (the change list and `project.changes` read it) but appends nothing to the summary,
+and `persistentChangesFooter` is removed. The orchestrator's "Say what stays" instruction becomes "Flag surprising side
+effects": it mentions a lasting change only when the person did not ask for it (the orbit-speed incident above), with its
+old and new value and that undoing the request puts it back, and calls `project.changes` only when it needs to check. The
+engine agent's own instructions are unchanged (its report goes to the orchestrator, not to the person).
