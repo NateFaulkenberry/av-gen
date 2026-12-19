@@ -7,7 +7,7 @@ namespace avgen::ai {
 namespace fs = std::filesystem;
 
 namespace {
-constexpr const char* kSkillFolders[] = {"scene-authoring", "art-handoff", "art-apps", "houdini-authoring"};
+constexpr const char* kSkillFolders[] = {"scene-authoring", "art-handoff", "art-apps", "houdini-authoring", "designer-authoring"};
 }
 
 const std::vector<std::string>& studioSkillNames() {

@@ -1,0 +1,78 @@
+# ADR-3093: Substance 3D Designer on the art lane (phase 1: render, cook, bake)
+
+Status: accepted
+
+## Context
+
+The art agent makes models in headless Blender (ADR-2419) and, with the sister-apps work, in Houdini (ADR-3091, 3092).
+Surfaces (stone, rust, bark, fabric, wet cobbles) are what Substance materials do best, and the owner has Substance 3D
+Designer 16 and Painter 12 installed. The research (128-substance/01-research-and-plan.md, decisions D1-D10 approved
+2026-12-19) measured Designer's command-line tools on this machine:
+
+- `sbsrender`, `sbscooker` and `substance3d_baker` run with no licence check: with the network, the Keychain, Adobe's
+  folders and Adobe's licensing helper all unreachable, they render, compile and bake.
+- With IOKit denied the renderer reports it found no GPU and renders on its CPU engine (`--engine neon`); the baker runs
+  on the CPU with `--cpu`. A 1024 render of five maps at 8-bit takes about 15 s; 2048 of six at 16-bit about 72 s.
+- `sbsrender` silently ignores a setting name the material does not have (exit 0), accepts out-of-range values, fails
+  with exit 47 when its output folder does not exist, and writes 16-bit PNGs by default.
+- The materials' normal maps are DirectX (green down); glTF and AV Gen read OpenGL. Measured on rock_face: the green
+  channel correlates -0.92 with the height map's downward slope.
+- Cancel by killing the process group leaves no partial file.
+- Painter installs about 950 `.sbsar` materials, generators and patterns with itself; read in place, they are a
+  library the agent can use without anything being copied (D2).
+
+## Decision
+
+A `DesignerLane` (src/ai/designer_lane.{hpp,cpp}) gives the art agent five tools, each one fresh process of a Designer
+command-line tool in the art sandbox:
+
+| tool | what |
+|---|---|
+| `designer.list_materials` | the project's `.sbsar` files and Painter's bundled ones (`painter:<group>/<path>`), by words or group; no process |
+| `designer.info` | `sbsrender info`, parsed: graphs, settings (id, type), image inputs, presets, outputs with usage; cached by file size and time |
+| `designer.render` | a material rendered to maps in `art/materials/<name>/` (or `art/work/<asset>/maps/`) |
+| `designer.cook` | a project `.sbs` compiled to `art/materials/<stem>/<stem>.sbsar` |
+| `designer.bake_mesh_maps` | AO, curvature, thickness from a project mesh to `art/work/<asset>/maps/<asset>_<map>.png` |
+
+What Studio does around the renderer, because the renderer does not:
+
+1. **Every name is checked before anything runs**: settings by id against `sbsrender info`, with type and arity
+   (FLOAT3 takes three numbers), presets, image inputs (project files only), and maps. A refusal lists the valid names.
+2. The output folder is made, 8-bit PNG is asked for, `$outputsize` and `$randomseed` come from `size` (a power of two,
+   32 to 4096) and `seed`.
+3. The maps are written under the shared art-folder names: `<name>_baseColor.png`, `<name>_orm.png` (R occlusion, G
+   roughness, B metallic; glTF's defaults for a missing map; glossiness inverted when there is no roughness),
+   `<name>_normal.png`, `<name>_height.png`, `<name>_emissive.png`, `<name>_opacity.png`, outputs with no usage by their
+   id when asked for, and a `handoff.json` naming the material, graph, settings and seed.
+4. **The normal map is written OpenGL.** When the material has a height map it is rendered too (and not written unless
+   asked for) and the normal map's convention is measured against it; otherwise it is taken as DirectX, Substance's
+   convention. The result says which. `normalFormat` overrides.
+
+The sandbox is the art lane's profile (`artSandboxProfile`: no network, writes only to `art/` and the lane's scratch,
+the home folder unreadable except the project, exec only of the three tools by exact path, signals only inside the run,
+never `~/.claude` or the Keychains) with two additions, last so no earlier rule reopens them: `(deny iokit-open)` (no
+GPU: the show owns it) and Adobe's own folders never opened (`~/Library/Application Support/Adobe`, `~/Documents/Adobe`,
+`~/Library/Caches/Adobe`, `~/Library/Preferences/com.adobe.*`). A project inside one of those is refused. The tools' HOME
+and TMPDIR are the lane's scratch; their environment is built from nothing.
+
+One run at a time; a run is refused during a show and cut off (process group killed) when one starts or the person
+presses Stop; 5 minutes per call. A cut-off render leaves nothing in the art folder: Studio writes the maps only after a
+whole render, from the scratch folder.
+
+The agent learns the loop from a `designer-authoring` skill in the Studio plugin.
+
+Not in this phase: assigning a texture to an imported material's slot (E1). Today the maps reach the engine on a model:
+the agent builds the material in Blender from the PNGs and exports the GLB, which `asset.import` takes.
+
+## Proof
+
+- `tests/unit/test_designer_lane.cpp`: parsing `sbsrender info` and the render report, the normal-convention
+  measurement both ways and the flip, ORM packing, the shared names, the tool table's text.
+- `tests/integration/test_designer_lane.cpp`, against the real sandbox with a stand-in for the three tools
+  (tests/tools/fake_substance.cpp): reading `~/.claude`, the Keychains, each Adobe folder or the home folder, writing
+  outside `art/` or into Adobe's preferences, connecting to a listening localhost port, exec, signalling an outside
+  process and opening the GPU are all EPERM (the GPU check has a positive control outside the sandbox); render end to
+  end; every misspelt name refused with nothing run; the normal map both ways; cancel by flag and by `cancelRunning`
+  with nothing left behind; list, cook and bake.
+- Hidden `[.substance-designer]`: the real Designer renders Painter's rock_face, read in place, and the normal map on
+  disk measures OpenGL; nothing rendered is kept.

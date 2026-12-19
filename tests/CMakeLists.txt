@@ -338,6 +338,15 @@ if(UNIX)
                           RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fake-houdini/bin")
     add_dependencies(avgen_tests avgen_fake_hython)
     target_compile_definitions(avgen_tests PRIVATE AVGEN_FAKE_HYTHON="$<TARGET_FILE:avgen_fake_hython>")
+    # The stand-in for Substance 3D Designer's sbsrender, sbscooker and substance3d_baker (one program, three names), run
+    # under the Designer lane's real sandbox profile. It links nothing of AV Gen's; IOKit only to try the GPU.
+    if(APPLE)
+        add_executable(avgen_fake_substance "${CMAKE_CURRENT_SOURCE_DIR}/tools/fake_substance.cpp")
+        target_link_libraries(avgen_fake_substance PRIVATE nlohmann_json::nlohmann_json "-framework IOKit"
+                                                           "-framework CoreFoundation")
+        add_dependencies(avgen_tests avgen_fake_substance)
+        target_compile_definitions(avgen_tests PRIVATE AVGEN_FAKE_SUBSTANCE="$<TARGET_FILE:avgen_fake_substance>")
+    endif()
 endif()
 if(TARGET avgen_audio_lab_replay)
     add_dependencies(avgen_tests avgen_audio_lab_replay)

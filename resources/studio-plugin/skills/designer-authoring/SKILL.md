@@ -1,0 +1,80 @@
+---
+name: designer-authoring
+description: How to make texture maps with Substance 3D Designer's tools: find a material, read its settings, render tileable PBR maps into art/materials, bake mesh maps, and put the maps on a model. Read before any designer.* call.
+---
+
+# Substance materials with the designer tools
+
+Marker: AVGEN-SKILL designer-authoring
+
+Studio runs Substance 3D Designer's command-line renderer for you, with no window, on the CPU, in the art sandbox. It turns
+a Substance material (`.sbsar`: a procedural graph with settings) into texture maps. Use it when the request is about a
+**surface**: stone, brick, rust, bark, fabric, wet cobbles, painted metal, worn plastic, a tiling floor or wall. Use Blender
+for shapes and for putting maps on a model; Designer never makes geometry.
+
+## The loop
+
+1. `designer.list_materials` with a few words (`"query": "cobble"`, `"rust metal"`) or a group (`materials`,
+   `procedurals`, `generators`). Substance 3D Painter installs a few hundred materials Studio can use in place; their
+   references start with `painter:`. The project's own compiled materials are listed too.
+2. `designer.info` on the one you picked. It lists each graph's **settings by identifier and type**, its image inputs,
+   its presets and the maps it makes. **Never guess a setting name**: a name the material does not have is refused, with
+   the valid names in the error.
+3. `designer.render` with `name` (what to call the result), and any of `preset`, `params`, `seed`, `size`.
+   - `params` take the identifiers from `designer.info`: FLOAT1 a number, FLOAT3 `[r, g, b]` in 0..1, INTEGER1 a whole
+     number, STRING text. There are no ranges in the report: most amounts are 0..1; colours are linear 0..1.
+   - A preset first, then `params` on top of it, is the quickest way to a look.
+   - `seed` gives a different variation of the same material.
+   - `size` is a power of two: 1024 for props and quick looks (about 15 s), 2048 for hero surfaces (about a minute).
+     Start at 512 or 1024 while choosing, then render the final once.
+4. Look at the result before going on: the base colour map is a plain PNG you can read.
+
+## Where the maps go and what they are called
+
+Tileable (not tied to one model): `art/materials/<name>/`. For one model: pass `asset` and they go to
+`art/work/<asset>/maps/`. Each file starts with `name`:
+
+| file | holds |
+|---|---|
+| `<name>_baseColor.png` | colour, sRGB |
+| `<name>_orm.png` | R ambient occlusion, G roughness, B metallic (glTF's packed map) |
+| `<name>_normal.png` | tangent-space normal, **OpenGL** (glTF's and AV Gen's convention) |
+| `<name>_height.png` | height, for displacement in Blender; AV Gen does not read it on a mesh |
+| `<name>_emissive.png`, `<name>_opacity.png` | when the material makes them |
+| `handoff.json` | which material, graph, settings and seed made these maps |
+
+Substance materials write DirectX normal maps; Studio turns them to OpenGL and says how it decided in the result's
+`normal`. If a surface looks lit from below, render again with `normalFormat: "opengl"`.
+
+## Putting the maps on a model
+
+AV Gen reads textures from the model's own glTF materials, so the maps go on the model **in Blender**, then the GLB is
+exported and imported as usual (see the art-handoff skill):
+
+- In `blender.run`, load the PNGs from the project's `art/` folder, build a Principled BSDF with base colour (sRGB), a
+  Separate Color on the ORM map (G to Roughness, B to Metallic; the glTF exporter writes occlusion from a glTF Material
+  Output's Occlusion socket, or skip it), and the normal map through a Normal Map node (non-colour).
+- For a tiling surface, scale the UVs (or a Mapping node) so a tile is a sensible size in metres, e.g. one tile per
+  2 m of floor.
+- Export the GLB to `art/out/` and `asset.import` it. A PNG imported on its own is a texture asset, but no tool puts a
+  texture on an existing material's slot: put it on the model in Blender.
+
+## Baking for a model
+
+`designer.bake_mesh_maps` bakes ambient occlusion, curvature or thickness from a model in the project (GLB, FBX or OBJ
+with UVs) into `art/work/<asset>/maps/<asset>_ao.png` and so on. Feed them to a generator's image inputs with
+`designer.render`'s `inputs` (`mg_dirt`, edge wear and the like read `curvature` and `ambient_occlusion`), so dirt
+gathers in the cavities and wear shows on the edges of that model. Pass `high` to bake from a detailed version onto a
+simple one.
+
+## Your own graph
+
+`designer.cook` compiles an editable Designer graph (`.sbs`, written under `art/src/designer/`) into a material in
+`art/materials/<graph>/`. Then `designer.info` and `designer.render` take it like any other.
+
+## Limits
+
+- One Designer run at a time; a run is cut off when a show starts and when the person presses Stop: do not retry a
+  run that was cut off, say so.
+- No GPU, no network, nothing outside the project. Sizes up to 4096.
+- If the designer tools are not offered, Designer is not installed: use Blender materials and say why.
