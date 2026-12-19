@@ -1114,7 +1114,7 @@ TEST_CASE("§32 against ADR-612's own population: the forced cross-clip transiti
     const auto measure = [&](float halflife) {
         entity::MatchSettings settings;
         settings.inertializeHalflife = halflife;
-        entity::MatchMotionProvider provider(&*db, &rig.clips, "match");
+        entity::MatchMotionProvider provider(&*db, &rig.clips.get(), "match");
         provider.setSettings(settings);
         entity::MotionMemory memory;
         memory.selection = 0;

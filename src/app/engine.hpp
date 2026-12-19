@@ -67,6 +67,7 @@
 #include <nlohmann/json.hpp>
 
 #include <filesystem>
+#include <future>
 #include <functional>
 #include <limits>
 #include <utility>
@@ -459,6 +460,11 @@ public:
     // the hook for anything else that makes the two agree. Takes the comparison baseline and sets
     // `savedAt = project`.
     void markProjectSaved();
+    // ADR-3070: hashes the project's audio files (the song or its clips, the stems) on worker threads while the rest
+    // of the load runs, into the same path/size/mtime cache the document reads (ADR-1981); `markProjectSaved` waits
+    // for them, so the saved baseline is the one a serial hash would have built.
+    void warmAssetHashes(const std::vector<std::filesystem::path>& files);
+    void awaitAssetHashes();
 
     // ---- the time policy (ADR-2154) --------------------------------------------------------------
     // The parked setting the host chose. Live engines start at StoppedAmbient, Offline ones at Offline.
@@ -1907,6 +1913,7 @@ private:
     // ADR-1520: the analysis stems, their bus ids (parallel to stems_), and every stem vocabulary ever declared and no
     // longer in the list (published inactive once when it left: the bus cannot undeclare a name).
     std::vector<StemState> stems_;
+    std::vector<std::future<void>> hashWarm_; // ADR-3070
     audio::StemSetCheck stemSet_; // ADR-1632
     std::vector<signals::StemSignals> stemSignals_;
     std::uint64_t stemsRevision_ = 1;

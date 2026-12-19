@@ -1,6 +1,7 @@
 #include "world/world_recipe.hpp"
 
 #include "core/log.hpp"
+#include "core/json_file.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -459,8 +460,12 @@ bool isRecipeFile(const std::filesystem::path& path) {
     }
     // Content, so a renamed recipe still opens: a recipe names the world it grows and the ground it
     // covers, and carries no composition format marker.
-    std::ifstream in(path);
-    const nlohmann::json doc = nlohmann::json::parse(in, nullptr, false);
+    // ADR-3068: the open that asks this goes on to read the same file, so the parse is kept for it.
+    const auto parsed = readJsonFile(path);
+    if (!parsed) {
+        return false;
+    }
+    const nlohmann::json& doc = *parsed;
     return doc.is_object() && !doc.contains("format") && doc.contains("world") &&
            doc["world"].is_string() && (doc.contains("extent") || doc.contains("ecology"));
 }

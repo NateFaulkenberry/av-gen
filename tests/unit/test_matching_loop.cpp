@@ -99,7 +99,7 @@ struct LoopResult {
 // One run of the loop over a scripted request, driven through `advance` exactly as the provider
 // seam is driven in the product (ADR-556: advance and pose are two calls).
 LoopResult runLoop(const Fixture& fixture, entity::MatchSettings settings, int frames = 600) {
-    entity::MatchMotionProvider provider(&fixture.db, &fixture.sc.rigs.front().clips, "match");
+    entity::MatchMotionProvider provider(&fixture.db, &fixture.sc.rigs.front().clips.get(), "match");
     provider.setSettings(settings);
     provider.resetCounters();
 
@@ -366,7 +366,7 @@ TEST_CASE("§32: the provider seam inertializes, measured against the threshold 
         int frames = 0;
     };
     const auto drive = [&](entity::MatchSettings settings) {
-        entity::MatchMotionProvider provider(&fixture.db, &rig.clips, "match");
+        entity::MatchMotionProvider provider(&fixture.db, &rig.clips.get(), "match");
         provider.setSettings(settings);
         provider.resetCounters();
 
@@ -546,7 +546,7 @@ TEST_CASE("§32: what the blend costs the presentation half", "[loop][phaseC][al
         entity::MatchSettings settings;
         settings.blendSlots = std::max<std::size_t>(slots, 1);
         settings.inertializeHalflife = halflife;
-        entity::MatchMotionProvider provider(&fixture.db, &rig.clips, "match");
+        entity::MatchMotionProvider provider(&fixture.db, &rig.clips.get(), "match");
         provider.setSettings(settings);
         // A memory with every slot live, which is the worst case rather than the average one.
         entity::MotionMemory memory;
@@ -595,7 +595,7 @@ TEST_CASE("§32: what the blend costs the presentation half", "[loop][phaseC][al
     const auto averageOverRun = [&](float halflife) {
         entity::MatchSettings settings;
         settings.inertializeHalflife = halflife;
-        entity::MatchMotionProvider provider(&fixture.db, &rig.clips, "match");
+        entity::MatchMotionProvider provider(&fixture.db, &rig.clips.get(), "match");
         provider.setSettings(settings);
         entity::MotionMemory memory;
         scene::Pose out;
@@ -730,7 +730,7 @@ TEST_CASE("§32's other provider: the clip provider is the one the product can a
 
         // Three entries, as `buildChain` builds them: idle, walk, run.
         const auto measure = [&](float halflife) {
-        entity::ClipMotionProvider provider(&rig.clips, "clip");
+        entity::ClipMotionProvider provider(&rig.clips.get(), "clip");
         provider.setInertializeHalflife(halflife);
         const auto entry = [&](const char* name, float authored) {
             const int index = scene::findClip(rig.clips, name);

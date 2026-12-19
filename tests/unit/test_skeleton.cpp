@@ -171,10 +171,10 @@ scene::SkinnedRig twoStateRig() {
     rig.skeleton = chain();
     rig.clips.push_back(oneChannel(scene::Interpolation::Linear, {0.0f, 1.0f},
                                    {glm::vec4(0.0f), glm::vec4(0.0f)}));
-    rig.clips.back().name = "a";
+    rig.clips.mutate().back().name = "a";
     rig.clips.push_back(oneChannel(scene::Interpolation::Linear, {0.0f, 1.0f},
                                    {glm::vec4(10.0f, 0.0f, 0.0f, 0.0f), glm::vec4(10.0f, 0.0f, 0.0f, 0.0f)}));
-    rig.clips.back().name = "b";
+    rig.clips.mutate().back().name = "b";
     rig.addDefaultStates(0.5f);
     return rig;
 }
@@ -223,7 +223,7 @@ TEST_CASE("a speed of zero holds the clip where it is, and the next speed carrie
     rig.skeleton = chain();
     rig.clips.push_back(oneChannel(scene::Interpolation::Linear, {0.0f, 1.0f},
                                    {glm::vec4(0.0f), glm::vec4(10.0f, 0.0f, 0.0f, 0.0f)}));
-    rig.clips.back().name = "walk";
+    rig.clips.mutate().back().name = "walk";
     rig.addDefaultStates(0.0f);
     REQUIRE(rig.player.currentState() == "walk");
     scene::Pose pose;

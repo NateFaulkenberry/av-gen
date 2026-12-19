@@ -109,7 +109,9 @@ Result<std::shared_ptr<const SceneAsset>> AssetRegistry::loadScene(const std::fi
     }
     auto asset = std::make_shared<SceneAsset>();
     asset->path = resolved;
-    auto summary = loadGltf(resolved, asset->scene);
+    GltfLoadOptions options;
+    options.images = &decodedImages_; // ADR-3065
+    auto summary = loadGltf(resolved, asset->scene, options);
     if (!summary) {
         return std::unexpected(summary.error());
     }
@@ -195,6 +197,7 @@ Result<void> AssetRegistry::reload(const std::filesystem::path& path) {
 }
 
 void AssetRegistry::clear() {
+    decodedImages_.clear();
     scenes_.clear();
     images_.clear();
     used_.clear();
@@ -210,10 +213,12 @@ std::size_t AssetRegistry::releaseUnused() {
     // binary rather than believed (the AVGEN_NO_TERRAIN_CACHE precedent).
     static const bool keep = std::getenv("AVGEN_KEEP_ASSET_CACHE") != nullptr;
     if (keep) {
+        decodedImages_.clear();
         used_.clear();
         tracking_ = false;
         return 0;
     }
+    decodedImages_.clear(); // ADR-3065: the load is over; its decoded pixels live on in the scenes that took them
     std::size_t released = 0;
     const auto prune = [&](auto& cache) {
         for (auto it = cache.begin(); it != cache.end();) {

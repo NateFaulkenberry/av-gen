@@ -22,6 +22,7 @@
 #include "gpu/pipeline_compile.hpp"
 #include "rendering/procedural_renderer.hpp" // ADR-1493: compiledMaterialsActive
 #include "core/process_memory.hpp"
+#include "core/json_file.hpp"
 #include "app/live_profile_session.hpp"
 #include "app/cli_batch.hpp"
 #include "app/directing_evaluate.hpp"
@@ -5367,11 +5368,11 @@ bool Application::opensADifferentProject(const std::filesystem::path& path) {
     if (ext != ".json") {
         return false;
     }
-    std::ifstream in(path);
-    const nlohmann::json doc = nlohmann::json::parse(in, nullptr, false);
-    if (!doc.is_object()) {
+    const auto parsed = readJsonFile(path); // ADR-3068: kept for the open that follows
+    if (!parsed || !parsed->is_object()) {
         return false;
     }
+    const nlohmann::json& doc = *parsed;
     // Not `.value("format", ...)`: it throws when the key holds a non-string (`"format": 1`), and this
     // runs before every interactive open. A non-string format is not a scene, so it is "different".
     const auto format = doc.find("format");
@@ -5630,6 +5631,10 @@ void Application::serviceOpenSequence(int framesRendered) {
 
 void Application::servicePendingOpen() {
     if (!pendingOpen_.has_value()) {
+        // ADR-3068: a document read for an open that never came (the save prompt was cancelled) is not kept.
+        if (!closeGate_.busy() && jsonFileHeld()) {
+            forgetJsonFile();
+        }
         return;
     }
     const std::filesystem::path path = *pendingOpen_;
@@ -5641,6 +5646,7 @@ void Application::servicePendingOpen() {
 
 void Application::performOpen(const std::filesystem::path& path) {
     auto r = openAny(path);
+    forgetJsonFile(); // ADR-3068: the open is over, whichever way it went; its document lives on only in the project
     // ADR-1063: a switch between live scenes keeps the performer's response, as offsets from the new scene's own
     // defaults. Applied before the dirty baseline restarts, so it is part of what the scene opened as.
     if (carryResponse_) {

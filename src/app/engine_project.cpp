@@ -6,6 +6,7 @@
 #include "api/asset_root.hpp"
 #include "api/open_for_write.hpp"
 #include "api/version.hpp"
+#include "core/json_file.hpp"
 #include "audio/capture_coreaudio.hpp"
 #include "app/project_paths.hpp"
 #include "app/source_document.hpp"
@@ -1841,7 +1842,30 @@ void Engine::resetProjectRevisions() {
     ++unrecordedEpoch_;
 }
 
+void Engine::warmAssetHashes(const std::vector<std::filesystem::path>& files) {
+    for (const std::filesystem::path& file : files) {
+        if (file.empty()) {
+            continue;
+        }
+        hashWarm_.push_back(std::async(std::launch::async, [file] {
+            std::error_code ec;
+            const auto size = std::filesystem::file_size(file, ec);
+            if (!ec) {
+                static_cast<void>(cachedSha256(file, size));
+            }
+        }));
+    }
+}
+
+void Engine::awaitAssetHashes() {
+    for (std::future<void>& f : hashWarm_) {
+        f.wait();
+    }
+    hashWarm_.clear();
+}
+
 void Engine::markProjectSaved() {
+    awaitAssetHashes(); // ADR-3070
     projectBaseline_ = projectDocument(projectPath_);
     projectBaselineValid_ = true;
     revisions_.savedAt = revisions_.project;
@@ -2047,11 +2071,11 @@ Result<void> Engine::loadProject(const std::filesystem::path& path) try {
     };
 
     stage(0);
-    std::ifstream in(path);
-    if (!in) {
+    if (std::ifstream probe(path); !probe) {
         return fail("cannot open '{}'", path.string());
     }
-    nlohmann::json doc = nlohmann::json::parse(in, nullptr, false);
+    // ADR-3068: the document the open has already read (loadFile, the recipe and project checks), handed over.
+    nlohmann::json doc = takeJsonFile(path);
     if (doc.is_discarded()) {
         return fail("'{}' is not valid JSON", path.string());
     }
@@ -2312,6 +2336,16 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
                     stems.push_back(std::move(stem));
                 }
             }
+            // ADR-3070: the files the saved baseline will hash, hashed meanwhile on workers.
+            std::vector<std::filesystem::path> hashed;
+            hashed.push_back(audioPath_);
+            for (const audio::AudioClip& clip : audioClips_) {
+                hashed.push_back(clip.file);
+            }
+            for (const audio::StemSource& stem : stems) {
+                hashed.push_back(stem.file);
+            }
+            warmAssetHashes(hashed);
             if (!stems.empty() || !stems_.empty()) {
                 setStems(std::move(stems));
             }

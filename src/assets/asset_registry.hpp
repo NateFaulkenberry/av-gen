@@ -6,6 +6,7 @@
 // consumers compare `version` to notice.
 
 #include "assets/gltf_loader.hpp"
+#include "assets/image_decode_cache.hpp"
 #include "core/error.hpp"
 #include "scene/scene.hpp"
 
@@ -68,6 +69,9 @@ public:
     [[nodiscard]] std::size_t sceneCount() const { return scenes_.size(); }
     [[nodiscard]] std::size_t imageCount() const { return images_.size(); }
     [[nodiscard]] std::vector<std::filesystem::path> loadedPaths() const;
+    // ADR-3065: the images the scenes loaded since the last release decoded, one per content; emptied by
+    // `releaseUnused` and `clear`, so it lasts a project's load.
+    [[nodiscard]] const ImageDecodeCache& decodedImages() const { return decodedImages_; }
 
 private:
     [[nodiscard]] std::filesystem::path absoluteBase() const; // base (or cwd), absolute and canonical
@@ -77,6 +81,7 @@ private:
     std::map<std::string, std::shared_ptr<const ImageAsset>> images_; // key: path + "|srgb"
     std::set<std::string> used_; // ADR-1392: keys loaded or found since beginUse
     bool tracking_ = false;
+    ImageDecodeCache decodedImages_;
 };
 
 } // namespace avgen::assets
