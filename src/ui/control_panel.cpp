@@ -30,6 +30,7 @@
 #include "stage/staging.hpp"
 
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <implot.h>
 
 #include <algorithm>
@@ -1466,8 +1467,23 @@ void ControlPanel::drawRoutesTab(app::Engine& engine) {
     // undo puts back; the entry is pushed when the drag is released or the click or choice lands (`end`, below).
     const double now = ImGui::GetTime();
     routeRemove_.tick(now);
-    const bool pointerPressed = ImGui::IsMouseClicked(ImGuiMouseButton_Left);
-    const bool inputHeld = ImGui::IsMouseDown(ImGuiMouseButton_Left) || ImGui::IsAnyItemActive();
+    // Only a gesture on this list is one: a press over its window, or one of its own widgets active. A press or a text
+    // field anywhere else (the chat composer stays active after Send) must not open an entry, or the routes an agent
+    // adds meanwhile -- already in its request's entry -- would be pushed again as the person's "Edit routes".
+    // A combo's or a menu's popup counts as the list's own: it is opened from it (its parent chain leads back).
+    const ImGuiWindow* list = ImGui::GetCurrentWindow()->RootWindow;
+    const ImGuiContext& gui = *ImGui::GetCurrentContext();
+    const auto ofList = [list](const ImGuiWindow* w) {
+        for (int depth = 0; w != nullptr && depth < 16; ++depth, w = w->ParentWindow) {
+            if (w->RootWindow == list) {
+                return true;
+            }
+        }
+        return false;
+    };
+    const bool activeHere = gui.ActiveId != 0 && ofList(gui.ActiveIdWindow);
+    const bool pointerPressed = ImGui::IsMouseClicked(ImGuiMouseButton_Left) && ofList(gui.HoveredWindow);
+    const bool inputHeld = activeHere || (pointerPressed && ImGui::IsMouseDown(ImGuiMouseButton_Left));
     routeEdits_.begin(modulator.routes(), pointerPressed, inputHeld);
     const auto recordStructural = [&](std::string label, std::vector<ModRoute> before) {
         if (edits != nullptr) {
@@ -1830,7 +1846,8 @@ void ControlPanel::drawRoutesTab(app::Engine& engine) {
         recordStructural("Remove route " + title, std::move(before));
     }
     // The widgets above changed routes in place: a finished drag, click or choice is one history entry.
-    if (auto edit = routeEdits_.end(routes, ImGui::IsMouseDown(ImGuiMouseButton_Left) || ImGui::IsAnyItemActive())) {
+    const bool stillHere = gui.ActiveId != 0 && ofList(gui.ActiveIdWindow);
+    if (auto edit = routeEdits_.end(routes, ImGui::IsMouseDown(ImGuiMouseButton_Left) || stillHere)) {
         if (edits != nullptr) {
             edits->history().push(routeEditCommand(std::move(edit->label), std::move(edit->before), std::move(edit->after),
                                                    engine.timeline()));
