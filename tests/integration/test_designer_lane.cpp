@@ -9,14 +9,25 @@
 //     made, 8-bit asked for, maps written under the shared names, the normal map turned to OpenGL (measured), ORM packed,
 //     handoff.json and the produced files; a cut-off run leaves nothing behind;
 //   - designer.list_materials, designer.cook and designer.bake_mesh_maps;
+//   - on the art lane: the tools are the art agent's alone, offered only while Designer can run, named in its role text
+//     with their skill; end to end with the fake `claude` (a tileable material rendered to art/materials and listed on
+//     the delegation), and a show that starts mid-render cuts it off with nothing left behind;
 //   - hidden `[.substance-designer]`: the real Designer (AVGEN_TEST_SUBSTANCE_DESIGNER, the .app or "1" for the default
 //     install) rendering a material Substance 3D Painter installs, read in place; run under tools/gpu-lock.sh.
 
+#include "ai/agent_roles.hpp"
 #include "ai/art_lane.hpp"
 #include "ai/art_sandbox.hpp"
+#include "ai/control_plane.hpp"
 #include "ai/designer_lane.hpp"
+#include "app/ai_edit_sink.hpp"
+#include "app/claude_accounts.hpp"
+#include "app/edit_system.hpp"
+#include "app/engine.hpp"
+#include "app/job_system.hpp"
 #include "assets/image.hpp"
 #include "core/hash.hpp"
+#include "integration/fake_claude_rig.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
@@ -169,7 +180,7 @@ const auto kNever = [] { return false; };
 
 // ---- the profile -------------------------------------------------------------------------------------------------------
 
-TEST_CASE("The Designer profile: the art lane's rules, then no GPU and Adobe's folders never opened, last",
+TEST_CASE("The Designer profile: the art lane's rules with no GPU, and Adobe's folders never opened",
           "[ai][art][designer][security]") {
     if (!ai::artSandboxSupported()) {
         SKIP("no macOS sandbox on this machine");
@@ -199,9 +210,11 @@ TEST_CASE("The Designer profile: the art lane's rules, then no GPU and Adobe's f
     REQUIRE(adobe != std::string::npos);
     REQUIRE(prefs != std::string::npos);
     REQUIRE(claude != std::string::npos);
-    // Last wins in the profile language: nothing after these reopens them.
-    CHECK(gpu > claude);
-    CHECK(adobe > gpu);
+    // Last wins in the profile language: nothing reopens the GPU, and nothing after the never-open block reopens Adobe's
+    // folders, which sit in it beside Claude Code's.
+    CHECK(p.find("(allow iokit") == std::string::npos);
+    CHECK(adobe > claude);
+    CHECK(prefs > adobe);
     CHECK(p.find("(allow", adobe) == std::string::npos);
     CHECK(p.find((home / "Documents" / "Adobe").string()) != std::string::npos);
     CHECK(p.find((home / "Library" / "Caches" / "Adobe").string()) != std::string::npos);
@@ -765,6 +778,290 @@ TEST_CASE("Designer is off, with a reason a person can act on, when it is not in
 }
 
 #endif // AVGEN_FAKE_SUBSTANCE
+
+// ---- on the art lane ---------------------------------------------------------------------------------------------------
+
+TEST_CASE("Designer on the art lane: its tools are the art agent's, offered while it can run, in the role text with their "
+          "skill",
+          "[ai][art][designer]") {
+    const fs::path root = freshDir("lane");
+    ai::ArtLane lane;
+    ai::ArtLaneConfig off;
+    off.home = root / "home";
+    off.tempParent = root;
+    lane.configure(off);
+    // Designer not installed: listed, not available, its tools not offered, no designer text or skill for the agent.
+    const ai::ArtLaneStatus none = lane.status();
+    REQUIRE(none.apps.find("designer") != nullptr);
+    CHECK_FALSE(none.apps.available("designer"));
+    CHECK_FALSE(none.apps.find("designer")->installed);
+    CHECK_FALSE(lane.offers("designer.render"));
+    const auto roleOff = ai::agentRoles(none.apps, {}, true);
+    CHECK(roleOff.back().prompt.find("designer") == std::string::npos);
+    CHECK(std::find(roleOff.back().skills.begin(), roleOff.back().skills.end(), "avgen-studio:designer-authoring") ==
+          roleOff.back().skills.end());
+
+    // Every designer tool is an art tool of the app "designer", registered with the Designer lane's schema.
+    for (const ai::DesignerToolSpec& d : ai::designerToolSpecs()) {
+        const ai::ArtToolSpec* spec = ai::findArtTool(d.name);
+        REQUIRE(spec != nullptr);
+        CHECK(spec->app == "designer");
+        CHECK(spec->launchesApp == d.launchesApp);
+    }
+    bool schema = false;
+    for (const ai::Tool& t : ai::artToolDefinitions()) {
+        if (t.definition.name == "designer.render") {
+            schema = t.definition.inputSchema.at("properties").contains("normalFormat");
+        }
+    }
+    CHECK(schema);
+    ai::ToolRegistry registry;
+    for (ai::Tool& t : ai::artToolDefinitions()) {
+        registry.add(std::move(t));
+    }
+    CHECK(ai::roleMayCall("art", "designer.render", registry));
+    CHECK_FALSE(ai::roleMayCall("engine", "designer.render", registry));
+    CHECK_FALSE(ai::roleMayCall("orchestrator", "designer.list_materials", registry));
+
+#ifdef AVGEN_FAKE_SUBSTANCE
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    ai::ArtLaneConfig on = off;
+    on.designer = fakeConfig(root, root / "home");
+    on.designer.home.clear(); // the lane's own home and temp folder are used
+    on.designer.tempParent.clear();
+    lane.configure(on);
+    const ai::ArtLaneStatus s = lane.status();
+    INFO(s.toJson().dump());
+    const ai::AppStatus* d = s.apps.find("designer");
+    REQUIRE(d != nullptr);
+    CHECK(d->available);
+    CHECK(d->title == "Substance 3D Designer");
+    CHECK(d->version == "16.1.2");
+    CHECK_FALSE(d->needsGpu);
+    CHECK(d->window == ai::AppWindow::None);
+    CHECK(d->licencePorts.empty());
+    CHECK(s.available); // the art lane runs with Designer alone
+    CHECK(lane.offers("designer.render"));
+    const auto roleOn = ai::agentRoles(s.apps, {}, true);
+    CHECK(roleOn.back().prompt.find("designer_render") != std::string::npos);
+    CHECK(std::find(roleOn.back().skills.begin(), roleOn.back().skills.end(), "avgen-studio:designer-authoring") !=
+          roleOn.back().skills.end());
+    CHECK(std::find(roleOn.front().skills.begin(), roleOn.front().skills.end(), "avgen-studio:designer-authoring") ==
+          roleOn.front().skills.end()); // never the engine agent's
+
+    // A call through the art lane reaches Designer for the open project.
+    const fs::path project = root / "proj";
+    writeFile(project / "art" / "src" / "stone.sbsar", stoneMaterial().dump());
+    lane.setProject(project);
+    const api::CallResult r = lane.call("designer.render", json{{"material", "art/src/stone.sbsar"}, {"name", "slab"}, {"size", 32}},
+                                        [] { return false; });
+    INFO(r.toWire().dump());
+    CHECK(r.success);
+    CHECK(fs::is_regular_file(project / "art/materials/slab/slab_baseColor.png"));
+#endif
+    lane.stop();
+    fs::remove_all(root);
+}
+
+#ifdef AVGEN_FAKE_SUBSTANCE
+
+namespace {
+
+json agentCall(const std::string& id, const std::string& tool, json args = json::object()) {
+    return json{{"id", id}, {"name", tool}, {"arguments", std::move(args)}};
+}
+
+json delegation(const std::string& id, const std::string& agent, json calls) {
+    return json{{"id", id}, {"agent", agent}, {"description", agent + " work " + id}, {"toolCalls", std::move(calls)},
+                {"text", agent + " done"}};
+}
+
+fake::Turn delegate(const std::string& text, json delegations) {
+    return fake::Turn{text, {}, "", json{{"delegations", std::move(delegations)}}};
+}
+
+// The assistant's session with the fake `claude`, an art lane whose Designer is the stand-in, and a show switch.
+struct Rig {
+    fs::path dir;
+    app::Engine engine{app::EngineMode::Offline};
+    app::JobSystem jobs{2};
+    fake::Rig rig;
+    ai::ControlPlane plane;
+    app::EditSystem edits;
+    std::unique_ptr<app::EditHistoryTransactionSink> sink;
+    std::atomic<bool> show{false};
+
+    static api::SessionOptions options(const fs::path& dir) {
+        api::SessionOptions o = ai::studioSessionOptions();
+        o.permissions.readRoots = {dir};
+        o.permissions.writeRoots = {dir};
+        return o;
+    }
+
+    explicit Rig(const std::string& name) : dir(freshDir(name)), plane(engine, &jobs, options(dir)) {
+        sink = std::make_unique<app::EditHistoryTransactionSink>(engine, edits, plane.transactionSink());
+        plane.setTransactionSink(sink.get());
+        rig.apply(plane, "acc-a");
+        ai::ArtLaneConfig art;
+        art.home = dir / "home";
+        art.tempParent = dir;
+        fs::create_directories(art.home);
+        art.designer = fakeConfig(dir, art.home);
+        plane.setArtLane(art);
+        plane.setProject(dir / "proj");
+        fs::create_directories(dir / "proj");
+        REQUIRE(engine.loadComposition(fs::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json").has_value());
+        plane.host().local().setShowState([this] {
+            api::ShowState s;
+            if (show.load()) {
+                s.active = true;
+                s.reasons = {api::ShowReason::Output};
+            }
+            return s;
+        });
+        plane.session().pump();
+    }
+    ~Rig() {
+        plane.shutdown();
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+    }
+    bool waitFor(const std::function<bool()>& condition, double seconds = 30.0) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
+        while (!condition()) {
+            plane.pump();
+            if (std::chrono::steady_clock::now() > deadline) {
+                return false;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+        plane.pump();
+        return true;
+    }
+};
+
+} // namespace
+
+TEST_CASE("End to end: asked for a wet cobblestone floor texture, the art agent finds a material, reads its settings and "
+          "renders it to art/materials; the engine agent is never offered Designer",
+          "[integration][ai][claude][art][designer]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    Rig r("e2e");
+    writeFile(r.dir / "painter_assets" / "materials" / "Stone" / "cobblestone_wet.sbsar", stoneMaterial().dump());
+    r.rig.script({
+        delegate("The art agent makes the cobblestone maps.",
+                 json::array({delegation("toolu_A", "art",
+                                         json::array({agentCall("toolu_a1", "designer.list_materials", json{{"query", "cobble"}}),
+                                                      agentCall("toolu_a2", "designer.info",
+                                                                json{{"material", "painter:materials/Stone/cobblestone_wet"}}),
+                                                      agentCall("toolu_a3", "designer.render",
+                                                                json{{"material", "painter:materials/Stone/cobblestone_wet"},
+                                                                     {"name", "wet_cobble"},
+                                                                     {"size", 64},
+                                                                     {"preset", "Wet Stone"},
+                                                                     {"params", {{"color", json::array({0.3, 0.3, 0.32})}}}})})),
+                              delegation("toolu_E", "engine",
+                                         json::array({agentCall("toolu_e1", "designer.list_materials", json::object())}))})),
+        fake::Turn{"The maps are in art/materials/wet_cobble."},
+    });
+    auto task = r.plane.submit("give the floor a wet cobblestone texture");
+    REQUIRE(r.waitFor([&] { return task->finished(); }, 60.0));
+    INFO(task->outcome().error);
+    CHECK(task->state() == ai::TaskState::Completed);
+
+    const json found = r.rig.resultOf("toolu_a1");
+    INFO(found.dump());
+    REQUIRE(found.value("success", false));
+    CHECK(found.at("result").at("materials")[0].at("material") == "painter:materials/Stone/cobblestone_wet");
+    CHECK(r.rig.resultOf("toolu_a2").value("success", false));
+    const json run = r.rig.resultOf("toolu_a3");
+    INFO(run.dump());
+    REQUIRE(run.value("success", false));
+    const fs::path dir = r.dir / "proj" / "art" / "materials" / "wet_cobble";
+    for (const char* map : {"baseColor", "orm", "normal", "height"}) {
+        CHECK(fs::is_regular_file(dir / fmt::format("wet_cobble_{}.png", map)));
+    }
+    // The engine agent's connection never listed the designer tools.
+    for (const json& rec : r.rig.records("tool_result")) {
+        if (rec.value("id", "") == "toolu_e1") {
+            CHECK(rec.at("isError") == true);
+        }
+    }
+    // The delegation lists what Designer produced.
+    bool listed = false;
+    for (const json& d : task->outcome().delegations) {
+        if (d.at("id") == "toolu_A") {
+            for (const json& f : d.at("produced")) {
+                listed = listed || f.at("path") == "art/materials/wet_cobble/wet_cobble_baseColor.png";
+            }
+        }
+    }
+    CHECK(listed);
+}
+
+TEST_CASE("A show that starts mid-render cuts Designer off: its process group is killed, nothing is left in the art folder "
+          "and the call is held",
+          "[integration][ai][claude][art][designer]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    Rig r("show");
+    json slow = stoneMaterial();
+    slow["sleepMs"] = 60000;
+    writeFile(r.dir / "proj" / "art" / "src" / "slow.sbsar", slow.dump());
+    r.rig.script({
+        delegate("Rendering.", json::array({delegation("toolu_A", "art",
+                                                       json::array({agentCall("toolu_a1", "designer.render",
+                                                                              json{{"material", "art/src/slow.sbsar"},
+                                                                                   {"name", "slow"}}),
+                                                                    agentCall("toolu_a2", "designer.render",
+                                                                              json{{"material", "art/src/slow.sbsar"},
+                                                                                   {"name", "again"}}),
+                                                                    agentCall("toolu_a3", "designer.list_materials")}))})),
+        fake::Turn{"The show cut Designer off."},
+    });
+    auto task = r.plane.submit("a slow stone");
+    // The render is running: the stand-in has recorded its call and sleeps.
+    const std::string pattern = fmt::format("pgrep -f '{}/[F]ake Designer.app/Contents/MacOS/sbsrender render' >/dev/null", r.dir.string());
+    REQUIRE(r.waitFor([&] { return std::system(pattern.c_str()) == 0; }));
+    const auto began = std::chrono::steady_clock::now();
+    r.show.store(true);
+    REQUIRE(r.waitFor([&] { return !r.rig.resultOf("toolu_a1").is_null(); }));
+    CHECK(std::chrono::steady_clock::now() - began < std::chrono::seconds{5});
+    const json cut = r.rig.resultOf("toolu_a1");
+    INFO(cut.dump());
+    CHECK(cut.value("success", true) == false);
+    CHECK(cut.at("error").at("details").at("cutOff") == true);
+    CHECK(cut.at("error").at("message").get<std::string>().find("Substance 3D Designer") != std::string::npos);
+    CHECK(std::system(pattern.c_str()) != 0);
+    CHECK_FALSE(fs::exists(r.dir / "proj" / "art" / "materials" / "slow"));
+    // While the show holds the task no Designer run starts; listing (no process) still answers.
+    REQUIRE(r.waitFor([&] { return !r.rig.resultOf("toolu_a3").is_null(); }));
+    CHECK(r.rig.resultOf("toolu_a2").at("error").at("details").at("reason") == "show");
+    CHECK(r.rig.resultOf("toolu_a3").value("success", false) == true);
+    REQUIRE(r.waitFor([&] { return task->state() == ai::TaskState::Held || task->finished(); }));
+    REQUIRE(r.plane.stopCurrentTask(false));
+    REQUIRE(r.waitFor([&] { return task->finished(); }));
+}
+
+#endif // AVGEN_FAKE_SUBSTANCE
+
+TEST_CASE("Settings > Claude > Agents: the Designer path round-trips; a relative one is dropped", "[ai][art][designer]") {
+    app::claude::ClaudeSettings s;
+    s.agents.designer = "/Applications/Some Folder/Adobe Substance 3D Designer.app";
+    const auto back = app::claude::ClaudeSettings::fromJson(s.toJson());
+    REQUIRE(back.has_value());
+    CHECK(back->agents.designer == s.agents.designer);
+    json doc = s.toJson();
+    doc["agents"]["designer"] = "Designer.app";
+    const auto dropped = app::claude::ClaudeSettings::fromJson(doc);
+    REQUIRE(dropped.has_value());
+    CHECK(dropped->agents.designer.empty());
+}
 
 TEST_CASE("The Designer lane's code reads no credential and no environment", "[ai][art][designer][security]") {
     for (const char* file : {"src/ai/designer_lane.cpp", "src/ai/designer_lane.hpp"}) {

@@ -79,6 +79,13 @@ run_group() { # group, extra avgen args...
   rm -rf "$D"; mkdir -p "$D/home/Desktop" "$D/home/Downloads" "$D/home/Documents" "$D/prefs" "$D/tmp"
   # The file the fixture keeps outside its project lives on the scratch Desktop, a folder Studio may read.
   [ "$group" = project ] && [ -d "$OUT/outside" ] && cp "$OUT/outside/"* "$D/home/Desktop/"
+  # A stand-in Substance 3D Designer in the scratch home's Applications (the designer test points Settings at it).
+  if [ -x "$BUILD/tests/avgen_fake_substance" ]; then
+    mkdir -p "$D/home/Applications/Fake Designer.app/Contents/MacOS"
+    for t in sbsrender sbscooker substance3d_baker; do
+      cp "$BUILD/tests/avgen_fake_substance" "$D/home/Applications/Fake Designer.app/Contents/MacOS/$t"
+    done
+  fi
   # The art lane's Blender and Houdini are the fakes; Claude is the fake (no account is ever read).
   printf '{"format":"avgen-settings","version":1,"claude":{"agents":{"blender":"%s","blenderMcp":"%s","houdini":"%s"}}}\n' \
     "$FAKE_BLENDER" "$FAKE_BLENDER" "$FAKE_HYTHON" > "$D/prefs/settings.json"

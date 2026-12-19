@@ -1673,6 +1673,10 @@ void Application::applyClaudeSettings() {
         art.houdini.hython = ai::locateHython(c.agents.houdini);
         art.houdini.home = art.home;
         art.houdini.tempParent = art.tempParent;
+        // ADR-3093: Substance 3D Designer's command-line tools, and the materials Substance 3D Painter installs (read in
+        // place). Neither is ever installed by Studio; without Designer the art agent has no designer tools.
+        art.designer.app = ai::locateDesigner(c.agents.designer);
+        art.designer.painterAssets = ai::locatePainterAssets({});
         ai_->setArtLane(std::move(art));
         if (const ai::ArtLaneStatus lane = ai_->artLaneStatus(); !lane.available) {
             log::info("ai: the art agent has no Blender tools: {}", lane.reason);

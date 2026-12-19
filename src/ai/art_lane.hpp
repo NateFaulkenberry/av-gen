@@ -30,6 +30,7 @@
 
 #include "ai/art_apps.hpp"
 #include "ai/houdini_lane.hpp"
+#include "ai/designer_lane.hpp"
 #include "ai/mcp_stdio_client.hpp"
 #include "ai/tool_api.hpp"
 #include "api/session.hpp"
@@ -133,6 +134,9 @@ struct ArtLaneConfig {
     std::chrono::milliseconds callTimeout{std::chrono::minutes{5}};
     std::chrono::milliseconds startTimeout{std::chrono::seconds{30}};
     HoudiniConfig houdini; // hython empty: no Houdini
+    // Substance 3D Designer's command-line tools (ai/designer_lane, ADR-3093): `designer.*`. Its home and temporary
+    // folder are this config's.
+    DesignerConfig designer;
     bool operator==(const ArtLaneConfig&) const = default;
 };
 
@@ -203,6 +207,7 @@ private:
     mutable std::mutex handleMutex_;
     std::shared_ptr<McpStdioClient> runningClient_; // the server a call is using (or starting)
     pid_t emptyBlendPid_ = -1;                      // the one-off Blender that writes the empty file, while it runs
+    DesignerLane designer_; // its own locks: a Designer call never takes mutex_
 };
 
 } // namespace avgen::ai
