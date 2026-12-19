@@ -248,6 +248,11 @@ std::string ControlPlane::primerText() {
            body + "</earlier-requests>\n\n";
 }
 
+std::vector<std::string> ControlPlane::takeConfigNotices() {
+    const std::lock_guard lock(configMutex_);
+    return std::exchange(configNotices_, {});
+}
+
 ClaudeConversation ControlPlane::conversation() const {
     const std::lock_guard lock(taskMutex_);
     return conversation_;
@@ -343,6 +348,13 @@ Result<void> ControlPlane::ensureClaude() {
             conversationId = claude_->conversation();
             transcript = claude_->transcriptFor(conversationId);
             existing = claude_->established();
+        }
+        // ADR-3082: a model or effort the person changed since the last message takes effect now, on this message; the
+        // chat says so once (never at startup: the first session has nothing to differ from).
+        if (auto lines = configChangeNotices(old.model, old.effort, old.agents, cfg.model, cfg.effort, cfg.agents);
+            !lines.empty()) {
+            const std::lock_guard config(configMutex_);
+            configNotices_.insert(configNotices_.end(), lines.begin(), lines.end());
         }
         claude_->stop();
         claude_.reset();

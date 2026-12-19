@@ -658,6 +658,20 @@ std::vector<ThreadRow> buildThread(const ThreadInputs& in) {
             r.at = it.at;
             rows.push_back(std::move(r));
         }
+        // Notices (a switch of account or of model, ADR-3082) sit after the person's message, before what the turn did.
+        if (in.notices != nullptr) {
+            if (const auto n = in.notices->find(it.id); n != in.notices->end()) {
+                for (std::size_t i = 0; i < n->second.size(); ++i) {
+                    ThreadRow r;
+                    r.kind = ThreadRowKind::Status;
+                    r.key = fmt::format("{}/notice{}", it.id, i);
+                    r.iteration = it.id;
+                    r.n = it.n;
+                    r.text = n->second[i];
+                    rows.push_back(std::move(r));
+                }
+            }
+        }
         bool closingShown = false;
         {
             std::string closing;
@@ -682,19 +696,6 @@ std::vector<ThreadRow> buildThread(const ThreadInputs& in) {
         }
         for (ThreadRow& card : systemCards(it, in.accountLabel)) {
             rows.push_back(std::move(card));
-        }
-        if (in.notices != nullptr) {
-            if (const auto n = in.notices->find(it.id); n != in.notices->end()) {
-                for (std::size_t i = 0; i < n->second.size(); ++i) {
-                    ThreadRow r;
-                    r.kind = ThreadRowKind::Status;
-                    r.key = fmt::format("{}/notice{}", it.id, i);
-                    r.iteration = it.id;
-                    r.n = it.n;
-                    r.text = n->second[i];
-                    rows.push_back(std::move(r));
-                }
-            }
         }
         for (const app::JournalMessage& m : messages) {
             if (m.iteration == it.id && m.role == "orchestrator") {

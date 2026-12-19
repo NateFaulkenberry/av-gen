@@ -86,4 +86,14 @@ struct AgentPlan {
 // What the orchestrator is told about delegation (appended to the role text when agents are on).
 [[nodiscard]] std::string delegationRoleText(const std::vector<AgentRole>& roles, int maxConcurrent);
 
+// ADR-3082: the short lines the chat shows when the model or effort that will be used changed ("Model: Opus -> Sonnet",
+// "Effort: High -> Medium", "Engine agent model: ..."). Names as Settings shows them ("opus" is "Opus", empty is
+// "Default", "xhigh" is "Extra high"). Empty when nothing the person chose differs.
+[[nodiscard]] std::string modelDisplayName(std::string_view model);
+[[nodiscard]] std::string effortDisplayName(std::string_view effort);
+[[nodiscard]] std::vector<std::string> configChangeNotices(std::string_view oldModel, std::string_view oldEffort,
+                                                           const std::vector<AgentRole>& oldAgents,
+                                                           std::string_view newModel, std::string_view newEffort,
+                                                           const std::vector<AgentRole>& newAgents);
+
 } // namespace avgen::ai

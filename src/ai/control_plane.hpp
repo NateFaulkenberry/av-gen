@@ -143,6 +143,9 @@ public:
     // to continue there (the journal's; empty: a new one). A different folder ends the child once no task needs it.
     // Without a folder the plane works in a scratch folder of its own.
     void setProject(std::filesystem::path folder, std::string resumeSession = {});
+    // ADR-3082: what changed in the model or effort (the assistant's or an agent's) when a message started a new Claude
+    // session with it; each line once, oldest first ("Model: Opus -> Sonnet").
+    [[nodiscard]] std::vector<std::string> takeConfigNotices();
     [[nodiscard]] ClaudeConversation conversation() const;
     // OQ6: what a new session is briefed with when the conversation's transcript is missing or Claude Code refuses to
     // resume it -- Studio's Create installs the journal's (`app::journalPrimer`). Called on the worker; unset: the
@@ -243,8 +246,9 @@ private:
     std::shared_ptr<ArtLane> artLane_ = std::make_shared<ArtLane>();
     std::unique_ptr<ToolRunner> runner_;
 
-    mutable std::mutex configMutex_; // setup_, relay_, project_, resume_
+    mutable std::mutex configMutex_; // setup_, relay_, project_, resume_, configNotices_
     ClaudeSetup setup_;
+    std::vector<std::string> configNotices_;
     std::filesystem::path relay_;
     std::filesystem::path pluginDir_; // ADR-2452
     std::vector<std::string> relayArguments_{"mcp", "--attach"};

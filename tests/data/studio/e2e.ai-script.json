@@ -357,6 +357,43 @@
           "text": "I have read the spec."
         }
       ]
+    },
+    {
+      "contains": "MODEL-A",
+      "turns": [
+        {
+          "text": "Ready."
+        }
+      ]
+    },
+    {
+      "contains": "MODEL-B",
+      "turns": [
+        {
+          "text": "Ready again."
+        }
+      ]
+    },
+    {
+      "contains": "MODEL-SLOW",
+      "turns": [
+        {
+          "text": "Working on it.",
+          "toolCalls": [
+            {
+              "id": "cs9",
+              "name": "timeline.find_tracks",
+              "arguments": {
+                "text": "zzz-no-such-track"
+              }
+            }
+          ]
+        },
+        {
+          "delayMs": 6000,
+          "text": "Done, slowly."
+        }
+      ]
     }
   ]
 }
