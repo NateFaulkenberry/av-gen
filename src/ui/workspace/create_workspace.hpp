@@ -160,7 +160,7 @@ public:
     // text as typed; the Results as the rail groups them; Details opened on What changed with an agent's chip; the
     // status line under the composer; an iteration's outcome as Details shows it; every delegation row opened.
     void setDraft(const std::string& text);
-    [[nodiscard]] std::string draft() const { return draft_.c_str(); }
+    [[nodiscard]] std::string draft() const { return draft_; }
     [[nodiscard]] std::vector<ResultGroup> results() const { return resultGroups(ResultFilter::Everything); }
     void showChanges(const std::string& role) {
         detailsOpen_ = true;
@@ -196,7 +196,7 @@ public:
 
 private:
     [[nodiscard]] ComposerFacts composerFacts() const {
-        return model_.composerFacts(draft_[0] != '\0' || !attached_.empty());
+        return model_.composerFacts(!draft_.empty() || !attached_.empty());
     }
     [[nodiscard]] std::string sendBody() const; // the draft with the attached files named
     void drawAttachments();
@@ -234,7 +234,7 @@ private:
     std::uint64_t seenResets_ = 0;
     // Panel-local state, cleared on a project reset.
     std::string selectedId_; // the iteration Details shows; empty: the newest
-    std::string draft_ = std::string(4096, '\0');
+    std::string draft_; // as typed or pasted, however long (the field grows it through a resize callback)
     bool focusComposer_ = false;
     bool detailsOpen_ = false;
     std::string status_;
