@@ -225,7 +225,9 @@ TEST_CASE("The launch: exact allow and deny rules for the orchestrator, the engi
     CHECK(at(argv, "--tools") == "Read,Glob,Grep,Task,ToolSearch,WebSearch,WebFetch");
     CHECK(at(argv, "--allowedTools") ==
           "mcp__avgen__*,Read(//Users/someone/Projects/Tide/**),Read(//Users/someone/Desktop/**),"
-          "Read(//Volumes/Work/refs/**),WebSearch,WebFetch,mcp__avgen-engine__*,mcp__avgen-art__*");
+          "Read(//Volumes/Work/refs/**),"
+          "Read(//prefs/claude/accounts/acc-1/projects/p-1/11111111-1111-4111-8111-111111111111/tool-results/**),"
+          "WebSearch,WebFetch,mcp__avgen-engine__*,mcp__avgen-art__*");
     CHECK(at(argv, "--disallowedTools") ==
           "Read(//Users/someone/.claude/**),Read(//Users/someone/.ssh/**),Read(//private/var/folders/x/T/avgen-art-*/**)");
     CHECK(all(argv, "--add-dir") ==
@@ -257,7 +259,8 @@ TEST_CASE("The launch: exact allow and deny rules for the orchestrator, the engi
         c.readableFolders.clear();
         const auto bare = ai::claudeArguments(c, "/run/mcp.json", "s", std::nullopt);
         CHECK(at(bare, "--allowedTools") ==
-              "mcp__avgen__*,Read(//Users/someone/Projects/Tide/**),WebSearch,WebFetch,mcp__avgen-engine__*,mcp__avgen-art__*");
+              "mcp__avgen__*,Read(//Users/someone/Projects/Tide/**),Read(//prefs/claude/accounts/acc-1/projects/p-1/s/tool-results/**),"
+              "WebSearch,WebFetch,mcp__avgen-engine__*,mcp__avgen-art__*");
         CHECK(all(bare, "--add-dir") == std::vector<std::string>{"/Users/someone/Projects/Tide"});
         CHECK(at(bare, "--disallowedTools") != "<absent>");
     }
@@ -265,8 +268,100 @@ TEST_CASE("The launch: exact allow and deny rules for the orchestrator, the engi
         c.projectDir = "/Users/someone/a,Glob";
         c.readableFolders.clear();
         const auto odd = ai::claudeArguments(c, "/run/mcp.json", "s", std::nullopt);
-        CHECK(at(odd, "--allowedTools") == "mcp__avgen__*,WebSearch,WebFetch,mcp__avgen-engine__*,mcp__avgen-art__*");
+        CHECK(at(odd, "--allowedTools") == "mcp__avgen__*,Read(//prefs/claude/accounts/acc-1/projects/p-1/s/tool-results/**),"
+                                            "WebSearch,WebFetch,mcp__avgen-engine__*,mcp__avgen-art__*");
         CHECK(all(odd, "--add-dir") == std::vector<std::string>{"/Users/someone/a,Glob"});
+    }
+}
+
+TEST_CASE("The session's tool-results folder: every role may Read it, and Studio's preferences stay closed around it",
+          "[ai][file-access][tool-results]") {
+    // Claude Code saves an answer too large to hand over to <config>/projects/<key>/<session>/tool-results/ and tells the
+    // model to Read it there; in Studio that is inside the preferences folder, a closed place, and the Read was refused.
+    Tree t;
+    const fs::path prefs = t.root / "prefs";
+    const fs::path account = prefs / "claude" / "accounts" / "acc-1";
+    const fs::path transcripts = prefs / "claude" / "transcripts";
+    fs::create_directories(account);
+    fs::create_directories(transcripts / "p-1" / "sess-1" / "tool-results");
+    fs::create_directory_symlink(fs::path("..") / ".." / "transcripts", account / "projects");
+    const fs::path project = t.root / "project";
+    fs::create_directories(project);
+    const ai::ReadAccess access = ai::resolveReadAccess({"~/Desktop"}, t.env);
+    ai::ClaudeSessionConfig c;
+    c.executable = "/usr/local/bin/claude";
+    c.configDir = account;
+    c.projectDir = project;
+    c.projectKey = "p-1";
+    c.roleText = "role";
+    c.readableFolders = access.folders;
+    c.deniedReads = access.denied;
+    c.studioData = ai::studioDataPaths(t.env);
+    c.agents = ai::defaultAgentRoles();
+    const fs::path written = account / "projects" / "p-1" / "sess-1" / "tool-results";
+    const fs::path resolvedForm = transcripts / "p-1" / "sess-1" / "tool-results";
+
+    const ai::ToolResultsAccess granted = ai::claudeToolResultsAccess(c, "sess-1", std::nullopt);
+    INFO(granted.withheld);
+    CHECK(granted.folders == std::vector<fs::path>{written, resolvedForm});
+    const auto argv = ai::claudeArguments(c, "/run/mcp.json", "sess-1", std::nullopt, fs::path("/run/agents.json"));
+    const std::string allowed = at(argv, "--allowedTools");
+    CHECK(allowed.find(ai::readRule(written.string())) != std::string::npos);
+    CHECK(allowed.find(ai::readRule(resolvedForm.string())) != std::string::npos);
+    // The preferences folder's deny gives way (a deny wins over any allow), and only it: every other closed place stays.
+    const std::string denied = at(argv, "--disallowedTools");
+    CHECK(denied.find(ai::readRule(prefs.string())) == std::string::npos);
+    for (const char* closed : {".ssh", ".claude", ".aws", ".config/gh", "Library/Keychains", "Library/Application Support/avgen"}) {
+        INFO(closed);
+        CHECK(denied.find(ai::readRule((t.home / closed).string())) != std::string::npos);
+    }
+    // No allow reaches anything else of the preferences folder: the allows are the project, the Desktop and the folder.
+    std::size_t rules = 0;
+    for (std::size_t at = allowed.find("Read("); at != std::string::npos; at = allowed.find("Read(", at + 1)) {
+        ++rules;
+    }
+    CHECK(rules == 4);
+    for (const fs::path& f : access.folders) {
+        CHECK_FALSE(ai::pathWithin(f, prefs));
+        CHECK_FALSE(ai::pathWithin(prefs, f));
+    }
+
+    SECTION("a resumed conversation's own folder beside its transcript is the session's too") {
+        const ai::ToolResultsAccess resumed = ai::claudeToolResultsAccess(c, "sess-1", transcripts / "p-1" / "sess-1.jsonl");
+        CHECK(resumed.folders == std::vector<fs::path>{written, resolvedForm});
+    }
+    SECTION("a project folder inside the preferences folder: nothing granted, every deny kept") {
+        c.projectDir = prefs / "inside";
+        fs::create_directories(c.projectDir);
+        const ai::ToolResultsAccess none = ai::claudeToolResultsAccess(c, "sess-1", std::nullopt);
+        CHECK(none.folders.empty());
+        CHECK(none.denied == c.deniedReads);
+        CHECK(at(ai::claudeArguments(c, "/run/mcp.json", "sess-1", std::nullopt), "--disallowedTools")
+                  .find(ai::readRule(prefs.string())) != std::string::npos);
+    }
+    SECTION("an account folder inside a closed place that is not Studio's own data: nothing granted") {
+        c.configDir = t.home / ".claude" / "acc";
+        const ai::ToolResultsAccess none = ai::claudeToolResultsAccess(c, "sess-1", std::nullopt);
+        CHECK(none.folders.empty());
+        CHECK(none.denied == c.deniedReads);
+    }
+    SECTION("a session id that is not one path component: nothing granted") {
+        CHECK(ai::claudeToolResultsAccess(c, "../x", std::nullopt).folders.empty());
+        CHECK(ai::claudeToolResultsAccess(c, "", std::nullopt).folders.empty());
+    }
+    SECTION("the art agent's read guard lets it in too, and nowhere else of the preferences folder") {
+        const auto read = [&](const fs::path& p) {
+            return ai::readGuardRefusal(json{{"tool_name", "Read"}, {"tool_input", {{"file_path", p.string()}}}},
+                                        std::vector<fs::path>{project, written});
+        };
+        std::ofstream(resolvedForm / "mcp-avgen-art-1.txt") << "x";
+        CHECK(read(written / "mcp-avgen-art-1.txt").empty());
+        CHECK(read(resolvedForm / "mcp-avgen-art-1.txt").empty());
+        CHECK_FALSE(read(account / "projects" / "p-1" / "other" / "tool-results" / "x.txt").empty());
+        CHECK_FALSE(read(written / ".." / ".." / "sess-1.jsonl").empty());
+        CHECK_FALSE(read(prefs / "settings.json").empty());
+        CHECK(ai::readGuardShellCommand("/app/avgen", project, {written}) ==
+              "'/app/avgen' agent-read-guard '" + project.string() + "' '" + written.string() + "' || exit 2");
     }
 }
 

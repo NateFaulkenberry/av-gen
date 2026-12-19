@@ -332,6 +332,14 @@ KeyAdvice adviceFor(const json& root, const std::set<std::string>& candidates, c
         if (!score) {
             continue;
         }
+        // A key in another block is offered only when it is plainly the same word: the same name, one inside the
+        // other (at least six letters), or one edit apart in a key of five letters or more. A looser match points at an
+        // unrelated block ('bogus' is two edits from clouds' 'bobs') and its example sends the agent there.
+        const bool strong = *score == 0 || (*score >= 10 && std::min(key.size(), k.size()) >= 6) ||
+                            (*score == 1 && key.size() >= 5);
+        if (!strong) {
+            continue;
+        }
         for (const std::string& p : pointers) {
             if (parentOf(p) == parentSchemaPointer) {
                 continue; // that is didYouMean's

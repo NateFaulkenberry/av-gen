@@ -415,6 +415,8 @@ void ToolRunner::runOne(Pending& pending, bool art) {
     if (task->state() != TaskState::Held) {
         task->setState(TaskState::ExecutingTools);
     }
+    const bool dryRun = call.arguments.is_object() && call.arguments.contains("dryRun") &&
+                        call.arguments.at("dryRun").is_boolean() && call.arguments.at("dryRun").get<bool>();
     {
         Activity a;
         a.kind = ActivityKind::ToolStarted;
@@ -425,6 +427,7 @@ void ToolRunner::runOne(Pending& pending, bool art) {
         a.delegation = delegation;
         a.target = callTarget(call.arguments);
         a.mutates = definition != nullptr && definition->definition.annotations.mutatesProject;
+        a.dryRun = dryRun;
         task->append(std::move(a));
     }
     const auto began = std::chrono::steady_clock::now();
@@ -449,6 +452,7 @@ void ToolRunner::runOne(Pending& pending, bool art) {
         a.delegation = delegation;
         a.target = callTarget(call.arguments);
         a.mutates = definition != nullptr && definition->definition.annotations.mutatesProject;
+        a.dryRun = dryRun;
         task->append(std::move(a));
     }
     bool otherLaneRunning = false;

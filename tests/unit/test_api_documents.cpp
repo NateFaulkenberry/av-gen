@@ -764,3 +764,115 @@ TEST_CASE("E2: every finding code is published once, with a severity and a meani
         CHECK(names.contains(required));
     }
 }
+
+// A real Studio session (2026-12-19): one group node added to a big project answered 148,070 characters, because
+// `overrides.kept` named every parameter override the session holds, each re-applied unchanged. The answer now
+// carries the first 20 of each list and every list's length in `counts`; `detail: true` gives the lists in full.
+TEST_CASE("document.patch answers compactly however many overrides the session holds", "[api][documents][answers]") {
+    Rig rig("compact");
+    rig.ok("project.create", json{{"path", "poc"}, {"scene", "empty"}});
+    json nodes = json::array();
+    for (int i = 0; i < 150; ++i) {
+        json node = kFloor;
+        node["name"] = fmt::format("stone_{:03}", i);
+        nodes.push_back({{"op", "add"}, {"path", "/nodes/-"}, {"value", std::move(node)}});
+    }
+    REQUIRE(rig.patch(nodes).success);
+    const int overrides = 450;
+    const auto overrideAll = [&](double v) {
+        for (int i = 0; i < 150; ++i) {
+            for (const char* p : {"position", "rotation", "scale"}) {
+                rig.ok("parameter.set", json{{"path", fmt::format("nodes/stone_{:03}/{}", i, p)}, {"value", {v, 2.0, 3.0}}});
+            }
+        }
+    };
+    const auto total = [](const json& c) {
+        return c.at("overrides.kept").get<int>() + c.at("overrides.yielded").get<int>() + c.at("overrides.dropped").get<int>();
+    };
+
+    // With detail, the lists come whole.
+    overrideAll(1.0);
+    json args{{"document", "scene"},
+              {"patch", json::array({{{"op", "add"}, {"path", "/nodes/-"}, {"value", json{{"kind", "group"}, {"name", "Z0_UFO"}}}}})},
+              {"detail", true}};
+    const auto full = rig.ok("document.patch", args);
+    const json& o = full.result.at("overrides");
+    CHECK(o.at("kept").size() + o.at("yielded").size() + o.at("dropped").size() >= static_cast<std::size_t>(overrides));
+    CHECK_FALSE(full.result.contains("counts"));
+    INFO("detail answer " << full.toWire().dump().size() << " characters");
+
+    // By default: the first 20 of each list, and every list's length.
+    overrideAll(4.0);
+    const json group{{"kind", "group"}, {"name", "Z1_UFO"}};
+    const auto r = rig.patch(json::array({{{"op", "add"}, {"path", "/nodes/-"}, {"value", group}}}));
+    INFO(code(r));
+    REQUIRE(r.success);
+    checkOutput(*rig.s, "document.patch", r);
+    INFO("answer " << r.toWire().dump().size() << " characters");
+    CHECK(r.toWire().dump().size() <= 8000);
+    CHECK(r.result.at("applied") == true);
+    CHECK(r.summary.find("patched the scene") != std::string::npos);
+    const json& counts = r.result.at("counts");
+    INFO(counts.dump());
+    CHECK(total(counts) >= overrides); // every override is counted
+    for (const char* list : {"changed", "parametersAdded", "parametersRemoved", "findings"}) {
+        CHECK(r.result.at(list).size() <= 20);
+        CHECK(counts.at(list).get<std::size_t>() >= r.result.at(list).size());
+    }
+    for (const char* list : {"kept", "yielded", "dropped"}) {
+        CHECK(r.result.at("overrides").at(list).size() <= 20);
+    }
+}
+
+// A real Studio session (2026-12-19): project.changes answered 1,596,948 characters, so the engine agent's closing
+// report, which the role asks to list it, was blind. Its default answer is one page that names every sort of change.
+TEST_CASE("project.changes answers one page that names every sort of change, with counts for all",
+          "[api][documents][answers]") {
+    Rig rig("changes");
+    rig.ok("project.create", json{{"path", "poc"}, {"scene", "empty"}});
+    REQUIRE(rig.patch(json::array({{{"op", "add"}, {"path", "/nodes/-"}, {"value", kFloor}}})).success);
+    const auto begun = rig.ok("transaction.begin", json{{"label", "big edit"}});
+    api::CallOptions tx;
+    tx.transaction = begun.result.at("id").get<std::string>();
+    for (int batch = 0; batch < 2; ++batch) { // a patch takes at most 256 operations
+        json nodes = json::array();
+        for (int i = batch * 150; i < (batch + 1) * 150; ++i) {
+            json node = kFloor;
+            node["name"] = fmt::format("stone_{:03}", i);
+            nodes.push_back({{"op", "add"}, {"path", "/nodes/-"}, {"value", std::move(node)}});
+        }
+        const auto added = rig.patch(nodes, false, tx);
+        INFO(code(added));
+        REQUIRE(added.success);
+    }
+    rig.ok("parameter.set", json{{"path", "nodes/floor/scale"}, {"value", {2.0, 1.0, 2.0}}}, tx);
+
+    const auto r = rig.ok("project.changes", json::object(), tx);
+    checkOutput(*rig.s, "project.changes", r);
+    const std::size_t count = r.result.at("count").get<std::size_t>();
+    INFO("count " << count << ", answer " << r.toWire().dump().size() << " characters");
+    REQUIRE(count >= 1000);
+    CHECK(r.toWire().dump().size() <= 20000);
+    std::size_t byKind = 0;
+    for (const auto& [kind, n] : r.result.at("counts").items()) {
+        byKind += n.get<std::size_t>();
+    }
+    CHECK(byKind == count);
+    // What a person wants reported is on the first page: the nodes added, and the value set with before -> after.
+    bool nodeAdded = false;
+    bool scaleSet = false;
+    for (const json& c : r.result.at("changes")) {
+        nodeAdded = nodeAdded || c.at("text") == "node 'stone_000' added";
+        if (c.at("target") == "nodes/floor/scale") {
+            scaleSet = c.contains("before") && c.at("after") == json({2.0, 1.0, 2.0});
+        }
+    }
+    CHECK(nodeAdded);
+    CHECK(scaleSet);
+    CHECK(r.result.at("nextOffset").is_number());
+    CHECK(r.summary.find("more") != std::string::npos);
+    // The filter and the pages reach the rest.
+    const auto stones = rig.ok("project.changes", json{{"target", "nodes/stone_299"}, {"limit", 500}}, tx);
+    CHECK(stones.result.at("matches").get<std::size_t>() == stones.result.at("changes").size());
+    CHECK_FALSE(stones.result.at("changes").empty());
+}

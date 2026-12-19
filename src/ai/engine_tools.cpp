@@ -43,6 +43,8 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <limits>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -79,6 +81,37 @@ constexpr std::size_t kDefaultLimit = 40;
 constexpr std::size_t kMaxLimit = 200;
 // asset.list with source=project: the project's own files are never cut at the catalogue's cap.
 constexpr std::size_t kMaxProjectAssets = 5000;
+
+// A listing's page: as many of `items` from `offset` as fit `budget` characters of JSON (at least one), and where the
+// next page starts. Claude Code saves an answer over its token limit to a file instead of handing it over, so a listing
+// pages itself well inside the MCP answer budget (api/mcp_shaper.hpp) whatever `limit` asked for.
+constexpr std::size_t kPageBudgetChars = 16'000;
+struct Page {
+    json items = json::array();
+    std::optional<std::size_t> next; // the offset of the first item not sent
+};
+Page pageOf(const std::vector<json>& items, std::size_t offset, std::size_t limit, std::size_t budget = kPageBudgetChars) {
+    Page page;
+    std::size_t used = 0;
+    std::size_t i = offset;
+    for (; i < items.size() && page.items.size() < limit; ++i) {
+        const std::size_t size = items[i].dump().size() + 1;
+        if (!page.items.empty() && used + size > budget) {
+            break;
+        }
+        used += size;
+        page.items.push_back(items[i]);
+    }
+    if (i < items.size()) {
+        page.next = i;
+    }
+    return page;
+}
+
+std::size_t offsetOf(const json& args) {
+    const double raw = args.value("offset", 0.0);
+    return raw > 0.0 ? static_cast<std::size_t>(raw) : 0;
+}
 
 std::size_t limitOf(const json& args) {
     const auto raw = args.value("limit", static_cast<double>(kDefaultLimit));
@@ -706,8 +739,11 @@ json outputSchemaFor(std::string_view name) {
                                                   {"tags", schema::array(schema::string("tag"), "Tags")}},
                                                  {"id", "name", "type", "source", "path"}),
                                              "Matches")},
-                    {"totalVisible", schema::integer("asset.list: every asset visible")}},
-                   {"assets"});
+                    {"totalVisible", schema::integer("asset.list: every asset visible")},
+                    {"matches", schema::integer("Every asset the query (and source) matches")},
+                    {"offset", schema::integer("Where this page starts among the matches")},
+                    {"nextOffset", any("Pass as `offset` for the next page; null when this is the last")}},
+                   {"assets", "matches", "offset"});
     }
     if (name == "asset.list_importable") {
         return obj({{"files", schema::array(any("{file, kind, ...}"), "Reachable files")},
@@ -727,7 +763,10 @@ json outputSchemaFor(std::string_view name) {
                    {"file", "source", "durationSeconds", "analyzed"});
     }
     if (name == "capability.list_tools") {
-        return obj({{"count", schema::integer("Tools listed")}, {"tools", schema::array(any("{name, description, ...}"), "Tools")}},
+        return obj({{"count", schema::integer("Tools listed")},
+                    {"tools", schema::array(any("{name, readOnly, title} or, with a domain, {name, readOnly, description, "
+                                                "mutatesProject}"),
+                                            "Tools")}},
                    {"count", "tools"});
     }
     if (name == "entity.list") {
@@ -1315,14 +1354,25 @@ void registerCapabilityTools(ToolRegistry& registry) {
         "exposed and why, `features`: the scene keys, node kinds, effect kinds, render outputs "
         "and AOVs this build can parse, and `renderers`: raster, pathtrace and hybrid, which of them "
         "render jobs take, and whether this build can denoise a trace (render.renderers has their "
-        "settings). Call this before planning anything ambitious; it will save "
+        "settings). Each domain lists its operations by name; pass `domain` for one domain with every "
+        "operation described. Call this before planning anything ambitious; it will save "
         "you from trying to do something this build cannot do.",
-        noArgs(), readOnly(),
-        [&registry](const json&, ToolContext& ctx) -> ToolResult {
-            json doc = capabilityDocument(registry, ctx.engine());
+        schema::object({{"domain", schema::string("Only this domain, with each operation's description, e.g. 'asset'")}}),
+        readOnly(),
+        [&registry](const json& args, ToolContext& ctx) -> ToolResult {
+            const std::string domain = args.value("domain", std::string{});
+            json doc = capabilityAnswer(registry, ctx.engine(), domain);
+            if (doc.is_null()) {
+                return ToolResult::failure(ToolErrorCode::NotFound, fmt::format("there is no domain '{}'", domain),
+                                           "call capability.list without a domain for the list", json{{"field", "domain"}});
+            }
+            if (!domain.empty()) {
+                const std::size_t n = doc.at("domain").value("operations", json::array()).size();
+                return ToolResult::ok(std::move(doc), fmt::format("domain {}: {} operation(s)", domain, n));
+            }
             std::size_t unavailable = 0;
-            for (const auto& domain : doc.value("domains", json::array())) {
-                if (!domain.value("supported", true)) {
+            for (const auto& d : doc.value("domains", json::array())) {
+                if (!d.value("supported", true)) {
                     ++unavailable;
                 }
             }
@@ -1336,8 +1386,9 @@ void registerCapabilityTools(ToolRegistry& registry) {
         });
 
     add(registry, "capability.list_tools", "List tools",
-        "List every operation this build of AV Gen exposes, with a one-line description. Call this "
-        "when a tool name is rejected, or to discover what is available before planning.",
+        "List every operation this build of AV Gen exposes, by name and title (pass `domain` for that namespace's "
+        "tools described in full). Call this when a tool name is rejected, or to discover what is "
+        "available before planning.",
         schema::object({{"domain", schema::string("Only tools in this namespace, e.g. 'parameter'")}}),
         readOnly(),
         [&registry](const json& args, ToolContext&) -> ToolResult {
@@ -1349,9 +1400,14 @@ void registerCapabilityTools(ToolRegistry& registry) {
                 }
                 json t;
                 t["name"] = tool->definition.name;
-                t["description"] = tool->definition.description;
                 t["readOnly"] = tool->definition.annotations.readOnly;
-                t["mutatesProject"] = tool->definition.annotations.mutatesProject;
+                if (domain.empty()) {
+                    // Every description outgrew one reply, and so did every first sentence: the title, without a domain.
+                    t["title"] = tool->definition.title;
+                } else {
+                    t["description"] = tool->definition.description;
+                    t["mutatesProject"] = tool->definition.annotations.mutatesProject;
+                }
                 tools.push_back(std::move(t));
             }
             const auto summary = fmt::format("{} tool(s)", tools.size());
@@ -1505,50 +1561,81 @@ void registerParameterTools(ToolRegistry& registry) {
     // is `<first write root>/<name>/<name>.json`, as before; anything else is a path, resolved by the
     // session's PathPolicy and held to its roots, so a wrong answer is refused rather than written.
     addContract(registry, "project.list", "List projects",
-        "Every project in the session's write roots, by name: a folder holding <name>/<name>.json. Use this "
+        "Every project in the session's write roots and, read-only, in the folders the person lets Studio's agents "
+        "read (Settings > Claude > Readable folders), by name: a folder holding <name>/<name>.json. `writable` says "
+        "which may be written: a read-only project is one to look at (Read its files), not to open or save. Use this "
         "before opening one rather than guessing a name.",
         noArgs(), needs(readOnly(), {"read"}),
-        schema::object({{"root", schema::string("The first write root, where a bare name is created")},
+        schema::object({{"root", anything("The first write root, where a bare name is created; null when there is none")},
                         {"roots", schema::array(schema::string("folder"), "Every write root listed")},
+                        {"readOnlyRoots", schema::array(schema::string("folder"),
+                                                        "Every readable folder listed (Studio's agents only)")},
                         {"projects", schema::array(schema::string("name"), "Project names")},
-                        {"files", schema::array(schema::string("path"), "Each project's file, parallel to projects")}},
-                       {"root", "projects"}, true),
+                        {"files", schema::array(schema::string("path"), "Each project's file, parallel to projects")},
+                        {"writable", schema::array(schema::boolean("in a write root"),
+                                                   "Whether each may be written, parallel to projects")}},
+                       {"projects", "files", "writable"}, true),
         1,
         [](const json&, ToolContext& ctx) -> ToolResult {
-            const auto root = projectsFolder(ctx);
-            if (!root) {
-                return ToolResult::failure(root.error());
+            const auto readable = ctx.session() != nullptr ? ctx.session()->readableFolders() : std::nullopt;
+            if (!readable && ctx.paths().permissions().writeRoots.empty()) {
+                return ToolResult::failure(api::noRootsRefusal("write projects into"));
             }
             json names = json::array();
             json files = json::array();
-            json roots = json::array();
-            std::error_code ec;
-            for (const std::filesystem::path& writeRoot : ctx.paths().permissions().writeRoots) {
-                roots.push_back(writeRoot.string());
-                std::vector<std::pair<std::string, std::filesystem::path>> found; // sorted per root: a stable answer
-                for (const auto& entry : std::filesystem::directory_iterator(writeRoot, ec)) {
+            json writable = json::array();
+            std::vector<std::filesystem::path> seen;
+            const auto listIn = [&](const std::filesystem::path& folder, bool canWrite) {
+                std::error_code ec;
+                std::vector<std::pair<std::string, std::filesystem::path>> found; // sorted per folder: a stable answer
+                for (const auto& entry : std::filesystem::directory_iterator(folder, ec)) {
                     if (!entry.is_directory(ec)) {
                         continue;
                     }
                     const std::string name = entry.path().filename().string();
                     const std::filesystem::path file = entry.path() / (name + ".json");
-                    if (!std::filesystem::exists(file, ec)) {
+                    if (!std::filesystem::is_regular_file(file, ec)) {
                         continue;
                     }
                     found.emplace_back(name, file);
                 }
                 std::sort(found.begin(), found.end());
                 for (const auto& [name, file] : found) {
+                    const std::filesystem::path real = std::filesystem::weakly_canonical(file, ec);
+                    if (std::find(seen.begin(), seen.end(), real) != seen.end()) {
+                        continue; // a write root inside a readable folder lists each project once, writable
+                    }
+                    seen.push_back(real);
                     names.push_back(name);
                     files.push_back(file.string());
+                    writable.push_back(canWrite);
+                }
+            };
+            json roots = json::array();
+            for (const std::filesystem::path& writeRoot : ctx.paths().permissions().writeRoots) {
+                roots.push_back(writeRoot.string());
+                listIn(writeRoot, true);
+            }
+            // Studio gives its agents no write roots (no projects folder, ADR-2660): the projects they may look at are
+            // the ones in the folders the person made readable, which they Read with Claude Code's own Read.
+            json readOnlyRoots = json::array();
+            if (readable) {
+                for (const std::filesystem::path& folder : *readable) {
+                    readOnlyRoots.push_back(folder.string());
+                    listIn(folder, false);
                 }
             }
+            const std::filesystem::path first = ctx.paths().firstWriteRoot();
             const auto count = names.size();
-            return ToolResult::ok(json{{"root", root->string()},
+            const auto readOnlyCount = static_cast<std::size_t>(std::count(writable.begin(), writable.end(), false));
+            return ToolResult::ok(json{{"root", first.empty() ? json(nullptr) : json(first.string())},
                                        {"roots", std::move(roots)},
+                                       {"readOnlyRoots", std::move(readOnlyRoots)},
                                        {"projects", std::move(names)},
-                                       {"files", std::move(files)}},
-                                  fmt::format("{} project(s)", count));
+                                       {"files", std::move(files)},
+                                       {"writable", std::move(writable)}},
+                                  readOnlyCount == 0 ? fmt::format("{} project(s)", count)
+                                                     : fmt::format("{} project(s), {} read-only", count, readOnlyCount));
         });
 
     addContract(registry, "project.create", "Create a project",
@@ -2217,12 +2304,14 @@ void registerParameterTools(ToolRegistry& registry) {
         "List the assets visible to this session. A project asset's id is asset://project/<type>/<file>.<ext> "
         "(the id asset.import returns); anything else is named by its absolute path. Every tool that takes an "
         "asset accepts either. `source` keeps only the open project's own files (project), the shipped ones "
-        "(builtin) or the rest (external), before the limit is applied.",
+        "(builtin) or the rest (external), before the limit is applied. A page holds what fits one reply: when "
+        "`nextOffset` is a number, pass it as `offset` for the next page.",
         schema::object({{"query", schema::string("Optional name, ID or type search")},
                         {"source", schema::string("Only assets from here: project, builtin or external",
                                                   {"project", "builtin", "external"})},
                         {"limit", schema::integer("Maximum results (default 40; at most 200, or 5000 with source project)", 1,
-                                                  kMaxProjectAssets)}}),
+                                                  kMaxProjectAssets)},
+                        {"offset", schema::integer("Skip this many matches (a previous page's nextOffset)", 0)}}),
         needs(readOnly(), {"read"}),
         [catalogFor, recordJson](const json& args, ToolContext& ctx) -> ToolResult {
             auto catalog = catalogFor(ctx);
@@ -2238,31 +2327,54 @@ void registerParameterTools(ToolRegistry& registry) {
                                           ? static_cast<std::size_t>(std::clamp(args.value("limit", 200.0), 1.0,
                                                                                 static_cast<double>(kMaxProjectAssets)))
                                           : limitOf(args);
-            const auto found = assets::searchAssets(*catalog, args.value("query", std::string{}), limit);
-            json out = json::array();
+            const auto found = assets::searchAssets(*catalog, args.value("query", std::string{}),
+                                                    std::numeric_limits<std::size_t>::max());
+            std::vector<json> records;
+            records.reserve(found.size());
             for (const auto& asset : found) {
-                out.push_back(recordJson(asset));
+                records.push_back(recordJson(asset));
             }
-            return ToolResult::ok(json{{"assets", std::move(out)}, {"totalVisible", catalog->size()}},
-                                  fmt::format("{} asset(s) visible", found.size()));
+            const std::size_t offset = offsetOf(args);
+            Page page = pageOf(records, offset, limit);
+            const std::size_t sent = page.items.size();
+            return ToolResult::ok(json{{"assets", std::move(page.items)},
+                                       {"totalVisible", catalog->size()},
+                                       {"matches", found.size()},
+                                       {"offset", offset},
+                                       {"nextOffset", page.next ? json(*page.next) : json(nullptr)}},
+                                  page.next ? fmt::format("{} of {} matching asset(s) from {}; more from offset {}", sent,
+                                                          found.size(), offset, *page.next)
+                                            : fmt::format("{} asset(s) visible", sent));
         });
 
     add(registry, "asset.search", "Search available assets",
-        "Search the assets visible to this session by id, name or type (ids as asset.list reports them).",
+        "Search the assets visible to this session by id, name or type (ids as asset.list reports them). A page holds "
+        "what fits one reply: when `nextOffset` is a number, pass it as `offset` for the next page.",
         schema::object({{"query", schema::string("Name, ID or type search")},
-                        {"limit", schema::integer("Maximum results (default 100)", 1, kMaxLimit)}}),
+                        {"limit", schema::integer("Maximum results (default 40)", 1, kMaxLimit)},
+                        {"offset", schema::integer("Skip this many matches (a previous page's nextOffset)", 0)}}),
         needs(readOnly(), {"read"}),
         [catalogFor, recordJson](const json& args, ToolContext& ctx) -> ToolResult {
             const std::string query = args.value("query", std::string{});
             if (query.empty()) return ToolResult::failure(ToolErrorCode::InvalidArguments, "query must not be empty");
             const auto catalog = catalogFor(ctx);
             if (!catalog) return ToolResult::failure(ToolErrorCode::Unavailable, catalog.error().message);
-            const auto found = assets::searchAssets(*catalog, query, limitOf(args));
-            json out = json::array();
+            const auto found = assets::searchAssets(*catalog, query, std::numeric_limits<std::size_t>::max());
+            std::vector<json> records;
+            records.reserve(found.size());
             for (const auto& asset : found) {
-                out.push_back(recordJson(asset));
+                records.push_back(recordJson(asset));
             }
-            return ToolResult::ok(json{{"assets", std::move(out)}}, fmt::format("{} matching asset(s)", found.size()));
+            const std::size_t offset = offsetOf(args);
+            Page page = pageOf(records, offset, limitOf(args));
+            const std::size_t sent = page.items.size();
+            return ToolResult::ok(json{{"assets", std::move(page.items)},
+                                       {"matches", found.size()},
+                                       {"offset", offset},
+                                       {"nextOffset", page.next ? json(*page.next) : json(nullptr)}},
+                                  page.next ? fmt::format("{} of {} matching asset(s) from {}; more from offset {}", sent,
+                                                          found.size(), offset, *page.next)
+                                            : fmt::format("{} matching asset(s)", sent));
         });
 
     addContract(registry, "asset.get", "Get asset metadata",
@@ -2313,8 +2425,10 @@ void registerParameterTools(ToolRegistry& registry) {
                     exists ? ToolErrorCode::Unsupported : ToolErrorCode::NotFound,
                     exists ? fmt::format("'{}' is not a kind of asset this engine lists", given)
                            : fmt::format("there is no file at '{}'", given),
-                    exists ? "asset.list_importable lists what can be imported"
-                           : "asset.list reports the assets visible here",
+                    exists ? (assets::conversionAdvice(*resolved).empty()
+                                  ? std::string("asset.list_importable lists what can be imported")
+                                  : assets::conversionAdvice(*resolved))
+                           : std::string("asset.list reports the assets visible here"),
                     json{{"path", given}, {"resolved", resolved->string()}});
             }
             json out = recordJson(*record);
@@ -2417,7 +2531,12 @@ void registerParameterTools(ToolRegistry& registry) {
                 return ToolResult::failure(ToolErrorCode::NotFound, fmt::format("'{}' is not a file", given));
             }
             const std::string type = importTypeFor(*source);
-            if (type.empty()) return ToolResult::failure(ToolErrorCode::Unsupported, "supported asset types are glTF, GLB, HDR, EXR and common textures");
+            if (type.empty()) {
+                const std::string advice = assets::conversionAdvice(*source);
+                return ToolResult::failure(ToolErrorCode::Unsupported,
+                                           "supported asset types are glTF, GLB, HDR, EXR and common textures",
+                                           advice.empty() ? std::string("import a .glb, .gltf, .hdr, .exr, .png, .jpg or .tga") : advice);
+            }
             auto hash = sha256File(*source);
             if (!hash) return ToolResult::failure(ToolErrorCode::Unavailable, hash.error().message);
             const auto bytes = static_cast<std::uint64_t>(std::filesystem::file_size(*source, ec));

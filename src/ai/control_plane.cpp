@@ -93,6 +93,7 @@ ControlPlane::ControlPlane(app::Engine& engine, app::JobSystem* jobs, api::Sessi
     runner_->setDelegations(ledger_);
     runner_->setArtLane(artLane_);
     host_->local().setAssistantInfo([this] { return assistantInfo(); });
+    session_->setReadableFoldersSource([this] { return readAccessNow().folders; }); // project.list, read-only
     log::info("ai: control plane ready -- {} tool(s) across {} domain(s)", tools().size(), tools().domains().size());
 }
 
@@ -102,6 +103,7 @@ ControlPlane::ControlPlane(api::EngineHost& host, app::JobSystem* jobs, api::Ses
     runner_->setDelegations(ledger_);
     runner_->setArtLane(artLane_);
     host_->local().setAssistantInfo([this] { return assistantInfo(); });
+    session_->setReadableFoldersSource([this] { return readAccessNow().folders; }); // project.list, read-only
     log::info("ai: control plane ready -- {} tool(s) across {} domain(s)", tools().size(), tools().domains().size());
 }
 
@@ -302,6 +304,7 @@ Result<void> ControlPlane::ensureClaude() {
         }
         cfg.readableFolders = std::move(access.folders);
         cfg.deniedReads = std::move(access.denied);
+        cfg.studioData = studioDataPaths(fileAccessEnv_);
         resume = resume_;
         scratch = scratch_;
     }
@@ -337,7 +340,8 @@ Result<void> ControlPlane::ensureClaude() {
                           old.relayArguments == cfg.relayArguments && old.extraEnvironment == cfg.extraEnvironment &&
                           old.offerProjectLifecycle == cfg.offerProjectLifecycle && old.agents == cfg.agents &&
                           old.maxConcurrentAgents == cfg.maxConcurrentAgents && old.pluginDir == cfg.pluginDir &&
-                          old.readableFolders == cfg.readableFolders && old.deniedReads == cfg.deniedReads;
+                          old.readableFolders == cfg.readableFolders && old.deniedReads == cfg.deniedReads &&
+                          old.studioData == cfg.studioData;
         if (same && (resume.empty() || resume == claude_->conversation())) {
             return {};
         }

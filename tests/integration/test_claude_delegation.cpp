@@ -498,11 +498,22 @@ TEST_CASE("Skills: with the plugin the engine and art agents preload them and no
     // Only the per-launch values (the run folder in --mcp-config and --agents, the session id) differ.
     REQUIRE(withoutPlugin.size() == a.argv.size());
     // (each run's project is a fresh scratch folder, so its number is masked too)
-    const auto mask = [](std::string v) { return std::regex_replace(v, std::regex("avgen-assistant-[0-9]+-[0-9]+"), "scratch"); };
+    // (and inside the session's tool-results Read rule, ADR-3101, each run's account folder, project key and session id)
+    const auto mask = [](std::string v, const std::string& session) {
+        v = std::regex_replace(v, std::regex("avgen-assistant-[0-9]+-[0-9]+"), "scratch");
+        v = std::regex_replace(v, std::regex("avgen-fake-claude-[0-9]+-[0-9]+"), "rig");
+        v = std::regex_replace(v, std::regex("/projects/p-[0-9a-f]+/"), "/projects/key/");
+        for (std::size_t at = v.find(session); !session.empty() && at != std::string::npos; at = v.find(session)) {
+            v.replace(at, session.size(), "session");
+        }
+        return v;
+    };
+    const std::string sessionA = fake::Rig::flag(a.argv, "--session-id");
+    const std::string sessionB = fake::Rig::flag(b.argv, "--session-id");
     for (std::size_t i = 0; i < a.argv.size(); ++i) {
         if (a.argv[i].find("/mcp.json") == std::string::npos && a.argv[i].find("/agents.json") == std::string::npos &&
-            a.argv[i] != fake::Rig::flag(a.argv, "--session-id")) {
-            CHECK(mask(withoutPlugin[i]) == mask(a.argv[i]));
+            a.argv[i] != sessionA) {
+            CHECK(mask(withoutPlugin[i], sessionB) == mask(a.argv[i], sessionA));
         }
     }
 }

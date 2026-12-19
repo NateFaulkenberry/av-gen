@@ -86,7 +86,9 @@ std::expected<Resolved, ai::ToolError> resolveAsset(const std::string& given, ai
             exists ? ToolErrorCode::Unsupported : ToolErrorCode::NotFound,
             exists ? fmt::format("'{}' is not a kind of asset this engine lists", given)
                    : fmt::format("there is no file at '{}'", given),
-            exists ? "asset.list_importable lists what can be imported" : "asset.list reports the assets visible here",
+            exists ? (assets::conversionAdvice(*resolved).empty() ? std::string("asset.list_importable lists what can be imported")
+                                                                  : assets::conversionAdvice(*resolved))
+                   : std::string("asset.list reports the assets visible here"),
             json{{"path", given}, {"resolved", resolved->string()}}});
     }
     out.file = *resolved;

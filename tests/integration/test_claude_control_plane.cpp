@@ -109,8 +109,13 @@ TEST_CASE("The claude child: Studio's argv and environment, the project folder, 
     const auto argv = start.at("argv").get<std::vector<std::string>>();
     CHECK(fake::Rig::flag(argv, "--add-dir") == project.string());
     // ADR-2413: delegation is on by default, so the agents' own servers are allowed as well (the main thread cannot see them).
+    // ADR-3101: the session's own tool-results folder is readable too (the session id is the launch's own).
+    const std::string session = fake::Rig::flag(argv, "--session-id");
+    REQUIRE_FALSE(session.empty());
+    const fs::path toolResults = r.rig.account("acc-a") / "projects" / ai::claudeProjectKey(project) / session / "tool-results";
     CHECK(fake::Rig::flag(argv, "--allowedTools") ==
-          "mcp__avgen__*,Read(/" + project.string() + "/**),WebSearch,WebFetch,mcp__avgen-engine__*,mcp__avgen-art__*");
+          "mcp__avgen__*,Read(/" + project.string() + "/**),Read(/" + toolResults.string() +
+              "/**),WebSearch,WebFetch,mcp__avgen-engine__*,mcp__avgen-art__*");
     // ADR-3085: the closed places are denied on every launch, readable folders or none.
     CHECK(fake::Rig::flag(argv, "--disallowedTools").find("/.ssh/**)") != std::string::npos);
     CHECK(fake::Rig::flag(argv, "--max-turns").empty()); // ADR-2652: no turn cap

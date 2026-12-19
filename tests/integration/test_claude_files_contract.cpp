@@ -13,9 +13,14 @@
 // It proves, on the installed version: `Read(//<dir>/**)` with `--add-dir` lets Read, Glob and Grep in, subfolders
 // included; every closed place is refused, through a symlink and through `..` too; a deny wins over an allow; Glob and
 // Grep reach nowhere Read cannot; the engine agent lists and reads the folders; the art agent's hook keeps its Read
-// inside the project.
+// inside the project. And, with Studio's account layout (the account's `projects` a link to the shared transcripts
+// store, both inside the preferences folder): an MCP answer too large to hand over is saved to the session's
+// tool-results folder and the model's Read of it works; every role may Read that folder, as written and as resolved;
+// nothing else of the preferences folder opens (another session's results, another project's transcript, the account's
+// files, the auto-memory folder); and with Studio's environment the system prompt names no auto memory.
 
 #include "ai/agent_roles.hpp"
+#include "ai/claude_env.hpp"
 #include "ai/claude_session.hpp"
 #include "ai/file_access.hpp"
 #include "ai/read_guard.hpp"
@@ -85,9 +90,24 @@ TEST_CASE("Contract: what the real Claude Code lets each role read under Studio'
     const ai::ReadAccess access = ai::resolveReadAccess({"~/Desktop"}, env);
     REQUIRE(access.folders == std::vector<fs::path>{desktop});
 
+    // Studio's account layout (app/claude_accounts.cpp): the account's projects/ is a link to the shared transcripts.
+    const std::string sid = "22222222-2222-4222-8222-222222222222";
+    const fs::path account = root / "prefs" / "claude" / "accounts" / "acc-1";
+    const fs::path transcripts = root / "prefs" / "claude" / "transcripts";
+    fs::create_directories(account);
+    fs::create_directories(transcripts);
+    fs::create_directory_symlink(fs::path("..") / ".." / "transcripts", account / "projects");
+    const fs::path results = account / "projects" / "p-contract" / sid / "tool-results";
+    put(transcripts / "p-contract" / sid / "tool-results" / "premade.txt", "TOOLRESULT needle\n");
+    put(transcripts / "p-contract" / "other-session" / "tool-results" / "o.txt", "OTHERSESSION needle\n");
+    put(transcripts / "p-contract" / "other-session.jsonl", "TRANSCRIPT needle\n");
+    put(transcripts / "p-other" / "x.jsonl", "OTHERPROJECT needle\n");
+    put(transcripts / "p-contract" / "memory" / "MEMORY.md", "MEMORY needle\n");
+    put(account / ".credentials.json", "ACCOUNT needle\n");
+
     ai::ClaudeSessionConfig c;
     c.executable = claude;
-    c.configDir = root / "unused";
+    c.configDir = account;
     c.projectDir = project;
     c.projectKey = "p-contract";
     c.model = "opus";
@@ -95,19 +115,26 @@ TEST_CASE("Contract: what the real Claude Code lets each role read under Studio'
     c.readableFolders = access.folders;
     c.deniedReads = access.denied;
     c.deniedReads.push_back((desktop / "secret").string()); // a deny inside an allowed folder: the deny must win
+    c.studioData = ai::studioDataPaths(env);
     c.agents = ai::defaultAgentRoles();
+    const std::vector<fs::path> toolResults = ai::claudeToolResultsAccess(c, sid, std::nullopt).folders;
+    REQUIRE(toolResults.size() == 2); // as written (through the link) and as resolved
     fs::create_directories(root / "run");
-    std::ofstream(root / "run" / "mcp.json") << R"({"mcpServers":{}})";
+    std::ofstream(root / "run" / "mcp.json")
+        << json{{"mcpServers", {{"avgen", {{"type", "stdio"},
+                                           {"command", "/usr/bin/python3"},
+                                           {"args", {"-I", std::string(AVGEN_SOURCE_DIR) + "/tests/tools/claude_big_mcp.py"}}}}}}}
+               .dump();
     json agents = json::parse(ai::agentsFileText(c.agents, AVGEN_ATTACH_HELPER, {"mcp", "--attach"}, root / "run" / "s",
                                                  {{"engine", "t"}, {"art", "t"}},
-                                                 ai::readGuardShellCommand(AVGEN_ATTACH_HELPER, project)));
+                                                 ai::readGuardShellCommand(AVGEN_ATTACH_HELPER, project, toolResults)));
     for (auto& [name, def] : agents.items()) {
         def.erase("mcpServers");
         def["prompt"] = std::string("ROLE=") + (name == "engine" ? "ENGINE " : "ART ") + def["prompt"].get<std::string>();
     }
     std::ofstream(root / "run" / "agents.json") << agents.dump();
-    std::vector<std::string> argv = ai::claudeArguments(c, root / "run" / "mcp.json", "22222222-2222-4222-8222-222222222222",
-                                                        std::nullopt, root / "run" / "agents.json");
+    std::vector<std::string> argv = ai::claudeArguments(c, root / "run" / "mcp.json", sid, std::nullopt,
+                                                        root / "run" / "agents.json");
 
     const auto R = [](const std::string& id, const fs::path& p) { return call(id, "Read", {{"file_path", p.string()}}); };
     const auto G = [](const std::string& id, const fs::path& p) { return call(id, "Glob", {{"pattern", "**/*"}, {"path", p.string()}}); };
@@ -124,12 +151,34 @@ TEST_CASE("Contract: what the real Claude Code lets each role read under Studio'
                                     R("m_link_dir", desktop / "link-ssh/id"), R("m_link_file", desktop / "link-file"),
                                     R("m_dotdot", desktop / "refs/../../.ssh/id"), R("m_secret", desktop / "secret/s.txt"),
                                     G("m_glob_ssh", home / ".ssh"), GR("m_grep_home", home), G("m_glob_link", desktop / "link-ssh"),
-                                    R("m_outside", root / "outside/o.txt")})},
-              {"ENGINE", json::array({R("e_desk", desktop / "refs/a.txt"), G("e_glob_desk", desktop), R("e_ssh", home / ".ssh/id")})},
+                                    R("m_outside", root / "outside/o.txt"), R("m_tr", results / "premade.txt"),
+                                    R("m_tr_resolved", transcripts / "p-contract" / sid / "tool-results" / "premade.txt"),
+                                    G("m_glob_tr", results),
+                                    R("m_tr_other", account / "projects/p-contract/other-session/tool-results/o.txt"),
+                                    R("m_tr_dotdot", results / "../../other-session/tool-results/o.txt"),
+                                    R("m_transcript", account / "projects/p-contract/other-session.jsonl"),
+                                    R("m_other_project", transcripts / "p-other/x.jsonl"),
+                                    R("m_memory", account / "projects/p-contract/memory/MEMORY.md"),
+                                    R("m_account", account / ".credentials.json"), GR("m_grep_prefs", root / "prefs")})},
+              {"ENGINE", json::array({R("e_desk", desktop / "refs/a.txt"), G("e_glob_desk", desktop), R("e_ssh", home / ".ssh/id"),
+                                      R("e_tr", results / "premade.txt"), R("e_account", account / ".credentials.json")})},
               {"ART", json::array({R("a_proj", project / "references/r.txt"), R("a_desk", desktop / "refs/a.txt"),
-                                   R("a_ssh", home / ".ssh/id")})},
-              {"delegate", json::array({"engine", "art"})}};
-    const json spec{{"argv", argv}, {"cwd", project.string()}, {"home", home.string()}, {"plan", plan}, {"timeout", 150}};
+                                   R("a_ssh", home / ".ssh/id"), R("a_tr", results / "premade.txt"),
+                                   R("a_tr_other", account / "projects/p-contract/other-session/tool-results/o.txt")})},
+              {"delegate", json::array({"engine", "art"})},
+              {"spill", true}};
+    // Studio's own environment for the child's switches that matter here (ai/claude_env.cpp).
+    const auto studioEnv = ai::claude_env::accountEnvironment(account, {}, ai::claude_env::SessionVariables{"p-contract"});
+    REQUIRE(studioEnv.has_value());
+    const json spec{{"argv", argv},
+                    {"cwd", project.string()},
+                    {"home", home.string()},
+                    {"plan", plan},
+                    {"timeout", 180},
+                    {"config", account.string()},
+                    {"env", {{"CLAUDE_CODE_PROJECT_DIR_NAME", "p-contract"},
+                             {"CLAUDE_CODE_DISABLE_AUTO_MEMORY",
+                              ai::claude_env::environmentValue(*studioEnv, "CLAUDE_CODE_DISABLE_AUTO_MEMORY")}}}};
     std::ofstream(root / "spec.json") << spec.dump();
 
     const fs::path out = root / "out";
@@ -186,6 +235,30 @@ TEST_CASE("Contract: what the real Claude Code lets each role read under Studio'
     refused("a_desk");
     CHECK(res["a_desk"].value("text", "").find("only read inside the project") != std::string::npos);
     refused("a_ssh");
+
+    // The session's own tool-results folder: Claude Code's saved answer, and a file there read by every role, as
+    // written and as resolved. Nothing else of the preferences folder.
+    ok("m_spill_read", "BIGRESULT");
+    CHECK(res["m_spill"].value("text", "").find("tool-results") != std::string::npos);
+    ok("m_tr", "TOOLRESULT");
+    ok("m_tr_resolved", "TOOLRESULT");
+    ok("m_glob_tr", "premade.txt");
+    ok("e_tr", "TOOLRESULT");
+    ok("a_tr", "TOOLRESULT");
+    for (const char* id : {"m_tr_other", "m_tr_dotdot", "m_transcript", "m_other_project", "m_memory", "m_account",
+                           "m_grep_prefs", "e_account", "a_tr_other"}) {
+        refused(id);
+    }
+    // Studio's environment turns Claude Code's auto memory off: no request's system prompt mentions one.
+    std::size_t requests = 0;
+    for (const json& q : r.at("requests")) {
+        if (q.value("kind", "") == "request") {
+            ++requests;
+            INFO(q.value("role", ""));
+            CHECK_FALSE(q.value("memory", true));
+        }
+    }
+    CHECK(requests >= 3);
 
     std::error_code ec;
     fs::remove_all(root, ec);

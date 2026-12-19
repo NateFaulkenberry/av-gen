@@ -11,6 +11,10 @@ in its system prompt: ROLE=MAIN (--append-system-prompt), ROLE=ENGINE or ROLE=AR
   MAIN    turn 1: every MAIN call in one message; turn 2: one Agent call per `delegate` entry; then a closing text.
   ENGINE  turn 1: every ENGINE call in one message; then a closing text. ART likewise.
 
+"spill": true adds, to MAIN's first message, a call of mcp__avgen__big (case id m_spill), whose answer Claude Code saves
+to a file; MAIN's next turn Reads the path Claude Code named (case id m_spill_read) before it delegates. Each request is
+logged with "memory": whether its system prompt tells the model of an auto memory.
+
 Every tool_result a request carries is logged once: {"kind": "result", "role", "id" (the case id), "is_error", "text"}.
 """
 import json
@@ -70,7 +74,9 @@ class H(BaseHTTPRequestHandler):
         if role == "OTHER":
             self._answer(body, [{"type": "text", "text": "ok"}], "end_turn")
             return
-        self._log(kind="request", role=role, tools=tools)
+        system = flat(body.get("system"))
+        self._log(kind="request", role=role, tools=tools,
+                  memory=("auto memory" in system.lower()) or ("/memory/" in system))
         for r in blocks_of(msgs, "tool_result"):
             key = (role, r.get("tool_use_id"))
             if key in SEEN:
@@ -84,8 +90,19 @@ class H(BaseHTTPRequestHandler):
         agent_tool = next((n for n in ("Agent", "Task") if n in tools), "Agent")
         if not uses and mine:
             blocks = [{"type": "tool_use", "id": c["id"], "name": c["name"], "input": c["input"]} for c in mine]
+            if role == "MAIN" and PLAN.get("spill"):
+                blocks.append({"type": "tool_use", "id": "m_spill", "name": "mcp__avgen__big", "input": {}})
             self._answer(body, blocks, "tool_use")
             return
+        if role == "MAIN" and PLAN.get("spill") and not any(u.get("id") == "m_spill_read" for u in uses):
+            spilled = [r for r in blocks_of(msgs, "tool_result") if r.get("tool_use_id") == "m_spill"]
+            text = flat(spilled[0].get("content")) if spilled and not isinstance(spilled[0].get("content"), str) else (
+                spilled[0].get("content") if spilled else "")
+            found = re.search(r"(/[^\s]*tool-results/[^\s]+?\.(?:txt|json))", text or "")
+            if found:
+                self._answer(body, [{"type": "tool_use", "id": "m_spill_read", "name": "Read",
+                                     "input": {"file_path": found.group(1), "limit": 8}}], "tool_use")
+                return
         if role == "MAIN" and PLAN.get("delegate") and not any(u.get("name") in ("Agent", "Task") for u in uses):
             blocks = [{"type": "tool_use", "id": "agent_%s" % k, "name": agent_tool,
                        "input": {"description": "probe " + k, "prompt": "ROLE=%s probe" % k.upper(), "subagent_type": k}}

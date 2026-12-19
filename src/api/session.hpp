@@ -368,6 +368,12 @@ public:
     // every external client's), for a relative path, and for a path that is not an existing folder. Not a tool: no
     // client can ask for it over the wire. A folder already inside a write root is accepted and changes nothing.
     [[nodiscard]] Result<void> grantWriteRoot(const std::filesystem::path& folder);
+    // The folders the person lets Studio's agents read (Settings > Claude > Readable folders), as Studio's ControlPlane
+    // works them out at the moment of asking: project.list lists the projects found in them, marked not writable. Not a
+    // root: no tool reads or writes there because of it (the agents read them with Claude Code's own Read). Nullopt when
+    // no source was set (every session but Studio's assistant).
+    void setReadableFoldersSource(std::function<std::vector<std::filesystem::path>()> source);
+    [[nodiscard]] std::optional<std::vector<std::filesystem::path>> readableFolders() const;
 
     // ADR-2163 (host thread): a job submitted now joins the open explicit transaction, if any: its id goes in the
     // transaction's `jobs` (commit and rollback report them in `affected.jobs` and set each job's
@@ -407,7 +413,7 @@ public:
     [[nodiscard]] ai::ToolResult transactionStatus(const std::string& id) const;
     // ADR-2771: what the open transaction has changed so far that stays in the project (project.changes), measured
     // from the engine against the document at begin.
-    [[nodiscard]] ai::ToolResult persistentChanges();
+    [[nodiscard]] ai::ToolResult persistentChanges(const nlohmann::json& args = nlohmann::json::object());
     [[nodiscard]] nlohmann::json info(const nlohmann::json& toolNames);
     // ADR-2154: {policy, effective, offered[], renderTime}, and the host's choice of a parked policy.
     [[nodiscard]] nlohmann::json timePolicyJson();
@@ -473,6 +479,8 @@ private:
     ClientInfo client_;
     HostPolicy policy_;
     mutable std::mutex permissionsMutex_;
+    mutable std::mutex readableMutex_;
+    std::function<std::vector<std::filesystem::path>()> readableSource_;
     SessionPermissions permissions_;
     ai::ToolRegistry registry_;
     ai::SnapshotStore snapshots_;

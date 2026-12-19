@@ -74,6 +74,12 @@ Result<std::vector<std::string>> accountEnvironment(const std::filesystem::path&
     // aborts a stdio MCP call that has neither answered nor sent progress for 30 minutes unless this is 0 (docs:
     // code.claude.com/docs/en/mcp); the hard limit, MCP_TOOL_TIMEOUT, defaults to about 28 hours.
     env->push_back("CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=0");
+    // Claude Code's auto memory off: with it on, the system prompt tells the model it keeps notes in
+    // `<CLAUDE_CONFIG_DIR>/projects/<project>/memory/`, a folder inside Studio's preferences that no role may read or
+    // write (and no role has Write). Off, the model is never told of a memory it cannot reach. Claude Code 2.1.330 reads
+    // a true value of this variable as "off" whatever the settings say.
+    std::erase_if(*env, [](const std::string& e) { return nameOf(e) == "CLAUDE_CODE_DISABLE_AUTO_MEMORY"; }); // the parent's 0 too
+    env->push_back("CLAUDE_CODE_DISABLE_AUTO_MEMORY=1");
     if (session.subagents) {
         env->push_back("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1");
         env->push_back("CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=" + std::to_string(std::max(1, session.subagents->maxConcurrent)));

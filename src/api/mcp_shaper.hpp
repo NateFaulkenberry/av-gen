@@ -19,6 +19,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstddef>
 #include <map>
 #include <optional>
 #include <span>
@@ -79,9 +80,19 @@ private:
 // on failure, null. A tool without an outputSchema gets `result: {}` (anything).
 [[nodiscard]] nlohmann::json mcpOutputSchema(const nlohmann::json& toolOutputSchema);
 
-// The envelope (`CallResult::toWire()`) as a CallToolResult: `structuredContent` is the envelope, unchanged;
+// The most characters of envelope JSON one answer carries. Claude Code saves a bigger answer to a file and hands the model
+// only its path (25,000 tokens by default, which an asset listing reached at about 60,000 characters), so an agent
+// that cannot read the file has lost the answer. The big listings page themselves well inside this; this is the guard
+// for everything else.
+inline constexpr std::size_t kMcpAnswerBudgetChars = 24'000;
+
+// The envelope (`CallResult::toWire()`) as a CallToolResult: `structuredContent` is the envelope;
 // `isError` is `!success`; `content[0]` is a text block, the summary and then the compact JSON of the envelope.
-[[nodiscard]] nlohmann::json mcpCallToolResult(const nlohmann::json& envelope);
+// An envelope over kMcpAnswerBudgetChars is not sent whole: its `result` is null (and `changes` cut to the first 20),
+// `success` is kept, and a warning ANSWER_TOO_LARGE says how big it was and which of the tool's arguments
+// (`inputSchema`'s properties, when given) can ask for less.
+[[nodiscard]] nlohmann::json mcpCallToolResult(const nlohmann::json& envelope,
+                                               const nlohmann::json& inputSchema = nlohmann::json());
 
 // `notifications/progress`'s params. `total` is 1: AV Gen's progress is a fraction.
 [[nodiscard]] nlohmann::json mcpProgressParams(const nlohmann::json& progressToken, double progress,

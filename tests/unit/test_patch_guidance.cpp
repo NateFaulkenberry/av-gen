@@ -387,3 +387,28 @@ TEST_CASE("document.schema describes a light, clouds, their lobes and volumetric
         CHECK_FALSE(d.contains("example"));
     }
 }
+
+TEST_CASE("An unknown material key is not sent to an unrelated block by a loose spelling match",
+          "[api][documents][guidance]") {
+    // The owner's session, 2026-12-19: a dry run adding procedural/material/bogus was told "Related keys elsewhere:
+    // /clouds/bobs" and shown a clouds example. 'bogus' is two edits from 'bobs' and means nothing like it.
+    Rig rig("bogus");
+    const json node{{"name", "t"},
+                    {"kind", "procedural"},
+                    {"procedural", {{"source", {{"kind", "box"}, {"size", {1, 1, 1}}}}, {"material", {{"bogus", 1}}}}}};
+    const json f = rig.refusal(rig.patch("/nodes/-", node, true));
+    CHECK(f.at("code") == "scene.unknownKey");
+    CHECK(f.at("pointer") == "/nodes/0/procedural/material/bogus");
+    const std::string m = f.at("message").get<std::string>();
+    INFO(m);
+    CHECK(m.find("bobs") == std::string::npos);
+    CHECK(m.find("/clouds") == std::string::npos);
+    CHECK_FALSE(has(f.at("elsewhere"), "/clouds/bobs"));
+    if (f.contains("example") && f.at("example").is_object()) {
+        CHECK(f.at("example").at("pointer").get<std::string>().rfind("/clouds", 0) != 0);
+    }
+    // What is offered instead: the material's own keys, and where to read them all.
+    CHECK_FALSE(f.at("validKeys").empty());
+    CHECK(m.find("The keys here:") != std::string::npos);
+    CHECK(m.find("document.schema {pointer: \"/nodes/*/procedural/material\"}") != std::string::npos);
+}

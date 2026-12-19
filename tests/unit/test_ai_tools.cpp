@@ -686,12 +686,23 @@ TEST_CASE("The capability registry reports what is missing and why", "[ai][tools
             for (const auto& op : domain.at("operations")) {
                 if (op.at("name") == "parameter.set") {
                     sawSet = true;
-                    CHECK(op.at("mutatesProject").get<bool>());
-                    CHECK(op.at("reversible").get<bool>());
+                    CHECK_FALSE(op.at("readOnly").get<bool>());
                 }
             }
             CHECK(sawSet);
         }
+        // ADR-3101: one domain asked for gives each operation whole.
+        const auto one = f.call("capability.list", json{{"domain", "parameter"}});
+        REQUIRE(one.success);
+        bool sawSet = false;
+        for (const auto& op : one.value.at("domain").at("operations")) {
+            if (op.at("name") == "parameter.set") {
+                sawSet = true;
+                CHECK(op.at("mutatesProject").get<bool>());
+                CHECK(op.at("reversible").get<bool>());
+            }
+        }
+        CHECK(sawSet);
     }
 }
 

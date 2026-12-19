@@ -293,6 +293,24 @@ Result<std::vector<AssetRecord>> catalogAssets(const std::vector<fs::path>& cont
     return records;
 }
 
+std::string conversionAdvice(const fs::path& file) {
+    std::string ext = file.extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    static const char* const kModels[] = {".obj", ".fbx", ".blend", ".dae", ".3ds", ".stl", ".ply", ".usd",
+                                          ".usda", ".usdc", ".usdz", ".abc", ".x3d", ".max", ".ma", ".mb", ".c4d"};
+    static const char* const kImages[] = {".webp", ".tif", ".tiff", ".bmp", ".gif", ".psd", ".heic", ".dds", ".ktx2"};
+    if (std::find(std::begin(kModels), std::end(kModels), ext) != std::end(kModels)) {
+        return "AV Gen loads 3D models as glTF (.glb or .gltf) only, and does not read " + ext +
+               ". Convert it to .glb first -- the art agent can open it in Blender and export a .glb (when it has "
+               "Blender), or the person can export one from the program that made it -- then import the .glb.";
+    }
+    if (std::find(std::begin(kImages), std::end(kImages), ext) != std::end(kImages)) {
+        return "AV Gen reads images as PNG, JPEG or TGA (and HDR or EXR environments), not " + ext +
+               ". Convert it to PNG first, then import that.";
+    }
+    return {};
+}
+
 std::vector<AssetRecord> searchAssets(const std::vector<AssetRecord>& records, const std::string& query, std::size_t limit) {
     const std::string needle = lower(query);
     std::vector<AssetRecord> result;

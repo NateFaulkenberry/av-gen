@@ -1178,24 +1178,93 @@ void registerRenderTools(ai::ToolRegistry& registry) {
         [](const json& args, ai::ToolContext& ctx) -> ToolResult { return listOutputs(args, ctx); });
 
     add(registry, "job.list", "List jobs",
-        "This session's jobs, oldest first, each as job.status reports it.",
-        schema::object({}), jobAnnotations(true),
-        schema::object({{"jobs", schema::array(jobRecordSchema(false), "The session's jobs, oldest first")}},
-                       {"jobs"}, true),
-        [](const json& /*args*/, ai::ToolContext& ctx) -> ToolResult {
+        "This session's jobs, newest first: by default each as a short line (id, tool, kind, state, phase, progress, "
+        "times, how many files it wrote, and its error's message); `detail: true` gives each as job.status reports it, its "
+        "first 20 files with `outputCount` (job.status gives them all). "
+        "A page holds at most `limit` jobs and what fits one reply: when `nextOffset` is a number, pass it as `offset` "
+        "for the next page. job.status gives one job whole.",
+        schema::object({{"limit", schema::integer("Most jobs in the page (default 20)", 1, 500)},
+                        {"offset", schema::integer("Skip this many of the newest (a previous page's nextOffset)", 0)},
+                        {"detail", schema::boolean("Each job as job.status reports it (default false)")},
+                        {"state", schema::string("Only jobs in this state",
+                                                 {"queued", "preparing", "running", "succeeded", "failed", "cancelled"})}}),
+        jobAnnotations(true),
+        schema::object({{"jobs", schema::array(schema::object({{"id", schema::string("The job's id")},
+                                                               {"tool", schema::string("The tool that started it")},
+                                                               {"kind", schema::string("capture, sequence, inspect, preview "
+                                                                                       "or validate")},
+                                                               {"state", schema::string("Where it is in its life")},
+                                                               {"created", schema::string("UTC, ISO 8601")}},
+                                                              {"id", "tool", "kind", "state"}, true),
+                                               "Newest first: short lines, or job.status records with `detail`")},
+                        {"total", schema::integer("The session's jobs (in `state`, when given)")},
+                        {"notFinished", schema::integer("Of those, queued, preparing or running")},
+                        {"offset", schema::integer("Where this page starts")},
+                        {"nextOffset", anything("Pass as `offset` for the next page; null when this is the last")}},
+                       {"jobs", "total", "notFinished", "offset"}, true),
+        [](const json& args, ai::ToolContext& ctx) -> ToolResult {
             Session* session = ctx.session();
             if (session == nullptr) {
                 return noSession("job.list");
             }
-            json jobs = json::array();
+            const bool detail = args.value("detail", false);
+            const std::string state = args.value("state", std::string{});
+            const auto limit = static_cast<std::size_t>(std::clamp(args.value("limit", 20.0), 1.0, 500.0));
+            const std::size_t offset = args.value("offset", 0.0) > 0.0 ? static_cast<std::size_t>(args.value("offset", 0.0)) : 0;
+            std::vector<JobRecord> records = session->jobs().list();
+            std::reverse(records.begin(), records.end()); // newest first
+            std::erase_if(records, [&](const JobRecord& r) { return !state.empty() && jobStateName(r.state) != state; });
             std::size_t running = 0;
-            for (const JobRecord& r : session->jobs().list()) {
+            for (const JobRecord& r : records) {
                 running += jobFinished(r.state) ? 0 : 1;
-                jobs.push_back(r.toJson());
             }
-            const std::size_t n = jobs.size();
-            return ToolResult::ok(json{{"jobs", std::move(jobs)}},
-                                  fmt::format("{} job(s), {} not finished", n, running));
+            json jobs = json::array();
+            std::size_t used = 0;
+            std::size_t i = offset;
+            for (; i < records.size() && jobs.size() < limit; ++i) {
+                json j = records[i].toJson();
+                if (detail) {
+                    // A sequence writes a file a frame: its first 20 here, all of them in job.status.
+                    const std::size_t count = j.at("outputs").is_array() ? j.at("outputs").size() : 0;
+                    j["outputCount"] = count;
+                    const auto cut = [](json& holder) {
+                        if (const auto it = holder.find("outputs"); it != holder.end() && it->is_array() && it->size() > 20) {
+                            it->erase(it->begin() + 20, it->end());
+                        }
+                    };
+                    cut(j);
+                    if (const auto result = j.find("result"); result != j.end() && result->is_object()) {
+                        cut(*result);
+                    }
+                } else {
+                    j = json{{"id", j.at("id")},
+                             {"tool", j.at("tool")},
+                             {"kind", j.at("kind")},
+                             {"state", j.at("state")},
+                             {"phase", j.at("phase")},
+                             {"progress", j.at("progress")},
+                             {"created", j.at("created")},
+                             {"finished", j.at("finished")},
+                             {"outputCount", j.at("outputs").is_array() ? j.at("outputs").size() : 0},
+                             {"error", j.at("error").is_object() ? j.at("error").value("message", json(nullptr)) : json(nullptr)}};
+                }
+                const std::size_t size = j.dump().size() + 1;
+                if (!jobs.empty() && used + size > 16'000) {
+                    break; // the rest on the next page: an answer over Claude Code's limit is never handed over
+                }
+                used += size;
+                jobs.push_back(std::move(j));
+            }
+            const std::size_t sent = jobs.size();
+            const json next = i < records.size() ? json(i) : json(nullptr);
+            return ToolResult::ok(json{{"jobs", std::move(jobs)},
+                                       {"total", records.size()},
+                                       {"notFinished", running},
+                                       {"offset", offset},
+                                       {"nextOffset", next}},
+                                  next.is_null() ? fmt::format("{} job(s), {} not finished", records.size(), running)
+                                                 : fmt::format("{} of {} job(s) from {}, {} not finished; more from offset {}",
+                                                               sent, records.size(), offset, running, next.get<std::size_t>()));
         });
 
     // ---- ADR-2341: the renderers ---------------------------------------------------------------------------------

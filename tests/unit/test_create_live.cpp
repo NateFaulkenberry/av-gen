@@ -20,6 +20,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <set>
@@ -396,4 +397,61 @@ TEST_CASE("Create thread: Stop after the second call ends the task, rolls back a
     CHECK(undone == 2);
     CHECK(stoppedCard.find("Stopped after 2 steps.") == 0);
     CHECK(stoppedCard.find("All of it was rolled back.") != std::string::npos);
+}
+
+TEST_CASE("A refused dry run is no error card in the chat; a refused real call still is; both stay in the steps",
+          "[ui][create][live][dryrun]") {
+    // The owner's session: an agent checking document.patch edits with dryRun filled the chat with red cards.
+    app::Engine engine(app::EngineMode::Offline);
+    ai::ControlPlane plane(engine, nullptr);
+    auto task = std::make_shared<ai::AgentTask>("make a forest");
+    task->setState(ai::TaskState::ExecutingTools);
+    plane.runner().begin(task);
+    const api::AttachCallHook hook = plane.runner().hook();
+    const auto through = [&](const std::string& role, const std::string& tool, json args) {
+        std::atomic<bool> answered{false};
+        json envelope;
+        hook(api::AttachCall{role, json(1), tool, std::move(args), "", ai::CancelToken{}}, [&](json e) {
+            envelope = std::move(e);
+            answered = true;
+        });
+        for (int i = 0; i < 2000 && !answered; ++i) {
+            plane.session().pump();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        REQUIRE(answered);
+        return envelope;
+    };
+    const json badPatch = json::array({{{"op", "add"}, {"path", "/nodes/-/procedural/material/bogus"}, {"value", 1}}});
+    // As the engine agent sent them: a dry run of a patch the engine refuses, twice.
+    for (int i = 0; i < 2; ++i) {
+        const json e = through("engine", "document.patch", json{{"document", "scene"}, {"patch", badPatch}, {"dryRun", true}});
+        REQUIRE(e.at("success") == false);
+    }
+    Iteration it = iterationOf(task);
+    for (const ThreadRow& c : systemCards(it, {})) {
+        INFO(c.title << ": " << c.text);
+        CHECK(c.kind != ThreadRowKind::Error);
+        CHECK(c.text != "Recovered.");
+    }
+    // Still in the steps, as failed steps.
+    std::size_t failedSteps = 0;
+    for (const ai::Activity& a : task->activities()) {
+        failedSteps += a.kind == ai::ActivityKind::ToolFailed && a.title == "document.patch" ? 1 : 0;
+    }
+    CHECK(failedSteps == 2);
+    std::size_t stepRows = 0;
+    for (const ThreadRow& r : liveRows(it, "")) {
+        stepRows += r.kind == ThreadRowKind::Activity || r.kind == ThreadRowKind::Delegation ? 1 : 0;
+    }
+    CHECK(stepRows >= 1);
+
+    // The same patch for real: refused, and a card.
+    const json real = through("engine", "document.patch", json{{"document", "scene"}, {"patch", badPatch}});
+    REQUIRE(real.at("success") == false);
+    std::size_t errors = 0;
+    for (const ThreadRow& c : systemCards(iterationOf(task), {})) {
+        errors += c.kind == ThreadRowKind::Error ? 1 : 0;
+    }
+    CHECK(errors == 1);
 }

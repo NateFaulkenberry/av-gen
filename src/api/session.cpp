@@ -393,6 +393,23 @@ Result<void> Session::narrow(SessionPermissions narrower) {
     return {};
 }
 
+void Session::setReadableFoldersSource(std::function<std::vector<fs::path>()> source) {
+    const std::lock_guard lock(readableMutex_);
+    readableSource_ = std::move(source);
+}
+
+std::optional<std::vector<fs::path>> Session::readableFolders() const {
+    std::function<std::vector<fs::path>()> source;
+    {
+        const std::lock_guard lock(readableMutex_);
+        source = readableSource_;
+    }
+    if (!source) {
+        return std::nullopt;
+    }
+    return source();
+}
+
 Result<void> Session::grantWriteRoot(const fs::path& folder) {
     if (!mayReceiveGrants(client().kind)) {
         return fail("a {} session may not receive a folder grant", clientKindName(client().kind));
@@ -1239,17 +1256,22 @@ ai::ToolResult Session::transactionStatus(const std::string& id) const {
     return ai::ToolResult::ok(transactionJson(*explicit_), fmt::format("{} open", explicit_->id));
 }
 
-ai::ToolResult Session::persistentChanges() {
+ai::ToolResult Session::persistentChanges(const json& args) {
     json changes = json::array();
     if (explicit_ && !explicit_->valuesScope) {
         changes = ai::persistentChanges(
             ai::SnapshotStore::affected(explicit_->before, ai::SnapshotStore::captureDocument(host_->engine())));
     }
+    json out = ai::compactChanges(changes, args);
     const std::size_t count = changes.size();
-    return ai::ToolResult::ok(
-        json{{"count", count}, {"changes", std::move(changes)}},
-        count == 0 ? std::string("this request has changed nothing that stays in the project")
-                   : fmt::format("{} change(s) that stay in the project", count));
+    const std::size_t shown = out.at("changes").size();
+    std::string summary = count == 0 ? std::string("this request has changed nothing that stays in the project")
+                                     : fmt::format("{} change(s) that stay in the project", count);
+    if (shown < out.at("matches").get<std::size_t>()) {
+        summary += fmt::format(" ({} listed, {} more: page with offset, or filter by kind or target)", shown,
+                               out.at("matches").get<std::size_t>() - shown);
+    }
+    return ai::ToolResult::ok(std::move(out), summary);
 }
 
 // ---- discovery -----------------------------------------------------------------------------------------------

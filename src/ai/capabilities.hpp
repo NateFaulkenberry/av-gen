@@ -55,4 +55,10 @@ struct DomainCapability {
 [[nodiscard]] nlohmann::json capabilityDocument(const ToolRegistry& registry,
                                                 const app::Engine& engine);
 
+// capability.list's answer. With no `domain`: the document with each operation cut to {name, readOnly} (the
+// descriptions are in tools/list already, and with them the document outgrew one reply). With a
+// `domain`: only that domain, its operations whole. Null when `domain` names none.
+[[nodiscard]] nlohmann::json capabilityAnswer(const ToolRegistry& registry, const app::Engine& engine,
+                                              const std::string& domain);
+
 } // namespace avgen::ai
