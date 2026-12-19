@@ -22,10 +22,14 @@
 // `status().apps` is the availability of every application the lane drives (ai/art_apps, ADR-3091), which the art role,
 // its skills and its tools are made from. Each tool names its application (`ArtToolSpec::app`).
 //
+// Houdini is the lane's second application (ai/houdini_lane, ADR-3092): its `houdini.*` tools run through the same
+// runner, the same show cut-off and the same produced-file diff, each call in a fresh windowless hython.
+//
 // Nothing here reads a credential, `~/.claude` or the Keychain. The server's environment is built from nothing: no
 // variable of Studio's own environment reaches it.
 
 #include "ai/art_apps.hpp"
+#include "ai/houdini_lane.hpp"
 #include "ai/mcp_stdio_client.hpp"
 #include "ai/tool_api.hpp"
 #include "api/session.hpp"
@@ -49,10 +53,10 @@ namespace avgen::ai {
 // ---- the tools -------------------------------------------------------------------------------------------------------
 
 struct ArtToolSpec {
-    enum class Args : std::uint8_t { Run, BlendFile, Search, Identifier };
-    std::string app;     // the application that answers it: "blender"
+    enum class Args : std::uint8_t { Run, BlendFile, Search, Identifier, HoudiniRun, HoudiniSearch, HoudiniPage };
+    std::string app;     // the application that answers it: "blender", "houdini"
     std::string name;    // AV Gen's: "blender.run"
-    std::string mcpName; // blender-mcp's: "execute_blender_code_for_cli"
+    std::string mcpName; // blender-mcp's: "execute_blender_code_for_cli" (empty for Houdini's, which Studio runs itself)
     std::string title;
     std::string description;
     Args args = Args::Run;
@@ -128,6 +132,7 @@ struct ArtLaneConfig {
     std::filesystem::path tempParent; // where the lane's scratch folder is made
     std::chrono::milliseconds callTimeout{std::chrono::minutes{5}};
     std::chrono::milliseconds startTimeout{std::chrono::seconds{30}};
+    HoudiniConfig houdini; // hython empty: no Houdini
     bool operator==(const ArtLaneConfig&) const = default;
 };
 
@@ -136,7 +141,7 @@ struct ArtLaneStatus {
     std::string reason;     // why Blender cannot (empty when it can)
     std::filesystem::path blender;
     std::filesystem::path blenderMcp;
-    ArtApps apps; // Blender first
+    ArtApps apps; // Blender first, then Houdini
     [[nodiscard]] nlohmann::json toJson() const;
 };
 
@@ -162,7 +167,7 @@ public:
     // details).
     [[nodiscard]] api::CallResult call(const std::string& tool, const nlohmann::json& arguments,
                                        const std::function<bool()>& cancelled);
-    // Any thread: kills a running server and its Blender now. True when one was running a call.
+    // Any thread: kills a running server and its Blender, and a running Houdini, now. True when one was running a call.
     bool cancelRunning();
     [[nodiscard]] bool busy() const;
     // Ends the server and removes the scratch folder.
@@ -171,6 +176,8 @@ public:
     [[nodiscard]] pid_t serverPid() const;
     // The scratch folder of this run of the lane (empty before the first call). Tests.
     [[nodiscard]] std::filesystem::path scratch() const;
+    // Houdini's half of the lane. Tests.
+    [[nodiscard]] HoudiniLane& houdini() { return houdini_; }
 
 private:
     [[nodiscard]] Result<std::shared_ptr<McpStdioClient>> ensureServer(const std::function<bool()>& cancelled);
@@ -179,6 +186,8 @@ private:
     [[nodiscard]] Result<std::filesystem::path> blendFileArgument(const nlohmann::json& arguments);
     [[nodiscard]] AppStatus blenderStatusLocked() const;
     void stopLocked();
+
+    HoudiniLane houdini_; // its own locks; never takes mutex_
 
     mutable std::mutex mutex_;
     ArtLaneConfig config_;

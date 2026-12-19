@@ -65,6 +65,7 @@ trap 'rm -rf "$E2E_TMP"' EXIT
 
 FAKE_CLAUDE="$BUILD/tests/avgen_fake_claude"
 FAKE_BLENDER="$BUILD/tests/avgen_fake_blender_mcp"
+FAKE_HYTHON="$BUILD/tests/fake-houdini/bin/hython" # the stand-in for Houdini's hython (ADR-3092)
 
 # Which tests run where: the Home process gets the tests tagged "home", the project process the rest.
 "$APP" --e2e-list > "$OUT/tests.txt" 2>/dev/null
@@ -78,9 +79,9 @@ run_group() { # group, extra avgen args...
   rm -rf "$D"; mkdir -p "$D/home/Desktop" "$D/home/Downloads" "$D/home/Documents" "$D/prefs" "$D/tmp"
   # The file the fixture keeps outside its project lives on the scratch Desktop, a folder Studio may read.
   [ "$group" = project ] && [ -d "$OUT/outside" ] && cp "$OUT/outside/"* "$D/home/Desktop/"
-  # The art lane's Blender is the fake; Claude is the fake (no account is ever read).
-  printf '{"format":"avgen-settings","version":1,"claude":{"agents":{"blender":"%s","blenderMcp":"%s"}}}\n' \
-    "$FAKE_BLENDER" "$FAKE_BLENDER" > "$D/prefs/settings.json"
+  # The art lane's Blender and Houdini are the fakes; Claude is the fake (no account is ever read).
+  printf '{"format":"avgen-settings","version":1,"claude":{"agents":{"blender":"%s","blenderMcp":"%s","houdini":"%s"}}}\n' \
+    "$FAKE_BLENDER" "$FAKE_BLENDER" "$FAKE_HYTHON" > "$D/prefs/settings.json"
   local t0=$SECONDS
   env HOME="$D/home" AVGEN_PREFS_DIR="$D/prefs" TMPDIR="$E2E_TMP/" AVGEN_FAKE_CLAUDE="$FAKE_CLAUDE" AVGEN_FAKE_CLAUDE_LOG="$D/fake-claude.jsonl" \
       AVGEN_E2E_GROUP="$group" AVGEN_E2E_VISUAL="$VISUAL" AVGEN_E2E_ACCEPT="$ACCEPT" AVGEN_E2E_REPO="$ROOT" \

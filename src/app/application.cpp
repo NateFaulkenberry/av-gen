@@ -1668,6 +1668,11 @@ void Application::applyClaudeSettings() {
         art.home = home != nullptr ? std::filesystem::path(home) : std::filesystem::path{};
         std::error_code ec;
         art.tempParent = std::filesystem::temp_directory_path(ec);
+        // ADR-3092: Houdini's hython (Settings, else the Launcher's default install). Its licence is read once, in the
+        // background, by a short sandboxed run; Studio never signs in, installs or licenses it.
+        art.houdini.hython = ai::locateHython(c.agents.houdini);
+        art.houdini.home = art.home;
+        art.houdini.tempParent = art.tempParent;
         ai_->setArtLane(std::move(art));
         if (const ai::ArtLaneStatus lane = ai_->artLaneStatus(); !lane.available) {
             log::info("ai: the art agent has no Blender tools: {}", lane.reason);

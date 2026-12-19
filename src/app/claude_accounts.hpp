@@ -86,6 +86,7 @@ struct AgentSettings {
     int atOnce = kAgentsAtOnceDefault;
     std::string blender;    // the Blender executable or its .app bundle
     std::string blenderMcp; // the blender-mcp launcher (inside its virtual environment)
+    std::string houdini;    // ADR-3092: Houdini's hython ("" = the Houdini Launcher's default install)
     friend bool operator==(const AgentSettings&, const AgentSettings&) = default;
 };
 

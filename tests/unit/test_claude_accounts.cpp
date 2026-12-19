@@ -165,7 +165,7 @@ TEST_CASE("Claude accounts: the preferences never hold anything token-like", "[a
     {
         std::vector<std::string> agentKeys;
         for (const auto& [k, v] : doc.at("claude").at("agents").items()) agentKeys.push_back(k);
-        CHECK(agentKeys == std::vector<std::string>{"art", "atOnce", "blender", "blenderMcp", "engine"});
+        CHECK(agentKeys == std::vector<std::string>{"art", "atOnce", "blender", "blenderMcp", "engine", "houdini"});
     }
     {
         CHECK(doc.at("claude").at("model").is_string());

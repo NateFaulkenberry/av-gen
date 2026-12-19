@@ -60,6 +60,7 @@ AgentRole engineRole() {
 // the handoff's: a GLB in art/out, a small CPU preview in art/preview, then asset.import (the attributed, undoable change).
 AgentRole artRole(const ArtApps& apps) {
     const bool blender = apps.available("blender");
+    const bool houdini = apps.available("houdini");
     std::string names;
     int count = 0;
     for (const AppStatus& a : apps.apps) {
@@ -99,6 +100,31 @@ AgentRole artRole(const ArtApps& apps) {
                   "opens a window, it can write ONLY under the project's art/ folder, and it has no network. blender_run "
                   "takes one self-contained bpy script; assign a dict to `result` to return data. Look things up with the "
                   "blender docs tools rather than guessing an API.\n";
+    }
+    if (houdini) {
+        // ADR-3092: what leaves Houdini on this licence: a GLB only when the licence says so (never on Apprentice).
+        const AppStatus* h = apps.find("houdini");
+        const bool glb = h->capabilities.value("gltfExport", false);
+        prompt += "- Your Houdini tools run a fresh windowless Houdini (hython) for each call, in the same sandbox: "
+                  "houdini_run takes one self-contained `hou` script that builds its SOP network (or opens a .hip you "
+                  "saved under art/src/houdini/); assign a dict to `result`. Use Houdini for procedural, rule-made forms "
+                  "(terrain, rocks, scattering, fracture, many variations). Look nodes, parameters and the hou API up "
+                  "with houdini_search_docs and houdini_read_doc rather than guessing; the houdini-authoring skill has "
+                  "the helpers and recipes. CPU only: OpenCL nodes fail here.\n";
+        if (glb) {
+            prompt += fmt::format("- This Houdini's licence ({}) may export glTF: avgen_export_glb writes the GLB into "
+                                  "art/out/ directly.\n",
+                                  h->capabilities.value("licence", std::string("unknown")));
+        } else if (blender) {
+            prompt += "- Houdini here cannot export glTF (an Apprentice licence, or not yet known: check the capabilities "
+                      "every houdini_run returns). Export OBJ with avgen_export_obj (art/work/<asset>/<asset>.obj), then "
+                      "make the GLB in Blender: blender_run imports that OBJ, sets the materials and exports "
+                      "art/out/<asset>.glb. Never write geometry out yourself to get round the licence.\n";
+        } else {
+            prompt += "- Houdini here cannot export glTF (an Apprentice licence, or not yet known: check the capabilities "
+                      "every houdini_run returns), and Blender is not available to convert its OBJ. When no GLB can be "
+                      "made, say so and import nothing.\n";
+        }
     }
     prompt +=
         "- Export each asset as a GLB into AVGEN_OUT (art/out/<name>.glb): Y-up, transforms applied, one root node per "

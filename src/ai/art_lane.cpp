@@ -28,6 +28,7 @@ using nlohmann::json;
 namespace {
 
 constexpr std::string_view kLiveWhyBlender = "a Blender run takes the machine's CPU, which stalls the live frame";
+constexpr std::string_view kLiveWhyHoudini = "a Houdini run takes the machine's CPU, which stalls the live frame";
 constexpr std::uintmax_t kHashCap = 512ull << 20;
 constexpr std::size_t kOutputCap = 32u << 10;
 // blender-mcp's own CLI timeout is 120 s; a call that outlives the lane's is killed with its group.
@@ -38,6 +39,17 @@ constexpr const char* kRunDescription =
     "AVGEN_PREVIEW (art/preview/). Every run starts from an empty scene (or the .blend you name under the project) and "
     "Studio prepends a prelude that sets Cycles on the CPU and a small render size: keep it that way, never switch to "
     "the GPU or EEVEE. No network. The result lists the files the run produced. A run is cut off when a show starts.";
+
+constexpr const char* kHoudiniRunDescription =
+    "Run a Python script in a fresh, windowless Houdini (hython, the `hou` module) inside AV Gen's sandbox: procedural "
+    "modelling with SOPs (terrain, rocks, scattering, fracture, growth, VEX). Each call starts a new Houdini with an empty "
+    "scene (or the .hip file you name under the project), so build the network in the script, or save a .hip under "
+    "AVGEN_SRC and open it next time. Assign a JSON-serialisable dict to `result` to return data. It can write ONLY under "
+    "the project's art/ folder. Helpers: avgen_export_obj(node, asset) writes art/work/<asset>/<asset>.obj and a "
+    "handoff.json; avgen_export_glb(node, asset) writes art/out/<asset>.glb when the licence allows it; avgen_preview(node, "
+    "asset) renders a small Karma CPU preview into art/preview/. AVGEN_CAPABILITIES says what this licence allows: when "
+    "gltfExport is false (Houdini Apprentice), export OBJ and make the GLB in Blender with blender.run. CPU only, no GPU "
+    "and no OpenCL nodes; no network. The result lists the files the run produced. A run is cut off when a show starts.";
 
 json blendFileSchema(const char* what) {
     return schema::string(fmt::format("{} A .blend file inside the project, relative to the project folder "
@@ -67,6 +79,11 @@ ToolAnnotations blendReadAnnotations() {
     return withLive(a, LiveShow::Never, kLiveWhyBlender);
 }
 
+ToolAnnotations houdiniRunAnnotations() {
+    ToolAnnotations a = runAnnotations();
+    return withLive(a, LiveShow::Never, kLiveWhyHoudini);
+}
+
 ToolAnnotations docsAnnotations() {
     ToolAnnotations a;
     a.readOnly = true;
@@ -92,6 +109,27 @@ json inputSchemaFor(ArtToolSpec::Args args) {
         return schema::object(
             {{"identifier", schema::string("A Python API identifier (\"bpy.types.Object\"), or a module pattern ending in *")}},
             {"identifier"});
+    case ArtToolSpec::Args::HoudiniRun:
+        return schema::object(
+            {{"code", schema::string("The Python script (`hou` is imported). Assign a dict to `result` to return data.")},
+             {"hipFile", schema::string("Optional: open this .hip/.hipnc file first, relative to the project folder "
+                                        "(\"art/src/houdini/rocks.hipnc\").")},
+             {"saveAs", schema::string("Optional: also keep the script as art/src/houdini/<saveAs>.py, the asset's source "
+                                       "(letters, digits, - and _).")},
+             {"timeoutSeconds", schema::integer("Optional: stop the run after this many seconds (default 300, at most 900)",
+                                                10, 900)}},
+            {"code"});
+    case ArtToolSpec::Args::HoudiniSearch:
+        return schema::object(
+            {{"query", schema::string("Words to search for (\"scatter points on a surface\", \"hou.Geometry.saveToFile\")")},
+             {"section", schema::string("Optional: hom (the hou Python API), nodes (every node and its parameters), vex, io")},
+             {"maxResults", schema::integer("At most this many pages (default 10)", 1, 50)}},
+            {"query"});
+    case ArtToolSpec::Args::HoudiniPage:
+        return schema::object({{"page", schema::string("A page from houdini.search_docs (\"nodes/sop/scatter\")")},
+                               {"offset", schema::integer("Optional: where to continue a long page (its nextOffset)", 0,
+                                                          100000000)}},
+                              {"page"});
     }
     return schema::object({});
 }
@@ -115,6 +153,10 @@ json mcpArguments(const ArtToolSpec& spec, const json& args, const fs::path& ble
     }
     case ArtToolSpec::Args::Identifier:
         return json{{"identifier", args.at("identifier")}};
+    case ArtToolSpec::Args::HoudiniRun:
+    case ArtToolSpec::Args::HoudiniSearch:
+    case ArtToolSpec::Args::HoudiniPage:
+        break; // Studio runs these itself
     }
     return json::object();
 }
@@ -312,6 +354,15 @@ const std::vector<ArtToolSpec>& artToolSpecs() {
         {"blender", "blender.python_api", "get_python_api_docs", "Blender Python API docs for an identifier",
          "The Blender Python API reference for one identifier, or the modules matching a pattern ending in *.",
          A::Identifier, true, false},
+        {"houdini", "houdini.run", "", "Run a script in windowless Houdini", kHoudiniRunDescription, A::HoudiniRun, false,
+         true},
+        {"houdini", "houdini.search_docs", "", "Search Houdini's help",
+         "Search the installed Houdini's own help: the hou Python API, every node and its parameters, VEX functions and "
+         "the file formats. Answers page names to read with houdini.read_doc.",
+         A::HoudiniSearch, true, false},
+        {"houdini", "houdini.read_doc", "", "Read a Houdini help page",
+         "One page of the installed Houdini's help (a node's parameters, a hou class's methods, a VEX function), as text.",
+         A::HoudiniPage, true, false},
     };
     return specs;
 }
@@ -335,9 +386,10 @@ std::vector<Tool> artToolDefinitions() {
         t.definition.title = s.title;
         t.definition.description = s.description;
         t.definition.inputSchema = inputSchemaFor(s.args);
-        t.definition.annotations = s.args == ArtToolSpec::Args::Run ? runAnnotations()
-                                   : s.launchesApp                  ? blendReadAnnotations()
-                                                                    : docsAnnotations();
+        t.definition.annotations = s.args == ArtToolSpec::Args::Run          ? runAnnotations()
+                                   : s.args == ArtToolSpec::Args::HoudiniRun ? houdiniRunAnnotations()
+                                   : s.launchesApp                           ? blendReadAnnotations()
+                                                                             : docsAnnotations();
         t.execute = [name = s.name](const json&, ToolContext&) {
             return ToolResult::failure(ToolErrorCode::Unavailable,
                                        fmt::format("'{}' runs only on AV Gen Studio's art lane, for its art agent", name));
@@ -583,6 +635,7 @@ void ArtLane::configure(ArtLaneConfig config) {
     if (config == config_) {
         return;
     }
+    houdini_.configure(config.houdini);
     stopLocked();
     config_ = std::move(config);
     startProblem_.clear();
@@ -639,6 +692,7 @@ ArtLaneStatus ArtLane::status() const {
         s.blenderMcp = config_.blenderMcp;
         s.apps.apps.push_back(blenderStatusLocked());
     }
+    s.apps.apps.push_back(houdini_.status());
     s.reason = s.apps.apps.front().reason;
     s.available = s.apps.any();
     return s;
@@ -669,6 +723,7 @@ fs::path ArtLane::scratch() const {
 }
 
 bool ArtLane::cancelRunning() {
+    (void)houdini_.cancelRunning();
     const std::lock_guard lock(handleMutex_);
     if (emptyBlendPid_ > 0) {
         (void)::killpg(emptyBlendPid_, SIGKILL);
@@ -680,6 +735,7 @@ bool ArtLane::cancelRunning() {
 }
 
 void ArtLane::stop() {
+    houdini_.stop();
     const std::lock_guard lock(mutex_);
     stopLocked();
 }
@@ -872,6 +928,19 @@ api::CallResult ArtLane::call(const std::string& tool, const json& arguments, co
     const ArtToolSpec* spec = findArtTool(tool);
     if (spec == nullptr) {
         return api::CallResult::refused(ToolError{ToolErrorCode::NotFound, fmt::format("'{}' is not an art tool", tool), "", nullptr});
+    }
+    if (spec->app == "houdini") {
+        fs::path project;
+        {
+            const std::lock_guard lock(mutex_);
+            project = project_;
+        }
+        busy_.store(true);
+        struct Done {
+            std::atomic<bool>& busy;
+            ~Done() { busy.store(false); }
+        } done{busy_};
+        return houdini_.call(tool, arguments, project, cancelled);
     }
     if (const ArtLaneStatus s = status(); !s.apps.available("blender")) {
         return api::CallResult::refused(ToolError{ToolErrorCode::Unavailable, "Blender is not available: " + s.reason,
