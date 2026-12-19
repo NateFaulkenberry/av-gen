@@ -212,4 +212,25 @@ nlohmann::json capabilityDocument(const ToolRegistry& registry, const app::Engin
     return out;
 }
 
+nlohmann::json capabilityAnswer(const ToolRegistry& registry, const app::Engine& engine, const std::string& domain) {
+    nlohmann::json doc = capabilityDocument(registry, engine);
+    if (!domain.empty()) {
+        for (const nlohmann::json& d : doc.at("domains")) {
+            if (d.at("id") == domain) {
+                return nlohmann::json{{"domain", d}};
+            }
+        }
+        return nullptr;
+    }
+    for (nlohmann::json& d : doc.at("domains")) {
+        if (!d.contains("operations")) {
+            continue;
+        }
+        for (nlohmann::json& op : d.at("operations")) {
+            op = nlohmann::json{{"name", op.at("name")}, {"readOnly", op.at("readOnly")}};
+        }
+    }
+    return doc;
+}
+
 } // namespace avgen::ai

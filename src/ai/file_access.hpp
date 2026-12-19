@@ -14,7 +14,9 @@
 //   <home>/Library/Application Support/avgen  (Studio's preferences and its Claude account folders)
 //   Studio's preferences folder when it is somewhere else (AVGEN_PREFS_DIR), and the art lane's scratch folders
 //
-// for both the HOME the child runs with and the account's own home (getpwuid), each as written and as resolved. A setting
+// for both the HOME the child runs with and the account's own home (getpwuid), each as written and as resolved. One
+// folder inside Studio's preferences is opened per launch, read-only: that session's own tool-results folder, where
+// Claude Code saves an answer too large to hand over (sessionToolResultsAccess below; ADR-3101). A setting
 // entry is refused when it is, or resolves through a symlink to, a broad root (/, the home itself, /Users, /System, ...),
 // a place inside a closed one, or a place that contains one. Claude Code itself refuses a Read whose path resolves
 // through a symlink to a place outside the allowed folders, and `..` is resolved before any rule is matched (both proved
@@ -84,6 +86,34 @@ struct ReadAccess {
 // What the orchestrator is told about `folders` (appended to its role text; "" when there are none): it may list, search
 // and Read them, never write there, and the subagents it starts see the same list only if it names it.
 [[nodiscard]] std::string readableFoldersRoleText(const std::vector<std::filesystem::path>& folders);
+
+// Studio's own data folders among the closed places: the preferences folder in use and
+// `<home>/Library/Application Support/avgen`, each as written and as resolved. The only closed places that may be opened,
+// and only for one folder each launch: the session's own tool-results folder (sessionToolResultsAccess).
+[[nodiscard]] std::vector<std::string> studioDataPaths(const FileAccessEnv& env);
+
+// Where Claude Code saves an answer too large to hand to the model whole: `<CLAUDE_CONFIG_DIR>/projects/<project key>/
+// <session id>/tool-results/`, with the account's `projects` a link to Studio's shared transcripts store. Its message
+// tells the model to Read that file, and every role's Read of it was refused: it is inside Studio's preferences folder,
+// which is a closed place (ADR-3085) and a deny wins over any allow.
+//
+// What this gives back for one launch: the folder (each candidate as written and as resolved) to allow as a Read rule,
+// and the closed places with the Studio data entries that contain it taken out. Nothing else of Studio's data folder
+// becomes readable: under `--permission-mode dontAsk` a Read no allow rule covers is refused, and no other allow can
+// reach inside it -- a readable folder that touches a closed place is refused when checked, and when the project folder
+// (or a readable folder) touches a Studio data entry that would be taken out, nothing is granted and every deny stays.
+// Also nothing is granted when a folder's path cannot be written as a rule, or when a closed place that is not Studio's
+// own data contains it.
+struct ToolResultsAccess {
+    std::vector<std::filesystem::path> folders; // the Read rules to add (as written, then as resolved); empty: none
+    std::vector<std::string> denied;            // the closed places for this launch
+    std::string withheld;                       // why nothing was granted ("" when granted)
+};
+[[nodiscard]] ToolResultsAccess sessionToolResultsAccess(const std::vector<std::filesystem::path>& candidates,
+                                                         const std::filesystem::path& projectDir,
+                                                         const std::vector<std::filesystem::path>& readableFolders,
+                                                         const std::vector<std::string>& deniedReads,
+                                                         const std::vector<std::string>& studioData);
 
 // True when `inner` is `outer` or under it (lexically, both normal and absolute).
 [[nodiscard]] bool pathWithin(const std::filesystem::path& inner, const std::filesystem::path& outer);

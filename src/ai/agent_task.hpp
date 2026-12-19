@@ -135,6 +135,9 @@ struct Activity {
     std::string target;
     // The tool changes the project (its annotation), so Stop's "what it had changed" list can name it.
     bool mutates = false;
+    // The call asked for a dry run (`dryRun: true` in its arguments): a refusal is the agent checking an edit, not a
+    // failure the person needs to see, so the chat shows no error card for it (the step list still does).
+    bool dryRun = false;
 };
 
 // ---- U-4: decisions and holds (ADR-2391) ---------------------------------------------------------------------------

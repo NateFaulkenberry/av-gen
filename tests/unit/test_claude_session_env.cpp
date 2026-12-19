@@ -77,6 +77,14 @@ TEST_CASE("The child environment always scrubs the credential variables and the 
     CHECK(ai::claude_env::environmentValue(*env, "CLAUDE_CODE_PROJECT_DIR_NAME") == "p-0123456789abcdef");
     // U-4: a held tool call must not be aborted for being quiet (Claude Code's 30-minute stdio idle limit).
     CHECK(ai::claude_env::environmentValue(*env, "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT") == "0");
+    // Claude Code's auto memory off, once, whatever the parent had: its folder is inside Studio's preferences, which no
+    // role may read or write, so the model must not be told it has one.
+    CHECK(ai::claude_env::environmentValue(*env, "CLAUDE_CODE_DISABLE_AUTO_MEMORY") == "1");
+    std::size_t memorySwitches = 0;
+    for (const std::string& e : *env) {
+        memorySwitches += e.rfind("CLAUDE_CODE_DISABLE_AUTO_MEMORY=", 0) == 0 ? 1 : 0;
+    }
+    CHECK(memorySwitches == 1);
     std::size_t configDirs = 0;
     for (const std::string& e : *env) {
         configDirs += e.rfind("CLAUDE_CONFIG_DIR=", 0) == 0 ? 1 : 0;
@@ -133,7 +141,10 @@ TEST_CASE("Studio's claude command line: stream-json, isolation flags, the tool 
     // shell and no file editing. ADR-3086: Glob and Grep list and search, scoped by the Read rules (never a bare rule).
     // ADR-3085: `//` makes the project's rule absolute (a single `/` matched nothing on 2.1.330).
     CHECK(at("--tools") == "Read,Glob,Grep,Task,ToolSearch,WebSearch,WebFetch");
-    CHECK(at("--allowedTools") == "mcp__avgen__*,Read(//Users/someone/Projects/Tide/**),WebSearch,WebFetch");
+    // ADR-3101: and the session's own tool-results folder, where Claude Code saves an answer too big to hand over.
+    CHECK(at("--allowedTools") == "mcp__avgen__*,Read(//Users/someone/Projects/Tide/**),Read(//prefs/claude/accounts/acc-1/"
+                                  "projects/" + c.projectKey +
+                                      "/11111111-1111-4111-8111-111111111111/tool-results/**),WebSearch,WebFetch");
     for (const char* banned : {"Bash", "Edit", "Write", "NotebookEdit", "MultiEdit"}) {
         for (const char* flag : {"--tools", "--allowedTools"}) {
             const std::string list = "," + at(flag) + ",";

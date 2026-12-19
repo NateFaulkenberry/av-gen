@@ -246,6 +246,10 @@ std::vector<ThreadRow> systemCards(const Iteration& it, const std::function<std:
             if (a.kind == ai::ActivityKind::Note && !a.success && a.title.ends_with(" budget reached")) {
                 // A cap ended the iteration with what was done kept (no closing message may follow): say so.
                 row(ThreadRowKind::Status, fmt::format("budget{}", ++budgets), a.title + ": " + a.detail);
+            } else if (a.kind == ai::ActivityKind::ToolFailed && a.dryRun) {
+                // A refused dry run is the agent checking an edit before it makes it: no card, and nothing to recover
+                // from. It stays in the step list.
+                continue;
             } else if (a.kind == ai::ActivityKind::ToolFailed) {
                 ++failures;
                 recoveredAfterLast = false;

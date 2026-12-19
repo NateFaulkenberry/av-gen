@@ -275,6 +275,84 @@ ReadAccess resolveReadAccess(const std::vector<std::string>& entries, const File
     return out;
 }
 
+std::vector<std::string> studioDataPaths(const FileAccessEnv& env) {
+    std::vector<std::string> out;
+    for (const fs::path& h : homes(env)) {
+        addBoth(out, h / "Library/Application Support/avgen");
+    }
+    if (!env.prefsDir.empty() && env.prefsDir.is_absolute()) {
+        addBoth(out, env.prefsDir);
+    }
+    return out;
+}
+
+ToolResultsAccess sessionToolResultsAccess(const std::vector<fs::path>& candidates, const fs::path& projectDir,
+                                           const std::vector<fs::path>& readableFolders,
+                                           const std::vector<std::string>& deniedReads,
+                                           const std::vector<std::string>& studioData) {
+    ToolResultsAccess out;
+    out.denied = deniedReads;
+    std::vector<fs::path> forms;
+    for (const fs::path& c : candidates) {
+        if (c.empty() || !c.is_absolute() || normal(c).filename() != "tool-results") {
+            out.withheld = "a tool-results folder that is not an absolute path";
+            return out;
+        }
+        for (const fs::path& f : {normal(c), resolved(c)}) {
+            if (!rulePathSafe(f.string())) {
+                out.withheld = f.string() + " cannot be written as a rule";
+                return out;
+            }
+            if (std::find(forms.begin(), forms.end(), f) == forms.end()) {
+                forms.push_back(f);
+            }
+        }
+    }
+    if (forms.empty()) {
+        out.withheld = "no session";
+        return out;
+    }
+    // The closed places that hold the folder: each must be Studio's own data, which nothing else allowed may touch.
+    std::vector<fs::path> allowedFolders;
+    for (const fs::path& f : readableFolders) {
+        allowedFolders.push_back(normal(f));
+        allowedFolders.push_back(resolved(f));
+    }
+    if (!projectDir.empty()) {
+        allowedFolders.push_back(normal(projectDir));
+        allowedFolders.push_back(resolved(projectDir));
+    }
+    std::vector<std::string> opened;
+    for (const std::string& d : deniedReads) {
+        const bool holds = !isArtScratchPattern(d) &&
+                           std::any_of(forms.begin(), forms.end(), [&](const fs::path& f) { return pathWithin(f, fs::path(d)); });
+        const bool inside = isArtScratchPattern(d)
+                                ? false
+                                : std::any_of(forms.begin(), forms.end(), [&](const fs::path& f) { return pathWithin(fs::path(d), f); });
+        if (inside) {
+            out.withheld = d + " is inside the tool-results folder";
+            return out;
+        }
+        if (!holds) {
+            continue;
+        }
+        if (std::find(studioData.begin(), studioData.end(), d) == studioData.end()) {
+            out.withheld = d + " holds the tool-results folder and is not Studio's own data";
+            return out;
+        }
+        for (const fs::path& a : allowedFolders) {
+            if (pathWithin(a, fs::path(d)) || pathWithin(fs::path(d), a)) {
+                out.withheld = a.string() + " is readable and touches " + d;
+                return out;
+            }
+        }
+        opened.push_back(d);
+    }
+    out.folders = std::move(forms);
+    std::erase_if(out.denied, [&](const std::string& d) { return std::find(opened.begin(), opened.end(), d) != opened.end(); });
+    return out;
+}
+
 std::string readableFoldersRoleText(const std::vector<fs::path>& folders) {
     if (folders.empty()) {
         return {};

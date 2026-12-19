@@ -147,6 +147,30 @@ std::string newClaudeSessionId() {
                        b[15]);
 }
 
+ToolResultsAccess claudeToolResultsAccess(const ClaudeSessionConfig& config, const std::string& sessionId,
+                                          const std::optional<fs::path>& resume) {
+    std::vector<fs::path> candidates;
+    const bool oneComponent = !sessionId.empty() && sessionId != "." && sessionId != ".." &&
+                              sessionId.find('/') == std::string::npos;
+    if (oneComponent && config.configDir.is_absolute() && !config.projectKey.empty() &&
+        config.projectKey.find('/') == std::string::npos) {
+        candidates.push_back(config.configDir / "projects" / config.projectKey / sessionId / "tool-results");
+    }
+    if (oneComponent && resume && resume->is_absolute()) {
+        const fs::path beside = resume->parent_path() / sessionId / "tool-results";
+        if (std::find(candidates.begin(), candidates.end(), beside) == candidates.end()) {
+            candidates.push_back(beside);
+        }
+    }
+    if (candidates.empty()) {
+        ToolResultsAccess none;
+        none.denied = config.deniedReads;
+        none.withheld = "no session";
+        return none;
+    }
+    return sessionToolResultsAccess(candidates, config.projectDir, config.readableFolders, config.deniedReads, config.studioData);
+}
+
 std::vector<std::string> claudeArguments(const ClaudeSessionConfig& config, const fs::path& mcpConfig,
                                          const std::string& sessionId, const std::optional<fs::path>& resume,
                                          const std::optional<fs::path>& agentsFile) {
@@ -178,14 +202,19 @@ std::vector<std::string> claudeArguments(const ClaudeSessionConfig& config, cons
     for (const fs::path& folder : config.readableFolders) {
         allowed += "," + readRule(folder.string());
     }
+    // The session's own tool-results folder: Claude Code tells the model to Read an answer it saved there.
+    const ToolResultsAccess toolResults = claudeToolResultsAccess(config, sessionId, resume);
+    for (const fs::path& folder : toolResults.folders) {
+        allowed += "," + readRule(folder.string());
+    }
     allowed += ",WebSearch,WebFetch";
     for (const AgentRole& role : config.agents) {
         allowed += fmt::format(",mcp__{}__*", role.server()); // the agents' own servers; the main thread cannot see them
     }
     a.insert(a.end(), {"--allowedTools", allowed});
-    if (!config.deniedReads.empty()) {
+    if (!toolResults.denied.empty()) {
         std::string denied;
-        for (const std::string& d : config.deniedReads) {
+        for (const std::string& d : toolResults.denied) {
             denied += (denied.empty() ? "" : ",") + readRule(d);
         }
         a.insert(a.end(), {"--disallowedTools", denied});
@@ -393,7 +422,10 @@ Result<void> ClaudeSession::launch() {
         // ADR-3087: the art agent's read guard runs this executable (Studio's own, the relay's) on the project folder.
         if (auto w = writePrivate(agentsFile_, agentsFileText(config_.agents, config_.relayExecutable, config_.relayArguments,
                                                               endpoint_->socketPath(), tickets,
-                                                              readGuardShellCommand(config_.relayExecutable, config_.projectDir)));
+                                                              readGuardShellCommand(config_.relayExecutable, config_.projectDir,
+                                                                                    claudeToolResultsAccess(config_, sessionId_,
+                                                                                                            transcriptFor(sessionId_))
+                                                                                        .folders)));
             !w) {
             endpoint_.reset();
             return w;
@@ -412,6 +444,9 @@ Result<void> ClaudeSession::launch() {
         return std::unexpected(env.error());
     }
     const std::optional<fs::path> resume = transcriptFor(sessionId_);
+    if (const ToolResultsAccess tr = claudeToolResultsAccess(config_, sessionId_, resume); !tr.withheld.empty()) {
+        log::info("claude: an answer saved to the session's tool-results folder stays unreadable: {}", tr.withheld);
+    }
     argv_ = {config_.executable.string()};
     for (std::string& a : claudeArguments(config_, mcpConfig_, sessionId_, resume,
                                          config_.agents.empty() ? std::nullopt : std::optional<fs::path>(agentsFile_))) {

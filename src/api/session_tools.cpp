@@ -257,9 +257,22 @@ void registerSessionTools(ai::ToolRegistry& registry) {
         "changed, and the timeline, presets or sequence when they differ -- measured from the project, not from what "
         "calls reported. Files a render wrote are not state and are not listed. Call it before your closing reply when "
         "you changed anything, and say what it lists: what changed, that it stays after any render, and how to undo it "
-        "(undoing the request puts it all back; you can also set it back). Empty when nothing was changed.",
-        schema::object({}), sessionAnnotations(true),
+        "(undoing the request puts it all back; you can also set it back). Empty when nothing was changed. "
+        "The answer lists one page, most telling first and every sort of change named (nodes and routes added or removed, the timeline, presets or "
+        "sequence, then parameter values, then the rest), with `counts` by kind for every change; a short before/after "
+        "is given with its change, a long one with `detail`.",
+        schema::object({{"kind", schema::string("Only changes of this kind",
+                                                {"parameter", "route", "node", "timeline", "presets", "sequence"})},
+                        {"target", schema::string("Only changes whose target starts with this, e.g. nodes/tree")},
+                        {"limit", schema::integer("Changes per page (default 40, at most 500)", 1, 500)},
+                        {"offset", schema::integer("Skip this many (nextOffset of the page before)", 0)},
+                        {"detail", schema::boolean("Every listed change's before and after, however long")}}),
+        sessionAnnotations(true),
         schema::object({{"count", schema::integer("How many changes")},
+                        {"counts", anything("Changes by kind, for all of them: {parameter: n, node: n, ...}")},
+                        {"matches", schema::integer("How many pass the kind/target filter")},
+                        {"offset", schema::integer("Where this page starts")},
+                        {"nextOffset", anything("Where the next page starts, or null on the last page")},
                         {"changes", schema::array(schema::object({{"kind", schema::string("parameter, route, node, "
                                                                                           "timeline, presets or sequence")},
                                                                     {"target", schema::string("The path or name")},
@@ -270,11 +283,11 @@ void registerSessionTools(ai::ToolRegistry& registry) {
                                                                                             "\"camera/orbitSpeed 0 -> "
                                                                                             "0.3142\"")}},
                                                                    {"kind", "target", "text"}),
-                                                  "Each change")}},
-                       {"count", "changes"}),
-        [](const json&, ai::ToolContext& ctx) -> ai::ToolResult {
+                                                  "This page of changes")}},
+                       {"count", "changes", "counts", "matches", "offset"}),
+        [](const json& args, ai::ToolContext& ctx) -> ai::ToolResult {
             Session* session = ctx.session();
-            return session == nullptr ? noSession("project.changes") : session->persistentChanges();
+            return session == nullptr ? noSession("project.changes") : session->persistentChanges(args);
         });
 
     // ---- ADR-2154 ---------------------------------------------------------------------------------------

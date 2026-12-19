@@ -1,6 +1,7 @@
 #include "api/mcp_shaper.hpp"
 
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <spdlog/common.h>
 
 #include <algorithm>
@@ -175,7 +176,81 @@ json mcpToolsListResult(const json& tools) {
     return json{{"tools", std::move(out)}};
 }
 
-json mcpCallToolResult(const json& envelope) {
+namespace {
+
+// The envelope, cut to the budget when it is over it (mcpCallToolResult).
+json withinBudget(const json& envelope, const json& inputSchema) {
+    const std::size_t size = envelope.dump(-1, ' ', false, json::error_handler_t::replace).size();
+    if (size <= kMcpAnswerBudgetChars || !envelope.is_object()) {
+        return envelope;
+    }
+    json cut = envelope;
+    cut["result"] = nullptr;
+    if (cut.contains("changes") && cut["changes"].is_array() && cut["changes"].size() > 20) {
+        json first = json::array();
+        for (std::size_t i = 0; i < 20; ++i) {
+            first.push_back(cut["changes"][i]);
+        }
+        cut["changes"] = std::move(first);
+    }
+    // A refusal's size is in its details (findings, a list of candidates): its code, message, recovery and the
+    // details' short fields (pointer, path, field) stay.
+    if (const auto error = cut.find("error"); error != cut.end() && error->is_object()) {
+        if (const auto details = error->find("details"); details != error->end() && details->is_object()) {
+            json kept = json::object();
+            for (const auto& [key, value] : details->items()) {
+                const bool shortText = value.is_string() && value.get_ref<const std::string&>().size() <= 500;
+                if (value.is_boolean() || value.is_number() || shortText) {
+                    kept[key] = value;
+                }
+            }
+            *details = std::move(kept);
+        }
+    }
+    std::vector<std::string> arguments;
+    if (inputSchema.is_object() && inputSchema.contains("properties") && inputSchema["properties"].is_object()) {
+        for (const auto& [name, _] : inputSchema["properties"].items()) {
+            arguments.push_back(name);
+        }
+    }
+    const bool success = envelope.value("success", false);
+    // Whether the call did what it was asked is the one thing a cut answer must still say: a change that stands, called
+    // again to see its result, would be made twice.
+    const std::string outcome = success ? "The call succeeded and what it did stands: do not repeat a change to see its "
+                                          "result."
+                                        : "The call did not succeed; its error is below.";
+    const std::string ask = arguments.empty()
+                                ? std::string("It takes no arguments to narrow it: use a more specific tool for the part you need.")
+                                : fmt::format("To read less, it takes: {}.", fmt::join(arguments, ", "));
+    // The result's own yes/no and number fields are small and say what happened (applied, dryRun, a count): kept.
+    json fields = json::object();
+    if (const auto it = envelope.find("result"); it != envelope.end() && it->is_object()) {
+        for (const auto& [key, value] : it->items()) {
+            if (value.is_boolean() || value.is_number()) {
+                fields[key] = value;
+            }
+        }
+    }
+    json warning{{"code", "ANSWER_TOO_LARGE"},
+                 {"message", fmt::format("The answer was {} characters, more than one reply carries ({}), so its result "
+                                         "was not sent. {} {}",
+                                         size, kMcpAnswerBudgetChars, outcome, ask)}};
+    if (!fields.empty()) {
+        warning["result"] = std::move(fields);
+    }
+    if (!cut.contains("warnings") || !cut["warnings"].is_array()) {
+        cut["warnings"] = json::array();
+    }
+    cut["warnings"].push_back(std::move(warning));
+    const std::string summary = cut.value("summary", std::string{});
+    cut["summary"] = summary + (summary.empty() ? "" : " ") + "(too large to send: see warnings)";
+    return cut;
+}
+
+} // namespace
+
+json mcpCallToolResult(const json& original, const json& inputSchema) {
+    const json envelope = withinBudget(original, inputSchema);
     const bool success = envelope.at("success").get<bool>();
     std::string text = envelope.value("summary", std::string{});
     text += "\n";

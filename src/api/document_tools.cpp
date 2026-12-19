@@ -63,6 +63,9 @@
 namespace avgen::api {
 namespace {
 
+// How many of each list document.patch's answer carries unless `detail` is set (compactPatchAnswer).
+constexpr std::size_t kPatchListCap = 20;
+
 namespace fs = std::filesystem;
 using nlohmann::json;
 namespace schema = ai::schema;
@@ -808,8 +811,12 @@ ToolResult patchScene(const json& args, ai::ToolContext& ctx) {
     if (!changed.empty()) {
         engine.noteSceneDocumentEdited(before);
     }
-    for (const json& c : changed) {
-        ctx.changes().note("scene" + c.at("path").get<std::string>(), c.at("op").get<std::string>());
+    // The envelope's changes name the first 20 paths and count the rest: a rebuild can touch every node's rotation.
+    for (std::size_t i = 0; i < changed.size() && i < kPatchListCap; ++i) {
+        ctx.changes().note("scene" + changed[i].at("path").get<std::string>(), changed[i].at("op").get<std::string>());
+    }
+    if (changed.size() > kPatchListCap) {
+        ctx.changes().note("scene", fmt::format("and {} more path(s)", changed.size() - kPatchListCap));
     }
     const std::size_t changedCount = changed.size();
     json out{{"dryRun", false},
@@ -1114,6 +1121,67 @@ ToolResult patchProject(const json& args, ai::ToolContext& ctx) {
     return ToolResult::ok(std::move(out), fmt::format("patched the project: {} block(s) changed", blocks.size()));
 }
 
+// ---- document.patch's answer ----------------------------------------------------------------------------
+//
+// One group node added to a big project answered 148,070 characters: `overrides.kept` named every one of the session's
+// ~6,000 parameter overrides, all of them re-applied unchanged. The answer now carries the first 20 of each list and
+// `counts` with every list's length; `detail: true` gives the lists in full. A refusal's findings are cut the same way.
+
+// Cuts `list` to its first kPatchListCap, recording its length under `name` in `counts`.
+void capList(json& list, const std::string& name, json& counts) {
+    if (!list.is_array()) {
+        return;
+    }
+    counts[name] = list.size();
+    if (list.size() > kPatchListCap) {
+        list.erase(list.begin() + static_cast<std::ptrdiff_t>(kPatchListCap), list.end());
+    }
+}
+
+ToolResult compactPatchAnswer(ToolResult r) {
+    if (!r.success) {
+        if (r.error && r.error->details.is_object()) {
+            json& details = r.error->details;
+            if (const auto it = details.find("findings"); it != details.end() && it->is_array() &&
+                                                         it->size() > kPatchListCap) {
+                details["findingsCount"] = it->size();
+                it->erase(it->begin() + static_cast<std::ptrdiff_t>(kPatchListCap), it->end());
+            }
+        }
+        return r;
+    }
+    if (!r.value.is_object()) {
+        return r;
+    }
+    json counts = json::object();
+    for (const char* key : {"changed", "parametersAdded", "parametersRemoved", "findings"}) {
+        if (const auto it = r.value.find(key); it != r.value.end()) {
+            capList(*it, key, counts);
+        }
+    }
+    if (const auto it = r.value.find("overrides"); it != r.value.end() && it->is_object()) {
+        for (const char* key : {"kept", "yielded", "dropped"}) {
+            if (const auto list = it->find(key); list != it->end()) {
+                capList(*list, std::string("overrides.") + key, counts);
+            }
+        }
+    }
+    if (const auto it = r.value.find("blocks"); it != r.value.end() && it->is_array()) {
+        std::size_t blockChanges = 0;
+        json ignored = json::object();
+        for (json& block : *it) {
+            if (block.is_object() && block.contains("changed") && block["changed"].is_array()) {
+                blockChanges += block["changed"].size();
+                capList(block["changed"], "changed", ignored);
+            }
+        }
+        capList(*it, "blocks", counts);
+        counts["blocks.changed"] = blockChanges;
+    }
+    r.value["counts"] = std::move(counts);
+    return r;
+}
+
 // ---- registration -------------------------------------------------------------------------------------
 
 json anything(std::string description) { return json{{"description", std::move(description)}}; }
@@ -1401,6 +1469,9 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
                                                                {"op", "path"}, true),
                                                 "RFC 6902 operations, applied in order", 1, 256)},
                         {"dryRun", schema::boolean("Check and predict, change nothing")},
+                        {"detail", schema::boolean("Every list in full: changed, parametersAdded, parametersRemoved, "
+                                                   "findings, the overrides and each block's changes. Without it each "
+                                                   "list carries its first 20 and `counts` gives every list's length")},
                         {"defaultRoutesFor", schema::array(schema::string("effect id"),
                                                            "project patches that add effects: the ids that also get the type's default "
                                                            "audio routes, as the Effects panel's Add gives them, in this same call. "
@@ -1421,12 +1492,16 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
                         {"parametersRemoved", schema::array(schema::string("parameter path"),
                                                             "Parameters that no longer exist")},
                         {"overrides", anything("{kept, yielded, dropped}: the session's overrides after the rebuild")},
-                        {"findings", findingsSchema()}},
+                        {"findings", findingsSchema()},
+                        {"counts", anything("Each list's full length, by its name (`overrides.kept`, `blocks.changed` "
+                                            "for the blocks' changes together); a list longer than 20 is cut to its "
+                                            "first 20 unless detail is set")}},
                        {"dryRun", "applied", "hashBefore", "hashAfter", "changed", "parametersAdded",
                         "parametersRemoved", "findings"},
                        true),
         [](const json& args, ai::ToolContext& ctx) -> ToolResult {
-            return args.at("document").get<std::string>() == "project" ? patchProject(args, ctx) : patchScene(args, ctx);
+            ToolResult r = args.at("document").get<std::string>() == "project" ? patchProject(args, ctx) : patchScene(args, ctx);
+            return args.value("detail", false) ? r : compactPatchAnswer(std::move(r));
         });
 
     add(registry, "project.validate", "Validate a project",

@@ -8,7 +8,8 @@
 //          --model <setting> --effort <setting>
 //          --mcp-config <run>/mcp.json --strict-mcp-config --setting-sources user
 //          --tools "Read,Glob,Grep,Task,ToolSearch,WebSearch,WebFetch"
-//          --allowedTools "mcp__avgen__*,Read(//<project>/**)[,Read(//<readable folder>/**)...],WebSearch,WebFetch"
+//          --allowedTools "mcp__avgen__*,Read(//<project>/**)[,Read(//<readable folder>/**)...]
+//                          [,Read(//<this session's tool-results folder>/**)...],WebSearch,WebFetch"
 //          --disallowedTools "Read(//<closed place>/**),..."   (ADR-3085: ai/file_access.hpp)
 //          --permission-mode dontAsk --permission-prompts none
 //          --append-system-prompt <AV Gen's role text> --add-dir <project> [--add-dir <readable folder>...]
@@ -35,6 +36,7 @@
 #include "ai/agent_roles.hpp"
 #include "ai/claude_env.hpp"
 #include "ai/delegation.hpp"
+#include "ai/file_access.hpp"
 #include "ai/claude_stream.hpp"
 #include "api/attach_call.hpp"
 #include "api/attach_endpoint.hpp"
@@ -79,6 +81,9 @@ struct ClaudeSessionConfig {
     std::vector<std::filesystem::path> readableFolders;
     // ADR-3085: the closed places (ai/file_access.hpp deniedReadPaths), one --disallowedTools Read rule each.
     std::vector<std::string> deniedReads;
+    // Studio's own data folders among `deniedReads` (ai/file_access.hpp studioDataPaths): the only closed places a launch
+    // may open, and only for its session's tool-results folder (claudeToolResultsAccess).
+    std::vector<std::string> studioData;
     std::string projectKey;                // CLAUDE_CODE_PROJECT_DIR_NAME
     std::string model;                     // --model, when set
     std::string effort;                    // --effort, when set
@@ -112,6 +117,13 @@ struct ClaudeSessionConfig {
 [[nodiscard]] std::string claudeProjectKey(const std::filesystem::path& projectDir);
 // A fresh RFC 4122 version 4 UUID, for --session-id.
 [[nodiscard]] std::string newClaudeSessionId();
+
+// The session's own tool-results folder (where Claude Code saves an answer too large to hand over whole) as this launch
+// grants it: `<configDir>/projects/<projectKey>/<sessionId>/tool-results`, and beside a resumed transcript too, each
+// as written and as resolved (ai/file_access.hpp sessionToolResultsAccess). Every role may Read it, the art agent's guard
+// included; nothing else of Studio's data folder is readable.
+[[nodiscard]] ToolResultsAccess claudeToolResultsAccess(const ClaudeSessionConfig& config, const std::string& sessionId,
+                                                        const std::optional<std::filesystem::path>& resume);
 
 // The child's command line after argv[0]. `resume` set: --resume <path>; otherwise --session-id <sessionId>.
 // `agentsFile`: the generated agents.json (--agents), passed when the config has delegated roles.

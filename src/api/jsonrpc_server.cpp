@@ -719,6 +719,12 @@ private:
         return response(id, std::move(out));
     }
 
+    // The tool's input schema, for the answer-budget warning's list of arguments (null when the tool is unknown).
+    json inputSchemaOf(const std::string& name) const {
+        const ai::Tool* tool = session_.tools().find(name);
+        return tool != nullptr ? tool->definition.inputSchema : json();
+    }
+
     json mcpToolsCall(const json& id, const json& params) {
         if (!params.is_object() || !params.contains("name") || !params.at("name").is_string()) {
             return errorResponse(id, kInvalidParams, "tools/call takes {name, arguments?, _meta?}");
@@ -788,7 +794,7 @@ private:
             const std::lock_guard lock(progressMutex_);
             progress_ = McpProgress{}; // no progress for this token after its response
         }
-        return response(id, mcpCallToolResult(envelope));
+        return response(id, mcpCallToolResult(envelope, inputSchemaOf(*name)));
     }
 
     // ADR-2321: hands the call to the hook on the host thread and returns; `reply` answers it, once, from any thread.
@@ -800,7 +806,8 @@ private:
             inflight_->calls[key] = call.cancel;
         }
         auto answered = std::make_shared<std::atomic<bool>>(false);
-        AttachReply reply = [wire = wire_, inflight = inflight_, id, key, answered, token = call.cancel](json envelope) {
+        AttachReply reply = [wire = wire_, inflight = inflight_, id, key, answered, token = call.cancel,
+                             inputSchema = inputSchemaOf(name)](json envelope) {
             if (answered->exchange(true)) {
                 return;
             }
@@ -812,7 +819,7 @@ private:
             }
             json result;
             try {
-                result = mcpCallToolResult(envelope);
+                result = mcpCallToolResult(envelope, inputSchema);
             } catch (const std::exception& e) {
                 result = mcpCallToolResult(CallResult::refused(ai::ToolError{ai::ToolErrorCode::Internal,
                                                                              fmt::format("the runner's answer is not an "

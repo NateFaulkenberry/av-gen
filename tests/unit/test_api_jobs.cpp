@@ -850,10 +850,11 @@ TEST_CASE("engine host jobs: a sequence runs queued -> preparing -> running -> s
     const std::string again = rig.start(json{{"range", "0:0.25"}, {"fps", 8}, {"output", "png"}, {"path", "renders/b"}});
     CHECK(rig.wait(again).at("result").at("timing").at("deviceCreated") == false);
     CHECK(rig.stats.devices == 1);
-    // job.list has both, oldest first.
+    // job.list has both, newest first.
     const json list = rig.call("job.list").result.at("jobs");
     REQUIRE(list.size() == 2);
-    CHECK(list[0].at("id") == id);
+    CHECK(list[0].at("id") == again);
+    CHECK(list[1].at("id") == id);
 }
 
 TEST_CASE("engine host jobs: a render right after parameter.set, unsaved, renders the change", "[api][jobs]") {

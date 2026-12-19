@@ -46,7 +46,9 @@ std::string shellQuote(const std::string& s) {
 
 } // namespace
 
-std::string readGuardRefusal(const json& in, const fs::path& root) {
+std::string readGuardRefusal(const json& in, const fs::path& root) { return readGuardRefusal(in, std::vector<fs::path>{root}); }
+
+std::string readGuardRefusal(const json& in, const std::vector<fs::path>& roots) {
     if (!in.is_object() || !in.contains("tool_name") || !in["tool_name"].is_string()) {
         return "the read guard could not read the call";
     }
@@ -93,21 +95,33 @@ std::string readGuardRefusal(const json& in, const fs::path& root) {
         p = fs::path(cwd) / p;
     }
     const fs::path real = resolve(p);
-    const fs::path base = resolve(root);
-    if (real.empty() || base.empty() || !base.is_absolute() || !within(real, base)) {
-        return "the art agent may only read inside the project folder";
+    if (!real.empty()) {
+        for (const fs::path& root : roots) {
+            const fs::path base = resolve(root);
+            if (!base.empty() && base.is_absolute() && within(real, base)) {
+                return {};
+            }
+        }
     }
-    return {};
+    return "the art agent may only read inside the project folder";
 }
 
 int runAgentReadGuard(int argc, char** argv) {
-    if (argc != 3 || argv[2] == nullptr || argv[2][0] != '/') {
+    if (argc < 3) {
         std::cerr << "the read guard needs the project folder\n";
         return 2;
     }
+    std::vector<fs::path> roots;
+    for (int i = 2; i < argc; ++i) {
+        if (argv[i] == nullptr || argv[i][0] != '/') {
+            std::cerr << "the read guard needs absolute folders\n";
+            return 2;
+        }
+        roots.emplace_back(argv[i]);
+    }
     const std::string text((std::istreambuf_iterator<char>(std::cin)), std::istreambuf_iterator<char>());
     const json in = json::parse(text, nullptr, false);
-    const std::string why = readGuardRefusal(in, fs::path(argv[2]));
+    const std::string why = readGuardRefusal(in, roots);
     if (!why.empty()) {
         std::cerr << why << "\n";
         return 2;
@@ -115,8 +129,12 @@ int runAgentReadGuard(int argc, char** argv) {
     return 0;
 }
 
-std::string readGuardShellCommand(const fs::path& executable, const fs::path& root) {
-    return shellQuote(executable.string()) + " " + kReadGuardCommand + " " + shellQuote(root.string()) + " || exit 2";
+std::string readGuardShellCommand(const fs::path& executable, const fs::path& root, const std::vector<fs::path>& alsoReadable) {
+    std::string out = shellQuote(executable.string()) + " " + kReadGuardCommand + " " + shellQuote(root.string());
+    for (const fs::path& extra : alsoReadable) {
+        out += " " + shellQuote(extra.string());
+    }
+    return out + " || exit 2";
 }
 
 } // namespace avgen::ai

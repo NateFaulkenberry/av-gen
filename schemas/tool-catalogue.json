@@ -24,11 +24,16 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "The capability registry: every engine domain, whether it is reachable from here, what this particular session actually contains, and -- importantly -- the domains that are NOT exposed and why, `features`: the scene keys, node kinds, effect kinds, render outputs and AOVs this build can parse, and `renderers`: raster, pathtrace and hybrid, which of them render jobs take, and whether this build can denoise a trace (render.renderers has their settings). Call this before planning anything ambitious; it will save you from trying to do something this build cannot do.",
+      "description": "The capability registry: every engine domain, whether it is reachable from here, what this particular session actually contains, and -- importantly -- the domains that are NOT exposed and why, `features`: the scene keys, node kinds, effect kinds, render outputs and AOVs this build can parse, and `renderers`: raster, pathtrace and hybrid, which of them render jobs take, and whether this build can denoise a trace (render.renderers has their settings). Each domain lists its operations by name; pass `domain` for one domain with every operation described. Call this before planning anything ambitious; it will save you from trying to do something this build cannot do.",
       "domain": "capability",
       "inputSchema": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "domain": {
+            "description": "Only this domain, with each operation's description, e.g. 'asset'",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "mcpName": "capability_list",
@@ -57,7 +62,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "List every operation this build of AV Gen exposes, with a one-line description. Call this when a tool name is rejected, or to discover what is available before planning.",
+      "description": "List every operation this build of AV Gen exposes, by name and title (pass `domain` for that namespace's tools described in full). Call this when a tool name is rejected, or to discover what is available before planning.",
       "domain": "capability",
       "inputSchema": {
         "additionalProperties": false,
@@ -81,7 +86,7 @@
           "tools": {
             "description": "Tools",
             "items": {
-              "description": "{name, description, ...}"
+              "description": "{name, readOnly, title} or, with a domain, {name, readOnly, description, mutatesProject}"
             },
             "type": "array"
           }
@@ -364,7 +369,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "Every project in the session's write roots, by name: a folder holding <name>/<name>.json. Use this before opening one rather than guessing a name.",
+      "description": "Every project in the session's write roots and, read-only, in the folders the person lets Studio's agents read (Settings > Claude > Readable folders), by name: a folder holding <name>/<name>.json. `writable` says which may be written: a read-only project is one to look at (Read its files), not to open or save. Use this before opening one rather than guessing a name.",
       "domain": "project",
       "inputSchema": {
         "additionalProperties": false,
@@ -392,9 +397,16 @@
             },
             "type": "array"
           },
+          "readOnlyRoots": {
+            "description": "Every readable folder listed (Studio's agents only)",
+            "items": {
+              "description": "folder",
+              "type": "string"
+            },
+            "type": "array"
+          },
           "root": {
-            "description": "The first write root, where a bare name is created",
-            "type": "string"
+            "description": "The first write root, where a bare name is created; null when there is none"
           },
           "roots": {
             "description": "Every write root listed",
@@ -403,11 +415,20 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "writable": {
+            "description": "Whether each may be written, parallel to projects",
+            "items": {
+              "description": "in a write root",
+              "type": "boolean"
+            },
+            "type": "array"
           }
         },
         "required": [
-          "root",
-          "projects"
+          "projects",
+          "files",
+          "writable"
         ],
         "type": "object"
       },
@@ -1147,7 +1168,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "List the assets visible to this session. A project asset's id is asset://project/<type>/<file>.<ext> (the id asset.import returns); anything else is named by its absolute path. Every tool that takes an asset accepts either. `source` keeps only the open project's own files (project), the shipped ones (builtin) or the rest (external), before the limit is applied.",
+      "description": "List the assets visible to this session. A project asset's id is asset://project/<type>/<file>.<ext> (the id asset.import returns); anything else is named by its absolute path. Every tool that takes an asset accepts either. `source` keeps only the open project's own files (project), the shipped ones (builtin) or the rest (external), before the limit is applied. A page holds what fits one reply: when `nextOffset` is a number, pass it as `offset` for the next page.",
       "domain": "asset",
       "inputSchema": {
         "additionalProperties": false,
@@ -1156,6 +1177,11 @@
             "description": "Maximum results (default 40; at most 200, or 5000 with source project)",
             "maximum": 5000.0,
             "minimum": 1.0,
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Skip this many matches (a previous page's nextOffset)",
+            "minimum": 0.0,
             "type": "integer"
           },
           "query": {
@@ -1224,13 +1250,26 @@
             },
             "type": "array"
           },
+          "matches": {
+            "description": "Every asset the query (and source) matches",
+            "type": "integer"
+          },
+          "nextOffset": {
+            "description": "Pass as `offset` for the next page; null when this is the last"
+          },
+          "offset": {
+            "description": "Where this page starts among the matches",
+            "type": "integer"
+          },
           "totalVisible": {
             "description": "asset.list: every asset visible",
             "type": "integer"
           }
         },
         "required": [
-          "assets"
+          "assets",
+          "matches",
+          "offset"
         ],
         "type": "object"
       },
@@ -1260,15 +1299,20 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "Search the assets visible to this session by id, name or type (ids as asset.list reports them).",
+      "description": "Search the assets visible to this session by id, name or type (ids as asset.list reports them). A page holds what fits one reply: when `nextOffset` is a number, pass it as `offset` for the next page.",
       "domain": "asset",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
           "limit": {
-            "description": "Maximum results (default 100)",
+            "description": "Maximum results (default 40)",
             "maximum": 200.0,
             "minimum": 1.0,
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Skip this many matches (a previous page's nextOffset)",
+            "minimum": 0.0,
             "type": "integer"
           },
           "query": {
@@ -1328,13 +1372,26 @@
             },
             "type": "array"
           },
+          "matches": {
+            "description": "Every asset the query (and source) matches",
+            "type": "integer"
+          },
+          "nextOffset": {
+            "description": "Pass as `offset` for the next page; null when this is the last"
+          },
+          "offset": {
+            "description": "Where this page starts among the matches",
+            "type": "integer"
+          },
           "totalVisible": {
             "description": "asset.list: every asset visible",
             "type": "integer"
           }
         },
         "required": [
-          "assets"
+          "assets",
+          "matches",
+          "offset"
         ],
         "type": "object"
       },
@@ -8746,11 +8803,43 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "What the current request has changed so far that STAYS in the project after it ends: each parameter whose value differs from the start of the request (with its value before and after), routes and nodes added, removed or changed, and the timeline, presets or sequence when they differ -- measured from the project, not from what calls reported. Files a render wrote are not state and are not listed. Call it before your closing reply when you changed anything, and say what it lists: what changed, that it stays after any render, and how to undo it (undoing the request puts it all back; you can also set it back). Empty when nothing was changed.",
+      "description": "What the current request has changed so far that STAYS in the project after it ends: each parameter whose value differs from the start of the request (with its value before and after), routes and nodes added, removed or changed, and the timeline, presets or sequence when they differ -- measured from the project, not from what calls reported. Files a render wrote are not state and are not listed. Call it before your closing reply when you changed anything, and say what it lists: what changed, that it stays after any render, and how to undo it (undoing the request puts it all back; you can also set it back). Empty when nothing was changed. The answer lists one page, most telling first and every sort of change named (nodes and routes added or removed, the timeline, presets or sequence, then parameter values, then the rest), with `counts` by kind for every change; a short before/after is given with its change, a long one with `detail`.",
       "domain": "project",
       "inputSchema": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "detail": {
+            "description": "Every listed change's before and after, however long",
+            "type": "boolean"
+          },
+          "kind": {
+            "description": "Only changes of this kind",
+            "enum": [
+              "parameter",
+              "route",
+              "node",
+              "timeline",
+              "presets",
+              "sequence"
+            ],
+            "type": "string"
+          },
+          "limit": {
+            "description": "Changes per page (default 40, at most 500)",
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Skip this many (nextOffset of the page before)",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "target": {
+            "description": "Only changes whose target starts with this, e.g. nodes/tree",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "mcpName": "project_changes",
@@ -8759,7 +8848,7 @@
         "additionalProperties": false,
         "properties": {
           "changes": {
-            "description": "Each change",
+            "description": "This page of changes",
             "items": {
               "additionalProperties": false,
               "properties": {
@@ -8794,11 +8883,28 @@
           "count": {
             "description": "How many changes",
             "type": "integer"
+          },
+          "counts": {
+            "description": "Changes by kind, for all of them: {parameter: n, node: n, ...}"
+          },
+          "matches": {
+            "description": "How many pass the kind/target filter",
+            "type": "integer"
+          },
+          "nextOffset": {
+            "description": "Where the next page starts, or null on the last page"
+          },
+          "offset": {
+            "description": "Where this page starts",
+            "type": "integer"
           }
         },
         "required": [
           "count",
-          "changes"
+          "changes",
+          "counts",
+          "matches",
+          "offset"
         ],
         "type": "object"
       },
@@ -10908,11 +11014,39 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "This session's jobs, oldest first, each as job.status reports it.",
+      "description": "This session's jobs, newest first: by default each as a short line (id, tool, kind, state, phase, progress, times, how many files it wrote, and its error's message); `detail: true` gives each as job.status reports it, its first 20 files with `outputCount` (job.status gives them all). A page holds at most `limit` jobs and what fits one reply: when `nextOffset` is a number, pass it as `offset` for the next page. job.status gives one job whole.",
       "domain": "job",
       "inputSchema": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "detail": {
+            "description": "Each job as job.status reports it (default false)",
+            "type": "boolean"
+          },
+          "limit": {
+            "description": "Most jobs in the page (default 20)",
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Skip this many of the newest (a previous page's nextOffset)",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "state": {
+            "description": "Only jobs in this state",
+            "enum": [
+              "queued",
+              "preparing",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "mcpName": "job_list",
@@ -10921,147 +11055,62 @@
         "additionalProperties": true,
         "properties": {
           "jobs": {
-            "description": "The session's jobs, oldest first",
+            "description": "Newest first: short lines, or job.status records with `detail`",
             "items": {
               "additionalProperties": true,
               "properties": {
-                "cancelRequested": {
-                  "description": "job.cancel was called",
-                  "type": "boolean"
-                },
                 "created": {
                   "description": "UTC, ISO 8601",
                   "type": "string"
                 },
-                "error": {
-                  "description": "{code, message, recovery, details?} when it failed, else null"
-                },
-                "finished": {
-                  "description": "UTC, ISO 8601, or null"
-                },
-                "framesDone": {
-                  "description": "Frames of the range rendered",
-                  "type": "integer"
-                },
-                "framesTotal": {
-                  "description": "Frames in the range",
-                  "type": "integer"
-                },
                 "id": {
-                  "description": "The job's id, e.g. job-3",
+                  "description": "The job's id",
                   "type": "string"
                 },
                 "kind": {
-                  "description": "capture or sequence (a render); inspect, preview or validate (a CPU job, ADR-2440)",
-                  "enum": [
-                    "capture",
-                    "sequence",
-                    "inspect",
-                    "preview",
-                    "validate"
-                  ],
+                  "description": "capture, sequence, inspect, preview or validate",
                   "type": "string"
-                },
-                "lockHolder": {
-                  "description": "Who holds the lock while waitingForLock, as the lock says; else null"
-                },
-                "outputs": {
-                  "description": "The files written, partial ones too when it failed or was cancelled",
-                  "items": {
-                    "description": "{path, frame?, bytes, sha256}"
-                  },
-                  "type": "array"
-                },
-                "phase": {
-                  "description": "What it is doing now, in words (waiting for the GPU lock, compiling pipelines, playing history, rendering; a hybrid job: \"tracing frame N of M: <stage>\", the stage one of building scene, building acceleration, rendering (with its samples), denoising)",
-                  "type": "string"
-                },
-                "progress": {
-                  "description": "0..1 over the whole job, history frames included; a hybrid frame being traced counts by its samples (nothing while its scene and BVH build)",
-                  "maximum": 1.0,
-                  "minimum": 0.0,
-                  "type": "number"
-                },
-                "provenance": {
-                  "additionalProperties": true,
-                  "properties": {
-                    "actor": {
-                      "description": "ADR-2405: {role, delegation?}: who submitted the job (\"person\", \"assistant\", an attached role, or \"<client kind>:<client name>\"); null in a context no session made"
-                    },
-                    "documents": {
-                      "description": "{scene, project}: the content hashes document.get reports, at submit"
-                    },
-                    "engine": {
-                      "description": "api::version(): {engine, revision, branch, buildType, dirty, api, projectFormat, sceneFormat}"
-                    },
-                    "project": {
-                      "description": "A render: {file (null when never saved), revision, sceneRevision, dirty} at submit"
-                    },
-                    "render": {
-                      "description": "{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose | move, name?, pose?: {eye, aim, fovDegrees}, move?}, final (false for a Draft render), renderer}"
-                    },
-                    "session": {
-                      "description": "{uid, client {kind, name, version}}"
-                    },
-                    "snapshot": {
-                      "description": "{path, sha256, bytes}: the project copy the job loaded (the path lives with the session)"
-                    },
-                    "transaction": {
-                      "description": "{id, label, state: open | committed | rolled-back} when submitted inside an explicit transaction, else null"
-                    }
-                  },
-                  "required": [
-                    "engine",
-                    "session"
-                  ],
-                  "type": "object"
-                },
-                "request": {
-                  "description": "The normalised request: time range, size, fps, format, history, output path"
-                },
-                "result": {
-                  "description": "When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
                 },
                 "state": {
                   "description": "Where it is in its life",
-                  "enum": [
-                    "queued",
-                    "preparing",
-                    "running",
-                    "succeeded",
-                    "failed",
-                    "cancelled"
-                  ],
                   "type": "string"
                 },
                 "tool": {
                   "description": "The tool that started it",
                   "type": "string"
-                },
-                "trace": {
-                  "description": "renderer hybrid: {active, stage, frame, samplesDone, samplesTotal, framesTraced}. `active` while a frame traces on the CPU (the job keeps the machine's GPU lock for the whole job); `stage` building scene | building acceleration | rendering | denoising; `frame` the range frame being traced (0-based). Null for a raster job"
-                },
-                "waitingForLock": {
-                  "description": "It waits for another process's machine GPU lock (phase \"waiting for the GPU lock\"); job.wait does not count that time against its timeout",
-                  "type": "boolean"
                 }
               },
               "required": [
                 "id",
                 "tool",
                 "kind",
-                "state",
-                "phase",
-                "progress",
-                "outputs"
+                "state"
               ],
               "type": "object"
             },
             "type": "array"
+          },
+          "nextOffset": {
+            "description": "Pass as `offset` for the next page; null when this is the last"
+          },
+          "notFinished": {
+            "description": "Of those, queued, preparing or running",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Where this page starts",
+            "type": "integer"
+          },
+          "total": {
+            "description": "The session's jobs (in `state`, when given)",
+            "type": "integer"
           }
         },
         "required": [
-          "jobs"
+          "jobs",
+          "total",
+          "notFinished",
+          "offset"
         ],
         "type": "object"
       },
@@ -14160,6 +14209,10 @@
             },
             "type": "array"
           },
+          "detail": {
+            "description": "Every list in full: changed, parametersAdded, parametersRemoved, findings, the overrides and each block's changes. Without it each list carries its first 20 and `counts` gives every list's length",
+            "type": "boolean"
+          },
           "document": {
             "description": "scene (RFC 6902 against its document) or project (against the project document, patchable blocks only)",
             "enum": [
@@ -14240,6 +14293,9 @@
               "description": "{op, path}: a JSON pointer that changed"
             },
             "type": "array"
+          },
+          "counts": {
+            "description": "Each list's full length, by its name (`overrides.kept`, `blocks.changed` for the blocks' changes together); a list longer than 20 is cut to its first 20 unless detail is set"
           },
           "dryRun": {
             "description": "This was a dry run",

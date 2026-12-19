@@ -62,6 +62,11 @@ struct AssetManifest;
                                                        const std::filesystem::path& projectRoot = {},
                                                        const AssetManifest* manifest = nullptr);
 
+// What to do with a file whose kind this engine does not load, for a refusal's recovery: a 3D model in another format
+// (.obj, .fbx, .blend, .dae, .usd, ...) converts to glTF in Blender, which the art agent can do when it has Blender; an
+// image in another format converts to PNG or JPEG. Empty for any other extension.
+[[nodiscard]] std::string conversionAdvice(const std::filesystem::path& file);
+
 [[nodiscard]] std::vector<AssetRecord> searchAssets(const std::vector<AssetRecord>& records,
                                                     const std::string& query, std::size_t limit = 100);
 
