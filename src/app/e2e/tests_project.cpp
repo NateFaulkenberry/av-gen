@@ -7,11 +7,14 @@
 #include "app/e2e/tests_common.hpp"
 
 #include "app/application.hpp"
+#include "audio/audio_file.hpp"
 #include "ui/studio/store.hpp"
 
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -387,6 +390,142 @@ void addProjectTests(std::vector<TestDef>& out) {
         out.push_back(t.take());
     }
 
+    {
+        // ADR-3072: opening a big project keeps Studio drawing. The project is made big enough here that its first open
+        // takes seconds (a two-minute song, four two-minute stems and a sonic block, analysed cold): before the
+        // background open, those seconds were one frame that never came; now they are frames, with the stage named.
+        T t("project.open-keeps-drawing", "project",
+            "Opening a big project keeps Studio drawing, and says what it is doing");
+        t.home()
+            .screen("Home, Open...")
+            .component("Opening surface")
+            .expect("while a big project opens, frames keep coming (the window is not frozen) and the Opening surface "
+                    "names a preparing stage; then the project opens")
+            .step("Home", atHome, 20.0)
+            .step("a big project of its own",
+                  [](Driver& d) {
+                      const char* repo = std::getenv("AVGEN_E2E_REPO");
+                      if (repo == nullptr || *repo == 0) {
+                          return StepResult::skip("AVGEN_E2E_REPO is not set (tools/studio-e2e/run.sh sets it)");
+                      }
+                      const fs::path from = fs::path(repo) / "examples" / "audio-response-lab";
+                      const fs::path to = projectsFolder() / "Big Show";
+                      std::error_code ec;
+                      fs::remove_all(to, ec);
+                      fs::create_directories(to, ec);
+                      for (const char* f : {"audio-response-lab.json", "audio-response-lab.scene.json"}) {
+                          fs::copy_file(from / f, to / f, fs::copy_options::overwrite_existing, ec);
+                          if (ec) {
+                              return StepResult::fail("could not copy the fixture: " + ec.message());
+                          }
+                      }
+                      // Two minutes of audio: noise under a click on every beat, a different seed per file, so each
+                      // stem is its own analysis.
+                      constexpr std::uint32_t kRate = 48000;
+                      constexpr std::size_t kFrames = static_cast<std::size_t>(kRate) * 120;
+                      const auto write = [&](const fs::path& file, std::uint32_t channels, std::uint64_t seed) {
+                          std::vector<float> samples(kFrames * channels);
+                          std::uint64_t x = seed * 0x9E3779B97F4A7C15ull + 1;
+                          for (std::size_t i = 0; i < kFrames; ++i) {
+                              x ^= x << 13;
+                              x ^= x >> 7;
+                              x ^= x << 17;
+                              const float noise =
+                                  static_cast<float>(static_cast<double>(x >> 11) * 0x1.0p-53) * 2.0f - 1.0f;
+                              const float sinceBeat = static_cast<float>(i % (kRate / 2)) / static_cast<float>(kRate);
+                              const float click = sinceBeat < 0.02f ? 0.8f * (1.0f - sinceBeat / 0.02f) : 0.0f;
+                              for (std::uint32_t c = 0; c < channels; ++c) {
+                                  samples[i * channels + c] = 0.1f * noise + click;
+                              }
+                          }
+                          return audio::AudioFile::fromInterleaved(samples, channels, kRate).writeWav(file).has_value();
+                      };
+                      if (!write(to / "song.wav", 2, 1)) {
+                          return StepResult::fail("could not write the song");
+                      }
+                      nlohmann::json stems = nlohmann::json::array();
+                      for (int k = 1; k <= 4; ++k) {
+                          const std::string name = fmt::format("stem{}.wav", k);
+                          if (!write(to / name, 1, static_cast<std::uint64_t>(k) + 1)) {
+                              return StepResult::fail("could not write " + name);
+                          }
+                          stems.push_back({{"file", name}, {"key", fmt::format("stem{}", k)}});
+                      }
+                      std::ifstream in(to / "audio-response-lab.json");
+                      nlohmann::json doc = nlohmann::json::parse(in, nullptr, false);
+                      in.close();
+                      if (!doc.is_object()) {
+                          return StepResult::fail("the fixture project is not JSON");
+                      }
+                      doc["assets"]["audio"] = "song.wav";
+                      doc["assets"].erase("audioClips");
+                      doc["assets"]["stems"] = stems;
+                      if (!doc.contains("sonic")) {
+                          doc["sonic"] = nlohmann::json::object();
+                      }
+                      const fs::path project = to / "Big Show.json";
+                      std::ofstream(project) << doc.dump(2);
+                      fs::remove(to / "audio-response-lab.json", ec);
+                      d.vars["big"] = project.string();
+                      d.setNum("openFrames", 0);
+                      d.setNum("preparingFrames", 0);
+                      d.setNum("worstGapMs", 0);
+                      d.setNum("lastPreparingMs", -1);
+                      d.vars["stage"] = "";
+                      d.answerNextDialog(project.string());
+                      return StepResult::done();
+                  },
+                  60.0)
+            .click("Open...", exactly(kHome, "Open..."))
+            .step("Studio keeps drawing while it opens",
+                  [](Driver& d) {
+                      using Clock = std::chrono::steady_clock;
+                      const double nowMs =
+                          std::chrono::duration<double, std::milli>(Clock::now().time_since_epoch()).count();
+                      if (!d.projectOpen()) {
+                          // One call of this step is one frame presented.
+                          d.setNum("openFrames", d.num("openFrames") + 1);
+                          const std::string stage = d.openingStage();
+                          if (d.opening() && stage.starts_with("Preparing")) {
+                              d.setNum("preparingFrames", d.num("preparingFrames") + 1);
+                              d.vars["stage"] = stage;
+                              if (d.num("lastPreparingMs") >= 0) {
+                                  d.setNum("worstGapMs",
+                                           std::max(d.num("worstGapMs"), nowMs - d.num("lastPreparingMs")));
+                              }
+                              d.setNum("lastPreparingMs", nowMs);
+                          } else {
+                              d.setNum("lastPreparingMs", -1);
+                          }
+                          return StepResult::running("waiting for the project to open");
+                      }
+                      d.note(fmt::format("{} frame(s) drawn while it opened, {} of them naming a preparing stage "
+                                         "(last: '{}'); longest gap between those frames {:.0f} ms",
+                                         d.num("openFrames"), d.num("preparingFrames"), d.vars["stage"],
+                                         d.num("worstGapMs")));
+                      if (d.num("preparingFrames") < 10) {
+                          return StepResult::fail(fmt::format(
+                              "only {} frame(s) were drawn while the project prepared ({} while it opened): the window "
+                              "froze for the open instead of drawing while it loaded",
+                              d.num("preparingFrames"), d.num("openFrames")));
+                      }
+                      if (d.num("worstGapMs") > 1000.0) {
+                          return StepResult::fail(fmt::format("a {:.0f} ms gap between frames while it prepared: the "
+                                                              "window stalled during the background open",
+                                                              d.num("worstGapMs")));
+                      }
+                      return StepResult::done();
+                  },
+                  120.0)
+            .check("the big project is the one open", [](Driver& d) -> std::optional<std::string> {
+                if (d.projectFile().filename() != "Big Show.json") {
+                    return "the open project is '" + d.projectFile().string() + "', not Big Show.json";
+                }
+                return std::nullopt;
+            });
+        backHome(t);
+        out.push_back(t.take());
+    }
     {
         // Self-contained: it opens a project of its own (a copy of the Audio Response Lab example in this test's own
         // folder) so it does not need project.create-save-reopen's project or the order the tests run in, and a missing

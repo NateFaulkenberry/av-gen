@@ -86,6 +86,8 @@
 
 namespace avgen::app {
 
+struct PreparedProject; // app/project_prepare.hpp (ADR-3072)
+
 enum class EngineMode { Live, Offline };
 
 // ---- ADR-2154: project revisions and the time policy ----------------------------------------------
@@ -351,6 +353,10 @@ public:
     // Restores the assets first (a missing one is a warning, see projectWarnings()), then the
     // rest. Fails only when the document itself is invalid.
     [[nodiscard]] Result<void> loadProject(const std::filesystem::path& path);
+    // ADR-3072: what a background open prepared (app/project_prepare.hpp) -- the scene's assets and the song's decoded
+    // files -- taken into this engine's caches just before `loadProject`, which then finds them instead of loading
+    // them again. Changes nothing the engine shows: it only fills caches the load reads.
+    void adoptPrepared(PreparedProject&& prepared);
     // Whether this engine may open live control sources (OSC, MIDI) when a project's control map
     // asks for them. ADR-2133: off until something turns it on -- the interactive editor does
     // (`liveControlFor`, cli_batch.hpp); a render, a trace, a capture, an `--ai-script` run never do.

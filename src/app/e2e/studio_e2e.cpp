@@ -377,6 +377,14 @@ void Driver::openSettingsFromSheet() { app_.projectSurfaceHost().openSettings();
 
 bool Driver::projectOpen() const { return app_.store_ != nullptr && app_.store_->session.projectOpen(); }
 
+bool Driver::opening() const {
+    return app_.projectUi_ != nullptr && app_.projectUi_->appState().phase == ui::studio::AppPhase::Opening;
+}
+
+std::string Driver::openingStage() const {
+    return app_.projectUi_ != nullptr ? app_.projectUi_->appState().openingStage : std::string();
+}
+
 fs::path Driver::projectFile() const {
     return app_.store_ != nullptr ? fs::path(app_.store_->session.project.file) : fs::path();
 }

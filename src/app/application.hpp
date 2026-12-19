@@ -31,6 +31,7 @@
 #include "app/live_scenes.hpp"
 #include "app/set_list.hpp"
 #include "app/project_switch.hpp"
+#include "app/project_prepare.hpp"
 #include "app/projection.hpp"
 #include "app/render_settings.hpp"
 #include "app/render_state.hpp"
@@ -503,9 +504,35 @@ private:
     void servicePendingOpen();
     // The blocking half of `loadAny`.
     void performOpen(const std::filesystem::path& path);
-    // `loadAny` past the unsaved-changes gate: remember the request and paint "Opening ..." first.
-    void beginOpen(const std::filesystem::path& path);
+    // `loadAny` past the unsaved-changes gate: remember the request and paint "Opening ..." first. A project is then
+    // prepared on a worker while this one keeps running (ADR-3072). `recheckEdits`: whether an edit made to the open
+    // project while the new one prepares asks the unsaved-changes question again before the swap (a set-list cue does
+    // not: a cue never prompts).
+    void beginOpen(const std::filesystem::path& path, bool recheckEdits = true);
     std::optional<std::filesystem::path> pendingOpen_;
+    // ---- ADR-3072: the background open ----
+    // The prepare for `pendingOpen_`, while it runs and until the commit takes its products.
+    std::unique_ptr<ProjectPrepare> prepare_;
+    // Prepares replaced or abandoned before they finished: cancelled, joined once they have (never on this thread
+    // while they run).
+    std::vector<std::unique_ptr<ProjectPrepare>> retiredPrepares_;
+    std::uint64_t prepareGeneration_ = 0;  // the engine's project generation when the prepare started
+    std::uint64_t prepareRevision_ = 0;    // the open project's revision when the prepare started
+    bool prepareRecheck_ = true;
+    std::chrono::steady_clock::time_point openRequestedAt_{};
+    void startPrepare(const std::filesystem::path& path, bool recheckEdits);
+    void retirePrepare();
+    void reapPrepares(bool wait);
+    // The swap: the prepared products into the engine, then the load (`performOpen`) on this thread.
+    void commitOpen(const std::filesystem::path& path);
+    // Studio's project.open (ProjectHooks::prepareOpen): its own prepare, and the continuation that issues the call.
+    std::unique_ptr<ProjectPrepare> studioPrepare_;
+    std::function<void(bool)> studioOpenThen_;
+    std::uint64_t studioPrepareGeneration_ = 0;
+    std::uint64_t studioPrepareRevision_ = 0;
+    void serviceStudioOpen();
+    // A file that may be a project document (a .json that is not a recipe): the only kind of open that is prepared.
+    [[nodiscard]] static bool isProjectDocument(const std::filesystem::path& path);
     // ADR-1392: `--open-sequence`, one item per `--open-every` frames, through the menus' own handlers.
     void serviceOpenSequence(int framesRendered);
     std::size_t openSequenceNext_ = 0;

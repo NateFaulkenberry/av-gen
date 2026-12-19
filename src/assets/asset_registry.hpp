@@ -58,6 +58,10 @@ public:
     // Re-reads a file and replaces its cache entry (version + 1). Unknown paths load fresh.
     [[nodiscard]] Result<void> reload(const std::filesystem::path& path);
     void clear();
+    // ADR-3072: takes the scenes and images another registry loaded (a background open's prepare) that this one does
+    // not hold yet, under the keys they were loaded with. The entries are immutable once built, so the two registries
+    // share them; nothing this one holds is replaced. Returns how many entries were taken.
+    std::size_t adopt(const AssetRegistry& prepared);
     // ADR-1392: what one project used. The cache was never emptied, so an editor that had opened twenty projects held
     // every glTF and image all twenty had decoded -- for the rest of the session, and the whole lot was freed at quit.
     // `beginUse` starts a record of what is loaded from here on; `releaseUnused` drops every entry that was not, and

@@ -107,6 +107,9 @@ public:
     [[nodiscard]] AudioTempo embeddedTempo(const std::filesystem::path& path) const;
     [[nodiscard]] std::size_t size() const { return files_.size(); }
     void clear() { files_.clear(); }
+    // ADR-3072: takes the decoded files another set holds (a background open's prepare) that this one does not, so the
+    // next `sync` finds them instead of decoding them again. Returns how many were taken.
+    std::size_t adopt(ClipSources&& prepared);
 
 private:
     struct Source {
