@@ -37,6 +37,7 @@ public:
     }
 
 private:
+    friend struct TrackRecord; // ADR-3071: the analysis cache's serialiser
     AnalyzerConfig config_;
     std::vector<AnalysisFrame> frames_;
     OfflineBeats beats_;

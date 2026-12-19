@@ -1413,6 +1413,7 @@ confirm the citation you are about to change is your own.
 | [3068](ADR-3068-a-project-file-is-parsed-once-per-open.md) | An open parses the project file once: one slot keyed on the path and the file's exact bytes, taken by `loadProject` and emptied when the open ends. |
 | [3069](ADR-3069-timbre-is-analysed-on-workers.md) | `analyzeTimbre` analyses contiguous runs of a song on worker threads, one analyzer each: the serial pass to the bit. |
 | [3070](ADR-3070-asset-hashes-are-computed-during-the-load.md) | A project's song and stems are hashed on workers while the scene builds; the saved baseline waits for them. |
+| [3071](ADR-3071-audio-analysis-is-kept-on-disk.md) | A project's audio analysis (the song, its timbre, each stem) is kept in `~/Library/Caches/avgen/analysis`, keyed on a content hash of the audio, every analysis parameter and the analyzers' fingerprint on a probe signal; a hit is the fresh analysis byte for byte. |
 | [3080](ADR-3080-chat-thread-follows.md) | Create's thread stays pinned to the bottom as content grows while the person is there; scrolled up, it is left alone. |
 | [3081](ADR-3081-composer-box-grows.md) | Create's message box takes any length of text (no 4 KB cut) and grows from three lines to 40% of the panel. |
 | [3082](ADR-3082-model-effort-change-next-message.md) | A model or effort change applies on the next message (a new session resumed from the same conversation, never during a turn), and the chat says so once. |

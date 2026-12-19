@@ -40,4 +40,18 @@ private:
 [[nodiscard]] Result<std::string> sha256File(const std::filesystem::path& path);
 [[nodiscard]] std::string hexString(std::span<const std::uint8_t> bytes);
 
+// ADR-3071: a fast 128-bit content hash for cache keys -- not cryptographic, several GB/s, so a 70-second song's
+// samples are identified in a few milliseconds where SHA-256 takes a tenth of a second. Two independently seeded
+// multiply-rotate lanes over 8-byte words, the tail and the length folded in, each lane finished with SplitMix64's
+// avalanche. Deterministic across runs and machines of one byte order.
+struct Hash128 {
+    std::uint64_t lo = 0;
+    std::uint64_t hi = 0;
+    [[nodiscard]] std::string hex() const; // 32 lower-case hex characters, hi then lo
+    [[nodiscard]] bool operator==(const Hash128&) const = default;
+};
+[[nodiscard]] Hash128 fastHash128(std::span<const std::uint8_t> bytes, std::uint64_t seed = 0);
+// The bytes of a file, hashed as they are read (1 MB chunks). Errors: cannot open / read.
+[[nodiscard]] Result<Hash128> fastHash128File(const std::filesystem::path& path);
+
 } // namespace avgen

@@ -26,6 +26,8 @@
 
 #include "assets/image.hpp"
 #include "core/hash.hpp"
+#include "analysis/analysis_cache.hpp"
+#include "sonic/timbre.hpp"
 #include "core/json_file.hpp"
 #include "core/log.hpp"
 #include "core/vortex.hpp"
@@ -2152,6 +2154,7 @@ Result<void> Engine::installAudio(std::shared_ptr<const audio::AudioFile> file) 
             static_cast<void>(player_->setSource(nullptr));
         }
         track_.reset();
+        trackKey_ = {};
         audioFile_.reset();
         audioPath_.clear();
         // The tempo the audio brought with it goes when the audio does. Left standing it would be a
@@ -2209,10 +2212,16 @@ Result<void> Engine::installAudio(std::shared_ptr<const audio::AudioFile> file) 
         log::info("beat tracking seeded from embedded tempo: {:g} bpm (prior width {:g} octaves)",
                   embeddedTempo_.bpm, audio::kSeededPriorWidthOctaves);
     }
-    track_ = std::make_shared<analysis::AnalysisTrack>(
-        analysis::AnalysisTrack::analyze(*file, analyzerConfig_, beatConfig));
+    // ADR-3071: from the on-disk analysis cache when this song, these parameters and this analyzer were analysed before.
+    const auto analysisStarted = std::chrono::steady_clock::now();
+    analysis::CachedTrack analysed =
+        analysis::analyzeTrackCached(*file, analyzerConfig_, beatConfig, analysis::AnalysisCache::shared());
+    track_ = std::make_shared<analysis::AnalysisTrack>(std::move(analysed.track));
+    trackKey_ = analysed.key;
     clock_.analysisCursor = 0;
-    log::info("analyzed {:.2f} s of audio: {} frames", file->durationSeconds(), track_->frames().size());
+    log::info("analyzed {:.2f} s of audio: {} frames{} in {:.0f} ms", file->durationSeconds(), track_->frames().size(),
+              analysed.hit ? " (from the analysis cache)" : "",
+              std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - analysisStarted).count());
     audioFile_ = std::move(file);
     ++audioRevision_;
     refreshSonicTimbre(); // ADR-1020: only when the project has a `sonic` block
@@ -2279,7 +2288,9 @@ void Engine::setStems(std::vector<audio::StemSource> wanted) {
                 stemConfig.hits = tier;
                 stemConfig.gainDb = state.source.gainDb; // ADR-1582
                 audio::StemFileFacts facts;
-                auto track = analysis::StemTrack::analyzeFile(state.source.file, stemConfig, facts);
+                // ADR-3071: from the on-disk analysis cache when this file's bytes and these parameters were analysed.
+                auto track = analysis::analyzeStemFileCached(state.source.file, stemConfig, facts,
+                                                             analysis::AnalysisCache::shared(), &state.fromCache);
                 state.report = audio::checkStem(state.source, track ? &facts : nullptr,
                                                 track ? std::string() : track.error().message);
                 if (track && state.report.ok()) {
@@ -2292,8 +2303,11 @@ void Engine::setStems(std::vector<audio::StemSource> wanted) {
             w.join();
         }
         if (!todo.empty()) {
-            log::info("stems: analysed {} of {} in {:.0f} ms", todo.size(), next.size(),
-                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
+            const auto cached = static_cast<std::size_t>(
+                std::count_if(todo.begin(), todo.end(), [&](std::size_t i) { return next[i].fromCache; }));
+            log::info("stems: analysed {} of {} in {:.0f} ms ({} from the analysis cache)", todo.size(), next.size(),
+                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count(),
+                      cached);
         }
     }
     // A key that left the list: its names stay declared (the bus cannot undeclare) and read inactive from now on. So
@@ -6278,10 +6292,17 @@ void Engine::refreshSonicTimbre() {
         return;
     }
     sonic_->trackFrames = 0;
-    sonic_->analyse(*track_);
+    // ADR-3071: SonicSetup::analyse's pass, through the analysis cache under the track's own key.
+    const auto started = std::chrono::steady_clock::now();
+    bool hit = false;
+    sonic_->timbre = sonic::analyzeTimbreCached(*track_, trackKey_, sonic_->timbreConfig,
+                                                analysis::AnalysisCache::shared(), &hit);
+    sonic_->trackFrames = track_->frames().size();
+    sonic_->timbreMillis = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     sonicRevision_ = audioRevision_;
     clock_.sonic.reset();
-    log::info("sonic: timbre of {} analysis frames in {:.1f} ms", sonic_->timbre.size(), sonic_->timbreMillis);
+    log::info("sonic: timbre of {} analysis frames in {:.1f} ms{}", sonic_->timbre.size(), sonic_->timbreMillis,
+              hit ? " (from the analysis cache)" : "");
 }
 
 } // namespace avgen::app

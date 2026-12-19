@@ -142,6 +142,9 @@ struct AnalysisFrame {
     // consumer fires an event only when its stamp is newer than the last it fired (`LiveEventLatch`). 0 = none.
     std::uint64_t onsetStamp = 0, beatStamp = 0;
     std::uint64_t liveSerial = 0; // live only: this frame's position in the runner's output, from 1
+
+    // ADR-3071: what the analysis cache's round trip is checked with (every field, the spectra included).
+    [[nodiscard]] bool operator==(const AnalysisFrame&) const = default;
 };
 
 // ADR-1060: the render thread's half of the live event carry (see `AnalysisFrame::onsetStamp`). An event whose stamp

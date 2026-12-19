@@ -164,6 +164,7 @@ public:
     [[nodiscard]] bool hits() const { return hits_; }
 
 private:
+    friend struct StemRecord; // ADR-3071: the analysis cache's serialiser
     std::vector<StemFrame> frames_;
     double duration_ = 0.0;
     double hopSeconds_ = 0.0;

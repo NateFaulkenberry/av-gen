@@ -8,6 +8,7 @@
 #include "directing/evaluation.hpp"
 #include "directing/plan.hpp"
 #include "analysis/analysis_runner.hpp"
+#include "core/hash.hpp"
 #include "app/camera_director.hpp"
 #include "app/control_hub.hpp"
 #include "app/interactive_resolution.hpp"
@@ -1207,6 +1208,7 @@ public:
         std::vector<audio::StemDiagnostic> mix;           // against the current mix; recomputed when it changes
         std::shared_ptr<const analysis::StemTrack> track; // null when the file could not be analysed
         std::shared_ptr<const std::vector<float>> probe;  // ADR-1632: the stem-set check's probe (null with no track)
+        bool fromCache = false;                           // ADR-3071: the analysis was read, not run
     };
     [[nodiscard]] const std::vector<StemState>& stems() const { return stems_; }
     // Replaces the stem list. Keys are kept as given when valid and unique; an empty, invalid or repeated key is made
@@ -1995,6 +1997,7 @@ private:
     std::unique_ptr<sonic::LiveTimbre> liveTimbre_;
     std::unique_ptr<analysis::AnalysisRunner> runner_;
     std::shared_ptr<analysis::AnalysisTrack> track_;
+    Hash128 trackKey_; // ADR-3071: the analysis cache's key for track_ (zero: not cached)
     SignalClock clock_; // ADR-870: the live signal pipeline's carried state
     // ADR-1020: the Sonic Garden's setup (character spec, notes, timbre track) and the audio it analysed.
     std::shared_ptr<sonic::SonicSetup> sonic_;

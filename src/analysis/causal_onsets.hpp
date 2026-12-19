@@ -50,6 +50,7 @@ struct CausalOnsets {
     // low (30-250 Hz), mid (250 Hz-4 kHz) and high (4-16 kHz), summing to 1 (all 0 when no band gained). Known on the
     // onset's own hop.
     std::array<float, 3> onsetRegister{};
+    [[nodiscard]] bool operator==(const CausalOnsets&) const = default;
 };
 
 // ADR-1604: the low/mid/high shares of the power gained between two magnitude spectra (bin k at k x binHz): each

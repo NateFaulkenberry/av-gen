@@ -18,9 +18,14 @@
 
 #include "analysis/analyzer.hpp"
 #include "analysis/analysis_track.hpp"
+#include "core/hash.hpp"
 
 #include <cstdint>
 #include <vector>
+
+namespace avgen::analysis {
+class AnalysisCache;
+}
 
 namespace avgen::sonic {
 
@@ -45,6 +50,7 @@ struct TimbreFeatures {
     float width = 0.0f;          // the analyzer's stereo side/mid
     bool stereo = false;
     analysis::CausalOnsets causal; // ADR-1060: the frame's causal onsets (the response model's hits and levels)
+    [[nodiscard]] bool operator==(const TimbreFeatures&) const = default;
 };
 
 struct TimbreConfig {
@@ -104,5 +110,12 @@ private:
 
 // The whole track, one entry per analysis frame (the same index). Empty for an empty track.
 [[nodiscard]] std::vector<TimbreFeatures> analyzeTimbre(const analysis::AnalysisTrack& track, TimbreConfig config = {});
+
+// ADR-3071: `analyzeTimbre`, or its stored result, keyed on the track's own cache key (`analysis::CachedTrack::key`,
+// which names the song's samples and every analysis parameter), the timbre parameters and the timbre analyzer's
+// fingerprint. A zero track key (the cache is off) analyses.
+[[nodiscard]] std::vector<TimbreFeatures> analyzeTimbreCached(const analysis::AnalysisTrack& track,
+                                                              const Hash128& trackKey, TimbreConfig config,
+                                                              analysis::AnalysisCache& cache, bool* hit = nullptr);
 
 } // namespace avgen::sonic

@@ -106,6 +106,7 @@ struct OfflineBeats {
     float tempoBpm = 0.0f;   // the file's typical tempo: the median of the beat intervals
     float confidence = 0.0f;
     std::vector<double> beatTimes; // seconds, ascending
+    [[nodiscard]] bool operator==(const OfflineBeats&) const = default;
 };
 
 // The file grid: a tempo path through the file, then Ellis (2007) "Beat Tracking by Dynamic Programming" with that
