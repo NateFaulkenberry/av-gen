@@ -30,6 +30,9 @@ std::vector<std::string> studioSkillsFor(std::string_view role, const ArtApps& a
     if (role == "art" && apps.available("houdini")) {
         out.push_back(name("houdini-authoring"));
     }
+    if (role == "art" && apps.available("designer")) {
+        out.push_back(name("designer-authoring"));
+    }
     return out;
 }
 

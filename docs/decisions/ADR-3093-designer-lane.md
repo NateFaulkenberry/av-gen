@@ -50,16 +50,23 @@ What Studio does around the renderer, because the renderer does not:
 
 The sandbox is the art lane's profile (`artSandboxProfile`: no network, writes only to `art/` and the lane's scratch,
 the home folder unreadable except the project, exec only of the three tools by exact path, signals only inside the run,
-never `~/.claude` or the Keychains) with two additions, last so no earlier rule reopens them: `(deny iokit-open)` (no
-GPU: the show owns it) and Adobe's own folders never opened (`~/Library/Application Support/Adobe`, `~/Documents/Adobe`,
-`~/Library/Caches/Adobe`, `~/Library/Preferences/com.adobe.*`). A project inside one of those is refused. The tools' HOME
+never `~/.claude` or the Keychains) with `denyGpu` (no GPU: the show owns it) and Adobe's own folders in `neverOpen`
+(`~/Library/Application Support/Adobe`, `~/Documents/Adobe`, `~/Library/Caches/Adobe`), plus a last rule closing
+`~/Library/Preferences/com.adobe.*` by name prefix (those files sit loose beside everyone else's). A project inside one
+of those folders is refused. The tools' HOME
 and TMPDIR are the lane's scratch; their environment is built from nothing.
 
 One run at a time; a run is refused during a show and cut off (process group killed) when one starts or the person
 presses Stop; 5 minutes per call. A cut-off render leaves nothing in the art folder: Studio writes the maps only after a
 whole render, from the scratch folder.
 
-The agent learns the loop from a `designer-authoring` skill in the Studio plugin.
+On the art lane (ADR-3091): the five tools are `ArtToolSpec`s of the app `designer`, so they are the art agent's alone
+and offered only while Designer can run; `ArtLane` holds the `DesignerLane`, lists its `AppStatus` (no window, CPU only,
+no licence port; capabilities `cpuOnly`, `maxSize`, `bundledMaterials`) in `status().apps`, dispatches `designer.*` to
+it and cancels it with the rest. With Designer available the art role text names the designer tools and the art agent
+preloads the `designer-authoring` skill; the `art-apps` chooser has Designer's rows (surfaces and materials; wear that
+follows a model) and a chain (maps on a model through Blender). Settings > Claude > Agents has a Substance 3D Designer
+path (empty: /Applications); Painter's materials are found where Painter installs them.
 
 Not in this phase: assigning a texture to an imported material's slot (E1). Today the maps reach the engine on a model:
 the agent builds the material in Blender from the PNGs and exports the GLB, which `asset.import` takes.
@@ -74,5 +81,11 @@ the agent builds the material in Blender from the PNGs and exports the GLB, whic
   process and opening the GPU are all EPERM (the GPU check has a positive control outside the sandbox); render end to
   end; every misspelt name refused with nothing run; the normal map both ways; cancel by flag and by `cancelRunning`
   with nothing left behind; list, cook and bake.
+- The same file, on the art lane: the tool table, roles and skills with Designer on and off; end to end through the
+  fake `claude` (list, info, render of a wet cobblestone material into `art/materials/wet_cobble/`, listed on the
+  delegation; the engine agent is refused); a show starting mid-render cuts it off (process group gone, nothing written,
+  the call held). Settings round-trip.
+- Studio E2E `regress.designer-floor-texture` (real input): the person types the Designer path into Settings, then asks
+  Create "give the floor a wet cobblestone texture"; the maps and handoff land in the project's `art/materials/`.
 - Hidden `[.substance-designer]`: the real Designer renders Painter's rock_face, read in place, and the normal map on
   disk measures OpenGL; nothing rendered is kept.

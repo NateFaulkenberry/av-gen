@@ -364,7 +364,15 @@ const std::vector<ArtToolSpec>& artToolSpecs() {
          "One page of the installed Houdini's help (a node's parameters, a hou class's methods, a VEX function), as text.",
          A::HoudiniPage, true, false},
     };
-    return specs;
+    // Substance 3D Designer's tools (ADR-3093): their text and schemas are the Designer lane's own.
+    static const std::vector<ArtToolSpec> all = [] {
+        std::vector<ArtToolSpec> out = specs;
+        for (const DesignerToolSpec& d : designerToolSpecs()) {
+            out.push_back(ArtToolSpec{"designer", d.name, "", d.title, d.description, A::Run, d.readOnly, d.launchesApp});
+        }
+        return out;
+    }();
+    return all;
 }
 
 const ArtToolSpec* findArtTool(std::string_view name) {
@@ -381,6 +389,9 @@ bool isArtTool(std::string_view name) { return findArtTool(name) != nullptr; }
 std::vector<Tool> artToolDefinitions() {
     std::vector<Tool> out;
     for (const ArtToolSpec& s : artToolSpecs()) {
+        if (s.app == "designer") {
+            continue; // below, with the Designer lane's schemas
+        }
         Tool t;
         t.definition.name = s.name;
         t.definition.title = s.title;
@@ -394,6 +405,9 @@ std::vector<Tool> artToolDefinitions() {
             return ToolResult::failure(ToolErrorCode::Unavailable,
                                        fmt::format("'{}' runs only on AV Gen Studio's art lane, for its art agent", name));
         };
+        out.push_back(std::move(t));
+    }
+    for (Tool& t : designerToolDefinitions()) {
         out.push_back(std::move(t));
     }
     return out;
@@ -631,6 +645,14 @@ json ArtLaneStatus::toJson() const {
 ArtLane::~ArtLane() { stop(); }
 
 void ArtLane::configure(ArtLaneConfig config) {
+    DesignerConfig designer = config.designer;
+    if (designer.home.empty()) {
+        designer.home = config.home;
+    }
+    if (designer.tempParent.empty()) {
+        designer.tempParent = config.tempParent;
+    }
+    designer_.configure(std::move(designer));
     const std::lock_guard lock(mutex_);
     if (config == config_) {
         return;
@@ -693,6 +715,7 @@ ArtLaneStatus ArtLane::status() const {
         s.apps.apps.push_back(blenderStatusLocked());
     }
     s.apps.apps.push_back(houdini_.status());
+    s.apps.apps.push_back(designer_.status().appStatus());
     s.reason = s.apps.apps.front().reason;
     s.available = s.apps.any();
     return s;
@@ -724,6 +747,7 @@ fs::path ArtLane::scratch() const {
 
 bool ArtLane::cancelRunning() {
     (void)houdini_.cancelRunning();
+    const bool designer = designer_.cancelRunning();
     const std::lock_guard lock(handleMutex_);
     if (emptyBlendPid_ > 0) {
         (void)::killpg(emptyBlendPid_, SIGKILL);
@@ -731,11 +755,12 @@ bool ArtLane::cancelRunning() {
     if (runningClient_) {
         runningClient_->kill();
     }
-    return busy_.load();
+    return busy_.load() || designer;
 }
 
 void ArtLane::stop() {
     houdini_.stop();
+    designer_.stop();
     const std::lock_guard lock(mutex_);
     stopLocked();
 }
@@ -929,7 +954,7 @@ api::CallResult ArtLane::call(const std::string& tool, const json& arguments, co
     if (spec == nullptr) {
         return api::CallResult::refused(ToolError{ToolErrorCode::NotFound, fmt::format("'{}' is not an art tool", tool), "", nullptr});
     }
-    if (spec->app == "houdini") {
+    if (spec->app == "houdini" || spec->app == "designer") {
         fs::path project;
         {
             const std::lock_guard lock(mutex_);
@@ -940,7 +965,8 @@ api::CallResult ArtLane::call(const std::string& tool, const json& arguments, co
             std::atomic<bool>& busy;
             ~Done() { busy.store(false); }
         } done{busy_};
-        return houdini_.call(tool, arguments, project, cancelled);
+        return spec->app == "designer" ? designer_.call(tool, arguments, project, cancelled)
+                                       : houdini_.call(tool, arguments, project, cancelled);
     }
     if (const ArtLaneStatus s = status(); !s.apps.available("blender")) {
         return api::CallResult::refused(ToolError{ToolErrorCode::Unavailable, "Blender is not available: " + s.reason,

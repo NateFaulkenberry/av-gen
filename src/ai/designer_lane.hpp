@@ -27,6 +27,7 @@
 // Nothing here reads a credential, Claude Code's folder, the Keychain or Adobe's settings. The tools' environment is built from
 // nothing: no variable of Studio's own environment reaches them.
 
+#include "ai/art_apps.hpp"
 #include "ai/tool_api.hpp"
 #include "api/session.hpp"
 #include "core/error.hpp"
@@ -152,6 +153,8 @@ struct DesignerStatus {
     std::string version;
     nlohmann::json capabilities = nlohmann::json::object(); // {cpuOnly, maxSize, bundledMaterials}
     [[nodiscard]] nlohmann::json toJson() const;
+    // As the art lane's availability set lists it: no window, CPU only, no licence port.
+    [[nodiscard]] AppStatus appStatus() const;
 };
 
 class DesignerLane {
@@ -207,6 +210,7 @@ private:
     DesignerConfig config_;
     std::filesystem::path scratch_;
     int runs_ = 0;
+    int bundled_ = 0; // Painter's .sbsar count, at configure
     struct CachedInfo {
         std::uintmax_t bytes = 0;
         std::int64_t modified = 0;

@@ -476,6 +476,59 @@
           "text": "The rock pile is in the project as e2e_rocks."
         }
       ]
+    },
+    {
+      "contains": "give the floor a wet cobblestone texture",
+      "turns": [
+        {
+          "text": "The art agent renders a wet cobblestone material into texture maps.",
+          "delegations": [
+            {
+              "id": "toolu_e2e_designer",
+              "agent": "art",
+              "description": "Render a wet cobblestone material to tileable maps",
+              "toolCalls": [
+                {
+                  "id": "dz1",
+                  "name": "designer.list_materials",
+                  "arguments": {
+                    "query": "cobble",
+                    "category": "project"
+                  }
+                },
+                {
+                  "id": "dz2",
+                  "name": "designer.info",
+                  "arguments": {
+                    "material": "art/src/designer/e2e_cobble.sbsar"
+                  }
+                },
+                {
+                  "id": "dz3",
+                  "name": "designer.render",
+                  "arguments": {
+                    "material": "art/src/designer/e2e_cobble.sbsar",
+                    "name": "wet_cobble",
+                    "size": 128,
+                    "preset": "Wet Stone",
+                    "params": {
+                      "color": [
+                        0.3,
+                        0.3,
+                        0.32
+                      ]
+                    }
+                  }
+                }
+              ],
+              "text": "The wet cobblestone maps are in art/materials/wet_cobble."
+            }
+          ]
+        },
+        {
+          "text": "The wet cobblestone maps are ready in art/materials/wet_cobble."
+        }
+      ]
     }
   ]
 }

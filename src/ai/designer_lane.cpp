@@ -694,6 +694,20 @@ std::vector<Tool> designerToolDefinitions() {
 
 // ---- the lane ---------------------------------------------------------------------------------------------------------
 
+AppStatus DesignerStatus::appStatus() const {
+    AppStatus a;
+    a.app = "designer";
+    a.title = artAppTitle("designer");
+    a.available = available;
+    a.installed = installed;
+    a.reason = reason;
+    a.version = version;
+    a.window = AppWindow::None;
+    a.needsGpu = false;
+    a.capabilities = capabilities;
+    return a;
+}
+
 json DesignerStatus::toJson() const {
     return json{{"app", "designer"}, {"available", available}, {"installed", installed}, {"reason", reason},
                 {"version", version}, {"capabilities", capabilities}};
@@ -709,8 +723,27 @@ void DesignerLane::configure(DesignerConfig config) {
         }
     }
     stop();
+    // Counted once here: status() is asked for on every tool offer.
+    int bundled = 0;
+    if (!config.painterAssets.empty()) {
+        std::error_code ec;
+        for (fs::recursive_directory_iterator it(config.painterAssets, fs::directory_options::skip_permission_denied, ec), end;
+             it != end; it.increment(ec)) {
+            if (ec) {
+                break;
+            }
+            if (it->is_directory() && it->path().filename().string().front() == '.') {
+                it.disable_recursion_pending();
+                continue;
+            }
+            if (it->path().extension() == ".sbsar") {
+                ++bundled;
+            }
+        }
+    }
     const std::lock_guard lock(mutex_);
     config_ = std::move(config);
+    bundled_ = bundled;
     info_.clear();
 }
 
@@ -751,21 +784,9 @@ DesignerStatus DesignerLane::status() const {
         s.version = designerVersion(c.app);
     }
     int bundled = 0;
-    if (!c.painterAssets.empty()) {
-        std::error_code ec;
-        for (fs::recursive_directory_iterator it(c.painterAssets, fs::directory_options::skip_permission_denied, ec), end;
-             it != end; it.increment(ec)) {
-            if (ec) {
-                break;
-            }
-            if (it->is_directory() && it->path().filename().string().front() == '.') {
-                it.disable_recursion_pending();
-                continue;
-            }
-            if (it->path().extension() == ".sbsar") {
-                ++bundled;
-            }
-        }
+    {
+        const std::lock_guard lock(mutex_);
+        bundled = bundled_;
     }
     s.capabilities = json{{"cpuOnly", true}, {"maxSize", kMaxSize}, {"bundledMaterials", bundled}};
     return s;
@@ -845,20 +866,19 @@ Result<std::string> DesignerLane::profileFor(const fs::path& project) {
     for (const char* tool : {"sbsrender", "sbscooker", "substance3d_baker"}) {
         box.executables.push_back(resolvedPath(designerTool(app, tool)));
     }
+    box.denyGpu = true; // the renderer runs on its CPU engine and the baker with --cpu; the GPU belongs to the show
+    for (const fs::path& a : adobeFolders(home)) {
+        box.neverOpen.push_back(a);
+    }
     auto profile = artSandboxProfile(box);
     if (!profile) {
         return std::unexpected(profile.error());
     }
-    // Designer's additions, last so no rule above can reopen them: no GPU, and Adobe's own folders never opened.
+    // Adobe's preference files sit loose in ~/Library/Preferences (com.adobe.*.plist): closed by name prefix, last.
     std::string out = *profile;
-    out += ";; Substance 3D Designer: the renderer and the baker run on the CPU; IOKit is how a process reaches the GPU.\n";
-    out += "(deny iokit-open)\n";
-    out += ";; Adobe's preferences, support files and caches are never opened by a Designer run.\n";
-    out += "(deny file-read-data file-read-metadata file-write*";
-    for (const fs::path& a : adobeFolders(home)) {
-        out += fmt::format(" (subpath \"{}\")", a.string());
-    }
-    out += fmt::format(" (prefix \"{}\"))\n", (home / "Library" / "Preferences" / "com.adobe.").string());
+    out += ";; Adobe's preference files are never opened by a Designer run.\n";
+    out += fmt::format("(deny file-read-data file-read-metadata file-write* (prefix \"{}\"))\n",
+                       (home / "Library" / "Preferences" / "com.adobe.").string());
     return out;
 }
 

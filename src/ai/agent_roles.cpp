@@ -126,6 +126,14 @@ AgentRole artRole(const ArtApps& apps) {
                       "made, say so and import nothing.\n";
         }
     }
+    if (apps.available("designer")) {
+        prompt += "- Your designer tools render Substance materials (stone, metal, wood, fabric, ground, wear and dirt) "
+                  "into texture maps, on the CPU in AV Gen's sandbox, with no window: designer_list_materials to find "
+                  "one, designer_info for its settings (never guess a setting name), designer_render to write the maps "
+                  "into art/materials/<name>/ (or art/work/<asset>/maps/ for one model). Maps reach the engine on a "
+                  "model: build the material from them in Blender and export the GLB. The designer-authoring skill has "
+                  "the details.\n";
+    }
     prompt +=
         "- Export each asset as a GLB into AVGEN_OUT (art/out/<name>.glb): Y-up, transforms applied, one root node per "
         "GLB, simple PBR materials with plain, unique names (the engine agent targets parts by material name). Keep "
