@@ -1711,6 +1711,8 @@ void addTimelineTests(std::vector<TestDef>& out) {
                 return childrenOf(groupsNow(d), kLead) == std::vector<std::string>{std::string("route:") + kLevelRoute};
             }, "the route inside Lead", 5.0)
             .click("Clear", exactly(kSequence, "Clear"))
+            .frames("settle", 3)
+            .capture("timeline-params-and-routes-rows")
             .click("Collapse all", exactly(kSequence, "Collapse all"))
             .waitFor("sections folded", [](Driver& d) {
                 return d.engine()->timelineView().open.empty() && rowList(d).find(actorId(0)) == std::string::npos;

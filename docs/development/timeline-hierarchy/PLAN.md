@@ -446,8 +446,17 @@ The tools take `params` and `routes`. `timeline.find_tracks` returns each match'
 counts `ungroupedParams` and `ungroupedRoutes`. There is no new tool, and the art agent stays read-only.
 
 Budget at 1,000 parameter tracks and 200 routes (`[needs-lock]`): rows and offsets 0.27 ms, search index 1.7 ms,
-slowest keystroke 0.35 ms, folded lanes 1.6 ms. Windowed Neon Dreams copy (about 800 parameter rows and 121 routes):
-FRAMECOST. Neon Dreams round-trips with every parameter track and route grouped, and the saved file changes only in
+slowest keystroke 0.35 ms, folded lanes 1.6 ms. Windowed Neon Dreams copy (885 parameter tracks less the actors' baked ones, and 121 routes),
+median `ui.build` over 400 frames, Phase 5 rebuilt on the same main:
+
+| Case | Phase 5 | Phase 6 |
+|---|---|---|
+| Neon Dreams, sections folded | 1.576 ms | 1.635 ms |
+| Neon Dreams, both sections open | (no sections) | 1.579 ms |
+| Neon Dreams, with groups | 1.612 ms | 1.658 ms |
+| Neon Dreams without actors (all 885 tracks are rows) | 1.559 ms | 1.622 ms |
+
+So the rows cost about 0.05 ms a frame, with no allocation. Neon Dreams round-trips with every parameter track and route grouped, and the saved file changes only in
 `timelineGroups` and `editor.timeline`.
 
 E2E `timeline.params-and-routes-as-rows` and `timeline.agent-organises-params-and-routes` both failed first against a
