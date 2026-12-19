@@ -7,6 +7,7 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <cctype>
 
 namespace avgen::ai {
 
@@ -204,6 +205,56 @@ std::string delegationRoleText(const std::vector<AgentRole>& roles, int maxConcu
         "that is refused, and you must not retry it, wait for one to finish. Every agent works in the same transaction "
         "as you, so the person still undoes the whole request in one step. An agent cannot start another.{}",
         std::max(1, maxConcurrent), list);
+}
+
+std::string modelDisplayName(std::string_view model) {
+    if (model.empty()) {
+        return "Default";
+    }
+    std::string out(model);
+    if (model == "fable" || model == "opus" || model == "sonnet" || model == "haiku") {
+        out[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(out[0])));
+    }
+    return out; // a full model name is shown as it is
+}
+
+std::string effortDisplayName(std::string_view effort) {
+    if (effort.empty()) {
+        return "Default";
+    }
+    if (effort == "xhigh") {
+        return "Extra high";
+    }
+    std::string out(effort);
+    out[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(out[0])));
+    return out;
+}
+
+std::vector<std::string> configChangeNotices(std::string_view oldModel, std::string_view oldEffort,
+                                             const std::vector<AgentRole>& oldAgents, std::string_view newModel,
+                                             std::string_view newEffort, const std::vector<AgentRole>& newAgents) {
+    std::vector<std::string> out;
+    if (oldModel != newModel) {
+        out.push_back(fmt::format("Model: {} \u2192 {}", modelDisplayName(oldModel), modelDisplayName(newModel)));
+    }
+    if (oldEffort != newEffort) {
+        out.push_back(fmt::format("Effort: {} \u2192 {}", effortDisplayName(oldEffort), effortDisplayName(newEffort)));
+    }
+    for (const AgentRole& n : newAgents) {
+        const auto o = std::ranges::find(oldAgents, n.name, &AgentRole::name);
+        if (o == oldAgents.end()) {
+            continue; // switched on or off: the agents list says so, not a model change
+        }
+        std::string label = n.name;
+        label[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(label[0])));
+        if (o->model != n.model) {
+            out.push_back(fmt::format("{} agent model: {} \u2192 {}", label, modelDisplayName(o->model), modelDisplayName(n.model)));
+        }
+        if (o->effort != n.effort) {
+            out.push_back(fmt::format("{} agent effort: {} \u2192 {}", label, effortDisplayName(o->effort), effortDisplayName(n.effort)));
+        }
+    }
+    return out;
 }
 
 } // namespace avgen::ai

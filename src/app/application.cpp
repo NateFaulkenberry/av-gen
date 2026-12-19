@@ -1672,8 +1672,13 @@ void Application::applyClaudeSettings() {
     // ADR-3085: Settings > Claude > Readable folders (the Desktop by default), and the places that stay closed whatever
     // it says, worked out from this process's homes, the preferences folder and the art lane's temporary folder.
     ai_->setReadableFolders(c.readableFolders, ai::currentFileAccessEnv(prefs));
-    if (const ai::ClaudeSetup now = ai_->claude(); now.executable.filename() == "avgen_fake_claude") {
-        return; // an --ai-script run keeps its stand-in
+    if (ai::ClaudeSetup now = ai_->claude(); now.executable.filename() == "avgen_fake_claude") {
+        // An --ai-script run keeps its stand-in (and its account and folders), but the model and effort chosen in
+        // Settings reach it as they reach Claude Code: the next message launches it with them (ADR-3082).
+        now.model = setup.model;
+        now.effort = setup.effort;
+        ai_->setClaude(std::move(now));
+        return;
     }
     ai_->setClaude(std::move(setup));
 }

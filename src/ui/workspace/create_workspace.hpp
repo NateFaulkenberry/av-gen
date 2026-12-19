@@ -267,6 +267,7 @@ private:
     // Iterations whose edit in the history has been named "Iteration N: ..." (the Undo menu says which).
     std::set<std::string> labelled_;
     ThreadNotices notices_;
+    std::vector<std::string> pendingConfigNotices_; // taken from the plane, waiting for an iteration to say them on
     // ADR-2420: the delegation rows the person opened (by row key), and Details > Steps' agent filter ("" = All).
     std::set<std::string> expanded_;
     bool expandAll_ = false; // `--capture-ui-open create-expand`: a capture opens every delegation row

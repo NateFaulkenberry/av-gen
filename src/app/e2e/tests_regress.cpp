@@ -53,11 +53,11 @@ void writeFile(const std::filesystem::path& file, const std::string& bytes) {
 
 // Settings' combos carry no label of their own: the Model column's are the unlabelled controls under the "Model" header,
 // top to bottom (Orchestrator, Engine agent, Art agent).
-std::pair<float, float> modelComboAt(Driver& d, int row) {
+std::pair<float, float> modelComboAt(Driver& d, int row, const char* column = "Model") {
     float headerX = 0.0f;
     float headerY = 0.0f;
     for (const Item& it : d.items().items()) {
-        if (it.window.find("settings-content") != std::string::npos && it.shown() == "Model") {
+        if (it.window.find("settings-content") != std::string::npos && it.shown() == column) {
             headerX = it.rect.x0;
             headerY = it.rect.y1;
         }
@@ -173,7 +173,231 @@ std::string pasteSpec(std::size_t atLeast = 24000) {
     return spec;
 }
 
+// ---- a model or effort change (ADR-3082) ---------------------------------------------------------------------------------
+
+// Every launch of the fake Claude: its argv.
+std::vector<std::vector<std::string>> fakeStarts(Driver& d) {
+    std::vector<std::vector<std::string>> out;
+    std::istringstream in(chatFakeLog(d));
+    std::string line;
+    while (std::getline(in, line)) {
+        const auto j = nlohmann::json::parse(line, nullptr, false);
+        if (j.is_object() && j.value("event", "") == "start") {
+            out.push_back(j.value("argv", std::vector<std::string>{}));
+        }
+    }
+    return out;
+}
+
+std::string argAfter(const std::vector<std::string>& argv, const std::string& flag) {
+    for (std::size_t i = 0; i + 1 < argv.size(); ++i) {
+        if (argv[i] == flag) {
+            return argv[i + 1];
+        }
+    }
+    return "";
+}
+
+std::size_t countEvents(Driver& d, const std::string& event) {
+    std::istringstream in(chatFakeLog(d));
+    std::string line;
+    std::size_t n = 0;
+    while (std::getline(in, line)) {
+        const auto j = nlohmann::json::parse(line, nullptr, false);
+        n += j.is_object() && j.value("event", "") == event ? 1 : 0;
+    }
+    return n;
+}
+
+// Settings > Claude > Agents, the orchestrator's Model and Effort chosen by pointer, then Settings closed.
+T& chooseOrchestrator(T& t, const std::string& model, const std::string& effort) {
+    t.key("Cmd+,", "Cmd+,")
+        .waitFor("Settings is shown", [](Driver& d) { return d.windowOpen(kSettings); }, "Settings", 3.0)
+        .click("Claude", exactly(kSettings, "Claude"))
+        .frames("the page", 6)
+        .step("scroll to the Agents table",
+              [](Driver& d) {
+                  ImGuiWindow* w = ImGui::FindWindowByName("Settings###studio-settings");
+                  if (w == nullptr) {
+                      return StepResult::fail("Settings has no window");
+                  }
+                  return d.scroll(w->Pos.x + w->Size.x * 0.7f, w->Pos.y + w->Size.y * 0.6f, -8.0f, 6);
+              },
+              15.0)
+        .frames("settled", 4);
+    for (const auto& [column, choice] : {std::pair<const char*, std::string>{"Model", model}, {"Effort", effort}}) {
+        t.step(std::string(column) + " combo",
+               [column](Driver& d) {
+                   const auto [x, y] = modelComboAt(d, 0, column);
+                   return x < 0.0f ? StepResult::fail("the combo is not on screen") : d.clickAt(x, y);
+               })
+            .frames("the list opens", 3)
+            .click(choice, exactly("##Combo_", choice))
+            .frames("applies", 4);
+    }
+    return t.step("click Settings' close box",
+                  [](Driver& d) {
+                      ImGuiWindow* w = ImGui::FindWindowByName("Settings###studio-settings");
+                      if (w == nullptr) {
+                          return StepResult::fail("Settings has no window");
+                      }
+                      if (d.phase() == 0) {
+                          const ImGuiStyle& st = ImGui::GetStyle();
+                          const ImRect bar = w->TitleBarRect();
+                          const float sz = ImGui::GetFontSize();
+                          d.setNum("_closeX", bar.Max.x - st.FramePadding.x - sz * 0.5f);
+                          d.setNum("_closeY", bar.Min.y + st.FramePadding.y + sz * 0.5f);
+                      }
+                      return d.clickAt(static_cast<float>(d.num("_closeX")), static_cast<float>(d.num("_closeY")));
+                  })
+        .waitFor("Settings is closed", [](Driver& d) { return !d.windowOpen(kSettings); }, "Settings to close", 3.0);
+}
+
+void addModelSwitchTests(std::vector<TestDef>& out) {
+    {
+        T t("regress.model-switch-next-message", "regress", "a model and effort changed in Settings apply to the next message, resumed, and the chat says so once");
+        t.screen("Settings > Claude, Create > thread")
+            .component("orchestrator model and effort, session restart, status notice")
+            .expect("after a message under Haiku/Low, switching to Sonnet/High launches nothing by itself; the next message "
+                    "starts Claude with --model sonnet --effort high and --resume of the same conversation, and the thread "
+                    "says \"Model: Haiku -> Sonnet\" and \"Effort: Low -> High\" once each")
+            .tag("regress")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); });
+        chooseOrchestrator(t, "Haiku", "Low");
+        t.step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .type("a message", byId(kThreadWindow, "##message"), "MODEL-A hello")
+            .click("Send", exactly(kThreadWindow, "Send"))
+            .waitFor("answered", [](Driver& d) { return lastUserMessage(d).find("MODEL-A") == 0 && !taskRunning(d); },
+                     "the first turn to finish", 30.0)
+            .check("the first launch used Haiku and Low",
+                   [](Driver& d) -> std::optional<std::string> {
+                       const auto starts = fakeStarts(d);
+                       if (starts.empty() || argAfter(starts.back(), "--model") != "haiku" || argAfter(starts.back(), "--effort") != "low") {
+                           return std::string("the first launch was not --model haiku --effort low");
+                       }
+                       d.setNum("starts", static_cast<double>(starts.size()));
+                       return std::nullopt;
+                   });
+        chooseOrchestrator(t, "Sonnet", "High");
+        t.frames("a moment", 30)
+            .check("switching alone launches nothing and says nothing",
+                   [](Driver& d) -> std::optional<std::string> {
+                       if (fakeStarts(d).size() != static_cast<std::size_t>(std::stod(d.vars["starts"]))) {
+                           return std::string("Claude was relaunched before any message");
+                       }
+                       if (!d.create()->noticeLines().empty()) {
+                           return std::string("the thread already shows a notice");
+                       }
+                       return std::nullopt;
+                   })
+            .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .type("a message", byId(kThreadWindow, "##message"), "MODEL-B hello")
+            .click("Send", exactly(kThreadWindow, "Send"))
+            .waitFor("answered", [](Driver& d) { return lastUserMessage(d).find("MODEL-B") == 0 && !taskRunning(d); },
+                     "the second turn to finish", 30.0)
+            .frames("settle", 10)
+            .check("the new launch has the new model and effort, and resumes the conversation",
+                   [](Driver& d) -> std::optional<std::string> {
+                       const auto starts = fakeStarts(d);
+                       if (starts.size() != static_cast<std::size_t>(std::stod(d.vars["starts"])) + 1) {
+                           return fmt::format("{} launches; one more than before was expected", starts.size());
+                       }
+                       const auto& a = starts[starts.size() - 2];
+                       const auto& b = starts.back();
+                       if (argAfter(b, "--model") != "sonnet" || argAfter(b, "--effort") != "high") {
+                           return fmt::format("the second launch has --model '{}' --effort '{}'", argAfter(b, "--model"), argAfter(b, "--effort"));
+                       }
+                       const std::string id = argAfter(a, "--session-id");
+                       const std::string resume = argAfter(b, "--resume");
+                       if (id.empty() || resume.find(id) == std::string::npos) {
+                           return fmt::format("--resume '{}' is not the first conversation '{}'", resume, id);
+                       }
+                       return std::nullopt;
+                   })
+            .check("the chat says it once",
+                   [](Driver& d) -> std::optional<std::string> {
+                       const auto lines = d.create()->noticeLines();
+                       const auto count = [&](const std::string& s) { return std::count(lines.begin(), lines.end(), s); };
+                       if (count("Model: Haiku \xe2\x86\x92 Sonnet") != 1 || count("Effort: Low \xe2\x86\x92 High") != 1 || lines.size() != 2) {
+                           std::string all;
+                           for (const auto& l : lines) {
+                               all += "[" + l + "] ";
+                           }
+                           return "the notices are " + (all.empty() ? std::string("none") : all);
+                       }
+                       return std::nullopt;
+                   });
+        out.push_back(t.take());
+    }
+    {
+        T t("regress.model-switch-mid-turn", "regress", "a model changed while a turn runs does not touch that turn; the next message uses it");
+        t.screen("Settings > Claude, Create > thread")
+            .component("orchestrator model, running turn, session restart")
+            .expect("switching to Opus while a slow turn runs neither kills nor restarts Claude; the turn finishes; "
+                    "the next message launches --model opus with --resume, after the notice \"Model: Sonnet -> Opus\" (once)")
+            .tag("regress")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); });
+        chooseOrchestrator(t, "Sonnet", "High");
+        t.step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .type("a slow message", byId(kThreadWindow, "##message"), "MODEL-SLOW go")
+            .click("Send", exactly(kThreadWindow, "Send"))
+            .waitFor("running", [](Driver& d) { return lastUserMessage(d).find("MODEL-SLOW") == 0 && taskRunning(d); },
+                     "the slow turn to be running", 30.0)
+            .step("note the launches", [](Driver& d) {
+                d.setNum("starts", static_cast<double>(fakeStarts(d).size()));
+                d.setNum("exits", static_cast<double>(countEvents(d, "exit")));
+                d.setNum("notices", static_cast<double>(d.create()->noticeLines().size()));
+                return StepResult::done();
+            });
+        chooseOrchestrator(t, "Opus", "High");
+        t.check("the running turn is untouched",
+                [](Driver& d) -> std::optional<std::string> {
+                    if (!taskRunning(d)) {
+                        return std::string("the turn is no longer running; it should still be waiting on its slow second part");
+                    }
+                    if (fakeStarts(d).size() != static_cast<std::size_t>(std::stod(d.vars["starts"])) ||
+                        countEvents(d, "exit") != static_cast<std::size_t>(std::stod(d.vars["exits"])) || countEvents(d, "signal") != 0) {
+                        return std::string("Claude was restarted or signalled during the turn");
+                    }
+                    if (d.create()->noticeLines().size() != static_cast<std::size_t>(std::stod(d.vars["notices"]))) {
+                        return std::string("the notice came before the next message");
+                    }
+                    return std::nullopt;
+                })
+            .waitFor("the turn ends", [](Driver& d) { return !taskRunning(d); }, "the slow turn to finish", 30.0)
+            .check("it finished on the same Claude",
+                   [](Driver& d) -> std::optional<std::string> {
+                       return fakeStarts(d).size() == static_cast<std::size_t>(std::stod(d.vars["starts"]))
+                                  ? std::nullopt
+                                  : std::optional<std::string>("Claude was relaunched for the running turn");
+                   })
+            .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .type("the next message", byId(kThreadWindow, "##message"), "MODEL-B again")
+            .click("Send", exactly(kThreadWindow, "Send"))
+            .waitFor("answered", [](Driver& d) { return lastUserMessage(d).find("MODEL-B") == 0 && !taskRunning(d); },
+                     "the next turn to finish", 30.0)
+            .frames("settle", 10)
+            .check("Opus, resumed, noticed once",
+                   [](Driver& d) -> std::optional<std::string> {
+                       const auto starts = fakeStarts(d);
+                       if (starts.size() != static_cast<std::size_t>(std::stod(d.vars["starts"])) + 1 ||
+                           argAfter(starts.back(), "--model") != "opus" || argAfter(starts.back(), "--resume").empty()) {
+                           return std::string("the next launch is not --model opus with --resume");
+                       }
+                       const auto lines = d.create()->noticeLines();
+                       const auto n = std::count(lines.begin(), lines.end(), std::string("Model: Sonnet \xe2\x86\x92 Opus"));
+                       return n == 1 ? std::nullopt : std::optional<std::string>(fmt::format("the notice was shown {} times", n));
+                   });
+        out.push_back(t.take());
+    }
+}
+
 void addChatTests(std::vector<TestDef>& out) {
+    addModelSwitchTests(out);
     out.push_back(
         chatSend(T("regress.chat-follows-reply", "regress", "a long agent reply scrolls Create's chat to its end")
                      .screen("Create > thread")

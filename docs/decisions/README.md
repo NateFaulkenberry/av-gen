@@ -1410,3 +1410,4 @@ confirm the citation you are about to change is your own.
 | [3089](ADR-3089-desktop-privacy-prompt.md) | Who macOS asks about the Desktop (the terminal that started Studio); a stable signing identity is proposed, not made. |
 | [3080](ADR-3080-chat-thread-follows.md) | Create's thread stays pinned to the bottom as content grows while the person is there; scrolled up, it is left alone. |
 | [3081](ADR-3081-composer-box-grows.md) | Create's message box takes any length of text (no 4 KB cut) and grows from three lines to 40% of the panel. |
+| [3082](ADR-3082-model-effort-change-next-message.md) | A model or effort change applies on the next message (a new session resumed from the same conversation, never during a turn), and the chat says so once. |

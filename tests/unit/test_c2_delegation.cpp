@@ -331,3 +331,22 @@ TEST_CASE("The delegation code reads no credential: no Keychain, no ~/.claude, n
         }
     }
 }
+
+// ADR-3082: the chat's line when the model or effort in use changed.
+TEST_CASE("a model or effort change reads as one short line, in Settings' own names", "[ai][config]") {
+    using namespace avgen::ai;
+    AgentPlan plan;
+    const std::vector<AgentRole> before = agentRoles(false, plan);
+    CHECK(configChangeNotices("opus", "high", before, "opus", "high", before).empty());
+    CHECK(configChangeNotices("opus", "high", before, "sonnet", "high", before) ==
+          std::vector<std::string>{"Model: Opus \xe2\x86\x92 Sonnet"});
+    CHECK(configChangeNotices("sonnet", "high", before, "sonnet", "xhigh", before) ==
+          std::vector<std::string>{"Effort: High \xe2\x86\x92 Extra high"});
+    CHECK(configChangeNotices("", "", before, "opus", "", before) == std::vector<std::string>{"Model: Default \xe2\x86\x92 Opus"});
+    plan.engine.model = "haiku";
+    plan.art.effort = "low";
+    const std::vector<AgentRole> after = agentRoles(false, plan);
+    const auto lines = configChangeNotices("opus", "high", before, "opus", "high", after);
+    CHECK(lines.size() >= 1);
+    CHECK(lines.front() == "Engine agent model: " + modelDisplayName(before.front().model) + " \xe2\x86\x92 Haiku");
+}

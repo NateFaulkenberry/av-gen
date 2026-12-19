@@ -872,6 +872,18 @@ void CreateWorkspace::update() {
             send();
         }
     }
+    // ADR-3082: a model or effort change that took effect with this message, said once on its iteration.
+    if (plane != nullptr) {
+        auto fresh = plane->takeConfigNotices();
+        pendingConfigNotices_.insert(pendingConfigNotices_.end(), fresh.begin(), fresh.end());
+        if (!pendingConfigNotices_.empty()) {
+            if (const Iteration* it = model_.log().newest(); it != nullptr) {
+                auto& list = notices_[it->id];
+                list.insert(list.end(), pendingConfigNotices_.begin(), pendingConfigNotices_.end());
+                pendingConfigNotices_.clear();
+            }
+        }
+    }
     nameIterationEdits();
     refreshResults(std::chrono::steady_clock::now());
     if (client != nullptr && store != nullptr) {
