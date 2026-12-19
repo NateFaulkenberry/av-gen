@@ -58,6 +58,13 @@ struct ProjectHooks {
     // operator session before the flow writes there; ADR-2666: so is the folder of a project the person opens. "" = granted; otherwise why not. Unset: nothing to grant (a test
     // whose session already holds the folder).
     std::function<std::string(const std::filesystem::path&)> allowFolder;
+    // ADR-3072: before project.open, the project is prepared on a worker while Studio keeps running the open project;
+    // `then` issues the call once it is ready. Its argument says the open project was changed while the new one
+    // prepared, and the call is then made with ifDirty "refuse" (never a silent discard of that change). Unset: the
+    // call goes at once, as before.
+    std::function<void(const std::filesystem::path&, std::function<void(bool changedMeanwhile)>)> prepareOpen;
+    // The prepare's stage, for the Opening surface ("" when none). Optional.
+    std::function<std::string()> openingStage;
 };
 
 // There is no projects folder (owner, 2026-12-13; ADR-2660): every new project names its own location.

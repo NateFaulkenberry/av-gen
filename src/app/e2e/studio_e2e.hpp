@@ -219,6 +219,9 @@ public:
     [[nodiscard]] bool anyModal() const;
     [[nodiscard]] std::string workspace() const;                        // "create", "home", ...
     [[nodiscard]] bool projectOpen() const;
+    // ADR-3072: Studio is showing its Opening surface, and the stage it names ("" when none).
+    [[nodiscard]] bool opening() const;
+    [[nodiscard]] std::string openingStage() const;
     [[nodiscard]] std::filesystem::path projectFile() const;
     // A session tool, called as Studio's own session does (synchronously, on the host thread).
     [[nodiscard]] nlohmann::json callTool(const std::string& tool, const nlohmann::json& args = nlohmann::json::object(),

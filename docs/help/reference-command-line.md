@@ -190,6 +190,7 @@ not be created.
 | `AVGEN_NAV_CACHE` | where built navigation meshes are cached, keyed by a hash of the geometry and the settings (ADR-2221; default `~/Library/Caches/avgen/navmesh`). Deleting the directory only costs the next build |
 | `AVGEN_ANALYSIS_CACHE` | where audio analyses (the song's, its timbre, each stem's) are kept between opens, keyed by a hash of the audio, every analysis setting and the analyzers' own fingerprint (ADR-3071; default `~/Library/Caches/avgen/analysis`); `off` (or `0`) analyses every time. Deleting the directory only costs the next open its analysis time |
 | `AVGEN_ANALYSIS_CACHE_MB` | the analysis cache's size limit in MB (default 2048); past it the least recently used analyses are deleted |
+| `AVGEN_BACKGROUND_OPEN` | `0` opens projects in one blocking step, as before ADR-3072; by default the project is prepared on a worker (its audio analysed, its scene's files loaded) while the open project keeps running, and only the swap holds a frame |
 | `AVGEN_FAKE_CLAUDE` | `--ai-script` only: the test build's stand-in for Claude Code that plays the script (default: `tests/avgen_fake_claude` in the build folder). It needs no account and sends nothing anywhere |
 | `AVGEN_E2E_GROUP` | `--e2e` only: `home` or `project`, the Studio process this is (which tests it runs). Set by `tools/studio-e2e/run.sh` |
 | `AVGEN_E2E_REPO` | `--e2e` only: the repository, for the fixtures a test copies |

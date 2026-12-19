@@ -83,6 +83,18 @@ double arrangementDuration(std::span<const AudioClip> clips, const ClipSources& 
 
 // ---- ClipSources ---------------------------------------------------------------------------------
 
+std::size_t ClipSources::adopt(ClipSources&& prepared) {
+    std::size_t taken = 0;
+    for (Source& source : prepared.files_) {
+        if (find(source.path) == nullptr) {
+            files_.push_back(std::move(source));
+            ++taken;
+        }
+    }
+    prepared.files_.clear();
+    return taken;
+}
+
 std::vector<std::string> ClipSources::sync(std::span<const AudioClip> clips) {
     std::vector<std::string> failures;
     // Drop what is no longer named. Done first so a project swap releases the old piece's memory

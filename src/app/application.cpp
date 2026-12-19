@@ -1560,6 +1560,13 @@ Application::~Application() {
     step("liveFrameCheck_");
     imgui_.reset();
     step("imgui_");
+    // ADR-3072: a background open still preparing is cancelled and waited for (one step at most); it touches no
+    // engine, but it uses the process's caches, which outlive this.
+    prepare_.reset();
+    studioPrepare_.reset();
+    studioOpenThen_ = nullptr;
+    retiredPrepares_.clear();
+    step("prepares");
     edits_.attach(nullptr);
     engine_.reset();
     step("engine_");
@@ -3576,6 +3583,29 @@ void Application::initProjectExperience() {
         const auto task = ai_ != nullptr ? ai_->currentTask() : nullptr;
         return task != nullptr && !task->finished() ? std::string("the assistant") : std::string();
     };
+    // ADR-3072: Studio's opens are prepared on a worker first (ProjectHooks::prepareOpen).
+    hooks.prepareOpen = [this](const std::filesystem::path& path, std::function<void(bool)> then) {
+        if (!backgroundOpenEnabled() || engine_ == nullptr || !isProjectDocument(path)) {
+            then(false);
+            return;
+        }
+        if (studioPrepare_ != nullptr) {
+            // Not reachable through the flows (Opening gates every lifecycle action); said rather than stranded.
+            studioPrepare_->cancel();
+            retiredPrepares_.push_back(std::move(studioPrepare_));
+            if (auto earlier = std::move(studioOpenThen_)) {
+                earlier(false);
+            }
+        }
+        openRequestedAt_ = std::chrono::steady_clock::now();
+        studioPrepareGeneration_ = engine_->projectGeneration();
+        studioPrepareRevision_ = engine_->revisions().project;
+        studioOpenThen_ = std::move(then);
+        studioPrepare_ = std::make_unique<ProjectPrepare>(path);
+    };
+    hooks.openingStage = [this] {
+        return studioPrepare_ != nullptr ? studioPrepare_->progress().stage : std::string();
+    };
     hooks.now = [] {
         return static_cast<std::int64_t>(
             std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch())
@@ -5242,7 +5272,7 @@ void Application::switchLiveScene(int index) {
         // From one listed project to another: straight in, with the performer's response carried. A performer mid-set is
         // not asked whether to save; anything else goes through the prompt, as every open does (ADR-440).
         carryResponse_ = captureResponse(engine_->params());
-        beginOpen(target);
+        beginOpen(target, false);
         return;
     }
     loadAny(target);
@@ -5349,10 +5379,89 @@ void Application::saveMidiRig(bool force) {
     }
 }
 
-void Application::beginOpen(const std::filesystem::path& path) {
+void Application::beginOpen(const std::filesystem::path& path, bool recheckEdits) {
     pendingOpen_ = path;
     panel_->loading.requested(path.filename().string());
     panel_->setStatus(fmt::format("Opening {}...", path.filename().string()));
+    startPrepare(path, recheckEdits);
+}
+
+// ---- ADR-3072: the background open -------------------------------------------------------------------------------
+
+void Application::startPrepare(const std::filesystem::path& path, bool recheckEdits) {
+    // Another open replaces the one preparing: the last request wins.
+    if (prepare_ != nullptr) {
+        retirePrepare();
+    }
+    openRequestedAt_ = std::chrono::steady_clock::now();
+    if (!backgroundOpenEnabled() || engine_ == nullptr || !isProjectDocument(path)) {
+        return;
+    }
+    prepareGeneration_ = engine_->projectGeneration();
+    prepareRevision_ = engine_->revisions().project;
+    prepareRecheck_ = recheckEdits;
+    prepare_ = std::make_unique<ProjectPrepare>(path);
+}
+
+bool Application::isProjectDocument(const std::filesystem::path& path) {
+    // Only a project replaces the engine's whole state; anything else (audio, a scene, an environment, a recipe) is
+    // added on the main thread as before. By name only: the worker reads the document and prepares nothing for a
+    // .json that is not a project, so this thread never parses a 22 MB file just to decide to start it.
+    std::string name = path.filename().string();
+    std::transform(name.begin(), name.end(), name.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return name.ends_with(".json") && !name.ends_with(".recipe.json");
+}
+
+void Application::serviceStudioOpen() {
+    if (studioPrepare_ == nullptr || !studioPrepare_->finished()) {
+        return;
+    }
+    PreparedProject prepared = studioPrepare_->take();
+    studioPrepare_.reset();
+    // Changed while it prepared: edited, or replaced by someone else. The call then refuses rather than discards.
+    const bool changed = engine_->projectGeneration() != studioPrepareGeneration_ ||
+                         engine_->revisions().project != studioPrepareRevision_;
+    if (!prepared.cancelled) {
+        engine_->adoptPrepared(std::move(prepared));
+    }
+    auto then = std::move(studioOpenThen_);
+    studioOpenThen_ = nullptr;
+    if (then) {
+        then(changed);
+    }
+}
+
+void Application::retirePrepare() {
+    if (prepare_ == nullptr) {
+        return;
+    }
+    prepare_->cancel();
+    retiredPrepares_.push_back(std::move(prepare_));
+}
+
+void Application::reapPrepares(bool wait) {
+    std::erase_if(retiredPrepares_, [wait](const std::unique_ptr<ProjectPrepare>& p) { return wait || p->finished(); });
+}
+
+void Application::commitOpen(const std::filesystem::path& path) {
+    const auto started = std::chrono::steady_clock::now();
+    if (prepare_ != nullptr) {
+        if (prepare_->path() == path && prepare_->finished()) {
+            PreparedProject prepared = prepare_->take();
+            prepare_.reset();
+            if (!prepared.cancelled) {
+                engine_->adoptPrepared(std::move(prepared));
+            }
+        } else {
+            retirePrepare();
+        }
+    }
+    performOpen(path);
+    const auto now = std::chrono::steady_clock::now();
+    log::info("background open: '{}' committed in {:.0f} ms on the main thread, {:.0f} ms after it was asked for",
+              path.filename().string(), std::chrono::duration<double, std::milli>(now - started).count(),
+              std::chrono::duration<double, std::milli>(now - openRequestedAt_).count());
 }
 
 // ---- what counts as closing the project (ADR-440) --------------------------------------------
@@ -5634,15 +5743,65 @@ void Application::serviceOpenSequence(int framesRendered) {
 }
 
 void Application::servicePendingOpen() {
+    reapPrepares(false);
     if (!pendingOpen_.has_value()) {
-        // ADR-3068: a document read for an open that never came (the save prompt was cancelled) is not kept.
-        if (!closeGate_.busy() && jsonFileHeld()) {
-            forgetJsonFile();
+        if (!closeGate_.busy()) {
+            // ADR-3072: a prepare whose open never came (its re-asked save prompt was cancelled) is let go.
+            if (prepare_ != nullptr) {
+                retirePrepare();
+            }
+            // ADR-3068: a document read for an open that never came (the save prompt was cancelled) is not kept.
+            if (jsonFileHeld()) {
+                forgetJsonFile();
+            }
         }
         return;
     }
     const std::filesystem::path path = *pendingOpen_;
+    if (prepare_ != nullptr && prepare_->path() == path) {
+        // ADR-3072: still preparing. This frame runs the open project as any other, with the stage on the pill.
+        if (!prepare_->finished()) {
+            if (panel_ != nullptr) {
+                const PrepareProgress at = prepare_->progress();
+                if (!at.stage.empty()) {
+                    panel_->loading.reported(at.stage, at.index, at.count);
+                }
+            }
+            return;
+        }
+        pendingOpen_.reset();
+        if (!prepare_->project()) {
+            commitOpen(path); // not a project (a scene, an environment): added to the open one, as before
+            return;
+        }
+        // Something else replaced the project while this one prepared (an assistant's project.open, a close):
+        // swapping now would throw that away without the unsaved-changes question. The person asked for the open
+        // before that happened; it is not carried out, and the status line says so.
+        if (engine_->projectGeneration() != prepareGeneration_) {
+            log::info("background open: '{}' not opened: another project was opened while it prepared",
+                      path.filename().string());
+            if (panel_ != nullptr) {
+                panel_->setStatus(fmt::format("{} was not opened: another project was opened while it loaded",
+                                              path.filename().string()));
+            }
+            retirePrepare();
+            return;
+        }
+        // The open project was edited after the unsaved-changes question was answered: ask it again (a project with
+        // nothing unsaved goes straight through).
+        if (prepareRecheck_ && engine_->revisions().project != prepareRevision_) {
+            log::info("background open: the open project changed while '{}' prepared; asking before replacing it",
+                      path.filename().string());
+            requestClose(ui::CloseIntent::OpenProject, [this, path] { commitOpen(path); }, path);
+            return;
+        }
+        commitOpen(path);
+        return;
+    }
     pendingOpen_.reset();
+    if (prepare_ != nullptr) {
+        retirePrepare(); // a prepare for another file than the one now opening
+    }
     performOpen(path);
     // The pill is cleared at the top of the next frame for this load as for every other (ADR-2297), not here: a
     // clear beside one caller is what left every other caller's load stuck on "Finishing (9/9)".
@@ -8088,6 +8247,7 @@ int Application::runLive() {
         // Before anything else in the frame: a request made last frame is honoured now, so the
         // "Opening ..." frame it set up has already been presented. See `loadAny`.
         servicePendingOpen();
+        serviceStudioOpen(); // ADR-3072
         // ADR-2297: no load can be running at the top of a frame (loads own the main thread), so the "Opening" pill
         // survives only while a deferred open is still waiting for its frame. Every open path ends here.
         if (panel_ != nullptr) {

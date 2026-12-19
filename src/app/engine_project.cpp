@@ -3,6 +3,13 @@
 // relinking both directions share. Split from engine.cpp (QA pass 2); the members are declared in engine.hpp.
 
 #include "app/engine.hpp"
+#include "app/project_prepare.hpp"
+#include "analysis/analysis_cache.hpp"
+#include "audio/feeds.hpp"
+#include "audio/stem_source.hpp"
+#include "audio/tempo_metadata.hpp"
+#include "sonic/sonic_runtime.hpp"
+#include "sonic/timbre.hpp"
 #include "api/asset_root.hpp"
 #include "api/open_for_write.hpp"
 #include "api/version.hpp"
@@ -4319,6 +4326,339 @@ Result<std::vector<std::string>> Engine::applyProjectFixes(const std::vector<std
         done.push_back(fix.id);
     }
     return done;
+}
+
+// ---- ADR-3072: a project open prepared on a worker ---------------------------------------------------------------
+
+bool backgroundOpenEnabled() {
+    static const bool enabled = [] {
+        const char* env = std::getenv("AVGEN_BACKGROUND_OPEN");
+        return env == nullptr || std::string_view(env) != "0";
+    }();
+    return enabled;
+}
+
+namespace {
+
+// What the load will ask for, read from the document the way `installProjectDocument` reads it. Every helper here is
+// the load's own (readAssetRef, resolveFrom, clipFromJson, stemFromJson); a reference the load would relink is not
+// chased -- the load relinks it and does that part itself.
+std::optional<std::filesystem::path> preparedAsset(const nlohmann::json& j, const std::filesystem::path& dir) {
+    const auto ref = readAssetRef(j);
+    if (!ref) {
+        return std::nullopt;
+    }
+    std::filesystem::path path = resolveFrom(ref->path, dir);
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) {
+        return std::nullopt;
+    }
+    return path;
+}
+
+// The song and its stems, as `setAudioClips`/`loadAudio`, `installAudio`, `refreshSonicTimbre` and `setStems` analyse
+// them. Fills the analysis cache under the keys the load computes, and keeps the decoded files for
+// `ClipSources::adopt`.
+// What the audio and the scene threads each prepared, said from either thread.
+struct PrepareNotes {
+    std::mutex mutex;
+    std::vector<std::string>& done;
+    void operator()(std::string line) {
+        const std::lock_guard lock(mutex);
+        done.push_back(std::move(line));
+    }
+};
+
+void prepareAudio(const nlohmann::json& doc, const std::filesystem::path& dir, const std::atomic<bool>& cancel,
+                  const std::function<void(int)>& stage, audio::ClipSources& decoded, PrepareNotes& note) {
+    const auto assets = doc.find("assets");
+    if (assets == doc.end() || !assets->is_object()) {
+        return;
+    }
+    std::vector<audio::AudioClip> clips;
+    if (const auto list = assets->find("audioClips"); list != assets->end() && list->is_array()) {
+        for (const auto& item : *list) {
+            if (!item.is_object() || !item.contains("file")) {
+                continue;
+            }
+            audio::AudioClip clip = clipFromJson(item);
+            if (const auto file = preparedAsset(item["file"], dir)) {
+                clip.file = *file;
+                clips.push_back(std::move(clip));
+            } else {
+                return; // the load relinks or reports it; a partial arrangement would be another mix
+            }
+        }
+    } else if (const auto audio = assets->find("audio"); audio != assets->end()) {
+        if (const auto file = preparedAsset(*audio, dir)) {
+            clips.push_back(audio::AudioClip{.file = *file});
+        }
+    }
+    std::optional<audio::AudioFile> mix;
+    if (!clips.empty()) {
+        if (!decoded.sync(clips).empty() || cancel.load()) {
+            return;
+        }
+        auto mixed = audio::mixArrangement(clips, decoded);
+        if (!mixed || mixed->frameCount() == 0) {
+            return;
+        }
+        mix = std::move(*mixed);
+        // `installAudio`'s seeding of the beat grid from the arrangement's embedded tempo.
+        const audio::AudioTempo tempo = audio::arrangementEmbeddedTempo(clips, decoded);
+        analysis::BeatTrackerConfig beatConfig;
+        if (tempo.available) {
+            beatConfig.preferredBpm = static_cast<float>(tempo.bpm);
+            beatConfig.priorWidthOctaves = audio::kSeededPriorWidthOctaves;
+        }
+        analysis::AnalyzerConfig config;
+        config.sampleRate = mix->sampleRate();
+        analysis::CachedTrack analysed =
+            analysis::analyzeTrackCached(*mix, config, beatConfig, analysis::AnalysisCache::shared());
+        note(analysed.hit ? "song (cached)" : "song");
+        if (cancel.load()) {
+            return;
+        }
+        // The timbre, when the project has a `sonic` block (`setSonic`, then `refreshSonicTimbre`).
+        if (const auto block = doc.find("sonic"); block != doc.end() && !block->is_null()) {
+            if (auto setup = sonic::SonicSetup::fromJson(*block, dir); setup && !analysed.track.empty()) {
+                bool hit = false;
+                static_cast<void>(sonic::analyzeTimbreCached(analysed.track, analysed.key, setup->timbreConfig,
+                                                             analysis::AnalysisCache::shared(), &hit));
+                note(hit ? "timbre (cached)" : "timbre");
+            }
+        }
+    }
+    if (cancel.load()) {
+        return;
+    }
+    // The stems, at the rate `setStems` will analyse them at: the mix's (the engine's analyzer rate is the song's).
+    const auto list = assets->find("stems");
+    if (list == assets->end() || !list->is_array() || list->empty() || !mix) {
+        return;
+    }
+    stage(2);
+    audio::Feeds feeds;
+    if (const auto block = doc.find("feeds"); block != doc.end()) {
+        if (auto parsed = audio::Feeds::fromJson(*block)) {
+            feeds = std::move(*parsed);
+        }
+    }
+    std::vector<audio::StemSource> stems;
+    std::vector<std::string> taken;
+    for (const auto& item : *list) {
+        if (!item.is_object() || !item.contains("file")) {
+            continue;
+        }
+        audio::StemSource stem = stemFromJson(item, kQuiet);
+        const auto file = preparedAsset(item["file"], dir);
+        if (!file) {
+            continue;
+        }
+        stem.file = *file;
+        // `setStems`' keys: a key that is not valid or is taken is made from the label.
+        if (stem.label.empty()) {
+            stem.label = stem.key.empty() ? stem.file.stem().string() : stem.key;
+        }
+        if (!audio::validStemKey(stem.key) || std::find(taken.begin(), taken.end(), stem.key) != taken.end()) {
+            stem.key = audio::makeStemKey(stem.label, taken);
+        }
+        taken.push_back(stem.key);
+        stems.push_back(std::move(stem));
+    }
+    std::vector<std::thread> workers;
+    std::atomic<int> analysed{0};
+    std::atomic<int> cached{0};
+    workers.reserve(stems.size());
+    for (const audio::StemSource& stem : stems) {
+        workers.emplace_back([&, stem, rate = mix->sampleRate()] {
+            if (cancel.load()) {
+                return;
+            }
+            analysis::StemAnalysisConfig config;
+            config.analyzer.sampleRate = rate;
+            config.hits = feeds.feedsResponse(stem.key) || feeds.feedsResponse(audio::roleFeedKey(stem.role));
+            config.gainDb = stem.gainDb;
+            audio::StemFileFacts facts;
+            bool hit = false;
+            if (analysis::analyzeStemFileCached(stem.file, config, facts, analysis::AnalysisCache::shared(), &hit)) {
+                analysed.fetch_add(1);
+                cached.fetch_add(hit ? 1 : 0);
+            }
+        });
+    }
+    for (std::thread& w : workers) {
+        w.join();
+    }
+    note(fmt::format("{} stem(s) ({} cached)", analysed.load(), cached.load()));
+}
+
+// The scene, as `loadComposition` and `installComposition` load it: the composition file (its glTF nodes' scenes)
+// and the composition attached once, which loads the procedural nodes' mesh assets and images and fills the
+// procedural and LOD memos. Into a registry of the worker's own, with the base directory the load gives the engine's.
+std::unique_ptr<assets::AssetRegistry> prepareScene(const nlohmann::json& doc, const std::filesystem::path& dir,
+                                                   const std::atomic<bool>& cancel, PrepareNotes& note) {
+    const auto assets = doc.find("assets");
+    if (assets == doc.end() || !assets->is_object()) {
+        return nullptr;
+    }
+    const auto scene = assets->find("scene");
+    if (scene == assets->end() || !scene->is_object() || scene->value("kind", std::string("orb")) != "composition") {
+        return nullptr;
+    }
+    std::unique_ptr<scene::Composition> comp;
+    auto registry = std::make_unique<assets::AssetRegistry>();
+    if (scene->contains("path")) {
+        const auto file = preparedAsset((*scene)["path"], dir);
+        if (!file) {
+            return nullptr;
+        }
+        const auto path = std::filesystem::absolute(*file).lexically_normal();
+        registry->setBaseDirectory(path.parent_path());
+        auto loaded = scene::Composition::loadFile(path, *registry, doc.value("sceneNodes", nlohmann::json()));
+        if (!loaded) {
+            return nullptr;
+        }
+        comp = std::move(*loaded);
+    } else if (scene->contains("inline")) {
+        registry->setBaseDirectory(scene->contains("base") && (*scene)["base"].is_string()
+                                       ? std::filesystem::path((*scene)["base"].get<std::string>())
+                                       : dir);
+        auto built = scene::Composition::fromJson((*scene)["inline"], *registry);
+        if (!built) {
+            return nullptr;
+        }
+        comp = std::move(*built);
+    } else {
+        return nullptr;
+    }
+    if (cancel.load()) {
+        return nullptr;
+    }
+    params::ParameterSet params;
+    params::Modulator modulator;
+    comp->attach(params, modulator);
+    comp.reset(); // before the registry: the composition holds a reference to it
+    note(fmt::format("scene ({} glTF scene(s), {} image(s))", registry->sceneCount(), registry->imageCount()));
+    return registry;
+}
+
+} // namespace
+
+PreparedProject prepareProject(const std::filesystem::path& path, const std::atomic<bool>& cancel,
+                               const std::function<void(const PrepareProgress&)>& progress) {
+    static constexpr std::array<std::string_view, 3> kStages{"Reading the project", "Preparing the scene and the song",
+                                                             "Preparing the stems"};
+    const auto started = std::chrono::steady_clock::now();
+    PreparedProject out;
+    out.path = path;
+    std::mutex stageMutex;
+    int reached = -1;
+    const auto stage = [&](int index) {
+        const std::lock_guard lock(stageMutex);
+        if (index <= reached || !progress) {
+            return;
+        }
+        reached = index;
+        progress(PrepareProgress{.stage = std::string(kStages[static_cast<std::size_t>(index)]),
+                                 .index = index,
+                                 .count = static_cast<int>(kStages.size())});
+    };
+    try {
+        stage(0);
+        // ADR-3068's slot: the document the open already read, shared, never copied into what this returns.
+        nlohmann::json doc;
+        {
+            const auto read = readJsonFile(path);
+            if (!read || read->is_discarded() || !read->is_object() ||
+                read->value("format", std::string()) != params::kProjectFormatName) {
+                return out; // not a project the load would open; it says why itself
+            }
+            doc = *read;
+        }
+        out.project = true;
+        auto migrated = params::migrateProject(doc);
+        if (!migrated) {
+            return out;
+        }
+        const auto dir = std::filesystem::absolute(path).parent_path();
+        PrepareNotes note{.done = out.done};
+        stage(1);
+        // The audio on a thread of its own, beside the scene: they share nothing but the read-only document and
+        // thread-safe caches, and each writes only its own product.
+        std::thread audio([&] {
+            try {
+                prepareAudio(doc, dir, cancel, stage, out.clips, note);
+            } catch (const std::exception& e) {
+                log::info("background open: the audio was not prepared ({})", e.what());
+            }
+        });
+        if (!cancel.load()) {
+            try {
+                out.registry = prepareScene(doc, dir, cancel, note);
+            } catch (const std::exception& e) {
+                log::info("background open: the scene was not prepared ({})", e.what());
+            }
+        }
+        audio.join();
+    } catch (const std::exception& e) {
+        log::info("background open: '{}' was not prepared ({})", path.filename().string(), e.what());
+    }
+    out.cancelled = cancel.load();
+    out.millis = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+    return out;
+}
+
+void Engine::adoptPrepared(PreparedProject&& prepared) {
+    const std::size_t assets = prepared.registry ? registry_.adopt(*prepared.registry) : 0;
+    const std::size_t files = clipSources_.adopt(std::move(prepared.clips));
+    log::info("background open: '{}' prepared on a worker in {:.0f} ms ({}); {} asset(s) and {} audio file(s) adopted",
+              prepared.path.filename().string(), prepared.millis,
+              prepared.done.empty() ? std::string("nothing") : fmt::format("{}", fmt::join(prepared.done, ", ")),
+              assets, files);
+}
+
+ProjectPrepare::ProjectPrepare(std::filesystem::path path) : path_(std::move(path)) {
+    thread_ = std::thread([this] {
+        PreparedProject prepared = prepareProject(path_, cancel_, [this](const PrepareProgress& at) {
+            const std::lock_guard lock(mutex_);
+            progress_ = at;
+        });
+        {
+            const std::lock_guard lock(mutex_);
+            result_ = std::move(prepared);
+        }
+        finished_.store(true, std::memory_order_release);
+    });
+}
+
+ProjectPrepare::~ProjectPrepare() {
+    cancel_.store(true);
+    if (thread_.joinable()) {
+        thread_.join();
+    }
+}
+
+bool ProjectPrepare::project() const {
+    const std::lock_guard lock(mutex_);
+    return finished() && result_.project;
+}
+
+PrepareProgress ProjectPrepare::progress() const {
+    const std::lock_guard lock(mutex_);
+    return progress_;
+}
+
+PreparedProject ProjectPrepare::take() {
+    if (!finished()) {
+        return {};
+    }
+    const std::lock_guard lock(mutex_);
+    if (taken_) {
+        return {};
+    }
+    taken_ = true;
+    return std::move(result_);
 }
 
 } // namespace avgen::app

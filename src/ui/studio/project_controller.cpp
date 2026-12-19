@@ -53,7 +53,25 @@ public:
         if (c.tool == tool::project_open || c.tool == tool::project_create) {
             const std::string path = c.arguments.value("path", std::string{});
             owner_->openingName_ = stemOf(path);
+            // ADR-3072: an open is prepared first; the Opening surface shows meanwhile and Studio keeps drawing.
+            if (c.tool == tool::project_open && owner_->hooks_.prepareOpen) {
+                std::weak_ptr<bool> alive = owner_->alive_;
+                owner_->hooks_.prepareOpen(path, [this, alive, held = c, done = std::move(done)](bool changed) mutable {
+                    if (!alive.lock()) {
+                        return;
+                    }
+                    if (changed && held.arguments.value("ifDirty", std::string{}) == "discard") {
+                        held.arguments["ifDirty"] = "refuse";
+                    }
+                    issue(held, std::move(done));
+                });
+                return;
+            }
         }
+        issue(c, std::move(done));
+    }
+
+    void issue(const ToolCall& c, std::function<void(CallOutcome)> done) {
         std::weak_ptr<bool> alive = owner_->alive_;
         session::CallSpec spec;
         spec.onDone = [alive, done = std::move(done)](const api::CallResult& r) {
@@ -575,6 +593,9 @@ void ProjectController::service() {
 StudioFacts ProjectController::studioFacts() const {
     StudioFacts f;
     f.opening = openingName_;
+    if (openingName_ && hooks_.openingStage) {
+        f.openingStage = hooks_.openingStage(); // ADR-3072: the background open's stage
+    }
     f.lastOpen = lastOpen_;
     f.degradedDismissed = degradedDismissed_;
     f.saving = running_ == "save" || running_ == "saveAs";

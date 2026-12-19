@@ -203,6 +203,17 @@ void AssetRegistry::clear() {
     used_.clear();
 }
 
+std::size_t AssetRegistry::adopt(const AssetRegistry& prepared) {
+    std::size_t taken = 0;
+    for (const auto& [key, scene] : prepared.scenes_) {
+        taken += scenes_.emplace(key, scene).second ? 1 : 0;
+    }
+    for (const auto& [key, image] : prepared.images_) {
+        taken += images_.emplace(key, image).second ? 1 : 0;
+    }
+    return taken;
+}
+
 void AssetRegistry::beginUse() {
     used_.clear();
     tracking_ = true;
