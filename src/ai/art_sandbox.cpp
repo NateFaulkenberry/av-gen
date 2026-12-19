@@ -135,6 +135,9 @@ Result<std::string> artSandboxProfile(const ArtSandbox& sandbox) {
         }
         out += ")\n";
     }
+    out += ";; Signals: only to the run's own processes (the apps it started), never to the person's (ADR-3090).\n";
+    out += "(deny signal)\n";
+    out += "(allow signal (target same-sandbox))\n";
     out += ";; Never, whatever the rules above allow: Claude Code's folder and the Keychains.\n";
     out += "(deny file-read-data file-read-metadata file-write*";
     for (const fs::path& d : denied) {

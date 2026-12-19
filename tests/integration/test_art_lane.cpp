@@ -44,8 +44,12 @@
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <spawn.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <unistd.h>
+
+extern char** environ;
 
 using namespace avgen;
 using nlohmann::json;
@@ -154,6 +158,8 @@ TEST_CASE("The art sandbox profile denies the home folder, then allows only what
     CHECK(p.find((home / "Library" / "Keychains").string(), never) != std::string::npos);
     CHECK(p.find("\"/Library/Keychains\"", never) != std::string::npos);
     CHECK(p.find("com.apple.SecurityServer") > never);
+    // ADR-3090: no signal leaves the run; its own processes stay signalable.
+    CHECK(p.find("(deny signal)\n(allow signal (target same-sandbox))\n") != std::string::npos);
     CHECK(p.find("(allow file-read-data file-write* (subpath \"" + (root / "proj" / "art").string()) != std::string::npos);
 
     SECTION("what it refuses to write") {
@@ -301,6 +307,44 @@ TEST_CASE("Negative, with a canary: a file in ~/.claude that exists is refused e
         CHECK(stepOf(out, "read", (home / "Library" / "Keychains" / "canary.db").string()).at("errno") == "EPERM");
         CHECK(stepOf(out, "read", (home / "secret.txt").string()).at("ok") == true);
     }
+    lane.stop();
+    fs::remove_all(root);
+}
+
+TEST_CASE("Negative: an art script cannot signal a process outside its run; its own children stay killable",
+          "[ai][art][adr3090][security]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    const fs::path home = realHome();
+    REQUIRE_FALSE(home.empty());
+    const fs::path root = freshDir("signal");
+    const fs::path project = root / "proj";
+    fs::create_directories(project);
+    // A process of the person's (same user, outside the sandbox): Studio, their Houdini, their licence server.
+    pid_t outside = -1;
+    char sleepPath[] = "/bin/sleep";
+    char seconds[] = "60";
+    char* argv[] = {sleepPath, seconds, nullptr};
+    REQUIRE(::posix_spawn(&outside, sleepPath, nullptr, nullptr, argv, environ) == 0);
+    ai::ArtLane lane;
+    lane.configure(fakeConfig(home, root));
+    lane.setProject(project);
+    REQUIRE(lane.status().available);
+    const std::string script = "signal " + std::to_string(outside) + "\nselfsignal\n";
+    const api::CallResult r = lane.call("blender.run", json{{"code", script}}, [] { return false; });
+    INFO(r.toWire().dump());
+    REQUIRE(r.success);
+    const json out = r.result.at("output");
+    const json reach = stepOf(out, "signal", std::to_string(outside));
+    REQUIRE(reach.is_object());
+    CHECK(reach.at("ok") == false);
+    CHECK(reach.value("errno", "") == "EPERM");
+    CHECK(::kill(outside, 0) == 0); // untouched
+    CHECK(stepOf(out, "selfsignal", "child").at("ok") == true);
+    ::kill(outside, SIGKILL);
+    int status = 0;
+    ::waitpid(outside, &status, 0);
     lane.stop();
     fs::remove_all(root);
 }

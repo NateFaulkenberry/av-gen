@@ -10,6 +10,8 @@
 //   exec <path>            spawn a program                          sleep <ms>
 //   blender <ms> <file>    start a child process (as blender-mcp starts Blender), write "<server pid> <child pid>"
 //                          to <file>, and wait for the child, which sleeps <ms>
+//   signal <pid>           a null signal (kill 0) to a process outside the run
+//   selfsignal             fork a child and kill it: the run's own processes stay signalable
 //   fail <message>         answer as a failed tool call (isError)
 //   glb <path> <r g b> [<er eg eb>]   write a valid GLB: one tall box (an obelisk), that base colour and emission
 //   png <path> <r g b>     write a valid 96x160 PNG: a vertical gradient from that colour (0..255) to a darker one
@@ -358,6 +360,24 @@ json runScript(const std::string& script, bool& failed, std::string& failure) {
             // sandbox-exec's exec deny surfaces as the child's exec failing: spawn reports it, or the child exits 127.
             const bool ok = rc == 0 && WIFEXITED(status) && WEXITSTATUS(status) != 127;
             steps.push_back(step(op, arg, ok, rc != 0 ? rc : EPERM));
+        } else if (op == "signal") {
+            // A null signal to a process outside the run: the sandbox decides whether it may reach it at all.
+            const bool ok = ::kill(static_cast<pid_t>(std::atoi(arg.c_str())), 0) == 0;
+            steps.push_back(step(op, arg, ok, errno));
+        } else if (op == "selfsignal") {
+            // The run's own child (as Blender is blender-mcp's): it must stay killable from inside the sandbox.
+            const pid_t child = ::fork();
+            if (child == 0) {
+                std::this_thread::sleep_for(std::chrono::seconds(30));
+                ::_exit(0);
+            }
+            const bool ok = child > 0 && ::kill(child, SIGKILL) == 0;
+            const int err = errno;
+            int status = 0;
+            if (child > 0) {
+                ::waitpid(child, &status, 0);
+            }
+            steps.push_back(step(op, "child", ok, err));
         } else if (op == "sleep") {
             std::this_thread::sleep_for(std::chrono::milliseconds(std::atoi(arg.c_str())));
             steps.push_back(step(op, arg, true, 0));
