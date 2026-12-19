@@ -1835,6 +1835,9 @@ private:
     std::unique_ptr<scene::SceneController> controller_;
     std::filesystem::path environmentPath_;
     std::filesystem::path compositionPath_;
+    // Save As / localize: scene-document `asset` strings (as written, resolved against the old scene folder) -> the
+    // project-relative path of the copy made in assets/models. Applied once, by the next saveComposition.
+    std::map<std::string, std::string> sceneAssetRewrites_;
     std::filesystem::path projectPath_;
     // ADR-440. `projectBaseline_` is the document a save would have written at the moment this
     // project last agreed with the disk; `projectBaselineValid_` is false only before the first
