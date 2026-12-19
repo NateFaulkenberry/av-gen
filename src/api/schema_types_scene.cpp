@@ -452,7 +452,11 @@ json nodeDef() {
                          {"ratios", arrayOf(number())}}},
                        {"description", "ADR-351; an unknown key is refused."}}},
                  {"animation", untyped("ADR-086: a skinned character's opening state.")},
-                 {"waterMaterials", untyped("ADR-2020: glTF material name -> water.")}};
+                 {"waterMaterials", untyped("ADR-2020: glTF material name -> water.")},
+                 {"materialTextures",
+                  untyped("glTF material name -> {baseColor, normal, orm, occlusion, roughness, metallic, emissive: "
+                          "{asset: <image in the project>}, uvScale: n or [u, v], normalConvention: opengl|directx}. "
+                          "Written by material.set_textures.")}};
     json group = {{"kind", constant("group")}};
     json procedural = {{"kind", constant("procedural")}};
     json typedKinds = json::array({

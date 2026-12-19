@@ -13,6 +13,7 @@
 #include "core/phase_profiler.hpp"
 #include "core/phase2_probe.hpp" // diagnostic: the sightline counters (QA pass W1)
 #include "assets/asset_library.hpp"
+#include "assets/image.hpp"
 #include "assets/mesh_lod.hpp"
 #include "entity/gait.hpp"
 #include "entity/obstacles.hpp"
@@ -46,6 +47,7 @@
 #include <numbers>
 #include <fstream>
 #include <limits>
+#include <mutex>
 #include <map>
 #include <string_view>
 #include <unordered_map>
@@ -628,6 +630,260 @@ std::string prefixed(const std::string& prefix, const std::string& name) {
     }
     return prefix + name;
 }
+
+// ---- a gltf node's materialTextures -------------------------------------------------------------
+
+constexpr const char* kMaterialTextureSlots[] = {"baseColor", "normal", "orm", "occlusion", "roughness", "metallic", "emissive"};
+
+std::string* materialTextureSlot(CompositionNode::MaterialTextures& m, std::string_view slot) {
+    if (slot == "baseColor") return &m.baseColor;
+    if (slot == "normal") return &m.normal;
+    if (slot == "orm") return &m.orm;
+    if (slot == "occlusion") return &m.occlusion;
+    if (slot == "roughness") return &m.roughness;
+    if (slot == "metallic") return &m.metallic;
+    if (slot == "emissive") return &m.emissive;
+    return nullptr;
+}
+
+json materialTexturesToJson(const std::vector<CompositionNode::MaterialTextures>& sets) {
+    json out = json::object();
+    for (const CompositionNode::MaterialTextures& set : sets) {
+        CompositionNode::MaterialTextures copy = set;
+        json one = json::object();
+        for (const char* slot : kMaterialTextureSlots) {
+            if (const std::string* path = materialTextureSlot(copy, slot); path != nullptr && !path->empty()) {
+                one[slot] = json{{"asset", *path}};
+            }
+        }
+        if (set.uvScale != glm::vec2(1.0f)) {
+            one["uvScale"] = json::array({set.uvScale.x, set.uvScale.y});
+        }
+        if (set.normalDirectX) {
+            one["normalConvention"] = "directx";
+        }
+        out[set.material] = std::move(one);
+    }
+    return out;
+}
+
+Result<std::vector<CompositionNode::MaterialTextures>> materialTexturesFromJson(const json& j, const std::string& node) {
+    if (!j.is_object()) {
+        return fail("node '{}': 'materialTextures' must be an object of glTF material name -> maps", node);
+    }
+    std::vector<CompositionNode::MaterialTextures> out;
+    for (const auto& [material, mj] : j.items()) {
+        const std::string where = fmt::format("node '{}': materialTextures '{}'", node, material);
+        if (!mj.is_object()) {
+            return fail("{}: must be an object of map slot -> {{\"asset\": file}}", where);
+        }
+        CompositionNode::MaterialTextures m;
+        m.material = material;
+        for (const auto& [key, value] : mj.items()) {
+            if (key == "uvScale") {
+                glm::vec2 scale{1.0f};
+                if (value.is_number()) {
+                    scale = glm::vec2(value.get<float>());
+                } else if (value.is_array() && value.size() == 2 && value[0].is_number() && value[1].is_number()) {
+                    scale = glm::vec2(value[0].get<float>(), value[1].get<float>());
+                } else {
+                    return fail("{}: 'uvScale' must be a number or [u, v]", where);
+                }
+                if (!(scale.x > 0.0f && scale.y > 0.0f && scale.x <= 1024.0f && scale.y <= 1024.0f)) {
+                    return fail("{}: 'uvScale' must be above 0 and at most 1024", where);
+                }
+                m.uvScale = scale;
+            } else if (key == "normalConvention") {
+                const std::string c = value.is_string() ? value.get<std::string>() : std::string{};
+                if (c != "opengl" && c != "directx") {
+                    return fail("{}: 'normalConvention' must be \"opengl\" or \"directx\"", where);
+                }
+                m.normalDirectX = c == "directx";
+            } else if (std::string* slot = materialTextureSlot(m, key); slot != nullptr) {
+                if (!value.is_object() || !value.contains("asset") || !value["asset"].is_string() ||
+                    value["asset"].get<std::string>().empty()) {
+                    return fail("{}: '{}' must be {{\"asset\": \"<image file>\"}}", where, key);
+                }
+                *slot = value["asset"].get<std::string>();
+            } else {
+                return fail("{}: unknown key '{}'; the keys are baseColor, normal, orm, occlusion, roughness, metallic, "
+                            "emissive, uvScale, normalConvention",
+                            where, key);
+            }
+        }
+        if (!m.orm.empty() && (!m.occlusion.empty() || !m.roughness.empty() || !m.metallic.empty())) {
+            return fail("{}: 'orm' is the packed map; it cannot be combined with occlusion, roughness or metallic", where);
+        }
+        out.push_back(std::move(m));
+    }
+    return out;
+}
+
+// One decode per (file, modification time, size, colour space) for the life of the process: a re-baked map is read again,
+// an unchanged one is not, and the registry's own cache (which never notices a changed file) is not asked.
+std::shared_ptr<const TextureData> decodeMapImage(const std::filesystem::path& file, bool srgb, std::string& error) {
+    static std::mutex mutex;
+    static std::map<std::string, std::shared_ptr<const TextureData>> cache;
+    std::error_code ec;
+    const auto stamp = std::filesystem::last_write_time(file, ec).time_since_epoch().count();
+    const auto size = std::filesystem::file_size(file, ec);
+    const std::string key = fmt::format("{}|{}|{}|{}", file.string(), stamp, size, srgb ? "srgb" : "linear");
+    {
+        std::lock_guard lock(mutex);
+        if (const auto it = cache.find(key); it != cache.end()) {
+            return it->second;
+        }
+    }
+    auto image = assets::loadImage(file, srgb);
+    if (!image) {
+        error = image.error().message;
+        return nullptr;
+    }
+    if (image->isHdr()) {
+        error = "a high dynamic range image cannot be a material map; use an 8-bit PNG, JPEG or TGA";
+        return nullptr;
+    }
+    auto shared = std::make_shared<const TextureData>(std::move(*image));
+    std::lock_guard lock(mutex);
+    if (cache.size() >= 48) {
+        cache.clear();
+    }
+    cache[key] = shared;
+    return shared;
+}
+
+// Applies one material's maps to an entity that carries that material. Returns false (with `problems` appended) for a map
+// that did not load, which is then left as the asset had it.
+void applyMaterialTextures(const assets::AssetRegistry& registry, const CompositionNode::MaterialTextures& mt,
+                           const std::string& nodeName, Scene& scene, TextureSharing& sharing, Entity& e,
+                           std::map<std::pair<MeshId, std::uint64_t>, MeshId>& tiledMeshes,
+                           std::vector<std::string>& problems) {
+    const auto problem = [&](std::string message) {
+        message = fmt::format("gltf node '{}': material '{}': {}", nodeName, mt.material, message);
+        if (std::ranges::find(problems, message) == problems.end()) {
+            log::warn("{}", message);
+            problems.push_back(std::move(message));
+        }
+    };
+    const auto load = [&](const std::string& written, bool srgb) -> std::shared_ptr<const TextureData> {
+        const std::filesystem::path file = registry.resolve(written);
+        std::string error;
+        auto tex = decodeMapImage(file, srgb, error);
+        if (!tex) {
+            problem(fmt::format("map '{}' did not load: {}", written, error));
+        }
+        return tex;
+    };
+    const auto place = [&](const TextureData& tex, const std::string& source) {
+        TextureData copy = tex;
+        copy.source = source;
+        return TextureRef{sharing.add(scene.textures, {copy}).front(), 0, WrapMode::Repeat, WrapMode::Repeat, true};
+    };
+    const auto fromFile = [&](const std::string& written, bool srgb, bool flipGreen) -> std::optional<TextureRef> {
+        auto tex = load(written, srgb);
+        if (!tex) {
+            return std::nullopt;
+        }
+        const std::string source = registry.resolve(written).string() + (flipGreen ? "|flipg" : "");
+        if (!flipGreen) {
+            return place(*tex, source);
+        }
+        TextureData flipped = *tex;
+        for (std::size_t i = 1; i < flipped.data.size(); i += 4) {
+            flipped.data[i] = static_cast<std::uint8_t>(255 - flipped.data[i]);
+        }
+        return place(flipped, source);
+    };
+    Material& m = e.material;
+    if (!mt.baseColor.empty()) {
+        if (auto ref = fromFile(mt.baseColor, true, false)) {
+            m.baseColorTexture = *ref;
+            m.baseColor = glm::vec3(1.0f); // the image is the colour, not a tint on the asset's factor
+        }
+    }
+    if (!mt.normal.empty()) {
+        if (auto ref = fromFile(mt.normal, false, mt.normalDirectX)) {
+            m.normalTexture = *ref;
+            m.normalScale = 1.0f;
+        }
+    }
+    if (!mt.emissive.empty()) {
+        if (auto ref = fromFile(mt.emissive, true, false)) {
+            m.emissiveTexture = *ref;
+            m.emissiveColor = glm::vec3(1.0f);
+            if (m.emissiveIntensity <= 0.0f) {
+                m.emissiveIntensity = 1.0f;
+            }
+        }
+    }
+    std::optional<TextureRef> packed;
+    if (!mt.orm.empty()) {
+        packed = fromFile(mt.orm, false, false);
+    } else if (!mt.occlusion.empty() || !mt.roughness.empty() || !mt.metallic.empty()) {
+        // Separate single-channel maps, packed into one: R occlusion, G roughness, B metallic. A missing one is full
+        // occlusion-free, fully rough, non-metal -- the values the factors would have given.
+        const std::string* names[3] = {&mt.occlusion, &mt.roughness, &mt.metallic};
+        std::shared_ptr<const TextureData> channel[3];
+        bool ok = true;
+        std::uint32_t width = 0, height = 0;
+        for (int c = 0; c < 3; ++c) {
+            if (names[c]->empty()) {
+                continue;
+            }
+            channel[c] = load(*names[c], false);
+            if (!channel[c]) {
+                ok = false;
+                continue;
+            }
+            if (width == 0) {
+                width = channel[c]->width;
+                height = channel[c]->height;
+            } else if (channel[c]->width != width || channel[c]->height != height) {
+                problem("the occlusion, roughness and metallic maps must be the same size to be packed");
+                ok = false;
+            }
+        }
+        if (ok && width > 0) {
+            TextureData out;
+            out.name = "orm";
+            out.width = width;
+            out.height = height;
+            out.format = TextureFormat::Rgba8Unorm;
+            out.data.assign(static_cast<std::size_t>(width) * height * 4, 255);
+            for (std::size_t px = 0; px < static_cast<std::size_t>(width) * height; ++px) {
+                out.data[px * 4 + 0] = channel[0] ? channel[0]->data[px * 4] : 255;
+                out.data[px * 4 + 1] = channel[1] ? channel[1]->data[px * 4] : 255;
+                out.data[px * 4 + 2] = channel[2] ? channel[2]->data[px * 4] : 0;
+            }
+            packed = place(out, fmt::format("orm|{}|{}|{}", registry.resolve(mt.occlusion).string(),
+                                            registry.resolve(mt.roughness).string(), registry.resolve(mt.metallic).string()));
+        }
+    }
+    if (packed) {
+        m.metallicRoughnessTexture = *packed;
+        m.occlusionTexture = *packed;
+        m.roughness = 1.0f; // the maps are the whole value
+        m.metallic = 1.0f;
+        m.occlusionStrength = 1.0f;
+    }
+    if (mt.uvScale != glm::vec2(1.0f) && e.mesh < scene.meshes.size()) {
+        std::uint64_t bits = 0;
+        std::memcpy(&bits, &mt.uvScale, sizeof bits);
+        const auto key = std::make_pair(e.mesh, bits);
+        auto it = tiledMeshes.find(key);
+        if (it == tiledMeshes.end()) {
+            MeshData tiled = scene.meshes[e.mesh];
+            for (Vertex& v : tiled.vertices) {
+                v.uv *= mt.uvScale;
+            }
+            const auto id = static_cast<MeshId>(scene.meshes.size());
+            scene.meshes.push_back(std::move(tiled));
+            it = tiledMeshes.emplace(key, id).first;
+        }
+        e.mesh = it->second;
+    }
+}
+
 void prefixFieldReferences(ProceduralGeometry& pg, const std::string& prefix) {
     for (auto& e : pg.effectors) {
         e.field = prefixed(prefix, e.field);
@@ -1714,6 +1970,42 @@ Result<void> Composition::setAuthoredLights(std::vector<AuthoredLight> lights) {
     authoredLightsRest_ = authoredLights_;
     if (attached) {
         registerAuthoredLightParameters(*params_);
+    }
+    dirty_ = true;
+    return {};
+}
+
+nlohmann::json Composition::materialTexturesJson() const {
+    json out = json::object();
+    for (const auto& node : nodes_) {
+        if (node && !node->materialTextures.empty()) {
+            out[node->name] = materialTexturesToJson(node->materialTextures);
+        }
+    }
+    return out;
+}
+
+Result<void> Composition::setMaterialTexturesJson(const nlohmann::json& all) {
+    if (!all.is_object()) {
+        return fail("materialTextures: expected an object of node name -> maps");
+    }
+    std::map<std::string, std::vector<CompositionNode::MaterialTextures>> parsed;
+    for (const auto& [name, block] : all.items()) {
+        if (findNode(name) == nullptr) {
+            return fail("materialTextures: no node named '{}'", name);
+        }
+        auto read = materialTexturesFromJson(block, name);
+        if (!read) {
+            return std::unexpected(read.error());
+        }
+        parsed[name] = std::move(*read);
+    }
+    for (auto& node : nodes_) {
+        if (!node) {
+            continue;
+        }
+        const auto it = parsed.find(node->name);
+        node->materialTextures = it == parsed.end() ? std::vector<CompositionNode::MaterialTextures>{} : it->second;
     }
     dirty_ = true;
     return {};
@@ -4594,6 +4886,7 @@ CompositionNode cloneNodeSpec(const CompositionNode& node) {
     copy.program = node.program;         // ADR-1572
     copy.waterMaterials = node.waterMaterials;         // ADR-2020
     copy.waterMaterialsJson = node.waterMaterialsJson;
+    copy.materialTextures = node.materialTextures;
     // The live transform, not the one the node was born with: duplicating something you have just
     // moved has to duplicate it where it is now. The parameter is the value the flattened scene
     // uses, so it is the one that is true.
@@ -4951,6 +5244,29 @@ Result<CompositionNode*> Composition::addNode(CompositionNode node) {
         // the names that would have matched -- in the log and, through waterMaterialProblems(), in the project's
         // warnings. A misspelt lake otherwise renders exactly as if the key were absent.
         node.waterMaterialProblems.clear();
+        // A `materialTextures` name that matches nothing in the asset is said the same way.
+        node.materialTextureProblems.clear();
+        if (!node.materialTextures.empty()) {
+            std::vector<std::string> names;
+            for (const Entity& e : node.sceneAsset->scene.entities) {
+                if (!e.materialName.empty() && std::ranges::find(names, e.materialName) == names.end()) {
+                    names.push_back(e.materialName);
+                }
+            }
+            std::string list;
+            for (const std::string& name : names) {
+                list += (list.empty() ? "" : ", ") + name;
+            }
+            for (const CompositionNode::MaterialTextures& m : node.materialTextures) {
+                if (std::ranges::find(names, m.material) == names.end()) {
+                    std::string message =
+                        fmt::format("gltf node '{}': materialTextures '{}' matches no material; available: {}", node.name,
+                                    m.material, list.empty() ? "none (the asset names no materials)" : list);
+                    log::warn("{}", message);
+                    node.materialTextureProblems.push_back(std::move(message));
+                }
+            }
+        }
         node.waterMaterialsLogged = false;
         if (!node.waterMaterials.empty()) {
             std::vector<std::string> available;
@@ -5098,6 +5414,7 @@ std::vector<std::string> Composition::waterMaterialProblems() const {
     std::vector<std::string> out;
     for (const auto& node : nodes_) {
         out.insert(out.end(), node->waterMaterialProblems.begin(), node->waterMaterialProblems.end());
+        out.insert(out.end(), node->materialTextureProblems.begin(), node->materialTextureProblems.end());
     }
     return out;
 }
@@ -7534,6 +7851,7 @@ void Composition::rebuild() {
                 float yHi = std::numeric_limits<float>::lowest();
             };
             std::vector<WaterTally> waterTally(node.waterMaterials.size());
+            std::map<std::pair<MeshId, std::uint64_t>, MeshId> tiledMeshes; // a tiled material's UV-scaled copies
             for (const Entity& src : asset.scene.entities) {
                 Entity e = src;
                 offsetEntityIds(e, meshOffset, 0);
@@ -7544,6 +7862,16 @@ void Composition::rebuild() {
                 e.name = node.name + "/" + src.name;
                 e.transform = compose(nodeT, src.transform);
                 e.visible = visible && src.visible;
+                bool mapsApplied = false;
+                if (!node.materialTextures.empty() && !src.materialName.empty()) {
+                    const auto mt = std::ranges::find_if(node.materialTextures,
+                                                         [&](const CompositionNode::MaterialTextures& m) { return m.material == src.materialName; });
+                    if (mt != node.materialTextures.end()) {
+                        mapsApplied = true;
+                        applyMaterialTextures(registry_, *mt, node.name, scene_, textureSharing, e, tiledMeshes,
+                                              node.materialTextureProblems);
+                    }
+                }
                 if (!node.program.empty()) {
                     // ADR-1572: from the flatten on, not only the first per-frame application, so a question asked
                     // of the scene before the first frame (route liveness: which programs a surface names) sees it
@@ -7593,7 +7921,9 @@ void Composition::rebuild() {
                 }
                 scene_.entities.push_back(std::move(e));
                 range.restTransforms.push_back(src.transform);
-                range.restRoughness.push_back(src.material.roughness);
+                // A material whose maps were replaced rests at the roughness they left (1 under an ORM map), so the
+                // node's per-frame roughness scale multiplies that and not the factor the maps replaced.
+                range.restRoughness.push_back(mapsApplied ? scene_.entities.back().material.roughness : src.material.roughness);
             }
             for (std::size_t w = 0; w < node.waterMaterials.size(); ++w) {
                 const CompositionNode::WaterMaterial& wm = node.waterMaterials[w];
@@ -12799,6 +13129,9 @@ nlohmann::json Composition::toJson() const {
         if (!node.waterMaterialsJson.is_null()) {
             n["waterMaterials"] = node.waterMaterialsJson; // ADR-2020: as authored, written only when authored
         }
+        if (!node.materialTextures.empty()) {
+            n["materialTextures"] = materialTexturesToJson(node.materialTextures); // written only when set
+        }
         // Only when locked: an additive key that no existing scene carries, so a file written by
         // this build and read by an older one loses a working preference and nothing else, and a
         // file that was never locked round-trips byte for byte.
@@ -15036,6 +15369,16 @@ Result<std::unique_ptr<Composition>> Composition::fromJsonImpl(const nlohmann::j
                                 node.name, enabled, kMaxWaterSurfaces);
                 }
                 node.waterMaterialsJson = *it;
+            }
+            if (const auto it = item.find("materialTextures"); it != item.end()) {
+                if (node.kind != NodeKind::Gltf) {
+                    return fail("node '{}': 'materialTextures' applies to gltf nodes only", node.name);
+                }
+                auto read = materialTexturesFromJson(*it, node.name);
+                if (!read) {
+                    return std::unexpected(read.error());
+                }
+                node.materialTextures = std::move(*read);
             }
             node.locked = *locked;
             node.emissiveBoost = *emissive;

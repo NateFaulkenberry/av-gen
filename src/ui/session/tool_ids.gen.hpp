@@ -160,9 +160,10 @@ inline constexpr ToolId document_validate{.name = "document.validate", .domain =
 inline constexpr ToolId document_patch{.name = "document.patch", .domain = "document", .execClass = ExecClass::Structural, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 2, .liveShow = LiveTier::Never, .liveShowWhy = "a structural edit rebuilds the scene, which stalls the live frame"};
 inline constexpr ToolId project_validate{.name = "project.validate", .domain = "project", .execClass = ExecClass::Job, .readOnly = true, .expensive = true, .hasOutputSchema = true, .since = 2, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
 inline constexpr ToolId project_validate_start{.name = "project.validate_start", .domain = "project", .execClass = ExecClass::Job, .readOnly = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 2, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
+inline constexpr ToolId material_set_textures{.name = "material.set_textures", .domain = "material", .execClass = ExecClass::Structural, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "rebuilds the scene to load the new maps, which stalls the live frame"};
 
 // Every tool, in catalogue order.
-inline constexpr std::array<ToolId, 148> kAll{
+inline constexpr std::array<ToolId, 149> kAll{
     capability_list,
     capability_list_tools,
     project_get_state,
@@ -310,6 +311,7 @@ inline constexpr std::array<ToolId, 148> kAll{
     document_validate,
     document_patch,
     project_validate,
-    project_validate_start};
+    project_validate_start,
+    material_set_textures};
 
 } // namespace avgen::ui::session::tool

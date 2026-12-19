@@ -333,6 +333,25 @@ struct CompositionNode {
     nlohmann::json waterMaterialsJson;
     std::vector<std::string> waterMaterialProblems;
     bool waterMaterialsLogged = false; // the per-material info line, once per node per asset load
+    // A gltf node's materials re-pointed at texture files in the project (`"materialTextures": {"Rock": {"baseColor":
+    // {"asset": "art/materials/rock/rock_baseColor.png"}, "orm": {...}, "normal": {...}, "emissive": {...}, "uvScale":
+    // [2, 2]}}`, keyed by the glTF material's name). Every entity whose material name matches draws with these maps in
+    // place of the asset's own, so a Designer or Painter material reaches a model already in the scene without a
+    // re-export. A map set REPLACES its slot: the slot's factor is reset so the image is the whole value. Written only
+    // when set; each file is named by an `asset` string, which is what a Save As copies into the project.
+    struct MaterialTextures {
+        std::string material;
+        std::string baseColor, normal, orm, occlusion, roughness, metallic, emissive; // as written ("" = the asset's own)
+        glm::vec2 uvScale{1.0f, 1.0f};  // tiles per UV unit, for a tileable material on a UV'd mesh
+        bool normalDirectX = false;     // the normal map's green points down: flipped on load (glTF is OpenGL, Y+)
+        [[nodiscard]] bool empty() const {
+            return baseColor.empty() && normal.empty() && orm.empty() && occlusion.empty() && roughness.empty() &&
+                   metallic.empty() && emissive.empty();
+        }
+    };
+    std::vector<MaterialTextures> materialTextures;
+    // The texture files `materialTextures` names that did not load at the last flatten (one message each).
+    std::vector<std::string> materialTextureProblems;
     // Locked out of the pointer, the way a locked layer is in an image editor. It still renders and
     // still belongs to the scene -- it simply stops answering clicks and box selections, so the
     // ground plane a world is built on stops being what you select every time you aim at something
@@ -1261,6 +1280,11 @@ public:
     // `setEffects` does: a name is half of an identity, and a light nobody can name is a light
     // nobody can find in a frame that has thirty of them.
     Result<void> setAuthoredLights(std::vector<AuthoredLight> lights);
+    // Every gltf node's `materialTextures` as one object (node name -> the key's value), only for nodes that have any:
+    // what an undo records and puts back. Setting it replaces every node's and rebuilds the scene on the next frame;
+    // a node name that is not in the scene, or a block the loader refuses, is an error and changes nothing.
+    [[nodiscard]] nlohmann::json materialTexturesJson() const;
+    Result<void> setMaterialTexturesJson(const nlohmann::json& all);
 
     // Bumped by every accepted `setHeroes`. A counter rather than a comparison of the lists,
     // because what reads it is asking "is the shot I cut still the shot these heroes describe" --

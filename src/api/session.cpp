@@ -251,6 +251,7 @@ void registerAllTools(ai::ToolRegistry& registry) {
     registerCrowdTools(registry);
     registerTimelineTools(registry);
     registerDocumentTools(registry);
+    registerMaterialTools(registry);
 }
 
 // ---- life cycle --------------------------------------------------------------------------------------

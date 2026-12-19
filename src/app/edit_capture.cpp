@@ -131,9 +131,11 @@ void EditCapture::begin(Engine& engine) {
     if (const scene::Composition* comp = engine.composition(); comp != nullptr) {
         lights_ = comp->authoredLights();
         lightsRestJson_ = comp->authoredLightsRestJson();
+        materialTextures_ = comp->materialTexturesJson();
     } else {
         lights_.clear();
         lightsRestJson_ = nlohmann::json();
+        materialTextures_ = nlohmann::json::object();
     }
     unrecoverable_.clear();
     open_ = true;
@@ -229,6 +231,14 @@ ui::EditCommand EditCapture::finish(Engine& engine, std::string label) {
         change->before = std::move(lights_);
         change->after = comp->authoredLights();
         command.lights = std::move(change);
+    }
+
+    // ---- the model nodes' material textures -------------------------------------------------------
+    if (const scene::Composition* comp = engine.composition(); comp != nullptr && comp->materialTexturesJson() != materialTextures_) {
+        auto change = std::make_unique<ui::MaterialTexturesChange>();
+        change->before = std::move(materialTextures_);
+        change->after = comp->materialTexturesJson();
+        command.materialTextures = std::move(change);
     }
 
     // ---- the author's automation --------------------------------------------------------------

@@ -4114,6 +4114,13 @@ Result<Engine::LocalizeReport> Engine::localizeReferences(const std::vector<std:
             std::transform(e.begin(), e.end(), e.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
             return e == ".gltf";
         }();
+        if (s.kind == "scene") { // a material map named by a node's materialTextures: the project's own textures folder
+            std::string e = s.file.extension().string();
+            std::transform(e.begin(), e.end(), e.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (e == ".png" || e == ".jpg" || e == ".jpeg" || e == ".tga") {
+                where = std::filesystem::path("assets") / "textures";
+            }
+        }
         if (isGltfSource) {
             where /= s.file.stem(); // ADR-2396: a .gltf is imported into its own folder, so its sidecars keep their URI paths
         }
