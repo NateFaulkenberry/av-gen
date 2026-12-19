@@ -1,5 +1,6 @@
 #include "core/hash.hpp"
 
+#include <array>
 #include <bit>
 #include <cstring>
 #include <fstream>
@@ -181,6 +182,106 @@ Result<std::string> sha256File(const std::filesystem::path& path) {
         return fail("read error while hashing '{}'", path.string());
     }
     return h.finishHex();
+}
+
+namespace {
+constexpr std::uint64_t kLaneA = 0x9E3779B97F4A7C15ull;
+constexpr std::uint64_t kLaneB = 0xC2B2AE3D27D4EB4Full;
+constexpr std::uint64_t kMixA = 0xBF58476D1CE4E5B9ull;
+constexpr std::uint64_t kMixB = 0x94D049BB133111EBull;
+
+std::uint64_t avalanche(std::uint64_t x) {
+    x ^= x >> 30;
+    x *= kMixA;
+    x ^= x >> 27;
+    x *= kMixB;
+    x ^= x >> 31;
+    return x;
+}
+
+// The running state of a Hash128, so a file can be hashed in chunks with the result of hashing it whole.
+struct FastHasher {
+    std::uint64_t a;
+    std::uint64_t b;
+    std::uint64_t length = 0;
+    std::array<std::uint8_t, 8> tail{};
+    std::size_t tailSize = 0;
+
+    explicit FastHasher(std::uint64_t seed) : a(seed ^ kLaneA), b(std::rotl(seed, 32) ^ kLaneB) {}
+
+    void word(std::uint64_t w) {
+        a = std::rotl((a ^ w) * kMixA, 29) + b;
+        b = std::rotl((b + w) * kMixB, 31) ^ a;
+    }
+    void update(std::span<const std::uint8_t> bytes) {
+        length += bytes.size();
+        std::size_t i = 0;
+        if (tailSize > 0) {
+            while (tailSize < 8 && i < bytes.size()) {
+                tail[tailSize++] = bytes[i++];
+            }
+            if (tailSize < 8) {
+                return;
+            }
+            std::uint64_t w = 0;
+            std::memcpy(&w, tail.data(), 8);
+            word(w);
+            tailSize = 0;
+        }
+        for (; i + 8 <= bytes.size(); i += 8) {
+            std::uint64_t w = 0;
+            std::memcpy(&w, bytes.data() + i, 8);
+            word(w);
+        }
+        for (; i < bytes.size(); ++i) {
+            tail[tailSize++] = bytes[i];
+        }
+    }
+    Hash128 finish() {
+        std::uint64_t w = 0;
+        std::memcpy(&w, tail.data(), tailSize);
+        word(w ^ (static_cast<std::uint64_t>(tailSize) << 56));
+        word(length);
+        return Hash128{avalanche(a ^ std::rotl(b, 17)), avalanche(b + std::rotl(a, 41))};
+    }
+};
+} // namespace
+
+std::string Hash128::hex() const {
+    static constexpr char kDigits[] = "0123456789abcdef";
+    std::string out(32, '0');
+    for (int i = 0; i < 16; ++i) {
+        out[static_cast<std::size_t>(15 - i)] = kDigits[(hi >> (4 * i)) & 0xF];
+        out[static_cast<std::size_t>(31 - i)] = kDigits[(lo >> (4 * i)) & 0xF];
+    }
+    return out;
+}
+
+Hash128 fastHash128(std::span<const std::uint8_t> bytes, std::uint64_t seed) {
+    FastHasher h(seed);
+    h.update(bytes);
+    return h.finish();
+}
+
+Result<Hash128> fastHash128File(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        return fail("cannot open '{}' for hashing", path.string());
+    }
+    constexpr std::size_t kChunk = 1u << 20;
+    std::vector<std::uint8_t> chunk(kChunk);
+    FastHasher h(0);
+    while (in) {
+        in.read(reinterpret_cast<char*>(chunk.data()), static_cast<std::streamsize>(chunk.size()));
+        const auto got = static_cast<std::size_t>(in.gcount());
+        if (got > 0) {
+            h.update(std::span<const std::uint8_t>(chunk.data(), got));
+        }
+    }
+    if (in.bad()) {
+        return fail("read error while hashing '{}'", path.string());
+    }
+    return h.finish();
 }
 
 } // namespace avgen

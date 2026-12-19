@@ -1,8 +1,11 @@
 #include "sonic/timbre.hpp"
 
+#include "analysis/analysis_cache.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <thread>
+#include <type_traits>
 
 namespace avgen::sonic {
 
@@ -389,6 +392,107 @@ std::vector<TimbreFeatures> analyzeTimbre(const analysis::AnalysisTrack& track, 
     for (std::thread& t : threads) {
         t.join();
     }
+    return out;
+}
+
+} // namespace avgen::sonic
+
+// TimbreConfig is ten 4-byte fields, keyed as bytes (ADR-3071); TimbreFeatures has padding and is written field
+// by field.
+template <>
+struct avgen::analysis::PaddingFree<avgen::sonic::TimbreConfig> : std::true_type {};
+
+namespace avgen::sonic {
+
+static_assert(sizeof(TimbreConfig) == 10 * 4, "TimbreConfig changed: check it has no padding (ADR-3071)");
+static_assert(sizeof(TimbreFeatures) == 140, "TimbreFeatures changed: store the new field in writeTimbre (ADR-3071)");
+
+namespace {
+
+void writeTimbre(analysis::ByteWriter& w, const std::vector<TimbreFeatures>& frames) {
+    w.pod(static_cast<std::uint64_t>(frames.size()));
+    for (const TimbreFeatures& f : frames) {
+        w.pod(f.silent);
+        w.pod(f.loudnessDb);
+        w.pod(f.centroidHz);
+        w.pod(f.bandwidthHz);
+        w.pod(f.rolloffHz);
+        w.pod(f.flatness);
+        w.pod(f.lowRatioDb);
+        w.pod(f.highRatioDb);
+        w.pod(f.relativeFlux);
+        w.pod(f.f0Hz);
+        w.pod(f.pitchConfidence);
+        w.pod(f.harmonicity);
+        w.pod(f.inharmonicity);
+        w.pod(f.tonalness);
+        w.pod(f.dissonance);
+        w.pod(f.peakCount);
+        w.pod(f.f0Count);
+        w.pod(f.width);
+        w.pod(f.stereo);
+        analysis::writeCausalOnsets(w, f.causal);
+    }
+}
+
+bool readTimbre(analysis::ByteReader& r, std::vector<TimbreFeatures>& frames, std::size_t expected) {
+    std::uint64_t n = 0;
+    if (!r.pod(n) || n != expected) {
+        return false;
+    }
+    frames.resize(static_cast<std::size_t>(n));
+    for (TimbreFeatures& f : frames) {
+        if (!(r.pod(f.silent) && r.pod(f.loudnessDb) && r.pod(f.centroidHz) && r.pod(f.bandwidthHz) &&
+              r.pod(f.rolloffHz) && r.pod(f.flatness) && r.pod(f.lowRatioDb) && r.pod(f.highRatioDb) &&
+              r.pod(f.relativeFlux) && r.pod(f.f0Hz) && r.pod(f.pitchConfidence) && r.pod(f.harmonicity) &&
+              r.pod(f.inharmonicity) && r.pod(f.tonalness) && r.pod(f.dissonance) && r.pod(f.peakCount) &&
+              r.pod(f.f0Count) && r.pod(f.width) && r.pod(f.stereo) && analysis::readCausalOnsets(r, f.causal))) {
+            return false;
+        }
+    }
+    return r.done();
+}
+
+} // namespace
+
+std::vector<TimbreFeatures> analyzeTimbreCached(const analysis::AnalysisTrack& track, const Hash128& trackKey,
+                                                TimbreConfig config, analysis::AnalysisCache& cache, bool* hit) {
+    if (hit != nullptr) {
+        *hit = false;
+    }
+    if (!cache.enabled() || trackKey == Hash128{}) {
+        return analyzeTimbre(track, config);
+    }
+    // The timbre analyzer's own fingerprint: its output on the analysis probe's track, once per process.
+    static const Hash128 fingerprint = [] {
+        analysis::ByteWriter w;
+        writeTimbre(w, analyzeTimbre(analysis::probeTrack()));
+        return w.hash();
+    }();
+    analysis::ByteWriter key;
+    key.str("timbre");
+    key.pod(analysis::kAnalysisCacheVersion);
+    key.pod(static_cast<std::uint64_t>(sizeof(TimbreFeatures)));
+    key.pod(fingerprint.lo);
+    key.pod(fingerprint.hi);
+    key.pod(trackKey.lo);
+    key.pod(trackKey.hi);
+    key.pod(config);
+    const Hash128 k = key.hash();
+    if (auto stored = cache.read("timbre", k)) {
+        analysis::ByteReader r(*stored);
+        std::vector<TimbreFeatures> out;
+        if (readTimbre(r, out, track.frames().size())) {
+            if (hit != nullptr) {
+                *hit = true;
+            }
+            return out;
+        }
+    }
+    std::vector<TimbreFeatures> out = analyzeTimbre(track, config);
+    analysis::ByteWriter w;
+    writeTimbre(w, out);
+    cache.write("timbre", k, w.bytes());
     return out;
 }
 

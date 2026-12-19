@@ -101,6 +101,7 @@ struct MeterEstimate {
     // half a phrase later. 0 when not estimated.
     float phraseEvidence = 0.0f;
     bool valid = false; // a grid long enough to estimate from existed
+    [[nodiscard]] bool operator==(const MeterEstimate&) const = default;
 };
 
 // Estimates the downbeat phase and the phrase length from the analysis frames and the tracked beats.

@@ -44,6 +44,11 @@ public:
             return;
         }
         ::setenv("TMPDIR", dir_.c_str(), 1);
+        // ADR-3071: the analysis cache is the run's own, empty at the start, and never the person's: every test analyses
+        // as it always did unless it reopens what it analysed itself. A test that wants another sets its own.
+        if (std::getenv("AVGEN_ANALYSIS_CACHE") == nullptr) {
+            ::setenv("AVGEN_ANALYSIS_CACHE", (dir_ / "analysis-cache").c_str(), 1);
+        }
     }
 
     void testRunEnded(const Catch::TestRunStats&) override {
