@@ -27,3 +27,13 @@ transform are on every live scene and were not called common.
 
 - The MIDI panel's destination picker, choosing for the rig, no longer marks these parameters "this scene".
 - A future live scene without one of them fails the test, as ADR-1705 intended.
+
+## Amendment (2026-12-19): the set grew to 425 and the list followed
+
+With all 31 live scenes' generated files present, the shared modulatable set is 425 parameters, and 12 of them were
+not called common: `env/skyIntensity`, `env/skyTint`, `scene/fogSpectral`, `scene/waterDownwelling`,
+`scene/waterSurface` and the whole `scene/volumetric/` group (`enabled`, `intensity`, `distance`, `cloudDepth`,
+`region/center`, `region/edge`, `region/halfExtent`). Nothing is deliberately excluded: the rule has no
+type-based exception (the camera's vector parameters, `camera/position` and `camera/target`, are already common), so these were
+drift, not policy. `midiRigCommonParameter` now names them (`scene/volumetric/` as a prefix). The test is unchanged;
+it fails with 12 before and passes after when no live scene is skipped.
