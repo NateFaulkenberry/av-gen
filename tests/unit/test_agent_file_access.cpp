@@ -75,7 +75,7 @@ TEST_CASE("Readable folders: the Desktop by default; every closed place, broad r
           "[ai][file-access][adr3085]") {
     Tree t;
     // The default resolves from the home it is given, never a hard-coded path.
-    auto desktop = ai::checkReadableFolder(ai::kDefaultReadableFolder, t.env);
+    auto desktop = ai::checkReadableFolder(ai::kDefaultReadableFolders[0], t.env);
     REQUIRE(desktop.has_value());
     CHECK(*desktop == t.home / "Desktop");
     CHECK(ai::checkReadableFolder("~/Desktop/refs", t.env).value() == t.home / "Desktop" / "refs");
@@ -174,6 +174,38 @@ TEST_CASE("Readable folders: the launch's set, each entry checked, a closed plac
     CHECK(none.folders.empty());
     REQUIRE(none.refused.size() == 1);
     CHECK(none.refused[0].find("cannot be written as a rule") != std::string::npos);
+}
+
+TEST_CASE("Readable folders: a default whose folder is missing is skipped quietly; a person's missing entry is refused",
+          "[ai][file-access][adr3085]") {
+    Tree t; // has Desktop and Documents, but no Documents/AV Gen
+    const ai::ReadAccess missing = ai::resolveReadAccess({"~/Desktop", "~/Documents/AV Gen"}, t.env);
+    CHECK(missing.folders == std::vector<fs::path>{t.home / "Desktop"});
+    CHECK(missing.refused.empty());
+    CHECK(ai::absentDefaultReadableFolder("~/Documents/AV Gen", t.env));
+    // A person's own entry that has gone missing keeps the refusal.
+    const ai::ReadAccess own = ai::resolveReadAccess({"~/Documents/Mine"}, t.env);
+    REQUIRE(own.refused.size() == 1);
+    CHECK(own.refused[0].find("does not exist") != std::string::npos);
+    CHECK_FALSE(ai::absentDefaultReadableFolder("~/Documents/Mine", t.env));
+
+    // Present: granted, and the launch carries it as --add-dir and as an allow rule, space and all.
+    fs::create_directories(t.home / "Documents" / "AV Gen" / "Neon");
+    const ai::ReadAccess present = ai::resolveReadAccess({"~/Desktop", "~/Documents/AV Gen"}, t.env);
+    CHECK(present.refused.empty());
+    REQUIRE(present.folders.size() == 2);
+    ai::ClaudeSessionConfig c;
+    c.executable = "/usr/local/bin/claude";
+    c.configDir = "/prefs/claude/accounts/acc-1";
+    c.projectDir = "/Users/someone/Projects/Tide";
+    c.projectKey = "p-1";
+    c.roleText = "role";
+    c.readableFolders = present.folders;
+    c.deniedReads = present.denied;
+    const auto argv = ai::claudeArguments(c, "/run/mcp.json", "s", std::nullopt);
+    const std::string avgen = (t.home / "Documents" / "AV Gen").string();
+    CHECK(all(argv, "--add-dir") == std::vector<std::string>{"/Users/someone/Projects/Tide", (t.home / "Desktop").string(), avgen});
+    CHECK(at(argv, "--allowedTools").find("Read(/" + avgen + "/**)") != std::string::npos);
 }
 
 TEST_CASE("The launch: exact allow and deny rules for the orchestrator, the engine agent and the art agent",
@@ -294,10 +326,14 @@ TEST_CASE("Settings > Claude > Readable folders: the Desktop by default, kept as
           "[app][claude][file-access][adr3085]") {
     namespace cl = app::claude;
     const cl::ClaudeSettings fresh;
-    CHECK(fresh.readableFolders == std::vector<std::string>{"~/Desktop"});
-    CHECK(fresh.toJson().at("readableFolders") == json::array({"~/Desktop"}));
+    const std::vector<std::string> defaults{"~/Desktop", "~/Documents/AV Gen"};
+    CHECK(fresh.readableFolders == defaults);
+    CHECK(fresh.toJson().at("readableFolders") == json::array({"~/Desktop", "~/Documents/AV Gen"}));
     // Absent: the default. Present and empty: none (the person removed the Desktop).
-    CHECK(cl::ClaudeSettings::fromJson(json::object())->readableFolders == std::vector<std::string>{"~/Desktop"});
+    CHECK(cl::ClaudeSettings::fromJson(json::object())->readableFolders == defaults);
+    // A saved list is kept as written: an old file's ["~/Desktop"] does not gain the newer default (no migration).
+    CHECK(cl::ClaudeSettings::fromJson(json{{"readableFolders", json::array({"~/Desktop"})}})->readableFolders ==
+          std::vector<std::string>{"~/Desktop"});
     CHECK(cl::ClaudeSettings::fromJson(json{{"readableFolders", json::array()}})->readableFolders.empty());
     const auto read = cl::ClaudeSettings::fromJson(
         json{{"readableFolders", json::array({"~/Desktop", "/Volumes/Work/refs", "relative/x", 7, "~/Desktop", "", "~user/x",

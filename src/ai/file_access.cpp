@@ -239,6 +239,16 @@ Result<fs::path> checkReadableFolder(std::string_view entry, const FileAccessEnv
     return real;
 }
 
+bool absentDefaultReadableFolder(std::string_view entry, const FileAccessEnv& env) {
+    const std::string e(entry);
+    if (std::find(kDefaultReadableFolders.begin(), kDefaultReadableFolders.end(), e) == kDefaultReadableFolders.end()) {
+        return false;
+    }
+    auto expanded = expandFolderEntry(e, !env.home.empty() ? env.home : env.accountHome);
+    std::error_code ec;
+    return expanded.has_value() && !fs::exists(*expanded, ec);
+}
+
 ReadAccess resolveReadAccess(const std::vector<std::string>& entries, const FileAccessEnv& env) {
     ReadAccess out;
     out.denied = deniedReadPaths(env);
@@ -250,6 +260,9 @@ ReadAccess resolveReadAccess(const std::vector<std::string>& entries, const File
         }
     }
     for (const std::string& e : entries) {
+        if (absentDefaultReadableFolder(e, env)) {
+            continue; // a default this machine does not have: quietly not granted
+        }
         auto folder = checkReadableFolder(e, env);
         if (!folder) {
             out.refused.push_back(fmt::format("{}: {}", e, folder.error().message));

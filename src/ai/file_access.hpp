@@ -2,7 +2,7 @@
 
 // What Studio's Claude roles may read beyond the project (ADR-3085, ADR-3086).
 //
-// The person lists folders the assistant may READ (Settings > Claude > Readable folders; `~/Desktop` by default). Each is
+// The person lists folders the assistant may READ (Settings > Claude > Readable folders; `~/Desktop` and `~/Documents/AV Gen` by default). Each is
 // passed to Claude Code as `--add-dir <folder>` and allowed as `Read(//<folder>/**)`; Claude Code applies a Read rule to
 // Glob and Grep as well, and a folder's rule covers everything under it, so a subfolder made later needs no new grant.
 // Nothing here grants a write: no role has Edit, Write or Bash.
@@ -27,6 +27,7 @@
 
 #include "core/error.hpp"
 
+#include <array>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -34,8 +35,8 @@
 
 namespace avgen::ai {
 
-// The setting's default: the person's Desktop.
-inline constexpr const char* kDefaultReadableFolder = "~/Desktop";
+// The setting's default (ADR-3085, amended 2026-12-19): the person's Desktop and their AV Gen projects folder.
+inline constexpr std::array<const char*, 2> kDefaultReadableFolders{"~/Desktop", "~/Documents/AV Gen"};
 
 struct FileAccessEnv {
     std::filesystem::path home;        // the HOME the child gets (absolute; empty: none)
@@ -73,6 +74,12 @@ struct ReadAccess {
 // The setting's entries, each checked. When a closed place cannot be written as a rule, `folders` is empty (and
 // `refused` says why): a deny that might not match must not sit beside an allow.
 [[nodiscard]] ReadAccess resolveReadAccess(const std::vector<std::string>& entries, const FileAccessEnv& env);
+
+// A default entry (as written, one of kDefaultReadableFolders) whose folder is not there on this machine: skipped at
+// launch without a refusal, a log line or a warning row in Settings, because most people have no such folder. An entry
+// the person added is never told apart from a default one by anything but its text, so the same text gets the same
+// treatment (ADR-3085 amendment).
+[[nodiscard]] bool absentDefaultReadableFolder(std::string_view entry, const FileAccessEnv& env);
 
 // What the orchestrator is told about `folders` (appended to its role text; "" when there are none): it may list, search
 // and Read them, never write there, and the subagents it starts see the same list only if it names it.

@@ -1670,7 +1670,7 @@ void Application::applyClaudeSettings() {
     ai_->setAgents(ai::AgentPlan{{c.agents.engine.enabled, c.agents.engine.model, c.agents.engine.effort},
                                  {c.agents.art.enabled, c.agents.art.model, c.agents.art.effort},
                                  c.agents.atOnce});
-    // ADR-3085: Settings > Claude > Readable folders (the Desktop by default), and the places that stay closed whatever
+    // ADR-3085: Settings > Claude > Readable folders (the Desktop and ~/Documents/AV Gen by default), and the places that stay closed whatever
     // it says, worked out from this process's homes, the preferences folder and the art lane's temporary folder.
     ai_->setReadableFolders(c.readableFolders, ai::currentFileAccessEnv(prefs));
     if (ai::ClaudeSetup now = ai_->claude(); now.executable.filename() == "avgen_fake_claude") {
@@ -4514,7 +4514,11 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             window_->chooseFolderDialog(std::move(done), h != nullptr ? std::string(h) : std::string{});
         };
         panel_->settings.readableFolderProblem = [prefs](const std::string& entry) {
-            auto ok = ai::checkReadableFolder(entry, ai::currentFileAccessEnv(prefs));
+            const auto env = ai::currentFileAccessEnv(prefs);
+            if (ai::absentDefaultReadableFolder(entry, env)) {
+                return std::string{}; // a default this machine does not have: no warning row
+            }
+            auto ok = ai::checkReadableFolder(entry, env);
             return ok ? std::string{} : ok.error().message;
         };
         panel_->setLayoutStore(prefs.empty() ? std::filesystem::path{} : prefs / "editor-layout.json",
