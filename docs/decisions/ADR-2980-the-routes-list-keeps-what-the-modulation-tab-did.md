@@ -20,3 +20,16 @@ All four live in the Routes list, with their decisions in `ui/routes_list_logic.
 The recorder watches only while a press or an active widget is in play, so an idle list costs nothing. A route changed by something else during a held press (an assistant task, an undo) would be folded into that press's entry; the one-writer guard makes this a rare case, and it is the same trade the Sequence panel's drag entries make. The route row's "x" button became "Remove", so a person (and the E2E suite) finds it by its words.
 
 Tests: `tests/unit/test_ui_routes_list.cpp` for the logic and undo; `modulation.*` in the Studio E2E suite for each of the four, with the pointer and the keyboard.
+
+## Amendment (2026-12-19): only the list's own gestures
+
+The recorder opened a gesture whenever the mouse was down or any item was active anywhere in Studio. The chat's
+message box stays active after Send, so an assistant request ran inside such a "gesture". The route it added, already
+recorded in the request's own history entry, was pushed again when the box let go, as the person's "Edit routes" above
+the request's entries. Cmd+Z then removed the route instead of taking back the request's last step.
+`timeline.agent-organises-params-and-routes` caught it.
+
+A gesture now starts only with a press over the list, and is held only by one of its own widgets. A combo's or menu's
+popup opened from the list counts as its own, by its parent chain, so a choice made in it is still one entry. A press
+or an active text field elsewhere opens nothing. The trade named under Consequences, a route changed by something else
+during a held press on the list, remains.

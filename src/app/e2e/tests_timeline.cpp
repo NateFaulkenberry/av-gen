@@ -1788,11 +1788,27 @@ void addTimelineTests(std::vector<TestDef>& out) {
                 const auto* r = rowOf(d, kExposure);
                 return r != nullptr && r->kind == "param" && r->depth == 2;
             }, "the exposure track's row inside Camera", 5.0)
+            .step("remember the history", [](Driver& d) {
+                std::string all;
+                for (const auto& l : d.historyLabels()) {
+                    all += "[" + l + "]";
+                }
+                d.vars["history"] = all;
+                return StepResult::done();
+            })
             .key("Cmd+Z", "Cmd+Z")
-            .waitFor("the groups are gone", [](Driver& d) {
+            .step("the groups are gone", [](Driver& d) {
                 const json g = groupsNow(d);
-                return groupNamed(g, "Parameters").empty() && groupNamed(g, "Routes").empty();
-            }, "one undo to take back the organising", 5.0)
+                if (groupNamed(g, "Parameters").empty() && groupNamed(g, "Routes").empty()) {
+                    return StepResult::done();
+                }
+                std::string now;
+                for (const auto& l : d.historyLabels()) {
+                    now += "[" + l + "]";
+                }
+                return StepResult::running("one undo to take back the organising; history before " + d.vars["history"] +
+                                           " after " + now);
+            }, 5.0)
             .check("the track and the route stay", [](Driver& d) -> std::optional<std::string> {
                 const auto& items = panel(d)->timelineItems();
                 const bool param = std::find(items.paramKeys.begin(), items.paramKeys.end(), kExposure) != items.paramKeys.end();
