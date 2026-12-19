@@ -165,3 +165,22 @@ if(TARGET avgen_platform)
     target_link_libraries(avgen PRIVATE avgen_platform)
 endif()
 avgen_set_warnings(avgen)
+
+# ADR-3100 (follow-up to ADR-3089): an opt-in stable signing identity. Empty (the default) adds no step at all, so the
+# linker's ad-hoc signature stays exactly as it is. Set, avgen is re-signed after every link with that identity and the
+# fixed identifier com.avgen.avgen, so its designated requirement is "identifier + certificate" instead of a cdhash and
+# macOS privacy grants survive a rebuild. The identity is a certificate name or a SHA-1 hash; never put one in the repo.
+set(AVGEN_CODESIGN_IDENTITY "$ENV{AVGEN_CODESIGN_IDENTITY}" CACHE STRING
+    "macOS: sign avgen with this code-signing identity after each build (empty = leave the linker's ad-hoc signature)")
+set(AVGEN_CODESIGN_KEYCHAIN "" CACHE FILEPATH
+    "macOS: keychain file that holds AVGEN_CODESIGN_IDENTITY (empty = the default search list)")
+if(APPLE AND AVGEN_CODESIGN_IDENTITY)
+    set(_avgen_sign_cmd codesign --force --sign "${AVGEN_CODESIGN_IDENTITY}" --identifier "${AVGEN_BUNDLE_ID}"
+        --options runtime --timestamp=none)
+    if(AVGEN_CODESIGN_KEYCHAIN)
+        list(APPEND _avgen_sign_cmd --keychain "${AVGEN_CODESIGN_KEYCHAIN}")
+    endif()
+    add_custom_command(TARGET avgen POST_BUILD
+        COMMAND ${_avgen_sign_cmd} "$<TARGET_FILE:avgen>"
+        COMMENT "Signing avgen as ${AVGEN_BUNDLE_ID}" VERBATIM)
+endif()

@@ -274,6 +274,14 @@ a run that had any.
 | `AVGEN_UNWATCHED_DRAW` | any value: Studio draws the world even when nothing shows it (Overview, Home), as before ADR-3063 (a measurement arm) |
 | `AVGEN_SEGMENT_TIMING` | an offline render waits for each split command buffer and each cloud pass and prints `[segment] name ms` to stderr (set to any value; ADR-2445). A diagnostic: it adds a wait per segment |
 
+## Signing the build (optional)
+
+By default `avgen` carries the linker's ad-hoc signature, which changes with every build. To give it one stable identity
+(so macOS privacy grants such as Desktop access survive a rebuild), configure with your code-signing certificate:
+`cmake -DAVGEN_CODESIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" build/release`, or pass its SHA-1 hash
+instead. Each build then signs `avgen` as `com.avgen.avgen`. Left empty (the default) nothing is signed. The first signed
+build may ask whether `codesign` can use the key in your keychain; choose Always Allow.
+
 ## Exit codes
 
 | Code | Meaning |
