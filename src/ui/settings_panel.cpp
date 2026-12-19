@@ -804,11 +804,23 @@ void SettingsPanel::drawClaudeAgents() {
     if (!agentsError_.empty()) {
         colouredText(p.error, agentsError_);
     }
-    if (artLaneNote) {
-        if (const std::string note = artLaneNote(); !note.empty()) {
-            colouredText(p.warning, std::string(kit::icon::kWarning) + "  The art agent has no Blender tools: " + note);
-        } else if (cs.agents.art.enabled) {
-            ImGui::TextDisabled("The art agent can run Blender (headless, in a sandbox, on the CPU).");
+    if (artAppNotes) {
+        std::string running;
+        int count = 0;
+        const std::vector<ArtAppNote> notes = artAppNotes();
+        for (const ArtAppNote& n : notes) {
+            if (!n.available) {
+                colouredText(p.warning, std::string(kit::icon::kWarning) + "  The art agent has no " + n.title + " tools: " + n.reason);
+            }
+        }
+        for (const ArtAppNote& n : notes) {
+            if (n.available) {
+                running += (count == 0 ? "" : " and ") + n.title;
+                ++count;
+            }
+        }
+        if (count > 0 && cs.agents.art.enabled) {
+            ImGui::TextDisabled("The art agent can run %s (without a window, in a sandbox, on the CPU).", running.c_str());
         }
     }
     ImGui::Dummy(ImVec2(0.0f, ImGui::GetTextLineHeight())); // room under the last line, so a wrapped note is not cut at the edge

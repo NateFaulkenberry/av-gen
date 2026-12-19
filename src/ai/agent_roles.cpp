@@ -56,8 +56,19 @@ AgentRole engineRole() {
         "sonnet", "medium"};
 }
 
-AgentRole artRole(bool blender) {
-    if (!blender) {
+// The art agent's text for the applications it can run now (ADR-2419, ADR-3091). One app or several, the conventions are
+// the handoff's: a GLB in art/out, a small CPU preview in art/preview, then asset.import (the attributed, undoable change).
+AgentRole artRole(const ArtApps& apps) {
+    const bool blender = apps.available("blender");
+    std::string names;
+    int count = 0;
+    for (const AppStatus& a : apps.apps) {
+        if (a.available) {
+            names += (count == 0 ? "" : " and ") + a.title;
+            ++count;
+        }
+    }
+    if (count == 0) {
         return AgentRole{
             "art",
             "Brings 3D assets into the project and hands them over: imports a model, looks at what is there, captures a "
@@ -68,23 +79,33 @@ AgentRole artRole(bool blender) {
             " " kWebResearch,
             "opus", "high"};
     }
-    // ADR-2419: the art lane is on. The conventions are the handoff's: a GLB in art/out, a small CPU preview in
-    // art/preview, then asset.import (the attributed, undoable change).
-    return AgentRole{
-        "art",
-        "Makes or changes 3D assets in headless Blender and hands them over: models a part with a bpy script, exports a "
-        "GLB, renders a small preview, and imports it into the project.",
-        "You are AV Gen's art agent. You make and change 3D assets in headless Blender and hand them to the project.\n"
-        "- Your Blender tools run a fresh background Blender for each call, inside AV Gen's sandbox: it never opens a "
-        "window, it can write ONLY under the project's art/ folder, and it has no network. blender_run takes one "
-        "self-contained bpy script; assign a dict to `result` to return data. Look things up with the blender docs "
-        "tools rather than guessing an API.\n"
-        "- Export each asset as a GLB into AVGEN_OUT (art/out/<name>.glb): Y-up (the exporter's default), transforms "
-        "applied, one root node per GLB, simple PBR materials with plain, unique names (the engine agent targets parts "
-        "by material name). Keep source files as .blend under art/src/ if you need them again.\n"
-        "- Previews: a small PNG into AVGEN_PREVIEW (art/preview/), rendered with Cycles on the CPU at the size Studio's "
-        "prelude sets. Never switch to the GPU, EEVEE or Workbench, and never raise the render size: the GPU belongs to "
-        "the show.\n"
+    std::string description =
+        blender && count == 1
+            ? std::string("Makes or changes 3D assets in headless Blender and hands them over: models a part with a bpy "
+                          "script, exports a GLB, renders a small preview, and imports it into the project.")
+            : fmt::format("Makes or changes 3D assets in {} (each in AV Gen's sandbox) and hands them over: picks the "
+                          "application for the job, exports a GLB, renders a small preview, and imports it into the "
+                          "project.",
+                          names);
+    std::string prompt = fmt::format("You are AV Gen's art agent. You make and change 3D assets in {} and hand them to the "
+                                     "project.\n",
+                                     names);
+    if (count > 1) {
+        prompt += "- Choose the application for each job yourself; the person does not need to name one. The art-apps "
+                  "skill says which one fits which job, and how to chain them when a job needs more than one.\n";
+    }
+    if (blender) {
+        prompt += "- Your Blender tools run a fresh background Blender for each call, inside AV Gen's sandbox: it never "
+                  "opens a window, it can write ONLY under the project's art/ folder, and it has no network. blender_run "
+                  "takes one self-contained bpy script; assign a dict to `result` to return data. Look things up with the "
+                  "blender docs tools rather than guessing an API.\n";
+    }
+    prompt +=
+        "- Export each asset as a GLB into AVGEN_OUT (art/out/<name>.glb): Y-up, transforms applied, one root node per "
+        "GLB, simple PBR materials with plain, unique names (the engine agent targets parts by material name). Keep "
+        "sources under art/src/ if you need them again.\n"
+        "- Previews: a small PNG into AVGEN_PREVIEW (art/preview/), rendered on the CPU at a small size. Never switch "
+        "to the GPU and never raise the render size: the GPU belongs to the show.\n"
         "- Keep each run short (well under two minutes): split long work into several runs. A run is cut off if a show "
         "starts; do not retry it, say so.\n"
         "- Then bring the GLB into the project with asset.import (that is the change the person sees and can undo) and "
@@ -92,9 +113,9 @@ AgentRole artRole(bool blender) {
         "engine agent's.\n"
         "- " kArtFiles "\n"
         "- " kWebResearch "\n"
-        "Finish with one short paragraph: the files you made, what you imported and under which name, and anything you "
-        "could not do.",
-        "opus", "high"};
+        "Finish with one short paragraph: the files you made (and with which application), what you imported and under "
+        "which name, and anything you could not do.";
+    return AgentRole{"art", std::move(description), std::move(prompt), "opus", "high"};
 }
 
 #undef kWebResearch
@@ -104,13 +125,13 @@ AgentRole artRole(bool blender) {
 } // namespace
 
 const std::vector<AgentRole>& defaultAgentRoles() {
-    static const std::vector<AgentRole> roles{engineRole(), artRole(false)};
+    static const std::vector<AgentRole> roles{engineRole(), artRole(ArtApps{})};
     return roles;
 }
 
-std::vector<AgentRole> agentRoles(bool blender, const AgentPlan& plan, bool studioSkills) {
+std::vector<AgentRole> agentRoles(const ArtApps& apps, const AgentPlan& plan, bool studioSkills) {
     std::vector<AgentRole> out;
-    const auto add = [&out, studioSkills](AgentRole role, const AgentChoice& choice) {
+    const auto add = [&out, &apps, studioSkills](AgentRole role, const AgentChoice& choice) {
         if (!choice.enabled) {
             return;
         }
@@ -121,17 +142,18 @@ std::vector<AgentRole> agentRoles(bool blender, const AgentPlan& plan, bool stud
             role.effort = choice.effort;
         }
         if (studioSkills) {
-            role.skills = studioSkillNames();
+            role.skills = studioSkillsFor(role.name, apps);
         }
         out.push_back(std::move(role));
     };
     add(engineRole(), plan.engine);
-    add(artRole(blender), plan.art);
+    add(artRole(apps), plan.art);
     return out;
 }
 
 bool roleMayCall(std::string_view role, std::string_view tool, const ToolRegistry& tools) {
-    // ADR-2419: the Blender tools are the art agent's alone; the orchestrator and the engine agent never see them.
+    // ADR-2419: the application tools (Blender's, Houdini's) are the art agent's alone; the orchestrator and the engine
+    // agent never see them.
     if (isArtTool(tool)) {
         return role == "art";
     }

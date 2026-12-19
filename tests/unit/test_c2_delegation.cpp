@@ -282,7 +282,7 @@ TEST_CASE("Every Claude role may research on the web, and is told how (ADR-2880)
     };
     says(ai::claudeRoleText()); // the orchestrator
     for (const bool blender : {false, true}) {
-        for (const ai::AgentRole& r : ai::agentRoles(blender, ai::AgentPlan{}, false)) {
+        for (const ai::AgentRole& r : ai::agentRoles(ai::ArtApps::blenderOnly(blender), ai::AgentPlan{}, false)) {
             says(r.prompt); // the engine agent, and the art agent with and without its Blender lane
         }
     }
@@ -336,7 +336,7 @@ TEST_CASE("The delegation code reads no credential: no Keychain, no ~/.claude, n
 TEST_CASE("a model or effort change reads as one short line, in Settings' own names", "[ai][config]") {
     using namespace avgen::ai;
     AgentPlan plan;
-    const std::vector<AgentRole> before = agentRoles(false, plan);
+    const std::vector<AgentRole> before = agentRoles(ArtApps{}, plan);
     CHECK(configChangeNotices("opus", "high", before, "opus", "high", before).empty());
     CHECK(configChangeNotices("opus", "high", before, "sonnet", "high", before) ==
           std::vector<std::string>{"Model: Opus \xe2\x86\x92 Sonnet"});
@@ -345,7 +345,7 @@ TEST_CASE("a model or effort change reads as one short line, in Settings' own na
     CHECK(configChangeNotices("", "", before, "opus", "", before) == std::vector<std::string>{"Model: Default \xe2\x86\x92 Opus"});
     plan.engine.model = "haiku";
     plan.art.effort = "low";
-    const std::vector<AgentRole> after = agentRoles(false, plan);
+    const std::vector<AgentRole> after = agentRoles(ArtApps{}, plan);
     const auto lines = configChangeNotices("opus", "high", before, "opus", "high", after);
     CHECK(lines.size() >= 1);
     CHECK(lines.front() == "Engine agent model: " + modelDisplayName(before.front().model) + " \xe2\x86\x92 Haiku");

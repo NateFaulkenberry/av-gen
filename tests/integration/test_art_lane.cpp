@@ -373,7 +373,7 @@ TEST_CASE("The art lane offers blender-mcp's background tools under AV Gen names
         const ai::ArtToolSpec* spec = ai::findArtTool(t.definition.name);
         REQUIRE(spec != nullptr);
         // Anything that starts Blender is Never during a show; the doc searches are Safe.
-        CHECK(*t.definition.annotations.liveShow == (spec->launchesBlender ? ai::LiveShow::Never : ai::LiveShow::Safe));
+        CHECK(*t.definition.annotations.liveShow == (spec->launchesApp ? ai::LiveShow::Never : ai::LiveShow::Safe));
     }
     const ai::Tool& run = defs.front();
     CHECK(run.definition.name == "blender.run");
@@ -400,8 +400,8 @@ TEST_CASE("The art lane offers blender-mcp's background tools under AV Gen names
 
 TEST_CASE("The art role names Blender only when the lane is on; the prelude keeps Blender on the CPU and small",
           "[ai][art][adr2419]") {
-    const auto off = ai::agentRoles(false);
-    const auto on = ai::agentRoles(true);
+    const auto off = ai::agentRoles(ai::ArtApps{});
+    const auto on = ai::agentRoles(ai::ArtApps::blenderOnly(true));
     REQUIRE(off.size() == 2);
     REQUIRE(on.size() == 2);
     CHECK(off == ai::defaultAgentRoles());

@@ -169,7 +169,7 @@ ReadAccess ControlPlane::readAccessNow() const {
 
 std::vector<AgentRole> ControlPlane::agentRolesNow() const {
     const std::lock_guard lock(configMutex_);
-    return agentRoles(artLane_->status().available, agentPlan_, !pluginDir_.empty()); // ADR-2419: the art text names Blender only when on
+    return agentRoles(artLane_->status().apps, agentPlan_, !pluginDir_.empty()); // ADR-3091: the art text names only the apps that can run
 }
 
 bool ControlPlane::configured() const { return unconfiguredReason().empty(); }
@@ -292,7 +292,7 @@ Result<void> ControlPlane::ensureClaude() {
         cfg.relayArguments = relayArguments_;
         cfg.extraEnvironment = setup_.extraEnvironment;
         cfg.offerProjectLifecycle = agentMayChangeProject_;
-        cfg.agents = agentRoles(artLane_->status().available, agentPlan_, !pluginDir_.empty()); // ADR-2419: the art text names Blender only when on
+        cfg.agents = agentRoles(artLane_->status().apps, agentPlan_, !pluginDir_.empty()); // ADR-3091: the art text names only the apps that can run
         cfg.pluginDir = pluginDir_;
         cfg.maxConcurrentAgents = agentPlan_.maxConcurrent;
         // ADR-3085: checked now, at each launch: a folder made, removed or re-linked since the setting changed is seen.
@@ -310,7 +310,7 @@ Result<void> ControlPlane::ensureClaude() {
                    delegationRoleText(cfg.agents, cfg.maxConcurrentAgents);
     // ADR-2413: what each role's connection is offered. The session outlives the Claude session built here.
     cfg.offered = [tools = &session_->tools(), lane = artLane_](std::string_view role, std::string_view tool) {
-        // ADR-2419: a Blender tool only while the art lane can run it (Blender and blender-mcp found, the sandbox there).
+        // ADR-2419, ADR-3091: an application's tool only while that application can run (found, licensed, the sandbox there).
         return roleMayCall(role, tool, *tools) && (!isArtTool(tool) || lane->offers(tool));
     };
     cfg.ledger = ledger_;

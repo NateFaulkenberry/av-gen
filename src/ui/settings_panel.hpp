@@ -29,6 +29,7 @@
 #include <cstddef>
 #include <functional>
 #include <string>
+#include <vector>
 
 #include "app/settings.hpp"
 
@@ -59,8 +60,14 @@ public:
     std::function<void()> onChanged;
     // ADR-2276: manual-only mode. (ADR-2660: there is no projects folder setting; New Project asks where.)
     std::function<void(bool)> onManualOnlyChanged;
-    // ADR-2451: why the art agent has no Blender tools ("" when it has them); read each frame the Agents section shows.
-    std::function<std::string()> artLaneNote;
+    // ADR-2451, ADR-3091: the art agent's applications, read each frame the Agents section shows: each one's name, whether
+    // it can run, and why not. An optional application that is not installed is left out.
+    struct ArtAppNote {
+        std::string title;
+        bool available = false;
+        std::string reason;
+    };
+    std::function<std::vector<ArtAppNote>()> artAppNotes;
     // ADR-3085: Settings > Claude > Readable folders. The OS folder picker (the chosen path, or "" when cancelled), and why
     // an entry ("~/..." or absolute) may not be read ("" when it may), checked as each launch checks it.
     std::function<void(std::function<void(std::string)>)> pickFolder;
