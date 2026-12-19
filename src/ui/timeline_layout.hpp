@@ -40,7 +40,7 @@ inline constexpr float kGroupHeaderMax = 26.0f;
 [[nodiscard]] TrackDensity effectiveDensity(std::string_view projectDensity, TrackDensity studioDefault);
 
 // Where each row starts below the first and the total (`rows.size() + 1` entries; see `StripLanes::rowOffsets`). A group
-// row is a header high; an actor row is its own height when `perTrack` names one for its id, else the density's. Every
+// or section row, and a parameter track or route row (ADR-3050), is a header high; an actor row is its own height when `perTrack` names one for its id, else the density's. Every
 // height takes the vertical zoom; `gap` follows each row.
 void rowOffsetsFor(std::span<const seq::GroupRow> rows, TrackDensity density,
                    const std::map<std::string, std::string>& perTrack, float zoom, float gap, std::vector<float>& out);

@@ -12877,7 +12877,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "How the timeline's tracks are organised: every group in tree order with its id, name, parent, members, track count, whether it is folded and who arranged it (owner or agent), the top level's members, and the tracks in no group. A track is a sequence actor, named by its id.",
+      "description": "How the timeline's tracks are organised: every group in tree order with its id, name, parent, members, track count, whether it is folded and who arranged it (owner or agent), the top level's members, and the tracks in no group. A track is a sequence actor, named by its id. Parameter animation tracks and modulation routes are tracks too, named by key in a group's members ({\"param\": key}, {\"route\": key}); those in no group are counted, not listed.",
       "domain": "timeline",
       "inputSchema": {
         "additionalProperties": false,
@@ -12892,8 +12892,14 @@
           "groups": {
             "description": "[{id, name, parent, depth, members, trackCount, folded, arrangedBy, color?}] in tree order"
           },
+          "params": {
+            "description": "How many parameter animation tracks there are"
+          },
           "revision": {
             "description": "Moves whenever the groups change"
+          },
+          "routes": {
+            "description": "How many modulation routes there are"
           },
           "top": {
             "description": "The top level's members, in order"
@@ -12903,6 +12909,12 @@
           },
           "ungrouped": {
             "description": "Track ids in no group"
+          },
+          "ungroupedParams": {
+            "description": "Parameter tracks in no group (find them with timeline.find_tracks)"
+          },
+          "ungroupedRoutes": {
+            "description": "Routes in no group"
           }
         },
         "required": [
@@ -12938,7 +12950,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "The tracks a search finds, as the Sequence panel's Find does: every word of `text` (case ignored) in the track's id, its node, the names of the groups above it or its clip names; optionally only those active at `activeAt` seconds (clips, path, keys, or their node's parameter animation), or with a named clip between `clipsFrom` and `clipsTo`. Each with the groups it is in and its clip names.",
+      "description": "The tracks a search finds, as the Sequence panel's Find does: every word of `text` (case ignored) in the track's id, its node, the names of the groups above it or its clip names; optionally only those active at `activeAt` seconds (clips, path, keys, or their node's parameter animation), or with a named clip between `clipsFrom` and `clipsTo`. Each with the groups it is in and its clip names. Parameter animation tracks (kind param, found by target) and modulation routes (kind route, found by source and target) are found too; their `track` is the key the other timeline tools take in `params` and `routes`.",
       "domain": "timeline",
       "inputSchema": {
         "additionalProperties": false,
@@ -12980,7 +12992,7 @@
             "description": "How many tracks match"
           },
           "tracks": {
-            "description": "[{track, node, groups, clips}], up to limit, in sequence order"
+            "description": "[{track, kind, node, groups, clips}], up to limit: actors in sequence order, then parameter tracks, then routes"
           }
         },
         "required": [
@@ -13105,9 +13117,25 @@
             "description": "The group's name: what its tracks are (a section, a character, an effect family)",
             "type": "string"
           },
+          "params": {
+            "description": "Parameter animation tracks, after the tracks",
+            "items": {
+              "description": "A parameter track's key: its target, with #component when it keys one (nodes/walker_3/position, clouds/glow/29/intensity#0), as timeline.find_tracks gives it",
+              "type": "string"
+            },
+            "type": "array"
+          },
           "parent": {
             "description": "The group to make it in (an id, or a name only one group has); absent: the top level",
             "type": "string"
+          },
+          "routes": {
+            "description": "Modulation routes, after the parameter tracks",
+            "items": {
+              "description": "A route's key: source>target, with #component when it drives one and ~n for the n-th route with the same key (stem.kick.onset>clouds/swell), as timeline.find_tracks gives it",
+              "type": "string"
+            },
+            "type": "array"
           },
           "tracks": {
             "description": "Tracks to put in the new group, in order",
@@ -13184,6 +13212,22 @@
             "minimum": 0.0,
             "type": "integer"
           },
+          "params": {
+            "description": "Parameter animation tracks, after the tracks",
+            "items": {
+              "description": "A parameter track's key: its target, with #component when it keys one (nodes/walker_3/position, clouds/glow/29/intensity#0), as timeline.find_tracks gives it",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "routes": {
+            "description": "Modulation routes, after the parameter tracks",
+            "items": {
+              "description": "A route's key: source>target, with #component when it drives one and ~n for the n-th route with the same key (stem.kick.onset>clouds/swell), as timeline.find_tracks gives it",
+              "type": "string"
+            },
+            "type": "array"
+          },
           "to": {
             "description": "The group to move them into (an id, or a name only one group has); \"\" or absent: the top level",
             "type": "string"
@@ -13207,8 +13251,14 @@
           "groups": {
             "description": "[{id, name, parent, depth, members, trackCount, folded, arrangedBy, color?}] in tree order"
           },
+          "params": {
+            "description": "How many parameter animation tracks there are"
+          },
           "revision": {
             "description": "Moves whenever the groups change"
+          },
+          "routes": {
+            "description": "How many modulation routes there are"
           },
           "top": {
             "description": "The top level's members, in order"
@@ -13218,6 +13268,12 @@
           },
           "ungrouped": {
             "description": "Track ids in no group"
+          },
+          "ungroupedParams": {
+            "description": "Parameter tracks in no group (find them with timeline.find_tracks)"
+          },
+          "ungroupedRoutes": {
+            "description": "Routes in no group"
           }
         },
         "required": [
@@ -13282,8 +13338,14 @@
           "groups": {
             "description": "[{id, name, parent, depth, members, trackCount, folded, arrangedBy, color?}] in tree order"
           },
+          "params": {
+            "description": "How many parameter animation tracks there are"
+          },
           "revision": {
             "description": "Moves whenever the groups change"
+          },
+          "routes": {
+            "description": "How many modulation routes there are"
           },
           "top": {
             "description": "The top level's members, in order"
@@ -13293,6 +13355,12 @@
           },
           "ungrouped": {
             "description": "Track ids in no group"
+          },
+          "ungroupedParams": {
+            "description": "Parameter tracks in no group (find them with timeline.find_tracks)"
+          },
+          "ungroupedRoutes": {
+            "description": "Routes in no group"
           }
         },
         "required": [
@@ -13357,8 +13425,14 @@
           "groups": {
             "description": "[{id, name, parent, depth, members, trackCount, folded, arrangedBy, color?}] in tree order"
           },
+          "params": {
+            "description": "How many parameter animation tracks there are"
+          },
           "revision": {
             "description": "Moves whenever the groups change"
+          },
+          "routes": {
+            "description": "How many modulation routes there are"
           },
           "top": {
             "description": "The top level's members, in order"
@@ -13368,6 +13442,12 @@
           },
           "ungrouped": {
             "description": "Track ids in no group"
+          },
+          "ungroupedParams": {
+            "description": "Parameter tracks in no group (find them with timeline.find_tracks)"
+          },
+          "ungroupedRoutes": {
+            "description": "Routes in no group"
           }
         },
         "required": [
@@ -13427,8 +13507,14 @@
           "groups": {
             "description": "[{id, name, parent, depth, members, trackCount, folded, arrangedBy, color?}] in tree order"
           },
+          "params": {
+            "description": "How many parameter animation tracks there are"
+          },
           "revision": {
             "description": "Moves whenever the groups change"
+          },
+          "routes": {
+            "description": "How many modulation routes there are"
           },
           "top": {
             "description": "The top level's members, in order"
@@ -13438,6 +13524,12 @@
           },
           "ungrouped": {
             "description": "Track ids in no group"
+          },
+          "ungroupedParams": {
+            "description": "Parameter tracks in no group (find them with timeline.find_tracks)"
+          },
+          "ungroupedRoutes": {
+            "description": "Routes in no group"
           }
         },
         "required": [
@@ -13541,7 +13633,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Put tracks into clearly named groups in one step: an entry of its own in the undo history, \"Organised the timeline\". Pass `groups` for your own plan (a group with an existing name takes the tracks), or `auto` for the default rules: tracks named alike (alien_pop_0013, alien_pop_0014) go in a group named for them (\"Alien pop\"), groups sharing a first word nest under it, a lone track stays where it is. Empty groups an agent made are removed. A track in a group the owner arranged is never moved; a track the plan cannot place is listed in `skipped`.",
+      "description": "Put tracks into clearly named groups in one step: an entry of its own in the undo history, \"Organised the timeline\". Pass `groups` for your own plan (a group with an existing name takes the tracks), or `auto` for the default rules: tracks named alike (alien_pop_0013, alien_pop_0014) go in a group named for them (\"Alien pop\"), groups sharing a first word nest under it, a lone track stays where it is. Parameter tracks go in a folded \"Parameters\" group, inside it by the part of the scene they animate (\"Camera\", \"Clouds\", \"Node motion\" > \"Walk A\"); routes go in a folded \"Routes\" group, inside it by source (\"Kick\", \"Bass\"). Empty groups an agent made are removed. A track in a group the owner arranged is never moved; a track the plan cannot place is listed in `skipped`.",
       "domain": "timeline",
       "inputSchema": {
         "additionalProperties": false,
@@ -13564,16 +13656,32 @@
                   "type": "boolean"
                 },
                 "match": {
-                  "description": "Words a track search finds (as timeline.find_tracks): those tracks go in too",
+                  "description": "Words a track search finds (as timeline.find_tracks): those tracks, parameter tracks and routes go in too",
                   "type": "string"
                 },
                 "name": {
                   "description": "The group's name: what its tracks are",
                   "type": "string"
                 },
+                "params": {
+                  "description": "Parameter tracks to put in it, after the tracks",
+                  "items": {
+                    "description": "A parameter track's key: its target, with #component when it keys one (nodes/walker_3/position, clouds/glow/29/intensity#0), as timeline.find_tracks gives it",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "parent": {
                   "description": "The name of the group to make it in; made at the top level when there is none",
                   "type": "string"
+                },
+                "routes": {
+                  "description": "Routes to put in it, after the parameter tracks",
+                  "items": {
+                    "description": "A route's key: source>target, with #component when it drives one and ~n for the n-th route with the same key (stem.kick.onset>clouds/swell), as timeline.find_tracks gives it",
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 "tracks": {
                   "description": "Tracks to put in it, in order",
@@ -13591,12 +13699,28 @@
             },
             "type": "array"
           },
+          "params": {
+            "description": "With auto: the parameter tracks to place; absent (and no tracks or routes given): every one in no group",
+            "items": {
+              "description": "A parameter track's key: its target, with #component when it keys one (nodes/walker_3/position, clouds/glow/29/intensity#0), as timeline.find_tracks gives it",
+              "type": "string"
+            },
+            "type": "array"
+          },
           "removeEmpty": {
             "description": "Remove empty groups an agent made (default true)",
             "type": "boolean"
           },
+          "routes": {
+            "description": "With auto: the routes to place; absent (and no tracks or params given): every one in no group",
+            "items": {
+              "description": "A route's key: source>target, with #component when it drives one and ~n for the n-th route with the same key (stem.kick.onset>clouds/swell), as timeline.find_tracks gives it",
+              "type": "string"
+            },
+            "type": "array"
+          },
           "tracks": {
-            "description": "With auto: the tracks to place; absent: every track in no group",
+            "description": "With auto: the tracks to place; absent (and no params or routes given): every track in no group",
             "items": {
               "description": "A track id",
               "type": "string"

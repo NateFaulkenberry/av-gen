@@ -5,13 +5,13 @@
 
 namespace avgen::ui {
 
-bool TrackRows::refresh(const Key& key, const seq::TimelineGroups& groups, std::span<const std::string> actors,
-                        std::span<const std::string> collapsed) {
+bool TrackRows::refresh(const Key& key, const seq::TimelineGroups& groups, const seq::TrackIds& tracks,
+                        std::span<const std::string> collapsed, std::span<const std::string> open) {
     if (valid_ && key == key_) {
         return false;
     }
-    rows_ = seq::groupRows(groups, actors, collapsed);
-    actorRow_.assign(actors.size(), -1);
+    rows_ = seq::groupRows(groups, tracks, collapsed, open);
+    actorRow_.assign(tracks.actors.size(), -1);
     for (std::size_t i = 0; i < rows_.size(); ++i) {
         const seq::GroupRow& r = rows_[i];
         if (r.kind == seq::GroupRow::Kind::Actor && r.actorIndex >= 0 &&
@@ -47,6 +47,14 @@ int TrackRows::rowOfActor(int actorIndex) const {
 }
 
 int TrackRows::rowOf(const seq::GroupMember& member) const {
+    if (member.isParam() || member.isRoute() || member.kind == "section") {
+        for (std::size_t i = 0; i < rows_.size(); ++i) {
+            if (memberOf(rows_[i]) == member) {
+                return static_cast<int>(i);
+            }
+        }
+        return -1;
+    }
     if (member.isActor()) {
         for (std::size_t i = 0; i < rows_.size(); ++i) {
             if (rows_[i].kind == seq::GroupRow::Kind::Actor && rows_[i].id == member.id) {
@@ -64,7 +72,19 @@ int TrackRows::rowOf(const seq::GroupMember& member) const {
 }
 
 seq::GroupMember memberOf(const seq::GroupRow& row) {
-    return row.kind == seq::GroupRow::Kind::Group ? seq::GroupMember::group(row.id) : seq::GroupMember::actor(row.id);
+    switch (row.kind) {
+    case seq::GroupRow::Kind::Group:
+        return seq::GroupMember::group(row.id);
+    case seq::GroupRow::Kind::Param:
+        return seq::GroupMember::param(row.id);
+    case seq::GroupRow::Kind::Route:
+        return seq::GroupMember::route(row.id);
+    case seq::GroupRow::Kind::Section:
+        return seq::GroupMember{"section", row.id};
+    case seq::GroupRow::Kind::Actor:
+        break;
+    }
+    return seq::GroupMember::actor(row.id);
 }
 
 namespace {
@@ -112,6 +132,9 @@ RowDrop rowDrop(std::span<const seq::GroupRow> rows, const seq::TimelineGroups& 
         drop.depth = 0;
     } else {
         const seq::GroupRow& r = rows[static_cast<std::size_t>(row)];
+        if (r.kind == seq::GroupRow::Kind::Section || r.parent.starts_with('@')) {
+            return drop; // ADR-3050: a section is not a place to put rows
+        }
         const seq::GroupMember self = memberOf(r);
         // Over one of the rows being dragged, or inside a group being dragged: nowhere to go.
         for (const seq::GroupMember& m : dragged) {

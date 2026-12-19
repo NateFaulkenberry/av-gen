@@ -2,9 +2,14 @@
 // Each piece the Sequence panel rebuilds on a change is timed on its own, best of seven: the rows, their offsets, the
 // search index, and a keystroke in Find (match plus the rows it leaves). The overview lanes have their own budget test
 // in test_timeline_activity.cpp. Timed, so `[needs-lock]`: the locked suite runs it on a quiet machine.
+//
+// ADR-3050: the same again with 1,000 parameter tracks (20 keys each) and 200 routes as rows of their own, half of
+// each in groups and the rest in their sections, opened; and the overview lanes over all of it.
 
+#include "seq/timeline_activity.hpp"
 #include "seq/timeline_filter.hpp"
 #include "seq/timeline_groups.hpp"
+#include "seq/timeline_items.hpp"
 #include "ui/timeline_layout.hpp"
 #include "ui/timeline_rows.hpp"
 
@@ -131,5 +136,104 @@ TEST_CASE("The timeline's rebuilds fit their budgets at 500 tracks and 10k clips
     CHECK(rowsMs + offsetsMs < 1.0);
     CHECK(keyMs < 2.0);
     CHECK(indexMs < 5.0);
+#endif
+}
+
+TEST_CASE("The rebuilds fit their budgets with 1,000 parameter tracks and 200 routes as rows too",
+          "[timeline-hardening][timeline-items][needs-lock]") {
+    const Target t = target();
+    std::vector<params::Track> tracks;
+    std::vector<std::size_t> at;
+    static const std::array<const char*, 6> kParts{"nodes/walk_{:03d}/position", "clouds/glow/{}/intensity",
+                                                    "material/ndSign_{}/emission", "lights/spot_{}/intensity",
+                                                    "particles/spark_{}/rate", "camera/fov"};
+    std::mt19937 rng(11);
+    for (int i = 0; i < 1000; ++i) {
+        params::Track tr;
+        tr.target = fmt::format(fmt::runtime(kParts[static_cast<std::size_t>(i) % kParts.size()]), i);
+        for (int k = 0; k < 20; ++k) {
+            params::Key key;
+            key.time = k * 9.0 + static_cast<double>(rng() % 50) / 10.0;
+            key.value = {static_cast<float>(rng() % 3), 0.0f, 0.0f, 0.0f};
+            tr.keys.push_back(key);
+        }
+        at.push_back(tracks.size());
+        tracks.push_back(std::move(tr));
+    }
+    std::vector<seq::RouteInfo> routes;
+    for (int i = 0; i < 200; ++i) {
+        routes.push_back(seq::RouteInfo{fmt::format("stem.s{}.onset", i % 9), tracks[static_cast<std::size_t>(i) * 5].target,
+                                        -1, 0.5f, i % 7 != 0});
+    }
+    const std::vector<std::string> paramKeys = seq::parameterKeys(tracks, at);
+    const std::vector<std::string> routeKeys = seq::routeKeys(routes);
+    const seq::TrackIds ids{t.ids, paramKeys, routeKeys};
+    const seq::TimelineItemsView view{at, paramKeys, routes, routeKeys};
+    // Half of each into the leaf groups.
+    seq::TimelineGroups g = t.groups;
+    std::vector<std::string> leaves;
+    for (const auto& [id, grp] : g.groups) {
+        if (grp.name.starts_with("Block") && g.children(id)->size() > 0 &&
+            std::all_of(grp.children.begin(), grp.children.end(), [](const GroupMember& m) { return m.isActor(); })) {
+            leaves.push_back(id);
+        }
+    }
+    REQUIRE(!leaves.empty());
+    for (std::size_t i = 0; i < paramKeys.size(); i += 2) {
+        auto& kids = g.find(leaves[i % leaves.size()])->children;
+        kids.push_back(GroupMember::param(paramKeys[i]));
+    }
+    for (std::size_t i = 0; i < routeKeys.size(); i += 2) {
+        auto& kids = g.find(leaves[i % leaves.size()])->children;
+        kids.push_back(GroupMember::route(routeKeys[i]));
+    }
+    REQUIRE(g.validate());
+    const std::vector<std::string> open{std::string(seq::kSectionParams), std::string(seq::kSectionRoutes)};
+
+    ui::TrackRows rows;
+    const double rowsMs = bestOf7([&](int run) {
+        REQUIRE(rows.refresh({.sequence = static_cast<std::uint64_t>(run + 1)}, g, ids, {}, open));
+    });
+    REQUIRE(rows.size() == 536 + 1000 + 200 + 2);
+    std::vector<float> offsets;
+    const double offsetsMs = bestOf7([&](int) {
+        ui::rowOffsetsFor(rows.rows(), ui::TrackDensity::Normal, {}, 1.0f, 2.0f, offsets);
+    });
+
+    seq::TrackIndex index;
+    const double indexMs = bestOf7([&](int run) {
+        REQUIRE(index.refresh({.sequence = static_cast<std::uint64_t>(run + 1), .actors = t.actors.size()}, t.actors, g,
+                              tracks, &view));
+    });
+    REQUIRE(index.entries().size() == 1700);
+    const std::array<const char*, 6> typed{"g", "gl", "glow", "stem.s3", "dance", "spot 1"};
+    double keyMs = 0.0;
+    std::size_t kept = 0;
+    for (const char* text : typed) {
+        const double ms = bestOf7([&](int) {
+            const auto keep = index.match(seq::TrackFilter{.text = text}, {});
+            kept = seq::filteredGroupRows(g, ids, keep).size();
+        });
+        keyMs = std::max(keyMs, ms);
+    }
+    CHECK(kept > 0);
+
+    seq::GroupActivity lanes;
+    const double lanesMs = bestOf7([&](int run) {
+        REQUIRE(lanes.refresh({.sequence = static_cast<std::uint64_t>(run + 1), .actors = t.actors.size(), .duration = 200.0,
+                               .endOfPiece = 200.0},
+                              t.actors, g, tracks, &view));
+    });
+    CHECK(lanes.lane(seq::kSectionParams) != nullptr);
+
+    WARN(fmt::format("500 tracks / 10k clips / 1,000 parameter tracks / 200 routes / 36 groups, best of 7: rows {:.3f} "
+                     "ms, offsets {:.3f} ms, search index {:.3f} ms, slowest keystroke {:.3f} ms, overview lanes {:.3f} ms",
+                     rowsMs, offsetsMs, indexMs, keyMs, lanesMs));
+#ifdef NDEBUG
+    // The same budgets as without them, and the lanes within the 5 ms a rebuild after an edit may take.
+    CHECK(rowsMs + offsetsMs < 1.0);
+    CHECK(keyMs < 2.0);
+    CHECK(indexMs < 5.0);
+    CHECK(lanesMs < 5.0);
 #endif
 }

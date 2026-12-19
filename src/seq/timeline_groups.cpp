@@ -312,24 +312,29 @@ Result<TimelineGroups> TimelineGroups::fromJson(const json& j) {
 
 namespace {
 
-bool actorExists(std::span<const std::string> actors, const std::string& id) {
-    return std::find(actors.begin(), actors.end(), id) != actors.end();
-}
-
-Result<void> checkMovable(const TimelineGroups& g, std::span<const std::string> actors, const GroupMember& m) {
+Result<void> checkMovable(const TimelineGroups& g, const TrackIds& actors, const GroupMember& m) {
     if (m.isGroup()) {
         return g.find(m.id) != nullptr ? Result<void>{} : fail("there is no group '{}'", m.id);
     }
-    if (m.isActor()) {
-        // A listed actor may be moved even if it no longer exists; an unlisted one must exist.
-        return (g.slotOf(m) || actorExists(actors, m.id)) ? Result<void>{} : fail("there is no track '{}'", m.id);
+    if (m.isTrack()) {
+        // A listed track may be moved even if it no longer exists; an unlisted one must exist.
+        if (g.slotOf(m) || actors.exists(m)) {
+            return {};
+        }
+        if (m.isParam()) {
+            return fail("there is no parameter track '{}'", m.id);
+        }
+        if (m.isRoute()) {
+            return fail("there is no route '{}'", m.id);
+        }
+        return fail("there is no track '{}'", m.id);
     }
     return g.slotOf(m) ? Result<void>{} : fail("there is no {} '{}' in the timeline groups", m.kind, m.id);
 }
 
 // A top-level slot past the listed members points among the unlisted actors, which follow them in sequence order; list
 // those actors first so the slot's index means the row the author pointed at.
-bool listsUnlisted(const TimelineGroups& in, std::span<const std::string> actors, const GroupSlot& slot,
+bool listsUnlisted(const TimelineGroups& in, const TrackIds& actors, const GroupSlot& slot,
                    TimelineGroups& listed) {
     if (!slot.group.empty() || slot.index <= in.root.size()) {
         return false;
@@ -340,7 +345,39 @@ bool listsUnlisted(const TimelineGroups& in, std::span<const std::string> actors
 
 } // namespace
 
-TimelineGroups listUnlisted(const TimelineGroups& in, std::span<const std::string> actors) {
+std::span<const std::string> TrackIds::of(std::string_view kind) const {
+    if (kind == kMemberActor) {
+        return actors;
+    }
+    if (kind == kMemberParam) {
+        return params;
+    }
+    if (kind == kMemberRoute) {
+        return routes;
+    }
+    return {};
+}
+
+bool TrackIds::exists(const GroupMember& m) const {
+    const std::span<const std::string> ids = of(m.kind);
+    return std::find(ids.begin(), ids.end(), m.id) != ids.end();
+}
+
+int GroupRow::trackSlot(const TrackIds& tracks) const {
+    switch (kind) {
+    case Kind::Actor:
+        return actorIndex;
+    case Kind::Param:
+        return item < 0 ? -1 : static_cast<int>(tracks.actors.size()) + item;
+    case Kind::Route:
+        return item < 0 ? -1 : static_cast<int>(tracks.actors.size() + tracks.params.size()) + item;
+    default:
+        return -1;
+    }
+}
+
+TimelineGroups listUnlisted(const TimelineGroups& in, const TrackIds& tracks) {
+    const std::span<const std::string> actors = tracks.actors;
     std::unordered_set<std::string> listed;
     for (const GroupMember& m : in.root) {
         if (m.isActor()) {
@@ -363,7 +400,7 @@ TimelineGroups listUnlisted(const TimelineGroups& in, std::span<const std::strin
     return out;
 }
 
-Result<TimelineGroups> createGroup(const TimelineGroups& in, std::span<const std::string> actors, const std::string& id,
+Result<TimelineGroups> createGroup(const TimelineGroups& in, const TrackIds& actors, const std::string& id,
                                    const std::string& name, GroupSlot slot, std::span<const GroupMember> take) {
     if (id.empty()) {
         return fail("a new group needs an id");
@@ -491,7 +528,7 @@ Result<TimelineGroups> deleteGroup(const TimelineGroups& in, const std::string& 
     return out;
 }
 
-Result<TimelineGroups> moveMembers(const TimelineGroups& in, std::span<const std::string> actors,
+Result<TimelineGroups> moveMembers(const TimelineGroups& in, const TrackIds& actors,
                                    std::span<const GroupMember> members, GroupSlot slot) {
     if (in.children(slot.group) == nullptr) {
         return fail("there is no group '{}' to move into", slot.group);
@@ -553,44 +590,76 @@ std::string newGroupId(const TimelineGroups& in, std::uint64_t seed) {
 
 // ---- the tree as drawn ------------------------------------------------------------------------------------------------
 
-std::vector<GroupRow> groupRows(const TimelineGroups& groups, std::span<const std::string> actors,
-                                std::span<const std::string> collapsed) {
-    std::unordered_map<std::string, int> actorIndex;
-    actorIndex.reserve(actors.size());
-    for (std::size_t i = 0; i < actors.size(); ++i) {
-        actorIndex.emplace(actors[i], static_cast<int>(i));
-    }
-    const std::unordered_set<std::string> folded(collapsed.begin(), collapsed.end());
-    std::unordered_set<std::string> listed;
-    for (const GroupMember& m : groups.root) {
-        if (m.isActor()) {
-            listed.insert(m.id);
+std::vector<GroupRow> groupRows(const TimelineGroups& groups, const TrackIds& tracks,
+                                std::span<const std::string> collapsed, std::span<const std::string> open) {
+    const auto indexOf = [](std::span<const std::string> ids) {
+        std::unordered_map<std::string_view, int> out;
+        out.reserve(ids.size());
+        for (std::size_t i = 0; i < ids.size(); ++i) {
+            out.emplace(ids[i], static_cast<int>(i));
         }
+        return out;
+    };
+    const auto actorIndex = indexOf(tracks.actors);
+    const auto paramIndex = indexOf(tracks.params);
+    const auto routeIndex = indexOf(tracks.routes);
+    const std::unordered_set<std::string> folded(collapsed.begin(), collapsed.end());
+    // Which tracks the tree lists, by kind.
+    std::unordered_set<std::string_view> listedActors;
+    std::unordered_set<std::string_view> listedParams;
+    std::unordered_set<std::string_view> listedRoutes;
+    const auto list = [&](const GroupMember& m) {
+        if (m.isActor()) {
+            listedActors.insert(m.id);
+        } else if (m.isParam()) {
+            listedParams.insert(m.id);
+        } else if (m.isRoute()) {
+            listedRoutes.insert(m.id);
+        }
+    };
+    for (const GroupMember& m : groups.root) {
+        list(m);
     }
     for (const auto& [id, g] : groups.groups) {
         for (const GroupMember& m : g.children) {
-            if (m.isActor()) {
-                listed.insert(m.id);
-            }
+            list(m);
         }
     }
 
     std::vector<GroupRow> rows;
-    rows.reserve(actors.size() + groups.groups.size());
+    rows.reserve(tracks.actors.size() + groups.groups.size());
     std::unordered_set<std::string> visited; // a malformed tree cannot recurse forever
+    const auto trackRow = [&](const GroupMember& m) -> std::pair<GroupRow::Kind, int> {
+        const auto find = [&](const std::unordered_map<std::string_view, int>& index) {
+            const auto it = index.find(m.id);
+            return it == index.end() ? -1 : it->second;
+        };
+        if (m.isActor()) {
+            return {GroupRow::Kind::Actor, find(actorIndex)};
+        }
+        if (m.isParam()) {
+            return {GroupRow::Kind::Param, find(paramIndex)};
+        }
+        if (m.isRoute()) {
+            return {GroupRow::Kind::Route, find(routeIndex)};
+        }
+        return {GroupRow::Kind::Group, -1};
+    };
     const std::function<std::size_t(const std::vector<GroupMember>&, int, const std::string&, bool)> emit =
-        [&](const std::vector<GroupMember>& list, int depth, const std::string& parent, bool hidden) -> std::size_t {
-        std::size_t tracks = 0;
-        for (std::size_t i = 0; i < list.size(); ++i) {
-            const GroupMember& m = list[i];
-            if (m.isActor()) {
-                const auto it = actorIndex.find(m.id);
-                if (it == actorIndex.end()) {
+        [&](const std::vector<GroupMember>& members, int depth, const std::string& parent, bool hidden) -> std::size_t {
+        std::size_t count = 0;
+        for (std::size_t i = 0; i < members.size(); ++i) {
+            const GroupMember& m = members[i];
+            if (m.isTrack()) {
+                const auto [kind, index] = trackRow(m);
+                if (index < 0) {
                     continue;
                 }
-                ++tracks;
+                ++count;
                 if (!hidden) {
-                    rows.push_back({GroupRow::Kind::Actor, m.id, it->second, depth, parent, i, false, 0});
+                    GroupRow row{kind, m.id, kind == GroupRow::Kind::Actor ? index : -1, depth, parent, i, false, 0};
+                    row.item = kind == GroupRow::Kind::Actor ? -1 : index;
+                    rows.push_back(std::move(row));
                 }
             } else if (m.isGroup()) {
                 const TrackGroup* g = groups.find(m.id);
@@ -606,18 +675,46 @@ std::vector<GroupRow> groupRows(const TimelineGroups& groups, std::span<const st
                 if (!hidden) {
                     rows[at].trackCount = below;
                 }
-                tracks += below;
+                count += below;
             }
         }
-        return tracks;
+        return count;
     };
     emit(groups.root, 0, "", false);
     std::size_t next = groups.root.size();
-    for (std::size_t i = 0; i < actors.size(); ++i) {
-        if (!listed.contains(actors[i])) {
-            rows.push_back({GroupRow::Kind::Actor, actors[i], static_cast<int>(i), 0, "", next++, false, 0});
+    for (std::size_t i = 0; i < tracks.actors.size(); ++i) {
+        if (!listedActors.contains(tracks.actors[i])) {
+            rows.push_back({GroupRow::Kind::Actor, tracks.actors[i], static_cast<int>(i), 0, "", next++, false, 0});
         }
     }
+    // ADR-3050: the ungrouped parameter tracks and routes, each under its fixed section.
+    const auto section = [&](std::string_view id, std::span<const std::string> ids,
+                             const std::unordered_set<std::string_view>& listed, GroupRow::Kind kind) {
+        std::size_t count = 0;
+        for (const std::string& k : ids) {
+            count += listed.contains(k) ? 0 : 1;
+        }
+        if (count == 0) {
+            return;
+        }
+        const bool isOpen = std::find(open.begin(), open.end(), id) != open.end();
+        GroupRow header{GroupRow::Kind::Section, std::string(id), -1, 0, "", next++, !isOpen, count};
+        rows.push_back(std::move(header));
+        if (!isOpen) {
+            return;
+        }
+        std::size_t at = 0;
+        for (std::size_t i = 0; i < ids.size(); ++i) {
+            if (listed.contains(ids[i])) {
+                continue;
+            }
+            GroupRow row{kind, ids[i], -1, 1, std::string(id), at++, false, 0};
+            row.item = static_cast<int>(i);
+            rows.push_back(std::move(row));
+        }
+    };
+    section(kSectionParams, tracks.params, listedParams, GroupRow::Kind::Param);
+    section(kSectionRoutes, tracks.routes, listedRoutes, GroupRow::Kind::Route);
     styleRows(groups, rows);
     return rows;
 }
@@ -693,7 +790,11 @@ void styleRows(const TimelineGroups& groups, std::span<GroupRow> rows) {
 }
 
 bool actorLocked(const TimelineGroups& groups, const std::string& actorId) {
-    const std::optional<std::string> parent = groups.parentOf(GroupMember::actor(actorId));
+    return memberLocked(groups, GroupMember::actor(actorId));
+}
+
+bool memberLocked(const TimelineGroups& groups, const GroupMember& member) {
+    const std::optional<std::string> parent = groups.parentOf(member);
     return parent && !parent->empty() && groupLocked(groups, *parent);
 }
 
@@ -766,7 +867,7 @@ std::optional<std::string> agentEditRefusal(const TimelineGroups& before, const 
         for (std::size_t i = was.children.size(); i < now->children.size(); ++i) {
             const GroupMember& added = now->children[i];
             const auto heldBy = before.parentOf(added);
-            if (!added.isActor() || (heldBy && !heldBy->empty())) {
+            if (!added.isTrack() || (heldBy && !heldBy->empty())) {
                 return fmt::format("'{}' is a group the owner arranged; an agent may only add a new or top-level track to "
                                    "it, at the end",
                                    was.name);

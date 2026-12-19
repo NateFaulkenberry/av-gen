@@ -1781,17 +1781,17 @@ Output schema: `{"additionalProperties":true,"properties":{"matched":{"descripti
 
 MCP name `timeline_list_groups`. Class `read`. Permissions: none. Requires: nothing. Since API 4. Flags: readOnly, idempotent.
 
-How the timeline's tracks are organised: every group in tree order with its id, name, parent, members, track count, whether it is folded and who arranged it (owner or agent), the top level's members, and the tracks in no group. A track is a sequence actor, named by its id.
+How the timeline's tracks are organised: every group in tree order with its id, name, parent, members, track count, whether it is folded and who arranged it (owner or agent), the top level's members, and the tracks in no group. A track is a sequence actor, named by its id. Parameter animation tracks and modulation routes are tracks too, named by key in a group's members ({"param": key}, {"route": key}); those in no group are counted, not listed.
 
 Input: none.
 
-Output schema: `{"additionalProperties":true,"properties":{"groups":{"description":"[{id, name, parent, depth, members, trackCount, folded, arrangedBy, color?}] in tree order"},"revision":{"description":"Moves whenever the groups change"},"top":{"description":"The top level's members, in order"},"tracks":{"description":"How many tracks there are"},"ungrouped":{"description":"Track ids in no group"}},"required":["groups","top","ungrouped","tracks","revision"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"groups":{"description":"[{id, name, parent, depth, members, trackCount, folded, arrangedBy, color?}] in tree order"},"params":{"description":"How many parameter animation tracks there are"},"revision":{"description":"Moves whenever the groups change"},"routes":{"description":"How many modulation routes there are"},"top":{"description":"The top level's members, in order"},"tracks":{"description":"How many tracks there are"},"ungrouped":{"description":"Track ids in no group"},"ungroupedParams":{"description":"Parameter tracks in no group (find them with timeline.find_tracks)"},"ungroupedRoutes":{"description":"Routes in no group"}},"required":["groups","top","ungrouped","tracks","revision"],"type":"object"}`
 
 ### `timeline.find_tracks`: Find tracks on the timeline
 
 MCP name `timeline_find_tracks`. Class `read`. Permissions: none. Requires: nothing. Since API 4. Flags: readOnly, idempotent.
 
-The tracks a search finds, as the Sequence panel's Find does: every word of `text` (case ignored) in the track's id, its node, the names of the groups above it or its clip names; optionally only those active at `activeAt` seconds (clips, path, keys, or their node's parameter animation), or with a named clip between `clipsFrom` and `clipsTo`. Each with the groups it is in and its clip names.
+The tracks a search finds, as the Sequence panel's Find does: every word of `text` (case ignored) in the track's id, its node, the names of the groups above it or its clip names; optionally only those active at `activeAt` seconds (clips, path, keys, or their node's parameter animation), or with a named clip between `clipsFrom` and `clipsTo`. Each with the groups it is in and its clip names. Parameter animation tracks (kind param, found by target) and modulation routes (kind route, found by source and target) are found too; their `track` is the key the other timeline tools take in `params` and `routes`.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
@@ -1801,7 +1801,7 @@ The tracks a search finds, as the Sequence panel's Find does: every word of `tex
 | `limit` | integer |  | >= 1.0, <= 5000.0 | The most tracks to list (default 200) |
 | `text` | string |  |  | Words to find; absent or empty: every track |
 
-Output schema: `{"additionalProperties":true,"properties":{"count":{"description":"How many tracks match"},"tracks":{"description":"[{track, node, groups, clips}], up to limit, in sequence order"}},"required":["count","tracks"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"count":{"description":"How many tracks match"},"tracks":{"description":"[{track, kind, node, groups, clips}], up to limit: actors in sequence order, then parameter tracks, then routes"}},"required":["count","tracks"],"type":"object"}`
 
 ### `timeline.group_activity`: Read where a group is active
 
@@ -1827,7 +1827,9 @@ Make a group and move the given tracks and groups into it, as one undo step. Wit
 | `groups` | array of string |  |  | Groups to move, after the tracks |
 | `index` | integer |  | >= 0.0 | Its place among the parent's members; absent: where the first track is, or the end |
 | `name` | string | yes |  | The group's name: what its tracks are (a section, a character, an effect family) |
+| `params` | array of string |  |  | Parameter animation tracks, after the tracks |
 | `parent` | string |  |  | The group to make it in (an id, or a name only one group has); absent: the top level |
+| `routes` | array of string |  |  | Modulation routes, after the parameter tracks |
 | `tracks` | array of string |  |  | Tracks to put in the new group, in order |
 
 Output schema: `{"additionalProperties":true,"properties":{"groups":{"description":"As timeline.list_groups"},"id":{"description":"The new group's id"}},"required":["id","groups"],"type":"object"}`
@@ -1842,10 +1844,12 @@ Move tracks and groups into a group, out to the top level, or to another place, 
 |---|---|---|---|---|
 | `groups` | array of string |  |  | Groups to move, after the tracks |
 | `index` | integer |  | >= 0.0 | The place in the destination, counted before the move; absent: the end |
+| `params` | array of string |  |  | Parameter animation tracks, after the tracks |
+| `routes` | array of string |  |  | Modulation routes, after the parameter tracks |
 | `to` | string |  |  | The group to move them into (an id, or a name only one group has); "" or absent: the top level |
 | `tracks` | array of string |  |  | Tracks to move, in order |
 
-Output schema: `{"additionalProperties":true,"properties":{"groups":{"description":"[{id, name, parent, depth, members, trackCount, folded, arrangedBy, color?}] in tree order"},"revision":{"description":"Moves whenever the groups change"},"top":{"description":"The top level's members, in order"},"tracks":{"description":"How many tracks there are"},"ungrouped":{"description":"Track ids in no group"}},"required":["groups","top","ungrouped","tracks","revision"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"groups":{"description":"[{id, name, parent, depth, members, trackCount, folded, arrangedBy, color?}] in tree order"},"params":{"description":"How many parameter animation tracks there are"},"revision":{"description":"Moves whenever the groups change"},"routes":{"description":"How many modulation routes there are"},"top":{"description":"The top level's members, in order"},"tracks":{"description":"How many tracks there are"},"ungrouped":{"description":"Track ids in no group"},"ungroupedParams":{"description":"Parameter tracks in no group (find them with timeline.find_tracks)"},"ungroupedRoutes":{"description":"Routes in no group"}},"required":["groups","top","ungrouped","tracks","revision"],"type":"object"}`
 
 ### `timeline.rename_group`: Rename a group
 
@@ -1858,7 +1862,7 @@ Give a group a new name, as one undo step.
 | `group` | string | yes |  | A group id, or a name only one group has |
 | `name` | string | yes |  | The new name |
 
-Output schema: `{"additionalProperties":true,"properties":{"groups":{"description":"[{id, name, parent, depth, members, trackCount, folded, arrangedBy, color?}] in tree order"},"revision":{"description":"Moves whenever the groups change"},"top":{"description":"The top level's members, in order"},"tracks":{"description":"How many tracks there are"},"ungrouped":{"description":"Track ids in no group"}},"required":["groups","top","ungrouped","tracks","revision"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"groups":{"description":"[{id, name, parent, depth, members, trackCount, folded, arrangedBy, color?}] in tree order"},"params":{"description":"How many parameter animation tracks there are"},"revision":{"description":"Moves whenever the groups change"},"routes":{"description":"How many modulation routes there are"},"top":{"description":"The top level's members, in order"},"tracks":{"description":"How many tracks there are"},"ungrouped":{"description":"Track ids in no group"},"ungroupedParams":{"description":"Parameter tracks in no group (find them with timeline.find_tracks)"},"ungroupedRoutes":{"description":"Routes in no group"}},"required":["groups","top","ungrouped","tracks","revision"],"type":"object"}`
 
 ### `timeline.color_group`: Colour a group
 
@@ -1871,7 +1875,7 @@ Give a group a colour, or none, as one undo step. Its tracks and the groups insi
 | `color` | string | yes |  | A colour: blue, green, orange, violet, yellow, teal, rose or slate, a "#rrggbb", or "none" |
 | `group` | string | yes |  | A group id, or a name only one group has |
 
-Output schema: `{"additionalProperties":true,"properties":{"groups":{"description":"[{id, name, parent, depth, members, trackCount, folded, arrangedBy, color?}] in tree order"},"revision":{"description":"Moves whenever the groups change"},"top":{"description":"The top level's members, in order"},"tracks":{"description":"How many tracks there are"},"ungrouped":{"description":"Track ids in no group"}},"required":["groups","top","ungrouped","tracks","revision"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"groups":{"description":"[{id, name, parent, depth, members, trackCount, folded, arrangedBy, color?}] in tree order"},"params":{"description":"How many parameter animation tracks there are"},"revision":{"description":"Moves whenever the groups change"},"routes":{"description":"How many modulation routes there are"},"top":{"description":"The top level's members, in order"},"tracks":{"description":"How many tracks there are"},"ungrouped":{"description":"Track ids in no group"},"ungroupedParams":{"description":"Parameter tracks in no group (find them with timeline.find_tracks)"},"ungroupedRoutes":{"description":"Routes in no group"}},"required":["groups","top","ungrouped","tracks","revision"],"type":"object"}`
 
 ### `timeline.delete_group`: Delete a group
 
@@ -1883,7 +1887,7 @@ Remove a group and put its tracks and groups where it was, in order, as one undo
 |---|---|---|---|---|
 | `group` | string | yes |  | A group id, or a name only one group has |
 
-Output schema: `{"additionalProperties":true,"properties":{"groups":{"description":"[{id, name, parent, depth, members, trackCount, folded, arrangedBy, color?}] in tree order"},"revision":{"description":"Moves whenever the groups change"},"top":{"description":"The top level's members, in order"},"tracks":{"description":"How many tracks there are"},"ungrouped":{"description":"Track ids in no group"}},"required":["groups","top","ungrouped","tracks","revision"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"groups":{"description":"[{id, name, parent, depth, members, trackCount, folded, arrangedBy, color?}] in tree order"},"params":{"description":"How many parameter animation tracks there are"},"revision":{"description":"Moves whenever the groups change"},"routes":{"description":"How many modulation routes there are"},"top":{"description":"The top level's members, in order"},"tracks":{"description":"How many tracks there are"},"ungrouped":{"description":"Track ids in no group"},"ungroupedParams":{"description":"Parameter tracks in no group (find them with timeline.find_tracks)"},"ungroupedRoutes":{"description":"Routes in no group"}},"required":["groups","top","ungrouped","tracks","revision"],"type":"object"}`
 
 ### `timeline.fold`: Fold or unfold groups
 
@@ -1902,14 +1906,16 @@ Output schema: `{"additionalProperties":true,"properties":{"folded":{"descriptio
 
 MCP name `timeline_organise`. Class `instant`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, undoable.
 
-Put tracks into clearly named groups in one step: an entry of its own in the undo history, "Organised the timeline". Pass `groups` for your own plan (a group with an existing name takes the tracks), or `auto` for the default rules: tracks named alike (alien_pop_0013, alien_pop_0014) go in a group named for them ("Alien pop"), groups sharing a first word nest under it, a lone track stays where it is. Empty groups an agent made are removed. A track in a group the owner arranged is never moved; a track the plan cannot place is listed in `skipped`.
+Put tracks into clearly named groups in one step: an entry of its own in the undo history, "Organised the timeline". Pass `groups` for your own plan (a group with an existing name takes the tracks), or `auto` for the default rules: tracks named alike (alien_pop_0013, alien_pop_0014) go in a group named for them ("Alien pop"), groups sharing a first word nest under it, a lone track stays where it is. Parameter tracks go in a folded "Parameters" group, inside it by the part of the scene they animate ("Camera", "Clouds", "Node motion" > "Walk A"); routes go in a folded "Routes" group, inside it by source ("Kick", "Bass"). Empty groups an agent made are removed. A track in a group the owner arranged is never moved; a track the plan cannot place is listed in `skipped`.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
 | `auto` | boolean |  |  | Use the default rules |
 | `groups` | array of object |  |  | The plan |
+| `params` | array of string |  |  | With auto: the parameter tracks to place; absent (and no tracks or routes given): every one in no group |
 | `removeEmpty` | boolean |  |  | Remove empty groups an agent made (default true) |
-| `tracks` | array of string |  |  | With auto: the tracks to place; absent: every track in no group |
+| `routes` | array of string |  |  | With auto: the routes to place; absent (and no tracks or params given): every one in no group |
+| `tracks` | array of string |  |  | With auto: the tracks to place; absent (and no params or routes given): every track in no group |
 
 Output schema: `{"additionalProperties":true,"properties":{"groups":{"description":"As timeline.list_groups"},"made":{"description":"Ids of groups made"},"placed":{"description":"Tracks put into a group"},"removed":{"description":"Names of empty groups removed"},"skipped":{"description":"\"<track>: <why>\" for tracks left where they were"}},"required":["made","placed","removed","skipped","groups"],"type":"object"}`
 

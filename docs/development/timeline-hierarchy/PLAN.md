@@ -428,6 +428,32 @@ its organising pass, back and forth through identical snapshots. Budgets at 500 
 and 2.66 ms in Phase 0), with no allocation. No new agent tool; the Handbook and Live Scene Guide wait for the
 owner's approval of the visuals.
 
+**Phase 6 as built (ADR-3050..3052): parameter tracks and routes as rows.** Owner decision 2026-12-18, which reverses
+decision 2 below. A parameter animation track is a row keyed by its target (`#c` for one component). An authored
+modulation route is a row keyed `source>target` (`~2` for repeats). Tracks a sequence bakes from its actors stay with
+their actor and get no row, and routes a graph, entity or macro made get none either. Ungrouped ones sit in folded
+"Parameters" and "Routes" sections under the tree. A click opens a section, and the open state is saved in
+`editor.timeline.open`. Collapse all folds the sections too. In groups, parameter tracks and routes behave like actors:
+drag, menu, lock, colour, Find, and overview lanes. The rows draw their keys and segments, or a route's bar and amount.
+The pure model is in `seq/timeline_items.*`, the engine read in `app/timeline_items.hpp`, and the unit tag is
+`[timeline-items]`.
+
+The organising pass groups new parameter tracks under a folded "Parameters" group by part of the scene (nested by
+second segment past 12 tracks), and new routes under a folded "Routes" group by signal family (ADR-3051). It does not
+fill the person's same-named actor groups.
+
+The tools take `params` and `routes`. `timeline.find_tracks` returns each match's `kind`, and `timeline.list_groups`
+counts `ungroupedParams` and `ungroupedRoutes`. There is no new tool, and the art agent stays read-only.
+
+Budget at 1,000 parameter tracks and 200 routes (`[needs-lock]`): rows and offsets 0.27 ms, search index 1.7 ms,
+slowest keystroke 0.35 ms, folded lanes 1.6 ms. Windowed Neon Dreams copy (about 800 parameter rows and 121 routes):
+FRAMECOST. Neon Dreams round-trips with every parameter track and route grouped, and the saved file changes only in
+`timelineGroups` and `editor.timeline`.
+
+E2E `timeline.params-and-routes-as-rows` and `timeline.agent-organises-params-and-routes` both failed first against a
+build without the panel's items and the pass's item plan. The existing timeline E2E tests now read only actor and group
+rows, because the fixture's 67 routes add a Routes section.
+
 Total about 7 engineer-weeks (Phase 1 2, Phase 2 1, Phase 3 1.5, Phase 4 1.5, Phase 5 1), phases mergeable one at a
 time. Phase 4 also adds the Flat view toggle.
 

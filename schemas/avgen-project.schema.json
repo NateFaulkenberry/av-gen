@@ -1034,6 +1034,13 @@
               "description": "ADR-3012: the timeline shows its tracks without groups.",
               "type": "boolean"
             },
+            "open": {
+              "description": "ADR-3050: the timeline's fixed sections shown open (@params, @routes); absent: both folded.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "trackDensity": {
               "additionalProperties": true,
               "description": "ADR-3010: per actor id, its own track height (compact, normal or expanded).",
@@ -1163,7 +1170,7 @@
         },
         "root": {
           "items": {
-            "description": "A member: {\"group\": \"<group id>\"} or {\"actor\": \"<actor id>\"}.",
+            "description": "A member: {\"group\": \"<group id>\"}, {\"actor\": \"<actor id>\"}, {\"param\": \"<target>[#component]\"} or {\"route\": \"<source>><target>[#component][~n]\"}.",
             "type": "object"
           },
           "type": "array"

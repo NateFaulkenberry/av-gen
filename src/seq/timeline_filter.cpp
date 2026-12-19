@@ -51,7 +51,7 @@ bool TrackFilter::empty() const {
 }
 
 bool TrackIndex::refresh(const Key& key, std::span<const Actor> actors, const TimelineGroups& groups,
-                         std::span<const params::Track> parameters) {
+                         std::span<const params::Track> parameters, const TimelineItemsView* items) {
     if (current(key)) {
         return false;
     }
@@ -67,8 +67,8 @@ bool TrackIndex::refresh(const Key& key, std::span<const Actor> actors, const Ti
                 return; // a malformed tree
             }
             for (const GroupMember& m : list) {
-                if (m.isActor()) {
-                    above[m.id] = path;
+                if (m.isTrack()) {
+                    above[m.kind + ":" + m.id] = path;
                 } else if (const TrackGroup* g = m.isGroup() ? groups.find(m.id) : nullptr) {
                     path.push_back(g->name);
                     walk(g->children, path, depth + 1);
@@ -85,7 +85,7 @@ bool TrackIndex::refresh(const Key& key, std::span<const Actor> actors, const Ti
         Entry& e = entries_[i];
         e.id = a.id;
         e.node = a.nodeName();
-        if (const auto it = above.find(a.id); it != above.end()) {
+        if (const auto it = above.find("actor:" + a.id); it != above.end()) {
             e.groups = it->second;
         }
         for (std::size_t c = 0; c < a.clips.size(); ++c) {
@@ -125,6 +125,41 @@ bool TrackIndex::refresh(const Key& key, std::span<const Actor> actors, const Ti
             entries_[i].active.insert(entries_[i].active.end(), spans.begin(), spans.end());
         }
     }
+    // ADR-3050: the parameter tracks and routes, after the actors.
+    if (items != nullptr) {
+        const auto addItem = [&](std::string id, std::string_view kind, std::string node,
+                                 std::vector<std::string> names, std::vector<ActivitySpan> active) {
+            Entry e;
+            e.id = std::move(id);
+            e.node = std::move(node);
+            if (const auto it = above.find(std::string(kind) + ":" + e.id); it != above.end()) {
+                e.groups = it->second;
+            }
+            e.active = std::move(active);
+            e.words = lower(e.id) + "\n" + lower(e.node);
+            for (const std::string& n : names) {
+                e.words += "\n" + lower(n);
+            }
+            for (const std::string& g : e.groups) {
+                e.words += "\n" + lower(g);
+            }
+            entries_.push_back(std::move(e));
+        };
+        for (std::size_t i = 0; i < items->paramKeys.size() && i < items->paramAt.size(); ++i) {
+            if (items->paramAt[i] >= parameters.size()) {
+                addItem(items->paramKeys[i], kMemberParam, {}, {}, {});
+                continue;
+            }
+            const params::Track& t = parameters[items->paramAt[i]];
+            addItem(items->paramKeys[i], kMemberParam, std::string(parameterNode(t.target)), {t.target, parameterLabel(t)},
+                    parameterActivity(t, key.endOfPiece));
+        }
+        for (std::size_t i = 0; i < items->routeKeys.size() && i < items->routes.size(); ++i) {
+            const RouteInfo& r = items->routes[i];
+            addItem(items->routeKeys[i], kMemberRoute, std::string(parameterNode(r.target)),
+                    {r.source, r.target, routeLabel(r)}, routeActivity(r, key.endOfPiece));
+        }
+    }
     key_ = key;
     valid_ = true;
     return true;
@@ -151,41 +186,46 @@ std::vector<char> TrackIndex::match(const TrackFilter& filter, const FilterConte
     return keep;
 }
 
-std::vector<GroupRow> filteredGroupRows(const TimelineGroups& groups, std::span<const std::string> actors,
+std::vector<GroupRow> filteredGroupRows(const TimelineGroups& groups, const TrackIds& tracks,
                                         std::span<const char> keep) {
-    const std::vector<GroupRow> all = groupRows(groups, actors, {});
+    static const std::vector<std::string> kBothOpen{std::string(kSectionParams), std::string(kSectionRoutes)};
+    const std::vector<GroupRow> all = groupRows(groups, tracks, {}, kBothOpen);
+    const auto kept = [&](const GroupRow& r) {
+        const int slot = r.trackSlot(tracks);
+        return slot >= 0 && static_cast<std::size_t>(slot) < keep.size() && keep[static_cast<std::size_t>(slot)] != 0;
+    };
+    const auto isHeader = [](const GroupRow& r) {
+        return r.kind == GroupRow::Kind::Group || r.kind == GroupRow::Kind::Section;
+    };
     // Kept tracks below each group row: walk back up from each kept track through the open rows' depths.
-    std::vector<std::size_t> kept(all.size(), 0);
+    std::vector<std::size_t> below(all.size(), 0);
     std::vector<std::size_t> stack; // the group rows above the current row
     for (std::size_t i = 0; i < all.size(); ++i) {
         const GroupRow& r = all[i];
         while (!stack.empty() && all[stack.back()].depth >= r.depth) {
             stack.pop_back();
         }
-        if (r.kind == GroupRow::Kind::Group) {
+        if (isHeader(r)) {
             stack.push_back(i);
             continue;
         }
-        const bool k = r.actorIndex >= 0 && static_cast<std::size_t>(r.actorIndex) < keep.size() &&
-                       keep[static_cast<std::size_t>(r.actorIndex)] != 0;
-        if (k) {
+        if (kept(r)) {
             for (const std::size_t g : stack) {
-                ++kept[g];
+                ++below[g];
             }
         }
     }
     std::vector<GroupRow> out;
     for (std::size_t i = 0; i < all.size(); ++i) {
         GroupRow r = all[i];
-        if (r.kind == GroupRow::Kind::Group) {
-            if (kept[i] == 0) {
+        if (isHeader(r)) {
+            if (below[i] == 0) {
                 continue;
             }
-            r.trackCount = kept[i];
+            r.trackCount = below[i];
             r.collapsed = false;
             out.push_back(std::move(r));
-        } else if (r.actorIndex >= 0 && static_cast<std::size_t>(r.actorIndex) < keep.size() &&
-                   keep[static_cast<std::size_t>(r.actorIndex)] != 0) {
+        } else if (kept(r)) {
             out.push_back(std::move(r));
         }
     }

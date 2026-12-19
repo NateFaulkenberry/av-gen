@@ -94,6 +94,8 @@ private:
     std::string author_;
     bool organise_ = false;
     std::vector<std::string> actorsAtBegin_; // ADR-2973: the tracks there were when the request began
+    std::vector<std::string> paramsAtBegin_; // ADR-3051: the parameter track keys then
+    std::vector<std::string> routesAtBegin_; // ADR-3051: the route keys then
 };
 
 } // namespace avgen::app

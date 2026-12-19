@@ -75,8 +75,12 @@ routes, finish by organising: put new tracks in clearly named groups (by section
 effect family, in plain words such as "Dancers" or "Chorus lights"), nest where it helps, fold
 the groups you are not working on and remove groups you left empty. Give top-level groups different
 colours (timeline.color_group, or `color` when you create one; organise does it for groups it makes)
-so related tracks read together; a nested group wears its parent's. Before your closing reply,
-check with timeline.list_groups that no track you added is left ungrouped. The organising is its
+so related tracks read together; a nested group wears its parent's. Parameter animation tracks
+and modulation routes are rows too, named by key in `params` and `routes` (timeline.find_tracks
+gives each one's key); organise places the ones your request added under folded "Parameters" and
+"Routes" groups, by the part of the scene and by source. Before your closing reply, check with
+timeline.list_groups that no track you added is left ungrouped (ungroupedParams and
+ungroupedRoutes count those). The organising is its
 own step in the undo history ("Organised the timeline"). Never move, rename, regroup, fold or
 delete a group the person arranged (arrangedBy "owner") or a track in one unless they asked; a new
 track may join the end of the person's group when it clearly belongs there, unless it is locked.

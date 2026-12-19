@@ -1332,6 +1332,9 @@ nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bo
     if (timelineView_.flat) {
         doc["editor"]["timeline"]["flat"] = true;
     }
+    if (!timelineView_.open.empty()) {
+        doc["editor"]["timeline"]["open"] = timelineView_.open; // ADR-3050
+    }
     // ADR-2900: the timeline's groups. Only when there are any, so a project nobody grouped keeps the file it had; a block
     // this build could not read goes back unchanged.
     if (!timelineGroups_.empty()) {
@@ -2935,6 +2938,13 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
             }
             if (const auto f = tl->find("flat"); f != tl->end() && f->is_boolean()) {
                 timelineView_.flat = f->get<bool>();
+            }
+            if (const auto o = tl->find("open"); o != tl->end() && o->is_array()) {
+                for (const auto& id : *o) {
+                    if (id.is_string()) {
+                        timelineView_.open.push_back(id.get<std::string>());
+                    }
+                }
             }
         }
     }

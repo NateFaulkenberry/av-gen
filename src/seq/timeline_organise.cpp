@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <map>
+#include <utility>
 
 namespace avgen::seq {
 
@@ -49,11 +50,19 @@ std::string wordsName(const std::vector<std::string>& words) {
     return out;
 }
 
-// A group named `name`: under `parent` when one is given and holds it, else anywhere. The agent's first.
-std::optional<std::string> groupNamed(const TimelineGroups& g, const std::string& name, const std::string* parent) {
+// ADR-3051: a group that lists parameter tracks or routes is not where an actor of the same name goes.
+bool holdsItems(const TrackGroup& group) {
+    return std::any_of(group.children.begin(), group.children.end(),
+                       [](const GroupMember& m) { return m.isParam() || m.isRoute(); });
+}
+
+// A group named `name`: under `parent` when one is given and holds it, else anywhere. The agent's first. `forActors`
+// passes over groups of parameter tracks and routes.
+std::optional<std::string> groupNamed(const TimelineGroups& g, const std::string& name, const std::string* parent,
+                                      bool forActors = false) {
     std::optional<std::string> found;
     for (const auto& [id, group] : g.groups) {
-        if (group.name != name) {
+        if (group.name != name || (forActors && holdsItems(group))) {
             continue;
         }
         if (parent != nullptr && g.parentOf(GroupMember::group(id)).value_or(std::string{}) != *parent) {
@@ -106,7 +115,7 @@ OrganisePlan defaultOrganisePlan(const TimelineGroups& groups, std::span<const s
     for (const std::string& stem : stems) {
         const std::string name = stemName(stem);
         const auto& tracks = byStem[stem];
-        if (groupNamed(groups, name, nullptr)) {
+        if (groupNamed(groups, name, nullptr, true)) {
             plan.groups.push_back({name, tracks, {}, std::nullopt}); // an exact fit: into the group that has the name
         } else if (tracks.size() >= 2) {
             newStems.push_back(stem);
@@ -131,10 +140,156 @@ OrganisePlan defaultOrganisePlan(const TimelineGroups& groups, std::span<const s
     return plan;
 }
 
-Result<OrganiseOutcome> applyOrganisePlan(const TimelineGroups& in, std::span<const std::string> actors,
+std::pair<std::string, std::string> parameterGroupNames(std::string_view key) {
+    // The target: the key without its component and its occurrence number.
+    std::string_view target = key.substr(0, std::min(key.find('#'), key.find('~')));
+    const std::size_t slash = target.find('/');
+    const std::string_view first = target.substr(0, slash);
+    std::string outer;
+    if (first == "nodes") {
+        outer = "Node motion";
+    } else if (first == "material") {
+        outer = "Materials";
+    } else if (first == "fx") {
+        outer = "Effects";
+    } else {
+        outer = stemName(first);
+    }
+    std::string inner;
+    if (slash != std::string_view::npos) {
+        std::string_view second = target.substr(slash + 1);
+        second = second.substr(0, second.find('/'));
+        second = second.substr(0, second.find('_'));
+        inner = stemName(trackStem(second));
+    }
+    return {outer.empty() ? std::string("Other") : outer, inner};
+}
+
+std::string routeGroupName(std::string_view key) {
+    const std::string_view source = key.substr(0, key.find('>'));
+    const std::size_t dot = source.find('.');
+    const std::string_view first = source.substr(0, dot);
+    if ((first == "stem" || first == "role" || first == "audio") && dot != std::string_view::npos) {
+        std::string_view rest = source.substr(dot + 1);
+        return stemName(rest.substr(0, rest.find('.')));
+    }
+    return stemName(first);
+}
+
+OrganisePlan defaultItemPlan(const TimelineGroups& groups, const TrackIds& tracks, std::span<const std::string> freshParams,
+                             std::span<const std::string> freshRoutes) {
+    OrganisePlan plan;
+    const auto ungrouped = [&](const GroupMember& m) {
+        if (!tracks.exists(m)) {
+            return false;
+        }
+        const auto held = groups.parentOf(m);
+        return !held || held->empty();
+    };
+    // Parameter tracks: by outer group, then by inner name, each in the order first met.
+    std::vector<std::string> outers;
+    std::map<std::string, std::vector<std::pair<std::string, std::string>>> byOuter; // outer -> (inner, key)
+    for (const std::string& k : freshParams) {
+        if (!ungrouped(GroupMember::param(k))) {
+            continue;
+        }
+        auto [outer, inner] = parameterGroupNames(k);
+        if (!byOuter.contains(outer)) {
+            outers.push_back(outer);
+        }
+        byOuter[outer].emplace_back(std::move(inner), k);
+    }
+    const std::string kParams = "Parameters";
+    const std::string kRoutes = "Routes";
+    if (!outers.empty()) {
+        OrganiseGroup top;
+        top.name = kParams;
+        top.onlyUnderParent = true;
+        top.foldWhenMade = true;
+        plan.groups.push_back(std::move(top));
+    }
+    for (const std::string& outer : outers) {
+        const auto& members = byOuter[outer];
+        OrganiseGroup og;
+        og.name = outer;
+        og.parent = kParams;
+        og.onlyUnderParent = true;
+        std::vector<OrganiseGroup> inners;
+        if (members.size() > 12) {
+            std::vector<std::string> names;
+            std::map<std::string, std::vector<std::string>> byInner;
+            for (const auto& [inner, k] : members) {
+                if (!byInner.contains(inner)) {
+                    names.push_back(inner);
+                }
+                byInner[inner].push_back(k);
+            }
+            for (const std::string& n : names) {
+                const auto& keys = byInner[n];
+                if (n.empty() || keys.size() < 2) {
+                    og.params.insert(og.params.end(), keys.begin(), keys.end());
+                    continue;
+                }
+                OrganiseGroup inner;
+                inner.name = n;
+                inner.parent = outer;
+                inner.onlyUnderParent = true;
+                inner.params = keys;
+                inners.push_back(std::move(inner));
+            }
+        } else {
+            for (const auto& [inner, k] : members) {
+                og.params.push_back(k);
+            }
+        }
+        plan.groups.push_back(std::move(og));
+        for (OrganiseGroup& inner : inners) {
+            plan.groups.push_back(std::move(inner));
+        }
+    }
+    // Routes: by source family.
+    std::vector<std::string> families;
+    std::map<std::string, std::vector<std::string>> byFamily;
+    for (const std::string& k : freshRoutes) {
+        if (!ungrouped(GroupMember::route(k))) {
+            continue;
+        }
+        std::string f = routeGroupName(k);
+        if (!byFamily.contains(f)) {
+            families.push_back(f);
+        }
+        byFamily[f].push_back(k);
+    }
+    if (!families.empty()) {
+        OrganiseGroup top;
+        top.name = kRoutes;
+        top.onlyUnderParent = true;
+        top.foldWhenMade = true;
+        for (const std::string& f : families) {
+            if (byFamily[f].size() < 2 || f.empty()) {
+                top.routes.insert(top.routes.end(), byFamily[f].begin(), byFamily[f].end());
+            }
+        }
+        plan.groups.push_back(std::move(top));
+        for (const std::string& f : families) {
+            if (byFamily[f].size() >= 2 && !f.empty()) {
+                OrganiseGroup g;
+                g.name = f;
+                g.parent = kRoutes;
+                g.onlyUnderParent = true;
+                g.routes = byFamily[f];
+                plan.groups.push_back(std::move(g));
+            }
+        }
+    }
+    return plan;
+}
+
+Result<OrganiseOutcome> applyOrganisePlan(const TimelineGroups& in, const TrackIds& actors,
                                           const OrganisePlan& plan, std::uint64_t seed) {
     OrganiseOutcome out;
     TimelineGroups g = in;
+    std::vector<std::pair<std::string, std::string>> madeOrFound; // (name, id) of each plan group, in plan order
     const auto make = [&](const std::string& name, const std::string& parent,
                           std::optional<std::uint32_t> color) -> Result<std::string> {
         if (!color && parent.empty()) {
@@ -160,7 +315,17 @@ Result<OrganiseOutcome> applyOrganisePlan(const TimelineGroups& in, std::span<co
         // does not go inside one of the owner's.
         std::string parent;
         if (!want.parent.empty()) {
-            if (const auto p = groupNamed(g, want.parent, nullptr); p && g.find(*p)->byAgent) {
+            // ADR-3051: a parent named by an earlier group of this plan, made or found under its own parent, comes first.
+            std::optional<std::string> p;
+            for (auto it = madeOrFound.rbegin(); it != madeOrFound.rend() && !p; ++it) {
+                if (it->first == want.parent) {
+                    p = it->second;
+                }
+            }
+            if (!p) {
+                p = groupNamed(g, want.parent, nullptr);
+            }
+            if (p && g.find(*p)->byAgent) {
                 parent = *p;
             } else if (!p) {
                 auto made = make(want.parent, "", std::nullopt);
@@ -170,9 +335,10 @@ Result<OrganiseOutcome> applyOrganisePlan(const TimelineGroups& in, std::span<co
                 parent = *made;
             }
         }
-        std::optional<std::string> target = groupNamed(g, want.name, &parent);
-        if (!target) {
-            target = groupNamed(g, want.name, nullptr);
+        const bool forActors = want.params.empty() && want.routes.empty() && !want.tracks.empty();
+        std::optional<std::string> target = groupNamed(g, want.name, &parent, forActors);
+        if (!target && !want.onlyUnderParent) {
+            target = groupNamed(g, want.name, nullptr, forActors);
         }
         if (!target) {
             auto made = make(want.name, parent, want.color);
@@ -180,14 +346,29 @@ Result<OrganiseOutcome> applyOrganisePlan(const TimelineGroups& in, std::span<co
                 return std::unexpected(made.error());
             }
             target = *made;
+            if (want.foldWhenMade && !want.folded) {
+                out.folds.emplace_back(*target, true);
+            }
         }
+        madeOrFound.emplace_back(want.name, *target);
         const bool ownersGroup = !g.find(*target)->byAgent;
-        for (const std::string& track : want.tracks) {
-            if (std::find(actors.begin(), actors.end(), track) == actors.end()) {
-                out.skipped.push_back(fmt::format("{}: there is no such track", track));
+        std::vector<GroupMember> wanted;
+        for (const std::string& t : want.tracks) {
+            wanted.push_back(GroupMember::actor(t));
+        }
+        for (const std::string& t : want.params) {
+            wanted.push_back(GroupMember::param(t));
+        }
+        for (const std::string& t : want.routes) {
+            wanted.push_back(GroupMember::route(t));
+        }
+        for (const GroupMember& m : wanted) {
+            const std::string& track = m.id;
+            if (!actors.exists(m)) {
+                out.skipped.push_back(fmt::format("{}: there is no such {}", track,
+                                                  m.isParam() ? "parameter track" : (m.isRoute() ? "route" : "track")));
                 continue;
             }
-            const GroupMember m = GroupMember::actor(track);
             const auto held = g.parentOf(m);
             if (held && *held == *target) {
                 continue;

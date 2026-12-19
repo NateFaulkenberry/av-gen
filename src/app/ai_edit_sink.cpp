@@ -1,6 +1,7 @@
 #include "app/ai_edit_sink.hpp"
 
 #include "app/engine.hpp"
+#include "app/timeline_items.hpp"
 #include "core/log.hpp"
 #include "seq/timeline_organise.hpp"
 
@@ -8,6 +9,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <unordered_set>
 
 namespace avgen::app {
 
@@ -27,30 +29,48 @@ std::vector<std::string> actorIds(const Engine& engine) {
 void EditHistoryTransactionSink::beginOrganise() {
     engine_->clearTimelineOrganiseMark();
     actorsAtBegin_.clear();
+    paramsAtBegin_.clear();
+    routesAtBegin_.clear();
     if (organise_) {
         actorsAtBegin_ = actorIds(*engine_);
+        TimelineItems items = timelineItems(*engine_);
+        paramsAtBegin_ = std::move(items.paramKeys);
+        routesAtBegin_ = std::move(items.routeKeys);
     }
 }
 
-// ADR-2973: the backstop. Tracks the request added and left at the top level go into groups by the default rules.
+// ADR-2973: the backstop. Tracks the request added and left at the top level go into groups by the default rules; and
+// (ADR-3051) so do the parameter tracks and routes it added and left in no group.
 void EditHistoryTransactionSink::organiseNewTracks() {
     const std::vector<std::string> ids = actorIds(*engine_);
-    std::vector<std::string> fresh;
-    for (const std::string& id : ids) {
-        if (std::find(actorsAtBegin_.begin(), actorsAtBegin_.end(), id) == actorsAtBegin_.end()) {
-            fresh.push_back(id);
+    const TimelineItems items = timelineItems(*engine_);
+    const auto freshOf = [](const std::vector<std::string>& now, const std::vector<std::string>& before) {
+        const std::unordered_set<std::string> had(before.begin(), before.end());
+        std::vector<std::string> out;
+        for (const std::string& id : now) {
+            if (!had.contains(id)) {
+                out.push_back(id);
+            }
         }
-    }
-    if (fresh.empty()) {
+        return out;
+    };
+    const std::vector<std::string> fresh = freshOf(ids, actorsAtBegin_);
+    const std::vector<std::string> freshParams = freshOf(items.paramKeys, paramsAtBegin_);
+    const std::vector<std::string> freshRoutes = freshOf(items.routeKeys, routesAtBegin_);
+    if (fresh.empty() && freshParams.empty() && freshRoutes.empty()) {
         return;
     }
     const seq::TimelineGroups& groups = engine_->timelineGroups();
-    const seq::OrganisePlan plan = seq::defaultOrganisePlan(groups, ids, fresh);
+    const seq::TrackIds tracks = items.ids(ids);
+    seq::OrganisePlan plan = seq::defaultOrganisePlan(groups, ids, fresh);
+    for (seq::OrganiseGroup& g : seq::defaultItemPlan(groups, tracks, freshParams, freshRoutes).groups) {
+        plan.groups.push_back(std::move(g));
+    }
     if (plan.empty()) {
         return;
     }
     const auto seed = static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
-    auto outcome = seq::applyOrganisePlan(groups, ids, plan, seed);
+    auto outcome = seq::applyOrganisePlan(groups, tracks, plan, seed);
     if (!outcome || !outcome->changed(groups)) {
         return;
     }
@@ -59,6 +79,14 @@ void EditHistoryTransactionSink::organiseNewTracks() {
         log::warn("ai: the new tracks were left ungrouped: {}", ok.error().message);
         return;
     }
+    // ADR-3051: the "Parameters" and "Routes" groups the pass made start folded (view state, not part of the entry).
+    std::vector<std::string> collapsed = engine_->timelineCollapsed();
+    for (const auto& [id, fold] : outcome->folds) {
+        if (fold && std::find(collapsed.begin(), collapsed.end(), id) == collapsed.end()) {
+            collapsed.push_back(id);
+        }
+    }
+    engine_->setTimelineCollapsed(std::move(collapsed));
     log::info("ai: put {} new track(s) into groups", outcome->placed.size());
 }
 

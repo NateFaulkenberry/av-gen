@@ -397,7 +397,13 @@ TEST_CASE("timeline.organise is its own undo step, after the request's", "[timel
     const std::string txn = rig.begin();
     rig.addActors({"drummer_01", "drummer_02", "drummer_03"}, as("engine", txn));
     const json out = rig.ok("timeline.organise", json{{"auto", true}}, as("assistant", txn)).result;
-    CHECK(out.at("placed").size() == 3);
+    // ADR-3051: with nothing named, the scene's ungrouped routes are placed too.
+    std::size_t drummers = 0;
+    for (const json& p : out.at("placed")) {
+        drummers += p.get<std::string>().starts_with("drummer_") ? 1 : 0;
+    }
+    CHECK(drummers == 3);
+    CHECK(out.at("placed").size() == 3 + out.at("params").get<std::size_t>() + out.at("routes").get<std::size_t>());
     rig.commit(txn);
 
     REQUIRE(rig.edits.history().undoSize() == base + 2);
@@ -475,11 +481,22 @@ TEST_CASE("timeline.find_tracks finds by id, group and moment, as the panel's Fi
     CHECK(r.at("count") == 2);
     CHECK(r["tracks"][0]["track"] == "alien_pop_01");
     CHECK(r["tracks"][0]["groups"] == json::array({"Chorus"}));
+    // ADR-3050: the scene's routes are tracks too, and a route acts at every moment; count the actors.
+    const auto actorsIn = [](const json& found) {
+        std::vector<std::string> ids;
+        for (const json& t : found.at("tracks")) {
+            if (t.at("kind") == "actor") {
+                ids.push_back(t.at("track").get<std::string>());
+            }
+        }
+        return ids;
+    };
     r = rig.ok("timeline.find_tracks", json{{"activeAt", 12.0}}, as("art")).result;
-    REQUIRE(r.at("count") == 1);
-    CHECK(r["tracks"][0]["track"] == "alien_pop_02");
+    CHECK(actorsIn(r) == std::vector<std::string>{"alien_pop_02"});
     r = rig.ok("timeline.find_tracks", json::object(), as("art")).result;
-    CHECK(r.at("count") == 3);
+    CHECK(actorsIn(r).size() == 3);
+    const json listed = rig.ok("timeline.list_groups", json::object(), as("art")).result;
+    CHECK(r.at("count") == 3 + listed.at("params").get<std::size_t>() + listed.at("routes").get<std::size_t>());
     CHECK(code(rig.call("timeline.find_tracks", json{{"clipsFrom", 1.0}}, as("art"))) == "INVALID_ARGUMENTS");
 }
 
@@ -631,4 +648,148 @@ TEST_CASE("Undo and redo walk every timeline edit back and forth exactly, and ne
                                 [](const json& a) { return a["id"].get<std::string>().starts_with("drone_"); }),
                  actors.end());
     CHECK(actors == sequence["actors"]);
+}
+
+// ---- ADR-3050/3051: parameter tracks and routes ---------------------------------------------------------------------
+
+namespace {
+
+// Adds authored parameter tracks (two keys each, at the current value) and routes, as `o`, through the tools a role uses.
+void addItems(Rig& rig, const std::vector<std::string>& tracks, const std::vector<std::pair<std::string, std::string>>& routes,
+              const api::CallOptions& o) {
+    const bool person = o.actor && o.actor->role == "person" && !o.transaction;
+    if (person) {
+        rig.sink->setOrganise(false);
+    }
+    for (const std::string& t : tracks) {
+        rig.ok("sequencer.add_keyframe", json{{"target", t}, {"time", 0.0}}, o);
+        rig.ok("sequencer.add_keyframe", json{{"target", t}, {"time", 2.0}}, o);
+    }
+    for (const auto& [source, target] : routes) {
+        rig.ok("modulation.create", json{{"source", source}, {"target", target}, {"amount", 0.5}}, o);
+    }
+    if (person) {
+        rig.sink->setOrganise(rig.organising);
+    }
+}
+
+std::vector<std::string> foundOfKind(const json& found, const std::string& kind) {
+    std::vector<std::string> out;
+    for (const json& t : found.at("tracks")) {
+        if (t.at("kind") == kind) {
+            out.push_back(t.at("track").get<std::string>());
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("timeline tools: parameter tracks and routes are found, grouped and moved by key, one undo step each",
+          "[timeline-tools][timeline-items]") {
+    Rig rig("items");
+    rig.cast(json::array({actor("lamp_1")}), as("person"));
+    addItems(rig, {"root/scale", "camera/fov"}, {{"audio.mid", "camera/roll"}, {"audio.mid", "camera/roll"}}, as("person"));
+    const std::size_t base = rig.edits.history().undoSize();
+
+    // Found by target and by source, each with its key.
+    json r = rig.ok("timeline.find_tracks", json{{"text", "camera/roll"}}, as("art")).result;
+    CHECK(foundOfKind(r, "route") == std::vector<std::string>{"audio.mid>camera/roll", "audio.mid>camera/roll~2"});
+    r = rig.ok("timeline.find_tracks", json{{"text", "fov"}}, as("art")).result;
+    CHECK(foundOfKind(r, "param") == std::vector<std::string>{"camera/fov"});
+
+    // Grouped with an actor, as one step.
+    const auto made = rig.ok("timeline.create_group",
+                             json{{"name", "Lamp"},
+                                  {"tracks", {"lamp_1"}},
+                                  {"params", {"root/scale"}},
+                                  {"routes", {"audio.mid>camera/roll~2"}}},
+                             as("person"));
+    const std::string lamp = made.result.at("id").get<std::string>();
+    CHECK(rig.edits.history().undoSize() == base + 1);
+    CHECK(rig.groups().find(lamp)->children ==
+          std::vector<seq::GroupMember>{seq::GroupMember::actor("lamp_1"), seq::GroupMember::param("root/scale"),
+                                        seq::GroupMember::route("audio.mid>camera/roll~2")});
+    json listed = rig.ok("timeline.list_groups", json::object(), as("person")).result;
+    CHECK(listed["groups"][0]["trackCount"] == 3);
+    CHECK(listed["groups"][0]["members"][1] == json{{"param", "root/scale"}});
+    CHECK(listed.at("ungroupedParams").get<std::size_t>() + 1 == listed.at("params").get<std::size_t>());
+    CHECK(listed.at("ungroupedRoutes").get<std::size_t>() + 1 == listed.at("routes").get<std::size_t>());
+
+    // Moved in and out by key; a key that names nothing is refused and changes nothing.
+    rig.ok("timeline.move", json{{"params", {"camera/fov"}}, {"to", "Lamp"}}, as("person"));
+    CHECK(rig.groups().find(lamp)->children.size() == 4);
+    CHECK(rig.edits.history().undoSize() == base + 2);
+    CHECK(code(rig.call("timeline.move", json{{"routes", {"nope>x"}}, {"to", "Lamp"}}, as("person"))) == "NOT_FOUND");
+    CHECK(rig.edits.history().undoSize() == base + 2);
+    // The search finds them by their group now.
+    r = rig.ok("timeline.find_tracks", json{{"text", "lamp"}}, as("art")).result;
+    CHECK(r.at("count") == 4);
+
+    REQUIRE(rig.undo());
+    CHECK(rig.groups().find(lamp)->children.size() == 3);
+}
+
+TEST_CASE("The organising pass groups the parameter tracks and routes a request added, folded, as its own step",
+          "[timeline-tools][timeline-items]") {
+    Rig rig("itemsorganise");
+    rig.cast(json::array({actor("moon")}), as("person"));
+    const json before = rig.ok("timeline.list_groups", json::object(), as("person")).result;
+    const std::size_t base = rig.edits.history().undoSize();
+
+    const std::string txn = rig.begin();
+    addItems(rig, {"camera/fov", "camera/roll", "root/scale"},
+             {{"audio.bass", "camera/fov"}, {"audio.bass", "camera/roll"}, {"audio.treble", "camera/fov"}}, as("engine", txn));
+    rig.commit(txn);
+
+    // The request's edit, then the organising pass as an entry of its own.
+    REQUIRE(rig.edits.history().undoSize() == base + 2);
+    CHECK(rig.labels().back() == seq::kOrganisedLabel);
+    const auto params = rig.idOf("Parameters");
+    const auto routes = rig.idOf("Routes");
+    REQUIRE(params);
+    REQUIRE(routes);
+    CHECK(rig.groups().find(*params)->byAgent);
+    const auto camera = rig.idOf("Camera");
+    REQUIRE(camera);
+    CHECK(rig.groups().parentOf(seq::GroupMember::group(*camera)) == *params);
+    CHECK(childIds(*rig.groups().find(*camera)) == std::vector<std::string>{"camera/fov", "camera/roll"});
+    REQUIRE(rig.idOf("Root"));
+    CHECK(childIds(*rig.groups().find(*rig.idOf("Root"))) == std::vector<std::string>{"root/scale"});
+    const auto bass = rig.idOf("Bass");
+    REQUIRE(bass);
+    CHECK(rig.groups().parentOf(seq::GroupMember::group(*bass)) == *routes);
+    CHECK(childIds(*rig.groups().find(*bass)) == std::vector<std::string>{"audio.bass>camera/fov", "audio.bass>camera/roll"});
+    // The treble route is alone in its family: it sits in Routes itself.
+    CHECK(rig.groups().parentOf(seq::GroupMember::route("audio.treble>camera/fov")) == *routes);
+    // The two new top groups start folded; the scene's own routes, there before the request, are left alone.
+    const auto& folded = rig.engine.timelineCollapsed();
+    CHECK(std::find(folded.begin(), folded.end(), *params) != folded.end());
+    CHECK(std::find(folded.begin(), folded.end(), *routes) != folded.end());
+    const json after = rig.ok("timeline.list_groups", json::object(), as("person")).result;
+    CHECK(after.at("ungroupedRoutes") == before.at("ungroupedRoutes"));
+    CHECK(after.at("ungroupedParams") == before.at("ungroupedParams"));
+
+    // Undo once: the organising goes, the tracks and routes stay.
+    REQUIRE(rig.undo());
+    CHECK_FALSE(rig.idOf("Parameters"));
+    CHECK(rig.ok("timeline.list_groups", json::object(), as("person")).result.at("routes") == after.at("routes"));
+}
+
+TEST_CASE("An agent never moves a parameter track or route out of the owner's group", "[timeline-tools][timeline-items]") {
+    Rig rig("itemsguard");
+    rig.cast(json::array({actor("lamp_1")}), as("person"));
+    addItems(rig, {"camera/fov"}, {{"audio.mid", "camera/fov"}}, as("person"));
+    rig.ok("timeline.create_group", json{{"name", "Mine"}, {"params", {"camera/fov"}}}, as("person"));
+    const std::string txn = rig.begin();
+    auto r = rig.call("timeline.move", json{{"params", {"camera/fov"}}, {"to", ""}}, as("engine", txn));
+    CHECK(code(r) == "FAILED_PRECONDITION");
+    // A route in no group may join the owner's group at its end.
+    rig.ok("timeline.move", json{{"routes", {"audio.mid>camera/fov"}}, {"to", "Mine"}}, as("engine", txn));
+    // The organising pass leaves the owner's members where they are.
+    const json out = rig.ok("timeline.organise", json{{"auto", true}, {"params", {"camera/fov"}}}, as("engine", txn)).result;
+    CHECK(out.at("placed").empty());
+    rig.commit(txn);
+    CHECK(childIds(*rig.groups().find(*rig.idOf("Mine"))) ==
+          std::vector<std::string>{"camera/fov", "audio.mid>camera/fov"});
 }
