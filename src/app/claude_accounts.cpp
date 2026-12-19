@@ -254,7 +254,8 @@ json ClaudeSettings::toJson() const {
                                 {"art", choiceJson(agents.art)},
                                 {"atOnce", agents.atOnce},
                                 {"blender", agents.blender},
-                                {"blenderMcp", agents.blenderMcp}}},
+                                {"blenderMcp", agents.blenderMcp},
+                                {"houdini", agents.houdini}}},
                 {"readableFolders", readableFolders}};
 }
 
@@ -290,7 +291,8 @@ Result<ClaudeSettings> ClaudeSettings::fromJson(const json& doc) {
         if (const auto n = it->find("atOnce"); n != it->end() && n->is_number_integer()) {
             out.agents.atOnce = std::clamp(n->get<int>(), kAgentsAtOnceMin, kAgentsAtOnceMax);
         }
-        for (auto [key, field] : {std::pair{"blender", &out.agents.blender}, std::pair{"blenderMcp", &out.agents.blenderMcp}}) {
+        for (auto [key, field] : {std::pair{"blender", &out.agents.blender}, std::pair{"blenderMcp", &out.agents.blenderMcp},
+                                  std::pair{"houdini", &out.agents.houdini}}) {
             if (const auto v = it->find(key); v != it->end() && v->is_string()) {
                 const std::string path = v->get<std::string>();
                 if (path.empty() || path.front() == '/') {

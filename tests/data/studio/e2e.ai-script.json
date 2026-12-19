@@ -432,6 +432,50 @@
           "text": "The exposure swells with the bass."
         }
       ]
+    },
+    {
+      "contains": "procedural rock pile",
+      "turns": [
+        {
+          "text": "Asking the art agent for a rock pile.",
+          "delegations": [
+            {
+              "id": "e2e_art",
+              "agent": "art",
+              "description": "A procedural rock pile",
+              "prompt": "Make a procedural rock pile for the stage and import it.",
+              "text": "Made e2e_rocks in Houdini (OBJ), finished the GLB in Blender, and imported it.",
+              "toolCalls": [
+                {
+                  "id": "e2e_art_houdini",
+                  "name": "houdini.run",
+                  "arguments": {
+                    "code": "obj work/e2e_rocks/e2e_rocks.obj\n",
+                    "saveAs": "e2e_rocks"
+                  }
+                },
+                {
+                  "id": "e2e_art_blender",
+                  "name": "blender.run",
+                  "arguments": {
+                    "code": "need work/e2e_rocks/e2e_rocks.obj\nglb out/e2e_rocks.glb 0.45 0.42 0.38\n"
+                  }
+                },
+                {
+                  "id": "e2e_art_import",
+                  "name": "asset.import",
+                  "arguments": {
+                    "file": "art/out/e2e_rocks.glb"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "The rock pile is in the project as e2e_rocks."
+        }
+      ]
     }
   ]
 }

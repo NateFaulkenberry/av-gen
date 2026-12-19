@@ -25,6 +25,18 @@
 //
 // As Blender (`--background ...`): finds `filepath="..."` in the --python-expr argument and writes an empty file there
 // (the lane's empty .blend), then exits 0.
+//
+// As Houdini's hython (`<runner.py> <request.json>`, ADR-3092): reads the request Studio wrote ({mode, code, result, art,
+// hip}), runs the script file in the same language, and writes the runner's result.json: {ok, result: {steps},
+// error, capabilities, version}. The licence is the word in a file `fake-licence` beside the executable it was started
+// as: `apprentice` (the default: no glTF export), `indie` (glTF allowed), or `none` (prints Houdini's no-licence line and
+// exits 3, as hython does). Three more ops, for Houdini's scripts:
+//
+//   obj <path>             write a small valid OBJ (a box); a relative path is the art folder's
+//   env <NAME>             report an environment variable's value (in the step's "value")
+//   gpu                    open the GPU (IOKit, the first IOAccelerator): the sandbox decides
+//   need <path>            fail unless the file is there (a step that needs an earlier one's output); relative: the art
+//                          folder's
 
 #include <nlohmann/json.hpp>
 
@@ -35,11 +47,17 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <iostream>
 #include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
+
+#if defined(__APPLE__)
+#include <IOKit/IOKitLib.h>
+#include <mach/mach.h>
+#endif
 
 #include <arpa/inet.h>
 #include <dirent.h>
@@ -283,7 +301,7 @@ json runScript(const std::string& script, bool& failed, std::string& failure) {
         }
         std::string arg;
         words >> arg;
-        if (op == "glb" || op == "png") { // only the demo's two ops take art-relative paths; the others are as they were
+        if (op == "glb" || op == "png" || op == "obj" || op == "need") { // these take art-relative paths; the others are as they were
             arg = resolved(arg);
         }
         if (op == "glb") {
@@ -306,6 +324,45 @@ json runScript(const std::string& script, bool& failed, std::string& failure) {
             int err = 0;
             const bool ok = writeFile(arg, pngBytes(r, g, b), err);
             steps.push_back(step(op, arg, ok, err));
+        } else if (op == "obj") {
+            const std::string text = "# avgen fake hython\no box\nv -0.5 0 -0.5\nv 0.5 0 -0.5\nv 0.5 0 0.5\nv -0.5 0 0.5\n"
+                                     "v -0.5 1 -0.5\nv 0.5 1 -0.5\nv 0.5 1 0.5\nv -0.5 1 0.5\n"
+                                     "f 1 2 3 4\nf 8 7 6 5\nf 1 5 6 2\nf 2 6 7 3\nf 3 7 8 4\nf 4 8 5 1\n";
+            const std::string dir = arg.substr(0, arg.find_last_of('/'));
+            ::mkdir(dir.c_str(), 0755);
+            int err = 0;
+            const bool ok = writeFile(arg, text, err);
+            steps.push_back(step(op, arg, ok, err));
+        } else if (op == "need") {
+            struct stat st {};
+            const bool ok = ::stat(arg.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+            steps.push_back(step(op, arg, ok, ENOENT));
+            if (!ok) {
+                failed = true;
+                failure = "the file " + arg + " is not there";
+            }
+        } else if (op == "env") {
+            const char* v = std::getenv(arg.c_str());
+            json st = step(op, arg, v != nullptr, ENOENT);
+            st["value"] = v != nullptr ? std::string(v) : std::string();
+            steps.push_back(st);
+        } else if (op == "gpu") {
+#if defined(__APPLE__)
+            const io_service_t service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOAccelerator"));
+            io_connect_t connect = 0;
+            const kern_return_t kr = service != 0 ? IOServiceOpen(service, mach_task_self(), 0, &connect) : KERN_FAILURE;
+            if (connect != 0) {
+                IOServiceClose(connect);
+            }
+            if (service != 0) {
+                IOObjectRelease(service);
+            }
+            json st = step(op, "IOAccelerator", kr == KERN_SUCCESS, EPERM);
+            st["found"] = service != 0;
+            steps.push_back(st);
+#else
+            steps.push_back(step(op, "IOAccelerator", false, ENOENT));
+#endif
         } else if (op == "write") {
             std::string text;
             std::getline(words, text);
@@ -444,7 +501,56 @@ int actAsBlender(int argc, char** argv) {
 
 } // namespace
 
+// As hython: the runner's request in, its result file out.
+int actAsHython(char** argv) {
+    const std::string self = argv[0];
+    const std::string dir = self.find('/') == std::string::npos ? "." : self.substr(0, self.find_last_of('/'));
+    std::string licence = "apprentice";
+    {
+        std::ifstream in(dir + "/fake-licence");
+        if (in) {
+            in >> licence;
+        }
+    }
+    if (licence == "none") {
+        std::cout << "No licenses could be found to run this application.\n";
+        std::cout.flush();
+        return 3;
+    }
+    std::ifstream reqIn(argv[2]);
+    const json req = json::parse(reqIn, nullptr, false);
+    if (!req.is_object()) {
+        std::cerr << "fake hython: no request\n";
+        return 2;
+    }
+    gArtFolder = req.value("art", std::string{});
+    const bool apprentice = licence == "apprentice";
+    json doc{{"ok", true},
+             {"version", "22.0.fake"},
+             {"capabilities", {{"licence", licence}, {"gltfExport", !apprentice}, {"objExport", true},
+                               {"watermarkedRenders", apprentice}}}};
+    if (req.value("mode", std::string{}) != "probe") {
+        std::ifstream codeIn(req.value("code", std::string{}));
+        const std::string script((std::istreambuf_iterator<char>(codeIn)), std::istreambuf_iterator<char>());
+        bool failed = false;
+        std::string failure;
+        const json steps = runScript(script, failed, failure);
+        doc["ok"] = !failed;
+        doc["result"] = json{{"steps", steps}, {"hip", req.value("hip", json(nullptr))}};
+        if (failed) {
+            doc["error"] = failure;
+        }
+        std::cout << "fake hython ran " << steps.size() << " step(s)\n";
+    }
+    std::ofstream out(req.value("result", std::string{}));
+    out << doc.dump();
+    return 0;
+}
+
 int main(int argc, char** argv) {
+    if (argc == 3 && std::string(argv[1]).ends_with(".py")) {
+        return actAsHython(argv);
+    }
     for (int i = 1; i < argc; ++i) {
         if (std::string(argv[i]) == "--background") {
             return actAsBlender(argc, argv);

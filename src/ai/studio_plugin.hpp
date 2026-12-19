@@ -22,7 +22,7 @@ namespace avgen::ai {
 inline constexpr const char* kStudioPluginName = "avgen-studio";
 
 // Every skill the plugin carries, as the agent definition names them: "avgen-studio:scene-authoring",
-// "avgen-studio:art-handoff", "avgen-studio:art-apps".
+// "avgen-studio:art-handoff", "avgen-studio:art-apps", "avgen-studio:houdini-authoring".
 [[nodiscard]] const std::vector<std::string>& studioSkillNames();
 // The ones `role` preloads: scene-authoring and art-handoff for the engine and art agents; for the art agent also the
 // application chooser (art-apps) when any application can run (ADR-3091); an application's own skill when it can.

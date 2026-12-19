@@ -1,0 +1,996 @@
+#include "ai/houdini_lane.hpp"
+
+#include "ai/art_lane.hpp"
+#include "ai/art_sandbox.hpp"
+#include "core/log.hpp"
+
+#include <fmt/format.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cerrno>
+#include <csignal>
+#include <cstring>
+#include <fstream>
+#include <regex>
+#include <sstream>
+
+#include <fcntl.h>
+#include <spawn.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+// The system's libarchive (as assets/archive_extract.cpp): no header ships with macOS, so the calls are declared here.
+extern "C" {
+struct archive;
+struct archive_entry;
+struct archive* archive_read_new(void);
+int archive_read_support_filter_none(struct archive*);
+int archive_read_support_format_zip(struct archive*);
+int archive_read_open_filename(struct archive*, const char* filename, size_t blockSize);
+int archive_read_next_header(struct archive*, struct archive_entry**);
+ssize_t archive_read_data(struct archive*, void*, size_t);
+int archive_read_data_skip(struct archive*);
+int archive_read_free(struct archive*);
+const char* archive_entry_pathname(struct archive_entry*);
+mode_t archive_entry_filetype(struct archive_entry*);
+int64_t archive_entry_size(struct archive_entry*);
+}
+
+namespace avgen::ai {
+namespace fs = std::filesystem;
+using nlohmann::json;
+
+namespace {
+
+constexpr std::size_t kOutputCap = 32u << 10;
+constexpr std::size_t kPageCap = 24u << 10;
+constexpr int kLicencePort = 1714; // hserver, the local licence server every Houdini process asks
+constexpr const char* kNoLicence = "No licenses could be found";
+
+bool executable(const fs::path& p) {
+    std::error_code ec;
+    return !p.empty() && fs::is_regular_file(p, ec) && ::access(p.c_str(), X_OK) == 0;
+}
+
+fs::path resolvedPath(const fs::path& p) {
+    std::error_code ec;
+    fs::path out = fs::weakly_canonical(p, ec);
+    return ec ? p : out;
+}
+
+bool inside(const fs::path& p, const fs::path& root) {
+    const auto [r, q] = std::mismatch(root.begin(), root.end(), p.begin(), p.end());
+    return r == root.end();
+}
+
+Result<void> writePrivate(const fs::path& path, const std::string& text) {
+    const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (fd < 0) {
+        return fail("cannot write '{}': {}", path.string(), std::strerror(errno));
+    }
+    std::size_t done = 0;
+    while (done < text.size()) {
+        const ssize_t n = ::write(fd, text.data() + done, text.size() - done);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            ::close(fd);
+            return fail("cannot write '{}': {}", path.string(), std::strerror(errno));
+        }
+        done += static_cast<std::size_t>(n);
+    }
+    ::close(fd);
+    return {};
+}
+
+std::string readText(const fs::path& path, std::size_t cap = std::string::npos) {
+    std::ifstream in(path, std::ios::binary);
+    std::string s((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (s.size() > cap) {
+        s = s.substr(s.size() - cap); // the end is what explains a failure
+    }
+    return s;
+}
+
+// The run's log as the agent should read it: Houdini prints a line per OpenCL probe when the GPU is denied; folded.
+std::string tidyLog(const std::string& log) {
+    std::istringstream lines(log);
+    std::string line;
+    std::string out;
+    int opencl = 0;
+    while (std::getline(lines, line)) {
+        if (line.rfind("OpenCL Exception", 0) == 0) {
+            ++opencl;
+            continue;
+        }
+        out += line + "\n";
+    }
+    if (opencl > 0) {
+        out += fmt::format("({} OpenCL device errors: there is no GPU in the sandbox and no CPU OpenCL device on this Mac, "
+                           "so OpenCL nodes fail)\n",
+                           opencl);
+    }
+    if (out.size() > 4000) {
+        out = "...\n" + out.substr(out.size() - 4000);
+    }
+    return out;
+}
+
+struct ProcessEnd {
+    enum class How : std::uint8_t { Exited, Cancelled, TimedOut, NotStarted };
+    How how = How::NotStarted;
+    int exitCode = -1;
+    std::string message;
+};
+
+// One sandboxed process in a group of its own, its stdout and stderr into `output`, waited for. `group` is set while it
+// runs (under `handle`), so a cancel from another thread reaches it.
+ProcessEnd runGroup(const std::vector<std::string>& argv, const std::vector<std::string>& env, const fs::path& cwd,
+                    const fs::path& output, std::chrono::milliseconds timeout, const std::function<bool()>& cancelled,
+                    pid_t& group, std::mutex& handle) {
+    ProcessEnd end;
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+    posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, output.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    posix_spawn_file_actions_adddup2(&actions, STDOUT_FILENO, STDERR_FILENO);
+#if defined(__APPLE__) && defined(__MAC_OS_X_VERSION_MIN_REQUIRED) && __MAC_OS_X_VERSION_MIN_REQUIRED >= 260000
+    posix_spawn_file_actions_addchdir(&actions, cwd.c_str());
+#else
+    posix_spawn_file_actions_addchdir_np(&actions, cwd.c_str());
+#endif
+    posix_spawnattr_t attr;
+    posix_spawnattr_init(&attr);
+    short flags = POSIX_SPAWN_SETPGROUP;
+#ifdef POSIX_SPAWN_CLOEXEC_DEFAULT
+    flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
+#endif
+    posix_spawnattr_setflags(&attr, flags);
+    posix_spawnattr_setpgroup(&attr, 0);
+    std::vector<std::string> a = argv;
+    std::vector<std::string> e = env;
+    std::vector<char*> ca;
+    for (std::string& s : a) {
+        ca.push_back(s.data());
+    }
+    ca.push_back(nullptr);
+    std::vector<char*> ce;
+    for (std::string& s : e) {
+        ce.push_back(s.data());
+    }
+    ce.push_back(nullptr);
+    pid_t pid = -1;
+    const int rc = ::posix_spawn(&pid, a[0].c_str(), &actions, &attr, ca.data(), ce.data());
+    posix_spawn_file_actions_destroy(&actions);
+    posix_spawnattr_destroy(&attr);
+    if (rc != 0) {
+        end.message = fmt::format("cannot start '{}': {}", a[0], std::strerror(rc));
+        return end;
+    }
+    {
+        const std::lock_guard lock(handle);
+        group = pid;
+    }
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    int status = 0;
+    ProcessEnd::How killedFor = ProcessEnd::How::Exited;
+    for (;;) {
+        const pid_t r = ::waitpid(pid, &status, WNOHANG);
+        if (r == pid || (r < 0 && errno != EINTR)) {
+            break;
+        }
+        if (killedFor == ProcessEnd::How::Exited) {
+            if (cancelled && cancelled()) {
+                killedFor = ProcessEnd::How::Cancelled;
+            } else if (std::chrono::steady_clock::now() > deadline) {
+                killedFor = ProcessEnd::How::TimedOut;
+            }
+            if (killedFor != ProcessEnd::How::Exited) {
+                (void)::killpg(pid, SIGKILL);
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds{20});
+    }
+    {
+        const std::lock_guard lock(handle);
+        (void)::killpg(pid, SIGKILL); // anything it left behind in its group (husk)
+        group = -1;
+    }
+    // Killed from another thread (Stop, a show) while it ran: that is a cancel, not a crash.
+    if (killedFor == ProcessEnd::How::Exited && WIFSIGNALED(status) && cancelled && cancelled()) {
+        killedFor = ProcessEnd::How::Cancelled;
+    }
+    end.how = killedFor;
+    end.exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + (WIFSIGNALED(status) ? WTERMSIG(status) : 0);
+    return end;
+}
+
+std::atomic<int> gScratchCounter{0};
+
+} // namespace
+
+// ---- finding ----------------------------------------------------------------------------------------------------------
+
+fs::path locateHython(std::string_view configured) {
+    if (!configured.empty()) {
+        const fs::path p{std::string(configured)};
+        return executable(p) ? p : fs::path{};
+    }
+    const fs::path standard = kHoudiniDefaultHython;
+    return executable(standard) ? standard : fs::path{};
+}
+
+fs::path houdiniInstallRoot(const fs::path& hython) {
+    const fs::path real = resolvedPath(hython);
+    for (fs::path p = real.parent_path(); !p.empty() && p != p.root_path(); p = p.parent_path()) {
+        std::error_code ec;
+        if (fs::is_directory(p / "Frameworks" / "Houdini.framework", ec)) {
+            return p;
+        }
+    }
+    return real.parent_path();
+}
+
+fs::path houdiniHelpDir(const fs::path& hython) { return resolvedPath(hython).parent_path().parent_path() / "houdini" / "help"; }
+
+std::vector<std::string> houdiniEnvironment(const fs::path& scratch, const fs::path& hython, int threads) {
+    const fs::path bin = resolvedPath(hython).parent_path();
+    return {
+        "HOME=" + (scratch / "home").string(),
+        "TMPDIR=" + (scratch / "tmp").string() + "/",
+        // The Karma ROP starts husk through the shell, by name.
+        "PATH=" + bin.string() + ":/usr/bin:/bin",
+        "LANG=en_US.UTF-8",
+        // Preferences, packages and houdini.env: the scratch folder's, never the person's.
+        "HOUDINI_USER_PREF_DIR=" + (scratch / "prefs" / "houdini__HVER__").string(),
+        "HOUDINI_NO_ENV_FILE=1",
+        "HOUDINI_TEMP_DIR=" + (scratch / "tmp").string(),
+        // A failed licence check must never open the License Administrator or the Apprentice installer.
+        "HOUDINI_NOHKEY=1",
+        "HOUDINI_ANONYMOUS_STATISTICS=0",
+        "HOUDINI_DISABLE_BACKGROUND_HELP_INDEXING=1",
+        "HOUDINI_NO_START_PAGE_SPLASH=1",
+        // No GPU device (the sandbox denies it anyway; this Mac has no CPU OpenCL device, so OpenCL nodes fail).
+        "HOUDINI_OCL_DEVICETYPE=CPU",
+        "HOUDINI_MAXTHREADS=" + std::to_string(std::max(1, threads)),
+        "PYTHONDONTWRITEBYTECODE=1",
+        "PYTHONNOUSERSITE=1",
+    };
+}
+
+const std::string& houdiniRunnerSource() {
+    static const std::string source = R"AVGENPY(# AV Gen Studio's Houdini runner: one script in a fresh, windowless Houdini (hython), inside the art sandbox.
+# Studio writes this file, the request and the script into the lane's scratch folder and runs
+#   hython <this file> <request.json>
+# The request names the script, the result file, the project's art/ folder and an optional .hip* to load first.
+import json as _avgen_json
+import math as _avgen_math
+import os as _avgen_os
+import sys as _avgen_sys
+import traceback as _avgen_tb
+
+_avgen_req = _avgen_json.load(open(_avgen_sys.argv[1]))
+
+
+def _avgen_write(doc):
+    with open(_avgen_req["result"], "w") as f:
+        _avgen_json.dump(doc, f, default=str)
+
+
+try:
+    import hou
+except Exception:
+    _avgen_write({"ok": False, "stage": "start", "error": _avgen_tb.format_exc()})
+    raise SystemExit(4)
+
+_avgen_licence = str(hou.licenseCategory()).split(".")[-1].lower()
+_avgen_apprentice = _avgen_licence.startswith("apprentice")
+# What this licence may export. Apprentice may export OBJ (and .bgeo) but not glTF, FBX or Alembic, whatever the
+# software lets through, and its renders are watermarked (SideFX's edition comparison).
+AVGEN_CAPABILITIES = {
+    "licence": _avgen_licence,
+    "gltfExport": not _avgen_apprentice,
+    "objExport": True,
+    "watermarkedRenders": _avgen_apprentice,
+}
+_avgen_version = hou.applicationVersionString()
+
+if _avgen_req.get("mode") == "probe":
+    _avgen_write({"ok": True, "capabilities": AVGEN_CAPABILITIES, "version": _avgen_version})
+    raise SystemExit(0)
+
+AVGEN_ART = _avgen_req["art"]
+AVGEN_OUT = _avgen_os.path.join(AVGEN_ART, "out")
+AVGEN_PREVIEW = _avgen_os.path.join(AVGEN_ART, "preview")
+AVGEN_WORK = _avgen_os.path.join(AVGEN_ART, "work")
+AVGEN_SRC = _avgen_os.path.join(AVGEN_ART, "src", "houdini")
+for _d in (AVGEN_OUT, AVGEN_PREVIEW, AVGEN_WORK, AVGEN_SRC):
+    _avgen_os.makedirs(_d, exist_ok=True)
+_avgen_os.chdir(AVGEN_ART)
+if _avgen_req.get("hip"):
+    hou.hipFile.load(_avgen_req["hip"], suppress_save_prompt=True, ignore_load_warnings=True)
+
+
+def _avgen_sop(node):
+    n = hou.node(node) if isinstance(node, str) else node
+    if n is None:
+        raise ValueError("no node %r" % (node,))
+    if n.type().category() == hou.objNodeTypeCategory():
+        n = n.renderNode() or n.displayNode()
+    if n is None or n.type().category() != hou.sopNodeTypeCategory():
+        raise ValueError("%r is not a SOP (geometry) node" % (node,))
+    return n
+
+
+def _avgen_rel(path):
+    return _avgen_os.path.relpath(path, _avgen_os.path.dirname(AVGEN_ART))
+
+
+def _avgen_handoff(asset, produced, notes=""):
+    folder = _avgen_os.path.join(AVGEN_WORK, asset)
+    _avgen_os.makedirs(folder, exist_ok=True)
+    doc = {"asset": asset, "step": "houdini", "produced": [_avgen_rel(p) for p in produced], "units": "metres",
+           "upAxis": "Y", "licence": _avgen_licence, "notes": notes}
+    with open(_avgen_os.path.join(folder, "handoff.json"), "w") as f:
+        _avgen_json.dump(doc, f, indent=2)
+
+
+def avgen_export_obj(node, asset, notes=""):
+    """Write a SOP's geometry as art/work/<asset>/<asset>.obj (geometry, normals, UVs; no materials) and the step's
+    handoff.json. Returns the path relative to the project. Finish it into a GLB in Blender."""
+    geo = _avgen_sop(node).geometry()
+    folder = _avgen_os.path.join(AVGEN_WORK, asset)
+    _avgen_os.makedirs(folder, exist_ok=True)
+    path = _avgen_os.path.join(folder, asset + ".obj")
+    geo.saveToFile(path)
+    _avgen_handoff(asset, [path], notes)
+    return _avgen_rel(path)
+
+
+def avgen_export_glb(node, asset):
+    """Export a SOP as art/out/<asset>.glb with the glTF ROP (no Draco). Only on a licence that may export glTF."""
+    if not AVGEN_CAPABILITIES["gltfExport"]:
+        raise RuntimeError("this Houdini licence (%s) may not export glTF: export OBJ with avgen_export_obj, then "
+                           "make the GLB in Blender" % _avgen_licence)
+    sop = _avgen_sop(node)
+    path = _avgen_os.path.join(AVGEN_OUT, asset + ".glb")
+    rop = hou.node("/out").createNode("gltf", "avgen_gltf_" + asset)
+    for name, value in (("outputfile", path), ("makepath", 1), ("usesoppath", 1), ("soppath", sop.path()),
+                        ("usedracocompression", 0), ("exportmaterials", 1)):
+        if rop.parm(name) is not None:
+            rop.parm(name).set(value)
+    rop.render()
+    rop.destroy()
+    return _avgen_rel(path)
+
+
+def avgen_preview(node, asset, size=384, samples=16):
+    """A small Karma CPU render of a SOP into art/preview/<asset>_houdini.png, framed on its bounds, lit by a key light
+    and an environment light. Watermarked on an Apprentice licence. Returns the path relative to the project."""
+    sop = _avgen_sop(node)
+    size = max(64, min(int(size), 512))
+    bb = sop.geometry().boundingBox()
+    c = bb.center()
+    r = max(bb.sizevec().length() * 0.5, 1e-3)
+    obj = hou.node("/obj")
+    cam = obj.createNode("cam", "avgen_cam_" + asset)
+    cam.parmTuple("t").set((c[0], c[1] + 0.45 * r, c[2] + 2.8 * r))
+    cam.parmTuple("r").set((-_avgen_math.degrees(_avgen_math.atan2(0.45, 2.8)), 0, 0))
+    cam.parm("resx").set(size)
+    cam.parm("resy").set(size)
+    key = obj.createNode("hlight", "avgen_key_" + asset)
+    key.parmTuple("t").set((c[0] + 2.5 * r, c[1] + 3.0 * r, c[2] + 2.5 * r))
+    env = obj.createNode("envlight", "avgen_env_" + asset)
+    if env.parm("light_intensity") is not None:
+        env.parm("light_intensity").set(0.6)
+    rop = hou.node("/out").createNode("karma", "avgen_karma_" + asset)
+    path = _avgen_os.path.join(AVGEN_PREVIEW, asset + "_houdini.png")
+    for name, value in (("engine", "cpu"), ("camera", cam.path()), ("resolutionx", size), ("resolutiony", size),
+                        ("samplesperpixel", int(samples)), ("picture", path)):
+        if rop.parm(name) is not None:
+            rop.parm(name).set(value)
+    rop.render()
+    for n in (rop, env, key, cam):
+        n.destroy()
+    return _avgen_rel(path)
+
+
+_avgen_globals = {
+    "__name__": "__main__",
+    "hou": hou,
+    "AVGEN_ART": AVGEN_ART,
+    "AVGEN_OUT": AVGEN_OUT,
+    "AVGEN_PREVIEW": AVGEN_PREVIEW,
+    "AVGEN_WORK": AVGEN_WORK,
+    "AVGEN_SRC": AVGEN_SRC,
+    "AVGEN_CAPABILITIES": AVGEN_CAPABILITIES,
+    "avgen_export_obj": avgen_export_obj,
+    "avgen_export_glb": avgen_export_glb,
+    "avgen_preview": avgen_preview,
+    "result": None,
+}
+_avgen_code = open(_avgen_req["code"]).read()
+try:
+    exec(compile(_avgen_code, "<houdini.run>", "exec"), _avgen_globals)
+    _avgen_write({"ok": True, "result": _avgen_globals.get("result"), "capabilities": AVGEN_CAPABILITIES,
+                  "version": _avgen_version})
+except BaseException:
+    _avgen_write({"ok": False, "stage": "script", "error": _avgen_tb.format_exc(limit=-8),
+                  "capabilities": AVGEN_CAPABILITIES, "version": _avgen_version})
+)AVGENPY";
+    return source;
+}
+
+// ---- the docs ---------------------------------------------------------------------------------------------------------
+
+const std::vector<std::string>& HoudiniDocs::sections() {
+    static const std::vector<std::string> s{"hom", "nodes", "vex", "io"};
+    return s;
+}
+
+Result<void> HoudiniDocs::load() {
+    // Under mutex_.
+    if (loaded_) {
+        return {};
+    }
+    std::size_t found = 0;
+    for (const std::string& section : sections()) {
+        const fs::path zip = dir_ / (section + ".zip");
+        std::error_code ec;
+        if (!fs::is_regular_file(zip, ec)) {
+            continue;
+        }
+        ++found;
+        struct archive* a = archive_read_new();
+        archive_read_support_filter_none(a);
+        archive_read_support_format_zip(a);
+        if (archive_read_open_filename(a, zip.c_str(), 1 << 16) != 0) {
+            archive_read_free(a);
+            continue;
+        }
+        struct archive_entry* entry = nullptr;
+        while (archive_read_next_header(a, &entry) == 0) {
+            const char* raw = archive_entry_pathname(entry);
+            const std::string name = raw != nullptr ? raw : "";
+            const std::int64_t size = archive_entry_size(entry);
+            if ((archive_entry_filetype(entry) & S_IFMT) != S_IFREG || name.size() < 5 ||
+                name.compare(name.size() - 4, 4, ".txt") != 0 || size <= 0 || size > (4 << 20)) {
+                archive_read_data_skip(a);
+                continue;
+            }
+            std::string text(static_cast<std::size_t>(size), '\0');
+            std::size_t got = 0;
+            while (got < text.size()) {
+                const ssize_t n = archive_read_data(a, text.data() + got, text.size() - got);
+                if (n <= 0) {
+                    break;
+                }
+                got += static_cast<std::size_t>(n);
+            }
+            text.resize(got);
+            Page p;
+            p.path = section + "/" + name.substr(0, name.size() - 4);
+            std::istringstream lines(text);
+            std::string line;
+            while (std::getline(lines, line)) {
+                if (p.title.empty() && line.size() > 4 && line.rfind("= ", 0) == 0) {
+                    p.title = line.substr(2, line.find(" =", 2) == std::string::npos ? std::string::npos : line.find(" =", 2) - 2);
+                } else if (p.summary.empty() && line.rfind("\"\"\"", 0) == 0) {
+                    p.summary = line.substr(3, line.rfind("\"\"\"") > 3 ? line.rfind("\"\"\"") - 3 : std::string::npos);
+                }
+                if (!p.title.empty() && !p.summary.empty()) {
+                    break;
+                }
+            }
+            p.text = std::move(text);
+            p.lower = p.path + "\n" + p.title + "\n" + p.text;
+            std::transform(p.lower.begin(), p.lower.end(), p.lower.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            byPath_[p.path] = pages_.size();
+            pages_.push_back(std::move(p));
+        }
+        archive_read_free(a);
+    }
+    if (found == 0) {
+        return fail("Houdini's help was not found in '{}'", dir_.string());
+    }
+    loaded_ = true;
+    return {};
+}
+
+Result<json> HoudiniDocs::search(const std::string& query, const std::string& section, int maxResults) {
+    const std::lock_guard lock(mutex_);
+    if (auto l = load(); !l) {
+        return std::unexpected(l.error());
+    }
+    std::vector<std::string> words;
+    {
+        std::string w;
+        for (const char c : query + " ") {
+            const auto u = static_cast<unsigned char>(c);
+            if (std::isalnum(u) || c == '_' || c == '.') {
+                w += static_cast<char>(std::tolower(u));
+            } else if (!w.empty()) {
+                words.push_back(w);
+                w.clear();
+            }
+        }
+    }
+    if (words.empty()) {
+        return fail("the query has no words");
+    }
+    struct Hit {
+        double score;
+        std::size_t page;
+    };
+    std::vector<Hit> hits;
+    for (std::size_t i = 0; i < pages_.size(); ++i) {
+        const Page& p = pages_[i];
+        if (!section.empty() && p.path.rfind(section + "/", 0) != 0) {
+            continue;
+        }
+        double score = 0;
+        bool all = true;
+        std::string lowerTitle = p.title;
+        std::transform(lowerTitle.begin(), lowerTitle.end(), lowerTitle.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        for (const std::string& w : words) {
+            std::size_t count = 0;
+            for (std::size_t at = p.lower.find(w); at != std::string::npos && count < 20; at = p.lower.find(w, at + w.size())) {
+                ++count;
+            }
+            if (count == 0) {
+                all = false;
+                continue;
+            }
+            score += static_cast<double>(std::min<std::size_t>(count, 20));
+            if (lowerTitle.find(w) != std::string::npos) {
+                score += 25;
+            }
+            if (p.path.find(w) != std::string::npos) {
+                score += 15;
+            }
+        }
+        if (all && score > 0) {
+            hits.push_back({score, i});
+        }
+    }
+    std::stable_sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { return a.score > b.score; });
+    json out = json::array();
+    for (std::size_t k = 0; k < hits.size() && static_cast<int>(k) < maxResults; ++k) {
+        const Page& p = pages_[hits[k].page];
+        std::string snippet;
+        const std::size_t at = p.lower.find(words.front());
+        if (at != std::string::npos) {
+            const std::size_t header = p.path.size() + p.title.size() + 2;
+            const std::size_t textAt = at > header ? at - header : 0;
+            const std::size_t from = textAt > 120 ? textAt - 120 : 0;
+            snippet = p.text.substr(from, 300);
+        }
+        out.push_back(json{{"page", p.path}, {"title", p.title}, {"summary", p.summary}, {"snippet", snippet}});
+    }
+    return json{{"results", out}, {"total", hits.size()}};
+}
+
+Result<json> HoudiniDocs::page(const std::string& path, std::size_t offset) {
+    const std::lock_guard lock(mutex_);
+    if (auto l = load(); !l) {
+        return std::unexpected(l.error());
+    }
+    std::string key = path;
+    if (key.size() > 4 && key.compare(key.size() - 4, 4, ".txt") == 0) {
+        key.resize(key.size() - 4);
+    }
+    const auto it = byPath_.find(key);
+    if (it == byPath_.end()) {
+        return fail("there is no help page '{}': find one with houdini.search_docs", path);
+    }
+    const Page& p = pages_[it->second];
+    const std::size_t from = std::min(offset, p.text.size());
+    const std::string part = p.text.substr(from, kPageCap);
+    const std::size_t next = from + part.size();
+    return json{{"page", p.path}, {"title", p.title}, {"text", part},
+                {"nextOffset", next < p.text.size() ? json(next) : json(nullptr)}};
+}
+
+// ---- the lane ---------------------------------------------------------------------------------------------------------
+
+HoudiniLane::~HoudiniLane() { stop(); }
+
+void HoudiniLane::configure(HoudiniConfig config) {
+    {
+        const std::lock_guard lock(mutex_);
+        if (config == config_) {
+            return;
+        }
+    }
+    stop();
+    const std::lock_guard lock(mutex_);
+    stopping_.store(false);
+    config_ = std::move(config);
+    licence_ = Licence::Unknown;
+    licenceProblem_.clear();
+    capabilities_ = json{{"licence", "unknown"}};
+    version_.clear();
+    const fs::path help = config_.helpDir.empty() && !config_.hython.empty() ? houdiniHelpDir(config_.hython) : config_.helpDir;
+    docs_ = std::make_unique<HoudiniDocs>(help);
+    if (config_.probeLicence && executable(config_.hython) && artSandboxSupported() && !config_.home.empty() &&
+        !config_.tempParent.empty()) {
+        if (auto s = ensureScratchLocked(); s) {
+            probe_ = std::thread([this, c = config_, s = scratch_] { probe(c, s); });
+        }
+    }
+}
+
+HoudiniConfig HoudiniLane::config() const {
+    const std::lock_guard lock(mutex_);
+    return config_;
+}
+
+AppStatus HoudiniLane::status() const {
+    const std::lock_guard lock(mutex_);
+    AppStatus s;
+    s.app = "houdini";
+    s.title = "Houdini";
+    s.version = version_;
+    s.capabilities = capabilities_;
+    s.installed = executable(config_.hython);
+    s.licencePorts = {kLicencePort};
+    if (config_.hython.empty()) {
+        s.reason = "Houdini was not found: install it from sidefx.com";
+    } else if (!s.installed) {
+        s.reason = fmt::format("Houdini's hython at '{}' is not an executable file", config_.hython.string());
+    } else if (!artSandboxSupported()) {
+        s.reason = "Houdini needs the macOS sandbox (sandbox-exec), which this machine does not have";
+    } else if (config_.home.empty() || config_.tempParent.empty()) {
+        s.reason = "Houdini has no home or temporary folder to sandbox";
+    } else if (licence_ == Licence::None) {
+        s.reason = licenceProblem_;
+    }
+    s.available = s.reason.empty();
+    return s;
+}
+
+std::filesystem::path HoudiniLane::scratch() const {
+    const std::lock_guard lock(mutex_);
+    return scratch_;
+}
+
+void HoudiniLane::waitForProbe() {
+    std::thread t;
+    {
+        const std::lock_guard lock(mutex_);
+        t.swap(probe_);
+    }
+    if (t.joinable()) {
+        t.join();
+    }
+}
+
+bool HoudiniLane::cancelRunning() {
+    const std::lock_guard lock(handleMutex_);
+    const bool was = running_ > 0;
+    if (running_ > 0) {
+        (void)::killpg(running_, SIGKILL);
+    }
+    if (probing_ > 0) {
+        (void)::killpg(probing_, SIGKILL);
+    }
+    return was;
+}
+
+void HoudiniLane::stop() {
+    stopping_.store(true);
+    (void)cancelRunning();
+    waitForProbe();
+    const std::lock_guard lock(mutex_);
+    if (!scratch_.empty()) {
+        std::error_code ec;
+        fs::remove_all(scratch_, ec);
+        scratch_.clear();
+    }
+}
+
+Result<void> HoudiniLane::ensureScratchLocked() {
+    std::error_code ec;
+    if (!scratch_.empty() && fs::is_directory(scratch_, ec)) {
+        return {};
+    }
+    const fs::path dir = config_.tempParent / fmt::format("avgen-houdini-{}-{}", ::getpid(), gScratchCounter.fetch_add(1));
+    fs::remove_all(dir, ec);
+    if (::mkdir(dir.c_str(), 0700) != 0) {
+        return fail("cannot make Houdini's scratch folder '{}': {}", dir.string(), std::strerror(errno));
+    }
+    scratch_ = resolvedPath(dir);
+    for (const char* sub : {"home", "tmp", "prefs", "jobs", "probe/art"}) {
+        fs::create_directories(scratch_ / sub, ec);
+    }
+    if (auto w = writePrivate(scratch_ / "runner.py", houdiniRunnerSource()); !w) {
+        return std::unexpected(w.error());
+    }
+    return {};
+}
+
+namespace {
+
+// The sandbox of one Houdini run: the art lane's, plus the licence server's port, no GPU, the shell, and the person's
+// Houdini preferences and hserver's folder never opened.
+Result<std::string> houdiniProfile(const HoudiniConfig& c, const fs::path& scratch, const fs::path& project) {
+    const fs::path root = houdiniInstallRoot(c.hython);
+    const fs::path bin = resolvedPath(c.hython).parent_path();
+    ArtSandbox box;
+    box.home = c.home;
+    box.project = project;
+    box.art = project / "art";
+    box.scratch = scratch;
+    box.readRoots = {root};
+    // Only these run: hython (and the interpreter it is), husk for Karma previews, and the shell the Karma ROP starts husk
+    // with (macOS's /bin/sh runs /bin/bash). Not the GUI applications, the licence tools or hserver.
+    for (const char* name : {"hython", "hython3.13", "husk"}) {
+        std::error_code ec;
+        if (fs::is_regular_file(bin / name, ec)) {
+            box.executables.push_back(bin / name);
+        }
+    }
+    box.executables.push_back(resolvedPath(c.hython));
+    box.executables.push_back("/bin/sh");
+    box.executables.push_back("/bin/bash");
+    box.localTcpPorts = {kLicencePort};
+    box.denyGpu = true;
+    box.neverOpen = {c.home / "Library" / "Preferences" / "houdini", fs::path("/tmp/houdini_temp")};
+    return artSandboxProfile(box);
+}
+
+} // namespace
+
+Result<fs::path> HoudiniLane::profileFor(const fs::path& project) {
+    // Under mutex_.
+    auto text = houdiniProfile(config_, scratch_, project);
+    if (!text) {
+        return std::unexpected(text.error());
+    }
+    const fs::path path = scratch_ / "sandbox.sb";
+    if (auto w = writePrivate(path, *text); !w) {
+        return std::unexpected(w.error());
+    }
+    return path;
+}
+
+void HoudiniLane::learnFromResult(const json& result) {
+    // Under mutex_.
+    if (result.contains("capabilities") && result["capabilities"].is_object()) {
+        capabilities_ = result["capabilities"];
+        licence_ = Licence::Licensed;
+        licenceProblem_.clear();
+    }
+    if (result.contains("version") && result["version"].is_string()) {
+        version_ = result["version"].get<std::string>();
+    }
+}
+
+void HoudiniLane::probe(HoudiniConfig config, fs::path scratch) {
+    const fs::path project = scratch / "probe";
+    auto text = houdiniProfile(config, scratch, project);
+    if (!text) {
+        log::warn("ai: Houdini: no sandbox for the licence check: {}", text.error().message);
+        return;
+    }
+    const fs::path profile = scratch / "probe.sb";
+    const fs::path request = scratch / "probe" / "request.json";
+    const fs::path result = scratch / "probe" / "result.json";
+    if (!writePrivate(profile, *text) ||
+        !writePrivate(request, json{{"mode", "probe"}, {"result", result.string()}, {"art", (project / "art").string()},
+                                    {"code", ""}}
+                                   .dump())) {
+        return;
+    }
+    if (stopping_.load()) {
+        return;
+    }
+    const ProcessEnd end = runGroup(sandboxedArgv(profile, {config.hython.string(), (scratch / "runner.py").string(),
+                                                            request.string()}),
+                                    houdiniEnvironment(scratch, config.hython, 2), project / "art",
+                                    scratch / "probe" / "output.txt", config.probeTimeout,
+                                    [this] { return stopping_.load(); }, probing_, handleMutex_);
+    const std::string output = readText(scratch / "probe" / "output.txt", kOutputCap);
+    const json doc = json::parse(readText(result), nullptr, false);
+    const std::lock_guard lock(mutex_);
+    if (doc.is_object() && doc.value("ok", false)) {
+        learnFromResult(doc);
+        log::info("ai: Houdini {} found; licence {}", version_, capabilities_.value("licence", "?"));
+    } else if (output.find(kNoLicence) != std::string::npos) {
+        licence_ = Licence::None;
+        licenceProblem_ = "Houdini is not licensed on this machine: sign in with the Houdini Launcher";
+        log::info("ai: Houdini is installed but not licensed; the art agent will not use it");
+    } else if (end.how == ProcessEnd::How::Exited) {
+        log::warn("ai: Houdini's licence check ended without an answer (exit {}): {}", end.exitCode, tidyLog(output));
+    }
+}
+
+api::CallResult HoudiniLane::call(const std::string& tool, const json& arguments, const fs::path& project,
+                                  const std::function<bool()>& cancelled) {
+    if (const AppStatus s = status(); !s.available) {
+        return api::CallResult::refused(ToolError{ToolErrorCode::Unavailable, s.reason,
+                                                  "make the asset with another application (Blender) instead", nullptr});
+    }
+    if (tool == "houdini.search_docs" || tool == "houdini.read_doc") {
+        HoudiniDocs* docs = nullptr;
+        {
+            const std::lock_guard lock(mutex_);
+            docs = docs_.get();
+        }
+        if (docs == nullptr) {
+            return api::CallResult::refused(ToolError{ToolErrorCode::Unavailable, "Houdini's help is not available", "", nullptr});
+        }
+        Result<json> r = tool == "houdini.search_docs"
+                             ? docs->search(arguments.at("query").get<std::string>(), arguments.value("section", std::string{}),
+                                            arguments.value("maxResults", 10))
+                             : docs->page(arguments.at("page").get<std::string>(),
+                                          arguments.value("offset", static_cast<std::size_t>(0)));
+        if (!r) {
+            return api::CallResult::refused(ToolError{ToolErrorCode::NotFound, r.error().message, "", nullptr});
+        }
+        api::CallResult out;
+        out.result = std::move(*r);
+        out.summary = tool == "houdini.search_docs"
+                          ? fmt::format("{} help page(s) found", out.result.value("total", 0))
+                          : fmt::format("Read '{}'", out.result.value("page", std::string{}));
+        return out;
+    }
+    if (tool == "houdini.run") {
+        if (project.empty()) {
+            return api::CallResult::refused(ToolError{ToolErrorCode::FailedPrecondition, "no project is open in AV Gen Studio",
+                                                      "the person must open or create a project first", nullptr});
+        }
+        return run(arguments, project, cancelled);
+    }
+    return api::CallResult::refused(ToolError{ToolErrorCode::NotFound, fmt::format("'{}' is not a Houdini tool", tool), "", nullptr});
+}
+
+api::CallResult HoudiniLane::run(const json& arguments, const fs::path& project, const std::function<bool()>& cancelled) {
+    std::unique_lock lock(mutex_);
+    if (auto s = ensureScratchLocked(); !s) {
+        return api::CallResult::refused(ToolError{ToolErrorCode::Unavailable, s.error().message, "", nullptr});
+    }
+    const fs::path realProject = resolvedPath(project);
+    std::error_code ec;
+    for (const char* sub : {"art", "art/out", "art/preview", "art/work", "art/src/houdini"}) {
+        fs::create_directories(realProject / sub, ec);
+    }
+    // An optional .hip* to open first, inside the project.
+    fs::path hip;
+    if (arguments.contains("hipFile")) {
+        const fs::path given{arguments.at("hipFile").get<std::string>()};
+        hip = resolvedPath(given.is_absolute() ? given : realProject / given);
+        const std::string ext = hip.extension().string();
+        if (!inside(hip, realProject) || (ext != ".hip" && ext != ".hipnc" && ext != ".hiplc") ||
+            !fs::is_regular_file(hip, ec)) {
+            return api::CallResult::refused(ToolError{ToolErrorCode::InvalidArguments,
+                                                      fmt::format("'{}' is not a Houdini file in the project", given.string()),
+                                                      "name a .hip, .hipnc or .hiplc file under art/src/houdini", nullptr});
+        }
+    }
+    const std::string code = arguments.at("code").get<std::string>();
+    // The script as the asset's source of truth, when the agent names it.
+    if (arguments.contains("saveAs")) {
+        const std::string name = arguments.at("saveAs").get<std::string>();
+        static const std::regex ok("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$");
+        if (!std::regex_match(name, ok)) {
+            return api::CallResult::refused(ToolError{ToolErrorCode::InvalidArguments,
+                                                      fmt::format("'{}' is not a plain file name", name),
+                                                      "letters, digits, - and _ only", nullptr});
+        }
+        std::ofstream(realProject / "art" / "src" / "houdini" / (name + ".py"), std::ios::binary) << code;
+    }
+    auto profile = profileFor(realProject);
+    if (!profile) {
+        return api::CallResult::refused(ToolError{ToolErrorCode::Unavailable, "Houdini's sandbox: " + profile.error().message,
+                                                  "", nullptr});
+    }
+    const fs::path job = scratch_ / "jobs" / std::to_string(++jobs_);
+    fs::create_directories(job, ec);
+    const json request{{"code", (job / "code.py").string()},
+                       {"result", (job / "result.json").string()},
+                       {"art", (realProject / "art").string()},
+                       {"hip", hip.empty() ? json(nullptr) : json(hip.string())}};
+    if (auto w = writePrivate(job / "code.py", code); !w) {
+        return api::CallResult::refused(ToolError{ToolErrorCode::Internal, w.error().message, "", nullptr});
+    }
+    if (auto w = writePrivate(job / "request.json", request.dump()); !w) {
+        return api::CallResult::refused(ToolError{ToolErrorCode::Internal, w.error().message, "", nullptr});
+    }
+    std::chrono::milliseconds timeout = config_.callTimeout;
+    if (arguments.contains("timeoutSeconds")) {
+        timeout = std::min(config_.maxCallTimeout,
+                           std::chrono::milliseconds{static_cast<std::int64_t>(arguments.at("timeoutSeconds").get<double>() * 1000.0)});
+    }
+    const std::vector<std::string> argv =
+        sandboxedArgv(*profile, {config_.hython.string(), (scratch_ / "runner.py").string(), (job / "request.json").string()});
+    const unsigned cores = std::max(2u, std::thread::hardware_concurrency());
+    const std::vector<std::string> env = houdiniEnvironment(scratch_, config_.hython, static_cast<int>(cores) - 2);
+    lock.unlock();
+
+    const ArtFolderState before = scanArtFolder(realProject);
+    const auto began = std::chrono::steady_clock::now();
+    const ProcessEnd end = runGroup(argv, env, realProject / "art", job / "output.txt", timeout, cancelled, running_, handleMutex_);
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    std::vector<std::string> removed;
+    const std::vector<ProducedFile> produced = producedFiles(realProject, before, scanArtFolder(realProject), &removed);
+    json producedJson = json::array();
+    std::string files;
+    for (const ProducedFile& f : produced) {
+        producedJson.push_back(f.toJson());
+        files += (files.empty() ? "" : ", ") + f.path;
+    }
+    const std::string log = tidyLog(readText(job / "output.txt", kOutputCap));
+    const json doc = json::parse(readText(job / "result.json"), nullptr, false);
+    json details{{"produced", producedJson}, {"removed", removed}, {"seconds", seconds}, {"log", log}};
+
+    lock.lock();
+    if (doc.is_object()) {
+        learnFromResult(doc);
+        details["capabilities"] = capabilities_;
+    }
+    const bool noLicence = !doc.is_object() && log.find(kNoLicence) != std::string::npos;
+    if (noLicence) {
+        licence_ = Licence::None;
+        licenceProblem_ = "Houdini is not licensed on this machine: sign in with the Houdini Launcher";
+    }
+    lock.unlock();
+
+    switch (end.how) {
+    case ProcessEnd::How::NotStarted:
+        return api::CallResult::refused(ToolError{ToolErrorCode::Unavailable, "Houdini could not be started: " + end.message,
+                                                  "", std::move(details)});
+    case ProcessEnd::How::Cancelled:
+        return api::CallResult::refused(ToolError{ToolErrorCode::Cancelled, "'houdini.run' was cut off: AV Gen stopped the Houdini run",
+                                                  "do not retry it now", std::move(details)});
+    case ProcessEnd::How::TimedOut:
+        return api::CallResult::refused(
+            ToolError{ToolErrorCode::Busy,
+                      fmt::format("'houdini.run' ran past {} s and was stopped",
+                                  std::chrono::duration_cast<std::chrono::seconds>(timeout).count()),
+                      "split the work into shorter runs, or ask for a longer one with timeoutSeconds (at most 900)",
+                      std::move(details)});
+    case ProcessEnd::How::Exited:
+        break;
+    }
+    if (noLicence) {
+        return api::CallResult::refused(ToolError{ToolErrorCode::Unavailable,
+                                                  "Houdini is not licensed on this machine, so it cannot run",
+                                                  "make the asset in Blender instead, and say Houdini was not available",
+                                                  std::move(details)});
+    }
+    if (!doc.is_object()) {
+        return api::CallResult::refused(ToolError{ToolErrorCode::Internal,
+                                                  fmt::format("Houdini ended (exit {}) without a result", end.exitCode),
+                                                  "read the log; simplify the script", std::move(details)});
+    }
+    if (!doc.value("ok", false)) {
+        std::string error = doc.value("error", std::string("the script failed"));
+        if (error.size() > 4000) {
+            error = "..." + error.substr(error.size() - 4000);
+        }
+        return api::CallResult::refused(
+            ToolError{ToolErrorCode::Internal, "Houdini: " + error, "fix the script and run it again", std::move(details)});
+    }
+    api::CallResult r;
+    json output = doc.contains("result") ? doc["result"] : json(nullptr);
+    if (output.dump().size() > kOutputCap) {
+        output = json("(the result was over 32 KB and was cut)");
+    }
+    r.result = json{{"output", output},
+                    {"capabilities", doc.value("capabilities", json::object())},
+                    {"version", doc.value("version", std::string{})},
+                    {"produced", producedJson},
+                    {"removed", removed},
+                    {"seconds", seconds},
+                    {"log", log}};
+    r.summary = fmt::format("Houdini ran for {:.1f} s{}", seconds, files.empty() ? "" : "; produced " + files);
+    return r;
+}
+
+} // namespace avgen::ai

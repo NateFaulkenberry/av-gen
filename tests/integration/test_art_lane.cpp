@@ -85,6 +85,20 @@ ai::ArtLaneConfig fakeConfig(const fs::path& home, const fs::path& temp) {
     return c;
 }
 
+// ADR-3092: the stand-in hython as a Houdini installation of its own under `dir`, with that licence word.
+ai::HoudiniConfig fakeHoudini(const fs::path& dir, const fs::path& home, const std::string& licence = "apprentice") {
+    fs::create_directories(dir / "houdini" / "bin");
+    fs::copy_file(AVGEN_FAKE_HYTHON, dir / "houdini" / "bin" / "hython", fs::copy_options::overwrite_existing);
+    std::ofstream(dir / "houdini" / "bin" / "fake-licence") << licence << "\n";
+    ai::HoudiniConfig h;
+    h.hython = dir / "houdini" / "bin" / "hython";
+    h.home = home;
+    h.tempParent = dir;
+    h.probeLicence = false;
+    h.callTimeout = std::chrono::seconds{60};
+    return h;
+}
+
 // The fake's report of one script line, by op and path.
 json stepOf(const json& output, const std::string& op, const std::string& path) {
     for (const json& s : output.value("steps", json::array())) {
@@ -355,6 +369,10 @@ TEST_CASE("The art lane offers blender-mcp's background tools under AV Gen names
           "[ai][art][adr2419]") {
     std::set<std::string> mapped;
     for (const ai::ArtToolSpec& s : ai::artToolSpecs()) {
+        if (s.app != "blender") {
+            CHECK(s.mcpName.empty()); // another application's tool: Studio runs it itself, never through blender-mcp
+            continue;
+        }
         CHECK(s.name.starts_with("blender."));
         mapped.insert(s.mcpName);
         const bool background = s.mcpName.ends_with("_for_cli") || s.mcpName.find("docs") != std::string::npos;
@@ -878,6 +896,96 @@ TEST_CASE("A show that starts mid-run cuts the Blender run off: its process grou
     REQUIRE(r.waitFor([&] { return task->finished(); }));
 }
 
+TEST_CASE("End to end: a procedural request runs Houdini for the OBJ, Blender for the GLB from it, then the import",
+          "[integration][ai][claude][art][houdini][adr3092]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    Rig r("chain");
+    ai::ArtLaneConfig c = fakeConfig(realHome(), r.dir);
+    c.houdini = fakeHoudini(r.dir, realHome());
+    r.plane.setArtLane(c);
+    const api::CallResult saved =
+        r.plane.session().call("project.save_as", json{{"path", (r.dir / "proj" / "rocks.json").string()}});
+    REQUIRE(saved.success); // asset.import copies into the open project's folder
+    r.rig.script({
+        delegate("The art agent makes the rocks.",
+                 json::array({delegation(
+                     "toolu_A", "art",
+                     json::array({agentCall("toolu_h1", "houdini.search_docs", json{{"query", "scatter"}}),
+                                  agentCall("toolu_h2", "houdini.run", json{{"code", "obj work/rocks/rocks.obj\n"}, {"saveAs", "rocks"}}),
+                                  agentCall("toolu_b1", "blender.run",
+                                            json{{"code", "need work/rocks/rocks.obj\nglb out/rocks.glb 0.4 0.4 0.4\n"}}),
+                                  agentCall("toolu_i1", "asset.import", json{{"file", (r.dir / "proj" / "art" / "out" / "rocks.glb").string()}})}))})),
+        fake::Turn{"Imported rocks."},
+    });
+    auto task = r.plane.submit("a procedural rock pile");
+    REQUIRE(r.runUntil(task, ai::TaskState::Completed, 60.0));
+    const json houdini = r.rig.resultOf("toolu_h2");
+    INFO(houdini.dump());
+    REQUIRE(houdini.value("success", false));
+    CHECK(houdini.at("result").at("capabilities").at("gltfExport") == false);
+    CHECK(fs::exists(r.dir / "proj" / "art" / "work" / "rocks" / "rocks.obj"));
+    CHECK(fs::exists(r.dir / "proj" / "art" / "src" / "houdini" / "rocks.py"));
+    INFO(r.rig.resultOf("toolu_b1").dump());
+    REQUIRE(r.rig.resultOf("toolu_b1").value("success", false));
+    INFO(r.rig.resultOf("toolu_i1").dump());
+    CHECK(r.rig.resultOf("toolu_i1").value("success", false));
+    CHECK(fs::exists(r.dir / "proj" / "assets" / "models" / "rocks.glb"));
+    // The art agent ran Houdini; its role text named the route, and the skill came with it.
+    bool attributed = false;
+    for (const ai::Activity& a : task->activities()) {
+        if (a.kind == ai::ActivityKind::ToolCompleted && a.title == "houdini.run") {
+            attributed = a.agent == "art" && a.delegation == "toolu_A";
+        }
+    }
+    CHECK(attributed);
+    const ai::AgentRole art = r.plane.claudeSession()->config().agents.at(1);
+    CHECK(art.prompt.find("make the GLB in Blender") != std::string::npos);
+    // The docs search ran without a help folder here: refused with a reason, never a crash.
+    CHECK_FALSE(r.rig.resultOf("toolu_h1").is_null());
+}
+
+TEST_CASE("A show that starts mid-run cuts a Houdini run off: its group is killed and the call is held",
+          "[integration][ai][claude][art][houdini][adr3092]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    Rig r("hshow");
+    ai::ArtLaneConfig c = fakeConfig(realHome(), r.dir);
+    c.houdini = fakeHoudini(r.dir, realHome());
+    r.plane.setArtLane(c);
+    const fs::path pids = r.dir / "proj" / "art" / "pids.txt";
+    r.rig.script({
+        delegate("Growing rocks.", json::array({delegation("toolu_A", "art",
+                                                           json::array({agentCall("toolu_h1", "houdini.run",
+                                                                                  json{{"code", "blender 60000 " + pids.string() + "\n"}}),
+                                                                        agentCall("toolu_h2", "houdini.run",
+                                                                                  json{{"code", "sleep 1\n"}})}))})),
+        fake::Turn{"The show cut Houdini off."},
+    });
+    auto task = r.plane.submit("rocks, slowly");
+    const auto [hython, child] = r.pidsFrom(pids);
+    REQUIRE(child > 0);
+    REQUIRE(::kill(child, 0) == 0);
+    const auto began = std::chrono::steady_clock::now();
+    r.show.store(true);
+    REQUIRE(r.waitFor([&] { return !r.rig.resultOf("toolu_h1").is_null(); }));
+    CHECK(std::chrono::steady_clock::now() - began < std::chrono::seconds{5});
+    CHECK(gone(child));
+    CHECK(gone(hython));
+    const json cut = r.rig.resultOf("toolu_h1");
+    INFO(cut.dump());
+    CHECK(cut.value("success", true) == false);
+    CHECK(cut.at("error").at("details").at("reason") == "show");
+    CHECK(cut.at("error").at("details").at("cutOff") == true);
+    CHECK(cut.at("error").at("message").get<std::string>().find("Houdini does not run") != std::string::npos);
+    REQUIRE(r.waitFor([&] { return !r.rig.resultOf("toolu_h2").is_null(); }));
+    CHECK(r.rig.resultOf("toolu_h2").at("error").at("details").at("reason") == "show");
+    REQUIRE(r.plane.stopCurrentTask(false));
+    REQUIRE(r.waitFor([&] { return task->finished(); }));
+}
+
 TEST_CASE("Stop mid-run kills Blender with the rest of the iteration", "[integration][ai][claude][art][adr2419]") {
     if (!ai::artSandboxSupported()) {
         SKIP("no macOS sandbox on this machine");
@@ -1082,4 +1190,84 @@ result["exec_sh"] = attempt(lambda: subprocess.run(["/bin/sh", "-c", "true"]))
     CHECK(::killpg(group, 0) != 0); // no process of the group is left: Blender went with the server
     lane.stop();
     fs::remove_all(root);
+}
+
+// ADR-3092: the whole chain with the real applications (fake `claude`): Houdini makes the shape and exports OBJ (as an
+// Apprentice licence allows), Blender imports that OBJ and exports the GLB, and asset.import brings it into the project.
+// Needs AVGEN_TEST_HYTHON, AVGEN_TEST_BLENDER and AVGEN_TEST_BLENDER_MCP; run under tools/gpu-lock.sh.
+TEST_CASE("Real Houdini then real Blender: a procedural OBJ becomes a GLB in the project", "[.houdini][ai][claude][art][adr3092]") {
+    const char* hython = std::getenv("AVGEN_TEST_HYTHON");
+    const char* blenderEnv = std::getenv("AVGEN_TEST_BLENDER");
+    const char* mcpEnv = std::getenv("AVGEN_TEST_BLENDER_MCP");
+    if (hython == nullptr || blenderEnv == nullptr || mcpEnv == nullptr) {
+        SKIP("set AVGEN_TEST_HYTHON, AVGEN_TEST_BLENDER and AVGEN_TEST_BLENDER_MCP");
+    }
+    Rig r("realchain");
+    ai::ArtLaneConfig c = fakeConfig(realHome(), r.dir);
+    c.blender = ai::locateBlender(blenderEnv, "");
+    c.blenderMcp = ai::locateBlenderMcp(mcpEnv, "", realHome());
+    c.callTimeout = std::chrono::minutes{5};
+    c.houdini.hython = hython;
+    c.houdini.home = realHome();
+    c.houdini.tempParent = r.dir;
+    r.plane.setArtLane(c);
+    const api::CallResult saved =
+        r.plane.session().call("project.save_as", json{{"path", (r.dir / "proj" / "rocks.json").string()}});
+    REQUIRE(saved.success); // asset.import copies into the open project's folder
+    r.plane.artLane().houdini().waitForProbe();
+    INFO(r.plane.artLaneStatus().toJson().dump());
+    REQUIRE(r.plane.artLaneStatus().apps.available("houdini"));
+    REQUIRE(r.plane.artLaneStatus().apps.available("blender"));
+    const std::string houdiniCode = R"PY(
+geo = hou.node("/obj").createNode("geo", "rocks")
+base = geo.createNode("sphere")
+base.parm("type").set(2)
+rough = geo.createNode("mountain")
+rough.setInput(0, base)
+tri = geo.createNode("divide")
+tri.setInput(0, rough)
+tri.setDisplayFlag(True)
+tri.setRenderFlag(True)
+result = {"obj": avgen_export_obj(tri, "rocks"), "prims": len(tri.geometry().prims()),
+          "licence": AVGEN_CAPABILITIES["licence"]}
+)PY";
+    const std::string blenderCode = R"PY(
+import bpy, os
+src = os.path.join(AVGEN_ART, "work", "rocks", "rocks.obj")
+bpy.ops.wm.obj_import(filepath=src, forward_axis="NEGATIVE_Z", up_axis="Y")
+obj = bpy.context.selected_objects[0]
+obj.name = "rocks"
+mat = bpy.data.materials.new("rocks_stone")
+obj.data.materials.clear()
+obj.data.materials.append(mat)
+bpy.ops.export_scene.gltf(filepath=os.path.join(AVGEN_OUT, "rocks.glb"), export_format="GLB", use_selection=False)
+result = {"verts": len(obj.data.vertices)}
+)PY";
+    r.rig.script({
+        delegate("The art agent makes the rocks.",
+                 json::array({delegation("toolu_A", "art",
+                                         json::array({agentCall("toolu_h", "houdini.run", json{{"code", houdiniCode}, {"saveAs", "rocks"}}),
+                                                      agentCall("toolu_b", "blender.run", json{{"code", blenderCode}}),
+                                                      agentCall("toolu_i", "asset.import", json{{"file", (r.dir / "proj" / "art" / "out" / "rocks.glb").string()}})}))})),
+        fake::Turn{"Imported rocks."},
+    });
+    auto task = r.plane.submit("a procedural rock pile");
+    REQUIRE(r.runUntil(task, ai::TaskState::Completed, 900.0));
+    const json h = r.rig.resultOf("toolu_h");
+    INFO(h.dump().substr(0, 3000));
+    REQUIRE(h.value("success", false));
+    CHECK(h.at("result").at("output").at("prims").get<int>() > 50);
+    const json b = r.rig.resultOf("toolu_b");
+    INFO(b.dump().substr(0, 3000));
+    REQUIRE(b.value("success", false));
+    const json i = r.rig.resultOf("toolu_i");
+    INFO(i.dump().substr(0, 3000));
+    REQUIRE(i.value("success", false));
+    CHECK(fs::file_size(r.dir / "proj" / "art" / "out" / "rocks.glb") > 1000);
+    CHECK(fs::exists(r.dir / "proj" / "assets" / "models" / "rocks.glb"));
+    // Kept for the hand-back: what each step answered.
+    if (const char* keep = std::getenv("AVGEN_TEST_KEEP"); keep != nullptr && *keep != '\0') {
+        std::ofstream(fs::path(keep) / "real-chain.json") << json{{"houdini", h}, {"blender", b}, {"import", i}}.dump(2);
+        fs::copy(r.dir / "proj" / "art", fs::path(keep) / "art", fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+    }
 }
