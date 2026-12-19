@@ -318,3 +318,48 @@ TEST_CASE("A stem that lines up with the mix at another offset gets a repair; on
         }
     }
 }
+
+// A scene names meshes in more places than a node's own `asset` (a procedural source, a scatter layer). Save As copies
+// every one into the new project and writes the project-relative path, and a .gltf keeps its textures/ sub-folder.
+TEST_CASE("Save As copies a procedural source's mesh into the project and writes its project-relative path",
+          "[self-contained][api]") {
+    Rig rig("procmesh");
+    const fs::path meshDir = rig.outside / "meshes";
+    fs::create_directories(meshDir / "data");
+    {
+        std::ofstream bin(meshDir / "data" / "tri.bin", std::ios::binary);
+        const float v[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+        bin.write(reinterpret_cast<const char*>(v), sizeof v);
+    }
+    json gltf = {{"asset", {{"version", "2.0"}}},
+                 {"buffers", json::array({{{"uri", "data/tri.bin"}, {"byteLength", 36}}})},
+                 {"bufferViews", json::array({{{"buffer", 0}, {"byteOffset", 0}, {"byteLength", 36}}})},
+                 {"accessors", json::array({{{"bufferView", 0}, {"componentType", 5126}, {"count", 3}, {"type", "VEC3"},
+                                              {"min", {0, 0, 0}}, {"max", {1, 1, 0}}}})},
+                 {"meshes", json::array({{{"primitives", json::array({{{"attributes", {{"POSITION", 0}}}}})}}})},
+                 {"nodes", json::array({{{"mesh", 0}}})},
+                 {"scenes", json::array({{{"nodes", {0}}}})},
+                 {"scene", 0}};
+    {
+        std::ofstream out(meshDir / "tri.gltf");
+        out << gltf.dump();
+    }
+    json doc = rig.engine.composition()->toJson();
+    doc["nodes"] = json::array(
+        {{{"name", "rock"},
+          {"kind", "procedural"},
+          {"procedural", {{"source", {{"kind", "mesh"}, {"asset", (meshDir / "tri.gltf").string()}}},
+                          {"distribution", {{"kind", "single"}}}}}}});
+    REQUIRE(rig.engine.setCompositionJson(doc).has_value());
+
+    const fs::path fork = rig.work / "Fork";
+    const auto r = rig.s->call("project.save_as", json{{"path", fork.string()}});
+    INFO(code(r));
+    REQUIRE(r.success);
+    CHECK(fs::exists(fork / "assets" / "models" / "tri" / "tri.gltf"));
+    CHECK(fs::exists(fork / "assets" / "models" / "tri" / "data" / "tri.bin"));
+    std::ifstream in(fork / "Fork.scene.json");
+    const json scene = json::parse(in);
+    CHECK(scene.at("nodes").at(0).at("procedural").at("source").at("asset") == "assets/models/tri/tri.gltf");
+    CHECK(fs::exists(meshDir / "tri.gltf")); // copied, not moved
+}
