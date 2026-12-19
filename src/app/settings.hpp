@@ -153,6 +153,9 @@ struct AppSettings {
             std::int64_t exe = 0;
         };
         std::vector<Warmed> warmed;
+        // ADR-3062: the live quality rung each project last settled at on this machine (absolute project path -> rung),
+        // where its next open starts. This machine's GPU, so not in the project.
+        std::map<std::string, std::size_t> lastRung;
     } live;
 
     // ---- projection (ADR-1026) ----

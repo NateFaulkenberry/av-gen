@@ -20,6 +20,7 @@
 #include <fstream>
 #include <sstream>
 #include <filesystem>
+#include <memory>
 
 namespace avgen::app::e2e {
 
@@ -685,6 +686,49 @@ void addRegressTests(std::vector<TestDef>& out) {
                 return std::string("the agents file does not give the engine and art agents the model fable");
             });
         out.push_back(t.take());
+    }
+
+    // 124 (project loading): opening Neon Dreams landed in Overview, which shows no picture, and the editor drew the
+    // world at the window's full size anyway; those frames hung the GPU (ADR-3063).
+    {
+        auto drawnAt = std::make_shared<std::uint64_t>(0);
+        out.push_back(
+            T("regress.overview-draws-no-world", "regress", "Overview does not draw the world; Inspect draws it again")
+                .screen("Overview, Inspect")
+                .component("the viewport policy")
+                .expect("in Overview (no canvas) the world is not drawn; switching to Inspect through the switcher draws it "
+                        "on the next frames")
+                .tag("regress")
+                .step("needs a project", needProject)
+                .step("go to Overview", [](Driver& d) { return goToWorkspace(d, "Overview", "overview"); })
+                .frames("let it settle", 10)
+                .step("note the frames drawn", [drawnAt](Driver& d) {
+                    *drawnAt = d.worldFramesDrawn();
+                    return StepResult::done();
+                })
+                .frames("ten frames in Overview", 10)
+                .check("Overview drew no world", [drawnAt](Driver& d) -> std::optional<std::string> {
+                    if (!d.worldUnwatched()) {
+                        return std::string("the editor does not report the world as unwatched in Overview");
+                    }
+                    if (d.worldFramesDrawn() != *drawnAt) {
+                        return fmt::format("{} world frame(s) drawn in Overview", d.worldFramesDrawn() - *drawnAt);
+                    }
+                    return std::nullopt;
+                })
+                .step("go to Inspect", [](Driver& d) { return goToWorkspace(d, "Inspect", "inspect"); })
+                .frames("a few frames", 6)
+                .check("Inspect draws the world", [drawnAt](Driver& d) -> std::optional<std::string> {
+                    if (d.worldUnwatched()) {
+                        return std::string("the world is still reported unwatched in Inspect");
+                    }
+                    if (d.worldFramesDrawn() <= *drawnAt) {
+                        return std::string("no world frame drawn after switching to Inspect");
+                    }
+                    return std::nullopt;
+                })
+                .check("no error logged", noErrorsLogged)
+                .take());
     }
 }
 

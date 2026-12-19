@@ -103,6 +103,7 @@
 #include "scene/detail_limits.hpp"
 
 #include <array>
+#include <map>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -429,6 +430,11 @@ struct InteractiveResolutionSettings {
     int missesToDrop = 3;
 };
 
+// ADR-3062: the rung a project opens at -- the one it last settled at on this machine (`remembered`, keyed by the project
+// file), else Medium. Pure; the application and the unit test share it.
+inline constexpr std::size_t kLiveOpeningRungDefault = static_cast<std::size_t>(LiveQualityLevel::Medium);
+[[nodiscard]] std::size_t liveOpeningRung(const std::map<std::string, std::size_t>& remembered, const std::string& project);
+
 // Pure decision logic: no GPU, no renderer, no clock of its own. Everything it knows arrives
 // through `note()`, which makes it a unit test rather than a benchmark.
 class InteractiveResolution {
@@ -479,6 +485,11 @@ public:
     // the controller is switched off, and when the thing being measured changes underneath it (a
     // new project, a new strategy).
     void reset();
+    // ADR-3062: the rung `reset` puts the ladder at, and a reset to it now: a project opens at the rung it last held on
+    // this machine, or at Medium, and climbs from there -- never at Ultra, whose first frames of a heavy project ran
+    // 7-10 s each on the GPU (Neon Dreams, 2026-12-18). Clamped to the ladder and to the project's minimum level.
+    void startAt(std::size_t rung);
+    [[nodiscard]] std::size_t startRung() const { return startRung_; }
     // ADR-1493: the frame got cheaper underneath the controller (a compiled-materials variant arrived after the
     // interpreter drew the scene's first seconds). The levels it left on the interpreter's misses are no evidence
     // against the new cost, so their backoff and the miss window are forgotten; the level in force is kept, and the
@@ -526,6 +537,7 @@ private:
 
     InteractiveResolutionSettings settings_{};
     std::size_t rung_ = 0;
+    std::size_t startRung_ = 0; // ADR-3062
     int sinceDecision_ = 0;
     int raiseStreak_ = 0;
     std::array<double, 64> gpu_{};

@@ -110,6 +110,12 @@ public:
     // budget's own). Zero (the default, and every live renderer) is the budget alone. The picture does not depend on it.
     void setMarchBandTargetMs(double ms) { bandTargetMs_ = ms; }
     [[nodiscard]] double marchBandMs() const { return lastBandMaxMs_; }
+    // ADR-3064, the live editor's march: timed (ADR-2710) only when the work budget bands it, i.e. only when it is heavy; a
+    // march the budget leaves whole is one pass in the frame's buffer, unwaited. A timed live march starts on an idle
+    // queue. Off: a render's march, unchanged.
+    void setMarchLiveTiming(bool on) { liveTiming_ = on; }
+    // the last march was cut and waited to the band target
+    [[nodiscard]] bool lastMarchTimed() const { return lastMarchTimed_; }
     // ADR-2581: what the volume composite reads to keep the air from being drawn over cloud it lies behind. The
     // composited colour (premultiplied, alpha = coverage) and the march depth (R = the cloud's transmittance-weighted
     // ray distance in metres, 0 where there is none), both at the march's resolution. Valid only when `drawn()`: it
@@ -165,6 +171,8 @@ private:
     double bandTargetMs_ = 0.0;      // ADR-2710
     std::vector<float> rowMs_;       // ADR-2710: the learned cost of each march row, in milliseconds
     double lastBandMaxMs_ = 0.0;
+    bool liveTiming_ = false;   // ADR-3064
+    bool lastMarchTimed_ = false; // ADR-3064
     int historyIndex_ = 0;     // the one written last frame
     bool historyValid_ = false;
     glm::mat4 lastViewProj_{1.0f};

@@ -428,7 +428,7 @@ void InteractiveResolution::configure(const InteractiveResolutionSettings& s) {
 }
 
 void InteractiveResolution::reset() {
-    rung_ = 0;
+    rung_ = std::min(startRung_, std::min(settings_.lowestLevel, ladder().size() - 1));
     sinceDecision_ = 0;
     raiseStreak_ = 0;
     count_ = 0;
@@ -445,6 +445,18 @@ void InteractiveResolution::reset() {
     raisedInto_ = false;
     unsustainable_ = false;
     unsustainableNoticed_ = false;
+}
+
+void InteractiveResolution::startAt(std::size_t rung) {
+    startRung_ = std::min(rung, kLiveQualityLevels - 1);
+    reset();
+}
+
+std::size_t liveOpeningRung(const std::map<std::string, std::size_t>& remembered, const std::string& project) {
+    if (const auto it = remembered.find(project); it != remembered.end()) {
+        return std::min(it->second, kLiveQualityLevels - 1);
+    }
+    return kLiveOpeningRungDefault;
 }
 
 bool InteractiveResolution::takeUnsustainableNotice() {

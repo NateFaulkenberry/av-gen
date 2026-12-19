@@ -1230,3 +1230,38 @@ TEST_CASE("the viewport's detail limits carry the live ladder's draw-distance le
     CHECK_FALSE(lifted.entityDistanceCull);
     CHECK_FALSE(lifted.rigDistanceRate);
 }
+
+// ---- ADR-3062: a project opens at a safe rung --------------------------------------------------------------------------
+
+TEST_CASE("a project opens at Medium, or where it last settled on this machine, and climbs from there",
+          "[unit][resolution][live-quality][adr3062]") {
+    const std::map<std::string, std::size_t> remembered{{"/projects/Heavy.json", 3}, {"/projects/Light.json", 0}};
+    CHECK(app::liveOpeningRung({}, "/projects/New.json") == static_cast<std::size_t>(LiveQualityLevel::Medium));
+    CHECK(app::liveOpeningRung(remembered, "/projects/New.json") == static_cast<std::size_t>(LiveQualityLevel::Medium));
+    CHECK(app::liveOpeningRung(remembered, "/projects/Heavy.json") == 3);
+    CHECK(app::liveOpeningRung(remembered, "/projects/Light.json") == 0);
+    CHECK(app::liveOpeningRung({{"/x.json", 99}}, "/x.json") == app::kLiveQualityLevels - 1); // a bad file is clamped
+
+    app::InteractiveResolution c;
+    c.configure(fast());
+    CHECK(c.rung() == 0); // THE CONTROL: before this ADR every open started here, at Ultra
+    c.startAt(app::liveOpeningRung({}, "/projects/New.json"));
+    CHECK(c.level() == LiveQualityLevel::Medium);
+    // A reset (the controller switched off and on, a new strategy) goes back to the project's start, not to Ultra.
+    c.reset();
+    CHECK(c.level() == LiveQualityLevel::Medium);
+    c.configure(fast(LiveQualityStrategy::EffectsFirst));
+    CHECK(c.level() == LiveQualityLevel::Medium);
+    // A frame that fits with room climbs back to Ultra, a rung at a time.
+    for (int i = 0; i < 40 && c.rung() > 0; ++i) {
+        feed(c, 30, 2.0, 16.7);
+    }
+    CHECK(c.level() == LiveQualityLevel::Ultra);
+    // The project's own minimum level bounds the start.
+    app::InteractiveResolutionSettings floorAtHigh = fast();
+    floorAtHigh.lowestLevel = static_cast<std::size_t>(LiveQualityLevel::High);
+    app::InteractiveResolution d;
+    d.configure(floorAtHigh);
+    d.startAt(static_cast<std::size_t>(LiveQualityLevel::Low));
+    CHECK(d.level() == LiveQualityLevel::High);
+}

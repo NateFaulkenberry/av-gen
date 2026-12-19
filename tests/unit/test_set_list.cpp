@@ -266,3 +266,15 @@ TEST_CASE("MIDI cue demo: a program change on a virtual source cues the set list
     CHECK(list.entries()[static_cast<std::size_t>(cue->index)].name == "Middle");
     fs::remove_all(root);
 }
+
+TEST_CASE("The rung each project last settled at is part of this machine's settings", "[settings][live-quality][adr3062]") {
+    app::AppSettings settings;
+    settings.live.lastRung["/some/Heavy.json"] = 3;
+    settings.live.lastRung["/some/Light.json"] = 0;
+    const auto json = settings.toJson();
+    CHECK(json.at("live").at("lastRung").at("/some/Heavy.json") == "low"); // the level's token, readable in the file
+    const auto loaded = app::AppSettings::fromJson(json);
+    REQUIRE(loaded.has_value());
+    CHECK(loaded->live.lastRung == settings.live.lastRung);
+    CHECK_FALSE(app::AppSettings{}.toJson().at("live").contains("lastRung"));
+}

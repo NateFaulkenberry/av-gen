@@ -1555,6 +1555,8 @@ Application::~Application() {
     step("job_");
     apiJob_.reset(); // the same readback ring, the same order
     step("apiJob_");
+    liveFrameCheck_.reset(); // ADR-3061: it waits on its maps in flight, so it goes while the device is here
+    step("liveFrameCheck_");
     imgui_.reset();
     step("imgui_");
     edits_.attach(nullptr);
@@ -3982,7 +3984,17 @@ Result<void> Application::initLiveRenderer() {
     // ADR-2463: a --capture-ui run on a heavy scene (Neon Dreams at Ultra, before the governor steps down) must not put a
     // whole frame in one command buffer: macOS aborts one that runs past its watchdog and drops the process's later
     // submissions, and the capture then reads back transparent black with no GPU error (ADR-2445's mechanism).
-    renderer_->setSplitSubmissions(options_.captureUi.has_value());
+    // ADR-3060: and so must every live editor frame. Opening Neon Dreams drew its first frames at Ultra in one command
+    // buffer each; macOS aborted one (kIOGPUCommandBufferCallbackErrorHang), ignored the process's next 7,903
+    // submissions, and the window froze half-drawn. Split at the pass boundaries with the offline cloud budget, no buffer
+    // holds more than a band of march. AVGEN_LIVE_SPLIT_OFF=1 is the A/B arm (the frame as one buffer, as before).
+    static const bool liveSplitOff = std::getenv("AVGEN_LIVE_SPLIT_OFF") != nullptr;
+    renderer_->setSplitSubmissions(liveSplitsSubmissions(options_.headless, options_.captureUi.has_value(), liveSplitOff));
+    // ADR-3064: a cheap march is not waited on every frame (AVGEN_LIVE_MARCH_WAIT=1: every timed march waited, the arm)
+    renderer_->setLiveMarchTiming(!options_.headless && std::getenv("AVGEN_LIVE_MARCH_WAIT") == nullptr);
+    if (!options_.headless) {
+        liveFrameCheck_ = std::make_unique<gpu::LiveFrameCheck>(*context_); // ADR-3061
+    }
     renderer_->simulation().setCheckpointBudget(options_.simCheckpointMb * 1024ull * 1024ull); // ADR-1119
     // The 2D composition (ADR-083): installed as the renderer's overlay, so it draws over the
     // tone-mapped frame in every path the renderer already has -- window, offline render,
@@ -4418,6 +4430,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         {
             const InteractiveResolutionSettings rs = liveQualitySettings();
             autoResolution_.configure(rs);
+            startLiveQualityForProject(); // ADR-3062: the project open at start-up starts at its safe rung too
             // ADR-1081: the live editor's readers of the per-object diagnostic records (the selected
             // entity's panel and its trail) name the entity, which builds them; nothing else in a
             // live frame reads them, so the frame does not pay for them.
@@ -5550,6 +5563,10 @@ void Application::resetProjectViewState(rendering::DebugViewOptions overlays, bo
         // The renderer notices a different scene on its own; this makes the reset unconditional rather than a
         // consequence of a pointer comparison, the way a seek's is.
         renderer_->resetTemporalHistory();
+    }
+    // ADR-3062: what the ladder learned was about the project that is gone; the new one starts at its safe rung.
+    if (panel_ != nullptr) {
+        startLiveQualityForProject();
     }
 }
 
@@ -8198,6 +8215,7 @@ int Application::runLive() {
         // change and not a change to what the frame is *of* (§33/§34).
         if (panel_ != nullptr) {
             serviceLiveQuality();
+            rememberLiveRung(); // ADR-3062
         }
         // The final texture has to exist before the panel draws, because the canvas window shows it
         // and ImGui records the texture id while it lays the frame out -- the drawing into it
@@ -8558,8 +8576,7 @@ int Application::runLive() {
         // which a render *starts* is already suspended, rather than one frame late.
         const RenderActivity activity = host_->jobInLoop() ? RenderActivity::OfflineRaster
                                         : RenderActivity::Interactive;
-        const ViewportPolicy viewportPolicy =
-            viewportPolicyFor(activity, settings_.suspendViewportDuringRender);
+        ViewportPolicy viewportPolicy = viewportPolicyFor(activity, settings_.suspendViewportDuringRender);
         // Said once on each edge, not per frame. The log is where a scripted arm can see it --
         // A feature whose only evidence is a tooltip is a feature no run can check.
         if (!viewportPolicy.drawWorld != viewportWasSuspended_) {
@@ -8604,6 +8621,30 @@ int Application::runLive() {
         uiSelfTestEvents_ = uiSelfTest;
         if (!uiBuiltEarly) {
             buildUi();
+        }
+        // ADR-3063: the UI is laid out, so it is known whether anything shows the world this frame: a canvas (any
+        // workspace that draws one), Perform's preview, an output, the projector or a share. Overview and Home show none,
+        // and Neon Dreams opened into Overview drew its world at Ultra into a texture nobody saw. AVGEN_UNWATCHED_DRAW=1
+        // is the A/B arm (draw it anyway, as before).
+        if (panel_ != nullptr) {
+            static const bool drawUnwatched = std::getenv("AVGEN_UNWATCHED_DRAW") != nullptr;
+            const bool watched = drawUnwatched || panel_->canvasDrawnThisFrame() || previewArmed_ ||
+                                 outputs_.openCount() > 0 || share_.isOpen() || projection_.active();
+            viewportPolicy = viewportPolicyFor(activity, settings_.suspendViewportDuringRender, watched);
+            if (viewportPolicy.drawWorld == viewportWasUnwatched_ && !viewportSuspended_) {
+                viewportWasUnwatched_ = !viewportPolicy.drawWorld;
+                if (viewportWasUnwatched_) {
+                    log::info("viewport: nothing shows the world; not drawing it (ADR-3063)");
+                } else {
+                    log::info("viewport: the world is shown again after {} frame(s) not drawn", viewportFramesUnwatched_);
+                    viewportFramesUnwatched_ = 0;
+                    renderer_->resetTemporalHistory(); // its history is of the frame drawn before the gap
+                    ++heldFrameViewVersion_;           // and the Draft view's held frame is not this frame's picture
+                }
+            }
+            if (!viewportPolicy.drawWorld && !viewportSuspended_) {
+                ++viewportFramesUnwatched_;
+            }
         }
         // TEMPORARY (ui-responsiveness phase 2). The frame's UI state is now decided: the playhead
         // has been drawn wherever this frame's input put it and every widget has taken its new
@@ -8701,7 +8742,7 @@ int Application::runLive() {
         // unconditionally a few lines below, and the field exists so that invariant is written down
         // rather than being true by accident. What this skips is the world -- the scene pass, the
         // post chain and the debug geometry -- into the same device the render is using.
-        if (!viewportPolicy.drawWorld) {
+        if (!viewportPolicy.drawWorld && viewportSuspended_) {
             ++viewportFramesSuspended_;
         }
         // 114 D2 (U-11): the Draft view's held frame. Nothing about the picture changed for a few frames, so the last scene
@@ -8726,6 +8767,7 @@ int Application::runLive() {
                 log::error("render: {}", r.error().message);
                 return 2;
             }
+            ++worldFramesDrawn_;
             const double recordMs =
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - recordStart).count();
             prof.add(kPhRecord, recordMs);
@@ -8773,9 +8815,17 @@ int Application::runLive() {
         }
         {
             core::PhaseProfiler::Scope scope(prof, kPhSubmit);
+            // ADR-3061: the frame's last buffer proves itself and every split buffer before it (read back frames later).
+            if (liveFrameCheck_ != nullptr) {
+                (void)liveFrameCheck_->arm(encoder, "editor frame");
+            }
             wgpu::CommandBuffer commands = encoder.Finish();
             context_->queue().Submit(1, &commands);
+            if (liveFrameCheck_ != nullptr) {
+                liveFrameCheck_->submitted();
+            }
         }
+        serviceLiveFrameCheck();
         // ADR-1609: this frame's start -> submit, with the newest landed GPU span (the readback lags a frame or two).
         liveLead_.add(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frameWake).count(),
                       renderer_->timeline().frameMs());
@@ -10638,6 +10688,121 @@ InteractiveResolutionSettings Application::liveQualitySettings() const {
     rs.scaleFloor = std::clamp(options_.adaptiveFloor > 0.0f ? options_.adaptiveFloor : settings_.adaptiveCanvasFloor,
                                kLiveScaleFloorMin, 1.0f);
     return rs;
+}
+
+// ---- ADR-3062: a project opens at a rung its first frames can run at ----------------------------------------------------
+void Application::startLiveQualityForProject() {
+    liveRungProject_ = engine_ != nullptr && !engine_->projectPath().empty()
+                           ? std::filesystem::absolute(engine_->projectPath()).lexically_normal().string()
+                           : std::string();
+    static const bool off = std::getenv("AVGEN_SAFE_RUNG_OFF") != nullptr; // the A/B arm: open at Ultra, as before
+    const std::size_t rung = off ? 0 : liveOpeningRung(settings_.live.lastRung, liveRungProject_);
+    autoResolution_.startAt(rung);
+    liveRungRemembered_ = rung;
+    liveRungSeen_ = autoResolution_.rung();
+    liveRungSettledFrames_ = 0;
+    appliedLiveQuality_.valid = false; // applied by the next serviceLiveQuality, before this frame renders
+    const std::string project = liveRungProject_.empty() ? std::string("(untitled)") : liveRungProject_;
+    if (const auto pinned = livePinnedQuality()) {
+        log::info("live quality: '{}' opens pinned at {}", project, liveQualityLevelName(*pinned));
+        return;
+    }
+    log::info("live quality: '{}' opens at {} ({}) and climbs from there", project,
+              liveQualityLevelName(static_cast<LiveQualityLevel>(autoResolution_.rung())),
+              off ? "AVGEN_SAFE_RUNG_OFF" : settings_.live.lastRung.contains(liveRungProject_) ? "where it last settled here"
+                                                                                                : "the default for a first open");
+}
+
+// The rung a project holds for ten seconds of drawn frames is where its next open starts. Not while pinned (the person's
+// choice, not a measurement) and not for an untitled project (nothing to key it on).
+void Application::rememberLiveRung() {
+    if (liveRungProject_.empty() || livePinnedQuality().has_value() || !autoResolution_.settings().enabled) {
+        return;
+    }
+    // Held this long since the last move: counted here, restarting on every move.
+    if (autoResolution_.rung() != liveRungSeen_) {
+        liveRungSeen_ = autoResolution_.rung();
+        liveRungSettledFrames_ = 0;
+    }
+    if (autoResolution_.rung() == liveRungRemembered_) {
+        return;
+    }
+    constexpr int kSettledFrames = 600;
+    if (++liveRungSettledFrames_ < kSettledFrames) {
+        return;
+    }
+    liveRungRemembered_ = autoResolution_.rung();
+    liveRungSettledFrames_ = 0;
+    settings_.live.lastRung[liveRungProject_] = liveRungRemembered_;
+    saveSettings();
+    log::info("live quality: '{}' settled at {}; its next open starts there", liveRungProject_,
+              liveQualityLevelName(static_cast<LiveQualityLevel>(liveRungRemembered_)));
+}
+
+// ---- ADR-3061: a live frame the GPU did not run -----------------------------------------------------------------------
+void Application::serviceLiveFrameCheck() {
+    if (liveFrameCheck_ == nullptr) {
+        return;
+    }
+    const gpu::LiveFrameCheck::Report report = liveFrameCheck_->poll();
+    if (report.notRun == 0) {
+        return;
+    }
+    // A hang discards a buffer; the ladder goes to its lowest level at once, so if the GPU is still taking the process's
+    // work the next frames are the cheapest it can draw.
+    if (!livePinnedQuality()) {
+        const std::size_t lowest = std::min(autoResolution_.settings().lowestLevel, kLiveQualityLevels - 1);
+        if (autoResolution_.rung() < lowest) {
+            autoResolution_.startAt(lowest);
+            appliedLiveQuality_.valid = false;
+            log::warn("live quality: the GPU did not run a frame; dropped to {} at once",
+                      liveQualityLevelName(static_cast<LiveQualityLevel>(lowest)));
+        }
+    }
+    // After a second discarded buffer macOS ignores every later submission from the process (ADR-2701): nothing
+    // in-process brings drawing back, and the window shows whatever half-drawn frame it last had. Say so, once, in a
+    // system alert -- drawn by macOS, not by the GPU queue that has stopped -- and offer to save first.
+    constexpr std::uint64_t kStoppedFrames = 30;
+    if (liveGpuFailureShown_ || liveFrameCheck_->stats().consecutiveNotRun < kStoppedFrames) {
+        return;
+    }
+    liveGpuFailureShown_ = true;
+    log::error("[gpu] the GPU has not run the last {} live frames: macOS is ignoring this process's GPU work, and AV Gen "
+               "has to be restarted to draw again",
+               liveFrameCheck_->stats().consecutiveNotRun);
+    if (options_.frames >= 0 || !options_.uiScript.empty() || options_.captureUi || window_ == nullptr) {
+        return; // a scripted or measured run: the log and the exit code (5) say it
+    }
+    const bool canSave = engine_ != nullptr && !engine_->projectPath().empty() && engine_->revisions().dirty();
+    const SDL_MessageBoxButtonData saveQuit{SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Save and Quit"};
+    const bool dirty = engine_ != nullptr && engine_->revisions().dirty();
+    const SDL_MessageBoxButtonData quit{canSave ? 0u : SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 2,
+                                        dirty ? "Quit Without Saving" : "Quit"};
+    const SDL_MessageBoxButtonData keep{SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Keep Open"};
+    std::vector<SDL_MessageBoxButtonData> buttons;
+    if (canSave) {
+        buttons.push_back(saveQuit);
+    }
+    buttons.push_back(quit);
+    buttons.push_back(keep);
+    SDL_MessageBoxData box{};
+    box.flags = SDL_MESSAGEBOX_ERROR;
+    box.window = window_->handle();
+    box.title = "The GPU stopped drawing AV Gen";
+    box.message = "macOS stopped running AV Gen's GPU work after a frame took too long, so the window can no longer "
+                  "update. Quit and open AV Gen again to keep working.";
+    box.numbuttons = static_cast<int>(buttons.size());
+    box.buttons = buttons.data();
+    int chosen = 0;
+    if (!SDL_ShowMessageBox(&box, &chosen)) {
+        return;
+    }
+    if (chosen == 1) {
+        saveProjectTo(engine_->projectPath());
+        quitting_ = true;
+    } else if (chosen == 2) {
+        quitting_ = true;
+    }
 }
 
 void Application::serviceLiveQuality() {

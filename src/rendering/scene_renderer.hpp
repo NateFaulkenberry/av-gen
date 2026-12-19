@@ -987,6 +987,8 @@ public:
         clouds_->setMarchUnitsPerSubmit(on ? kCloudMarchUnitsPerSubmitOffline : kCloudMarchUnitsPerSubmit);
         clouds_->setMarchBandTargetMs(on && std::getenv("AVGEN_NO_BAND_TARGET") == nullptr ? kCloudMarchBandTargetMs : 0.0); // ADR-2710
     }
+    // ADR-3064: the live editor's split (ADR-3060) times its cloud march without stalling a cheap frame.
+    void setLiveMarchTiming(bool on) { clouds_->setMarchLiveTiming(on); }
     [[nodiscard]] std::uint32_t frameSubmissions() const { return frameSubmissions_; }
     // ADR-2235 (sim-only pre-roll): `render` runs only what feeds the particle compute -- the field block (fields and the
     // audio ring), the spline table, the ADR-032 grid simulation's step, the particle frame context and the particle

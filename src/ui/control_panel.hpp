@@ -318,6 +318,9 @@ public:
     // Where the canvas ended up this frame. The host sizes the next frame's render target, the
     // camera's aspect and every click's coordinates from this, so it is the shell's one output.
     [[nodiscard]] const CanvasRect& canvas() const { return canvas_; }
+    // ADR-3063: a canvas was laid out in THIS ImGui frame (`canvas()` is otherwise last drawn, and stays valid in a
+    // workspace that shows none). The host does not draw the world when nothing shows it.
+    [[nodiscard]] bool canvasDrawnThisFrame() const;
 
     // ---- the output preview (ADR-246, output-preview spec) -------------------------------------
     //
@@ -517,6 +520,8 @@ private:
 
     EditorLayout layout_;
     CanvasRect canvas_;
+    int canvasDrawnFrame_ = -1; // ADR-3063: ImGui's frame count when a canvas was last laid out
+    void noteCanvasDrawn();
     // ADR-246. Recomputed every frame from the canvas ImGui has just laid out; read by the host at
     // the top of the next frame, exactly as `canvas_` is.
     PreviewFrame previewFrame_;

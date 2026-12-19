@@ -94,6 +94,13 @@ json AppSettings::toJson() const {
         }
         doc["live"]["warmed"] = std::move(warmed);
     }
+    if (!live.lastRung.empty()) {
+        json rungs = json::object();
+        for (const auto& [file, rung] : live.lastRung) {
+            rungs[file] = liveQualityLevelToken(static_cast<LiveQualityLevel>(std::min(rung, kLiveQualityLevels - 1)));
+        }
+        doc["live"]["lastRung"] = std::move(rungs); // ADR-3062
+    }
     if (!live.inputSources.empty()) {
         json devices = json::object();
         for (const auto& [device, sources] : live.inputSources) {
@@ -229,6 +236,15 @@ Result<AppSettings> AppSettings::fromJson(const json& doc) {
                 if (w.is_object() && w.contains("file") && w["file"].is_string()) {
                     out.live.warmed.push_back({w["file"].get<std::string>(), w.value("project", std::int64_t{0}),
                                                w.value("exe", std::int64_t{0})});
+                }
+            }
+        }
+        if (const auto rungs = lv->find("lastRung"); rungs != lv->end() && rungs->is_object()) { // ADR-3062
+            for (const auto& [file, level] : rungs->items()) {
+                if (level.is_string()) {
+                    if (const auto l = liveQualityLevelFromToken(level.get<std::string>())) {
+                        out.live.lastRung[file] = static_cast<std::size_t>(*l);
+                    }
                 }
             }
         }
