@@ -441,3 +441,15 @@ TEST_CASE("the thread follows new content at the bottom, and leaves a person who
     CHECK_FALSE(threadFollows(300.0f, 500.0f, false)); // scrolled up to read
     CHECK(threadFollows(300.0f, 500.0f, true));    // the person's own message always goes to the bottom
 }
+
+TEST_CASE("the message box grows from three lines to 40% of the panel", "[create][composer]") {
+    using avgen::ui::workspace::composerBoxHeight;
+    const float line = 16.0f;
+    const float pad = 4.0f;
+    const float three = line * 3.0f + pad * 2.0f;
+    CHECK(composerBoxHeight(0.0f, line, pad, 800.0f) == three);
+    CHECK(composerBoxHeight(line * 2.0f, line, pad, 800.0f) == three);          // two lines still get three
+    CHECK(composerBoxHeight(line * 10.0f, line, pad, 800.0f) == line * 10.0f + pad * 2.0f);
+    CHECK(composerBoxHeight(line * 5000.0f, line, pad, 800.0f) == 320.0f);       // capped at 40%, then it scrolls inside
+    CHECK(composerBoxHeight(line * 5000.0f, line, pad, 50.0f) == three);         // a tiny panel keeps the minimum
+}

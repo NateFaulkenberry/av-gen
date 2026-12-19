@@ -349,6 +349,14 @@
           "text": "fourth line 1: the orchestrator explains what it is doing in some detail here.\nfourth line 2: the orchestrator explains what it is doing in some detail here.\nfourth line 3: the orchestrator explains what it is doing in some detail here.\nfourth line 4: the orchestrator explains what it is doing in some detail here.\nfourth line 5: the orchestrator explains what it is doing in some detail here.\nfourth line 6: the orchestrator explains what it is doing in some detail here.\nfourth line 7: the orchestrator explains what it is doing in some detail here.\nfourth line 8: the orchestrator explains what it is doing in some detail here.\nfourth line 9: the orchestrator explains what it is doing in some detail here.\nfourth line 10: the orchestrator explains what it is doing in some detail here.\nfourth line 11: the orchestrator explains what it is doing in some detail here.\nfourth line 12: the orchestrator explains what it is doing in some detail here.\nfourth line 13: the orchestrator explains what it is doing in some detail here.\nfourth line 14: the orchestrator explains what it is doing in some detail here.\nfourth line 15: the orchestrator explains what it is doing in some detail here.\nfourth line 16: the orchestrator explains what it is doing in some detail here.\nfourth line 17: the orchestrator explains what it is doing in some detail here.\nfourth line 18: the orchestrator explains what it is doing in some detail here.\nfourth line 19: the orchestrator explains what it is doing in some detail here.\nfourth line 20: the orchestrator explains what it is doing in some detail here."
         }
       ]
+    },
+    {
+      "contains": "SPEC-PASTE-MARKER",
+      "turns": [
+        {
+          "text": "I have read the spec."
+        }
+      ]
     }
   ]
 }

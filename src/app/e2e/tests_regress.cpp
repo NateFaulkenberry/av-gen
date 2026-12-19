@@ -160,6 +160,19 @@ std::pair<float, float> overThread(Driver& d) {
     return box == nullptr ? std::pair<float, float>{300.0f, 200.0f} : std::pair<float, float>{box->rect.x0 + 80.0f, box->rect.y0 - 120.0f};
 }
 
+std::string pasteSpec(std::size_t atLeast = 24000) {
+    std::string spec = "SPEC-PASTE-MARKER\n";
+    for (int i = 0; spec.size() < atLeast; ++i) {
+        spec += fmt::format("{}. The scene needs a slow dolly through the {} ridge, with the bass driving the fog density "
+                            "and every ninth beat opening a lantern.\n",
+                            i, i);
+        if (i % 7 == 6) {
+            spec += "\n";
+        }
+    }
+    return spec;
+}
+
 void addChatTests(std::vector<TestDef>& out) {
     out.push_back(
         chatSend(T("regress.chat-follows-reply", "regress", "a long agent reply scrolls Create's chat to its end")
@@ -222,6 +235,118 @@ void addChatTests(std::vector<TestDef>& out) {
                        }
                        return std::nullopt;
                    })
+            .take());
+
+    out.push_back(
+        T("regress.chat-large-paste", "regress", "a 24,000-character spec pasted into the message box is sent whole")
+            .screen("Create > composer")
+            .component("message box, paste, Send")
+            .expect("Cmd+V puts the whole text in the box (nothing cut at a few thousand bytes), the box grows taller than "
+                    "three lines but stays within 40% of the panel, and Send hands the same text to Claude Code")
+            .tag("regress")
+            .step("project", needProject, 20.0)
+            .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .step("copy the spec", [](Driver& d) {
+                d.vars["clip0"] = ImGui::GetClipboardText() != nullptr ? ImGui::GetClipboardText() : "";
+                ImGui::SetClipboardText(pasteSpec().c_str());
+                return StepResult::done();
+            })
+            .step("three lines to start", [](Driver& d) {
+                d.setNum("box0", d.create()->composerBoxHeightNow());
+                return StepResult::done();
+            })
+            .click("the message box", byId(kThreadWindow, "##message"))
+            .key("Cmd+V", "Cmd+V")
+            .waitFor("pasted", [](Driver& d) { return d.create()->draft().size() > 1000; }, "the paste to land", 10.0)
+            .frames("settle", 10)
+            .check("the whole spec is in the box, and the box grew",
+                   [](Driver& d) -> std::optional<std::string> {
+                       const std::string want = pasteSpec();
+                       if (d.create()->draft() != want) {
+                           return fmt::format("the box holds {} bytes of the {} pasted", d.create()->draft().size(), want.size());
+                       }
+                       const float h = d.create()->composerBoxHeightNow();
+                       const float line = ImGui::GetTextLineHeight();
+                       if (h < line * 3.0f + 40.0f) {
+                           return fmt::format("the box is {:.0f} points tall: still about three lines ({:.0f} each)", h, line);
+                       }
+                       if (h > d.windowHeight() * 0.4f + 1.0f) {
+                           return fmt::format("the box is {:.0f} points tall: more than 40% of the window", h);
+                       }
+                       return std::nullopt;
+                   })
+            .click("Send", exactly(kThreadWindow, "Send"))
+            .waitFor("handed over", [](Driver& d) { return lastUserMessage(d).find("SPEC-PASTE-MARKER") == 0; },
+                     "Claude Code to be given the spec", 20.0)
+            .check("it is the whole spec",
+                   [](Driver& d) -> std::optional<std::string> {
+                       const std::string got = lastUserMessage(d);
+                       const std::string want = pasteSpec();
+                       if (got.find(want) == std::string::npos) {
+                           return fmt::format("Claude Code was given {} bytes; the paste was {}", got.size(), want.size());
+                       }
+                       return std::nullopt;
+                   })
+            .cleanup("the clipboard back", [](Driver& d) {
+                ImGui::SetClipboardText(d.vars["clip0"].c_str());
+                return StepResult::done();
+            })
+            .take());
+
+    out.push_back(
+        T("regress.chat-huge-paste-responsive", "regress", "a 200 KB spec in the message box stays responsive and is sent whole")
+            .screen("Create > composer")
+            .component("message box, paste, Send")
+            .expect("200,000 characters pasted: the box holds them all, typing and drawing stay under 150 ms a frame "
+                    "(the average is written to huge-paste-frame-ms.txt), and Claude Code is handed all of it")
+            .tag("regress")
+            .step("project", needProject, 20.0)
+            .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .step("copy the spec", [](Driver& d) {
+                d.vars["clip0"] = ImGui::GetClipboardText() != nullptr ? ImGui::GetClipboardText() : "";
+                ImGui::SetClipboardText(pasteSpec(200000).c_str());
+                return StepResult::done();
+            })
+            .click("the message box", byId(kThreadWindow, "##message"))
+            .key("Cmd+V", "Cmd+V")
+            .waitFor("pasted", [](Driver& d) { return d.create()->draft().size() > 150000; }, "the paste to land", 30.0)
+            .step("time sixty frames with it in the box", [](Driver& d) {
+                if (d.phase() == 0) {
+                    d.vars["ms"] = "0";
+                }
+                if (d.phase() < 60) {
+                    d.vars["ms"] = std::to_string(std::stod(d.vars["ms"]) + ImGui::GetIO().DeltaTime * 1000.0);
+                    d.setPhase(d.phase() + 1);
+                    return StepResult::running("timing");
+                }
+                std::ofstream(d.outDir() / "huge-paste-frame-ms.txt") << std::stod(d.vars["ms"]) / 60.0 << "\n";
+                d.setNum("avgMs", std::stod(d.vars["ms"]) / 60.0);
+                return StepResult::done();
+            }, 60.0)
+            .check("frames stay responsive",
+                   [](Driver& d) -> std::optional<std::string> {
+                       const double ms = std::stod(d.vars["avgMs"]);
+                       return ms < 150.0 ? std::nullopt : std::optional<std::string>(fmt::format("{:.0f} ms a frame with 200 KB in the box", ms));
+                   })
+            .check("the whole spec is in the box",
+                   [](Driver& d) -> std::optional<std::string> {
+                       return d.create()->draft() == pasteSpec(200000)
+                                  ? std::nullopt
+                                  : std::optional<std::string>(fmt::format("the box holds {} bytes", d.create()->draft().size()));
+                   })
+            .click("Send", exactly(kThreadWindow, "Send"))
+            .waitFor("handed over", [](Driver& d) { return lastUserMessage(d).find("SPEC-PASTE-MARKER") == 0; },
+                     "Claude Code to be given the spec", 60.0)
+            .check("it is the whole spec",
+                   [](Driver& d) -> std::optional<std::string> {
+                       return lastUserMessage(d).find(pasteSpec(200000)) != std::string::npos
+                                  ? std::nullopt
+                                  : std::optional<std::string>(fmt::format("Claude Code was given {} bytes", lastUserMessage(d).size()));
+                   })
+            .cleanup("the clipboard back", [](Driver& d) {
+                ImGui::SetClipboardText(d.vars["clip0"].c_str());
+                return StepResult::done();
+            })
             .take());
 }
 

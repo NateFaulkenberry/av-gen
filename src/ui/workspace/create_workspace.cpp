@@ -327,21 +327,16 @@ void CreateWorkspace::registerCommands() {
 }
 
 void CreateWorkspace::setDraft(const std::string& text) {
-    std::fill(draft_.begin(), draft_.end(), '\0');
-    text.copy(draft_.data(), std::min(text.size(), draft_.size() - 1));
+    draft_.clear();
+    draft_ = text;
     focusComposer_ = true;
     status_.clear();
 }
 
 void CreateWorkspace::compose(const std::string& reference) {
     std::string text = "About " + reference + ": ";
-    const std::string kept(draft_.c_str()); // a draft already typed is kept, after the reference
-    text += kept;
-    if (text.size() >= draft_.size()) {
-        text.resize(draft_.size() - 1);
-    }
-    std::fill(draft_.begin(), draft_.end(), '\0');
-    text.copy(draft_.data(), text.size());
+    text += draft_; // a draft already typed is kept, after the reference
+    draft_ = std::move(text);
     focusComposer_ = true;
     status_.clear();
 }
@@ -357,7 +352,7 @@ void CreateWorkspace::send() {
     }
     std::string text = sendBody();
     if (text.empty() && facts.waiting == 0) {
-        std::fill(draft_.begin(), draft_.end(), '\0');
+        draft_.clear();
         return;
     }
     if (sendAction(facts) == SendAction::Queue) {
@@ -388,7 +383,7 @@ std::string CreateWorkspace::sendBody() const {
     for (const Attached& a : attached_) {
         paths.push_back(a.told.empty() ? a.relative : a.told);
     }
-    return withAttachments(composerSendText(draft_.c_str()), paths);
+    return withAttachments(composerSendText(draft_), paths);
 }
 
 bool CreateWorkspace::canAttach() const {
@@ -618,7 +613,7 @@ void CreateWorkspace::requestRevision() {
     if (!revisionGate(composerFacts(), model_.notes().openCount()).enabled()) {
         return;
     }
-    std::string text(draft_.c_str());
+    std::string text = draft_;
     while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back())) != 0) {
         text.pop_back();
     }
@@ -628,7 +623,7 @@ void CreateWorkspace::requestRevision() {
     BriefingFacts facts;
     facts.nodeExists = [this](const std::string& node) { return !nodeExists || nodeExists(node); };
     if (model_.requestRevision(std::move(text), facts, std::chrono::system_clock::now())) {
-        std::fill(draft_.begin(), draft_.end(), '\0');
+        draft_.clear();
         selectedId_.clear();
         status_.clear();
     } else {
@@ -838,7 +833,7 @@ void CreateWorkspace::update() {
         seenResets_ = model_.resets();
         notes_.reset();
         selectedId_.clear();
-        std::fill(draft_.begin(), draft_.end(), '\0');
+        draft_.clear();
         status_.clear();
         for (Attached& a : attached_) {
             if (a.unpacking) { // ADR-3088: never wait for an unpacking here; it is cancelled and its result deleted
@@ -871,8 +866,8 @@ void CreateWorkspace::update() {
         const ComposerFacts f = model_.composerFacts(true);
         if (f.hasPlane && f.configured && f.projectOpen && !f.taskRunning && !f.showActive) {
             const std::string text = "Add the obelisk and let the bass move the fog";
-            std::fill(draft_.begin(), draft_.end(), '\0');
-            text.copy(draft_.data(), std::min(text.size(), draft_.size() - 1));
+            draft_.clear();
+            draft_ = text;
             scriptGuard_ = false;
             send();
         }
@@ -1233,7 +1228,8 @@ void CreateWorkspace::drawThreadRegion() {
         return;
     }
     const ComposerFacts facts = composerFacts();
-    const float composerH = ImGui::GetTextLineHeight() * 3.0f + ImGui::GetStyle().FramePadding.y * 2.0f +
+    const float composerH = (composerBoxH_ > 0.0f ? composerBoxH_
+                                                   : ImGui::GetTextLineHeight() * 3.0f + ImGui::GetStyle().FramePadding.y * 2.0f) +
                             ImGui::GetTextLineHeightWithSpacing() * 2.0f + ImGui::GetStyle().ItemSpacing.y * 4.0f +
                             (facts.waiting > 0 ? ImGui::GetTextLineHeightWithSpacing() : 0.0f) +
                             // ADR-2451: the weekly guard's two lines (the sentence, then its buttons) sit above the box
@@ -1258,8 +1254,8 @@ void CreateWorkspace::drawThreadRegion() {
                 ImGui::SetCursorPosX(std::max(0.0f, (ImGui::GetWindowWidth() - w) * 0.5f));
                 ImGui::PushID(e.data());
                 if (ImGui::Button(fitLine(e, w - 16.0f).c_str(), ImVec2(w, 0.0f))) {
-                    std::fill(draft_.begin(), draft_.end(), '\0');
-                    std::memcpy(draft_.data(), e.data(), std::min(e.size(), draft_.size() - 1));
+                    draft_.clear();
+                    draft_ = e;
                     focusComposer_ = true;
                 }
                 ImGui::PopID();
@@ -1836,7 +1832,22 @@ void CreateWorkspace::drawComposer() {
     }
     const shell::GateContext ctx = gates ? gates() : shell::GateContext{};
     const float sendW = std::max(ImGui::CalcTextSize("Send").x, ImGui::CalcTextSize("Stop").x) + style.FramePadding.x * 2.0f;
-    const float h = ImGui::GetTextLineHeight() * 3.0f + style.FramePadding.y * 2.0f;
+    // The box grows with what is in it, from three lines to 40% of the panel, then scrolls inside. The wrapped height is
+    // measured again only when the text or the width changed (a long paste is costly to wrap).
+    const float attachW = ImGui::CalcTextSize("Attach").x + style.FramePadding.x * 2.0f;
+    const float measureW = std::max(100.0f, ImGui::GetContentRegionAvail().x - attachW - sendW - style.ItemSpacing.x * 2.0f);
+    const std::size_t draftHash = std::hash<std::string>{}(draft_);
+    if (draftHash != draftMeasuredHash_ || measureW != draftMeasuredW_) {
+        draftMeasuredHash_ = draftHash;
+        draftMeasuredW_ = measureW;
+        draftTextH_ = draft_.empty() ? 0.0f
+                                     : ImGui::CalcTextSize(draft_.c_str(), draft_.c_str() + draft_.size(), false,
+                                                           measureW - style.FramePadding.x * 2.0f - style.ScrollbarSize)
+                                           .y;
+    }
+    const float lineH = ImGui::GetTextLineHeight();
+    const float h = composerBoxHeight(draftTextH_ + lineH, lineH, style.FramePadding.y, ImGui::GetWindowHeight());
+    composerBoxH_ = h;
     drawAttachments();
     // Attach files: a model or sound joins the project; the rest is kept in its references/ (notes and results: later).
     ImGui::BeginGroup();
@@ -1857,15 +1868,24 @@ void CreateWorkspace::drawComposer() {
     // Enter sends; Shift+Enter (and Ctrl+Enter) insert a new line. Enter validates the field, which then drops its
     // focus, so it is given back to keep typing.
     const bool entered = ImGui::InputTextMultiline(
-        "##message", draft_.data(), draft_.size(), ImVec2(boxW, h),
+        "##message", draft_.data(), draft_.capacity() + 1, ImVec2(boxW, h),
         ImGuiInputTextFlags_AllowTabInput | ImGuiInputTextFlags_EnterReturnsTrue |
-            ImGuiInputTextFlags_CtrlEnterForNewLine | ImGuiInputTextFlags_WordWrap);
+            ImGuiInputTextFlags_CtrlEnterForNewLine | ImGuiInputTextFlags_WordWrap | ImGuiInputTextFlags_CallbackResize,
+        [](ImGuiInputTextCallbackData* data) {
+            if (data->EventFlag == ImGuiInputTextFlags_CallbackResize) { // the draft grows with what is typed or pasted
+                auto* text = static_cast<std::string*>(data->UserData);
+                text->resize(static_cast<std::size_t>(data->BufTextLen));
+                data->Buf = text->data();
+            }
+            return 0;
+        },
+        &draft_);
     const bool typing = ImGui::IsItemActive();
     if (entered && commands != nullptr) {
         (void)commands->invoke(cmd::kSend, ctx);
         focusComposer_ = true;
     }
-    if (draft_[0] == '\0' && !typing) {
+    if (draft_.empty() && !typing) {
         const ImVec2 min = ImGui::GetItemRectMin();
         ImGui::GetWindowDrawList()->AddText(ImVec2(min.x + style.FramePadding.x, min.y + style.FramePadding.y),
                                             p.textDisabled, "Message the orchestrator. Enter sends, Shift+Enter adds a line.");
@@ -1890,7 +1910,7 @@ void CreateWorkspace::drawComposer() {
         // While an iteration can be stopped and the box is empty, the button is Stop (a chat app's send/stop button).
         // Typing turns it back into Send, which queues the message for the next turn; Enter always sends.
         const shell::Command* stopCmd = commands->find(cmd::kStop);
-        const bool showStop = draft_[0] == '\0' && stopCmd != nullptr && commands->gateOf(*stopCmd, ctx).enabled();
+        const bool showStop = draft_.empty() && stopCmd != nullptr && commands->gateOf(*stopCmd, ctx).enabled();
         if (showStop) {
             ImGui::PushStyleColor(ImGuiCol_Button, p.accentMuted);
             if (kit::gatedButton("Stop", commands->gateOf(*stopCmd, ctx), ImVec2(sendW, 0.0f))) {

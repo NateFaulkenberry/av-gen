@@ -1409,3 +1409,4 @@ confirm the citation you are about to change is your own.
 | [3088](ADR-3088-archive-attachments.md) | An attached .zip/.tar/.tgz/.tar.bz2/.7z/.rar is unpacked with the system libarchive into `references/<name>/`, under untrusted-input rules and size limits. |
 | [3089](ADR-3089-desktop-privacy-prompt.md) | Who macOS asks about the Desktop (the terminal that started Studio); a stable signing identity is proposed, not made. |
 | [3080](ADR-3080-chat-thread-follows.md) | Create's thread stays pinned to the bottom as content grows while the person is there; scrolled up, it is left alone. |
+| [3081](ADR-3081-composer-box-grows.md) | Create's message box takes any length of text (no 4 KB cut) and grows from three lines to 40% of the panel. |
