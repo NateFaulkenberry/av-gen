@@ -741,6 +741,10 @@
               },
               "type": "object"
             },
+            "materialTextures": {
+              "description": "glTF material name -> {baseColor, normal, orm, occlusion, roughness, metallic, emissive: {asset: <image in the project>}, uvScale: n or [u, v], normalConvention: opengl|directx}. Written by material.set_textures.",
+              "x-avgen-untyped": true
+            },
             "waterMaterials": {
               "description": "ADR-2020: glTF material name -> water.",
               "x-avgen-untyped": true

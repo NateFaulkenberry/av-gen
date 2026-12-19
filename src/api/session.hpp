@@ -527,6 +527,11 @@ void registerTimelineTools(ai::ToolRegistry& registry);
 // ADR-2157: `document.get`, `document.validate`, `document.patch` and `project.validate`
 // (api/document_tools.cpp).
 void registerDocumentTools(ai::ToolRegistry& registry);
+// A scene edit made by a tool that is not document.patch itself: the same RFC 6902 patch, checks, rebuild, override and
+// route keeping and unsaved-document marking, answered as document.patch answers; the caller notes its own change.
+[[nodiscard]] ai::ToolResult applySceneDocumentPatch(const nlohmann::json& patch, bool dryRun, ai::ToolContext& ctx);
+// material.set_textures (api/material_tools.cpp).
+void registerMaterialTools(ai::ToolRegistry& registry);
 //
 // {project, scene, savedAt, dirty}: how session.info, project.diff_saved and the transaction results
 // report `Engine::revisions()` (ADR-2154).

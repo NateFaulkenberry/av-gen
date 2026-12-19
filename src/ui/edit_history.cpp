@@ -30,7 +30,8 @@ std::size_t EditCommand::touched() const {
     return params.size() + parents.size() + heroes.size() + added.size() + removed.size() +
            (timeline != nullptr ? 1 : 0) + lightsTouched + (effects != nullptr ? 1 : 0) +
            (automation != nullptr ? 1 : 0) + (cameras != nullptr ? 1 : 0) + (plans != nullptr ? 1 : 0) +
-           (staging != nullptr ? 1 : 0) + (blocks != nullptr ? blocks->after.size() : 0);
+           (staging != nullptr ? 1 : 0) + (blocks != nullptr ? blocks->after.size() : 0) +
+           (materialTextures != nullptr ? 1 : 0);
 }
 
 std::vector<float> baseComponents(app::Engine& engine, const std::string& path) {
@@ -280,6 +281,19 @@ EditApply applyEdit(app::Engine& engine, EditCommand& command, bool forward) {
         }
     }
 
+    // Material textures of model nodes: a scene key, set before the parameters so a rebuild they cause sees it.
+    if (command.materialTextures != nullptr) {
+        if (scene::Composition* comp = engine.composition(); comp != nullptr) {
+            if (auto r = comp->setMaterialTexturesJson(forward ? command.materialTextures->after : command.materialTextures->before); !r) {
+                out.problems.push_back(r.error().message);
+            } else {
+                out.materialTexturesInstalled = 1;
+            }
+        } else {
+            out.problems.push_back("there is no composition to edit");
+        }
+    }
+
     // The effect list (ADR-702), also before the composition check: `Engine::setEffects` owns the
     // list and writes it through to a composition when there is one, and re-registers the `fx/...`
     // parameters -- so a ParamChange in the same command lands on the parameters this installed.
@@ -323,7 +337,7 @@ EditApply applyEdit(app::Engine& engine, EditCommand& command, bool forward) {
         // composition to do.
         if ((command.timeline == nullptr && command.lights == nullptr && command.effects == nullptr &&
              command.automation == nullptr && command.cameras == nullptr && command.plans == nullptr &&
-             command.staging == nullptr && command.blocks == nullptr) ||
+             command.staging == nullptr && command.blocks == nullptr && command.materialTextures == nullptr) ||
             !command.params.empty() ||
             !command.added.empty() || !command.removed.empty() || !command.parents.empty() ||
             !command.heroes.empty()) {

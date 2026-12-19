@@ -22,7 +22,7 @@ Every call through a session returns the same envelope: `{success, result, summa
 - [field](#field) (2)
 - [job](#job) (4)
 - [lighting](#lighting) (1)
-- [material](#material) (1)
+- [material](#material) (2)
 - [modulation](#modulation) (5)
 - [nav](#nav) (8)
 - [output](#output) (1)
@@ -797,14 +797,32 @@ Output schema: `{"additionalProperties":true,"properties":{"lights":{"descriptio
 
 MCP name `material_list`. Class `read`. Permissions: none. Requires: nothing. Since API 1. Flags: readOnly, idempotent.
 
-The material parameters this scene exposes: per-node emissive boost and roughness scale, and for procedural nodes the per-part tint, emissive colour, emissive gain, roughness and opacity; for procedural nodes and SDF objects also material/thinFilm/* (oxide thickness in nm, 0 = off: about 25 straw, 48 bronze, 55 purple, 65 blue at ior 2.4) and material/anisotropy/* (strength -1..1, 0 = off; rotation in radians) (ADR-1143). Emissive colour is HDR -- values well above 1 are correct and are what makes something glow.
+The material parameters this scene exposes: per-node emissive boost and roughness scale, and for procedural nodes the per-part tint, emissive colour, emissive gain, roughness and opacity; textureOverrides lists the maps material.set_textures gave a model's materials; for procedural nodes and SDF objects also material/thinFilm/* (oxide thickness in nm, 0 = off: about 25 straw, 48 bronze, 55 purple, 65 blue at ior 2.4) and material/anisotropy/* (strength -1..1, 0 = off; rotation in radians) (ADR-1143). Emissive colour is HDR -- values well above 1 are correct and are what makes something glow.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
 | `limit` | integer |  | >= 1.0, <= 200.0 | Maximum results |
 | `node` | string |  |  | Restrict to one node |
 
-Output schema: `{"additionalProperties":true,"properties":{"matched":{"description":"All matches","type":"integer"},"materials":{"description":"Matches","items":{"description":"A material control"},"type":"array"}},"required":["materials","matched"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"matched":{"description":"All matches","type":"integer"},"materials":{"description":"Matches","items":{"description":"A material control"},"type":"array"},"textureOverrides":{"description":"Maps set by material.set_textures","items":{"description":"{node, material, textures[]}"},"type":"array"}},"required":["materials","matched"],"type":"object"}`
+
+### `material.set_textures`: Set a material's textures
+
+MCP name `material_set_textures`. Class `structural`. Permissions: `read`. Requires: `composition`. Since API 4. Flags: mutatesProject, idempotent, undoable.
+
+Point one material of a model in the scene at texture images in the project, so maps from Substance Designer or Painter apply without a re-export from Blender. `node` is a glTF node (scene.find_nodes), `material` one of the names its model gives its materials (scene.get_node lists them). `maps` takes baseColor (sRGB), normal, orm (packed: R occlusion, G roughness, B metallic) or the three single-channel maps occlusion, roughness and metallic (packed for you; one size), and emissive (sRGB). A slot you name takes the map as its whole value, replacing the model's own texture and its factor; a slot you leave out keeps what it had. `normalConvention` is opengl (default, Y+, what glTF and Designer's OpenGL output use) or directx (flipped on load). `uvScale` tiles a tileable material across the model's UVs. Images must be 8-bit PNG, JPEG or TGA inside the project, at most 8192 pixels a side. `clear: true` puts the model's own material back. `dryRun` checks and reports and changes nothing. The edit is one undo step and saves with the project.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `clear` | boolean |  |  | Remove this material's textures, restoring the model's own |
+| `dryRun` | boolean |  |  | Check only; change nothing |
+| `maps` | object |  |  |  |
+| `material` | string | yes |  | The material's name in that node's model |
+| `node` | string | yes |  | The glTF node's name |
+| `normalConvention` | string, one of `opengl`, `directx` |  |  | opengl (default) or directx |
+| `uvScale` | any |  |  | Tiles per UV unit: a number, or [u, v] |
+
+Output schema: `{"additionalProperties":true,"properties":{"changed":{"description":"The scene was edited","type":"boolean"},"cleared":{"description":"Slots this call emptied","items":{"description":"slot","type":"string"},"type":"array"},"dryRun":{"description":"Nothing was changed","type":"boolean"},"material":{"description":"The material","type":"string"},"node":{"description":"The node","type":"string"},"normalConvention":{"description":"opengl or directx","type":"string"},"set":{"description":"slot -> \"<file> <width>x<height>\" for each slot this call set"},"textures":{"description":"Every slot the material now takes from a map","items":{"description":"slot","type":"string"},"type":"array"},"uvScale":{"description":"[u, v] when not 1"},"warnings":{"description":"Things worth a look; the call still went ahead","items":{"description":"warning","type":"string"},"type":"array"}},"required":["node","material","dryRun","changed"],"type":"object"}`
 
 ## modulation
 
@@ -1583,7 +1601,7 @@ Everything about one node: transform, visibility, emissive boost, roughness scal
 |---|---|---|---|---|
 | `name` | string | yes |  | Node name from scene.find_nodes |
 
-Output schema: `{"additionalProperties":true,"properties":{"kind":{"description":"Node kind","type":"string"},"name":{"description":"Canonical node name","type":"string"},"parameters":{"description":"The parameters that drive it","items":{"description":"path","type":"string"},"type":"array"}},"required":["name","kind","parameters"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"kind":{"description":"Node kind","type":"string"},"materials":{"description":"A model node's materials, with any maps material.set_textures gave them","items":{"description":"{name, textures?: slot -> file, uvScale?, normalConvention?}"},"type":"array"},"name":{"description":"Canonical node name","type":"string"},"parameters":{"description":"The parameters that drive it","items":{"description":"path","type":"string"},"type":"array"}},"required":["name","kind","parameters"],"type":"object"}`
 
 ### `scene.set_node_transform`: Move a node
 

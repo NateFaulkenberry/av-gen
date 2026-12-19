@@ -108,6 +108,7 @@ private:
     std::vector<world::EffectInstance> effects_;     // what undo installs: bases captured
     std::vector<scene::Composition::AuthoredLight> lights_; // ADR-2422: with bases, what undo installs
     nlohmann::json lightsRestJson_;                          // as structure: decides whether the set changed
+    nlohmann::json materialTextures_ = nlohmann::json::object(); // every model node's material textures at `begin`
     std::map<std::string, nlohmann::json> blocks_; // ADR-2397: the captured project blocks as `begin` saw them
     std::vector<std::string> unrecoverable_;
 };

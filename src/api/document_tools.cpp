@@ -678,7 +678,7 @@ Result<OverrideOutcome> reapplyOverrides(app::Engine& engine, const json& overri
     return outcome;
 }
 
-ToolResult patchScene(const json& args, ai::ToolContext& ctx) {
+ToolResult patchScene(const json& args, ai::ToolContext& ctx, bool noteChanges = true) {
     app::Engine& engine = ctx.engine();
     scene::Composition* comp = engine.composition();
     if (comp == nullptr) {
@@ -812,11 +812,13 @@ ToolResult patchScene(const json& args, ai::ToolContext& ctx) {
         engine.noteSceneDocumentEdited(before);
     }
     // The envelope's changes name the first 20 paths and count the rest: a rebuild can touch every node's rotation.
-    for (std::size_t i = 0; i < changed.size() && i < kPatchListCap; ++i) {
-        ctx.changes().note("scene" + changed[i].at("path").get<std::string>(), changed[i].at("op").get<std::string>());
-    }
-    if (changed.size() > kPatchListCap) {
-        ctx.changes().note("scene", fmt::format("and {} more path(s)", changed.size() - kPatchListCap));
+    if (noteChanges) {
+        for (std::size_t i = 0; i < changed.size() && i < kPatchListCap; ++i) {
+            ctx.changes().note("scene" + changed[i].at("path").get<std::string>(), changed[i].at("op").get<std::string>());
+        }
+        if (changed.size() > kPatchListCap) {
+            ctx.changes().note("scene", fmt::format("and {} more path(s)", changed.size() - kPatchListCap));
+        }
     }
     const std::size_t changedCount = changed.size();
     json out{{"dryRun", false},
@@ -1245,6 +1247,10 @@ void add(ai::ToolRegistry& r, std::string name, std::string title, std::string d
 }
 
 } // namespace
+
+ToolResult applySceneDocumentPatch(const json& patch, bool dryRun, ai::ToolContext& ctx) {
+    return patchScene(json{{"patch", patch}, {"dryRun", dryRun}}, ctx, false);
+}
 
 void registerDocumentTools(ai::ToolRegistry& registry) {
     add(registry, "document.get", "Get a document",

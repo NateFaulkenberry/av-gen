@@ -192,6 +192,13 @@ struct LightChange {
     std::vector<scene::Composition::AuthoredLight> after;
 };
 
+// Every model node's material textures, before and after: node name -> the scene key's value, for the nodes that have any
+// (`Composition::materialTexturesJson`). Whole, like the records above: a few short strings per material.
+struct MaterialTexturesChange {
+    nlohmann::json before = nlohmann::json::object();
+    nlohmann::json after = nlohmann::json::object();
+};
+
 // The project's Director Plans, before and after (ADR-755). Whole, for the reason every record above
 // is whole: a handful of small documents. Applying the Director's plan writes the plan AND its
 // content, and undoing it must take back both, or the project would hold the provenance of content
@@ -277,6 +284,8 @@ struct EditCommand {
     // the same reason `timeline` is one: a command that moves eleven rocks should not carry a
     // light-list-shaped hole.
     std::unique_ptr<LightChange> lights;
+    // Every model node's material textures either side, or null.
+    std::unique_ptr<MaterialTexturesChange> materialTextures;
     // The effect list either side (ADR-702), or null for the edits that are most of them.
     std::unique_ptr<EffectChange> effects;
     // The staging description either side (ADR-929), or null.
@@ -298,7 +307,8 @@ struct EditCommand {
     [[nodiscard]] bool empty() const {
         return params.empty() && parents.empty() && heroes.empty() && added.empty() &&
                removed.empty() && timeline == nullptr && lights == nullptr && effects == nullptr &&
-               automation == nullptr && cameras == nullptr && plans == nullptr && staging == nullptr && blocks == nullptr;
+               automation == nullptr && cameras == nullptr && plans == nullptr && staging == nullptr && blocks == nullptr &&
+               materialTextures == nullptr;
     }
     // How many things the user would say this touched, for the label and for tests.
     [[nodiscard]] std::size_t touched() const;
@@ -326,6 +336,8 @@ struct EditApply {
     // 1 when this command installed an authored-light list, 0 otherwise. Counted rather than
     // flagged so the field reads like the others beside it.
     std::size_t lightListsInstalled = 0;
+    // 1 when this command installed model nodes' material textures, 0 otherwise.
+    std::size_t materialTexturesInstalled = 0;
     // 1 when this command installed an effect list, 0 otherwise.
     std::size_t effectListsInstalled = 0;
     // 1 when this command installed a timeline-and-routes record, 0 otherwise (ADR-752).

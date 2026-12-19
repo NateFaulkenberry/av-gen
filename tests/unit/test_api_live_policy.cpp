@@ -79,6 +79,7 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"world.generate", LiveShow::Never},
     {"field.create", LiveShow::Never},
     {"scene.create_node", LiveShow::Never},
+    {"material.set_textures", LiveShow::Never}, // a rebuild loads the new maps
     {"nav.build", LiveShow::Never}, // ADR-2225: a mesh build is a job
     {"nav.set_surface", LiveShow::Never}, // ADR-2225: an edit of the crowd block installs the crowd again
     {"nav.set_wall", LiveShow::Never},

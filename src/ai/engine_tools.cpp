@@ -381,6 +381,44 @@ json nodeSummary(const scene::CompositionNode& node, bool full) {
         if (!node.materialPartParams.empty()) {
             j["materialParts"] = node.materialPartParams.size();
         }
+        if (node.kind == scene::NodeKind::Gltf && node.sceneAsset) {
+            // The model's material names, each with the maps material.set_textures gave it (if any).
+            json materials = json::array();
+            std::vector<std::string> seen;
+            for (const scene::Entity& e : node.sceneAsset->scene.entities) {
+                if (e.materialName.empty() || std::ranges::find(seen, e.materialName) != seen.end()) {
+                    continue;
+                }
+                seen.push_back(e.materialName);
+                json m{{"name", e.materialName}};
+                for (const auto& mt : node.materialTextures) {
+                    if (mt.material != e.materialName) {
+                        continue;
+                    }
+                    json maps = json::object();
+                    const std::pair<const char*, const std::string*> slots[] = {
+                        {"baseColor", &mt.baseColor}, {"normal", &mt.normal},       {"orm", &mt.orm},
+                        {"occlusion", &mt.occlusion}, {"roughness", &mt.roughness}, {"metallic", &mt.metallic},
+                        {"emissive", &mt.emissive}};
+                    for (const auto& [slot, path] : slots) {
+                        if (!path->empty()) {
+                            maps[slot] = *path;
+                        }
+                    }
+                    m["textures"] = std::move(maps);
+                    if (mt.uvScale != glm::vec2(1.0f)) {
+                        m["uvScale"] = json::array({mt.uvScale.x, mt.uvScale.y});
+                    }
+                    if (mt.normalDirectX) {
+                        m["normalConvention"] = "directx";
+                    }
+                }
+                materials.push_back(std::move(m));
+            }
+            if (!materials.empty()) {
+                j["materials"] = std::move(materials);
+            }
+        }
     }
     return j;
 }
@@ -601,6 +639,8 @@ json outputSchemaFor(std::string_view name) {
         json n = node;
         n["properties"]["parameters"] = schema::array(schema::string("path"), "The parameters that drive it");
         n["required"].push_back("parameters");
+        n["properties"]["materials"] = schema::array(any("{name, textures?: slot -> file, uvScale?, normalConvention?}"),
+                                                     "A model node's materials, with any maps material.set_textures gave them");
         return n;
     }
     if (name == "scene.set_node_transform") {
@@ -687,7 +727,8 @@ json outputSchemaFor(std::string_view name) {
     }
     if (name == "material.list") {
         return obj({{"materials", schema::array(any("A material control"), "Matches")},
-                    {"matched", schema::integer("All matches")}},
+                    {"matched", schema::integer("All matches")},
+                    {"textureOverrides", schema::array(any("{node, material, textures[]}"), "Maps set by material.set_textures")}},
                    {"materials", "matched"});
     }
     if (name == "audio.get_analysis") {
@@ -4938,7 +4979,7 @@ void registerEnvironmentTools(ToolRegistry& registry) {
     add(registry, "material.list", "List material controls",
         "The material parameters this scene exposes: per-node emissive boost and roughness scale, "
         "and for procedural nodes the per-part tint, emissive colour, emissive gain, roughness and "
-        "opacity; for procedural nodes and SDF objects also material/thinFilm/* (oxide thickness in nm, "
+        "opacity; textureOverrides lists the maps material.set_textures gave a model's materials; for procedural nodes and SDF objects also material/thinFilm/* (oxide thickness in nm, "
         "0 = off: about 25 straw, 48 bronze, 55 purple, 65 blue at ior 2.4) and material/anisotropy/* "
         "(strength -1..1, 0 = off; rotation in radians) (ADR-1143). Emissive colour is HDR -- values well "
         "above 1 are correct and are what makes something glow.",
@@ -4971,6 +5012,30 @@ void registerEnvironmentTools(ToolRegistry& registry) {
             json out;
             out["materials"] = std::move(list);
             out["matched"] = matched;
+            // The maps material.set_textures gave a model's materials, by node.
+            if (const scene::Composition* comp = ctx.engine().composition()) {
+                json overrides = json::array();
+                for (const auto& n : comp->nodes()) {
+                    if (!n || n->materialTextures.empty() || (!node.empty() && !containsNoCase(n->name, node))) {
+                        continue;
+                    }
+                    for (const auto& mt : n->materialTextures) {
+                        json slots = json::array();
+                        for (const auto& [slot, path] : {std::pair<const char*, const std::string*>{"baseColor", &mt.baseColor},
+                                                         {"normal", &mt.normal}, {"orm", &mt.orm}, {"occlusion", &mt.occlusion},
+                                                         {"roughness", &mt.roughness}, {"metallic", &mt.metallic},
+                                                         {"emissive", &mt.emissive}}) {
+                            if (!path->empty()) {
+                                slots.push_back(slot);
+                            }
+                        }
+                        overrides.push_back(json{{"node", n->name}, {"material", mt.material}, {"textures", std::move(slots)}});
+                    }
+                }
+                if (!overrides.empty()) {
+                    out["textureOverrides"] = std::move(overrides);
+                }
+            }
             out["note"] = "Emissive values are HDR and are not clamped to 1.";
             return ToolResult::ok(std::move(out), fmt::format("{} material control(s)", matched));
         });
