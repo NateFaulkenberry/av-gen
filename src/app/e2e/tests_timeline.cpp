@@ -929,7 +929,11 @@ void addTimelineTests(std::vector<TestDef>& out) {
             })
             .step("click the activity at 38 s", [](Driver& d) {
                 return atBusy(d, 38.0, 0.5f, [&d](float x, float y) {
-                    d.setNum("want", timeAt(d, kBusy, x));
+                    // The moment under the press. Read once: unfolding can bring in the rows' scrollbar, which
+                    // narrows the time axis under the same point.
+                    if (d.phase() == 0) {
+                        d.setNum("want", timeAt(d, kBusy, x));
+                    }
                     return d.clickAt(x, y);
                 });
             })
