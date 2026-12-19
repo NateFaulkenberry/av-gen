@@ -254,6 +254,8 @@ public:
     [[nodiscard]] Sphere nodeSphere(const std::string& name);
     // Where the node's centre is on screen (window points), if it is in front of the camera and inside the canvas.
     [[nodiscard]] std::optional<std::array<float, 2>> screenPointOf(const std::string& name);
+    // A point in the picture where a click's pick lands on this node (nearest its centre), or nullopt.
+    [[nodiscard]] std::optional<std::array<float, 2>> pickablePointOf(const std::string& name);
     // Sets a project parameter's base value the way a scripted edit would (a test arranging a project, not under test), and
     // starts or stops the transport.
     bool setProjectParam(const std::string& path, float value);

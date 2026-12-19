@@ -1389,6 +1389,7 @@ confirm the citation you are about to change is your own.
 | [2981](ADR-2981-the-engineering-labs-menu-is-test-scenes.md) | The Engineering Labs menu is called Test Scenes. | Accepted |
 | [2982](ADR-2982-the-gpu-lock-status-says-only-what-the-person-needs.md) | The GPU-lock status says "Waiting for the GPU: another render is using it" while waiting and nothing while this Studio holds it; no agent name, no pid. | Accepted |
 | [2983](ADR-2983-an-example-that-cannot-open-is-not-installed.md) | An example that cannot open says "Not installed: this example's files aren't in this copy of AV Gen."; the generate command stays in the index and the docs. | Accepted |
+| [2990](ADR-2990-inspect-e2e-tests-pick-a-still-compact-pickable-object.md) | The Inspect E2E tests choose a still, compact, pickable object and can run on another project (`AVGEN_E2E_PROJECT`). |
 | [3000](ADR-3000-find-tracks.md) | Find tracks on the timeline: search by id, node, group and clip names, with Active now, Clips in view and Selected; view state, the folded set untouched. |
 | [3001](ADR-3001-find-tracks-tool.md) | Agents find tracks with `timeline.find_tracks`, and a `timeline.organise` group may take the tracks a search finds (`match`). |
 | [3010](ADR-3010-track-density.md) | Track density: Compact, Normal and Expanded (22/32/48 points), from a track's own, the project's or the Studio setting; rows of different heights; the clip label ladder. |
