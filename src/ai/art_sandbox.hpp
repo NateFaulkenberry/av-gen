@@ -11,6 +11,7 @@
 //            the Blender application and the scratch folder; everything outside the home stays readable (the system)
 //   exec     only the `blender-mcp` launcher, its interpreter and Blender
 //   network  none at all, localhost included (the person's own Blender listens there for its MCP add-on)
+//   signals  only to the run's own processes; never to Studio or any other process of the person's (ADR-3090)
 //   never    `<home>/.claude`, `<home>/Library/Keychains` and `/Library/Keychains` (no read, no write, whatever any rule
 //            above says), and the Security server's Mach services (the Keychain's other door)
 //
