@@ -418,6 +418,21 @@ json motionDef() {
         "nodes/<name>/sway/<key> on a node.");
 }
 
+// A hero tree's limbs moving on their own (Composition's LimbWindSettings).
+json limbsDef() {
+    return json{{"type", "object"},
+                {"additionalProperties", false},
+                {"properties",
+                 {{"strength", atLeast(number("How hard the wind drives the limbs; 0 stands still. Default 1."), 0)},
+                  {"maxBend", atLeast(number("Degrees one joint may bend; a chain of joints compounds it. Default 4."), 0)}}},
+                {"description",
+                 "A skinned tree model (an armature over trunk and limbs, branches and foliage weighted to their limb) "
+                 "whose bones the scene wind drives through spring physics instead of a clip: limbs move on their own "
+                 "and carry what hangs from them. Joint names containing trunk, limb or branch set the tier; otherwise "
+                 "the hierarchy does. Live as nodes/<name>/limbs/strength and limbs/maxBend. An unknown key is "
+                 "refused."}};
+}
+
 json kindsExcept(std::initializer_list<scene::NodeKind> typed) {
     std::vector<std::string> names;
     for (const scene::NodeKind k : scene::allNodeKinds()) {
@@ -474,6 +489,7 @@ json nodeDef() {
                          {"ratios", arrayOf(number())}}},
                        {"description", "ADR-351; an unknown key is refused."}}},
                  {"motion", ref("motion")},
+                 {"limbs", limbsDef()},
                  {"animation", untyped("ADR-086: a skinned character's opening state.")},
                  {"waterMaterials", untyped("ADR-2020: glTF material name -> water.")},
                  {"materialTextures",

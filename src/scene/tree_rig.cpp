@@ -7,6 +7,10 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
+#include <cctype>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <cmath>
 
 namespace avgen::scene {
@@ -166,6 +170,153 @@ Result<TreeRig> buildTreeRig(const TreeGraph& graph, const TreeRigSettings& sett
     }
     if (!rig.skeleton.valid()) {
         return fail("tree rig: the skeleton did not validate");
+    }
+    return rig;
+}
+
+namespace {
+// The tier a joint's name declares, when it declares one.
+std::optional<BranchTier> tierFromName(std::string_view name) {
+    std::string lower(name);
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (lower.find("trunk") != std::string::npos) {
+        return BranchTier::Trunk;
+    }
+    if (lower.find("limb") != std::string::npos) {
+        return BranchTier::Primary;
+    }
+    if (lower.find("branch") != std::string::npos || lower.find("twig") != std::string::npos) {
+        return BranchTier::Secondary;
+    }
+    return std::nullopt;
+}
+} // namespace
+
+Result<TreeRig> buildImportedTreeRig(const Skeleton& skeleton, std::uint32_t seed, const TreeRigSettings& settings) {
+    if (skeleton.joints.empty()) {
+        return fail("tree rig: the model's skeleton has no joints");
+    }
+    if (!skeleton.valid()) {
+        return fail("tree rig: the model's skeleton is not valid (a parent after its child, or a palette past {})",
+                    kMaxPaletteJoints);
+    }
+    const std::size_t n = skeleton.joints.size();
+    TreeRig rig;
+    rig.skeleton = skeleton;
+    std::vector<std::vector<std::uint32_t>> children(n);
+    for (std::size_t j = 0; j < n; ++j) {
+        const int parent = skeleton.joints[j].parent;
+        if (parent >= 0) {
+            children[static_cast<std::size_t>(parent)].push_back(static_cast<std::uint32_t>(j));
+        }
+    }
+    // Subtree sizes, children before parents (parents precede children in a valid skeleton).
+    std::vector<std::uint32_t> subtree(n, 1);
+    for (std::size_t j = n; j-- > 0;) {
+        const int parent = skeleton.joints[j].parent;
+        if (parent >= 0) {
+            subtree[static_cast<std::size_t>(parent)] += subtree[j];
+        }
+    }
+    std::vector<glm::mat4> model;
+    poseToModel(skeleton, restPose(skeleton), model);
+    // How high each joint's subtree reaches in the rest pose: the trunk is the chain that reaches the top of the tree,
+    // whatever hangs off it lower down (a big limb can carry more joints than the trunk above it).
+    std::vector<float> top(n);
+    for (std::size_t j = 0; j < n; ++j) {
+        top[j] = model[j][3].y;
+    }
+    for (std::size_t j = n; j-- > 0;) {
+        const int parent = skeleton.joints[j].parent;
+        if (parent >= 0) {
+            top[static_cast<std::size_t>(parent)] = std::max(top[static_cast<std::size_t>(parent)], top[j]);
+        }
+    }
+    // The chain from a joint: up the trunk, the child reaching highest; along a limb, the child with the most joints.
+    // Ties go to the lower index, so the walk is stable.
+    const auto nextOnChain = [&](std::size_t j, bool trunk) -> int {
+        int best = -1;
+        for (const std::uint32_t c : children[j]) {
+            const auto b = static_cast<std::size_t>(best);
+            if (best < 0 || (trunk ? top[c] > top[b] + 1e-4f || (std::abs(top[c] - top[b]) <= 1e-4f && subtree[c] > subtree[b])
+                                   : subtree[c] > subtree[b])) {
+                best = static_cast<int>(c);
+            }
+        }
+        return best;
+    };
+    const auto mainChild = [&](std::size_t j) { return nextOnChain(j, false); };
+    // Topology first: the root with the largest subtree starts the trunk.
+    std::vector<BranchTier> tier(n, BranchTier::Secondary);
+    std::vector<std::uint8_t> chainStart(n, 0);
+    int trunkRoot = -1;
+    for (std::size_t j = 0; j < n; ++j) {
+        if (skeleton.joints[j].parent < 0 && (trunkRoot < 0 || subtree[j] > subtree[static_cast<std::size_t>(trunkRoot)])) {
+            trunkRoot = static_cast<int>(j);
+        }
+    }
+    std::vector<std::uint8_t> onTrunk(n, 0);
+    for (int j = trunkRoot; j >= 0; j = nextOnChain(static_cast<std::size_t>(j), true)) {
+        onTrunk[static_cast<std::size_t>(j)] = 1;
+    }
+    for (std::size_t j = 0; j < n; ++j) {
+        const int parent = skeleton.joints[j].parent;
+        if (onTrunk[j] != 0) {
+            tier[j] = BranchTier::Trunk;
+            chainStart[j] = parent < 0 ? 1 : 0;
+            continue;
+        }
+        if (parent < 0) {
+            tier[j] = BranchTier::Secondary;
+            chainStart[j] = 1;
+            continue;
+        }
+        const auto p = static_cast<std::size_t>(parent);
+        const bool continues = mainChild(p) == static_cast<int>(j);
+        if (tier[p] == BranchTier::Trunk) {
+            tier[j] = BranchTier::Primary; // leaves the trunk
+            chainStart[j] = 1;
+        } else if (tier[p] == BranchTier::Primary && continues) {
+            tier[j] = BranchTier::Primary; // along its limb
+        } else {
+            tier[j] = BranchTier::Secondary;
+            chainStart[j] = continues ? 0 : 1;
+        }
+    }
+    // Names override, where they say: what the Blender helper writes, and what an artist means.
+    for (std::size_t j = 0; j < n; ++j) {
+        if (const auto named = tierFromName(skeleton.joints[j].name)) {
+            const int parent = skeleton.joints[j].parent;
+            if (parent >= 0 && *named != tier[static_cast<std::size_t>(parent)] && tier[j] != *named) {
+                chainStart[j] = 1;
+            }
+            tier[j] = *named;
+        }
+    }
+    for (std::size_t j = 0; j < n; ++j) {
+        const int parent = skeleton.joints[j].parent;
+        if (parent >= 0 && tier[j] != tier[static_cast<std::size_t>(parent)]) {
+            chainStart[j] = 1;
+        }
+    }
+
+    rig.restWorld.resize(n);
+    rig.restModelRotation.resize(n);
+    for (std::size_t j = 0; j < n; ++j) {
+        const glm::mat4& m = model[j];
+        rig.restWorld[j] = glm::vec3(m[3]);
+        glm::mat3 r(m);
+        for (int c = 0; c < 3; ++c) {
+            const float len = glm::length(r[c]);
+            r[c] = len > kEpsilon ? r[c] / len : glm::vec3(c == 0, c == 1, c == 2);
+        }
+        rig.restModelRotation[j] = glm::normalize(glm::quat_cast(r));
+        const TierResponse response = responseFor(tier[j], settings);
+        rig.jointTier.push_back(tier[j]);
+        rig.jointNode.push_back(static_cast<std::uint32_t>(j));
+        rig.jointAxis.push_back(0);
+        rig.compliance.push_back(response.compliance * (chainStart[j] != 0 ? 0.25f : 1.0f));
+        rig.phase.push_back(noise::hashIndex(seed, static_cast<std::uint32_t>(j), kJointPhase) * glm::two_pi<float>());
     }
     return rig;
 }
@@ -339,7 +490,16 @@ void TreeAnimator::pose(const TreeRig& rig, Pose& out) const {
         if (glm::length(axis) < 1e-5f) {
             continue;
         }
-        out.local[i].rotation = glm::angleAxis(amount, glm::normalize(axis)) * out.local[i].rotation;
+        const glm::quat bendQ = glm::angleAxis(amount, glm::normalize(axis));
+        if (i < rig.restModelRotation.size()) {
+            // An imported bone: the bend is a model-space rotation about the joint, carried into the joint's own rest
+            // frame (Q^-1 B Q), so with an unbent parent the joint's model rotation is exactly B Q, and a bent parent's
+            // B composes on top -- inheritance, whatever frames the artist's bones were built in.
+            const glm::quat& q = rig.restModelRotation[i];
+            out.local[i].rotation = out.local[i].rotation * (glm::inverse(q) * bendQ * q);
+        } else {
+            out.local[i].rotation = bendQ * out.local[i].rotation;
+        }
     }
 }
 

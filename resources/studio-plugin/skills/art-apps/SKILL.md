@@ -110,6 +110,36 @@ Y, `licence`, `notes`). Read it before the next step. Texture maps, when there a
    `art/work/<asset>/maps/<asset>_baseColor.png`, `_orm.png`, `_normal.png` and the source `art/src/painter/<asset>.spp`.
    The maps go on the model as in chain 4. The painter-authoring skill has the details.
 
+## Trees that move in the wind
+
+Every tree should move in the scene's wind. Decide how when you make it:
+
+| The tree is... | Make | The engine agent sets |
+|---|---|---|
+| Background or mid-ground, one of many, small on screen | A plain GLB (no armature). Bark and leaves as separate, plainly named materials are fine: the whole model bends as one body. | `motion: {"preset": "tree"}` on its gltf node, or in the scatter's `procedural` block |
+| A hero, near the camera or held on screen, where the limbs should move on their own | The same model with a wind skeleton: `avgen_add_wind_rig()` then `avgen_export_wind_tree("<asset>")` (below) | `limbs: {}` on its gltf node |
+
+Never animate a tree with keyframes or a clip: the engine moves it from the wind, so it matches every other tree and
+the same frame always renders the same.
+
+**A wind skeleton in Blender** (the prelude defines both helpers):
+
+```python
+info = avgen_add_wind_rig()            # every visible mesh; or objects=[...], wood=[...]
+path = avgen_export_wind_tree("oak")   # art/out/oak.glb, skinned, no animation
+result = info
+```
+
+`avgen_add_wind_rig` reads the tree's own structure. The trunk is the tallest connected piece of wood; every other
+separate piece of wood is a limb, and the longest (`max_limbs`, default 60) get a chain of `limb_joints` bones (default
+2) from where they leave the trunk to their tip; shorter ones ride the trunk. Foliage (every object that is not wood) is
+bound piece by piece to the nearest bone, whole, so no leaf card stretches. Wood is any object whose name or material
+says bark, wood, trunk, branch or stem (or pass `wood=[...]`). Build trees so this works: branches as separate pieces
+(not merged into the trunk), leaves as separate cards or clumps. Bones are named `trunk_<i>` and `limb_<n>_<k>`; keep
+those names if you rig by hand (`branch_...` for a smaller limb carried by a limb). The result lists the bones, limbs
+and foliage pieces: a tree with `limbs: 0` has its wood in one piece and will only sway at the trunk. Then
+`asset.import` the GLB and say in your final paragraph which trees are rigged for `limbs` and which are plain.
+
 **A Houdini Apprentice licence may not export glTF** (`capabilities.gltfExport` is false, and `avgen_export_glb`
 refuses). Always take chain 1 there. Never write geometry out yourself in Python to get around that limit. Apprentice
 previews carry a watermark, which is fine for a check image.
