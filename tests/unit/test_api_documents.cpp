@@ -259,6 +259,19 @@ TEST_CASE("A patch that does not apply, fails the schema or fails the parse leav
         REQUIRE(r.error);
         CHECK(r.error->details.at("pointer") == "/nodes/9/tint");
     }
+    SECTION("a failed test operation says the path and the two values, not nlohmann's text") {
+        const auto r = rig.patch(json::array({{{"op", "test"}, {"path", "/nodes/0/name"}, {"value", "nope"}}}));
+        CHECK(code(r) == "INVALID_ARGUMENTS");
+        REQUIRE(r.error);
+        const std::string& m = r.error->message;
+        INFO(m);
+        CHECK(m.find("unsuccessful") == std::string::npos);
+        CHECK(m.find("/nodes/0/name") != std::string::npos);
+        CHECK(m.find("expected \"nope\"") != std::string::npos);
+        CHECK(m.find("found \"") != std::string::npos);
+        CHECK(m.find("other_error.501") != std::string::npos);
+        CHECK(r.error->details.at("pointer") == "/nodes/0/name");
+    }
     SECTION("a schema error the document did not have") {
         const auto r = rig.patch(json::array({{{"op", "add"}, {"path", "/nodes/0/tint"}, {"value", "red"}}}));
         CHECK(code(r) == "INVALID_ARGUMENTS");
