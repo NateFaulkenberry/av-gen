@@ -48,7 +48,7 @@ Every call through a session returns the same envelope: `{success, result, summa
 
 MCP name `asset_list`. Class `read`. Permissions: `read`. Requires: nothing. Since API 1. Flags: readOnly, idempotent.
 
-List the assets visible to this session. A project asset's id is asset://project/<type>/<file>.<ext> (the id asset.import returns); anything else is named by its absolute path. Every tool that takes an asset accepts either. `source` keeps only the open project's own files (project), the shipped ones (builtin) or the rest (external), before the limit is applied. A page holds what fits one reply: when `nextOffset` is a number, pass it as `offset` for the next page.
+List the assets visible to this session. A project asset's id is asset://project/<type>/<file>.<ext> (the id asset.import returns); anything else is named by its absolute path. Every tool that takes an asset accepts either. `source` keeps only the open project's own files (project) or the files outside it in the folders this session may read (builtin), before the limit is applied. A page holds what fits one reply: when `nextOffset` is a number, pass it as `offset` for the next page.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|

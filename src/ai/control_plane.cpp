@@ -165,6 +165,11 @@ void ControlPlane::setReadableFolders(std::vector<std::string> entries, FileAcce
     fileAccessEnv_ = std::move(env);
 }
 
+void ControlPlane::setAppContentFolders(std::vector<fs::path> folders) {
+    const std::lock_guard lock(configMutex_);
+    appContent_ = std::move(folders);
+}
+
 ReadAccess ControlPlane::readAccessNow() const {
     const std::lock_guard lock(configMutex_);
     return resolveReadAccess(readableEntries_, fileAccessEnv_);
@@ -305,6 +310,12 @@ Result<void> ControlPlane::ensureClaude() {
         }
         cfg.readableFolders = std::move(access.folders);
         cfg.deniedReads = std::move(access.denied);
+        // The app's own examples and assets: closed to every role, whatever a readable folder holds (ADR-3101 amendment).
+        for (std::string& d : appContentDenials(appContent_, cfg.projectDir)) {
+            if (std::find(cfg.deniedReads.begin(), cfg.deniedReads.end(), d) == cfg.deniedReads.end()) {
+                cfg.deniedReads.push_back(std::move(d));
+            }
+        }
         cfg.studioData = studioDataPaths(fileAccessEnv_);
         resume = resume_;
         scratch = scratch_;

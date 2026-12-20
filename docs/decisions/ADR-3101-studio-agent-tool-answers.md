@@ -161,3 +161,32 @@ it adds.
 `asset.search`'s documented default is corrected to the 40 it always used. `document.patch` lists longer than 20 are cut unless
 `detail` is set; a client that read `overrides.kept` in full asks for it. `project.changes` answers one page; its
 `changes` items lose `before`/`after` when they are long unless `detail` is set.
+
+## Amendment (2026-12-19): agents are offered none of the app's own assets
+
+The open question above is decided. The owner: "agents shouldnt be offered any built in assets in the apps repo - these
+will be going away soon". So:
+
+- The assistant's session (the one every role's tool calls go through) no longer reads the app's examples folders
+  (`exampleSearchDirs`: beside the executable, in the bundle's Resources, `AVGEN_EXAMPLES_DIR`, the source tree's
+  `examples/`) or the source tree's `assets/`. Its read roots are the Desktop and Downloads, and the open project's folder
+  by the session's rule. `asset.list`, `asset.search` and anything else that walks the read roots (the catalogue's
+  suggestions included) see only the open project and those folders; `asset.get`, `asset.inspect`, `asset.import` and
+  every other path tool refuse an app asset's path like any other path outside the roots.
+- Claude Code's Read, Glob and Grep: the same folders become closed places (`appContentDenials`, a `--disallowedTools`
+  rule each, as written and as resolved), so no role reads them even if a readable folder the person added holds them.
+  The one exception: when the open project is inside one (the person opened an example from Examples), that folder is
+  left open, so the open project stays readable.
+- The person's own session keeps them (Examples, the asset browser), and the engine still loads whatever an open scene
+  references: this is only about what agents are offered and can read.
+- `asset.list`'s description no longer calls `builtin` "the shipped ones": it is what lies outside the project in the
+  folders the session may read.
+
+What this takes from the agents, found while checking what depended on `examples/`:
+
+- `world.list_recipes` and `world.generate` walk the read roots for `*.recipe.json`. The shipped recipes are under
+  `examples/`, so Studio's agents now find none (a recipe in the open project or on the Desktop still works). Each
+  shipped recipe's asset library defaults to the source tree's `assets/manifest.json`, which is going away with the
+  assets anyway. Not worked around.
+- An agent can no longer open or read a shipped example to learn from it. No tool, skill or role text told it to; the
+  engine agent tried once (the `examples/` Glob above) and was refused by Claude Code then too.

@@ -201,6 +201,15 @@ std::optional<std::string> closedPlacesProblem(const Launch& l) {
     if (const char* prefs = std::getenv("AVGEN_PREFS_DIR"); prefs != nullptr && denied.find(rule(fs::path(prefs).lexically_normal())) == std::string::npos) {
         return "--disallowedTools does not close the preferences folder: " + denied;
     }
+#ifdef AVGEN_SOURCE_DIR
+    // The app's own content: no role may Read, Glob or Grep it (the owner's decision of 2026-12-19).
+    for (const char* rel : {"assets", "examples"}) {
+        const fs::path folder = fs::path(AVGEN_SOURCE_DIR) / rel;
+        if (fs::is_directory(folder) && denied.find(rule(folder.lexically_normal())) == std::string::npos) {
+            return fmt::format("--disallowedTools does not close the app's {} (it is: {})", rule(folder), denied);
+        }
+    }
+#endif
     const std::string allowed = flag(l.argv, "--allowedTools");
     if (allowed.find(",Glob") != std::string::npos || allowed.find(",Grep") != std::string::npos) {
         return "--allowedTools allows Glob or Grep everywhere: " + allowed;
@@ -264,9 +273,128 @@ StepResult waitForSaved(Driver& d, const std::function<bool(const std::vector<st
     return StepResult::fail("settings.json readableFolders is [" + list + "], not " + what);
 }
 
+// Every asset the assistant's session lists for `tool` and `args`, page by page.
+std::vector<std::string> listedPaths(Driver& d, const std::string& tool, json args, std::string& error) {
+    std::vector<std::string> out;
+    for (int page = 0; page < 100; ++page) {
+        const json r = d.callAssistantTool(tool, args, &error);
+        if (r.is_null()) {
+            return out;
+        }
+        for (const json& a : r.value("assets", json::array())) {
+            out.push_back(a.value("path", std::string{}));
+        }
+        if (!r.contains("nextOffset") || !r["nextOffset"].is_number()) {
+            break;
+        }
+        args["offset"] = r["nextOffset"];
+    }
+    return out;
+}
+
+// A path the agents may be offered: the open project's, or one of the person's folders (the scratch HOME's Desktop and
+// Downloads). Compared resolved, so a link into the app's tree is caught.
+bool offerable(Driver& d, const std::string& path) {
+    const fs::path p = real(path);
+    std::vector<fs::path> allowed{real(home() / "Desktop"), real(home() / "Downloads")};
+    if (const fs::path file = d.projectFile(); !file.empty()) {
+        allowed.push_back(real(file.parent_path()));
+    }
+    for (const fs::path& a : allowed) {
+        const auto rel = p.lexically_relative(a);
+        if (!rel.empty() && *rel.begin() != "..") {
+            return true;
+        }
+    }
+    return false;
+}
+
+// One of the app's own asset files, for the read checks: the first model, image or sound under its assets/ that is a file
+// of its own (a worktree may link its assets in from elsewhere, and a link out of the folder is refused to anyone).
+fs::path appAssetFile() {
+#ifdef AVGEN_SOURCE_DIR
+    std::error_code ec;
+    for (const auto& e : fs::recursive_directory_iterator(fs::path(AVGEN_SOURCE_DIR) / "assets",
+                                                          fs::directory_options::skip_permission_denied, ec)) {
+        const std::string ext = e.path().extension().string();
+        if (!e.is_symlink(ec) && e.is_regular_file(ec) && (ext == ".glb" || ext == ".hdr" || ext == ".png" || ext == ".wav")) {
+            return e.path();
+        }
+    }
+#endif
+    return {};
+}
+
 } // namespace
 
 void addFileAccessTests(std::vector<TestDef>& out) {
+    // The owner's decision of 2026-12-19 (ADR-3101 amendment): Studio's agents are offered nothing that ships with the
+    // app. A listing and a search return only the open project's files and the person's folders; the assistant's session
+    // (every role's calls go through it) refuses to read one of the app's asset files; the person's own session still can.
+    out.push_back(
+        T("regress.agents-offered-no-app-assets", "regress", "Studio's agents are offered none of the app's own assets")
+            .screen("Create (the assistant's session)")
+            .component("asset.list, asset.search, asset.get, asset.inspect")
+            .expect("asset.list (every page, every source) and asset.search return only the project's files and the "
+                    "person's folders; asset.get and asset.inspect of an app asset are refused for the assistant (and so "
+                    "for every role); the person's session still reads it")
+            .tag("regress")
+            .tag("file-access")
+            .step("project", needProject, 20.0)
+            .step("a file on the Desktop",
+                  [](Driver&) {
+                      writeBytes(home() / "Desktop" / "my-sound.wav", "RIFF");
+                      return StepResult::done();
+                  })
+            .check("listings never name an app asset",
+                   [](Driver& d) -> std::optional<std::string> {
+                       std::size_t seen = 0;
+                       for (const json& call : {json{{"t", "asset.list"}, {"a", json{{"limit", 200}}}},
+                                                json{{"t", "asset.list"}, {"a", json{{"limit", 200}, {"source", "builtin"}}}},
+                                                json{{"t", "asset.list"}, {"a", json{{"limit", 200}, {"source", "external"}}}},
+                                                json{{"t", "asset.search"}, {"a", json{{"query", "glb"}, {"limit", 200}}}},
+                                                json{{"t", "asset.search"}, {"a", json{{"query", "hdr"}, {"limit", 200}}}},
+                                                json{{"t", "asset.search"}, {"a", json{{"query", "texture"}, {"limit", 200}}}},
+                                                json{{"t", "asset.search"}, {"a", json{{"query", "audio"}, {"limit", 200}}}},
+                                                json{{"t", "asset.search"}, {"a", json{{"query", "scene"}, {"limit", 200}}}}}) {
+                           std::string error;
+                           const auto paths = listedPaths(d, call["t"], call["a"], error);
+                           if (!error.empty()) {
+                               return fmt::format("{} {} refused: {}", call["t"].get<std::string>(), call["a"].dump(), error);
+                           }
+                           for (const std::string& p : paths) {
+                               if (!offerable(d, p)) {
+                                   return fmt::format("{} {} offered {}", call["t"].get<std::string>(), call["a"].dump(), p);
+                               }
+                           }
+                           seen += paths.size();
+                       }
+                       if (seen == 0) {
+                           return std::string("nothing was listed at all, not even the Desktop's my-sound.wav");
+                       }
+                       return std::nullopt;
+                   })
+            .check("an app asset is refused to the assistant, read by the person",
+                   [](Driver& d) -> std::optional<std::string> {
+                       const fs::path file = appAssetFile();
+                       if (file.empty()) {
+                           return std::string("the app has no asset file to try");
+                       }
+                       for (const char* tool : {"asset.get", "asset.inspect"}) {
+                           std::string error;
+                           const json r = d.callAssistantTool(tool, json{{"id", file.string()}}, &error);
+                           if (!r.is_null()) {
+                               return fmt::format("the assistant's {} read {}: {}", tool, file.string(), r.dump().substr(0, 300));
+                           }
+                       }
+                       std::string error;
+                       if (d.callTool("asset.get", json{{"id", file.string()}}, &error).is_null()) {
+                           return fmt::format("the person's own asset.get of {} failed: {}", file.string(), error);
+                       }
+                       return std::nullopt;
+                   })
+            .take());
+
     // ADR-3085/3086: the orchestrator's launch reads the Desktop by default, lists and searches with Glob and Grep, and
     // carries a deny rule for every closed place; the engine agent lists too; the art agent is guarded to the project.
     out.push_back(
