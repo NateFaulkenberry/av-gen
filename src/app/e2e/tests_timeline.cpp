@@ -1022,6 +1022,12 @@ void addTimelineTests(std::vector<TestDef>& out) {
                 }
                 return std::nullopt;
             })
+            // Create names the iteration's entry only once the request's task has finished (nameIterationEdits, a
+            // frame after), later than the group appearing: wait for that, or the check reads the unrenamed label.
+            .waitFor("the request's entry is named", [](Driver& d) {
+                const auto labels = d.historyLabels();
+                return !labels.empty() && labels.back().find("Group the dancers") != std::string::npos;
+            }, "the iteration's history entry", 30.0)
             .check("one history entry, Claude's, named for the request", [](Driver& d) -> std::optional<std::string> {
                 // The request changed nothing but the groups, so its organising is its only entry, which Create names
                 // for the iteration (a request that also adds tracks gets two: see agent-organises-new-tracks).
