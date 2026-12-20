@@ -89,3 +89,16 @@ the agent builds the material in Blender from the PNGs and exports the GLB, whic
   Create "give the floor a wet cobblestone texture"; the maps and handoff land in the project's `art/materials/`.
 - Hidden `[.substance-designer]`: the real Designer renders Painter's rock_face, read in place, and the normal map on
   disk measures OpenGL; nothing rendered is kept.
+
+## Amendment (2026-12-20): the recipe is the source; the preferences prefix is the shared rule
+
+- Every `designer.render` writes `art/src/designer/<name>.recipe.json`: the tool, the call's arguments as given (the
+  library material and every setting), the graph and the maps written. Calling `designer.render` with its `arguments`
+  makes the same maps. It is the source ADR-3091's amendment names for a library material; the library `.sbsar` is never
+  copied into the project. The result's `source` names it. `handoff.json` stays beside the maps for the next step.
+- The Designer profile closes `~/Library/Preferences/com.adobe.` through `ArtSandbox.neverOpenPrefixes`, inside the
+  shared never-open rule, instead of a rule of its own appended after the profile.
+
+Proof: `test_designer_lane.cpp` (the recipe's arguments equal the call's, a replay renders the same base colour, no
+`.sbsar` copied, `source` named, the recipe among the produced files; the prefix sits in the rule that closes Claude
+Code's folder and nowhere after it). Both failed before the change.

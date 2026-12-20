@@ -216,6 +216,12 @@ TEST_CASE("The Designer profile: the art lane's rules with no GPU, and Adobe's f
     CHECK(adobe > claude);
     CHECK(prefs > adobe);
     CHECK(p.find("(allow", adobe) == std::string::npos);
+    // Adobe's preference files are closed by the shared never-open rule, the one that closes Claude Code's folder; the
+    // lane appends no rule of its own.
+    const std::size_t ruleStart = p.rfind('\n', claude);
+    const std::size_t ruleEnd = p.find('\n', claude);
+    CHECK((prefs > ruleStart && prefs < ruleEnd));
+    CHECK(p.find("com.adobe.", ruleEnd) == std::string::npos);
     CHECK(p.find((home / "Documents" / "Adobe").string()) != std::string::npos);
     CHECK(p.find((home / "Library" / "Caches" / "Adobe").string()) != std::string::npos);
 
@@ -444,13 +450,24 @@ TEST_CASE("designer.render: settings checked against the material, 8-bit maps un
     CHECK(handoff.at("seed") == 7);
     CHECK(handoff.at("maps").at("orm") == "art/materials/wet_cobble/wet_cobble_orm.png");
 
+    // The recipe is the source: art/src/designer/<name>.recipe.json holds the library material and every setting, and
+    // replaying its arguments renders the same maps.
+    CHECK(r.result.at("source") == "art/src/designer/wet_cobble.recipe.json");
+    const json recipe = json::parse(readFile(project / "art/src/designer/wet_cobble.recipe.json"));
+    CHECK(recipe.at("tool") == "designer.render");
+    CHECK(recipe.at("graph") == handoff.at("graph"));
+    CHECK(recipe.at("arguments") == args);
+    CHECK(recipe.at("maps").at("orm") == "art/materials/wet_cobble/wet_cobble_orm.png");
+    CHECK_FALSE(fs::exists(project / "art/src/designer/stone_wall.sbsar")); // never a copy of the library material
+
     // The produced files are the five written, hashed; nothing of the renderer's own scratch.
     std::set<std::string> produced;
     for (const json& f : r.result.at("produced")) {
         produced.insert(f.at("path").get<std::string>());
         CHECK(f.at("sha256") == *sha256File(project / f.at("path").get<std::string>()));
     }
-    CHECK(produced == std::set<std::string>{"art/materials/wet_cobble/handoff.json",
+    CHECK(produced == std::set<std::string>{"art/src/designer/wet_cobble.recipe.json",
+                                            "art/materials/wet_cobble/handoff.json",
                                             "art/materials/wet_cobble/wet_cobble_baseColor.png",
                                             "art/materials/wet_cobble/wet_cobble_height.png",
                                             "art/materials/wet_cobble/wet_cobble_normal.png",
@@ -466,6 +483,19 @@ TEST_CASE("designer.render: settings checked against the material, 8-bit maps un
         CHECK(fs::is_regular_file(project / "art/work/crate/maps/crate_baseColor.png"));
         CHECK(fs::is_regular_file(project / "art/work/crate/maps/crate_mask.png")); // asked for by its identifier
         CHECK_FALSE(fs::exists(project / "art/work/crate/maps/crate_normal.png"));
+        CHECK(m.result.at("source") == "art/src/designer/crate.recipe.json");
+        CHECK(json::parse(readFile(project / "art/src/designer/crate.recipe.json")).at("arguments").at("asset") == "crate");
+    }
+    SECTION("replaying the recipe renders the same maps") {
+        const auto first = sha256File(dir / "wet_cobble_baseColor.png");
+        REQUIRE(first);
+        const json recipe = json::parse(readFile(project / "art/src/designer/wet_cobble.recipe.json"));
+        const api::CallResult again = lane.call("designer.render", recipe.at("arguments"), project, kNever);
+        INFO(again.toWire().dump());
+        REQUIRE(again.success);
+        const auto second = sha256File(dir / "wet_cobble_baseColor.png");
+        REQUIRE(second);
+        CHECK(*second == *first);
     }
     lane.stop();
     fs::remove_all(root);

@@ -46,7 +46,7 @@ or `art/materials`; those hold only what the engine or the next step reads.
 |---|---|
 | Blender | `<asset>.blend`, saved by Studio after every `blender.run` that makes an asset, textures packed |
 | Houdini | `<asset>.py` (the source of truth) and the scene beside it, `<asset>.hipnc` (`.hiplc`, `.hip`, as the licence writes); Studio keeps both after every `houdini.run` that makes an asset |
-| Substance 3D Designer | `<material>.sbs`, an editable graph; for a material from Adobe's bundled library, `<material>.recipe.json` (the library material and its settings), never a copy of the library `.sbsar` |
+| Substance 3D Designer | `<material>.sbs`, an editable graph; for a material from Adobe's bundled library, `<material>.recipe.json` (the library material and its settings; Studio writes it on every `designer.render`), never a copy of the library `.sbsar` |
 | Substance 3D Painter | `<asset>.spp` |
 | Substance 3D Sampler | `<asset>.ssa`, with its input photos in `<asset>/inputs/` |
 
