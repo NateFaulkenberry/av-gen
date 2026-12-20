@@ -125,3 +125,11 @@ has `json::patch` (RFC 6902), verified in S0b. Two facts found reading the code 
 - A patch is too slow on a large world: patch the live composition in place for the keys that have a setter,
   falling back to the rebuild.
 - `engine.requires` load checks land: `feature.missing` joins the finding table.
+
+## Amendment (2026-12-20): a patch path that is not there says so in plain words
+
+A new empty project's scene has no `lights` key, so `replace /lights/0` failed with nlohmann's raw
+`key 'lights' not found`. `document.patch` now names the missing path for a replace, remove or add: the path (or the
+parent an add needs) is not in the document yet, add it first with its whole value and see `document.schema`; an index
+past the end of a list names the list and its length. The `patch operation N (verb path)` prefix and the readable
+failed-test message are kept. Proof: `test_api_documents.cpp`, which failed before the change.
