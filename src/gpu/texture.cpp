@@ -1,5 +1,7 @@
 #include "gpu/texture.hpp"
 
+#include "assets/texture_compression.hpp"
+#include "core/image_mips.hpp"
 #include "gpu/context.hpp"
 
 #include <algorithm>
@@ -12,78 +14,13 @@ namespace avgen::gpu {
 
 namespace {
 
-float srgbToLinearExact(std::uint8_t v) {
-    const float c = static_cast<float>(v) / 255.0f;
-    return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
-}
+inline float srgbToLinear(std::uint8_t v) { return image::srgbToLinear8(v); }
+inline std::uint8_t linearToSrgb(float c) { return image::linearToSrgb8(c); }
 
-// ---- the mip chain's `std::pow` bill (the interactive-performance pass, §4/§29) ------------------
-//
-// Opening `examples/world/glowmere-valley-2-multicam.json` spends **2.1 seconds uploading 58
-// textures** -- 37 ms each -- out of a 3.2 second project load. That is the single largest
-// component of the load waterfall and it is not the GPU: `uploadTexture` builds the whole mip
-// chain on the CPU, one level at a time, and a box filter over an sRGB image decodes every source
-// texel and re-encodes every destination texel. On a 512x512 image that is about 1.3 million
-// `std::pow` calls per texture.
-//
-// The decode side of that is free, and exactly free. Its input is a `std::uint8_t`, so there are
-// **256 possible answers**, and a table of them is not an approximation of `srgbToLinearExact` --
-// it is its complete output. Three quarters of the calls disappear and not one bit of any mip
-// level changes. `tests/rendering/test_texture_upload.cpp` asserts the equality for all 256 inputs, which is the
-// only thing that could go wrong here and is checkable exhaustively.
-//
-// The encode side keeps its `std::pow`. Its input is a float with no small domain to tabulate, and
-// an interpolated table there *would* be an approximation -- a different mip chain for a saving a
-// quarter the size. §50: an optimisation that changes the image has to be argued for, and this one
-// does not need to be.
-const std::array<float, 256>& srgbToLinearTable() {
-    static const std::array<float, 256> table = [] {
-        std::array<float, 256> t{};
-        for (std::size_t i = 0; i < t.size(); ++i) {
-            t[i] = srgbToLinearExact(static_cast<std::uint8_t>(i));
-        }
-        return t;
-    }();
-    return table;
-}
-
-inline float srgbToLinear(std::uint8_t v) { return srgbToLinearTable()[v]; }
-
-std::uint8_t linearToSrgb(float c) {
-    c = std::clamp(c, 0.0f, 1.0f);
-    const float s = c <= 0.0031308f ? c * 12.92f : 1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f;
-    return static_cast<std::uint8_t>(std::lround(s * 255.0f));
-}
-
-// Downsamples an RGBA8 level by 2 (box filter). Colour channels are filtered in linear space
-// when srgb is set; alpha is always linear.
+// The mip chain's box filter lives in core/image_mips.cpp (ADR-3124), shared with the compressed-texture encoder.
 std::vector<std::uint8_t> downsample8(const std::vector<std::uint8_t>& src, std::uint32_t w, std::uint32_t h,
                                       std::uint32_t dw, std::uint32_t dh, bool srgb) {
-    std::vector<std::uint8_t> dst(static_cast<std::size_t>(dw) * dh * 4);
-    for (std::uint32_t y = 0; y < dh; ++y) {
-        for (std::uint32_t x = 0; x < dw; ++x) {
-            float acc[4] = {0, 0, 0, 0};
-            int n = 0;
-            for (std::uint32_t sy = y * 2; sy < std::min(y * 2 + 2, h); ++sy) {
-                for (std::uint32_t sx = x * 2; sx < std::min(x * 2 + 2, w); ++sx) {
-                    const std::uint8_t* p = src.data() + (static_cast<std::size_t>(sy) * w + sx) * 4;
-                    for (int c = 0; c < 3; ++c) {
-                        acc[c] += srgb ? srgbToLinear(p[c]) : static_cast<float>(p[c]) / 255.0f;
-                    }
-                    acc[3] += static_cast<float>(p[3]) / 255.0f;
-                    ++n;
-                }
-            }
-            std::uint8_t* q = dst.data() + (static_cast<std::size_t>(y) * dw + x) * 4;
-            const float inv = 1.0f / static_cast<float>(std::max(n, 1));
-            for (int c = 0; c < 3; ++c) {
-                q[c] = srgb ? linearToSrgb(acc[c] * inv)
-                            : static_cast<std::uint8_t>(std::lround(std::clamp(acc[c] * inv, 0.0f, 1.0f) * 255.0f));
-            }
-            q[3] = static_cast<std::uint8_t>(std::lround(std::clamp(acc[3] * inv, 0.0f, 1.0f) * 255.0f));
-        }
-    }
-    return dst;
+    return image::downsampleRgba8(src, w, h, dw, dh, srgb);
 }
 
 std::vector<std::uint8_t> downsampleF(const std::vector<std::uint8_t>& src, std::uint32_t w, std::uint32_t h,
@@ -290,6 +227,111 @@ Result<GpuTexture> uploadTexture(Context& context, const scene::TextureData& dat
     viewDesc.mipLevelCount = out.mipLevels;
     out.view = out.texture.CreateView(&viewDesc);
     return out;
+}
+
+namespace {
+
+void writeCompressedLevel(Context& context, const wgpu::Texture& texture, std::uint32_t level, std::uint32_t w,
+                          std::uint32_t h, const std::vector<std::uint8_t>& blocks, std::uint32_t layer) {
+    // WebGPU copies a compressed level by its physical size: whole blocks, so a 2x2 level is copied as one 4x4 block.
+    const std::uint32_t bx = assets::astcBlocksAcross(w);
+    const std::uint32_t by = assets::astcBlocksAcross(h);
+    wgpu::TexelCopyTextureInfo dst{};
+    dst.texture = texture;
+    dst.mipLevel = level;
+    dst.origin = {0, 0, layer};
+    wgpu::TexelCopyBufferLayout layout{};
+    layout.bytesPerRow = bx * assets::kAstcBlockBytes;
+    layout.rowsPerImage = by;
+    wgpu::Extent3D extent{bx * assets::kAstcBlockSize, by * assets::kAstcBlockSize, 1};
+    context.queue().WriteTexture(&dst, blocks.data(), blocks.size(), &layout, &extent);
+}
+
+Result<GpuTexture> uploadCompressed(Context& context, const std::vector<const assets::CompressedTexture*>& layers,
+                                    bool array, const char* label) {
+    if (!context.capabilities().textureCompressionAstc) {
+        return fail("compressed texture '{}': the device has no ASTC", label);
+    }
+    if (layers.empty() || layers.front() == nullptr) {
+        return fail("compressed texture '{}': no layers", label);
+    }
+    const assets::CompressedTexture& first = *layers.front();
+    if (first.width == 0 || first.height == 0 || first.width % assets::kAstcBlockSize != 0 ||
+        first.height % assets::kAstcBlockSize != 0 || first.levels.empty()) {
+        return fail("compressed texture '{}': {}x{} is not block-aligned", label, first.width, first.height);
+    }
+    for (const assets::CompressedTexture* t : layers) {
+        if (t == nullptr || t->width != first.width || t->height != first.height || t->srgb != first.srgb ||
+            t->levels.size() != first.levels.size()) {
+            return fail("compressed texture '{}': layers differ", label);
+        }
+        for (std::uint32_t i = 0; i < t->levels.size(); ++i) {
+            if (t->levels[i].size() !=
+                assets::astcLevelBytes(std::max(1u, t->width >> i), std::max(1u, t->height >> i))) {
+                return fail("compressed texture '{}': level {} has the wrong size", label, i);
+            }
+        }
+    }
+    const auto count = static_cast<std::uint32_t>(layers.size());
+    GpuTexture out;
+    out.width = first.width;
+    out.height = first.height;
+    out.format = first.srgb ? wgpu::TextureFormat::ASTC4x4UnormSrgb : wgpu::TextureFormat::ASTC4x4Unorm;
+    out.mipLevels = first.levelCount();
+    wgpu::TextureDescriptor desc{};
+    desc.label = label;
+    desc.usage = wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::CopyDst;
+    desc.dimension = wgpu::TextureDimension::e2D;
+    desc.size = {first.width, first.height, count};
+    desc.format = out.format;
+    desc.mipLevelCount = out.mipLevels;
+    out.texture = context.device().CreateTexture(&desc);
+    if (!out.texture) {
+        return fail("failed to create compressed texture '{}'", label);
+    }
+    for (std::uint32_t layer = 0; layer < count; ++layer) {
+        for (std::uint32_t i = 0; i < out.mipLevels; ++i) {
+            writeCompressedLevel(context, out.texture, i, std::max(1u, first.width >> i), std::max(1u, first.height >> i),
+                                 layers[layer]->levels[i], layer);
+        }
+    }
+    wgpu::TextureViewDescriptor viewDesc{};
+    viewDesc.label = label;
+    viewDesc.dimension = array ? wgpu::TextureViewDimension::e2DArray : wgpu::TextureViewDimension::e2D;
+    viewDesc.mipLevelCount = out.mipLevels;
+    viewDesc.arrayLayerCount = count;
+    out.view = out.texture.CreateView(&viewDesc);
+    return out;
+}
+
+} // namespace
+
+Result<GpuTexture> uploadCompressedTexture(Context& context, const assets::CompressedTexture& texture, const char* label) {
+    return uploadCompressed(context, {&texture}, false, label);
+}
+
+Result<GpuTexture> uploadCompressedTextureArray(Context& context, const std::vector<const assets::CompressedTexture*>& layers,
+                                                const char* label) {
+    return uploadCompressed(context, layers, true, label);
+}
+
+std::uint64_t textureBytes(wgpu::TextureFormat format, std::uint32_t width, std::uint32_t height, std::uint32_t mipLevels,
+                           std::uint32_t layers) {
+    std::uint64_t total = 0;
+    for (std::uint32_t i = 0; i < mipLevels; ++i) {
+        const std::uint32_t w = std::max(1u, width >> i);
+        const std::uint32_t h = std::max(1u, height >> i);
+        switch (format) {
+        case wgpu::TextureFormat::RGBA8Unorm:
+        case wgpu::TextureFormat::RGBA8UnormSrgb: total += static_cast<std::uint64_t>(w) * h * 4; break;
+        case wgpu::TextureFormat::RGBA16Float: total += static_cast<std::uint64_t>(w) * h * 8; break;
+        case wgpu::TextureFormat::RGBA32Float: total += static_cast<std::uint64_t>(w) * h * 16; break;
+        case wgpu::TextureFormat::ASTC4x4Unorm:
+        case wgpu::TextureFormat::ASTC4x4UnormSrgb: total += assets::astcLevelBytes(w, h); break;
+        default: return 0;
+        }
+    }
+    return total * layers;
 }
 
 std::uint16_t floatToHalf(float value) {

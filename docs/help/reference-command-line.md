@@ -219,6 +219,7 @@ not be created.
 | `AVGEN_FFMPEG` | path to an ffmpeg executable |
 | `AVGEN_NDI_LIB` | path to libndi |
 | `AVGEN_QUALITY` | path to the Quality Lab CLI (`avgen_quality`) the live optimizer runs |
+| `AVGEN_TEXTURE_COMPRESSION` | `0`: Studio uploads every material texture uncompressed (RGBA8) instead of swapping in its compressed (ASTC) form, for an A/B comparison. Unset, Studio compresses; offline renders never do |
 | `AVGEN_DAWN_TOGGLES` | `a,b`: enable Dawn device toggles (investigation only; `dump_shaders` with `--log debug` dumps MSL) |
 | `AVGEN_PIPELINE_TIMING` | log every pipeline's creation time |
 | `AVGEN_FRAME_INPUT_HASH` | a path: write one JSON line per rendered frame with a hash of every buffer the renderer uploaded, per upload site, so two renders that differ can be compared input by input; costs nothing when unset |

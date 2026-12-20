@@ -69,6 +69,7 @@
 #include "world/wave_effect.hpp"
 
 #include "analysis/analyzer.hpp"
+#include "assets/texture_compression.hpp"
 
 #include <glm/glm.hpp>
 #include <webgpu/webgpu_cpp.h>
@@ -599,6 +600,24 @@ struct IblResources {
     bool fromSky = false; // ADR-036: synthesised from the procedural sky, not from an HDR map
 };
 
+// ADR-3124: compressed material textures. Off by default (offline renders, stills, tests: every texture is RGBA8 and a
+// frame never changes because an encode finished); Studio's interactive renderer turns it on.
+struct TextureCompressionSettings {
+    bool enabled = false;
+    std::filesystem::path cacheDir; // the project's hidden cache folder; empty = results kept in memory only
+    bool encodingAllowed = true;    // false while a show runs: cached files are still used, nothing new is encoded
+    assets::CompressionQuality quality = assets::CompressionQuality::Medium;
+    [[nodiscard]] bool operator==(const TextureCompressionSettings&) const = default;
+};
+struct TextureCompressionStats {
+    std::uint32_t materialTextures = 0;   // non-HDR textures uploaded for materials
+    std::uint32_t compressedTextures = 0; // of those, on the GPU as ASTC
+    std::uint32_t eligibleTextures = 0;   // of those, compressible on this device (the rest stay RGBA8)
+    std::uint64_t materialTextureBytes = 0; // what the material textures and the program arrays hold on the GPU
+    std::uint32_t programArraysCompressed = 0; // of the two program-texture arrays (terrain ground, program maps), ASTC
+    std::size_t pending = 0;                // encodes or cache reads not yet finished
+};
+
 class SceneRenderer {
 public:
     SceneRenderer(gpu::Context& context, gpu::ShaderLibrary& shaders);
@@ -736,6 +755,15 @@ public:
     // sized, so the ordering fix did not reach it. Resolving it here makes the setter mean what it
     // says for every caller, which is also what the adaptive render scale needs.
     void setQualitySettings(const QualitySettings& settings);
+
+    // ---- compressed textures (ADR-3124) ----
+    // Takes effect at the next render. Turning it off re-uploads every texture as RGBA8.
+    void setTextureCompression(const TextureCompressionSettings& settings);
+    [[nodiscard]] const TextureCompressionSettings& textureCompression() const { return compressionSettings_; }
+    [[nodiscard]] TextureCompressionStats textureCompressionStats() const;
+    // Blocks until the compressor has nothing queued (deferred jobs excepted); the next render swaps the results in.
+    // For tests and measurements; the interactive path never waits.
+    void waitForTextureCompression();
 
     // ---- the Draft view (ADR-2200) ----
     // A third axis beside the tier and the live ladder: Full (the default, everywhere) or Draft, in which each heavy
@@ -1572,6 +1600,26 @@ private:
     std::uint64_t textureIdentity_ = 0;
     std::uint64_t textureVersion_ = ~0ull;
     std::unordered_map<std::uint64_t, wgpu::BindGroup> materialBindGroups_;
+    // ADR-3124: per texture in textures_, its compression key and state; the compressor, created on first use.
+    struct TextureSlot {
+        Hash128 key;
+        bool eligible = false;   // compressible and compression on: a key was requested
+        bool compressed = false; // textures_[i] is the ASTC upload
+    };
+    std::vector<TextureSlot> textureSlots_;
+    struct ProgramArraySlot {
+        std::vector<Hash128> keys; // one per layer, in layer order; empty = not eligible
+        bool compressed = false;
+    };
+    ProgramArraySlot programSrgbSlot_;
+    ProgramArraySlot programLinearSlot_;
+    TextureCompressionSettings compressionSettings_;
+    std::unique_ptr<assets::TextureCompressor> compressor_;
+    std::uint64_t compressorGeneration_ = ~0ull;
+    [[nodiscard]] bool compressionActive() const;
+    // Swaps in whatever the compressor finished since the last call (one atomic read when nothing did).
+    void pollCompressedTextures();
+    void retainCompressedKeys();
     std::vector<std::uint8_t> objectStaging_;
     std::vector<WaterUniforms> waterUniforms_; // ADR-099; rebuilt each frame from Scene::waters
     // Previous-frame model matrices by entity name, so velocity survives reordering (ADR-035).
