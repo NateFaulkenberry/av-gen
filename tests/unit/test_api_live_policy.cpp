@@ -38,6 +38,8 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"camera.direct_disable", LiveShow::Never},
     {"camera.direct_resume", LiveShow::Never},
     {"camera.direct_discard", LiveShow::Never},
+    {"camera.set_path", LiveShow::Never},  // changes the camera the audience is watching
+    {"camera.check_route", LiveShow::Paused}, // walks every instance: would stall the live frame
     {"modulation.set_depth", LiveShow::Paused},
     {"modulation.create", LiveShow::Paused},
     {"modulation.set_route", LiveShow::Paused}, // ADR-2429
