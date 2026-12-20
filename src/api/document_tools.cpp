@@ -596,6 +596,30 @@ std::set<std::string> parameterPaths(const params::ParameterSet& params) {
     return out;
 }
 
+// Why one patch operation did not apply, in plain words. nlohmann's text for a failed "test" op dumps the whole
+// operation; the agent needs the path and the two values, and the code to look it up by.
+std::string patchFailureText(const json& doc, const json& op, std::size_t index, const json::exception& e) {
+    const std::string verb = op.is_object() ? op.value("op", std::string("?")) : std::string("?");
+    const std::string where = op.is_object() ? op.value("path", std::string{}) : std::string{};
+    const auto brief = [](const json& v) {
+        std::string t = v.dump();
+        return t.size() > 60 ? t.substr(0, 57) + "..." : t;
+    };
+    if (verb == "test" && op.contains("value")) {
+        std::string actual = "nothing there";
+        try {
+            const json::json_pointer ptr(where);
+            if (doc.contains(ptr)) {
+                actual = brief(doc.at(ptr));
+            }
+        } catch (const json::exception&) {
+        }
+        return fmt::format("patch operation {} (test {}) failed [json.exception.other_error.{}]: expected {}, found {}", index,
+                           where, e.id, brief(op.at("value")), actual);
+    }
+    return fmt::format("patch operation {} ({} {}) does not apply: {}", index, verb, where, e.what());
+}
+
 ToolResult invalidPatch(std::string message, std::string pointer, json findings = nullptr,
                         std::string recovery = "fix the patch; nothing was changed") {
     json details{{"pointer", std::move(pointer)}};
@@ -698,10 +722,7 @@ ToolResult patchScene(const json& args, ai::ToolContext& ctx, bool noteChanges =
         try {
             patched = patched.patch(json::array({op}));
         } catch (const json::exception& e) {
-            return invalidPatch(fmt::format("patch operation {} ({} {}) does not apply: {}", i,
-                                            op.is_object() ? op.value("op", std::string("?")) : std::string("?"), where,
-                                            e.what()),
-                                where, nullptr,
+            return invalidPatch(patchFailureText(patched, op, i, e), where, nullptr,
                                 "read the document with document.get and patch against it; nothing was changed");
         }
     }
@@ -970,10 +991,7 @@ ToolResult patchProject(const json& args, ai::ToolContext& ctx) {
         try {
             patched = patched.patch(json::array({op}));
         } catch (const json::exception& e) {
-            return invalidPatch(fmt::format("patch operation {} ({} {}) does not apply: {}", i,
-                                            op.is_object() ? op.value("op", std::string("?")) : std::string("?"), where,
-                                            e.what()),
-                                where, nullptr,
+            return invalidPatch(patchFailureText(patched, op, i, e), where, nullptr,
                                 "read the document with document.get {document: project} and patch against it; nothing "
                                 "was changed");
         }
