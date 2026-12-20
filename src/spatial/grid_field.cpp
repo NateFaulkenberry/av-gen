@@ -13,6 +13,8 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <fstream>
 #include <cmath>
 
 namespace avgen::spatial {
@@ -1004,7 +1006,9 @@ json GridField::toJson() const {
     if (checkpointInterval != 5.0f) {
         j["checkpointInterval"] = checkpointInterval;
     }
-    if (!initial.empty()) {
+    if (!initialFile.empty()) {
+        j["initialFile"] = initialFile; // ADR-3145: the file, never the values it loaded
+    } else if (!initial.empty()) {
         j["initial"] = initial; // ADR-1282: written only when authored
     }
     if (mode == GridMode::Agents) {
@@ -1141,6 +1145,10 @@ Result<GridField> GridField::fromJson(const json& root) {
     AVGEN_SPATIAL_READ(g.detune, "detune", detail::readFloat);
     AVGEN_SPATIAL_READ(g.crossCoupling, "crossCoupling", detail::readFloat);
     AVGEN_SPATIAL_READ(g.persistence, "persistence", detail::readFloat);
+    AVGEN_SPATIAL_READ(g.initialFile, "initialFile", detail::readString); // ADR-3145
+    if (!g.initialFile.empty() && root.contains("initial")) {
+        return fail("grid '{}': 'initial' and 'initialFile' both give the starting values; keep one", g.name);
+    }
     if (root.contains("initial")) { // ADR-1282
         const json& a = root.at("initial");
         if (!a.is_array()) {
@@ -1170,6 +1178,38 @@ std::size_t gridTableOffset(const std::vector<GridField>& grids, std::size_t ind
 
 std::size_t gridTableFloats(const std::vector<GridField>& grids) {
     return gridTableOffset(grids, grids.size());
+}
+
+} // namespace avgen::spatial
+
+namespace avgen::spatial {
+
+Result<void> loadGridInitialFile(GridField& g, const std::filesystem::path& file) {
+    static_assert(std::endian::native == std::endian::little, "initialFile is little-endian float32");
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(file, ec)) {
+        return fail("grid '{}': its initialFile '{}' is not there", g.name, file.string());
+    }
+    const std::size_t expected = g.floatCount();
+    const std::uintmax_t bytes = std::filesystem::file_size(file, ec);
+    if (ec || bytes != expected * sizeof(float)) {
+        return fail("grid '{}': '{}' holds {} bytes; a {} x {} x {} grid of {} value(s) a cell needs {} float32 values "
+                    "({} bytes)",
+                    g.name, file.string(), ec ? 0 : bytes, g.resolution.x, g.resolution.y, g.resolution.z,
+                    g.components(), expected, expected * sizeof(float));
+    }
+    std::vector<float> values(expected);
+    std::ifstream in(file, std::ios::binary);
+    if (!in.read(reinterpret_cast<char*>(values.data()), static_cast<std::streamsize>(expected * sizeof(float)))) {
+        return fail("grid '{}': cannot read '{}'", g.name, file.string());
+    }
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        if (!std::isfinite(values[i])) {
+            return fail("grid '{}': '{}' value {} is not a finite number", g.name, file.string(), i);
+        }
+    }
+    g.initial = std::move(values);
+    return {};
 }
 
 } // namespace avgen::spatial

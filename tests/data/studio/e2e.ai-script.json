@@ -457,7 +457,7 @@
                   "id": "e2e_art_houdini",
                   "name": "houdini.run",
                   "arguments": {
-                    "code": "needvar rock_base\nobj work/e2e_rocks/e2e_rocks.obj\npoints out/e2e_rocks.points.json 12\n",
+                    "code": "needvar rock_base\nobj work/e2e_rocks/e2e_rocks.obj\npoints out/e2e_rocks.points.json 12\nvolume e2e_dust\n",
                     "asset": "e2e_rocks"
                   }
                 },
@@ -498,6 +498,19 @@
                     "kind": "scatter",
                     "asset": "assets/models/e2e_rocks.glb",
                     "points": "art/out/e2e_rocks.points.json"
+                  }
+                },
+                {
+                  "id": "e2e_place_volume",
+                  "name": "document.patch",
+                  "arguments": {
+                    "document": "scene",
+                    "patch": [
+                      {"op": "add", "path": "/grids", "value": [{"name": "e2e_dust", "mode": "scalar", "resolution": [8, 8, 8], "boundsMin": [-4, -4, -4], "boundsMax": [4, 4, 4], "initialFile": "art/out/e2e_dust.density.f32"}]},
+                      {"op": "add", "path": "/nodes/-", "value": {"name": "e2e_dustDensity", "kind": "field", "field": {"kind": "grid", "reference": "e2e_dust"}}},
+                      {"op": "add", "path": "/environment/volumeDensityField", "value": "e2e_dustDensity"},
+                      {"op": "add", "path": "/environment/volumeDensity", "value": 0.5}
+                    ]
                   }
                 }
               ]

@@ -69,6 +69,12 @@ and do not retry a run that was cut off by a show starting: say so.
    scatter instead: `scene.create_node {name, kind: "scatter", asset: <the id>, points: <the file>}`. The model is
    drawn once per placement as GPU instances (at most 65,536 per scatter; the placements are in metres in the node's
    space, so leave its transform at the origin unless the whole field should move). Check `instances` in the answer.
+   When the art agent hands over a volume (`art/out/<asset>.volume.json`), read it: its `grid`, `field` and
+   `environment` blocks place it. One `document.patch` on the scene: add the `grid` to `/grids` (create the array if
+   there is none), add the `field` to `/nodes`, and set the `environment` keys (`volumeDensityField`, `volumeDensity`,
+   `fogHeightFalloff`; keep the scene's own fog colour and scattering, or set them for the look). The density is the
+   file's values times `volumeDensity`; outside the volume it is zero, so the scene's other fog goes with it. Then
+   `render.capture` to look.
 4. A warning means fix the model in Blender and import again with `ifExists: "version"`; the engine never edits a GLB.
 
 Full contract: `docs/api/gltf-export.md` in the repository.
