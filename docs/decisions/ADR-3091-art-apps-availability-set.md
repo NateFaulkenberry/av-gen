@@ -92,3 +92,29 @@ Apprentice, `.hiplc` on Indie, the name from `art/work/<asset>/`), `test_self_co
 and `references/`, not a link), `test_art_apps.cpp` (a prefix stays shut under the real sandbox), and the Studio E2E
 art chain checks `art/src/houdini/e2e_rocks.py`, `.hipnc` and `art/src/blender/e2e_rocks.blend`. Each failed before the
 change.
+
+## Amendment (2026-12-20): preference saves are closed too
+
+A probe on 2026-12-19 showed a gap: Painter, run under a profile that refused every file write outside its scratch
+folder, still changed its own plist in `~/Library/Preferences`. An application saves preferences through the
+`cfprefsd` daemon over Mach IPC; the daemon writes the plist, so no file rule of the run's covers it.
+
+Measured before choosing (mtime and size of every file in `~/Library/Preferences`, never the contents):
+
+- A small program saving one value under today's art sandbox wrote `~/Library/Preferences/<domain>.plist`.
+- With `HOME` and `CFFIXED_USER_HOME` both pointed at a scratch home, it still wrote the real one: the daemon writes
+  the account's home, whatever the run's environment says. A scratch home is not a fix.
+- With `mach-lookup` of `com.apple.cfprefsd.daemon` and `com.apple.cfprefsd.agent` denied, the save fails
+  (`CFPreferencesAppSynchronize` returns false), nothing is written, and the program runs on with the value in memory.
+- Designer's `sbsrender`, `sbscooker` and `substance3d_baker`, and Blender 5.2.1 in the background exporting a GLB,
+  wrote no preference under either profile, and each ran and produced its files with the daemon closed.
+
+So the shared profile denies those two Mach services, beside the Security server's. Every lane gets it; an application
+that cannot start without saving preferences is a finding for its own lane, never an opening in this one. Painter is
+the first to try (its probe is still to run, with the owner present).
+
+Proof: `test_art_apps.cpp` runs a program that saves a preference: outside the sandbox (the control) the plist appears;
+under the art sandbox the save fails and no plist appears in the real `~/Library/Preferences`. It failed before the
+change (the sandboxed save succeeded and wrote the file). `test_art_lane.cpp` checks the rule sits after the never-open
+block with no Mach allow after it. The hidden real cases (`[.blender]`, `[.houdini]`, `[.substance-designer]`) pass
+under the new profile.

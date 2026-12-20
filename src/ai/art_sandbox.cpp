@@ -197,6 +197,9 @@ Result<std::string> artSandboxProfile(const ArtSandbox& sandbox) {
     out += ")\n";
     out += "(deny mach-lookup (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd\") "
            "(global-name \"com.apple.secd\") (global-name \"com.apple.security.agent\"))\n";
+    out += ";; Preferences: an app saves them through the cfprefsd daemon, which writes ~/Library/Preferences itself, so no\n";
+    out += ";; file rule above covers them. Closed here: a run's preference saves fail and nothing of the person's changes.\n";
+    out += "(deny mach-lookup (global-name \"com.apple.cfprefsd.daemon\") (global-name \"com.apple.cfprefsd.agent\"))\n";
     return out;
 }
 

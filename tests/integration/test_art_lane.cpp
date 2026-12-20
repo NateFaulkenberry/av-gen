@@ -174,6 +174,10 @@ TEST_CASE("The art sandbox profile denies the home folder, then allows only what
     CHECK(p.find((home / "Library" / "Keychains").string(), never) != std::string::npos);
     CHECK(p.find("\"/Library/Keychains\"", never) != std::string::npos);
     CHECK(p.find("com.apple.SecurityServer") > never);
+    // Preference saves go through cfprefsd, which no file rule covers: its Mach services are closed too.
+    CHECK(p.find("(deny mach-lookup (global-name \"com.apple.cfprefsd.daemon\") (global-name \"com.apple.cfprefsd.agent\"))") >
+          never);
+    CHECK(p.find("(allow mach-lookup") == std::string::npos);
     // ADR-3090: no signal leaves the run; its own processes stay signalable.
     CHECK(p.find("(deny signal)\n(allow signal (target same-sandbox))\n") != std::string::npos);
     CHECK(p.find("(allow file-read-data file-write* (subpath \"" + (root / "proj" / "art").string()) != std::string::npos);
