@@ -596,6 +596,71 @@ std::set<std::string> parameterPaths(const params::ParameterSet& params) {
     return out;
 }
 
+// The common reason a patch operation does not apply, in plain words: its path (or the parent an add needs) is not in
+// the document yet. Empty when this is not that case, so the caller keeps the library's text.
+std::string missingPathText(const json& doc, const std::string& verb, const std::string& where) {
+    if (where.empty() || where[0] != '/' || (verb != "add" && verb != "replace" && verb != "remove")) {
+        return {};
+    }
+    std::vector<std::string> tokens;
+    for (std::size_t from = 1; from <= where.size();) {
+        std::size_t to = where.find('/', from);
+        to = to == std::string::npos ? where.size() : to;
+        std::string t = where.substr(from, to - from);
+        for (std::size_t at = t.find("~1"); at != std::string::npos; at = t.find("~1", at)) {
+            t.replace(at, 2, "/");
+        }
+        for (std::size_t at = t.find("~0"); at != std::string::npos; at = t.find("~0", at)) {
+            t.replace(at, 2, "~");
+        }
+        tokens.push_back(std::move(t));
+        from = to + 1;
+    }
+    const json* node = &doc;
+    std::string prefix;
+    for (std::size_t i = 0; i < tokens.size(); ++i) {
+        const bool last = i + 1 == tokens.size();
+        const std::string& t = tokens[i];
+        if (node->is_object()) {
+            const auto it = node->find(t);
+            if (it == node->end()) {
+                if (last && verb == "add") {
+                    return {}; // an add of a new key applies; the failure is something else
+                }
+                const std::string full = prefix + "/" + t;
+                if (last) {
+                    return fmt::format("'{}' does not exist in this document yet; use add to create it (add the whole "
+                                       "value at '{}'), and see document.schema for its shape",
+                                       full, full);
+                }
+                return fmt::format("'{}' does not exist in this document yet; add it first (add '{}' with its whole "
+                                   "value), then change '{}'; see document.schema for its shape",
+                                   full, full, where);
+            }
+            node = &*it;
+        } else if (node->is_array()) {
+            const bool numeric = !t.empty() && t.find_first_not_of("0123456789") == std::string::npos;
+            if (!numeric) {
+                return {};
+            }
+            const std::size_t n = std::stoull(t);
+            const std::size_t size = node->size();
+            if (n >= size && !(last && verb == "add" && n == size)) {
+                return fmt::format("index {} is past the end of '{}', which has {} item{}; use an index below {} (or '-' "
+                                   "with add to append)",
+                                   n, prefix.empty() ? "/" : prefix, size, size == 1 ? "" : "s", size);
+            }
+            node = &(*node)[n];
+        } else {
+            return fmt::format("'{}' holds a single value, not an object or list, so nothing can be added or changed "
+                               "inside it",
+                               prefix.empty() ? "/" : prefix);
+        }
+        prefix += "/" + t;
+    }
+    return {};
+}
+
 // Why one patch operation did not apply, in plain words. nlohmann's text for a failed "test" op dumps the whole
 // operation; the agent needs the path and the two values, and the code to look it up by.
 std::string patchFailureText(const json& doc, const json& op, std::size_t index, const json::exception& e) {
@@ -616,6 +681,9 @@ std::string patchFailureText(const json& doc, const json& op, std::size_t index,
         }
         return fmt::format("patch operation {} (test {}) failed [json.exception.other_error.{}]: expected {}, found {}", index,
                            where, e.id, brief(op.at("value")), actual);
+    }
+    if (const std::string plain = missingPathText(doc, verb, where); !plain.empty()) {
+        return fmt::format("patch operation {} ({} {}) does not apply: {}", index, verb, where, plain);
     }
     return fmt::format("patch operation {} ({} {}) does not apply: {}", index, verb, where, e.what());
 }

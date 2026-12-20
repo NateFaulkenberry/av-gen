@@ -259,6 +259,38 @@ TEST_CASE("A patch that does not apply, fails the schema or fails the parse leav
         REQUIRE(r.error);
         CHECK(r.error->details.at("pointer") == "/nodes/9/tint");
     }
+    SECTION("a replace or remove of a path the document does not have says so in plain words") {
+        for (const char* verb : {"replace", "remove"}) {
+            json op{{"op", verb}, {"path", "/zzz/0"}};
+            if (std::string(verb) == "replace") {
+                op["value"] = json::object();
+            }
+            const auto r = rig.patch(json::array({op}));
+            REQUIRE(r.error);
+            const std::string& m = r.error->message;
+            INFO(m);
+            CHECK(m.find("json.exception") == std::string::npos);
+            CHECK(m.find(std::string("patch operation 0 (") + verb + " /zzz/0)") == 0);
+            CHECK(m.find("'/zzz' does not exist in this document yet; add it first") != std::string::npos);
+        }
+        const auto r = rig.patch(json::array({{{"op", "replace"}, {"path", "/zzz"}, {"value", 1}}}));
+        REQUIRE(r.error);
+        INFO(r.error->message);
+        CHECK(r.error->message.find("json.exception") == std::string::npos);
+        CHECK(r.error->message.find("'/zzz' does not exist in this document yet; use add to create it") != std::string::npos);
+    }
+    SECTION("an index past the end of a list, and an add into a missing parent") {
+        const auto past = rig.patch(json::array({{{"op", "replace"}, {"path", "/nodes/9/tint"}, {"value", {1, 1, 1}}}}));
+        REQUIRE(past.error);
+        INFO(past.error->message);
+        CHECK(past.error->message.find("json.exception") == std::string::npos);
+        CHECK(past.error->message.find("index 9 is past the end of '/nodes'") != std::string::npos);
+        const auto parent = rig.patch(json::array({{{"op", "add"}, {"path", "/zzz/0"}, {"value", json::object()}}}));
+        REQUIRE(parent.error);
+        INFO(parent.error->message);
+        CHECK(parent.error->message.find("json.exception") == std::string::npos);
+        CHECK(parent.error->message.find("'/zzz' does not exist in this document yet; add it first") != std::string::npos);
+    }
     SECTION("a failed test operation says the path and the two values, not nlohmann's text") {
         const auto r = rig.patch(json::array({{{"op", "test"}, {"path", "/nodes/0/name"}, {"value", "nope"}}}));
         CHECK(code(r) == "INVALID_ARGUMENTS");
