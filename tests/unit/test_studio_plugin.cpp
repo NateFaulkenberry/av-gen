@@ -128,7 +128,8 @@ TEST_CASE("agents.json lists the skills for the engine and art agents only", "[a
     // never preloads the art skills.
     const auto blender = ai::agentRoles(ai::ArtApps::blenderOnly(true), {}, true);
     CHECK(blender.back().skills ==
-          std::vector<std::string>{"avgen-studio:scene-authoring", "avgen-studio:art-handoff", "avgen-studio:art-apps"});
+          std::vector<std::string>{"avgen-studio:scene-authoring", "avgen-studio:art-handoff", "avgen-studio:art-apps",
+                                   "avgen-studio:rigged-models"});
     CHECK(blender.front().skills == std::vector<std::string>{"avgen-studio:scene-authoring", "avgen-studio:art-handoff"});
     // Switching a role off (Settings) leaves the other with its skills.
     ai::AgentPlan plan;

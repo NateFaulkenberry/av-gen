@@ -91,4 +91,7 @@ material and each texture's set. A material whose textures name a set the primit
    emissive texture (sRGB) localises and colours it; keep the factor non-zero (white when the colour lives in
    the texture), and give all of a material's textures one UV set and one transform.
 5. Characters: one skin, at most 256 joints, at most four weights per vertex; animation on the armature only.
+   A new part on a character (a horn, a lantern) is skinned to a bone in that one skin, not parented to the bone node;
+   export every action (Blender: animation mode Actions), not the active one. Studio's art agent does both through
+   the Blender prelude's rig helpers (ADR-3140), which also refuse to write over the model they were made from.
 6. Import it with `asset.import` and read `import.warnings`: empty means the engine took everything you exported.

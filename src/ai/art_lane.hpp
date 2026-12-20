@@ -126,7 +126,8 @@ struct ProducedFile {
 
 // Python prepended to every `blender.run`: Cycles on the CPU (and no GPU compute device), at most 32 samples and 512
 // pixels on the long side, re-applied after any file load; `AVGEN_ART`, `AVGEN_OUT`, `AVGEN_PREVIEW` set and made; the
-// working folder is the art folder.
+// working folder is the art folder. Then the rigged-model helpers (the rigged-models skill): avgen_import_model,
+// avgen_attach_to_bone, avgen_export_rigged and their readers, which keep a supplied rig's skeleton, weights and clips.
 [[nodiscard]] std::string artPrelude(const std::filesystem::path& artFolder);
 
 // ---- the lane ---------------------------------------------------------------------------------------------------------

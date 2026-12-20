@@ -7,7 +7,8 @@ namespace avgen::ai {
 namespace fs = std::filesystem;
 
 namespace {
-constexpr const char* kSkillFolders[] = {"scene-authoring", "art-handoff", "art-apps", "houdini-authoring", "designer-authoring"};
+constexpr const char* kSkillFolders[] = {"scene-authoring",   "art-handoff",        "art-apps",
+                                         "houdini-authoring", "designer-authoring", "rigged-models"};
 }
 
 const std::vector<std::string>& studioSkillNames() {
@@ -26,6 +27,9 @@ std::vector<std::string> studioSkillsFor(std::string_view role, const ArtApps& a
     std::vector<std::string> out{name("scene-authoring"), name("art-handoff")};
     if (role == "art" && apps.any()) {
         out.push_back(name("art-apps"));
+    }
+    if (role == "art" && apps.available("blender")) {
+        out.push_back(name("rigged-models"));
     }
     if (role == "art" && apps.available("houdini")) {
         out.push_back(name("houdini-authoring"));

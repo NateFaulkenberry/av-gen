@@ -25,7 +25,8 @@ inline constexpr const char* kStudioPluginName = "avgen-studio";
 // "avgen-studio:art-handoff", "avgen-studio:art-apps", "avgen-studio:houdini-authoring".
 [[nodiscard]] const std::vector<std::string>& studioSkillNames();
 // The ones `role` preloads: scene-authoring and art-handoff for the engine and art agents; for the art agent also the
-// application chooser (art-apps) when any application can run (ADR-3091); an application's own skill when it can.
+// application chooser (art-apps) when any application can run (ADR-3091); an application's own skill when it can
+// (rigged-models is Blender's: editing a supplied rig as a copy, authoring and retargeting clips).
 [[nodiscard]] std::vector<std::string> studioSkillsFor(std::string_view role, const ArtApps& apps);
 
 // The places the plugin folder can be, in order, for an app whose executable is `executable`: beside it

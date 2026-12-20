@@ -32,6 +32,10 @@ Blender into `art/`.
   one does not load). PNG or JPEG textures only.
 - Skinned characters: one skin, at most 256 joints, at most four weights per vertex, animation on the armature only. Object
   animation and shape keys are dropped.
+- **Editing a supplied rig** (a horn on a horse, a new material, more clips, an FBX to convert): work on a copy and
+  export it under a new name, `art/out/<name>_<variant>.glb`; the person's file stays in `references/`. Do not apply
+  transforms or the armature modifier on a rigged model: the rigged-models skill has the helpers that import every
+  clip, skin a new part to a bone and export the armature with all its clips.
 
 ## Names are addresses
 
