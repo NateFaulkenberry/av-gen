@@ -88,6 +88,8 @@ struct AgentSettings {
     std::string blenderMcp; // the blender-mcp launcher (inside its virtual environment)
     std::string houdini;    // ADR-3092: Houdini's hython ("" = the Houdini Launcher's default install)
     std::string designer;   // Substance 3D Designer's .app bundle ("" = /Applications; ADR-3093)
+    std::string painter;    // Substance 3D Painter's .app bundle ("" = /Applications; ADR-3130)
+    int painterVramMb = 2048; // Painter's --vram-budget, in MB (512..65536)
     friend bool operator==(const AgentSettings&, const AgentSettings&) = default;
 };
 

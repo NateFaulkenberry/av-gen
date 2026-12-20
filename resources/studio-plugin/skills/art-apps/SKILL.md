@@ -1,6 +1,6 @@
 ---
 name: art-apps
-description: How the art agent chooses between its applications (Blender, Houdini, Substance 3D Designer) and chains them, how maps reach a model already in the scene, and the shared art/ folder layout every application writes into. Read before deciding how to make an asset.
+description: How the art agent chooses between its applications (Blender, Houdini, Substance 3D Designer, Substance 3D Painter) and chains them, how maps reach a model already in the scene, and the shared art/ folder layout every application writes into. Read before deciding how to make an asset.
 ---
 
 # Choosing and chaining the art applications
@@ -21,7 +21,7 @@ that is not listed is not installed or not licensed: do not call it, use the fal
 | Converting, fixing or checking a model (OBJ to GLB, decimating, applying transforms) | Blender | Houdini |
 | A surface or material: stone, brick, rust, bark, fabric, ground, wear and dirt; a tiling floor or wall texture | Substance 3D Designer (`designer.render`) | Blender shader nodes, baked to maps |
 | A surface no library material can make (a specific pattern or layout) | Designer: write your own graph and `designer.cook` it (designer-authoring, "Your own graph"); only after `designer.list_materials` found nothing that fits | Blender shader nodes, baked to maps |
-| Wear and dirt that follow one model's shape (edges, cavities) | Designer: `designer.bake_mesh_maps`, a generator in `designer.render`, then `designer.blend_maps` (chain 7) | Blender (bake AO, mix by hand) |
+| Texturing one specific model: worn, rusty, painted, dirty; wear and dirt that follow its edges and cavities | Substance 3D Painter (`painter.texture` with a smart material, chain 8) | Designer's wear route (chain 7), then Blender (bake AO, mix by hand) |
 | The person supplied a model that already fits the brief | no application: `asset.import` | |
 | The person supplied a model that needs a change for the brief: a part added (a horn, antlers), a material, a new clip, FBX to GLB | Blender, on a copy: `art/out/<name>_<variant>.glb`, the person's file left as it is (rigged-models) | |
 
@@ -54,7 +54,7 @@ or `art/materials`; those hold only what the engine or the next step reads.
 | Blender | `<asset>.blend`, saved by Studio after every `blender.run` that makes an asset, textures packed |
 | Houdini | `<asset>.py` (the source of truth) and the scene beside it, `<asset>.hipnc` (`.hiplc`, `.hip`, as the licence writes); Studio keeps both after every `houdini.run` that makes an asset |
 | Substance 3D Designer | `<material>.sbs`, an editable graph; for a material from Adobe's bundled library, `<material>.recipe.json` (the library material and its settings; Studio writes it on every `designer.render` and `designer.blend_maps`), never a copy of the library `.sbsar` |
-| Substance 3D Painter | `<asset>.spp` |
+| Substance 3D Painter | `<asset>.spp`, saved by Studio on every `painter.texture` |
 | Substance 3D Sampler | `<asset>.ssa`, with its input photos in `<asset>/inputs/` |
 
 Name the asset (`asset` on `blender.run` and `houdini.run`) so its source and its GLB share a name. A `.sbsar` goes into
@@ -104,6 +104,10 @@ Y, `licence`, `notes`). Read it before the next step. Texture maps, when there a
    `maps: ["output"]`, at the bake's size, to get a mask; render the clean and the worn material at that same size;
    `designer.blend_maps` them with the mask (`under` clean, `over` worn, `asset` the model). The result goes on the
    model as in chain 4.
+8. **Texturing one model in Painter.** `painter.list_materials` for a smart material, then `painter.texture` with the
+   model (OBJ, FBX or GLB, with UVs), its `asset` name and the `smartMaterial`. Studio runs Painter itself and writes
+   `art/work/<asset>/maps/<asset>_baseColor.png`, `_orm.png`, `_normal.png` and the source `art/src/painter/<asset>.spp`.
+   The maps go on the model as in chain 4. The painter-authoring skill has the details.
 
 **A Houdini Apprentice licence may not export glTF** (`capabilities.gltfExport` is false, and `avgen_export_glb`
 refuses). Always take chain 1 there. Never write geometry out yourself in Python to get around that limit. Apprentice
