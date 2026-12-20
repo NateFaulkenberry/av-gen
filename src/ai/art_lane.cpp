@@ -36,7 +36,7 @@ constexpr std::size_t kOutputCap = 32u << 10;
 // blender-mcp's own CLI timeout is 120 s; a call that outlives the lane's is killed with its group.
 constexpr const char* kRunDescription =
     "Run a Python script in a fresh headless Blender (no window ever opens) inside AV Gen's sandbox. The script runs with "
-    "full `bpy`; assign a JSON-serialisable value (dict, list, string, number) to `result` to return data. It can write ONLY under the project's art/ "
+    "`bpy`, `bmesh` and `mathutils` already imported (with Vector, Matrix, Euler, Quaternion); assign a JSON-serialisable value (dict, list, string, number) to `result` to return data. It can write ONLY under the project's art/ "
     "folder: put exported models in AVGEN_OUT (art/out/, GLB, Y-up, one node per part) and small preview PNGs in "
     "AVGEN_PREVIEW (art/preview/). Every run starts from an empty scene (or the .blend you name under the project) and "
     "Studio prepends a prelude that sets Cycles on the CPU and a small render size: keep it that way, never switch to "
@@ -1343,6 +1343,8 @@ def avgen_retarget(source, target, name, bone_map=None, frames=None, root_motion
 std::string artPrelude(const fs::path& artFolder) {
     // The paths were checked by the sandbox profile (no quote, backslash or control character), so a plain literal holds.
     const std::string prelude = fmt::format(R"PY(# ---- AV Gen Studio's art lane prelude (CPU only, small; ADR-2419) ----
+import bpy, bmesh, mathutils
+from mathutils import Vector, Matrix, Euler, Quaternion
 import os as _avgen_os
 import bpy as _avgen_bpy
 AVGEN_ART = "{}"

@@ -448,6 +448,25 @@ TEST_CASE("The art role names Blender only when the lane is on; the prelude keep
     CHECK(prelude.find("load_post") != std::string::npos);
     CHECK(prelude.find("512") != std::string::npos);
     CHECK(prelude.ends_with("# ---- the art agent's script ----\n"));
+    // The CLI runs the code with an empty namespace: bpy, bmesh and mathutils must be imported by the prelude, before
+    // anything uses them.
+    CHECK(prelude.find("\nimport bpy, bmesh, mathutils\nfrom mathutils import Vector, Matrix, Euler, Quaternion\n") !=
+          std::string::npos);
+    CHECK(prelude.find("import bpy, bmesh, mathutils") < prelude.find("_avgen_bpy.app.handlers"));
+}
+
+TEST_CASE("blender.run: a script that uses bpy without importing it runs, the prelude having imported it",
+          "[ai][art][adr3091]") {
+    const fs::path root = freshDir("bpyprelude");
+    const fs::path project = root / "proj";
+    fs::create_directories(project);
+    ai::ArtLane lane;
+    lane.configure(fakeConfig(root / "home", root));
+    lane.setProject(project);
+    REQUIRE(lane.status().available);
+    const api::CallResult r = lane.call("blender.run", json{{"code", "usebpy\n"}}, [] { return false; });
+    INFO(r.toWire().dump());
+    CHECK(r.success);
 }
 
 TEST_CASE("The produced-file diff: new and changed files under art/, hashed; links are not followed", "[ai][art][adr2419]") {
@@ -1228,6 +1247,39 @@ TEST_CASE("The art lane's code reads no credential and no environment", "[ai][ar
 }
 
 // ---- hidden: the real Blender -----------------------------------------------------------------------------------------
+
+TEST_CASE("Real headless Blender: a script uses bpy, bmesh and mathutils without importing them (the CLI namespace is empty)",
+          "[.blender][ai][art][adr3091]") {
+    const char* blenderEnv = std::getenv("AVGEN_TEST_BLENDER");
+    const char* mcpEnv = std::getenv("AVGEN_TEST_BLENDER_MCP");
+    if (blenderEnv == nullptr || mcpEnv == nullptr) {
+        SKIP("set AVGEN_TEST_BLENDER and AVGEN_TEST_BLENDER_MCP to the Blender executable and the blender-mcp launcher");
+    }
+    const fs::path root = freshDir("real-bpy");
+    const fs::path project = root / "proj";
+    fs::create_directories(project);
+    ai::ArtLane lane;
+    ai::ArtLaneConfig c;
+    c.blender = ai::locateBlender(blenderEnv, "");
+    c.blenderMcp = ai::locateBlenderMcp(mcpEnv, "", realHome());
+    c.home = realHome();
+    c.tempParent = root;
+    lane.configure(c);
+    lane.setProject(project);
+    REQUIRE(lane.status().available);
+    const std::string code = R"PY(
+bpy.ops.mesh.primitive_cube_add()
+bm = bmesh.new()
+bm.from_mesh(bpy.context.active_object.data)
+result = {"verts": len(bm.verts), "v": list(Vector((1, 2, 3)) + Vector((1, 0, 0))), "m": Matrix.Identity(3)[0][0],
+          "q": Quaternion((1, 0, 0, 0)).w, "e": Euler((0, 0, 0)).x, "mu": mathutils.Vector((0, 0, 1)).z}
+)PY";
+    const api::CallResult r = lane.call("blender.run", json{{"code", code}}, [] { return false; });
+    INFO(r.toWire().dump());
+    REQUIRE(r.success);
+    CHECK(r.result.at("output").at("verts") == 8);
+    CHECK(r.result.at("output").at("v") == json::array({2.0, 2.0, 3.0}));
+}
 
 TEST_CASE("Real headless Blender: a GLB in art/out on the CPU, and the sandbox refuses ~/.claude and writes outside art/",
           "[.blender][ai][art][adr2419][security]") {
