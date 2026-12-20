@@ -116,6 +116,7 @@ const char* callUsage() {
            "  --read-root <dir>    a folder it may read (repeatable)\n"
            "  --write-root <dir>   a folder it may write, and so read (repeatable)\n"
            "  --allow-subprocess   tools may start child processes\n"
+           "  --allow-network      tools may fetch from the web (reference.fetch_image)\n"
            "  exit: 0 success, 1 a tool failed (the envelope is still printed), 2 usage, 7 host failure\n";
 }
 

@@ -1001,7 +1001,8 @@ std::string protocolMarkdown() {
            "never creates one. `initialize` answers `capabilities.gpu` (a device can be made here) and "
            "`capabilities.render`.\n"
            "- **Session.** One session per process, created at start with the command line's permissions "
-           "(`--root`, `--read-root`, `--write-root`, `--allow-subprocess`). `initialize` must come first.\n"
+           "(`--root`, `--read-root`, `--write-root`, `--allow-subprocess`, `--allow-network`). `initialize` must come "
+           "first.\n"
            "- **Shutdown.** `shutdown`, or end of input, closes the session: an open explicit transaction is "
            "rolled back, and the project is never saved for you (call `project.save`).\n\n";
     out += "## Methods and notifications\n\n";
@@ -1072,14 +1073,15 @@ std::string protocolMarkdown() {
 
 const char* serveUsage() {
     return "usage: avgen serve --stdio [--root <dir>]... [--read-root <dir>]... [--write-root <dir>]... "
-           "[--allow-subprocess]\n"
+           "[--allow-subprocess] [--allow-network]\n"
            "  JSON-RPC 2.0, one message per line, on stdin and stdout (docs/api/protocol.md). No window, no\n"
            "  settings file, no OSC or MIDI listener; a GPU device only once a render job starts, under the\n"
            "  machine's GPU lock (tools/gpu-lock.sh's). The log is on stderr.\n"
            "  --root <dir>         a folder the session may read and write (repeatable)\n"
            "  --read-root <dir>    a folder it may read (repeatable)\n"
            "  --write-root <dir>   a folder it may write, and so read (repeatable)\n"
-           "  --allow-subprocess   tools may start child processes (performance.profile_scene and its family)\n";
+           "  --allow-subprocess   tools may start child processes (performance.profile_scene and its family)\n"
+           "  --allow-network      tools may fetch from the web (reference.fetch_image: https, public addresses only)\n";
 }
 
 int serve(ServeOptions options, int inFd, int outFd) {
@@ -1110,7 +1112,7 @@ int serve(ServeOptions options, int inFd, int outFd) {
 
 const char* mcpUsage() {
     return "usage: avgen mcp [--stdio] [--root <dir>]... [--read-root <dir>]... [--write-root <dir>]... "
-           "[--allow-subprocess]\n"
+           "[--allow-subprocess] [--allow-network]\n"
            "  The Model Context Protocol on stdin and stdout (docs/api/mcp.md): avgen serve's server and flags, with\n"
            "  MCP's methods and result shapes. Client configuration: {\"mcpServers\": {\"avgen\": {\"command\":\n"
            "  \"/path/to/avgen\", \"args\": [\"mcp\", \"--root\", \"/path/to/work\"]}}}. The log is on stderr.\n"

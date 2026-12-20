@@ -136,7 +136,7 @@ private:
 // calling thread as the host thread. Returns 0, or 7 when the session could not be created. Closes neither fd.
 [[nodiscard]] int serve(ServeOptions options, int inFd, int outFd);
 
-// `avgen serve --stdio [--root d] [--read-root d] [--write-root d] [--allow-subprocess]`, and with
+// `avgen serve --stdio [--root d] [--read-root d] [--write-root d] [--allow-subprocess] [--allow-network]`, and with
 // `ServeProtocol::Mcp` `avgen mcp [--stdio] [the same flags]`: protects stdout and serves stdin/stdout. Exit code
 // 0, 2 for usage, 7 for a host failure.
 [[nodiscard]] int runServeCommand(int argc, char** argv, RenderBackendFactory renderBackend = {},

@@ -246,6 +246,7 @@ void registerAllTools(ai::ToolRegistry& registry) {
     registerSessionTools(registry);
     registerRenderTools(registry);
     registerAssetTools(registry);
+    registerReferenceTools(registry);
     registerViewTools(registry);
     registerNavTools(registry);
     registerCrowdTools(registry);
@@ -273,7 +274,8 @@ std::string sessionUid(std::uint64_t id) {
 
 Session::Session(SessionOptions options, Host& host)
     : id_(gNextSession.fetch_add(1, std::memory_order_relaxed)), uid_(sessionUid(id_)), client_(std::move(options.client)),
-      policy_(options.policy), permissions_(std::move(options.permissions)), snapshots_(options.snapshotCapacity),
+      policy_(options.policy), webFetchPolicy_(std::move(options.webFetchPolicy)),
+      permissions_(std::move(options.permissions)), snapshots_(options.snapshotCapacity),
       host_(&host) {
     jobs_->setIdPrefix(uid_ + "/");
     registerAllTools(registry_);
@@ -472,6 +474,11 @@ std::optional<ai::ToolError> Session::permissionDenial(const ai::Tool& tool) con
             return err(ai::ToolErrorCode::PermissionDenied,
                        fmt::format("'{}' starts a child process, which this session may not", name),
                        "start the session with --allow-subprocess", json{{"field", "subprocess"}});
+        }
+        if (p == "network" && !perms.network) {
+            return err(ai::ToolErrorCode::PermissionDenied,
+                       fmt::format("'{}' fetches from the web, which this session may not", name),
+                       "start the session with --allow-network", json{{"field", "network"}});
         }
         if (p == "gpu" && !perms.gpu) {
             return err(ai::ToolErrorCode::PermissionDenied, fmt::format("'{}' needs the GPU, which this session may "

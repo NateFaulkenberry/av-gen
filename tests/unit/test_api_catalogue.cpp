@@ -186,7 +186,7 @@ TEST_CASE("Registration refuses a class that disagrees with the annotations, or 
     {
         ai::ToolRegistry r;
         ai::ToolAnnotations a = read;
-        a.permissions = {"network"};
+        a.permissions = {"telepathy"}; // "network" is a real one now (reference.fetch_image)
         CHECK_THROWS(r.add(tool(a)));
     }
 }

@@ -26,7 +26,7 @@ constexpr McpMethod kMcpMethods[] = {
     {"tools/list", "request",
      "Every tool, in one page (no `nextCursor`; a `cursor` is refused `-32602`). Each is the catalogue entry "
      "shaped as an MCP Tool: `name` is its `mcpName`, `annotations` carry `readOnlyHint`, `destructiveHint`, "
-     "`idempotentHint` and `openWorldHint: false`, and `_meta` names the canonical tool and its availability in "
+     "`idempotentHint` and `openWorldHint` (true only for a tool that reaches the web), and `_meta` names the canonical tool and its availability in "
      "this session."},
     {"tools/call", "request",
      "Takes `{name, arguments?, _meta?}`. `name` is looked up in the name table (an unknown one is `-32602`), then "
@@ -146,6 +146,14 @@ json mcpOutputSchema(const json& toolOutputSchema) {
         {"required", json::array({"success", "result", "summary", "changes", "warnings", "transaction", "job"})}};
 }
 
+// A tool that reaches outside the machine (the `network` permission: reference.fetch_image) is MCP's open world.
+namespace {
+bool openWorld(const json& annotations) {
+    const json permissions = annotations.value("permissions", json::array());
+    return std::find(permissions.begin(), permissions.end(), json("network")) != permissions.end();
+}
+} // namespace
+
 json mcpTool(const json& entry) {
     const json& a = entry.at("annotations");
     json meta{{kMcpMetaTool, entry.at("name")},
@@ -164,7 +172,7 @@ json mcpTool(const json& entry) {
                                      {"readOnlyHint", flag(a, "readOnly")},
                                      {"destructiveHint", flag(a, "destructive")},
                                      {"idempotentHint", flag(a, "idempotent")},
-                                     {"openWorldHint", false}}},
+                                     {"openWorldHint", openWorld(a)}}},
                 {"_meta", std::move(meta)}};
 }
 
@@ -322,7 +330,7 @@ std::string mcpMarkdown(const json& catalogue) {
            "}\n"
            "```\n\n"
            "The flags are `avgen serve`'s: `--root <dir>` (read and write), `--read-root <dir>`, "
-           "`--write-root <dir>` (each repeatable) and `--allow-subprocess`. The log is on stderr. The process opens "
+           "`--write-root <dir>` (each repeatable), `--allow-subprocess` and `--allow-network`. The log is on stderr. The process opens "
            "no socket and no window; a GPU device is made only when the first render job starts, under the machine's "
            "GPU lock.\n\n";
     out += "## Protocol revision\n\n";

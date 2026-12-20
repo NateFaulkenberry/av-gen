@@ -118,8 +118,9 @@ enum class LiveShow : std::uint8_t { Safe, Paused, Never };
 
 // What a session must allow before a tool may run (ADR-2150). A closed vocabulary, checked at
 // registration: "read" (reads a file or folder the caller names, or lists a content root),
-// "write" (writes files), "subprocess" (starts a child process), "gpu" (starts GPU work).
-inline constexpr std::string_view kToolPermissions[] = {"read", "write", "subprocess", "gpu"};
+// "write" (writes files), "subprocess" (starts a child process), "gpu" (starts GPU work), "network" (fetches from the
+// web: ADR-3102).
+inline constexpr std::string_view kToolPermissions[] = {"read", "write", "subprocess", "gpu", "network"};
 
 // What the HOST must provide before a tool can do anything useful (ADR-2153): a composition loaded, or
 // one of the hooks a host installs (`ToolContext::setPerformanceSource`, the recording, watch, evaluation

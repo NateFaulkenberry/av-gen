@@ -11,7 +11,7 @@ Protocol `avgen-jsonrpc` version 1. `avgen serve --stdio` speaks it on stdin and
 - **One call at a time.** Requests are answered in the order they arrive; a long tool call delays the next request.
 - **No listener.** stdio only: the process opens no socket, no OSC port and no MIDI input, reads no settings file and creates no window.
 - **The GPU is lazy.** No device exists until the first render job starts; a session that never renders never creates one. `initialize` answers `capabilities.gpu` (a device can be made here) and `capabilities.render`.
-- **Session.** One session per process, created at start with the command line's permissions (`--root`, `--read-root`, `--write-root`, `--allow-subprocess`). `initialize` must come first.
+- **Session.** One session per process, created at start with the command line's permissions (`--root`, `--read-root`, `--write-root`, `--allow-subprocess`, `--allow-network`). `initialize` must come first.
 - **Shutdown.** `shutdown`, or end of input, closes the session: an open explicit transaction is rolled back, and the project is never saved for you (call `project.save`).
 
 ## Methods and notifications
