@@ -174,8 +174,11 @@ public:
     // Runs one art tool. On the runner's art worker; one at a time. `cancelled` is polled: when it turns true the
     // application's process group is killed and the call ends Cancelled. `produced[]` is in the result (and in error
     // details).
+    // `owner` names the art delegation the call is for: Houdini keeps one session per owner (ADR-3122).
     [[nodiscard]] api::CallResult call(const std::string& tool, const nlohmann::json& arguments,
-                                       const std::function<bool()>& cancelled);
+                                       const std::function<bool()>& cancelled, const std::string& owner = {});
+    // The request is over: ends the applications' sessions (Houdini's), so no licence seat or memory is held for it.
+    void endSessions();
     // Any thread: kills a running server and its Blender, and a running Houdini, now. True when one was running a call.
     bool cancelRunning();
     [[nodiscard]] bool busy() const;

@@ -46,9 +46,12 @@ constexpr const char* kRunDescription =
     "result lists the files the run produced and the source it kept. A run is cut off when a show starts.";
 
 constexpr const char* kHoudiniRunDescription =
-    "Run a Python script in a fresh, windowless Houdini (hython, the `hou` module) inside AV Gen's sandbox: procedural "
-    "modelling with SOPs (terrain, rocks, scattering, fracture, growth, VEX). Each call starts a new Houdini with an empty "
-    "scene (or the .hip file you name under the project), so build the network in the script. When a run makes an "
+    "Run a Python script in a windowless Houdini (hython, the `hou` module) inside AV Gen's sandbox: procedural "
+    "modelling with SOPs (terrain, rocks, scattering, fracture, growth, VEX). Your runs share one Houdini: the scene and "
+    "your script's variables last from one run to the next until your work on the request ends, so build a network over "
+    "several runs and inspect it as you go. The result's `session.started` is true when a run began in a new, empty "
+    "Houdini (the first run, `fresh`, or after a run was stopped). `hipFile` loads a .hip file under the project, "
+    "replacing the scene. When a run makes an "
     "asset, Studio keeps its editable source in art/src/houdini: the script as <asset>.py, the source of truth, and the "
     "scene Houdini saved at the end as <asset>.hipnc (.hiplc or .hip, as the licence writes); name the asset with "
     "`asset`. Never write sources into art/out. Open that file with `hipFile` to revise the asset. Assign a "
@@ -162,6 +165,8 @@ json inputSchemaFor(ArtToolSpec::Args args) {
              {"asset", schema::string("The asset this run makes (letters, digits, - and _): its source is kept as "
                                       "art/src/houdini/<asset>.py and the saved scene beside it. Without it the asset is "
                                       "named by what the run wrote into art/out or art/work/<asset>/.")},
+             {"fresh", schema::boolean("Optional: start a new Houdini with an empty scene instead of continuing the "
+                                       "one your earlier runs built")},
              {"timeoutSeconds", schema::integer("Optional: stop the run after this many seconds (default 300, at most 900)",
                                                 10, 900)}},
             {"code"});
@@ -1032,7 +1037,10 @@ Result<fs::path> ArtLane::blendFileArgument(const json& arguments) {
     return full;
 }
 
-api::CallResult ArtLane::call(const std::string& tool, const json& arguments, const std::function<bool()>& cancelled) {
+void ArtLane::endSessions() { houdini_.endSession(); }
+
+api::CallResult ArtLane::call(const std::string& tool, const json& arguments, const std::function<bool()>& cancelled,
+                              const std::string& owner) {
     const ArtToolSpec* spec = findArtTool(tool);
     if (spec == nullptr) {
         return api::CallResult::refused(ToolError{ToolErrorCode::NotFound, fmt::format("'{}' is not an art tool", tool), "", nullptr});
@@ -1049,7 +1057,7 @@ api::CallResult ArtLane::call(const std::string& tool, const json& arguments, co
             ~Done() { busy.store(false); }
         } done{busy_};
         return spec->app == "designer" ? designer_.call(tool, arguments, project, cancelled)
-                                       : houdini_.call(tool, arguments, project, cancelled);
+                                       : houdini_.call(tool, arguments, project, cancelled, owner);
     }
     if (const ArtLaneStatus s = status(); !s.apps.available("blender")) {
         return api::CallResult::refused(ToolError{ToolErrorCode::Unavailable, "Blender is not available: " + s.reason,

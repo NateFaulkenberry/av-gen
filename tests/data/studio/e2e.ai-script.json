@@ -444,13 +444,20 @@
               "agent": "art",
               "description": "A procedural rock pile",
               "prompt": "Make a procedural rock pile for the stage and import it.",
-              "text": "Made e2e_rocks in Houdini (OBJ), finished the GLB in Blender, and imported it.",
+              "text": "Made e2e_rocks in Houdini over two runs (OBJ), finished the GLB in Blender, and imported it.",
               "toolCalls": [
+                {
+                  "id": "e2e_art_houdini_base",
+                  "name": "houdini.run",
+                  "arguments": {
+                    "code": "setvar rock_base sphere\n"
+                  }
+                },
                 {
                   "id": "e2e_art_houdini",
                   "name": "houdini.run",
                   "arguments": {
-                    "code": "obj work/e2e_rocks/e2e_rocks.obj\n",
+                    "code": "needvar rock_base\nobj work/e2e_rocks/e2e_rocks.obj\n",
                     "asset": "e2e_rocks"
                   }
                 },

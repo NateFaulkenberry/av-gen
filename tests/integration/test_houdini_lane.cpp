@@ -359,6 +359,113 @@ TEST_CASE("houdini.run past its time is stopped; a cancel kills its group at onc
     CHECK(cancelled.error->code == ai::ToolErrorCode::Cancelled);
 }
 
+namespace {
+
+api::CallResult runAs(ai::HoudiniLane& lane, const fs::path& project, const std::string& owner, const std::string& code,
+                      json extra = json::object()) {
+    extra["code"] = code;
+    return lane.call("houdini.run", extra, project, [] { return false; }, owner);
+}
+
+std::string stepValue(const api::CallResult& r, const std::string& op, const std::string& path) {
+    const json s = stepOf(r.result, op, path);
+    return s.is_object() ? s.value("value", std::string{}) : std::string{};
+}
+
+bool processGone(pid_t pid) { return pid > 0 && ::kill(pid, 0) != 0 && errno == ESRCH; }
+
+} // namespace
+
+TEST_CASE("houdini.run keeps one Houdini per art delegation: its variables last between calls; another delegation, "
+          "fresh, the idle limit, a crash and the end of the request start over",
+          "[ai][art][houdini][houdini-session]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox here");
+    }
+    const fs::path root = freshDir("session");
+    const fs::path project = root / "home" / "proj";
+    fs::create_directories(project);
+    ai::HoudiniLane lane;
+    ai::HoudiniConfig c = fakeConfig(root, "apprentice");
+    c.probeLicence = false;
+    c.idleTimeout = std::chrono::seconds{2};
+    lane.configure(c);
+
+    // The first call starts a Houdini; the second finds the first one's variable in the same process.
+    const api::CallResult first = runAs(lane, project, "toolu_A", "setvar rock granite\npid\n");
+    INFO(first.result.dump());
+    REQUIRE(first.success);
+    CHECK(first.result.at("session").at("started") == true);
+    CHECK(first.result.at("session").at("calls") == 1);
+    const std::string pid1 = stepValue(first, "pid", "self");
+    REQUIRE_FALSE(pid1.empty());
+    CHECK(lane.sessionPid() == std::stoi(pid1));
+    const api::CallResult second = runAs(lane, project, "toolu_A", "getvar rock\npid\n");
+    INFO(second.result.dump());
+    REQUIRE(second.success);
+    CHECK(stepValue(second, "getvar", "rock") == "granite");
+    CHECK(stepValue(second, "pid", "self") == pid1);
+    CHECK(second.result.at("session").at("started") == false);
+    CHECK(second.result.at("session").at("calls") == 2);
+    // Each call's log is its own.
+    const std::string secondLog = second.result.at("log").get<std::string>();
+    CHECK(secondLog.find("ran 2 step(s)") != std::string::npos);
+    CHECK(std::count(secondLog.begin(), secondLog.end(), '\n') == 1);
+
+    SECTION("fresh: a new Houdini with nothing of the old one") {
+        const api::CallResult f = runAs(lane, project, "toolu_A", "getvar rock\npid\n", json{{"fresh", true}});
+        REQUIRE(f.success);
+        CHECK(stepOf(f.result, "getvar", "rock").at("ok") == false);
+        CHECK(stepValue(f, "pid", "self") != pid1);
+        CHECK(f.result.at("session").at("started") == true);
+        CHECK(processGone(std::stoi(pid1)));
+    }
+    SECTION("another art delegation never inherits the scene") {
+        const api::CallResult other = runAs(lane, project, "toolu_B", "getvar rock\npid\n");
+        REQUIRE(other.success);
+        CHECK(stepOf(other.result, "getvar", "rock").at("ok") == false);
+        CHECK(stepValue(other, "pid", "self") != pid1);
+        CHECK(processGone(std::stoi(pid1)));
+    }
+    SECTION("the end of the request ends it") {
+        lane.endSession();
+        CHECK(lane.sessionPid() == -1);
+        CHECK(processGone(std::stoi(pid1)));
+        const api::CallResult again = runAs(lane, project, "toolu_A", "getvar rock\n");
+        REQUIRE(again.success);
+        CHECK(again.result.at("session").at("started") == true);
+        CHECK(stepOf(again.result, "getvar", "rock").at("ok") == false);
+    }
+    SECTION("idle past the limit, it ends by itself and gives the licence back") {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{10};
+        while (lane.sessionPid() != -1 && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds{100});
+        }
+        CHECK(lane.sessionPid() == -1);
+        CHECK(processGone(std::stoi(pid1)));
+    }
+    SECTION("a Houdini that dies mid-call loses its scene, says so, and the next call starts over") {
+        const api::CallResult died = runAs(lane, project, "toolu_A", "die 3\n");
+        REQUIRE_FALSE(died.success);
+        CHECK(died.error->message.find("scene") != std::string::npos);
+        CHECK(lane.sessionPid() == -1);
+        const api::CallResult next = runAs(lane, project, "toolu_A", "getvar rock\n");
+        REQUIRE(next.success);
+        CHECK(next.result.at("session").at("started") == true);
+    }
+    SECTION("a run past its time ends the session, and the refusal says the scene is gone") {
+        const api::CallResult late = runAs(lane, project, "toolu_A", "sleep 20000\n", json{{"timeoutSeconds", 1}});
+        REQUIRE_FALSE(late.success);
+        CHECK(late.error->code == ai::ToolErrorCode::Busy);
+        CHECK(late.error->message.find("scene") != std::string::npos);
+        CHECK(lane.sessionPid() == -1);
+        CHECK(processGone(std::stoi(pid1)));
+    }
+    lane.stop();
+    CHECK(lane.sessionPid() == -1);
+    fs::remove_all(root);
+}
+
 TEST_CASE("An unlicensed Houdini turns its half of the lane off, with a reason a person can act on",
           "[ai][art][houdini][adr3092]") {
     if (!ai::artSandboxSupported()) {
@@ -408,6 +515,7 @@ TEST_CASE("Negative: a Houdini script cannot read ~/.claude or the person's Houd
     const api::CallResult r = run(lane, project, script);
     ::kill(outside, SIGKILL);
     ::waitpid(outside, nullptr, 0);
+    INFO(r.toWire().dump().substr(0, 3000));
     REQUIRE(r.success);
     INFO(r.result.dump());
     const auto refused = [&](const std::string& op, const std::string& path) {
@@ -552,6 +660,99 @@ result = {"licence": AVGEN_CAPABILITIES["licence"], "probes": probes}
                                                        "b = geo.createNode('box')\navgen_export_glb(b, 'box')\n");
         REQUIRE_FALSE(glb.success);
         CHECK(glb.error->message.find("OBJ") != std::string::npos);
+    }
+    lane.stop();
+}
+
+TEST_CASE("Real Houdini session: a network built in one run is cooked in the next, a subprocess cannot take a request, "
+          "the scene is kept, and the session ends with the request",
+          "[.houdini][ai][art][houdini][houdini-session]") {
+    const char* hython = std::getenv("AVGEN_TEST_HYTHON");
+    if (hython == nullptr || *hython == '\0') {
+        SKIP("set AVGEN_TEST_HYTHON to a hython (run under tools/gpu-lock.sh)");
+    }
+    const fs::path root = freshDir("realsession");
+    const char* realHomeEnv = std::getenv("HOME");
+    REQUIRE(realHomeEnv != nullptr);
+    ai::HoudiniConfig c;
+    c.hython = hython;
+    c.home = realHomeEnv;
+    c.tempParent = root;
+    c.callTimeout = std::chrono::minutes{5};
+    ai::HoudiniLane lane;
+    lane.configure(c);
+    lane.waitForProbe();
+    REQUIRE(lane.status().available);
+    const fs::path project = root / "proj";
+    fs::create_directories(project);
+    const auto began = std::chrono::steady_clock::now();
+    const api::CallResult first = runAs(lane, project, "real", R"PY(
+import subprocess
+geo = hou.node("/obj").createNode("geo", "crag")
+box = geo.createNode("box")
+rough = geo.createNode("mountain::2.0")
+rough.setInput(0, box)
+# A program that reads stdin must not see a request (stdin is /dev/null): it returns at once, having read nothing.
+# (The sandbox runs only Houdini's programs and the shell, so the reader is the shell's own `read`.)
+reader = subprocess.run(["/bin/sh", "-c", "read line; echo \"got:$line\""], capture_output=True, timeout=20)
+base_prims = len(box.geometry().prims())
+result = {"read": reader.stdout.decode().strip()}
+)PY");
+    const double firstSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    INFO(first.toWire().dump().substr(0, 4000));
+    REQUIRE(first.success);
+    CHECK(first.result.at("session").at("started") == true);
+    CHECK(first.result.at("output").at("read") == "got:");
+    const auto again = std::chrono::steady_clock::now();
+    const api::CallResult second = runAs(lane, project, "real", R"PY(
+tri = hou.node("/obj/crag").createNode("divide")
+tri.setInput(0, rough)
+tri.setDisplayFlag(True)
+tri.setRenderFlag(True)
+result = {"prims": len(tri.geometry().prims()), "base": base_prims, "obj": avgen_export_obj(tri, "crag")}
+)PY",
+                                         json{{"asset", "crag"}});
+    const double secondSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - again).count();
+    INFO(second.toWire().dump().substr(0, 4000));
+    REQUIRE(second.success);
+    CHECK(second.result.at("session").at("started") == false);
+    CHECK(second.result.at("output").at("prims").get<int>() > second.result.at("output").at("base").get<int>());
+    const std::string licence = second.result.at("capabilities").value("licence", std::string{});
+    const std::string ext = licence.starts_with("apprentice") || licence.starts_with("edu") ? ".hipnc"
+                            : licence.starts_with("indie")                                   ? ".hiplc"
+                                                                                             : ".hip";
+    CHECK(fs::file_size(project / "art" / "src" / "houdini" / ("crag" + ext)) > 1000);
+    // A session call skips Houdini's start-up.
+    CHECK(secondSeconds < firstSeconds);
+    const pid_t pid = lane.sessionPid();
+    REQUIRE(pid > 0);
+    // The licence seat: a second Houdini (another lane's licence probe) while this session holds one.
+    json secondSeat;
+    {
+        ai::HoudiniConfig c2 = c;
+        c2.tempParent = root / "second";
+        fs::create_directories(c2.tempParent);
+        ai::HoudiniLane other;
+        other.configure(c2);
+        other.waitForProbe();
+        secondSeat = other.status().toJson();
+        other.stop();
+    }
+    INFO(secondSeat.dump());
+    CHECK(secondSeat.value("available", false));
+    lane.endSession();
+    CHECK(lane.sessionPid() == -1);
+    CHECK((::kill(pid, 0) != 0 && errno == ESRCH));
+    // A new session after the old one ended still gets a licence seat.
+    const api::CallResult after = runAs(lane, project, "real-2", "result = {'licence': AVGEN_CAPABILITIES['licence']}\n");
+    INFO(after.toWire().dump().substr(0, 2000));
+    CHECK(after.success);
+    if (const char* keep = std::getenv("AVGEN_TEST_KEEP"); keep != nullptr && *keep != '\0') {
+        std::ofstream(fs::path(keep) / "real-session.json")
+            << json{{"first", first.toWire()}, {"second", second.toWire()}, {"after", after.toWire()},
+                    {"firstSeconds", firstSeconds}, {"secondSeconds", secondSeconds},
+                    {"secondSeat", secondSeat}}
+                   .dump(2);
     }
     lane.stop();
 }
