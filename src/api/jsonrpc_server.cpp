@@ -1081,7 +1081,8 @@ const char* serveUsage() {
            "  --read-root <dir>    a folder it may read (repeatable)\n"
            "  --write-root <dir>   a folder it may write, and so read (repeatable)\n"
            "  --allow-subprocess   tools may start child processes (performance.profile_scene and its family)\n"
-           "  --allow-network      tools may fetch from the web (reference.fetch_image: https, public addresses only)\n";
+           "  --allow-network      tools may fetch from the web (reference.fetch_image, reference.fetch_file: https,\n"
+           "                       public addresses only)\n";
 }
 
 int serve(ServeOptions options, int inFd, int outFd) {

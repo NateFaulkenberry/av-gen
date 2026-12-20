@@ -29,7 +29,7 @@ Every call through a session returns the same envelope: `{success, result, summa
 - [parameter](#parameter) (5)
 - [performance](#performance) (7)
 - [project](#project) (18)
-- [reference](#reference) (1)
+- [reference](#reference) (2)
 - [render](#render) (5)
 - [scene](#scene) (8)
 - [sequence](#sequence) (4)
@@ -1445,6 +1445,24 @@ Download one image from the web into the open project's references/web/ folder, 
 | `name` | string |  |  | The file name without extension (one plain name: letters, digits, spaces, - _ ( ) .); default: from the URL |
 | `purpose` | string |  |  | What it is for, kept in the source note: "brick wall reference for the courtyard material" |
 | `url` | string | yes |  | The image's https URL |
+
+Output schema: `{"additionalProperties":true,"properties":{"job":{"description":"The job's id: job.wait for the result, job.status for progress, job.cancel to stop","type":"string"},"kind":{"description":"fetch","type":"string"},"state":{"description":"queued","type":"string"},"tool":{"description":"The tool that started it","type":"string"}},"required":["job","state","kind","tool"],"type":"object"}`
+
+### `reference.fetch_file`: Fetch a model or animation file from the web
+
+MCP name `reference_fetch_file`. Class `job`. Permissions: `write`, `network`. Requires: nothing. Since API 4. Flags: mutatesSession, expensive, supportsCancellation, supportsProgress.
+
+Download one model or animation file from the web into the open project's references/web/ folder, to adapt in Blender: a motion-capture .bvh, a .glb, a binary .fbx, or a .zip of them. Find it with web search and web fetch first; prefer CC0 or public-domain sources, never a site that needs a sign-in, never a paid store. Pass the file's own https URL (the download link, not the page), the page you found it on as `pageUrl`, and the licence the page gives it as `licence` (with `licenceUrl` and the licence's words as `licenceText` when the page has them). Saved as references/web/<name>.<glb|fbx|bvh> with <name>.source.json beside it, which keeps the URL, the URL after redirects, the page, the licence, when, the size and the sha256. A .zip is unpacked into references/web/<name>/, keeping only its GLB, FBX and BVH files that check out, their PNG and JPEG textures and text files; the note lists what was kept and left out. A CPU job: returns {job} at once; job.wait gives {path, relativePath, source, bytes, format, sha256, url, finalUrl, files?}. Only https, only public addresses, at most 5 redirects, at most 100 MB; the format is read from the bytes, never the name, and anything else (a web page, an ASCII FBX, a .gltf with outside files) is refused with nothing saved. A name already taken gets -2, -3: nothing is overwritten. Needs a saved project.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `licence` | string | yes |  | The licence the page gives the file: "CC0 1.0", "public domain", "CC BY 4.0" |
+| `licenceText` | string |  |  | The licence's words as the page gives them (kept in the source note, at most 20,000 characters) |
+| `licenceUrl` | string |  |  | Where the licence is stated (the page's licence link) |
+| `name` | string |  |  | The file name without extension (one plain name: letters, digits, spaces, - _ ( ) .); default: from the URL |
+| `pageUrl` | string |  |  | The page the file was found on |
+| `purpose` | string |  |  | What it is for, kept in the source note: "a sit-down to retarget onto the sasquatch" |
+| `url` | string | yes |  | The file's https URL (the download link) |
 
 Output schema: `{"additionalProperties":true,"properties":{"job":{"description":"The job's id: job.wait for the result, job.status for progress, job.cancel to stop","type":"string"},"kind":{"description":"fetch","type":"string"},"state":{"description":"queued","type":"string"},"tool":{"description":"The tool that started it","type":"string"}},"required":["job","state","kind","tool"],"type":"object"}`
 

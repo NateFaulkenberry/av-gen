@@ -61,6 +61,7 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     // Never: structural, job, project lifecycle, seek, import, and the reads that serialise the whole document.
     {"document.patch", LiveShow::Never},
     {"reference.fetch_image", LiveShow::Never}, // a web fetch competes with the live frame
+    {"reference.fetch_file", LiveShow::Never},
     {"sequencer.move_key", LiveShow::Never}, // ADR-2408
     {"sequencer.delete_key", LiveShow::Never},
     {"document.get", LiveShow::Never},

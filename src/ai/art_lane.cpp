@@ -45,7 +45,8 @@ constexpr const char* kRunDescription =
     "it. Never write sources into art/out. Open that .blend with `blendFile` to revise the asset. For a model with an "
     "armature, the prelude defines helpers that keep its skeleton, weights and every clip: avgen_import_model (GLB, "
     "glTF or FBX), avgen_attach_to_bone, avgen_export_rigged (a copy, art/out/<asset>_<variant>.glb); new clips with "
-    "avgen_new_clip, avgen_key_rotation, avgen_finish_clip and a preview strip with avgen_preview_clip. No network. The "
+    "avgen_new_clip, avgen_key_rotation, avgen_finish_clip and a preview strip with avgen_preview_clip; motion from a "
+    ".bvh with avgen_import_bvh and avgen_retarget. No network. The "
     "result lists the files the run produced and the source it kept. A run is cut off when a show starts.";
 
 constexpr const char* kHoudiniRunDescription =
@@ -1168,6 +1169,158 @@ def avgen_preview_clip(clip, armature=None, frames=4, size=256, name=None):
     return _avgen_rel(out)
 
 )AVPY";
+constexpr const char* kRigRetarget = R"AVPY(# ---- AV Gen: retargeting motion (a .bvh, another rig's clip) onto a model ----
+def avgen_import_bvh(path, scale=1.0):
+    """Import a motion-capture .bvh (a path relative to the project) as its own armature with one action. Returns
+    {armature, clip, frames, bones}. Retarget it onto the model with avgen_retarget."""
+    p = _avgen_abs(path)
+    if not p.lower().endswith(".bvh"):
+        raise ValueError("avgen_import_bvh takes a .bvh file")
+    before = set(_avgen_bpy.data.objects)
+    _avgen_bpy.ops.import_anim.bvh(filepath=p, global_scale=float(scale), rotate_mode="NATIVE", axis_forward="-Z",
+                                   axis_up="Y", update_scene_fps=False, update_scene_duration=False)
+    arm = next(o for o in _avgen_bpy.data.objects if o not in before and o.type == "ARMATURE")
+    act = arm.animation_data.action if arm.animation_data else None
+    fr = act.frame_range if act else (1, 1)
+    return {"armature": arm.name, "clip": act.name if act else None, "frames": [int(fr[0]), int(fr[1])],
+            "bones": [b.name for b in _avgen_bones_parent_first(arm)]}
+
+
+_AVGEN_BONE_SYNONYMS = [
+    ("hips", "pelvis", "hip", "root"), ("spine", "spine1", "spine01", "torso", "abdomen"), ("chest", "spine2", "spine02", "upperchest"),
+    ("neck", "neck1", "neck01"), ("head",), ("leftupleg", "lthigh", "thighl", "upperlegl", "leftthigh", "leftupperleg"),
+    ("leftleg", "lcalf", "calfl", "shinl", "lowerlegl", "leftshin", "leftlowerleg"), ("leftfoot", "lfoot", "footl"),
+    ("rightupleg", "rthigh", "thighr", "upperlegr", "rightthigh", "rightupperleg"),
+    ("rightleg", "rcalf", "calfr", "shinr", "lowerlegr", "rightshin", "rightlowerleg"), ("rightfoot", "rfoot", "footr"),
+    ("leftarm", "lupperarm", "upperarml", "leftupperarm", "lshldr"), ("leftforearm", "lforearm", "forearml", "lowerarml", "leftlowerarm"),
+    ("lefthand", "lhand", "handl"), ("rightarm", "rupperarm", "upperarmr", "rightupperarm", "rshldr"),
+    ("rightforearm", "rforearm", "forearmr", "lowerarmr", "rightlowerarm"), ("righthand", "rhand", "handr"),
+    ("leftshoulder", "lclavicle", "claviclel", "shoulderl"), ("rightshoulder", "rclavicle", "clavicler", "shoulderr"),
+]
+
+
+def _avgen_norm_bone(n):
+    n = n.split(":")[-1].lower()
+    for p in ("mixamorig", "bip01", "bip001", "def-", "def_", "j_", "b_"):
+        if n.startswith(p):
+            n = n[len(p):]
+    n = n.replace(".l", "l").replace(".r", "r").replace("_l", "l").replace("_r", "r") if n.endswith((".l", ".r", "_l", "_r")) else n
+    return _avgen_re.sub(r"[^a-z0-9]", "", n)
+
+
+def avgen_guess_bone_map(source, target):
+    """A first guess at {target bone: source bone} by name (same name, then common synonyms: Hips/pelvis,
+    LeftUpLeg/thigh_l, ...). Check it against avgen_bone_names of both and pass your own map to avgen_retarget."""
+    src, tgt = _avgen_armature(source), _avgen_armature(target)
+    src_by = {}
+    for b in src.data.bones:
+        src_by.setdefault(_avgen_norm_bone(b.name), b.name)
+    out = {}
+    for b in tgt.data.bones:
+        n = _avgen_norm_bone(b.name)
+        if n in src_by:
+            out[b.name] = src_by[n]
+            continue
+        for group in _AVGEN_BONE_SYNONYMS:
+            if n in group:
+                hit = next((src_by[g] for g in group if g in src_by), None)
+                if hit:
+                    out[b.name] = hit
+                break
+    return out
+
+
+def avgen_retarget(source, target, name, bone_map=None, frames=None, root_motion=True, offsets=None, loop=False):
+    """Retarget the source armature's animation (a BVH, or another model's clip as its active action) onto the target
+    armature as a new clip `name`, baked to keys on every frame. bone_map is {target bone: source bone} (default:
+    avgen_guess_bone_map). Each mapped target bone copies its source bone's turn from rest, in the scene's axes, so it
+    works across different bone names and bone rolls when both rest poses are alike (a T-pose to a T-pose); give
+    `offsets` {target bone: (x, y, z) degrees, scene axes} to correct a rest that differs (an A-pose arm). The top mapped
+    bone (the hips) also copies the source's travel, scaled by hip height, when root_motion is true. Unmapped target bones
+    follow their parents. The clip is kept with the model's other clips. Returns {clip, frames, mapped, unmappedTarget}."""
+    src, tgt = _avgen_armature(source), _avgen_armature(target)
+    bmap = dict(bone_map) if bone_map else avgen_guess_bone_map(src, tgt)
+    for t, s in bmap.items():
+        if t not in tgt.data.bones:
+            raise ValueError("bone_map: the target has no bone %r" % t)
+        if s not in src.data.bones:
+            raise ValueError("bone_map: the source has no bone %r" % s)
+    if not bmap:
+        raise ValueError("no bones map between %s and %s: pass bone_map" % (src.name, tgt.name))
+    scene = _avgen_bpy.context.scene
+    src_act = src.animation_data.action if src.animation_data else None
+    if frames is None:
+        fr = src_act.frame_range if src_act else (scene.frame_start, scene.frame_end)
+        frames = (int(fr[0]), int(fr[1]))
+    f0, f1 = int(frames[0]), int(frames[1])
+    sw, tw = src.matrix_world, tgt.matrix_world
+    sq, tq = sw.to_quaternion(), tw.to_quaternion()
+    order = _avgen_bones_parent_first(tgt)
+    mapped_order = [b for b in order if b.name in bmap]
+    root_bone = mapped_order[0].name if mapped_order else None
+    rest_src = {s: (sw @ src.data.bones[s].matrix_local) for s in bmap.values()}
+    offs = {}
+    for t, d in (offsets or {}).items():
+        offs[t] = _AvgenEuler(tuple(_avgen_math.radians(v) for v in d), "XYZ").to_quaternion()
+    scale = 1.0
+    scene.frame_set(f0)
+    start_src = {s: (sw @ src.pose.bones[s].matrix) for s in bmap.values()}
+    if root_bone:
+        s_root = bmap[root_bone]
+        s_ground = min(min((sw @ p.head).z, (sw @ p.tail).z) for p in src.pose.bones)
+        t_pts = [p for o in _avgen_skinned_meshes(tgt) for p in (o.matrix_world @ _AvgenVec(c) for c in o.bound_box)]
+        t_ground = min(p.z for p in t_pts) if t_pts else min(min((tw @ b.head_local).z, (tw @ b.tail_local).z)
+                                                             for b in tgt.data.bones)
+        sh = (sw @ src.pose.bones[s_root].head).z - s_ground
+        th = (tw @ tgt.data.bones[root_bone].head_local).z - t_ground
+        scale = th / sh if sh > 1e-6 else 1.0
+    act = avgen_new_clip(name, max(1, f1 - f0) / (scene.render.fps / scene.render.fps_base), tgt)
+    prev = {}
+    tgt_inv3 = tw.inverted().to_3x3()
+    for i, f in enumerate(range(f0, f1 + 1)):
+        scene.frame_set(f)
+        pose = {}
+        for b in order:
+            rest = b.matrix_local
+            if b.parent:
+                follow = pose[b.parent.name] @ b.parent.matrix_local.inverted() @ rest
+            else:
+                follow = rest.copy()
+            if b.name in bmap:
+                s = bmap[b.name]
+                spb = src.pose.bones[s]
+                cur = sw @ spb.matrix
+                delta_w = cur.to_quaternion() @ rest_src[s].to_quaternion().inverted()
+                if b.name in offs:
+                    delta_w = offs[b.name] @ delta_w
+                delta_t = tq.inverted() @ delta_w @ tq
+                rot = delta_t @ rest.to_quaternion()
+                loc = follow.to_translation()
+                if root_motion and b.name == root_bone:
+                    disp_w = (cur.to_translation() - start_src[s].to_translation()) * scale
+                    loc = rest.to_translation() + tgt_inv3 @ disp_w
+                desired = _AvgenMatrix.Translation(loc) @ rot.to_matrix().to_4x4()
+            else:
+                desired = follow
+            pose[b.name] = desired
+            base = follow if b.parent else rest
+            basis = base.inverted() @ desired
+            pb = tgt.pose.bones[b.name]
+            pb.rotation_mode = "QUATERNION"
+            q = basis.to_quaternion()
+            if b.name in prev:
+                q.make_compatible(prev[b.name])
+            prev[b.name] = q
+            pb.rotation_quaternion = q
+            pb.keyframe_insert("rotation_quaternion", frame=1 + i, group=b.name)
+            if b.name == root_bone and root_motion:
+                pb.location = basis.to_translation()
+                pb.keyframe_insert("location", frame=1 + i, group=b.name)
+    act.frame_end = 1 + (f1 - f0)
+    done = avgen_finish_clip(act, loop, tgt)
+    return {"clip": done["clip"], "frames": done["frames"], "mapped": bmap,
+            "unmappedTarget": [b.name for b in order if b.name not in bmap]}
+)AVPY";
 } // namespace
 // END rig helpers
 
@@ -1204,7 +1357,7 @@ _avgen_bpy.app.handlers.load_post.append(_avgen_cpu_small)
 _avgen_cpu_small()
 )PY",
                                             artFolder.string());
-    return prelude + kRigCore + kRigClips + "# ---- the art agent's script ----\n";
+    return prelude + kRigCore + kRigClips + kRigRetarget + "# ---- the art agent's script ----\n";
 }
 
 // ---- the lane ---------------------------------------------------------------------------------------------------------

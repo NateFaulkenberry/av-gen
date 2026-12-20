@@ -71,6 +71,24 @@ New clips are keyed on the supplied armature in Blender and exported beside the 
   `art/preview/<armature>_<clip>.png`. Temporary frames, camera, light and world are removed afterwards. (art/preview
   PNGs show as cards in the rail through separate work.)
 
+### Retargeting
+
+Motion fetched from the web (reference.fetch_file, ADR-3102 amendment) is retargeted onto the model in Blender:
+
+- `avgen_import_bvh(path)`: Blender's BVH importer, Y up to Z up (what motion-capture files are).
+- `avgen_guess_bone_map(source, target)`: names normalised (prefixes like `mixamorig:`, side suffixes `.L`, `_l`), then
+  a short table of common equivalents (Hips/pelvis/hip, LeftUpLeg/thigh_l/lThigh, LeftArm/upperarm_l/lShldr,
+  Spine/abdomen ...). A first guess the agent checks.
+- `avgen_retarget(source, target, name, bone_map, frames, root_motion, offsets, loop)`: baked by matrix, not by
+  constraints. Per frame, each mapped target bone takes its source bone's world rotation relative to that bone's rest
+  (`delta = R_pose * R_rest^-1`), applied to its own rest orientation in the target's space; the local key is solved
+  from the parent's solved pose (`basis = (P_parent * Rest_parent^-1 * Rest_bone)^-1 * desired`), parents first, so no
+  depsgraph update is needed per bone. Different bone names, rolls and units are all handled by this; differing rest
+  poses are the agent's to correct with `offsets`. The top mapped bone also copies the source's travel from the first
+  frame, scaled by hip height (the source's from its evaluated first frame, the model's above its lowest mesh vertex: a
+  glTF-imported armature has no real leaf-bone tails). Constraints plus a bake were the alternative; they need matching
+  bone axes or per-bone offset tuning to be right, which the matrix form does not.
+
 ### Verification
 
 - Always run (`[ai][art][rig]`, `[rig][skills]`): the prelude carries every helper with its load-bearing settings and
@@ -85,10 +103,14 @@ New clips are keyed on the supplied armature in Blender and exported beside the 
   - four authored clips plus the supplied one load in the engine with their names and states; played through
     `sampleClip`, the head has turned 40 degrees about Y a fifth into LookAround and is back at rest at the end, the hips
     have dropped 0.45 m at the end of SitDown, the legs still swing 25 degrees in Walk; the preview strip is 512 x 128;
+  - a BVH the test writes (Y up, centimetres, Poser names) retargeted with the guessed map: halfway, the head has turned
+    30 degrees about Y and the hips have travelled 0.76 m along the ground (40 cm scaled by 0.95 / 0.50); the BVH's own
+    take is not exported.
 
 ## Consequences
 
 - The art agent can turn a supplied creature into the variant a brief needs and give a one-clip creature the clips a
   scene needs, without losing what the file already had, and the person's file is never changed.
 - The prelude grows by about 600 lines of Python per run; it is parsed in milliseconds and defines functions only.
-- Authored clips are keyframed by hand or from a few presets, so they are simple.
+- Authored clips are keyframed by hand or from a few presets, so they are simple; a natural motion comes from retargeting
+  fetched motion capture.

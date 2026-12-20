@@ -126,3 +126,74 @@ Inspect's references list already walks `references/` and its subfolders, so the
 - Studio's sessions can now reach the public web through one tool. They could already read the web through Claude Code;
   the new thing is bytes on disk, which the guard above limits to a checked image in one folder.
 - WebP, TIFF and EXR from the web are refused for now.
+
+## Amendment (2026-12-20): reference.fetch_file, models and animation files from the web
+
+The owner (20 December, for the Enchanted Forest project): the art agent authors missing clips in Blender, "give it web
+fetch too to look for clips". Motion capture and CC0 animation packs are files, not images, so a second tool brings them
+in under the same guard.
+
+### A sibling tool, not a wider fetch_image
+
+`reference.fetch_file {url, licence, pageUrl?, licenceUrl?, licenceText?, name?, purpose?}`. A sibling rather than
+`fetch_image` with more formats, because what makes each safe differs: an image is accepted when the engine's own loader
+decodes it within pixel caps, a model or animation when its structure checks out for Blender's importers, and a licence
+must be stated for the second and not the first. One tool would need per-format branches in its arguments, its caps, its
+errors and its note; two tools keep each contract short and keep `fetch_image`'s answers exactly as they were. Both share
+`assets/web_fetch` (https only, the socket-level SSRF check, redirects checked hop by hop, no credentials or cookies, no
+proxy), the `network` session permission, the CPU-job shape, the name rules and the exclusive reservation.
+
+### What is kept
+
+The format comes from the bytes (`modelFileFormat`), never the name or the Content-Type:
+
+- **GLB**: glTF 2.0 magic and version, the declared length equal to the size, a JSON first chunk inside the file that
+  parses and says version 2, and every buffer and image inside the file (`data:` or the binary chunk). A GLB pointing at
+  another file is refused: it would be missing, and its path is never followed.
+- **FBX**: the binary header and version 7100 or later (what Blender imports). An ASCII FBX is refused by name (Blender
+  does not import it), as are older versions.
+- **BVH**: `HIERARCHY` first (after a BOM and white space), `ROOT`, `MOTION` and `Frames:` present, printable ASCII and
+  white space only.
+- **ZIP**: unpacked with `assets::unpackArchive` (ADR-3088: zip-slip, absolute paths and drive letters refuse the whole
+  archive; links and special files skipped; no executable bit; written through no link; unpacked beside and moved into
+  place only when whole) with tighter limits: 500 MB in all, 200 MB a file, 2,000 entries, 16 folders deep, the 200x
+  ratio guard. Then only `.glb`, `.fbx` and `.bvh` files whose bytes pass the checks above, `.png`/`.jpg` textures and
+  `.txt`/`.md` text are kept; everything else (scripts, executables, a `.glb` that is not one) is removed and listed. A
+  zip with no model or animation left is refused and nothing stays. `.gltf` with outside files and other archive formats
+  are not taken.
+- Refused with a reason: a web page, an image (pointing at `reference.fetch_image`), a PDF, a `.gltf`, an empty zip.
+
+Downloaded files are untrusted and nothing runs them: they are opened only by Blender inside the art sandbox (no network,
+writes only `art/`) and by AV Gen's glTF importer.
+
+### Size
+
+At most 100 MB (`WebFetchPolicy::maxFileBytes`; the image cap stays 25 MB), declared or streamed, as for images. Single
+BVH takes are kilobytes to a few megabytes; a character FBX with embedded textures or a CC0 mocap pack zip runs to tens of
+megabytes. 100 MB covers those with room and still bounds memory (the body is held in memory) and disk.
+
+### The note
+
+`<name>.source.json` (or beside `references/web/<name>/` for a zip): `url`, `finalUrl`, `redirects`, `pageUrl`, `licence`
+(required, the agent's statement of what the page says, at most 200 characters), `licenceUrl`, `licenceText` (the
+licence's words as found, kept up to 20,000 characters, `licenceTextTruncated` when cut), `fetchedAt`, `contentType`,
+`bytes`, `sha256`, `format`, `purpose`, and for a zip `files` and `skipped`.
+
+### What the agents are told
+
+Every role's web paragraph (and the orchestrator's) adds: to bring in a model or animation file to adapt, use
+`reference.fetch_file` with the file's own https URL, the page and the licence; prefer CC0 or public-domain sources,
+never a site that needs a sign-in, never a paid store. The art agent may call it (`roleMayCall`). The rigged-models skill
+names sources (the CMU motion-capture database, CC0 packs that say so), forbids signing in anywhere, paid stores, Mixamo
+(an Adobe sign-in) and Substance 3D Assets, requires a stated licence, and gives the retarget recipe (ADR-3140).
+
+### Tests
+
+All against the local HTTPS server (now also serving zips it builds: a good pack, `../evil.bvh`, `/tmp/evil.bvh`, text
+only). Saved BVH, GLB and FBX with every note field; a taken name; a long licence text cut; ten refusals by format with
+nothing saved; http, file, ftp, private, metadata, ULA and credential URLs, path names (`../`, `/`, `\`, dot names) and a
+missing, empty or overlong licence, all refused before any request; a redirect to a private address and the release
+policy refused; past the cap declared and streamed (a 2 MB test cap; the release caps asserted); the zip kept only its
+BVH, text and texture, dropped a script, an executable and a fake GLB, left no executable bit, refused zip-slip and an
+absolute entry with nothing written anywhere, refused a zip with no model, and left no temporary archive; every role may
+call it, it is a network tool, and a session without the permission is refused.

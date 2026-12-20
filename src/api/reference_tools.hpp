@@ -3,11 +3,16 @@
 // reference.fetch_image (ADR-3102): one image from the web into the open project's references/web/, with a
 // <name>.source.json beside it saying where it came from. The fetching rules are assets/web_fetch.hpp's; this file
 // adds what the bytes must be (an image the engine decodes, of a size it will decode) and how the file is named.
+//
+// reference.fetch_file (ADR-3102 amendment): the same for a model or an animation to adapt in Blender: a GLB, a binary
+// FBX, a BVH, or a .zip of them unpacked into references/web/<name>/; the source note also keeps the page it was found
+// on and the licence the agent stated.
 
 #include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <optional>
+#include <span>
 #include <string>
 
 namespace avgen::api {
@@ -35,5 +40,24 @@ struct ReservedNames {
 [[nodiscard]] std::expected<ReservedNames, std::string> reserveReferenceNames(const std::filesystem::path& folder,
                                                                               const std::string& base,
                                                                               const std::string& extension);
+
+// ---- reference.fetch_file ----
+
+// What a fetched model or animation file is, from its bytes only: "glb" (glTF 2.0 binary, its length and JSON chunk
+// consistent, every buffer and image inside the file), "fbx" (binary FBX 7.1 or later, what Blender imports), "bvh"
+// (a motion-capture text: HIERARCHY ... MOTION, ASCII only) or "zip". The error says what the file is instead and
+// what to look for.
+[[nodiscard]] std::expected<std::string, std::string> modelFileFormat(std::span<const std::uint8_t> bytes);
+
+// The name a fetched file is saved under: referenceBaseName's rules, with .glb .gltf .fbx .bvh .zip dropped, and
+// "download" when the URL gives nothing.
+[[nodiscard]] std::expected<std::string, std::string> referenceFileBaseName(const std::optional<std::string>& given,
+                                                                           const std::string& url);
+
+// What a fetched .zip is unpacked with: tighter than an attachment's (assets/archive_extract.hpp), and only the files a
+// model or animation needs are kept.
+inline constexpr std::uint64_t kFetchZipMaxTotal = 500ull << 20;
+inline constexpr std::uint64_t kFetchZipMaxFile = 200ull << 20;
+inline constexpr std::size_t kFetchZipMaxEntries = 2000;
 
 } // namespace avgen::api

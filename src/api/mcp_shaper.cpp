@@ -146,7 +146,7 @@ json mcpOutputSchema(const json& toolOutputSchema) {
         {"required", json::array({"success", "result", "summary", "changes", "warnings", "transaction", "job"})}};
 }
 
-// A tool that reaches outside the machine (the `network` permission: reference.fetch_image) is MCP's open world.
+// A tool that reaches outside the machine (the `network` permission: reference.fetch_image, reference.fetch_file) is MCP's open world.
 namespace {
 bool openWorld(const json& annotations) {
     const json permissions = annotations.value("permissions", json::array());

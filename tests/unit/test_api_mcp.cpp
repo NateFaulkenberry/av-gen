@@ -574,7 +574,8 @@ TEST_CASE("MCP shapes: initialize, tools/list and tools/call match the fixtures 
         CHECK(t.at("inputSchema").at("type") == "object");
         CHECK(t.at("outputSchema").at("type") == "object");
         // Open world: only a tool that reaches the web (the `network` permission).
-        CHECK(t.at("annotations").at("openWorldHint") == (t.at("name") == "reference_fetch_image"));
+        CHECK(t.at("annotations").at("openWorldHint") ==
+              (t.at("name") == "reference_fetch_image" || t.at("name") == "reference_fetch_file"));
     }
 
     const json call = readJson(fixture("tools-call.json"));
