@@ -58,3 +58,37 @@ removed), and a never-open folder inside a readable root stays shut.
 A new application adds an `AppStatus` to `ArtLane::status()`, its tools to `artToolSpecs()` with its `app`, its role
 lines, and its skill to the plugin. A window (`StudioOwned`) is declared by the application; opening and closing it is
 that lane's work.
+
+## Amendment (2026-12-19): every asset keeps its editable source
+
+The owner asked that every application's editable source be kept, apart from the engine-ready files. Studio does it,
+not the agent's script:
+
+- `blender.run` takes `asset`. After a run that finished, Studio's epilogue (appended after the agent's script, so it
+  never runs after a failure) packs the textures and saves a copy of the scene into the lane's scratch folder; Studio
+  then keeps it as `art/src/blender/<asset>.blend`, which reopens on its own.
+- `houdini.run` takes `asset` (it replaces the optional `saveAs`). After a run that finished, the runner saves the scene
+  in the extension the running licence writes (Apprentice and Education `.hipnc`, Indie `.hiplc`, otherwise `.hip`) into
+  the job folder, and Studio keeps the script as `art/src/houdini/<asset>.py`, the source of truth, and the scene
+  beside it.
+- Without `asset`, the asset is named by the first GLB the run wrote into `art/out`, else by the `art/work/<asset>/`
+  folder it wrote into. A run that made no asset, failed or was cut off keeps nothing. A name other than letters,
+  digits, `-` and `_` (at most 64) is refused before anything starts. The result's `source` names what was kept.
+- The `art-apps` skill lists each application's source file (Designer `.sbs` or `.recipe.json` for a bundled library
+  material, never a copy of the library `.sbsar`; Painter `.spp`; Sampler `.ssa` with its input photos), keeps sources
+  out of `art/out` and `art/materials`, and keeps web images in `references/web/`. The art role and the final report
+  name both the source and the engine-ready file.
+
+`project.save_as` into another folder now copies all of `art/` and `references/` (copies, never links: a link inside
+them, or a folder that is itself a link, is not carried).
+
+`ArtSandbox` gains `neverOpenPrefixes`: name prefixes (an absolute folder plus the start of a file name, such as
+`~/Library/Preferences/com.adobe.`) no rule can open, for loose files an application keeps beside others'. A prefix
+must be absolute and must not cover the scratch folder.
+
+Proof: `test_art_lane.cpp` (a fake Blender run keeps `<asset>.blend`, named or from its GLB; a run with no asset or a
+failed run keeps nothing; `../x` is refused), `test_houdini_lane.cpp` (the fake hython keeps `.py` and `.hipnc` on
+Apprentice, `.hiplc` on Indie, the name from `art/work/<asset>/`), `test_self_contained.cpp` (Save As carries `art/`
+and `references/`, not a link), `test_art_apps.cpp` (a prefix stays shut under the real sandbox), and the Studio E2E
+art chain checks `art/src/houdini/e2e_rocks.py`, `.hipnc` and `art/src/blender/e2e_rocks.blend`. Each failed before the
+change.

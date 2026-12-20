@@ -6,6 +6,8 @@
 
 #include <fmt/format.h>
 
+#include <regex>
+
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -38,18 +40,41 @@ constexpr const char* kRunDescription =
     "folder: put exported models in AVGEN_OUT (art/out/, GLB, Y-up, one node per part) and small preview PNGs in "
     "AVGEN_PREVIEW (art/preview/). Every run starts from an empty scene (or the .blend you name under the project) and "
     "Studio prepends a prelude that sets Cycles on the CPU and a small render size: keep it that way, never switch to "
-    "the GPU or EEVEE. No network. The result lists the files the run produced. A run is cut off when a show starts.";
+    "the GPU or EEVEE. When the run makes an asset, Studio saves the scene afterwards as its editable source, "
+    "art/src/blender/<asset>.blend (textures packed): name the asset with `asset`, else the GLB the run exported names "
+    "it. Never write sources into art/out. Open that .blend with `blendFile` to revise the asset. No network. The "
+    "result lists the files the run produced and the source it kept. A run is cut off when a show starts.";
 
 constexpr const char* kHoudiniRunDescription =
     "Run a Python script in a fresh, windowless Houdini (hython, the `hou` module) inside AV Gen's sandbox: procedural "
     "modelling with SOPs (terrain, rocks, scattering, fracture, growth, VEX). Each call starts a new Houdini with an empty "
-    "scene (or the .hip file you name under the project), so build the network in the script, or save a .hip under "
-    "AVGEN_SRC and open it next time. Assign a JSON-serialisable dict to `result` to return data. It can write ONLY under "
+    "scene (or the .hip file you name under the project), so build the network in the script. When a run makes an "
+    "asset, Studio keeps its editable source in art/src/houdini: the script as <asset>.py, the source of truth, and the "
+    "scene Houdini saved at the end as <asset>.hipnc (.hiplc or .hip, as the licence writes); name the asset with "
+    "`asset`. Never write sources into art/out. Open that file with `hipFile` to revise the asset. Assign a "
+    "JSON-serialisable dict to `result` to return data. It can write ONLY under "
     "the project's art/ folder. Helpers: avgen_export_obj(node, asset) writes art/work/<asset>/<asset>.obj and a "
     "handoff.json; avgen_export_glb(node, asset) writes art/out/<asset>.glb when the licence allows it; avgen_preview(node, "
     "asset) renders a small Karma CPU preview into art/preview/. AVGEN_CAPABILITIES says what this licence allows: when "
     "gltfExport is false (Houdini Apprentice), export OBJ and make the GLB in Blender with blender.run. CPU only, no GPU "
-    "and no OpenCL nodes; no network. The result lists the files the run produced. A run is cut off when a show starts.";
+    "and no OpenCL nodes; no network. The result lists the files the run produced and the source it kept. A run is cut "
+    "off when a show starts.";
+
+// ADR-3091 (amended): appended after the agent's script, so the save is Studio's and runs only when the script
+// finished: textures packed into the file, then a copy of the scene saved into the lane's scratch folder. Studio then
+// keeps it as art/src/blender/<asset>.blend.
+std::string sourceEpilogue(const fs::path& file) {
+    return fmt::format(R"PY(
+# ---- AV Gen: keep the scene as the asset's editable source ----
+import bpy as _avgen_bpy
+try:
+    _avgen_bpy.ops.file.pack_all()
+except Exception:
+    pass
+_avgen_bpy.ops.wm.save_as_mainfile(filepath={}, copy=True, compress=True)
+)PY",
+                       json(file.string()).dump());
+}
 
 json blendFileSchema(const char* what) {
     return schema::string(fmt::format("{} A .blend file inside the project, relative to the project folder "
@@ -96,7 +121,10 @@ json inputSchemaFor(ArtToolSpec::Args args) {
     switch (args) {
     case ArtToolSpec::Args::Run:
         return schema::object({{"code", schema::string("The Python script. Assign a dict to `result` to return data.")},
-                               {"blendFile", blendFileSchema("Optional: open this file first instead of an empty scene.")}},
+                               {"blendFile", blendFileSchema("Optional: open this file first instead of an empty scene.")},
+                               {"asset", schema::string("The asset this run makes or changes (letters, digits, - and _): "
+                                                        "its source is kept as art/src/blender/<asset>.blend. Default: "
+                                                        "the GLB the run exported into art/out.")}},
                               {"code"});
     case ArtToolSpec::Args::BlendFile:
         return schema::object({{"blendFile", blendFileSchema("The file to inspect.")}}, {"blendFile"});
@@ -114,8 +142,9 @@ json inputSchemaFor(ArtToolSpec::Args args) {
             {{"code", schema::string("The Python script (`hou` is imported). Assign a dict to `result` to return data.")},
              {"hipFile", schema::string("Optional: open this .hip/.hipnc file first, relative to the project folder "
                                         "(\"art/src/houdini/rocks.hipnc\").")},
-             {"saveAs", schema::string("Optional: also keep the script as art/src/houdini/<saveAs>.py, the asset's source "
-                                       "(letters, digits, - and _).")},
+             {"asset", schema::string("The asset this run makes (letters, digits, - and _): its source is kept as "
+                                      "art/src/houdini/<asset>.py and the saved scene beside it. Without it the asset is "
+                                      "named by what the run wrote into art/out or art/work/<asset>/.")},
              {"timeoutSeconds", schema::integer("Optional: stop the run after this many seconds (default 300, at most 900)",
                                                 10, 900)}},
             {"code"});
@@ -595,6 +624,29 @@ std::vector<ProducedFile> producedFiles(const fs::path& project, const ArtFolder
     return out;
 }
 
+bool plainAssetName(const std::string& name) {
+    static const std::regex ok("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$");
+    return std::regex_match(name, ok);
+}
+
+std::string assetFromProduced(const std::vector<ProducedFile>& produced) {
+    for (const ProducedFile& f : produced) {
+        const fs::path p(f.path);
+        if (p.parent_path() == fs::path("art/out") && p.extension() == ".glb" && plainAssetName(p.stem().string())) {
+            return p.stem().string();
+        }
+    }
+    for (const ProducedFile& f : produced) {
+        const fs::path p(f.path);
+        auto it = p.begin();
+        if (it != p.end() && *it == "art" && ++it != p.end() && *it == "work" && ++it != p.end() &&
+            std::next(it) != p.end() && plainAssetName(it->string())) {
+            return it->string();
+        }
+    }
+    return {};
+}
+
 // ---- the prelude ------------------------------------------------------------------------------------------------------
 
 std::string artPrelude(const fs::path& artFolder) {
@@ -972,6 +1024,12 @@ api::CallResult ArtLane::call(const std::string& tool, const json& arguments, co
         return api::CallResult::refused(ToolError{ToolErrorCode::Unavailable, "Blender is not available: " + s.reason,
                                                   "make the asset with another application, or tell the orchestrator Blender is not available", nullptr});
     }
+    if (spec->args == ArtToolSpec::Args::Run && arguments.contains("asset") &&
+        (!arguments.at("asset").is_string() || !plainAssetName(arguments.at("asset").get<std::string>()))) {
+        return api::CallResult::refused(ToolError{ToolErrorCode::InvalidArguments,
+                                                  fmt::format("'{}' is not a plain asset name", arguments.at("asset").dump()),
+                                                  "letters, digits, - and _ only", nullptr});
+    }
     std::unique_lock lock(mutex_);
     if (project_.empty()) {
         return api::CallResult::refused(ToolError{ToolErrorCode::FailedPrecondition, "no project is open in AV Gen Studio",
@@ -1005,6 +1063,7 @@ api::CallResult ArtLane::call(const std::string& tool, const json& arguments, co
                                                   "", nullptr});
     }
     json mcpArgs;
+    fs::path sourceBlend; // where the epilogue saves the scene (blender.run only)
     if (spec->args == ArtToolSpec::Args::Run || spec->args == ArtToolSpec::Args::BlendFile) {
         auto blend = blendFileArgument(arguments);
         if (!blend) {
@@ -1012,6 +1071,13 @@ api::CallResult ArtLane::call(const std::string& tool, const json& arguments, co
                 ToolError{ToolErrorCode::InvalidArguments, blend.error().message, "name a .blend file under the project", nullptr});
         }
         mcpArgs = mcpArguments(*spec, arguments, *blend, artPrelude(resolvedPath(project / "art")));
+        if (spec->args == ArtToolSpec::Args::Run) {
+            sourceBlend = scratch_ / "source.blend";
+            std::error_code rm;
+            fs::remove(sourceBlend, rm);
+            fs::remove(scratch_ / "source.blend1", rm);
+            mcpArgs["code"] = mcpArgs["code"].get<std::string>() + "\n" + sourceEpilogue(sourceBlend);
+        }
     } else {
         mcpArgs = mcpArguments(*spec, arguments, {}, {});
     }
@@ -1028,7 +1094,27 @@ api::CallResult ArtLane::call(const std::string& tool, const json& arguments, co
     const McpCallOutcome outcome = running->call(spec->mcpName, mcpArgs, cancelled, timeout);
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
     std::vector<std::string> removed;
-    const std::vector<ProducedFile> produced = producedFiles(project, before, scanArtFolder(project), &removed);
+    std::vector<ProducedFile> produced = producedFiles(project, before, scanArtFolder(project), &removed);
+    // ADR-3091 (amended): a run that made an asset leaves its source in art/src/blender/.
+    std::string source;
+    if (outcome.status == McpCallOutcome::Status::Ok && !sourceBlend.empty()) {
+        std::error_code sec;
+        const std::string asset =
+            arguments.contains("asset") ? arguments.at("asset").get<std::string>() : assetFromProduced(produced);
+        if (!asset.empty() && fs::is_regular_file(sourceBlend, sec)) {
+            const fs::path dir = project / "art" / "src" / "blender";
+            fs::create_directories(dir, sec);
+            fs::copy_file(sourceBlend, dir / (asset + ".blend"), fs::copy_options::overwrite_existing, sec);
+            if (!sec) {
+                source = "art/src/blender/" + asset + ".blend";
+                removed.clear();
+                produced = producedFiles(project, before, scanArtFolder(project), &removed);
+            } else {
+                log::warn("ai: art lane: could not keep the source of '{}': {}", asset, sec.message());
+            }
+        }
+        fs::remove(sourceBlend, sec);
+    }
     json producedJson = json::array();
     for (const ProducedFile& f : produced) {
         producedJson.push_back(f.toJson());
@@ -1054,6 +1140,9 @@ api::CallResult ArtLane::call(const std::string& tool, const json& arguments, co
         api::CallResult r;
         r.result = json{{"output", outputOf(outcome.result)}, {"produced", producedJson}, {"removed", removed},
                         {"seconds", seconds}};
+        if (spec->args == ArtToolSpec::Args::Run) {
+            r.result["source"] = source.empty() ? json(nullptr) : json(source);
+        }
         std::string files;
         for (const ProducedFile& f : produced) {
             files += (files.empty() ? "" : ", ") + f.path;

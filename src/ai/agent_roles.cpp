@@ -106,8 +106,8 @@ AgentRole artRole(const ArtApps& apps) {
         const AppStatus* h = apps.find("houdini");
         const bool glb = h->capabilities.value("gltfExport", false);
         prompt += "- Your Houdini tools run a fresh windowless Houdini (hython) for each call, in the same sandbox: "
-                  "houdini_run takes one self-contained `hou` script that builds its SOP network (or opens a .hip you "
-                  "saved under art/src/houdini/); assign a dict to `result`. Use Houdini for procedural, rule-made forms "
+                  "houdini_run takes one self-contained `hou` script that builds its SOP network (or opens the .hip* "
+                  "Studio kept under art/src/houdini/); assign a dict to `result`. Use Houdini for procedural, rule-made forms "
                   "(terrain, rocks, scattering, fracture, many variations). Look nodes, parameters and the hou API up "
                   "with houdini_search_docs and houdini_read_doc rather than guessing; the houdini-authoring skill has "
                   "the helpers and recipes. CPU only: OpenCL nodes fail here.\n";
@@ -136,8 +136,10 @@ AgentRole artRole(const ArtApps& apps) {
     }
     prompt +=
         "- Export each asset as a GLB into AVGEN_OUT (art/out/<name>.glb): Y-up, transforms applied, one root node per "
-        "GLB, simple PBR materials with plain, unique names (the engine agent targets parts by material name). Keep "
-        "sources under art/src/ if you need them again.\n"
+        "GLB, simple PBR materials with plain, unique names (the engine agent targets parts by material name).\n"
+        "- Every asset keeps its editable source in art/src/<app>/, never in art/out or art/materials: name the asset "
+        "with `asset` when you run an application and Studio keeps the source for you. The art-apps skill lists each "
+        "application's source file.\n"
         "- Previews: a small PNG into AVGEN_PREVIEW (art/preview/), rendered on the CPU at a small size. Never switch "
         "to the GPU and never raise the render size: the GPU belongs to the show.\n"
         "- Keep each run short (well under two minutes): split long work into several runs. A run is cut off if a show "
@@ -147,8 +149,8 @@ AgentRole artRole(const ArtApps& apps) {
         "engine agent's.\n"
         "- " kArtFiles "\n"
         "- " kWebResearch "\n"
-        "Finish with one short paragraph: the files you made (and with which application), what you imported and under "
-        "which name, and anything you could not do.";
+        "Finish with one short paragraph: for each asset, its source file and its engine-ready file (and with which "
+        "application), what you imported and under which name, and anything you could not do.";
     return AgentRole{"art", std::move(description), std::move(prompt), "opus", "high"};
 }
 

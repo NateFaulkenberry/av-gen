@@ -1,6 +1,9 @@
 // A stand-in for `blender-mcp` and for Blender (ADR-2419), for the art lane's tests. It runs under the lane's real
 // sandbox profile, so what its "scripts" may touch is exactly what a Blender script could.
 //
+// A line holding `save_as_mainfile(filepath="<path>"` (Studio's epilogue after every blender.run) writes a stand-in
+// .blend there, unless a `fail` came first.
+//
 // As blender-mcp (no arguments): MCP over stdio. `initialize`, `tools/list` (the nine background tools the lane maps and
 // two interactive ones it must not; started as `blender-mcp-omit-<tool>`, it leaves that one out), `tools/call`. `execute_blender_code_for_cli` reads the script after
 // the lane's prelude marker one line at a time:
@@ -30,7 +33,8 @@
 // hip}), runs the script file in the same language, and writes the runner's result.json: {ok, result: {steps},
 // error, capabilities, version}. The licence is the word in a file `fake-licence` beside the executable it was started
 // as: `apprentice` (the default: no glTF export), `indie` (glTF allowed), or `none` (prints Houdini's no-licence line and
-// exits 3, as hython does). Three more ops, for Houdini's scripts:
+// exits 3, as hython does). Given `saveHip`, a finished script's scene is "saved" there with the licence's extension
+// (.hipnc, .hiplc, .hip) and reported as `hipSaved`. Three more ops, for Houdini's scripts:
 //
 //   obj <path>             write a small valid OBJ (a box); a relative path is the art folder's
 //   env <NAME>             report an environment variable's value (in the step's "value")
@@ -299,6 +303,18 @@ json runScript(const std::string& script, bool& failed, std::string& failure) {
         if (op.empty() || op[0] == '#') {
             continue;
         }
+        // Studio's epilogue (ADR-3091): `...save_as_mainfile(filepath="<path>", ...)` saves the scene, unless the
+        // script failed first (Python would never reach it).
+        if (const auto at = line.find("save_as_mainfile(filepath=\""); at != std::string::npos) {
+            if (!failed) {
+                const std::size_t from = at + std::string("save_as_mainfile(filepath=\"").size();
+                const std::string file = line.substr(from, line.find('"', from) - from);
+                int err = 0;
+                const bool ok = writeFile(file, "BLENDER-v405 fake scene\n", err);
+                steps.push_back(step("save", file, ok, err));
+            }
+            continue;
+        }
         std::string arg;
         words >> arg;
         if (op == "glb" || op == "png" || op == "obj" || op == "need") { // these take art-relative paths; the others are as they were
@@ -541,6 +557,15 @@ int actAsHython(char** argv) {
             doc["error"] = failure;
         }
         std::cout << "fake hython ran " << steps.size() << " step(s)\n";
+    }
+    // The runner saves the scene after a script that finished, under the extension the licence writes (ADR-3091).
+    if (doc.value("ok", false) && req.contains("saveHip") && req["saveHip"].is_string()) {
+        const std::string ext = apprentice ? ".hipnc" : licence == "indie" ? ".hiplc" : ".hip";
+        const std::string hip = req["saveHip"].get<std::string>() + ext;
+        int err = 0;
+        if (writeFile(hip, "HouNC fake scene\n", err)) {
+            doc["hipSaved"] = hip;
+        }
     }
     std::ofstream out(req.value("result", std::string{}));
     out << doc.dump();

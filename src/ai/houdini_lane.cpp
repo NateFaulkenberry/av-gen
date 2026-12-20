@@ -412,14 +412,31 @@ _avgen_globals = {
     "avgen_preview": avgen_preview,
     "result": None,
 }
+# The scene file this licence writes: Apprentice and Education save .hipnc, Indie .hiplc, the rest .hip.
+if _avgen_apprentice or _avgen_licence.startswith("edu"):
+    _avgen_hip_ext = ".hipnc"
+elif _avgen_licence.startswith("indie"):
+    _avgen_hip_ext = ".hiplc"
+else:
+    _avgen_hip_ext = ".hip"
 _avgen_code = open(_avgen_req["code"]).read()
 try:
     exec(compile(_avgen_code, "<houdini.run>", "exec"), _avgen_globals)
-    _avgen_write({"ok": True, "result": _avgen_globals.get("result"), "capabilities": AVGEN_CAPABILITIES,
-                  "version": _avgen_version})
 except BaseException:
     _avgen_write({"ok": False, "stage": "script", "error": _avgen_tb.format_exc(limit=-8),
                   "capabilities": AVGEN_CAPABILITIES, "version": _avgen_version})
+    raise SystemExit(0)
+_avgen_done = {"ok": True, "result": _avgen_globals.get("result"), "capabilities": AVGEN_CAPABILITIES,
+               "version": _avgen_version}
+# The finished scene, kept as the asset's editable source (Studio moves it into art/src/houdini).
+if _avgen_req.get("saveHip"):
+    try:
+        _avgen_hip = _avgen_req["saveHip"] + _avgen_hip_ext
+        hou.hipFile.save(file_name=_avgen_hip, save_to_recent_files=False)
+        _avgen_done["hipSaved"] = _avgen_hip
+    except BaseException:
+        _avgen_done["hipError"] = _avgen_tb.format_exc(limit=-2)
+_avgen_write(_avgen_done)
 )AVGENPY";
     return source;
 }
@@ -874,16 +891,14 @@ api::CallResult HoudiniLane::run(const json& arguments, const fs::path& project,
         }
     }
     const std::string code = arguments.at("code").get<std::string>();
-    // The script as the asset's source of truth, when the agent names it.
-    if (arguments.contains("saveAs")) {
-        const std::string name = arguments.at("saveAs").get<std::string>();
-        static const std::regex ok("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$");
-        if (!std::regex_match(name, ok)) {
+    std::string asset;
+    if (arguments.contains("asset")) {
+        asset = arguments.at("asset").get<std::string>();
+        if (!plainAssetName(asset)) {
             return api::CallResult::refused(ToolError{ToolErrorCode::InvalidArguments,
-                                                      fmt::format("'{}' is not a plain file name", name),
+                                                      fmt::format("'{}' is not a plain asset name", asset),
                                                       "letters, digits, - and _ only", nullptr});
         }
-        std::ofstream(realProject / "art" / "src" / "houdini" / (name + ".py"), std::ios::binary) << code;
     }
     auto profile = profileFor(realProject);
     if (!profile) {
@@ -895,7 +910,8 @@ api::CallResult HoudiniLane::run(const json& arguments, const fs::path& project,
     const json request{{"code", (job / "code.py").string()},
                        {"result", (job / "result.json").string()},
                        {"art", (realProject / "art").string()},
-                       {"hip", hip.empty() ? json(nullptr) : json(hip.string())}};
+                       {"hip", hip.empty() ? json(nullptr) : json(hip.string())},
+                       {"saveHip", (job / "scene").string()}};
     if (auto w = writePrivate(job / "code.py", code); !w) {
         return api::CallResult::refused(ToolError{ToolErrorCode::Internal, w.error().message, "", nullptr});
     }
@@ -918,15 +934,40 @@ api::CallResult HoudiniLane::run(const json& arguments, const fs::path& project,
     const ProcessEnd end = runGroup(argv, env, realProject / "art", job / "output.txt", timeout, cancelled, running_, handleMutex_);
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
     std::vector<std::string> removed;
-    const std::vector<ProducedFile> produced = producedFiles(realProject, before, scanArtFolder(realProject), &removed);
+    std::vector<ProducedFile> produced = producedFiles(realProject, before, scanArtFolder(realProject), &removed);
+    const std::string log = tidyLog(readText(job / "output.txt", kOutputCap));
+    const json doc = json::parse(readText(job / "result.json"), nullptr, false);
+    // ADR-3091 (amended): a finished run that made an asset keeps its source in art/src/houdini: the script, the source
+    // of truth, and the scene Houdini saved under the licence's extension.
+    json source = nullptr;
+    if (end.how == ProcessEnd::How::Exited && doc.is_object() && doc.value("ok", false)) {
+        if (asset.empty()) {
+            asset = assetFromProduced(produced);
+        }
+        if (!asset.empty()) {
+            const fs::path dir = realProject / "art" / "src" / "houdini";
+            source = json::object();
+            std::ofstream(dir / (asset + ".py"), std::ios::binary) << code;
+            source["script"] = "art/src/houdini/" + asset + ".py";
+            const fs::path saved{doc.value("hipSaved", std::string{})};
+            const std::string ext = saved.extension().string();
+            if (!saved.empty() && inside(resolvedPath(saved), resolvedPath(job)) && (ext == ".hip" || ext == ".hipnc" || ext == ".hiplc") &&
+                fs::is_regular_file(saved, ec)) {
+                fs::copy_file(saved, dir / (asset + ext), fs::copy_options::overwrite_existing, ec);
+                if (!ec) {
+                    source["scene"] = "art/src/houdini/" + asset + ext;
+                }
+            }
+            removed.clear();
+            produced = producedFiles(realProject, before, scanArtFolder(realProject), &removed);
+        }
+    }
     json producedJson = json::array();
     std::string files;
     for (const ProducedFile& f : produced) {
         producedJson.push_back(f.toJson());
         files += (files.empty() ? "" : ", ") + f.path;
     }
-    const std::string log = tidyLog(readText(job / "output.txt", kOutputCap));
-    const json doc = json::parse(readText(job / "result.json"), nullptr, false);
     json details{{"produced", producedJson}, {"removed", removed}, {"seconds", seconds}, {"log", log}};
 
     lock.lock();
@@ -988,7 +1029,11 @@ api::CallResult HoudiniLane::run(const json& arguments, const fs::path& project,
                     {"produced", producedJson},
                     {"removed", removed},
                     {"seconds", seconds},
+                    {"source", source},
                     {"log", log}};
+    if (doc.contains("hipError")) {
+        r.result["sceneError"] = doc["hipError"];
+    }
     r.summary = fmt::format("Houdini ran for {:.1f} s{}", seconds, files.empty() ? "" : "; produced " + files);
     return r;
 }

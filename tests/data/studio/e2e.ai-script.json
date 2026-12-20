@@ -451,14 +451,15 @@
                   "name": "houdini.run",
                   "arguments": {
                     "code": "obj work/e2e_rocks/e2e_rocks.obj\n",
-                    "saveAs": "e2e_rocks"
+                    "asset": "e2e_rocks"
                   }
                 },
                 {
                   "id": "e2e_art_blender",
                   "name": "blender.run",
                   "arguments": {
-                    "code": "need work/e2e_rocks/e2e_rocks.obj\nglb out/e2e_rocks.glb 0.45 0.42 0.38\n"
+                    "code": "need work/e2e_rocks/e2e_rocks.obj\nglb out/e2e_rocks.glb 0.45 0.42 0.38\n",
+                    "asset": "e2e_rocks"
                   }
                 },
                 {
