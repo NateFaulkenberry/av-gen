@@ -6627,6 +6627,126 @@ void Composition::refreshSwayAmounts() {
     }
 }
 
+// The hero trees: a TreeRig over each `limbs` node's own skeleton, built once per bake. The node's rig stops playing
+// clips (`enabled` false, so updateRigs leaves it alone) and driveLimbTrees writes its palette instead.
+void Composition::applyLimbTrees() {
+    if (nodes_.size() != ranges_.size()) {
+        return;
+    }
+    for (std::size_t i = 0; i < nodes_.size(); ++i) {
+        const CompositionNode& node = *nodes_[i];
+        if (!node.limbsAuthored) {
+            continue;
+        }
+        const NodeRange& r = ranges_[i];
+        std::size_t rig = kInvalidRig;
+        glm::mat4 modelToWorld(1.0f);
+        for (std::size_t e = r.firstEntity; e < r.firstEntity + r.entityCount && e < scene_.entities.size(); ++e) {
+            if (scene_.entities[e].rig != kInvalidRig && scene_.entities[e].rig < scene_.rigs.size()) {
+                rig = scene_.entities[e].rig;
+                modelToWorld = scene_.entities[e].transform.matrix();
+                break;
+            }
+        }
+        if (rig == kInvalidRig) {
+            log::warn("node '{}': limbs: the model has no skinned mesh, so nothing moves (export it with its armature "
+                      "and skinning)",
+                      node.name);
+            continue;
+        }
+        const auto seed = static_cast<std::uint32_t>(std::hash<std::string>{}(node.name));
+        auto built = buildImportedTreeRig(scene_.rigs[rig].skeleton, seed);
+        if (!built) {
+            log::warn("node '{}': limbs: {}", node.name, built.error().message);
+            continue;
+        }
+        LimbTree tree;
+        tree.node = i;
+        tree.rig = rig;
+        tree.treeRig = std::move(*built);
+        // The root is the lowest joint of the trunk's first joint's chain: where the field is sampled for the tree.
+        const glm::vec3 rootModel = tree.treeRig.restWorld.empty() ? glm::vec3(0.0f) : tree.treeRig.restWorld.front();
+        tree.root = glm::vec3(modelToWorld * glm::vec4(rootModel, 1.0f));
+        glm::mat3 rot(modelToWorld);
+        for (int c = 0; c < 3; ++c) {
+            const float len = glm::length(rot[c]);
+            rot[c] = len > 1e-6f ? rot[c] / len : glm::vec3(c == 0, c == 1, c == 2);
+        }
+        tree.worldToModel = glm::inverse(glm::normalize(glm::quat_cast(rot)));
+        std::size_t trunk = 0, primary = 0, secondary = 0;
+        for (const BranchTier t : tree.treeRig.jointTier) {
+            (t == BranchTier::Trunk ? trunk : (t == BranchTier::Primary ? primary : secondary)) += 1;
+        }
+        log::info("node '{}': limbs: {} joints ({} trunk, {} limb, {} branch) driven by the wind", node.name,
+                  tree.treeRig.size(), trunk, primary, secondary);
+        scene_.rigs[rig].enabled = false;
+        limbTrees_.push_back(std::move(tree));
+    }
+}
+
+void Composition::poseLimbTree(LimbTree& tree, double t, float strength, float maxBendRadians,
+                               std::vector<glm::mat4>& palette) {
+    SkinnedRig& rig = scene_.rigs[tree.rig];
+    const wind::WindParams& air = scene_.environment.wind;
+    if (air.active() && strength > 0.0f && maxBendRadians > 0.0f) {
+        const wind::WindUniforms packed = wind::packWind(air);
+        const auto inputsAt = [&](double at) {
+            const wind::WindSample w = wind::sampleWind(packed, tree.root, static_cast<float>(at));
+            TreeMotionInputs in;
+            in.windDirection = tree.worldToModel * glm::vec3(w.direction.x, 0.0f, w.direction.y);
+            // Scaled so that at unit strength a fresh breeze (field strength ~1) asks a limb joint for about half its
+            // bend limit and a gust for the rest: the springs then swing through their range rather than sit pinned at
+            // the limit, and the trunk leans a few degrees, not the generated tree's stylised ten.
+            constexpr float kDrive = 0.15f;
+            in.windSpeed = strength * kDrive * w.strength;
+            in.gust = strength * kDrive * w.strength * w.gust;
+            in.flutter = strength * kDrive * std::min(w.strength, 1.5f);
+            in.impulse = 0.0f;
+            return in;
+        };
+        tree.animator.replay(tree.treeRig, inputsAt, t, kReplayWindowSeconds, kReplayStepSeconds, maxBendRadians);
+    } else {
+        tree.animator.reset(tree.treeRig);
+    }
+    tree.animator.pose(tree.treeRig, rig.pose);
+    std::vector<glm::mat4> scratch;
+    skinningPalette(tree.treeRig.skeleton, rig.pose, scratch, palette);
+}
+
+// Every frame, after updateRigs: each hero tree's palette at this frame's time and at the previous frame's (for the
+// velocity target), both pure functions of time -- so the frame a seek lands on is the frame a play reaches.
+void Composition::driveLimbTrees(const FrameTime& time) {
+    for (LimbTree& tree : limbTrees_) {
+        if (tree.rig >= scene_.rigs.size() || tree.node >= nodes_.size()) {
+            continue;
+        }
+        const CompositionNode& owner = *nodes_[tree.node];
+        const float strength = owner.limbStrengthParam != nullptr ? owner.limbStrengthParam->value() : owner.limbs.strength;
+        const float maxBend = glm::radians(owner.limbMaxBendParam != nullptr ? owner.limbMaxBendParam->value()
+                                                                             : owner.limbs.maxBend);
+        SkinnedRig& rig = scene_.rigs[tree.rig];
+        rig.enabled = false;
+        const double now = time.renderTime;
+        const double before = now - std::max(time.deltaTime, 0.0);
+        std::vector<glm::mat4> previous;
+        if (time.deltaTime <= 0.0) {
+            previous.clear(); // filled with the current palette below
+        } else if (tree.lastTime == before && !tree.lastPalette.empty()) {
+            previous = tree.lastPalette;
+        } else {
+            poseLimbTree(tree, before, strength, maxBend, previous);
+        }
+        std::vector<glm::mat4> current;
+        poseLimbTree(tree, now, strength, maxBend, current);
+        rig.previousPalette = previous.empty() ? current : std::move(previous);
+        rig.palette = current;
+        rig.paletteTime = now;
+        ++rig.paletteVersion;
+        tree.lastTime = now;
+        tree.lastPalette = std::move(current);
+    }
+}
+
 // ADR-375: give a node a wind body, or take it away, from the application.
 //
 // Until now `windAuthored` could only be set by hand-editing the scene file, so the wind was
@@ -6774,6 +6894,17 @@ void Composition::registerNodeParameters(CompositionNode& node) {
             d.flags.modulatable = control.routable;
             node.swayParams[c] = &params_->add(std::move(d));
         }
+    }
+    node.limbStrengthParam = nullptr;
+    node.limbMaxBendParam = nullptr;
+    if (node.limbsAuthored) {
+        params::ParamDesc<float> strength =
+            floatDesc(base + "limbs/strength", node.limbs.strength, 0.0f, 8.0f, 0.0f, 2.0f);
+        strength.label = "limbs catch the wind (0 = still)";
+        node.limbStrengthParam = &params_->add(std::move(strength));
+        params::ParamDesc<float> bend = floatDesc(base + "limbs/maxBend", node.limbs.maxBend, 0.0f, 30.0f, 0.0f, 10.0f);
+        bend.label = "a joint bends at most (degrees)";
+        node.limbMaxBendParam = &params_->add(std::move(bend));
     }
     if (node.kind == NodeKind::Particles) {
         // registerParticleParameters has no prefix: fold it into the system name instead
@@ -7058,6 +7189,12 @@ void Composition::unregisterNodeParameters(CompositionNode& node) {
             }
         }
         node.swayParams = {};
+        if (node.limbsAuthored) {
+            params_->remove(base + "limbs/strength");
+            params_->remove(base + "limbs/maxBend");
+        }
+        node.limbStrengthParam = nullptr;
+        node.limbMaxBendParam = nullptr;
         if (node.energyAuthored || node.windAuthored) {
             for (const char* suffix :
                  {"energy/intensity", "energy/pulseSpeed", "energy/pulseWidth", "energy/propagation",
@@ -9128,6 +9265,8 @@ void Composition::rebuild() {
     applyWindBodies();
     swayBodies_.clear();
     applySwayBodies();
+    limbTrees_.clear();
+    applyLimbTrees();
     applyCanopyEmitters();
 
     // Composition (ADR-038) contributes reserved fields, so density filters and effectors can
@@ -9676,6 +9815,7 @@ void Composition::updateCharacters(const FrameTime& time) {
     }
     driveCrowds(); // ADR-2117
     rigStats_ = updateRigs(scene_, time);
+    driveLimbTrees(time);
 }
 
 // ADR-2117: a crowd's parameters, one set per name the nodes use.
@@ -13450,6 +13590,10 @@ nlohmann::json Composition::toJson() const {
             mj.erase("simulate"); // a model is not a chain of simulated stems
             n["motion"] = std::move(mj);
         }
+        if (node.limbsAuthored) {
+            n["limbs"] = json{{"strength", node.limbStrengthParam != nullptr ? node.limbStrengthParam->base() : node.limbs.strength},
+                              {"maxBend", node.limbMaxBendParam != nullptr ? node.limbMaxBendParam->base() : node.limbs.maxBend}};
+        }
         if (node.lod.enabled) { // ADR-351; written only when asked for, so nothing else grows a key
             json lod;
             lod["enabled"] = true;
@@ -15578,6 +15722,31 @@ Result<std::unique_ptr<Composition>> Composition::fromJsonImpl(const nlohmann::j
                                 node.name);
                 }
                 node.motionAuthored = true;
+            }
+            // A hero tree: a skinned model's bones driven by the wind through the tree's spring physics.
+            if (item.contains("limbs")) {
+                const nlohmann::json& lj = item.at("limbs");
+                if (!lj.is_object()) {
+                    return fail("node '{}': 'limbs' must be an object", node.name);
+                }
+                if (node.kind != NodeKind::Gltf) {
+                    return fail("node '{}': 'limbs' moves a skinned model's bones (a gltf node); a {} node has none",
+                                node.name, nodeKindName(node.kind));
+                }
+                for (const auto& [key, value] : lj.items()) {
+                    if (key != "strength" && key != "maxBend") {
+                        return fail("node '{}': limbs: unknown key '{}' (strength, maxBend)", node.name, key);
+                    }
+                    if (!value.is_number()) {
+                        return fail("node '{}': limbs.{} must be a number", node.name, key);
+                    }
+                }
+                node.limbs.strength = lj.value("strength", node.limbs.strength);
+                node.limbs.maxBend = lj.value("maxBend", node.limbs.maxBend);
+                if (node.limbs.strength < 0.0f || node.limbs.maxBend < 0.0f) {
+                    return fail("node '{}': limbs: strength and maxBend must not be negative", node.name);
+                }
+                node.limbsAuthored = true;
             }
             const Error* fieldError = nullptr;
             auto check = [&](const auto& r) {

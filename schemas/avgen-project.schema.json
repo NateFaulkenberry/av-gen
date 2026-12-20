@@ -435,6 +435,23 @@
             "kind": {
               "const": "gltf"
             },
+            "limbs": {
+              "additionalProperties": false,
+              "description": "A skinned tree model (an armature over trunk and limbs, branches and foliage weighted to their limb) whose bones the scene wind drives through spring physics instead of a clip: limbs move on their own and carry what hangs from them. Joint names containing trunk, limb or branch set the tier; otherwise the hierarchy does. Live as nodes/<name>/limbs/strength and limbs/maxBend. An unknown key is refused.",
+              "properties": {
+                "maxBend": {
+                  "description": "Degrees one joint may bend; a chain of joints compounds it. Default 4.",
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                "strength": {
+                  "description": "How hard the wind drives the limbs; 0 stands still. Default 1.",
+                  "minimum": 0.0,
+                  "type": "number"
+                }
+              },
+              "type": "object"
+            },
             "lod": {
               "additionalProperties": false,
               "description": "ADR-351; an unknown key is refused.",

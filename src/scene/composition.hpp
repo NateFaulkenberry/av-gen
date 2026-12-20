@@ -46,6 +46,7 @@
 #include "scene/spline_params.hpp"
 #include "scene/floaters.hpp"
 #include "scene/particles.hpp"
+#include "scene/tree_rig.hpp"
 #include "scene/pose_layers.hpp"
 #include "scene/root_motion.hpp"
 #include "crowd/crowd_world.hpp"
@@ -303,6 +304,14 @@ struct TreeEnergySettings {
     glm::vec3 colorFar{0.35f, 0.75f, 1.00f};
 };
 
+// A hero tree whose limbs move on their own: a skinned tree GLB (an armature over trunk and limbs) whose bones the
+// generated tree's spring physics drives from the scene wind, instead of a clip. Authored as a gltf node's `limbs`
+// block; registered as `nodes/<name>/limbs/strength` and `limbs/maxBend`.
+struct LimbWindSettings {
+    float strength = 1.0f; // how hard the wind drives the limbs (0 stands still)
+    float maxBend = 4.0f;  // degrees one joint may bend; a chain compounds it
+};
+
 struct CompositionNode {
     std::string name;
     NodeKind kind = NodeKind::Gltf;
@@ -439,6 +448,10 @@ struct CompositionNode {
     wind::VegetationMotion motion;
     bool motionAuthored = false;
     std::array<params::Parameter<float>*, 9> swayParams{};
+    LimbWindSettings limbs;
+    bool limbsAuthored = false;
+    params::Parameter<float>* limbStrengthParam = nullptr;
+    params::Parameter<float>* limbMaxBendParam = nullptr;
     ParticleSystem particles;      // settings for kind Particles (name is taken from the node)
     ProceduralGeometry procedural; // settings for kind Procedural (ADR-023; name is taken from the node)
     // ADR-044: whether the scene file wrote a `material` block for this node. A mesh source takes
@@ -1824,7 +1837,26 @@ private:
     std::vector<WindBodySpan> swayBodies_;
     void applySwayBodies();
     void refreshSwayAmounts();
-
+    // The hero trees (`CompositionNode::limbs`): each node's rig, the TreeRig built over its skeleton at bake, and the
+    // last palette posed (reused as the next frame's previous palette when the times line up).
+    struct LimbTree {
+        std::size_t node = 0;
+        std::size_t rig = 0;
+        TreeRig treeRig;
+        TreeAnimator animator;
+        glm::vec3 root{0.0f};             // the tree's root in world space, where the field is sampled
+        glm::quat worldToModel{1.0f, 0.0f, 0.0f, 0.0f};
+        double lastTime = -1.0e30;
+        std::vector<glm::mat4> lastPalette;
+    };
+    std::vector<LimbTree> limbTrees_;
+    void applyLimbTrees();
+    void driveLimbTrees(const FrameTime& time);
+    void poseLimbTree(LimbTree& tree, double t, float strength, float maxBendRadians, std::vector<glm::mat4>& palette);
+public:
+    // The hero trees this composition drives, for tests and tools: the rig index and the joint count of each.
+    [[nodiscard]] std::size_t limbTreeCount() const { return limbTrees_.size(); }
+private:
 public:
     bool setNodeWindBody(const std::string& name, bool present);
 

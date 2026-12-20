@@ -2,6 +2,8 @@
 //
 //   * a model node with `motion` deforms over time, and stands still with the wind off (the control);
 //   * a scatter of the model deforms, and two copies apart are out of step;
+//   * a skinned hero tree's limb moves while its trunk's foot does not;
+//   * a frame rendered directly is the frame reached by playing to it, to the byte.
 //
 // With AVGEN_EFFECT_DUMP set, the frames compared are written there as PNGs for a person to look at.
 
@@ -246,4 +248,90 @@ TEST_CASE("a scatter of an imported tree sways, and two copies apart are out of 
     CHECK(spreadR > 0.3);
     CHECK(disagree > 0.2);
     CHECK(g.ctx->errorCount() == 0);
+}
+
+TEST_CASE("a skinned hero tree's limb moves on its own while the trunk's foot stays", "[gpu][wind][tree-wind]") {
+    Gpu g;
+    const auto glb = testsupport::writeSkinnedWindTreeGlb("treewind_gpu_hero");
+    Stage s("hero", gltfNode("hero", glb, R"("limbs": { "strength": 1.5, "maxBend": 6 })"), 1.2f, 11.0f);
+    REQUIRE(s.comp->limbTreeCount() == 1);
+    const gpu::Image8 a = s.frame(g.renderer, 2.0);
+    const gpu::Image8 b = s.frame(g.renderer, 3.1);
+    dump("hero-2.0", a);
+    dump("hero-3.1", b);
+    // The limb and its leaves are right of the trunk, at about a third of the tree's height.
+    const std::size_t limb = differingIn(a, b, kW * 55 / 100, kW, kH * 30 / 100, kH * 75 / 100);
+    const std::size_t foot = differingIn(a, b, 0, kW, kH * 86 / 100, kH);
+    INFO("pixels moved: limb " << limb << ", trunk's foot " << foot);
+    CHECK(limb > 200);
+    CHECK(foot < limb / 20);
+    // The controls, at one second: the wind bends the limbs away from the windless picture, and limbs catching none
+    // of it are exactly the windless picture.
+    s.windOn(false);
+    const gpu::Image8 still = s.frame(g.renderer, 3.1);
+    const std::size_t bent = differingPixels(b, still);
+    INFO("pixels the wind bends the hero by at 3.1 s: " << bent);
+    CHECK(bent > 200);
+    s.windOn(true);
+    auto* strength = s.params.findAs<float>("nodes/hero/limbs/strength");
+    REQUIRE(strength != nullptr);
+    strength->setBase(0.0f);
+    CHECK(differingPixels(s.frame(g.renderer, 3.1), still) == 0);
+    CHECK(g.ctx->errorCount() == 0);
+}
+
+TEST_CASE("an imported tree's frame rendered directly is the frame reached by playing to it",
+          "[gpu][wind][tree-wind][determinism]") {
+    Gpu g;
+    const auto model = testsupport::writeWindTreeGlb("treewind_gpu_seek_model");
+    const auto hero = testsupport::writeSkinnedWindTreeGlb("treewind_gpu_seek_hero");
+    const std::string nodes = gltfNode("oak", model, R"("motion": { "preset": "tree" })", -4.0f) + ", " +
+                              gltfNode("hero", hero, R"("limbs": {})", 3.0f);
+    constexpr double kAt = 2.5;
+    Stage played("seek_play", nodes, 0.0f, 18.0f);
+    for (int f = 0; f < 75; ++f) {
+        static_cast<void>(played.frame(g.renderer, f / 30.0));
+    }
+    const gpu::Image8 reached = played.frame(g.renderer, kAt);
+    Stage direct("seek_direct", nodes, 0.0f, 18.0f);
+    const gpu::Image8 jumped = direct.frame(g.renderer, kAt);
+    dump("seek", jumped);
+    CHECK(differingPixels(reached, jumped) == 0);
+    // ...and it is a frame in which something is bent: not the rest pose.
+    direct.windOn(false);
+    CHECK(differingPixels(jumped, direct.frame(g.renderer, kAt)) > 200);
+    CHECK(g.ctx->errorCount() == 0);
+}
+
+// Not a check: frames for a person to look at. AVGEN_EFFECT_DUMP names the folder; AVGEN_TREE_WIND_GLB may name a
+// skinned tree GLB made with the Blender helper, shown in the middle with `limbs` (otherwise the fixture's).
+TEST_CASE("tree-wind preview frames", "[.tree-wind-preview]") {
+    const char* dir = std::getenv("AVGEN_EFFECT_DUMP");
+    if (dir == nullptr || *dir == '\0') {
+        SKIP("set AVGEN_EFFECT_DUMP to a folder for the frames");
+    }
+    Gpu g;
+    const auto model = testsupport::writeWindTreeGlb("treewind_preview_model");
+    const auto hero = testsupport::writeSkinnedWindTreeGlb("treewind_preview_hero");
+    fs::path rigged = hero;
+    if (const char* p = std::getenv("AVGEN_TREE_WIND_GLB"); p != nullptr && *p != '\0') {
+        rigged = testsupport::processTempDir() / "avgen_treewind_preview_blender.glb";
+        std::error_code ec;
+        fs::copy_file(p, rigged, fs::copy_options::overwrite_existing, ec);
+        REQUIRE_FALSE(ec);
+    }
+    const std::string grove = R"({ "name": "grove", "kind": "procedural", "procedural": {
+        "source": { "kind": "mesh", "asset": ")" + model.filename().string() + R"(" },
+        "distribution": { "kind": "points", "points": [[-16, 0, -6, 0, 0, 0, 1, 1, 1, 1], [-11, 0, -9, 0, 0.38, 0, 0.92, 1.1, 1.1, 1.1],
+                                                      [12, 0, -8, 0, 0.7, 0, 0.71, 0.9, 0.9, 0.9], [16, 0, -5, 0, 0, 0, 1, 1, 1, 1]] },
+        "motion": { "preset": "tree" } } })";
+    const std::string nodes = gltfNode("far", model, R"("motion": { "preset": "tree" })", -6.0f) + ", " +
+                              gltfNode("hero", rigged, R"("limbs": {})", 0.0f) + ", " +
+                              gltfNode("hero2", hero, R"("limbs": {})", 6.0f) + ", " + grove;
+    Stage s("preview", nodes, 0.0f, 15.0f);
+    for (int k = 0; k < 48; ++k) {
+        const gpu::Image8 img = s.frame(g.renderer, 3.0 + k / 12.0);
+        static_cast<void>(assets::writePng(fs::path(dir) / ("tree-wind-preview-" + std::to_string(k) + ".png"), kW, kH,
+                                           img.rgba));
+    }
 }

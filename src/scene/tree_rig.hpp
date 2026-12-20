@@ -39,7 +39,9 @@
 #include "scene/tree_mesh.hpp"
 
 #include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
 
+#include <cmath>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -76,10 +78,24 @@ struct TreeRig {
     std::vector<float> compliance;           // how freely this joint bends, 0 at the base
     std::vector<float> phase;                // decorrelates joints so nothing moves in lockstep
     std::vector<glm::vec3> restWorld;        // joint positions in the rest pose
+    // The rest pose's model-space rotation per joint. Empty for the generated rig, whose rest locals are pure
+    // translations; an imported skeleton's bones carry their own frames (Blender's bones point along +Y of a frame
+    // that turns with the bone), so a bend is applied in each joint's rest frame instead (see TreeAnimator::pose).
+    std::vector<glm::quat> restModelRotation;
     [[nodiscard]] std::size_t size() const { return skeleton.joints.size(); }
 };
 
 [[nodiscard]] Result<TreeRig> buildTreeRig(const TreeGraph& graph, const TreeRigSettings& settings = {});
+
+// THE SAME PHYSICS ON AN IMPORTED TREE. A skinned tree GLB (an armature over trunk and limbs, branches and needles
+// weighted to their limb) gets a TreeRig over its own skeleton, so `TreeAnimator` drives its bones exactly as it
+// drives the generated tree's. Each joint's tier comes from its name when the name says (`trunk`, `limb`, `branch`,
+// `twig`, anywhere in it, any case -- what the Blender helper writes), otherwise from the topology: the trunk is the
+// chain from the root through the largest subtree, a chain leaving it is a primary limb, anything further out is
+// secondary. A chain's first joint is anchored (a limb bends along its length; it does not pivot at its socket).
+// `seed` decorrelates one tree's joints from the next's.
+[[nodiscard]] Result<TreeRig> buildImportedTreeRig(const Skeleton& skeleton, std::uint32_t seed,
+                                                   const TreeRigSettings& settings = {});
 
 // Binds every vertex of every tier to the rig, filling `MeshData::skin`. `meshes` must have been
 // built from the same graph: the per-vertex axis recorded during the sweep is what makes the bind
@@ -98,6 +114,11 @@ struct TreeMotionInputs {
     float impulse = 0.0f;     // a one-frame shove, for an onset
 };
 
+// The window and grid `TreeAnimator::replay` integrates an imported tree's limbs over: eight seconds (several damping
+// times of the slowest joint, the trunk) at 30 Hz (below every joint's stable step).
+inline constexpr float kReplayWindowSeconds = 8.0f;
+inline constexpr float kReplayStepSeconds = 1.0f / 30.0f;
+
 class TreeAnimator {
 public:
     void reset(const TreeRig& rig);
@@ -109,12 +130,41 @@ public:
     void settle(const TreeRig& rig, const TreeMotionInputs& inputs, float seconds);
     // The local pose, ready for `skinningPalette`.
     void pose(const TreeRig& rig, Pose& out) const;
+    // THE POSE AS A PURE FUNCTION OF TIME. Resets, then integrates the last `window` seconds before `t` from rest, on
+    // an absolute grid of `step` seconds (k * step, whatever frame asked) plus one partial step to `t` itself. The
+    // same `t` therefore gives the same bend whatever was asked before it -- a render that starts at frame N, a seek,
+    // a scrub and a play all agree to the bit, with no warm-up state to carry. The price is the window's steps every
+    // call (8 s at 30 Hz: 240 steps x joints); the start-up transient left after it is exp(-zeta omega window) of the
+    // lean, ~2% for the trunk. `inputsAt` is asked for the drive at each grid time.
+    template <typename InputsAt>
+    void replay(const TreeRig& rig, InputsAt&& inputsAt, double t, float window, float step, float limitRadians);
     [[nodiscard]] std::span<const glm::vec2> bend() const { return bend_; }
 
 private:
     std::vector<glm::vec2> bend_;     // radians, about world X and Z
     std::vector<glm::vec2> velocity_;
 };
+
+template <typename InputsAt>
+void TreeAnimator::replay(const TreeRig& rig, InputsAt&& inputsAt, double t, float window, float step,
+                          float limitRadians) {
+    reset(rig);
+    const double h = std::max(static_cast<double>(step), 1e-3);
+    const auto first = static_cast<std::int64_t>(std::floor((t - static_cast<double>(window)) / h));
+    const auto last = static_cast<std::int64_t>(std::floor(t / h));
+    for (std::int64_t k = first; k < last; ++k) {
+        const double at = static_cast<double>(k) * h;
+        TreeMotionInputs in = inputsAt(at);
+        in.time = at;
+        this->step(rig, in, static_cast<float>(h), limitRadians);
+    }
+    const double at = static_cast<double>(last) * h;
+    if (const double rest = t - at; rest > 0.0) {
+        TreeMotionInputs in = inputsAt(at);
+        in.time = at;
+        this->step(rig, in, static_cast<float>(rest), limitRadians);
+    }
+}
 
 // Builds the `SkinnedRig` a Scene carries. `enabled` is false, deliberately: `updateRigs` would
 // otherwise evaluate an animation player this rig does not have and overwrite the pose the animator

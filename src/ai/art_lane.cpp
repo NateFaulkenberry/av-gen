@@ -1,4 +1,5 @@
 #include "ai/art_lane.hpp"
+#include "ai/art_tree_wind.hpp"
 
 #include "ai/art_sandbox.hpp"
 #include "core/hash.hpp"
@@ -1373,7 +1374,8 @@ _avgen_bpy.app.handlers.load_post.append(_avgen_cpu_small)
 _avgen_cpu_small()
 )PY",
                                             artFolder.string());
-    return prelude + kRigCore + kRigClips + kRigRetarget + "# ---- the art agent's script ----\n";
+    return prelude + kRigCore + kRigClips + kRigRetarget + treeWindBlenderHelpers() +
+           "# ---- the art agent's script ----\n";
 }
 
 // ---- the lane ---------------------------------------------------------------------------------------------------------
