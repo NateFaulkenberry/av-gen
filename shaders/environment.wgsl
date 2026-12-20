@@ -130,7 +130,11 @@ fn skyRadiance(dir: vec3<f32>, minRadius: f32) -> vec3<f32> {
     let haze = exp(-saturate(d.y) / hazeWidth);
     let gradient = mix(env.skyZenith.rgb, env.skyHorizon.rgb, haze);
     let band = skySmoothstep(-0.03, 0.03, d.y);
-    let base = mix(env.skyGround.rgb, gradient, band);
+    // ADR-3144: eased to the ground over 0.3 below the horizon, never brighter than the horizon (scene/sky.cpp)
+    let groundLuma = max(dot(env.skyGround.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)), 1e-6);
+    let horizonLuma = dot(env.skyHorizon.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let ground = env.skyGround.rgb * min(1.0, horizonLuma / groundLuma);
+    let base = mix(ground, gradient, skySmoothstep(-0.30, 0.0, d.y));
 
     let cosTheta = clamp(dot(d, env.skySunDir.xyz), -1.0, 1.0);
     let theta = acos(cosTheta);
