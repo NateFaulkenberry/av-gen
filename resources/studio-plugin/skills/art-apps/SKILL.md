@@ -81,6 +81,13 @@ Y, `licence`, `notes`). Read it before the next step. Texture maps, when there a
    tile in metres, and the normal convention. At most four maps are read across ground and rock together (for example
    ground colour, normal and ORM plus rock colour), so name the four that matter most.
 
+5. **Scatter at scale** (a field of rocks, a forest floor, debris). Houdini makes the copy model and its variants
+   (chain 1 for each GLB), scatters points and writes the placements with `avgen_export_points`
+   (`art/out/<asset>[_<variant>].points.json`, at most 65,536 per file). Import each variant's GLB; do not bake the
+   copies into one model. In your final paragraph, name each GLB with its placements file: the engine agent places
+   each pair with `scene.create_node {kind: "scatter"}`, drawn as GPU instances. Placements are positions, rotations
+   and sizes, not geometry, so this holds on Apprentice too.
+
 **A Houdini Apprentice licence may not export glTF** (`capabilities.gltfExport` is false, and `avgen_export_glb`
 refuses). Always take chain 1 there. Never write geometry out yourself in Python to get around that limit. Apprentice
 previews carry a watermark, which is fine for a check image.

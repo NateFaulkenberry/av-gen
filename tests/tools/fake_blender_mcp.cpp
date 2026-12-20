@@ -44,6 +44,7 @@
 //                          folder's
 //   setvar <name> <value>  keep a value for the session's later calls     getvar <name>  report it (fails when unset)
 //   needvar <name>         fail unless an earlier call of this session set it
+//   points <path> <count>  write a placements file ({"points": [[px..sz] x count]}); a relative path is the art folder's
 //   pid                    report this process's pid                       die <code>     exit at once, mid-call
 
 #include <nlohmann/json.hpp>
@@ -329,7 +330,7 @@ json runScript(const std::string& script, bool& failed, std::string& failure) {
         }
         std::string arg;
         words >> arg;
-        if (op == "glb" || op == "png" || op == "obj" || op == "need") { // these take art-relative paths; the others are as they were
+        if (op == "glb" || op == "png" || op == "obj" || op == "need" || op == "points") { // these take art-relative paths; the others are as they were
             arg = resolved(arg);
         }
         if (op == "glb") {
@@ -379,6 +380,17 @@ json runScript(const std::string& script, bool& failed, std::string& failure) {
             json st = step(op, arg, it != gVars.end(), ENOENT);
             st["value"] = it != gVars.end() ? it->second : std::string();
             steps.push_back(st);
+        } else if (op == "points") {
+            // Placements for a scatter, as avgen_export_points writes them: <count> along X, two metres apart.
+            std::string count;
+            words >> count;
+            json pts = json::array();
+            for (int i = 0; i < std::max(1, std::atoi(count.c_str())); ++i) {
+                pts.push_back(json::array({2.0 * i, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0}));
+            }
+            int err = 0;
+            const bool ok = writeFile(arg, json{{"points", pts}, {"units", "metres"}, {"upAxis", "Y"}}.dump(), err);
+            steps.push_back(step(op, arg, ok, err));
         } else if (op == "needvar") {
             const bool there = gVars.contains(arg);
             steps.push_back(step(op, arg, there, ENOENT));

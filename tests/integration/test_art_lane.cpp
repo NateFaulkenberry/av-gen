@@ -14,6 +14,8 @@
 //     AVGEN_TEST_BLENDER_MCP: a GLB made on the CPU, and the negative tests with Blender's own Python.
 
 #include "ai/art_lane.hpp"
+#include "scene/composition.hpp"
+#include "scene/procedural.hpp"
 #include "ai/art_sandbox.hpp"
 #include "ai/control_plane.hpp"
 #include "ai/mcp_stdio_client.hpp"
@@ -999,6 +1001,57 @@ TEST_CASE("End to end: one art delegation's Houdini keeps its scene between call
     CHECK((::kill(last, 0) != 0 && errno == ESRCH));
 }
 
+TEST_CASE("End to end: Houdini scatters placements, Blender makes the model, the art agent imports it, and the engine "
+          "agent places one instanced scatter from the placements file",
+          "[integration][ai][claude][art][houdini][scatter][adr3123]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    Rig r("scatter");
+    ai::ArtLaneConfig c = fakeConfig(realHome(), r.dir);
+    c.houdini = fakeHoudini(r.dir, realHome());
+    r.plane.setArtLane(c);
+    const api::CallResult saved =
+        r.plane.session().call("project.save_as", json{{"path", (r.dir / "proj" / "field.json").string()}});
+    REQUIRE(saved.success);
+    r.rig.script({
+        delegate("The art agent makes the rock and its placements.",
+                 json::array({delegation(
+                     "toolu_A", "art",
+                     json::array({agentCall("toolu_h", "houdini.run",
+                                            json{{"code", "obj work/stone/stone.obj\npoints out/stone.points.json 40\n"},
+                                                 {"asset", "stone"}}),
+                                  agentCall("toolu_b", "blender.run",
+                                            json{{"code", "need work/stone/stone.obj\nglb out/stone.glb 0.4 0.4 0.4\n"}}),
+                                  agentCall("toolu_i", "asset.import",
+                                            json{{"file", (r.dir / "proj" / "art" / "out" / "stone.glb").string()}})}))})),
+        delegate("The engine agent places the field.",
+                 json::array({delegation("toolu_E", "engine",
+                                         json::array({agentCall("toolu_p", "scene.create_node",
+                                                                json{{"name", "stone-field"},
+                                                                     {"kind", "scatter"},
+                                                                     {"asset", "asset://project/models/stone.glb"},
+                                                                     {"points", "art/out/stone.points.json"}})}))})),
+        fake::Turn{"The stone field is in."},
+    });
+    auto task = r.plane.submit("a field of stones");
+    REQUIRE(r.runUntil(task, ai::TaskState::Completed, 60.0));
+    INFO(r.rig.resultOf("toolu_h").dump());
+    REQUIRE(r.rig.resultOf("toolu_h").value("success", false));
+    CHECK(fs::exists(r.dir / "proj" / "art" / "out" / "stone.points.json"));
+    INFO(r.rig.resultOf("toolu_i").dump());
+    REQUIRE(r.rig.resultOf("toolu_i").value("success", false));
+    const json placed = r.rig.resultOf("toolu_p");
+    INFO(placed.dump());
+    REQUIRE(placed.value("success", false));
+    CHECK(placed.at("result").at("instances") == 40);
+    const scene::CompositionNode* node = r.engine.composition()->findNode("stone-field");
+    REQUIRE(node != nullptr);
+    CHECK(node->kind == scene::NodeKind::Procedural);
+    REQUIRE(node->procedural.distribution.points != nullptr);
+    CHECK(node->procedural.distribution.points->size() == 40);
+}
+
 TEST_CASE("A show that starts mid-run cuts a Houdini run off: its group is killed and the call is held",
           "[integration][ai][claude][art][houdini][adr3092]") {
     if (!ai::artSandboxSupported()) {
@@ -1398,5 +1451,106 @@ result = {"verts": len(obj.data.vertices)}
     if (const char* keep = std::getenv("AVGEN_TEST_KEEP"); keep != nullptr && *keep != '\0') {
         std::ofstream(fs::path(keep) / "real-chain.json") << json{{"houdini", h}, {"blender", b}, {"import", i}}.dump(2);
         fs::copy(r.dir / "proj" / "art", fs::path(keep) / "art", fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+    }
+}
+
+TEST_CASE("Real Houdini, real Blender, then a scatter: a rock and 2,000 placements become one instanced field",
+          "[.houdini][ai][claude][art][scatter][adr3123]") {
+    const char* hython = std::getenv("AVGEN_TEST_HYTHON");
+    const char* blenderEnv = std::getenv("AVGEN_TEST_BLENDER");
+    const char* mcpEnv = std::getenv("AVGEN_TEST_BLENDER_MCP");
+    if (hython == nullptr || blenderEnv == nullptr || mcpEnv == nullptr) {
+        SKIP("set AVGEN_TEST_HYTHON, AVGEN_TEST_BLENDER and AVGEN_TEST_BLENDER_MCP");
+    }
+    Rig r("realscatter");
+    ai::ArtLaneConfig c = fakeConfig(realHome(), r.dir);
+    c.blender = ai::locateBlender(blenderEnv, "");
+    c.blenderMcp = ai::locateBlenderMcp(mcpEnv, "", realHome());
+    c.callTimeout = std::chrono::minutes{5};
+    c.houdini.hython = hython;
+    c.houdini.home = realHome();
+    c.houdini.tempParent = r.dir;
+    r.plane.setArtLane(c);
+    const api::CallResult saved =
+        r.plane.session().call("project.save_as", json{{"path", (r.dir / "proj" / "field.json").string()}});
+    REQUIRE(saved.success);
+    r.plane.artLane().houdini().waitForProbe();
+    REQUIRE(r.plane.artLaneStatus().apps.available("houdini"));
+    REQUIRE(r.plane.artLaneStatus().apps.available("blender"));
+    const std::string houdiniModel = R"PY(
+geo = hou.node("/obj").createNode("geo", "stone")
+base = geo.createNode("sphere")
+base.parm("type").set(2)
+rough = geo.createNode("mountain::2.0")
+rough.setInput(0, base)
+tri = geo.createNode("divide")
+tri.setInput(0, rough)
+tri.setDisplayFlag(True)
+result = {"obj": avgen_export_obj(tri, "stone")}
+)PY";
+    // The second run builds on the first's scene (the session): the ground the stones lie on.
+    const std::string houdiniField = R"PY(
+ground = geo.createNode("grid")
+ground.parm("sizex").set(60)
+ground.parm("sizey").set(60)
+pts = geo.createNode("scatter::2.0")
+pts.setInput(0, ground)
+pts.parm("npts").set(2000)
+w = geo.createNode("attribwrangle")
+w.setInput(0, pts)
+w.parm("snippet").set('f@pscale = fit01(rand(@ptnum), 0.3, 1.2); v@N = set(rand(@ptnum + 7) - 0.5, 0, rand(@ptnum + 3) - 0.5);')
+result = {"files": avgen_export_points(w, "stone")}
+)PY";
+    const std::string blenderCode = R"PY(
+import bpy, os
+bpy.ops.wm.obj_import(filepath=os.path.join(AVGEN_ART, "work", "stone", "stone.obj"), forward_axis="NEGATIVE_Z", up_axis="Y")
+obj = bpy.context.selected_objects[0]
+obj.name = "stone"
+mat = bpy.data.materials.new("stone_rock")
+obj.data.materials.clear()
+obj.data.materials.append(mat)
+bpy.ops.export_scene.gltf(filepath=os.path.join(AVGEN_OUT, "stone.glb"), export_format="GLB", use_selection=False)
+result = {"verts": len(obj.data.vertices)}
+)PY";
+    r.rig.script({
+        delegate("The art agent makes the stone and the placements.",
+                 json::array({delegation("toolu_A", "art",
+                                         json::array({agentCall("toolu_h1", "houdini.run", json{{"code", houdiniModel}, {"asset", "stone"}}),
+                                                      agentCall("toolu_h2", "houdini.run", json{{"code", houdiniField}, {"asset", "stone"}}),
+                                                      agentCall("toolu_b", "blender.run", json{{"code", blenderCode}}),
+                                                      agentCall("toolu_i", "asset.import", json{{"file", (r.dir / "proj" / "art" / "out" / "stone.glb").string()}})}))})),
+        delegate("The engine agent places the field.",
+                 json::array({delegation("toolu_E", "engine",
+                                         json::array({agentCall("toolu_p", "scene.create_node",
+                                                                json{{"name", "stone-field"},
+                                                                     {"kind", "scatter"},
+                                                                     {"asset", "asset://project/models/stone.glb"},
+                                                                     {"points", "art/out/stone.points.json"}})}))})),
+        fake::Turn{"The field is in."},
+    });
+    auto task = r.plane.submit("a field of stones");
+    REQUIRE(r.runUntil(task, ai::TaskState::Completed, 900.0));
+    for (const char* id : {"toolu_h1", "toolu_h2", "toolu_b", "toolu_i", "toolu_p"}) {
+        INFO(id << ": " << r.rig.resultOf(id).dump().substr(0, 3000));
+        REQUIRE(r.rig.resultOf(id).value("success", false));
+    }
+    CHECK(r.rig.resultOf("toolu_h2").at("result").at("session").at("started") == false);
+    const json placed = r.rig.resultOf("toolu_p");
+    CHECK(placed.at("result").at("instances") == 2000);
+    for (int i = 0; i < 3; ++i) {
+        r.engine.settle();
+    }
+    std::size_t drawn = 0;
+    for (const scene::ProceduralGeometry& p : r.engine.scene().procedurals) {
+        if (p.name.find("stone-field") != std::string::npos) {
+            drawn = std::max(drawn, p.instances.size());
+        }
+    }
+    CHECK(drawn == 2000);
+    if (const char* keep = std::getenv("AVGEN_TEST_KEEP"); keep != nullptr && *keep != '\0') {
+        std::ofstream(fs::path(keep) / "real-scatter-chain.json")
+            << json{{"houdiniModel", r.rig.resultOf("toolu_h1")}, {"houdiniField", r.rig.resultOf("toolu_h2")},
+                    {"blender", r.rig.resultOf("toolu_b")}, {"place", placed}}
+                   .dump(2);
     }
 }

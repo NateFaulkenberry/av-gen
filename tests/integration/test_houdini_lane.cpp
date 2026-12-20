@@ -756,3 +756,71 @@ result = {"prims": len(tri.geometry().prims()), "base": base_prims, "obj": avgen
     }
     lane.stop();
 }
+
+TEST_CASE("Real Houdini scatter: avgen_export_points writes Copy to Points' placements, split by variant",
+          "[.houdini][ai][art][houdini][scatter][adr3123]") {
+    const char* hython = std::getenv("AVGEN_TEST_HYTHON");
+    if (hython == nullptr || *hython == '\0') {
+        SKIP("set AVGEN_TEST_HYTHON to a hython (run under tools/gpu-lock.sh)");
+    }
+    const fs::path root = freshDir("realpoints");
+    const char* realHomeEnv = std::getenv("HOME");
+    REQUIRE(realHomeEnv != nullptr);
+    ai::HoudiniConfig c;
+    c.hython = hython;
+    c.home = realHomeEnv;
+    c.tempParent = root;
+    c.callTimeout = std::chrono::minutes{5};
+    ai::HoudiniLane lane;
+    lane.configure(c);
+    lane.waitForProbe();
+    REQUIRE(lane.status().available);
+    const fs::path project = root / "proj";
+    fs::create_directories(project);
+    const auto began = std::chrono::steady_clock::now();
+    const api::CallResult r = runAs(lane, project, "real", R"PY(
+geo = hou.node("/obj").createNode("geo", "field")
+grid = geo.createNode("grid")
+grid.parm("sizex").set(100)
+grid.parm("sizey").set(100)
+pts = geo.createNode("scatter::2.0")
+pts.setInput(0, grid)
+pts.parm("npts").set(5000)
+w = geo.createNode("attribwrangle")
+w.setInput(0, pts)
+w.parm("snippet").set('v@N = {1, 0, 0}; f@pscale = 0.5; i@variant = @ptnum % 2;')
+files = avgen_export_points(w, "rock")
+first = w.geometry().points()[0]
+result = {"files": files, "count": len(w.geometry().points()), "first": list(first.position())}
+)PY",
+                                    json{{"asset", "rockfield"}});
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    INFO(r.toWire().dump().substr(0, 4000));
+    REQUIRE(r.success);
+    CHECK(r.result.at("output").at("files") ==
+          json::array({"art/out/rock_0.points.json", "art/out/rock_1.points.json"}));
+    std::size_t total = 0;
+    for (const char* name : {"rock_0", "rock_1"}) {
+        std::ifstream in(project / "art" / "out" / (std::string(name) + ".points.json"));
+        const json doc = json::parse(in);
+        const json& pts = doc.at("points");
+        total += pts.size();
+        REQUIRE_FALSE(pts.empty());
+        const json& e = pts.at(0);
+        REQUIRE(e.size() == 10);
+        // N = +X: the copy's +Z turned onto +X is a quarter turn about +Y, (0, sin 45, 0, cos 45).
+        CHECK(std::abs(e[3].get<double>()) < 1e-3);
+        CHECK(std::abs(e[4].get<double>() - 0.7071) < 1e-3);
+        CHECK(std::abs(e[5].get<double>()) < 1e-3);
+        CHECK(std::abs(e[6].get<double>() - 0.7071) < 1e-3);
+        CHECK(e[7] == 0.5);
+        CHECK(e[9] == 0.5);
+        CHECK(std::abs(e[1].get<double>()) < 1e-4); // on the grid
+    }
+    CHECK(total == 5000);
+    if (const char* keep = std::getenv("AVGEN_TEST_KEEP"); keep != nullptr && *keep != '\0') {
+        std::ofstream(fs::path(keep) / "real-points.json")
+            << json{{"run", r.toWire()}, {"seconds", seconds}}.dump(2);
+    }
+    lane.stop();
+}

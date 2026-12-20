@@ -45,6 +45,11 @@ script again.
   normals and UVs only: no materials. Finish it in Blender (see the art-apps skill);
 - `avgen_export_glb(node, asset)`: the glTF ROP to `art/out/<asset>.glb`, with no Draco. **Refuses on an Apprentice
   licence**;
+- `avgen_export_points(node, asset, variant="variant")`: a SOP's points as placements for a scatter, into
+  `art/out/<asset>.points.json`, one per point: position, rotation (`orient`, else `N` as the copy's +Z with `up` as
+  its +Y, else none) and scale (`pscale` times `scale`), as Copy to Points reads them. An integer or string point
+  attribute `variant` splits them into `art/out/<asset>_<value>.points.json`, one per variant model. At most 65,536
+  per file. Returns the files;
 - `avgen_preview(node, asset, size=384, samples=16)`: a Karma CPU render framed on the geometry, into
   `art/preview/<asset>_houdini.png` (at most 512 px);
 - assign a JSON-serialisable dict to `result` to return data (counts, bounds, paths).
@@ -79,9 +84,14 @@ result = {"obj": avgen_export_obj(tri, "rock"), "preview": avgen_preview(tri, "r
 ```
 
 - **Variations:** loop over seeds and export each as its own asset (`rock_01` ... `rock_10`).
-- **Scatter a set:** `scatter` points on a surface, then `copytopoints` with **pack off**, so the copies are real
-  geometry. The engine does not instance from a GLB, so keep counts modest (a few thousand triangles per copy, tens of
-  copies).
+- **Scatter at scale (hundreds to tens of thousands of copies):** do not copy geometry. Make the copy model (or a few
+  variants) and export each with `avgen_export_obj` (`rock_0`, `rock_1`, ...). Then `scatter` points on the surface,
+  give them `N`/`up` or `orient`, `pscale`, and an integer `variant` (a random 0 or 1 per point, from an
+  `attribwrangle`), and write the placements with `avgen_export_points(points, "rock")`. Blender makes each variant's
+  GLB; you import them. Report the placements files: the engine agent places each variant with
+  `scene.create_node {kind: "scatter", asset, points}`, and the engine draws them as GPU instances.
+- **A small fixed set (tens of copies) baked into one model:** `copytopoints` with **pack off**, so the copies are
+  real geometry in one GLB.
 - **Real units:** metres, Y up. Scale in Houdini, not later.
 - **Triangles:** end with `divide` (or `triangulate2d` for flat shapes). Unpack packed primitives (`unpack`) before
   exporting.

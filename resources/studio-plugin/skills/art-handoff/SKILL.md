@@ -61,6 +61,10 @@ and do not retry a run that was cut off by a show starting: say so.
    undo). Read `import.warnings`, `import.bounds`, the counts, `entityNames` and `materialNames`.
 2. Reply with: the file, the imported asset id, the bounds in metres, which materials glow, and any warning.
 3. Engine agent: `scene.create_node` with that asset id, check the reported `bounds`, then `render.capture` to look.
+   When the art agent hands over a placements file (`art/out/<asset>.points.json`) with the model, place it as one
+   scatter instead: `scene.create_node {name, kind: "scatter", asset: <the id>, points: <the file>}`. The model is
+   drawn once per placement as GPU instances (at most 65,536 per scatter; the placements are in metres in the node's
+   space, so leave its transform at the origin unless the whole field should move). Check `instances` in the answer.
 4. A warning means fix the model in Blender and import again with `ifExists: "version"`; the engine never edits a GLB.
 
 Full contract: `docs/api/gltf-export.md` in the repository.

@@ -114,7 +114,8 @@ AgentRole artRole(const ArtApps& apps) {
                   "script, and your runs share one Houdini, so the scene and your variables last between them until "
                   "your work on the request ends (build a SOP network over several short runs, or open the .hip* "
                   "Studio kept under art/src/houdini/); assign a dict to `result`. Use Houdini for procedural, rule-made forms "
-                  "(terrain, rocks, scattering, fracture, many variations). Look nodes, parameters and the hou API up "
+                  "(terrain, rocks, scattering, fracture, many variations); for many copies of a model, write placements "
+                  "with avgen_export_points rather than copying geometry. Look nodes, parameters and the hou API up "
                   "with houdini_search_docs and houdini_read_doc rather than guessing; the houdini-authoring skill has "
                   "the helpers and recipes. CPU only: OpenCL nodes fail here.\n";
         if (glb) {

@@ -460,6 +460,63 @@ def avgen_export_glb(node, asset):
     return _avgen_rel(path)
 
 
+AVGEN_MAX_PLACEMENTS = 65536
+
+
+def avgen_export_points(node, asset, variant="variant"):
+    """Write a SOP's points as placements for a scatter: art/out/<asset>.points.json, one entry per point,
+    [px, py, pz, qx, qy, qz, qw, sx, sy, sz] in metres, Y up. The rotation is Houdini's instancing rule: `orient`, else
+    `N` (the copy's +Z) with `up` (its +Y, default world Y), else none; the scale is `pscale` times `scale`. With an
+    integer or string point attribute named `variant`, the points are split into art/out/<asset>_<value>.points.json,
+    one file per variant model. At most 65536 placements per file. Returns the files written (relative to the
+    project). The engine agent places each with scene.create_node {kind: "scatter", asset, points}."""
+    geo = _avgen_sop(node).geometry()
+    points = geo.points()
+    if not points:
+        raise ValueError("%r has no points to place" % (node,))
+    has = lambda name: geo.findPointAttrib(name) is not None
+    orient, normal, up, pscale, scale = has("orient"), has("N"), has("up"), has("pscale"), has("scale")
+    key_attr = variant if variant and has(variant) else None
+    world_y = hou.Vector3(0.0, 1.0, 0.0)
+    groups = {}
+    for p in points:
+        pos = p.position()
+        if orient:
+            q = hou.Quaternion(p.attribValue("orient"))
+        elif normal:
+            z = hou.Vector3(p.attribValue("N"))
+            if z.length() < 1e-9:
+                z = hou.Vector3(0.0, 0.0, 1.0)
+            z = z.normalized()
+            y_hint = hou.Vector3(p.attribValue("up")) if up else world_y
+            x = y_hint.cross(z)
+            if x.length() < 1e-6:
+                x = (hou.Vector3(1.0, 0.0, 0.0) if abs(z[0]) < 0.9 else world_y).cross(z)
+            x = x.normalized()
+            y = z.cross(x)
+            q = hou.Quaternion(hou.Matrix3((tuple(x), tuple(y), tuple(z))))
+        else:
+            q = hou.Quaternion(0.0, 0.0, 0.0, 1.0)
+        s = p.attribValue("pscale") if pscale else 1.0
+        sv = p.attribValue("scale") if scale else (1.0, 1.0, 1.0)
+        entry = [pos[0], pos[1], pos[2], q[0], q[1], q[2], q[3], s * sv[0], s * sv[1], s * sv[2]]
+        groups.setdefault(p.attribValue(key_attr) if key_attr else None, []).append(
+            [round(float(v), 6) for v in entry])
+    written = []
+    for key in sorted(groups, key=lambda k: str(k)):
+        entries = groups[key]
+        name = asset if key is None else "%s_%s" % (asset, key)
+        if len(entries) > AVGEN_MAX_PLACEMENTS:
+            raise ValueError("%s has %d placements; one scatter holds at most %d: split it (by area or by variant)"
+                             % (name, len(entries), AVGEN_MAX_PLACEMENTS))
+        path = _avgen_os.path.join(AVGEN_OUT, name + ".points.json")
+        with open(path, "w") as f:
+            _avgen_json.dump({"points": entries, "instance": name, "units": "metres", "upAxis": "Y"}, f,
+                             separators=(",", ":"))
+        written.append(_avgen_rel(path))
+    return written
+
+
 def avgen_preview(node, asset, size=384, samples=16):
     """A small Karma CPU render of a SOP into art/preview/<asset>_houdini.png, framed on its bounds, lit by a key light
     and an environment light. Watermarked on an Apprentice licence. Returns the path relative to the project."""
@@ -498,6 +555,7 @@ _avgen_globals = {
     "AVGEN_CAPABILITIES": AVGEN_CAPABILITIES,
     "avgen_export_obj": avgen_export_obj,
     "avgen_export_glb": avgen_export_glb,
+    "avgen_export_points": avgen_export_points,
     "avgen_preview": avgen_preview,
 }
 # The scene file this licence writes: Apprentice and Education save .hipnc, Indie .hiplc, the rest .hip.

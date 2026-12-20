@@ -26,6 +26,7 @@
 #include "core/time.hpp"
 #include "params/serialization.hpp"
 #include "scene/composition.hpp"
+#include "scene/procedural.hpp"
 #include "scene/route_liveness.hpp"
 #include "params/liveness.hpp"
 #include "entity/entity.hpp"
@@ -126,6 +127,68 @@ std::string importTypeFor(const std::filesystem::path& path) {
     if (ext == ".hdr" || ext == ".exr") return "environments";
     if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga") return "textures";
     return {};
+}
+
+// ADR-3123: a placements file ({"points": [[px, py, pz, qx, qy, qz, qw, sx, sy, sz], ...]}) read for a scatter: at most
+// kMaxBakedPoints, every entry ten finite numbers, a rotation that is a rotation, a scale that is not zero.
+std::expected<json, ToolError> readPlacements(ToolContext& ctx, const std::string& given) {
+    const auto bad = [](std::string message) {
+        return std::unexpected(ToolError{ToolErrorCode::InvalidArguments, std::move(message),
+                                         "write the placements with Houdini's avgen_export_points, or as "
+                                         "{\"points\": [[px, py, pz, qx, qy, qz, qw, sx, sy, sz], ...]}",
+                                         nullptr});
+    };
+    const auto readable = ctx.paths().forRead(given);
+    if (!readable) {
+        return std::unexpected(readable.error());
+    }
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(*readable, ec)) {
+        return bad(fmt::format("'{}' is not a file", given));
+    }
+    constexpr std::uintmax_t kMaxBytes = 64ull << 20;
+    if (std::filesystem::file_size(*readable, ec) > kMaxBytes) {
+        return bad(fmt::format("'{}' is over 64 MB: a scatter holds at most {} placements", given, scene::kMaxBakedPoints));
+    }
+    std::ifstream in(*readable, std::ios::binary);
+    const json doc = json::parse(in, nullptr, false);
+    if (!doc.is_object() || !doc.contains("points") || !doc.at("points").is_array()) {
+        return bad(fmt::format("'{}' is not a placements file: it needs {{\"points\": [[px, py, pz, qx, qy, qz, qw, sx, sy, sz], "
+                    "...]}}",
+                    given));
+    }
+    const json& points = doc.at("points");
+    if (points.empty()) {
+        return bad(fmt::format("'{}' has no placements", given));
+    }
+    if (points.size() > scene::kMaxBakedPoints) {
+        return bad(fmt::format("'{}' has {} placements; one scatter holds at most {}: split them into several files (by area or "
+                    "by variant) and make one scatter each",
+                    given, points.size(), scene::kMaxBakedPoints));
+    }
+    json out = json::array();
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        const json& e = points[i];
+        bool ok = e.is_array() && e.size() == 10;
+        for (std::size_t k = 0; ok && k < 10; ++k) {
+            ok = e[k].is_number() && std::isfinite(e[k].get<double>());
+        }
+        if (!ok) {
+            return bad(fmt::format("'{}': placement {} is not ten numbers [px, py, pz, qx, qy, qz, qw, sx, sy, sz]", given, i));
+        }
+        const glm::dvec4 q(e[3].get<double>(), e[4].get<double>(), e[5].get<double>(), e[6].get<double>());
+        const double len = glm::length(q);
+        if (len < 1e-6) {
+            return bad(fmt::format("'{}': placement {} has no rotation (its quaternion is zero)", given, i));
+        }
+        for (std::size_t k = 7; k < 10; ++k) {
+            if (std::abs(e[k].get<double>()) < 1e-9) {
+                return bad(fmt::format("'{}': placement {} has a zero scale: it would draw nothing", given, i));
+            }
+        }
+        out.push_back(json::array({e[0], e[1], e[2], q.x / len, q.y / len, q.z / len, q.w / len, e[7], e[8], e[9]}));
+    }
+    return out;
 }
 
 bool containsNoCase(std::string_view haystack, std::string_view needle) {
@@ -3572,21 +3635,30 @@ void registerParameterTools(ToolRegistry& registry) {
     // `SnapshotStore::captureDocument`). Before that, a rollback would have restored a tool's
     // numbers and left the object it made standing in the scene.
     addContract(registry, "scene.create_node", "Create a node",
-        "Put an object in the scene: a glTF asset, or an empty Group to parent things to. `asset` is an "
-        "asset://project/ id (what asset.import returns) or a path; a relative path resolves against the open "
-        "project's folder, never the working directory. It is resolved against the folders this session may "
-        "read, so a model that is not reachable is refused here rather than becoming a node that renders "
-        "nothing. Reports the node's world bounds, read back from the built node.",
+        "Put an object in the scene: a glTF asset, an empty Group to parent things to, or a scatter (one model "
+        "copied to many placements). `asset` is an asset://project/ id (what asset.import returns) or a path; a "
+        "relative path resolves against the open project's folder, never the working directory. It is resolved "
+        "against the folders this session may read, so a model that is not reachable is refused here rather than "
+        "becoming a node that renders nothing. A scatter takes `points`, a placements file "
+        "({\"points\": [[px, py, pz, qx, qy, qz, qw, sx, sy, sz], ...]}, metres, Y up, at most 65536; what "
+        "Houdini's avgen_export_points writes): the model is drawn once per placement as GPU instances, culled off "
+        "screen, each of its materials over the same placements, and the placements are saved in the scene. "
+        "Reports the node's world bounds, read back from the built node.",
         schema::object({{"name", schema::string("Node name; must not already exist")},
-                        {"kind", schema::string("gltf (default) or group")},
-                        {"asset", schema::string("asset://project/ id or path of the .gltf/.glb, for kind gltf")},
+                        {"kind", schema::string("gltf (default), group or scatter")},
+                        {"asset", schema::string("asset://project/ id or path of the .gltf/.glb, for kind gltf and scatter")},
+                        {"points", schema::string("For kind scatter: the placements file, a path (relative: the project's "
+                                                  "folder), such as art/out/<asset>.points.json")},
                         {"parent", schema::string("Parent node name; omit for the root")},
                         {"position", schema::array(schema::number("metres"), "World position", 3, 3)},
                         {"scale", schema::number("Uniform scale (default 1)")},
                         {"rotationDegrees", schema::array(schema::number("degrees"), "Euler XYZ", 3, 3)}}),
         requiring(needs(as(mutating(), ExecutionClass::Structural), {"read"}), {"composition"}),
         schema::object({{"name", schema::string("The node's name")},
-                        {"kind", schema::string("gltf or group")},
+                        {"kind", schema::string("gltf, group or scatter")},
+                        {"instances", schema::integer("For a scatter: how many placements it draws")},
+                        {"parts", schema::integer("For a scatter: the model's materials, each drawn over every placement")},
+                        {"points", schema::string("For a scatter: the placements file it was made from")},
                         {"parent", schema::string("Parent node name, empty for the root")},
                         {"nodes", schema::integer("Nodes in the composition now")},
                         {"asset", anything("For a gltf node {id, path}: its asset://project/ id (empty when the file "
@@ -3618,29 +3690,48 @@ void registerParameterTools(ToolRegistry& registry) {
                                            "of them would make one unreachable");
             }
             const std::string kindName = args.value("kind", std::string("gltf"));
-            auto kind = scene::nodeKindFromName(kindName);
+            // ADR-3123: a scatter is a procedural node (the model as its mesh source, a Points distribution); it is
+            // not a node kind of its own.
+            const bool scatter = kindName == "scatter";
+            auto kind = scatter ? Result<scene::NodeKind>(scene::NodeKind::Procedural) : scene::nodeKindFromName(kindName);
             if (!kind) {
                 return ToolResult::failure(ToolErrorCode::InvalidArguments,
                                            fmt::format("'{}' is not a node kind", kindName),
-                                           "use gltf for a model, or group for an empty transform");
+                                           "use gltf for a model, group for an empty transform, or scatter for a "
+                                           "model at many placements");
             }
-            if (*kind != scene::NodeKind::Gltf && *kind != scene::NodeKind::Group) {
+            if (!scatter && *kind != scene::NodeKind::Gltf && *kind != scene::NodeKind::Group) {
                 return ToolResult::failure(
                     ToolErrorCode::Unsupported,
                     fmt::format("this tool does not create a '{}' node", kindName),
-                    "gltf and group are what an assistant can place meaningfully; terrain, "
+                    "gltf, group and scatter are what an assistant can place meaningfully; terrain, "
                     "procedural and particle nodes carry settings blocks that belong in a scene file");
+            }
+            // The placements, read and checked before anything changes.
+            json placements;
+            std::string pointsArg;
+            if (scatter) {
+                pointsArg = args.value("points", std::string{});
+                if (pointsArg.empty()) {
+                    return ToolResult::failure(ToolErrorCode::InvalidArguments, "a scatter needs a placements file",
+                                               "pass `points`, such as art/out/<asset>.points.json");
+                }
+                auto read = readPlacements(ctx, pointsArg);
+                if (!read) {
+                    return ToolResult::failure(std::move(read.error()));
+                }
+                placements = std::move(*read);
             }
             scene::CompositionNode node;
             node.name = name;
             node.kind = *kind;
             std::string assetId;
             std::filesystem::path assetFile;
-            if (*kind == scene::NodeKind::Gltf) {
+            if (*kind == scene::NodeKind::Gltf || scatter) {
                 const std::string asset = args.value("asset", std::string{});
                 if (asset.empty()) {
                     return ToolResult::failure(ToolErrorCode::InvalidArguments,
-                                               "a gltf node needs an asset");
+                                               fmt::format("a {} node needs an asset", kindName));
                 }
                 const auto readable = ctx.paths().forRead(asset);
                 if (!readable) {
@@ -3668,6 +3759,20 @@ void registerParameterTools(ToolRegistry& registry) {
                 node.asset = idReadsBack ? std::filesystem::path(assetId) : *resolved;
                 assetFile = *resolved;
                 ctx.noteUsedFile(*resolved); // a node made from an import depends on it (compensation rule 3)
+                if (scatter) {
+                    // The engine's instancing path (ADR-1118 Points, ADR-044 mesh source): the placements inline, so
+                    // the scene is self-contained; culled per instance, as a scatter layer is.
+                    const json block{{"source", {{"kind", "mesh"}, {"asset", node.asset.generic_string()}}},
+                                     {"distribution", {{"kind", "points"}, {"points", std::move(placements)}}},
+                                     {"lod", {{"cull", true}}}};
+                    auto pg = scene::ProceduralGeometry::fromJson(block);
+                    if (!pg) {
+                        return ToolResult::failure(ToolErrorCode::InvalidArguments,
+                                                   fmt::format("'{}': {}", pointsArg, pg.error().message));
+                    }
+                    node.procedural = std::move(*pg);
+                    node.asset.clear(); // a procedural names its model in its source
+                }
             }
             const std::string parent = args.value("parent", std::string{});
             if (!parent.empty()) {
@@ -3700,20 +3805,31 @@ void registerParameterTools(ToolRegistry& registry) {
             // nothing, and that is invisible in every other report.
             const scene::WorldBounds bounds = comp->nodeBounds(name);
             json out{{"name", name},
-                     {"kind", scene::nodeKindName(*kind)},
+                     {"kind", scatter ? std::string("scatter") : std::string(scene::nodeKindName(*kind))},
                      {"parent", (*added)->parent},
                      {"nodes", comp->nodes().size()}};
+            if (scatter) {
+                const scene::CompositionNode* made = comp->findNode(name);
+                const auto& points = (*added)->procedural.distribution.points;
+                out["instances"] = points ? points->size() : 0;
+                out["parts"] = made != nullptr ? 1 + made->proceduralSubRest.size() : 1;
+                out["points"] = pointsArg;
+            }
             out["asset"] = assetFile.empty() ? json(nullptr) : json{{"id", assetId}, {"path", assetFile.string()}};
             out["bounds"] = json{{"valid", bounds.valid},
                                  {"min", {bounds.min.x, bounds.min.y, bounds.min.z}},
                                  {"max", {bounds.max.x, bounds.max.y, bounds.max.z}},
                                  {"size", {bounds.size().x, bounds.size().y, bounds.size().z}}};
-            if (*kind == scene::NodeKind::Gltf && !bounds.valid) {
+            if ((*kind == scene::NodeKind::Gltf || scatter) && !bounds.valid) {
                 out["warning"] = "the node was created but has no geometry: the asset loaded nothing";
             }
             // ADR-2405: the call names what it made, so the transaction can attribute the node and its parameters.
-            ctx.changes().note("nodes/" + name, fmt::format("created {} node", scene::nodeKindName(*kind)));
-            return ToolResult::ok(std::move(out), fmt::format("created '{}'", name));
+            ctx.changes().note("nodes/" + name,
+                               fmt::format("created {} node", scatter ? "scatter" : scene::nodeKindName(*kind)));
+            std::string summary = scatter ? fmt::format("created '{}': {} placements", name,
+                                                        out.at("instances").get<std::size_t>())
+                                          : fmt::format("created '{}'", name);
+            return ToolResult::ok(std::move(out), std::move(summary));
         });
 
     add(registry, "scene.delete_node", "Delete a node",
