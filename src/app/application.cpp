@@ -8830,8 +8830,11 @@ int Application::runLive() {
         // ADR-364: what the application is doing this frame, and therefore what the viewport is
         // allowed to cost. Computed here -- before the jobs are stepped -- so that the frame in
         // which a render *starts* is already suspended, rather than one frame late.
-        const RenderActivity activity = host_->jobInLoop() ? RenderActivity::OfflineRaster
-                                        : RenderActivity::Interactive;
+        // ADR-364 (amended): only the operator's own render suspends the viewport; one an agent or Create's review set
+        // started shares it at a reduced rate, so what the agents place is loaded and shown while it runs.
+        const RenderActivity activity = host_->operatorJobInLoop() ? RenderActivity::OfflineRaster
+                                        : host_->jobInLoop()       ? RenderActivity::ApiRaster
+                                                                   : RenderActivity::Interactive;
         ViewportPolicy viewportPolicy = viewportPolicyFor(activity, settings_.suspendViewportDuringRender);
         // Said once on each edge, not per frame. The log is where a scripted arm can see it --
         // A feature whose only evidence is a tooltip is a feature no run can check.
@@ -8900,6 +8903,18 @@ int Application::runLive() {
             }
             if (!viewportPolicy.drawWorld && !viewportSuspended_) {
                 ++viewportFramesUnwatched_;
+            }
+        }
+        // ADR-364 (amended): while a render nobody at the editor started runs, the world is drawn at the reduced
+        // cadence. A frame that is not due leaves the last picture on the canvas, as a suspended one does, and is not
+        // counted as suspended.
+        if (viewportPolicy.drawWorld && viewportPolicy.reducedRate) {
+            const auto nowAt = std::chrono::steady_clock::now();
+            const double sinceMs = std::chrono::duration<double, std::milli>(nowAt - lastWorldFrameAt_).count();
+            if (worldDrawDue(viewportPolicy, sinceMs)) {
+                lastWorldFrameAt_ = nowAt;
+            } else {
+                viewportPolicy.drawWorld = false;
             }
         }
         // TEMPORARY (ui-responsiveness phase 2). The frame's UI state is now decided: the playhead

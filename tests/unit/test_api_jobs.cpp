@@ -1377,6 +1377,28 @@ TEST_CASE("show lock: a job that ends during the show leaves the show's lock; th
     CHECK_FALSE(fs::exists(rig.lockDir));
 }
 
+TEST_CASE("operatorJobInLoop: only the operator's own jobs suspend the viewport", "[api][jobs][adr2165][adr364]") {
+    Rig rig("operator_in_loop");
+    CHECK_FALSE(rig.host->operatorJobInLoop());
+    // An API job (an agent's render, Create's review set) is in the loop, but it is not the operator's.
+    const std::string api = rig.start(json{{"range", "0:0.2"}, {"fps", 10}, {"output", "png"}, {"path", "o0"}});
+    CHECK(rig.host->jobInLoop());
+    CHECK_FALSE(rig.host->operatorJobInLoop());
+    // A held operator job waits for Run queue: not in the loop yet.
+    auto table = std::make_shared<api::JobTable>();
+    const std::string held = submitLocalFake(rig, table, /*held=*/true);
+    CHECK_FALSE(rig.host->operatorJobInLoop());
+    CHECK(rig.wait(api).at("state") == "succeeded");
+    CHECK_FALSE(rig.host->jobInLoop());
+    CHECK_FALSE(rig.host->operatorJobInLoop());
+    // Released, it is.
+    REQUIRE(rig.host->releaseJob(*table, held));
+    CHECK(rig.host->jobInLoop());
+    CHECK(rig.host->operatorJobInLoop());
+    stepUntilFinished(rig, *table, held);
+    CHECK_FALSE(rig.host->operatorJobInLoop());
+}
+
 TEST_CASE("operator jobs: held queue entries wait for release, do not count against the API's capacity, and cancel "
           "one by one",
           "[api][jobs][adr2165]") {

@@ -160,6 +160,9 @@ public:
     // A job will be stepped by the next `stepJobs`: one is running, or one can start. False while a show holds them
     // and while only held entries wait. What Studio's frame reads where it used to read "a render job exists".
     [[nodiscard]] bool jobInLoop();
+    // The same, for the operator's own jobs only (Studio's Render panel and queue): what suspends the viewport. An
+    // agent's render, Create's review renders and any API client's are not it (they reduce the viewport's rate).
+    [[nodiscard]] bool operatorJobInLoop();
 
     // ---- ADR-2167: the show -----------------------------------------------------------------------------
     // Host thread, once per frame: reads `showState()` and, on its edges, takes (tryAcquire, never waiting) or

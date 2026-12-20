@@ -207,6 +207,12 @@ public:
     // ADR-3063: frames the editor has drawn the world in, and whether it is not drawing it now (nothing shows it).
     [[nodiscard]] std::uint64_t worldFramesDrawn() const;
     [[nodiscard]] bool worldUnwatched() const;
+    // A render job (the host's, any submitter) is running or ready to start, and whether the viewport is not drawing the
+    // world for it (ADR-364).
+    [[nodiscard]] bool renderJobInLoop() const;
+    [[nodiscard]] bool worldSuspended() const;
+    // Whether the scene has a node of this name now (Inspect's scene list reads the same composition).
+    [[nodiscard]] bool sceneHasNode(const std::string& name);
     // Settings opened the way a sheet's link opens it (ADR-2661's path; New Project has no such link today).
     void openSettingsFromSheet();
     [[nodiscard]] const ui::e2e::ItemRegistry& items() const { return ui::e2e::ItemRegistry::get(); }
